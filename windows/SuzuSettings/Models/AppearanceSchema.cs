@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace SuzuSettings.Models;
 
-public enum AppearanceKind { Number, Bool, Color, Choice, Text, File, Anchor }
+public enum AppearanceKind { Number, Bool, Color, Choice, Text, File, Anchor, SceneTheme }
 
 /// <summary>字段属于哪一组：行为项不随个性装饰开关变化；基础样式开关装饰时与 other_* 互换。</summary>
 public enum AppearanceGroup { Behavior, Basic, Decoration, Piece }
@@ -58,6 +58,7 @@ public static class AppearanceSchema
 
         Pick("theme", S, "system", null, "system", "light", "dark", "custom"),
         new("font_family", AppearanceKind.Text, S, "", MacKey: "fontFamily"),
+        new("scene_theme", AppearanceKind.SceneTheme, S, "", MacKey: "sceneTheme"),
         Num("font_size", S, 16, 12, 24, "fontSize"),
         Num("label_font_size", S, 16, 9, 24, "labelFontSize"),
         Flag("bold_highlight", S, false, "boldHighlight"),
@@ -185,6 +186,7 @@ public static class AppearanceSchema
             case AppearanceKind.Choice:
                 return value is string s && k.Options!.Contains(s) ? s : k.Default;
             case AppearanceKind.File:
+            case AppearanceKind.SceneTheme:
                 return value is string f && IsValidFileName(f) ? f : k.Default;
             default:
                 return value is string t && IsValidFontFamily(t) ? t : k.Default;

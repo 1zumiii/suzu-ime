@@ -462,6 +462,7 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
 
   ReadFrame(r, cfg);
   // Render Core 实验管线字段（可选，缺省保持经典模式）
+  r.Str("scene_theme", cfg.scene_theme);
   r.Str("render_template", cfg.render_template);
   r.Str("experimental_shader", cfg.experimental_shader);
   if (r.Has("panel_gradient_end")) {

@@ -1,0 +1,259 @@
+// 候选窗接入场景渲染：直接驱动 CandidateRenderer，不需要服务端。
+// 用法：win_scene_test <themes 目录> <临时目录> [导出 BMP 的目录]
+#include "candidate_renderer.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace suzu::win;
+using tip::AppearanceConfig;
+using tip::CandidateRenderer;
+using Preview = CandidateRenderer::PreviewOutput;
+
+namespace {
+
+#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); return 1; } } while (0)
+
+fs::path g_dump;
+
+protocol::SnapshotResponse Sample(int highlighted = 0) {
+  protocol::SnapshotResponse s;
+  s.preedit = "ni hao shi jie";
+  s.ai_state = 3;
+  s.highlighted = highlighted;
+  const char* words[] = {"你好世界", "你好", "拟好", "泥嚎", "你豪"};
+  for (int i = 0; i < 5; ++i) {
+    protocol::CandidateItem c;
+    c.label = std::to_string(i + 1);
+    c.text = words[i];
+    s.candidates.push_back(c);
+  }
+  return s;
+}
+
+void Dump(const std::string& name, int w, int h, const uint8_t* px) {
+  if (g_dump.empty()) return;
+  BITMAPINFOHEADER bi{sizeof(bi), w, -h, 1, 32, BI_RGB};
+  BITMAPFILEHEADER bf{0x4D42, 0, 0, 0, sizeof(bf) + sizeof(bi)};
+  std::ofstream f(g_dump / (name + ".bmp"), std::ios::binary);
+  f.write(reinterpret_cast<char*>(&bf), sizeof(bf));
+  f.write(reinterpret_cast<char*>(&bi), sizeof(bi));
+  f.write(reinterpret_cast<const char*>(px), static_cast<std::streamsize>(w) * h * 4);
+}
+
+// 面板范围内的平均色与亮度极差（文字要能从底板上看出来）
+struct Stats { double r = 0, g = 0, b = 0, range = 0; };
+Stats Region(const Preview& p, int x0, int y0, int x1, int y1) {
+  Stats s;
+  double lo = 1e9, hi = 0;
+  for (int y = y0; y < y1; ++y) {
+    for (int x = x0; x < x1; ++x) {
+      const uint8_t* c = &p.pbgra[(static_cast<size_t>(y) * p.full_w + x) * 4];
+      s.b += c[0], s.g += c[1], s.r += c[2];
+      if (c[3] < 250) continue;
+      const double luma = 0.0722 * c[0] + 0.7152 * c[1] + 0.2126 * c[2];
+      lo = std::min(lo, luma), hi = std::max(hi, luma);
+    }
+  }
+  const double n = static_cast<double>(x1 - x0) * (y1 - y0);
+  s.r /= n, s.g /= n, s.b /= n;
+  s.range = hi - lo;
+  return s;
+}
+
+Stats Panel(const Preview& p) {
+  return Region(p, p.panel_x, p.panel_y, p.panel_x + p.panel_w, p.panel_y + p.panel_h);
+}
+
+double Ms(std::chrono::steady_clock::time_point t) {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+}
+
+void WriteText(const fs::path& p, const std::string& s) { std::ofstream(p, std::ios::binary) << s; }
+
+int Run(const fs::path& themes, const fs::path& temp) {
+  std::error_code ec;
+  fs::remove_all(temp, ec);
+  const fs::path scenes = temp / "scenes";
+  fs::create_directories(scenes);
+  const std::wstring user = temp.wstring();
+  auto cache = std::make_shared<tip::CandidateSkin::Cache>();
+  auto preview = [&](const AppearanceConfig& ap, Preview& out, UINT dpi = 144) {
+    CandidateRenderer r(L"", cache);
+    return r.RenderPreview(ap, user, dpi, false, Sample(), out);
+  };
+
+  Preview plain;
+  AppearanceConfig base;
+  CHECK(preview(base, plain) && !plain.animated && !plain.scene_failed);
+  Dump("plain", plain.full_w, plain.full_h, plain.pbgra.data());
+
+  // 找不到主题：与普通样式逐像素相同，并如实报告
+  AppearanceConfig ap;
+  ap.scene_theme = "missing";
+  Preview got;
+  CHECK(preview(ap, got) && got.scene_failed && !got.animated && got.pbgra == plain.pbgra);
+  ap.scene_theme = "../secret";
+  CHECK(preview(ap, got) && got.scene_failed && got.pbgra == plain.pbgra);
+
+  int count = 0;
+  for (const auto& e : fs::directory_iterator(themes)) {
+    if (e.path().extension() == ".json" || e.path().extension() == ".glb") fs::copy_file(e.path(), scenes / e.path().filename());
+  }
+  for (const auto& e : fs::directory_iterator(themes)) {
+    if (e.path().extension() != ".json") continue;
+    ++count;
+    const std::string id = e.path().stem().string();
+    for (const char* tpl : {"classic", "card_grid", "pill", "minimal_inline"}) {
+      AppearanceConfig c;
+      c.scene_theme = id;
+      c.render_template = tpl;
+      // 用户原来的底色、阴影和描边不得透出来
+      c.shadow_mode = tip::ShadowMode::kCustom;
+      c.border_width = 4;
+      CHECK(preview(c, got) && !got.scene_failed);
+      AppearanceConfig p = c;
+      p.scene_theme.clear();
+      p.border_width = 0;
+      Preview flat;
+      CHECK(preview(p, flat));
+      CHECK(got.panel_w == flat.panel_w && got.panel_h == flat.panel_h);  // 只换画法，不动布局
+      const Stats a = Panel(got), b = Panel(flat);
+      CHECK(std::fabs(a.r - b.r) + std::fabs(a.g - b.g) + std::fabs(a.b - b.b) > 6);
+      CHECK(a.range > 90);
+      // 选中项的文字单独看：只取它中间一条，避开下划线和边缘
+      const int cx = got.panel_x + got.panel_w / 8, cy = got.panel_y + got.panel_h / 2;
+      CHECK(Region(got, cx, cy - 8, cx + got.panel_w / 12, cy + 8).range > 90);
+      Dump(id + "_" + tpl, got.full_w, got.full_h, got.pbgra.data());
+    }
+  }
+  CHECK(count >= 3);
+  for (const auto& e : fs::directory_iterator(themes)) {
+    if (e.path().extension() != ".json") continue;
+    AppearanceConfig c;
+    c.scene_theme = e.path().stem().string();
+    c.show_preedit = true;
+    CHECK(preview(c, got) && !got.scene_failed);
+    Dump(c.scene_theme + "_preedit", got.full_w, got.full_h, got.pbgra.data());
+    c.vertical = true;
+    CHECK(preview(c, got) && !got.scene_failed);
+    Dump(c.scene_theme + "_vertical", got.full_w, got.full_h, got.pbgra.data());
+  }
+
+  // 改了文件就重读；写坏时保留上一次的样子并报告；用户目录优先于安装目录
+  ap.scene_theme = "live";
+  const std::string body = R"({"version":1,"name":"t","materials":{"a":{"base":"#%"}},"slots":{"panel":{"material":"a"}},
+    "ambient":{"color":"#FFFFFF","intensity":0.6}})";
+  auto write = [&](const char* color) {
+    std::string s = body;
+    s.replace(s.find('%'), 1, color);
+    WriteText(scenes / "live.json", s);
+  };
+  write("803010");
+  Preview red, blue, broken;
+  CHECK(preview(ap, red) && !red.scene_failed && !red.animated);
+  Sleep(300);
+  write("103080");
+  CHECK(preview(ap, blue) && !blue.scene_failed);
+  CHECK(Panel(red).r > Panel(red).b + 20 && Panel(blue).b > Panel(blue).r + 20);
+  Sleep(300);
+  WriteText(scenes / "live.json", "{\"version\":1,");
+  CHECK(preview(ap, broken) && broken.scene_failed && broken.pbgra == blue.pbgra);
+
+  // 候选窗的绘制入口：共享内存、中英提示、动画定时器、跨连接复用
+  auto surface = std::make_unique<render::Surface>();
+  auto write_config = [&](const std::string& id) {
+    WriteText(temp / "suzu_appearance.json", "{\"theme\":\"light\",\"scene_theme\":\"" + id + "\"}");
+  };
+  auto read = [&](uint32_t id, std::vector<uint8_t>& px, render::Layout& l) {
+    DWORD last = 0;
+    return render::Copy(*surface, last, id, l, [&](UINT w, UINT h) {
+      px.resize(static_cast<size_t>(w) * h * 4);
+      return static_cast<void*>(px.data());
+    });
+  };
+  std::vector<uint8_t> px;
+  render::Layout l{};
+  for (const char* id : {"paper_light", "crystal"}) {
+    write_config(id);
+    CandidateRenderer r(user, cache);
+    CHECK(r.Draw(*surface, 9, {144, 1, 3840}, {}) && read(9, px, l));
+    Dump(std::string("toast_") + id, l.width, l.height, px.data());
+  }
+  write_config("frosted_glass");
+  {
+    CandidateRenderer r(user, cache);
+    CHECK(r.Draw(*surface, 1, {192, 0, 3840}, Sample()) && r.MayAnimate());
+    CHECK(read(1, px, l));
+    // 会动的主题由定时器继续出帧，画布大小不变
+    const DWORD seq = surface->sequence;
+    const auto start = std::chrono::steady_clock::now();
+    while (Ms(start) < 1000) {
+      MsgWaitForMultipleObjectsEx(0, nullptr, 50, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+      MSG m;
+      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    }
+    const double fps = (surface->sequence - seq) / 2 * 1000.0 / Ms(start);
+    std::printf("animation %.1f fps\n", fps);
+    CHECK(fps > 24 && fps < 40);
+    render::Layout l2{};
+    CHECK(read(1, px, l2) && l2.width == l.width && l2.height == l.height && l2.left == l.left && l2.top == l.top);
+    CHECK(r.Draw(*surface, 2, {192, 1, 3840}, {}) && !r.MayAnimate());
+    CHECK(read(2, px, l));
+    Dump("toast_frosted_glass", l.width, l.height, px.data());
+  }
+  write_config("live_none");
+  {
+    CandidateRenderer r(user, cache);
+    CHECK(r.Draw(*surface, 3, {192, 0, 3840}, Sample()) && !r.MayAnimate());
+  }
+
+  // 耗时：200% 缩放，每次换选中项（几何重算）；含文字绘制与写入共享内存
+  std::vector<std::string> ids{""};
+  for (const auto& e : fs::directory_iterator(themes)) {
+    if (e.path().extension() == ".json") ids.push_back(e.path().stem().string());
+  }
+  for (const std::string& id : ids) {
+    write_config(id);
+    std::vector<double> open, move;
+    uint32_t req = 100;
+    for (int i = 0; i < 12; ++i) {  // 每次上屏后重新打开候选窗都是新连接
+      CandidateRenderer r(user, cache);
+      auto t = std::chrono::steady_clock::now();
+      CHECK(r.Draw(*surface, ++req, {192, 0, 3840}, Sample()));
+      open.push_back(Ms(t));
+      for (int k = 1; k < 5; ++k) {
+        t = std::chrono::steady_clock::now();
+        CHECK(r.Draw(*surface, ++req, {192, 0, 3840}, Sample(k)));
+        move.push_back(Ms(t));
+      }
+    }
+    CHECK(read(req, px, l));
+    std::sort(open.begin(), open.end());
+    std::sort(move.begin(), move.end());
+    std::printf("%-14s %4ux%-3u open p50=%.1fms max=%.1fms  select p50=%.1fms p95=%.1fms\n",
+                id.empty() ? "(plain)" : id.c_str(), l.width, l.height, open[6], open.back(),
+                move[move.size() / 2], move[move.size() * 95 / 100]);
+  }
+  fs::remove_all(temp, ec);
+  return 0;
+}
+
+}  // namespace
+
+int wmain(int argc, wchar_t** argv) {
+  if (argc < 3) return 2;
+  if (argc > 3) g_dump = argv[3];
+  if (FAILED(CoInitialize(nullptr))) return 2;
+  const int rc = Run(argv[1], argv[2]);
+  CoUninitialize();
+  return rc;
+}

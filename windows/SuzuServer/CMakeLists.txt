@@ -7,6 +7,7 @@ add_library(suzu_renderer STATIC
   src/candidate_renderer_appearance.cpp
   src/celestial_orrery.cpp
   src/candidate_window_helpers.cpp
+  src/scene_library.cpp
   src/skin_geometry.cpp
   src/render_service.cpp
 )

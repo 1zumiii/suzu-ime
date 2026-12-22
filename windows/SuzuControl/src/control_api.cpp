@@ -364,6 +364,7 @@ int32_t suzu_win_control_render_preview(
   out_result->panel_h = 0;
   out_result->pbgra_pixels = nullptr;
   out_result->pbgra_size = 0;
+  out_result->flags = 0;
 
   try {
     suzu::win::tip::AppearanceConfig ap{};
@@ -430,6 +431,8 @@ int32_t suzu_win_control_render_preview(
     out_result->panel_h = pv.panel_h;
     out_result->pbgra_pixels = buf;
     out_result->pbgra_size = static_cast<uint32_t>(pv.pbgra.size());
+    out_result->flags = (pv.animated ? SUZU_CONTROL_PREVIEW_ANIMATED : 0u) |
+                        (pv.scene_failed ? SUZU_CONTROL_PREVIEW_SCENE_FAILED : 0u);
     return SUZU_CONTROL_OK;
   } catch (...) {
     return SUZU_CONTROL_INTERNAL_ERROR;

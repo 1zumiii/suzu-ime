@@ -64,6 +64,7 @@ public sealed partial class AppearanceViewModel
     private void NotifySummaries()
     {
         OnPropertyChanged(nameof(FontSummary));
+        OnPropertyChanged(nameof(SceneSummary));
         OnPropertyChanged(nameof(ShadowSummary));
         OnPropertyChanged(nameof(BackgroundSummary));
         OnPropertyChanged(nameof(WidgetSummary));
@@ -72,6 +73,7 @@ public sealed partial class AppearanceViewModel
 
     private static readonly Dictionary<string, string[]> KeyProperties = new()
     {
+        ["scene_theme"] = new[] { nameof(SceneIndex) },
         ["border_color"] = new[] { nameof(BorderColor) },
         ["border_width"] = new[] { nameof(BorderWidth) },
         ["border_per_side"] = new[] { nameof(BorderPerSide), nameof(BorderUniform) },

@@ -34,11 +34,14 @@ namespace suzu::win::tip {
 class CandidateRenderer {
  public:
   CandidateRenderer(const std::wstring& dir, const std::shared_ptr<CandidateSkin::Cache>& cache)
-      : user_dir_(dir), skin_(cache), anim_epoch_ms_(cache->epoch) {}
-  void Preload() { ReloadAppearanceIfNeeded(); }
+      : user_dir_(dir), shared_(cache), skin_(cache), anim_epoch_ms_(cache->epoch) {}
+  void Preload() {
+    ReloadAppearanceIfNeeded();
+    SyncScene(user_dir_);
+  }
   bool Visible() const { return visible_; }
   bool MayAnimate() const {
-    return appearance_.decorations_enabled || !appearance_.experimental_shader.empty();
+    return appearance_.decorations_enabled || LiveBackdrop();
   }
   ~CandidateRenderer();
 
@@ -55,6 +58,8 @@ class CandidateRenderer {
     int panel_y = 0;
     int panel_w = 0;
     int panel_h = 0;
+    bool animated = false;      // 底板持续变化，需要按帧重画
+    bool scene_failed = false;  // 选了场景主题但读不出来
     std::vector<uint8_t> pbgra;
   };
 
@@ -88,6 +93,20 @@ class CandidateRenderer {
   bool EnsureTextFormat(UINT dpi);
   void ReloadAppearanceIfNeeded();
   void ReleaseTextCache();
+
+  // 场景主题：底板、选中框、描边和阴影由 core/render 的场景渲染画成位图垫在最下面，
+  // 文字、边缘装饰和挂件仍由本类画。
+  void SyncScene(const std::wstring& user_dir);
+  void ApplyScene(suzu::render::Appearance& ap) const;
+  const suzu::render::DisplayList& ActiveList() const {
+    return toast_mode_ ? toast_list_ : render_session_.CurrentList();
+  }
+  bool DrawScene(double elapsed);
+  // 底板自己在动（场景里有运动，或实验光场）
+  bool LiveBackdrop() const {
+    return !toast_mode_ && (scene_ != nullptr ? scene_->Animated()
+                                              : !appearance_.experimental_shader.empty());
+  }
 
   // DirectWrite 测量回调：同步建立并缓存 IDWriteTextLayout，供 Render() 直接复用来画。
   suzu::render::TextMetrics MeasureText(std::string_view utf8,
@@ -165,10 +184,16 @@ class CandidateRenderer {
   bool appearance_loaded_ = false;
   ULONGLONG last_appearance_check_ms_ = 0;
   ULONGLONG last_skin_check_ms_ = 0;
+  const std::shared_ptr<CandidateSkin::Cache> shared_;
+  std::shared_ptr<const suzu::render::SceneTheme> scene_;
+  std::unique_ptr<SceneCanvas> scene_canvas_;
+  bool scene_failed_ = false;
+  suzu::render::DisplayList toast_list_;  // 场景主题下的中/英提示：只有一块面板
   // 个性装饰的图片；动画从 anim_epoch_ms_ 起算
   CandidateSkin skin_;
   ULONGLONG anim_epoch_ms_ = 0;
   bool anim_timer_ = false;
+  bool anim_live_ = false;  // 定时器正按底板动画的固定间隔走
   int last_scroll_px_ = -1;
   size_t last_widget_frame_ = 0;
   // 复用分层窗口的离屏 DIB 与内存 DC（W4），尺寸不变时不重复分配

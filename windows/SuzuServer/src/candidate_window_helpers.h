@@ -45,6 +45,8 @@ struct Palette {
 };
 
 Palette BuiltinPalette(bool dark) noexcept;
-IDWriteFontCollection* LoadBundledFonts(IDWriteFactory* factory, HINSTANCE module_instance);
+// 安装目录 share 下的文件或目录，不存在时返回空串。服务在安装根目录，设置程序在 settings 子目录。
+std::wstring FindSharedPath(const wchar_t* relative);
+IDWriteFontCollection* LoadBundledFonts(IDWriteFactory* factory);
 
 }  // namespace suzu::win::tip

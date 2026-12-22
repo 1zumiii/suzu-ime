@@ -304,7 +304,10 @@ void DrawLiquidPrismBorder(ID2D1RenderTarget* rt,
 
 }  // namespace
 
-CandidateRenderer::~CandidateRenderer() { Destroy(); }
+CandidateRenderer::~CandidateRenderer() {
+  Destroy();
+  shared_->scenes.Return(std::move(scene_canvas_));
+}
 
 bool CandidateRenderer::EnsureCreated() {
   if (d2d_ == nullptr) {
@@ -336,7 +339,7 @@ bool CandidateRenderer::EnsureTextFormat(UINT dpi) {
   const float desired_font = std::clamp(appearance_.font_size, 12.0f, 24.0f);
   if (!bundled_fonts_tried_) {
     bundled_fonts_tried_ = true;
-    bundled_fonts_ = LoadBundledFonts(dwrite_, GetModuleHandleW(nullptr));
+    bundled_fonts_ = LoadBundledFonts(dwrite_);
     if (bundled_fonts_ != nullptr && FAILED(dwrite_->GetSystemFontCollection(&system_fonts_))) {
       system_fonts_ = nullptr;
     }
@@ -515,12 +518,14 @@ void CandidateRenderer::Update(const protocol::SnapshotResponse& snapshot) {
     return;
   }
   RefreshDarkMode();
+  SyncScene(user_dir_);
   if (!EnsureTextFormat(dpi_)) return;
   ReleaseTextCache();
 
   const Palette pal = ResolvePalette(appearance_, dark_);
-  const suzu::render::Appearance render_ap =
+  suzu::render::Appearance render_ap =
       ToRenderAppearance(appearance_, pal, scale_, work_width_);
+  ApplyScene(render_ap);
 
   suzu::render::CandidateSnapshot render_snap{};
   render_snap.highlighted = snapshot.highlighted;
@@ -568,6 +573,7 @@ void CandidateRenderer::ShowModeToast(bool ascii_mode) {
   if (!EnsureCreated()) return;
   ReloadAppearanceIfNeeded();
   RefreshDarkMode();
+  SyncScene(user_dir_);
   if (!EnsureTextFormat(dpi_)) return;
   ReleaseTextCache();
   toast_mode_ = true;
@@ -590,6 +596,17 @@ void CandidateRenderer::ShowModeToast(bool ascii_mode) {
   toast_y_ = (box_h - tm.height) * 0.5f;
   width_ = static_cast<int>(std::ceil(box_w));
   height_ = static_cast<int>(std::ceil(box_h));
+  if (scene_ != nullptr) {
+    toast_list_ = {};
+    toast_list_.canvas_w = toast_list_.panel_w = width_;
+    toast_list_.canvas_h = toast_list_.panel_h = height_;
+    suzu::render::DrawCommand panel{};
+    panel.layer = suzu::render::RenderLayer::kPanelFill;
+    panel.rect = suzu::render::RectF{0, 0, static_cast<float>(width_), static_cast<float>(height_)};
+    panel.radius = std::min(std::clamp(appearance_.corner_radius, 0.0f, 16.0f) * s,
+                            std::min(panel.rect.right, panel.rect.bottom) * 0.5f);
+    toast_list_.commands.push_back(panel);
+  }
 
   UpdateCanvas();
   Render();
@@ -609,7 +626,7 @@ void CandidateRenderer::Destroy() {
     }
   }
   ReleaseTextCache();
-  anim_timer_ = false;
+  anim_timer_ = anim_live_ = false;
   skin_.ReleaseDeviceResources();
   SafeRelease(rt_);
   ReleaseDib();
@@ -747,6 +764,31 @@ void CandidateRenderer::ReleaseDib() noexcept {
   dib_h_ = 0;
 }
 
+bool CandidateRenderer::DrawScene(double elapsed) {
+  if (scene_ == nullptr) return false;
+  SceneCanvas& c = *scene_canvas_;
+  const suzu::render::DisplayList& dl = ActiveList();
+  if (!suzu::render::BuildScene(dl, *scene_, scale_, elapsed, c.frame) ||
+      !c.renderer.Render(c.frame.scene, c.pixels)) {
+    return false;
+  }
+  const UINT w = static_cast<UINT>(c.frame.scene.width);
+  const UINT h = static_cast<UINT>(c.frame.scene.height);
+  ID2D1Bitmap* bitmap = nullptr;
+  if (FAILED(rt_->CreateBitmap(D2D1::SizeU(w, h), c.pixels.data(), w * 4,
+                               D2D1::BitmapProperties(D2D1::PixelFormat(
+                                   DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)),
+                               &bitmap))) {
+    return false;
+  }
+  const float x = -static_cast<float>(c.frame.origin_x + dl.panel_x);
+  const float y = -static_cast<float>(c.frame.origin_y + dl.panel_y);
+  rt_->DrawBitmap(bitmap, D2D1::RectF(x, y, x + w, y + h), 1.0f,
+                  D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+  bitmap->Release();
+  return true;
+}
+
 void CandidateRenderer::Render() {
   if (hwnd_ == nullptr || d2d_ == nullptr || width_ <= 0 || height_ <= 0) {
     return;
@@ -777,6 +819,12 @@ void CandidateRenderer::Render() {
   last_widget_frame_ = (has_rows_ && !toast_mode_ && skin_.HasWidget())
                            ? skin_.WidgetFrameIndex(elapsed)
                            : 0;
+
+  // 提示框的文字颜色；场景主题指定了就用它的
+  suzu::render::Palette toast_colors{};
+  toast_colors.text = ToRgba(pal.text);
+  toast_colors.preedit = ToRgba(pal.preedit);
+  if (scene_ != nullptr) scene_->ApplyTextColors(toast_colors);
 
   const suzu::render::DisplayList& dl = render_session_.CurrentList();
   const float dl_ox = -static_cast<float>(dl.panel_x);
@@ -819,7 +867,10 @@ void CandidateRenderer::Render() {
     ID2D1SolidColorBrush* brush = nullptr;
     rt_->BeginDraw();
     rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
-    const bool allow_ct = (toast_mode_ ? (pal.bg.a >= 1.0f) : dl.allow_cleartype) && SystemClearType();
+    const bool opaque = scene_ != nullptr ? scene_->panel.enabled && scene_->panel.material.opacity >= 1.0f
+                        : toast_mode_     ? pal.bg.a >= 1.0f
+                                          : dl.allow_cleartype;
+    const bool allow_ct = opaque && SystemClearType();
     rt_->SetTextAntialiasMode(allow_ct ? D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE
                                        : D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     rt_->SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(margin_left_),
@@ -845,28 +896,32 @@ void CandidateRenderer::Render() {
         }
       };
 
+      const bool scene = DrawScene(elapsed);
+
       if (toast_mode_) {
-        if (ap.shadow_mode == ShadowMode::kSystem) {
-          draw_system_shadow();
-        } else if (ap.shadow_mode == ShadowMode::kCustom) {
-          draw_custom_shadow(0, ap.shadow, 0, 0, w, h, radius);
+        if (!scene) {
+          if (ap.shadow_mode == ShadowMode::kSystem) {
+            draw_system_shadow();
+          } else if (ap.shadow_mode == ShadowMode::kCustom) {
+            draw_custom_shadow(0, ap.shadow, 0, 0, w, h, radius);
+          }
+          brush->SetColor(pal.bg);
+          rt_->FillRoundedRectangle(
+              D2D1::RoundedRect(D2D1::RectF(0, 0, w, h), radius, radius), brush);
+          brush->SetColor(pal.border);
+          rt_->DrawRoundedRectangle(
+              D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f),
+                                std::max(0.0f, radius - 0.5f),
+                                std::max(0.0f, radius - 0.5f)),
+              brush, 1.0f);
         }
-        brush->SetColor(pal.bg);
-        rt_->FillRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(0, 0, w, h), radius, radius), brush);
-        brush->SetColor(pal.border);
-        rt_->DrawRoundedRectangle(
-            D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f),
-                              std::max(0.0f, radius - 0.5f),
-                              std::max(0.0f, radius - 0.5f)),
-            brush, 1.0f);
         if (toast_layout_ != nullptr) {
-          brush->SetColor(toast_chinese_ ? pal.preedit : pal.text);
+          brush->SetColor(ToD2D(toast_chinese_ ? toast_colors.preedit : toast_colors.text));
           rt_->DrawTextLayout(D2D1::Point2F(std::round(toast_x_), std::round(toast_y_)),
                               toast_layout_, brush,
                               D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }
-      } else if (ap.experimental_shader == "celestial_orrery") {
+      } else if (!scene && ap.experimental_shader == "celestial_orrery") {
         // 「天界仪轨 · Celestial Orrery」空间深度分层管线：
         // 1) 后景星雾 + 旋转双星环后半段 + 36 道香槟金刻度 + Syzygy 后半流光
         DrawOrreryBackLayer(d2d_, rt_, brush, w, h, elapsed, s);
@@ -920,6 +975,7 @@ void CandidateRenderer::Render() {
       } else {
         // 消费 suzu::render::DisplayList 指令流
         for (const suzu::render::DrawCommand& cmd : dl.commands) {
+          if (scene && suzu::render::SceneConsumes(cmd)) continue;
           switch (cmd.kind) {
             case suzu::render::DrawOpKind::kDrawShadow:
               if (cmd.layer == suzu::render::RenderLayer::kBackdrop) {
@@ -1089,7 +1145,9 @@ void CandidateRenderer::Render() {
         }
 
         // 自上而下：面板描边（或实时流光霓虹边）、九宫格边缘花边、顶层挂件
-        if (ap.experimental_shader == "liquid_prism") {
+        if (scene) {
+          // 边缘由场景的倒角和受光表现，不再描边
+        } else if (ap.experimental_shader == "liquid_prism") {
           DrawLiquidPrismBorder(rt_, w, h, radius, elapsed, s);
         } else if (ap.HasBorder()) {
           brush->SetColor(Hex(ap.border_color));
@@ -1141,13 +1199,15 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
   dark_ = (appearance_.theme == ThemeMode::kDark) ||
           (appearance_.theme == ThemeMode::kSystem && system_dark);
   skin_.BeginSync(appearance_, skin_user_dir, nullptr, 0, /*synchronous=*/true);
+  SyncScene(skin_user_dir);
 
   if (!EnsureTextFormat(dpi_)) return false;
   ReleaseTextCache();
 
   const Palette pal = ResolvePalette(appearance_, dark_);
-  const suzu::render::Appearance render_ap =
+  suzu::render::Appearance render_ap =
       ToRenderAppearance(appearance_, pal, scale_, 0);
+  ApplyScene(render_ap);
 
   suzu::render::CandidateSnapshot render_snap{};
   render_snap.highlighted = snapshot.highlighted;
@@ -1196,6 +1256,8 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
   out.panel_y = margin_top_;
   out.panel_w = width_;
   out.panel_h = height_;
+  out.animated = LiveBackdrop();
+  out.scene_failed = scene_failed_;
   out.pbgra.resize(bytes);
   std::memcpy(out.pbgra.data(), bits_, bytes);
   return true;

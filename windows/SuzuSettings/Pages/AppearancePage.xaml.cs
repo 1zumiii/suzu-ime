@@ -72,10 +72,13 @@ public sealed partial class AppearancePage : Page
         UpdatePreviewAnimTimer();
     }
 
+    /// <summary>上一帧预览的底板是否在动（场景里有运动，或实验光场），由原生渲染器给出。</summary>
+    private bool _previewAnimated;
+
     private void UpdatePreviewAnimTimer()
     {
         bool shouldAnimate = NativePreviewRenderer.IsAvailable && ViewModel is not null &&
-            (!string.IsNullOrEmpty(ViewModel.ToSettings().Extras.Get("experimental_shader") as string) ||
+            (_previewAnimated ||
              (ViewModel.DecorationsEnabled && ViewModel.ToSettings().Extras.Flag("background_scroll")));
         if (!shouldAnimate)
         {
@@ -148,6 +151,12 @@ public sealed partial class AppearancePage : Page
         NativePreviewImage.Height = frame.FullHeight / scale;
         NativePreviewHost.Visibility = Visibility.Visible;
         FallbackPreviewHost.Visibility = Visibility.Collapsed;
+        vm.SceneFailed = frame.SceneFailed;
+        if (_previewAnimated != frame.Animated)
+        {
+            _previewAnimated = frame.Animated;
+            UpdatePreviewAnimTimer();
+        }
     }
 
     /// <summary>“跟随系统”时预览按设置程序当前的深浅色画。</summary>

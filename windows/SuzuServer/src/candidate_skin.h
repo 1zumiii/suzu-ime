@@ -22,6 +22,7 @@
 
 #include "appearance_config.h"
 #include "skin_geometry.h"
+#include "scene_library.h"
 
 namespace suzu::win::tip {
 
@@ -152,6 +153,7 @@ class CandidateSkin {
     std::mutex mu;
     std::array<std::shared_ptr<Entry>, 3 + kFramePieceCount> entries{};
     const ULONGLONG epoch = GetTickCount64();
+    SceneLibrary scenes;
   };
 
  private:

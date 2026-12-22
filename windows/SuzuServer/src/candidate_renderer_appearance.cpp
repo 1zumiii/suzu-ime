@@ -80,6 +80,23 @@ void CandidateRenderer::ReloadAppearanceIfNeeded() {
   skin_.BeginSync(appearance_, user_dir_, hwnd_, kMsgSkinReady);
 }
 
+void CandidateRenderer::SyncScene(const std::wstring& user_dir) {
+  const SceneLibrary::Result r = shared_->scenes.Load(user_dir, appearance_.scene_theme);
+  scene_ = r.theme;
+  scene_failed_ = r.failed;
+  if (scene_ != nullptr && scene_canvas_ == nullptr) scene_canvas_ = shared_->scenes.Borrow();
+  if (scene_ == nullptr) scene_canvas_.reset();
+}
+
+void CandidateRenderer::ApplyScene(suzu::render::Appearance& ap) const {
+  if (scene_ == nullptr) return;
+  scene_->ApplyTextColors(ap.palette);
+  // 极简模板拿高亮底色写选中文字；普通皮肤的这个颜色在场景底板上不保证看得清
+  ap.palette.hl_bg = ap.palette.text;
+  ap.shadow_mode = suzu::render::ShadowMode::kNone;
+  ap.highlight_shadow = false;
+}
+
 void CandidateRenderer::UpdateCanvas() {
   const AppearanceConfig& ap = appearance_;
   const float s = scale_;
@@ -87,18 +104,28 @@ void CandidateRenderer::UpdateCanvas() {
   const float h = static_cast<float>(height_);
   const skin::RectF panel{0, 0, w, h};
   skin::RectF canvas = panel;
-  sys_shadow_ = ap.shadow_mode == ShadowMode::kSystem
+  const bool scene = scene_ != nullptr;
+  sys_shadow_ = !scene && ap.shadow_mode == ShadowMode::kSystem
                     ? static_cast<int>(std::ceil(kShadowSize * s))
                     : 0;
   const float e = static_cast<float>(sys_shadow_);
   canvas = skin::Union(canvas, skin::RectF{-e, -e, w + e, h + e});
-  if (ap.shadow_mode == ShadowMode::kCustom && (ap.shadow.color & 0xFF) != 0) {
+  if (scene) {
+    // 投影和模型的外扩由场景按几何算出，不随动画变化
+    suzu::render::SceneFrame& f = scene_canvas_->frame;
+    const suzu::render::DisplayList& dl = ActiveList();
+    if (suzu::render::BuildScene(dl, *scene_, s, 0.0, f)) {
+      const float l = -static_cast<float>(f.origin_x + dl.panel_x);
+      const float t = -static_cast<float>(f.origin_y + dl.panel_y);
+      canvas = skin::Union(canvas, skin::RectF{l, t, l + f.scene.width, t + f.scene.height});
+    }
+  } else if (ap.shadow_mode == ShadowMode::kCustom && (ap.shadow.color & 0xFF) != 0) {
     canvas = skin::Union(canvas, skin::ShadowExtent(panel, ap.shadow.radius * s,
                                                     ap.shadow.spread * s,
                                                     ap.shadow.offset_x * s,
                                                     ap.shadow.offset_y * s));
   }
-  if (ap.experimental_shader == "celestial_orrery" && !toast_mode_) {
+  if (!scene && ap.experimental_shader == "celestial_orrery" && !toast_mode_) {
     // 给悬浮 3D 八面体晶体与外扩倾斜金属星环留足空间，突破矩形边界
     const float ox = 36.0f * s;
     const float ot = 32.0f * s;
@@ -123,9 +150,16 @@ double CandidateRenderer::AnimationElapsed() const noexcept {
 void CandidateRenderer::UpdateAnimationTimer() {
   if (hwnd_ == nullptr) return;
   UINT ms = 0;
-  if (visible_ && !toast_mode_ && !appearance_.experimental_shader.empty()) {
-    ms = 33;  // 实时实验光场 / 流光边框：30fps 丝滑驱动，隐藏即停
-  } else if (appearance_.decorations_enabled && visible_) {
+  if (visible_ && LiveBackdrop()) {
+    // 会动的场景 / 实时实验光场，约 32 fps，隐藏即停。系统定时器按 15.6 ms 取整，取两格；
+    // 已在走就不重设：每帧画完再重新计时会多等一格，掉到 20 fps
+    if (anim_live_) return;
+    SetTimer(hwnd_, kAnimTimerId, 30, nullptr);
+    anim_timer_ = anim_live_ = true;
+    return;
+  }
+  anim_live_ = false;
+  if (appearance_.decorations_enabled && visible_) {
     const bool widget = has_rows_ && !toast_mode_ && skin_.HasWidget();
     ms = skin_.NextFrameDelayMs(appearance_, widget, AnimationElapsed(), scale_);
   }
@@ -155,7 +189,7 @@ bool CandidateRenderer::HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LP
   if (msg == WM_TIMER && wparam == kAnimTimerId) {
     if (visible_) {
       const double elapsed = AnimationElapsed();
-      const bool live_shader = !toast_mode_ && !appearance_.experimental_shader.empty();
+      const bool live_shader = LiveBackdrop();
       const int cur_scroll =
           skin_.ScrollPixelOffset(appearance_, static_cast<float>(width_),
                                   static_cast<float>(height_), elapsed, scale_);
@@ -168,7 +202,7 @@ bool CandidateRenderer::HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LP
       UpdateAnimationTimer();
     } else {
       KillTimer(hwnd, kAnimTimerId);
-      anim_timer_ = false;
+      anim_timer_ = anim_live_ = false;
     }
     result = 0;
     return true;

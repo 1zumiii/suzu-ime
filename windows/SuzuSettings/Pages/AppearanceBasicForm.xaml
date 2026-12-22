@@ -60,6 +60,20 @@
             </StackPanel>
         </ui:FoldCard>
 
+        <ui:FoldCard Title="场景" FoldId="appearance.scene"
+                     Summary="{x:Bind ViewModel.SceneSummary, Mode=OneWay}">
+            <StackPanel Spacing="10">
+                <ui:SettingRow Title="场景主题" Description="启用后，底板、描边、阴影和文字颜色由场景决定。">
+                    <ComboBox Width="200"
+                              ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
+                              SelectedIndex="{x:Bind ViewModel.SceneIndex, Mode=TwoWay}" />
+                </ui:SettingRow>
+                <TextBlock Text="场景文件缺失或有误，已按普通样式显示。" TextWrapping="Wrap"
+                           Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                           Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneFailed), Mode=OneWay}" />
+            </StackPanel>
+        </ui:FoldCard>
+
         <ui:FoldCard Title="颜色" FoldId="appearance.colors">
             <StackPanel Spacing="14">
                 <ui:SettingRow Title="配色方案" Description="改下面任一颜色会切到自定义。">

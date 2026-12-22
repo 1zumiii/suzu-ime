@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "name": "Washi Paper",
+  "name": "和纸灯",
   "materials": {
     "paper": { "base": "#FBF6EA", "roughness": 0.95, "thickness": 1.5, "grain": 0.8 },
     "card": { "base": "#A83F28", "roughness": 0.85, "thickness": 1.5, "grain": 0.5 }

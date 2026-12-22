@@ -39,6 +39,16 @@ try {
       if ($LASTEXITCODE) { throw "Render test failed ($client)" }
     }
   }
+  # 场景主题：静止的不出动画帧，会动的持续出帧
+  New-Item -ItemType Directory -Path "$root\rime\scenes" -Force | Out-Null
+  Copy-Item -Path (Join-Path $PSScriptRoot '..\..\..\core\render\themes\*') -Include '*.json','*.glb' -Destination "$root\rime\scenes"
+  foreach ($scene in @(@('paper_light',0),@('crystal',1))) {
+    Set-Content -LiteralPath "$root\rime\suzu_appearance.json" -Value ('{"scene_theme":"' + $scene[0] + '"}') -Encoding ascii
+    foreach ($client in $Clients) {
+      & $client $pipe $scene[1]
+      if ($LASTEXITCODE) { throw "Scene render test failed ($client, $($scene[0]))" }
+    }
+  }
   Copy-Item -LiteralPath "$root\rime\skins\test.png" -Destination "$root\rime\skins\widget.png"
   $skin = '{"widget_image":"widget.png","widget_size":44,"widget_y":0,"decorations_enabled":true}'
   Set-Content -LiteralPath "$root\rime\suzu_appearance.json" -Value $skin -Encoding ascii

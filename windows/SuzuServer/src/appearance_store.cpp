@@ -310,6 +310,20 @@ class Writer {
     return true;
   }
 
+  // 场景主题：scenes 目录下不含扩展名的文件名
+  bool SceneTheme(const std::string& key) {
+    std::string value;
+    if (const auto* v = FindField(kv_, key)) {
+      if (v->kind != Value::String || !IsValidFileName(v->str)) {
+        error_ = key + " 必须是场景主题的文件名";
+        return false;
+      }
+      value = v->str;
+    }
+    Emit(key, suzu::input::json::quote(value));
+    return true;
+  }
+
   // 返回读到的文件名，出错时 ok 为 false
   std::string File(const std::string& key, bool& ok) {
     ok = true;
@@ -362,6 +376,7 @@ bool WriteBasic(Writer& w, const std::string& prefix) {
     if (!w.Enum(e, prefix)) return false;
   }
   if (!w.FontFamily(prefix + "font_family")) return false;
+  if (!w.SceneTheme(prefix + "scene_theme")) return false;
   for (const NumberSpec& n : kBasicNumbers) {
     if (!w.Number(n, prefix)) return false;
   }

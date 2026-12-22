@@ -12,12 +12,23 @@
 | `materials.<名称>` | `base`（必填）、`opacity`、`roughness`（0 光滑，1 漫射）、`thickness`（0–40）、`grain`（磨砂或纸纹）、`emission`（`color`、`intensity`） |
 | `slots.panel`、`slots.item`、`slots.selected` | `material`（必填）、`shape`（`rounded` 或 `chamfer`）、`elevation`（决定投影）。`item` 仅在卡片模板中生效 |
 | `lights[]`（最多 4 盏） | `anchor`（`panel` 或 `selected`）、`position`（`[u, v, 高度]`，u、v 为锚点矩形内的比例）、`size`、`color`、`intensity`、`motion`（`amplitude`、`period` 秒） |
-| `models[]`（最多 8 个） | `file`、`anchor`、`position`（`[u, v]`）、`size`（直径）、`rotation`、`spin`（度/秒）、`layer`（`front` 或 `back`） |
+| `models[]`（最多 8 个） | `file`、`anchor`、`position`（`[u, v]`）、`offset`（`[x, y]`，再平移的固定距离，不随面板大小变）、`size`（直径）、`rotation`、`spin`（度/秒）、`layer`（`front` 或 `back`） |
 | `ambient` | `color`、`intensity` |
 | `glare` | 泛光强度，0–1 |
 | `text` | `text`、`selected`、`preedit`、`label`、`comment`、`marker`、`badge` 的颜色 |
 
 带 `emission` 的表面会自动照亮周围，无需另外配置光晕。
+
+## 安装位置
+
+Windows 候选窗和设置页从以下目录读取主题，同名时前者优先：
+
+1. `%LOCALAPPDATA%\Suzu\rime\scenes\`
+2. `<安装目录>\share\scenes\`
+
+文件名（不含 `.json`）只能使用字母、数字和 `. _ -`，写入 `suzu_appearance.json` 的 `scene_theme`。`name` 是设置页中的显示名称。修改主题或模型后，下次弹出候选窗时生效。文件有误时，设置页会给出提示；具体原因可用下面的预览命令查看。
+
+启用场景后，背景图、描边、阴影和文字颜色由场景决定，边缘装饰和挂件照常显示。
 
 ## 模型要求
 

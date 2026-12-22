@@ -127,6 +127,9 @@ struct AppearanceConfig {
   // 实际生效的每块摆法：整图模式下八块都取 frame_scale、frame_edge、frame_pixelated
   std::array<FramePart, kFramePieceCount> frame_parts;
 
+  // 场景主题的文件名（不含 .json），空为普通样式。启用后底板、描边、阴影和文字颜色由场景决定
+  std::string scene_theme;
+
   // Render Core 实验管线字段（向后兼容，默认关闭）
   std::string render_template;      // "", "classic", "pill", "card_grid", "minimal_inline"
   std::string experimental_shader;  // "", "liquid_prism"（纯实时动态光场 + 流光边框 + 微点阵）

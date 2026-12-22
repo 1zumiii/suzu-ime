@@ -82,7 +82,13 @@ typedef struct SuzuControlPreviewResult {
   // Owned premultiplied BGRA pixels (full_w * full_h * 4); release with suzu_win_control_free_bytes.
   uint8_t* pbgra_pixels;
   uint32_t pbgra_size;
+  uint32_t flags;  // SUZU_CONTROL_PREVIEW_*
 } SuzuControlPreviewResult;
+
+// The backdrop keeps moving; render again every frame while the preview is visible.
+#define SUZU_CONTROL_PREVIEW_ANIMATED 1u
+// scene_theme is set but its file is missing or invalid; the plain style was drawn instead.
+#define SUZU_CONTROL_PREVIEW_SCENE_FAILED 2u
 
 SUZU_WIN_CONTROL_API void suzu_win_control_free_string(char* str);
 SUZU_WIN_CONTROL_API void suzu_win_control_free_bytes(uint8_t* buf);

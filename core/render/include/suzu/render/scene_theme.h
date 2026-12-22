@@ -42,6 +42,7 @@ struct SceneThemeModel {
   std::shared_ptr<const Mesh> mesh;
   SceneAnchor anchor = SceneAnchor::kPanel;
   float u = 0.5f, v = 0.0f;
+  float offset_x = 0.0f, offset_y = 0.0f;  // 再平移的固定距离，dp，不随面板大小变
   float size = 24.0f;    // 直径，dp
   Vec3 rotation{};       // 弧度
   Vec3 spin{};           // 弧度/秒

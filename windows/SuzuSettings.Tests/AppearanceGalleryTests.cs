@@ -48,6 +48,45 @@ public class AppearanceGalleryTests
     }
 
     [Fact]
+    public void Scene_theme_round_trips_and_preset_clears_it()
+    {
+        AppearanceSettings s = Parse("""{"scene_theme":"frosted_glass"}""");
+        Assert.Equal("frosted_glass", s.Extras.Text("scene_theme"));
+        Assert.Contains("\"scene_theme\":\"frosted_glass\"", AppearanceFormat.Serialize(s));
+        Assert.Equal("", Parse("""{"scene_theme":"../x"}""").Extras.Text("scene_theme"));
+
+        var mac = AppearanceFormat.ToMac(s, s.Colors, new Dictionary<string, string>());
+        Assert.Equal("frosted_glass", (string)mac["sceneTheme"]!);
+
+        // 场景会盖住预设的配色，套用预设时一并取消
+        Assert.Equal("", AppearanceFormat.ApplyPreset(s, AppearancePreset.WeChat).Extras.Text("scene_theme"));
+    }
+
+    [Fact]
+    public void Scene_themes_are_listed_from_files()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "suzu-scenes-" + Guid.NewGuid().ToString("N"));
+        string user = Path.Combine(root, "user"), shared = Path.Combine(root, "shared");
+        Directory.CreateDirectory(user);
+        Directory.CreateDirectory(shared);
+        try
+        {
+            File.WriteAllText(Path.Combine(shared, "a.json"), """{"name":"内置"}""");
+            File.WriteAllText(Path.Combine(user, "a.json"), """{"name":"自制"}""");
+            File.WriteAllText(Path.Combine(shared, "broken.json"), "{");
+            File.WriteAllText(Path.Combine(shared, "bad name.json"), """{"name":"x"}""");
+            File.WriteAllText(Path.Combine(shared, "a.glb"), "");
+
+            var list = SceneThemes.List(new[] { "", user, shared, Path.Combine(root, "none") });
+            Assert.Equal(new[] { "a:自制", "broken:broken" }, list.Select(t => t.Id + ":" + t.Name).OrderBy(x => x, StringComparer.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
     public void New_fields_round_trip_and_clamp()
     {
         AppearanceSettings s = Parse("""

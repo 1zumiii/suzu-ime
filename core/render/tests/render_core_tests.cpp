@@ -666,7 +666,7 @@ void TestSceneThemeStrictAndBinding() {
   CHECK(!load(head + slots + "} x"));
   CHECK(!load(std::string(200, '[')));
   CHECK(load(head + slots +
-             R"(,"lights":[{"anchor":"selected","position":[0.5,0.5,50]}],"models":[{"file":"tri.glb","position":[0.5,0],"size":40,"spin":[0,90,0]}]})"));
+             R"(,"lights":[{"anchor":"selected","position":[0.5,0.5,50]}],"models":[{"file":"tri.glb","position":[0.5,0],"offset":[0,-10],"size":40,"spin":[0,90,0]}]})"));
   CHECK(t.Animated());
 
   // 换选中项：形状、跟随它的灯一起移动，画布外扩由投影和模型范围得出
@@ -683,7 +683,7 @@ void TestSceneThemeStrictAndBinding() {
   snap.highlighted = 1;
   CHECK(BuildScene(session.Build(snap, ap, 2.0f, measure), t, 2.0f, 0.0, second));
   CHECK(first.scene.elements.size() == 2 && first.scene.lights.size() == 1 && first.scene.models.size() == 1);
-  CHECK(first.origin_y >= 40);
+  CHECK(first.origin_y >= 60);  // 半径 40 像素，再上移 10 dp × 2
   if (first.scene.elements.size() == 2 && second.scene.elements.size() == 2) {
     const RectF& r = second.scene.elements[1].rect;
     CHECK(r.left > first.scene.elements[1].rect.left);

@@ -163,6 +163,41 @@ public class AppearanceViewModelTests
     }
 
     [Fact]
+    public async Task Scene_choice_saves_file_name_and_keeps_missing_theme()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-scene-vm-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(dir, "scenes"));
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "scenes", "mine.json"), """{"name":"自制"}""");
+            _service.Status = (ControlStatus.Ok, _service.Status.Item2! with { UserDir = dir });
+            var look = new AppearanceSettings("vertical", 20, 7, false, "system");
+            _service.Appearance = look with { Extras = look.Extras.With("scene_theme", "gone") };
+            AppearanceViewModel vm = Create();
+            vm.SaveDelay = TimeSpan.FromMilliseconds(20);
+            await vm.ActivateAsync(CancellationToken.None);
+
+            // 文件不在了：仍显示原来的选择，不自动改成“无”
+            Assert.Equal("gone", vm.SceneSummary);
+            Assert.Equal(0, _service.AppearanceSaveCount);
+
+            vm.SceneIndex = -1;   // 下拉框换列表时的中间值
+            Assert.Equal("gone", vm.SceneSummary);
+            vm.SceneIndex = vm.SceneChoices.ToList().IndexOf("自制");
+            await vm.PendingSave;
+            Assert.Equal("mine", _service.SavedAppearance!.Extras.Text("scene_theme"));
+
+            vm.SceneIndex = 0;
+            await vm.PendingSave;
+            Assert.Equal("", _service.SavedAppearance!.Extras.Text("scene_theme"));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public async Task Preset_sets_look_in_one_save_and_leaves_layout_and_fonts()
     {
         _service.Appearance = new AppearanceSettings("vertical", 20, 7, false, "system") { FontFamily = "楷体" };

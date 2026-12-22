@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "name": "Frosted Glass",
+  "name": "磨砂玻璃",
   "materials": {
     "glass": { "base": "#3A4150", "roughness": 0.42, "thickness": 5, "grain": 0.35 },
     "lamp": {

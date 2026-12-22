@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "name": "Crystal",
+  "name": "晶石",
   "materials": {
     "slab": { "base": "#2B2F55", "roughness": 0.3, "thickness": 4, "grain": 0.1 },
     "gold": { "base": "#8A6A35", "roughness": 0.25, "thickness": 4 }
@@ -13,7 +13,7 @@
     { "position": [0.3, -1, 70], "size": [40, 20], "color": "#FFF3DC", "intensity": 0.9 }
   ],
   "models": [
-    { "file": "crystal.glb", "position": [0.5, 0], "size": 34, "rotation": [12, 20, 0], "spin": [0, 40, 0] }
+    { "file": "crystal.glb", "position": [0.5, 0], "offset": [0, -12], "size": 28, "rotation": [12, 20, 0], "spin": [0, 40, 0] }
   ],
   "ambient": { "color": "#CFD4FF", "intensity": 0.4 },
   "glare": 0.2,

@@ -10,7 +10,9 @@ public sealed record NativePreviewFrame(
     int PanelY,
     int PanelWidth,
     int PanelHeight,
-    byte[] PbgraPixels);
+    byte[] PbgraPixels,
+    bool Animated,
+    bool SceneFailed);
 
 /// <summary>
 /// 调用同目录 SuzuControl.dll 中的 suzu_win_control_render_preview，
@@ -33,6 +35,7 @@ public static class NativePreviewRenderer
         public int PanelH;
         public nint PbgraPixels;
         public uint PbgraSize;
+        public uint Flags;
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -89,7 +92,8 @@ public static class NativePreviewRenderer
             byte[] pixels = new byte[res.PbgraSize];
             Marshal.Copy(res.PbgraPixels, pixels, 0, (int)res.PbgraSize);
             frame = new NativePreviewFrame(
-                res.FullW, res.FullH, res.PanelX, res.PanelY, res.PanelW, res.PanelH, pixels);
+                res.FullW, res.FullH, res.PanelX, res.PanelY, res.PanelW, res.PanelH, pixels,
+                (res.Flags & 1) != 0, (res.Flags & 2) != 0);
             return true;
         }
         catch

@@ -496,6 +496,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
             _loading = false;
         }
         RebuildFontChoices();
+        RebuildSceneChoices();
         OnPropertyChanged(nameof(DisplayColors));
         NotifyAllExtras();
     }

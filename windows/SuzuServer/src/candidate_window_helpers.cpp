@@ -10,22 +10,24 @@ namespace {
 
 // 内置候选字体：安装目录 share\fonts\LXGWNeoXiHei.ttf（霞鹜新晰黑，IPA 字体许可）
 constexpr wchar_t kBundledFamily[] = L"LXGW Neo XiHei";
-constexpr wchar_t kBundledFontFile[] = L"share\\fonts\\LXGWNeoXiHei.ttf";
-
-std::wstring BundledFontPath(HINSTANCE module_instance) {
-  HINSTANCE h = module_instance != nullptr ? module_instance : GetModuleHandleW(nullptr);
-  wchar_t buf[MAX_PATH * 2] = {};
-  const DWORD n = GetModuleFileNameW(h, buf, static_cast<DWORD>(std::size(buf)));
-  if (n == 0 || n >= std::size(buf)) return {};
-  std::wstring p(buf, n);
-  const auto slash = p.find_last_of(L"\\/");
-  if (slash == std::wstring::npos) return {};
-  p.resize(slash);  // SuzuServer.exe 位于安装根目录
-  return p + L"\\" + kBundledFontFile;
-}
+constexpr wchar_t kBundledFontFile[] = L"fonts\\LXGWNeoXiHei.ttf";
 
 }  // namespace
 
+std::wstring FindSharedPath(const wchar_t* relative) {
+  wchar_t buf[MAX_PATH * 2] = {};
+  const DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
+  if (n == 0 || n >= std::size(buf)) return {};
+  std::wstring dir(buf, n);
+  for (int up = 0; up < 2; ++up) {
+    const auto slash = dir.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) break;
+    dir.resize(slash);
+    const std::wstring path = dir + L"\\share\\" + relative;
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return path;
+  }
+  return {};
+}
 
 // 过长的文字截断，加省略号。keep_tail：保留结尾（预编辑串，光标通常在末尾）。
 // 不拆开代理对。
@@ -170,10 +172,10 @@ Palette BuiltinPalette(bool dark) noexcept {
 }
 
 // 把内置字体文件做成私有字体集合（需要 Windows 10 1703 起的 IDWriteFactory5）。失败返回 nullptr。
-IDWriteFontCollection* LoadBundledFonts(IDWriteFactory* factory, HINSTANCE module_instance) {
+IDWriteFontCollection* LoadBundledFonts(IDWriteFactory* factory) {
   if (factory == nullptr) return nullptr;
-  const std::wstring path = BundledFontPath(module_instance);
-  if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return nullptr;
+  const std::wstring path = FindSharedPath(kBundledFontFile);
+  if (path.empty()) return nullptr;
   IDWriteFactory5* f5 = nullptr;
   if (FAILED(factory->QueryInterface(__uuidof(IDWriteFactory5), reinterpret_cast<void**>(&f5)))) {
     return nullptr;

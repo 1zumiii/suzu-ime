@@ -218,9 +218,11 @@ class ThemeReader {
       const std::string at = "models[" + std::to_string(i) + "]";
       SceneThemeModel m{};
       std::string file;
-      if (!Keys(v, at, {"file", "anchor", "position", "size", "rotation", "spin", "layer"}) ||
+      if (!Keys(v, at, {"file", "anchor", "position", "offset", "size", "rotation", "spin", "layer"}) ||
           !Str(v, at, "file", file, true) || !Anchor(v, at, m.anchor) ||
-          !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&m.u, &m.v}, true) || !Num(v, at, "size", 1, 256, m.size) ||
+          !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&m.u, &m.v}, true) ||
+          !Nums<2>(v, at, "offset", {{{-200, 200}, {-200, 200}}}, {&m.offset_x, &m.offset_y}) ||
+          !Num(v, at, "size", 1, 256, m.size) ||
           !Nums<3>(v, at, "rotation", turn, {&m.rotation.x, &m.rotation.y, &m.rotation.z}) ||
           !Nums<3>(v, at, "spin", turn, {&m.spin.x, &m.spin.y, &m.spin.z}) ||
           !Choice(v, at, "layer", "front", "back", m.behind)) {
@@ -351,6 +353,8 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   for (const SceneThemeModel& m : theme.models) {
     SceneModel o{};
     if (!place(m.anchor, m.u, m.v, o.x, o.y)) continue;
+    o.x += m.offset_x * s;
+    o.y += m.offset_y * s;
     auto turn = [&](float base, float speed) {
       return static_cast<float>(std::fmod(base + static_cast<double>(speed) * elapsed_s, 6.283185307179586));
     };
