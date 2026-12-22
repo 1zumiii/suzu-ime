@@ -581,6 +581,33 @@ void TestSceneCacheAndShadow() {
   CHECK(!r.Render(s, b));
 }
 
+// 没有灯：颜色与底色完全相同，投影向下；金属上亮下暗，换材质会重画
+void TestSceneWithoutLights() {
+  using namespace suzu::render;
+  Scene s = MakeScene();
+  s.elements.pop_back();
+  s.ambient = LinearColor{1, 1, 1};
+  SceneRenderer r;
+  std::vector<uint8_t> px;
+  for (const Rgba c : {Rgba{252, 252, 253, 255}, Rgba{30, 31, 36, 255}, Rgba{59, 76, 118, 255}}) {
+    s.elements[0].material.base = ToLinear(c);
+    CHECK(r.Render(s, px));
+    CHECK(PixelAt(s, px, 200, 80, 2) == c.r && PixelAt(s, px, 200, 80, 1) == c.g && PixelAt(s, px, 200, 80, 0) == c.b);
+    CHECK(PixelAt(s, px, 200, 145, 3) == 0);
+  }
+  s.elements[0].elevation = 8;
+  CHECK(r.Render(s, px));
+  CHECK(PixelAt(s, px, 200, 145, 3) > 20 && PixelAt(s, px, 200, 145, 3) > PixelAt(s, px, 200, 15, 3));
+  CHECK(SceneElementMargin(s.elements[0], s.lights) >= 8.0f);
+  // 留边足够：投影在算出的范围外已经消失
+  const int below = 140 + static_cast<int>(SceneElementMargin(s.elements[0], s.lights));
+  CHECK(below < s.height && PixelAt(s, px, 200, below, 3) == 0);
+
+  s.elements[0].material.metal = 1.0f;
+  CHECK(r.Render(s, px) && r.LastFrameRebaked());
+  CHECK(PixelAt(s, px, 200, 30, 0) > PixelAt(s, px, 200, 130, 0) + 25);
+}
+
 void TestSceneOverlays() {
   using namespace suzu::render;
   Scene s = MakeScene();
@@ -816,6 +843,16 @@ void TestSceneThemeStrictAndBinding() {
   CHECK(std::fabs(u.lights[0].color.r - t.lights[0].color.r * 0.5f) < 1e-5f);
   CHECK(!(adj == SceneAdjust{}) && adj == adj);
 
+  // 颜色跟随用户：总是换成给定的颜色，不透明度与材质自己的相乘
+  CHECK(!t.user_colors && !load(head + slots + R"(,"colors":"mine"})") && err.find("colors") != std::string::npos);
+  CHECK(load(R"({"version":1,"name":"u","colors":"user","materials":{"p":{"base":"#FCFCFD","opacity":0.5,"metal":0.4}},"slots":{"panel":{"material":"p"}}})"));
+  CHECK(t.user_colors && t.panel_color.a == 255 && t.panel.material.metal == 0.4f);
+  SceneAdjust mine;
+  mine.recolor = true;
+  mine.panel = Rgba{30, 31, 36, 128};
+  t.Adjust(mine);
+  CHECK(std::fabs(t.panel.material.base.b - ToLinear(mine.panel).b) < 1e-5f && std::fabs(t.panel.material.opacity - 0.25f) < 0.01f);
+
   // 写错的键与取值都指出位置
   const std::pair<const char*, const char*> bad[] = {
       {R"(,"template":"zzz"})", "template"},
@@ -930,6 +967,7 @@ int main() {
   TestStage4TemplatesMaterialsAndPostProcess();
   TestSceneEmitterLightsSurroundings();
   TestSceneCacheAndShadow();
+  TestSceneWithoutLights();
   TestSceneOverlays();
   TestGlbImport();
   TestSceneModelRepaint();

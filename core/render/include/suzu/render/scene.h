@@ -31,6 +31,7 @@ struct SurfaceMaterial {
   LinearColor emission{};   // 可大于 1；有自发光的表面自动成为面光源
   float thickness = 0.0f;   // 决定边缘倒角宽度，以及自发光离底面的高度（越厚扩散越远）
   float grain = 0.0f;       // 表面微起伏 [0, 1]：磨砂、纸纹
+  float metal = 0.0f;       // [0, 1]：上亮下暗的反光和横向拉丝，仅参数化形状
   // 线性渐变：沿 gradient_angle 从 base / emission 过渡到 *_end
   bool gradient = false;
   float gradient_angle = 0.0f;  // 弧度，0 为从左到右
@@ -116,6 +117,7 @@ struct Scene {
   int width = 0, height = 0;
   std::vector<SceneElement> elements;  // 自下而上
   std::vector<SceneModel> models;
+  // 可以没有灯：表面按环境光原色显示，不压缩亮部，投影按正上方的柔光算
   std::vector<SceneLight> lights;
   std::vector<SceneHalo> halos;        // 由远及近
   std::vector<SceneRing> rings;

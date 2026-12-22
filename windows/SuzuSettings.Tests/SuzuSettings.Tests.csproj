@@ -58,6 +58,7 @@
     <Compile Include="..\SuzuSettings\Services\SceneModels.cs" Link="Linked\Services\SceneModels.cs" />
     <Compile Include="..\SuzuSettings\Services\ScenePackage.cs" Link="Linked\Services\ScenePackage.cs" />
     <Compile Include="..\SuzuSettings\Services\SceneDocument.cs" Link="Linked\Services\SceneDocument.cs" />
+    <Compile Include="..\SuzuSettings\Services\SceneDocument.Slots.cs" Link="Linked\Services\SceneDocument.Slots.cs" />
     <Compile Include="..\SuzuSettings\Services\DefaultTheme.cs" Link="Linked\Services\DefaultTheme.cs" />
   </ItemGroup>
 

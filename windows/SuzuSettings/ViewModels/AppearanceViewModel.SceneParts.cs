@@ -1,5 +1,6 @@
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
+using SuzuSettings.Models;
 using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
@@ -82,18 +83,16 @@ public sealed partial class AppearanceViewModel
     /// <summary>改当前场景。不是自己的先另存一份并换上；配色等其他设置不变。</summary>
     private void EditScene(Action<SceneDocument> change)
     {
-        if (!_loaded || !SceneEditable) return;
+        if (!_loaded) return;
+        if (SceneStartable)
+        {
+            StartScene(change);
+            return;
+        }
+        if (!SceneEditable) return;
         if (!_scene!.IsOwn)
         {
-            _scene = _scene.Fork(_scenes.Select(s => s.Name).ToList());
-            _createdScenes.Add(_scene.Id);
-            change(_scene);
-            _unsavedScenes[_scene.Id] = _scene.Text;
-            SetX("scene_theme", _scene.Id, save: false);
-            RebuildSceneChoices();
-            NotifyScene();
-            OnPropertyChanged(nameof(SceneSummary));
-            OnPropertyChanged(nameof(SceneName));
+            AdoptScene(_scene.Fork(SceneNames()), change);
         }
         else
         {
@@ -101,6 +100,45 @@ public sealed partial class AppearanceViewModel
             _unsavedScenes[_scene.Id] = _scene.Text;
         }
         ScheduleSave();
+    }
+
+    private List<string> SceneNames() => _scenes.Select(s => s.Name).ToList();
+
+    /// <summary>换上一份刚另存出来的场景。</summary>
+    private void AdoptScene(SceneDocument own, Action<SceneDocument> change)
+    {
+        _scene = own;
+        _createdScenes.Add(own.Id);
+        change(own);
+        _unsavedScenes[own.Id] = own.Text;
+        SetX("scene_theme", own.Id, save: false);
+        RebuildSceneChoices();
+        NotifyScene();
+        OnPropertyChanged(nameof(SceneSummary));
+        OnPropertyChanged(nameof(SceneName));
+    }
+
+    /// <summary>没有选场景，但可以从当前的候选框起一份。</summary>
+    private bool SceneStartable => _loaded && CanChangeTheme && ScenesDir != null && T("scene_theme").Length == 0;
+
+    /// <summary>新建一份空白场景：只有原版候选框，颜色跟随当前配色，样子和普通样式一样。</summary>
+    public void NewScene()
+    {
+        if (!_loaded || !CanChangeTheme || ScenesDir == null) return;
+        StartScene(_ => { });
+        Select(new(CanvasElement.Scene));
+    }
+
+    private void StartScene(Action<SceneDocument> change)
+    {
+        double border = BorderPerSide ? BorderSides.Max(N) : BorderWidth;
+        var look = new BlankLook(border, BorderColor, T("shadow_mode") != "none", HighlightShadow);
+        SetX("scene_custom_colors", false, save: false);
+        AdoptScene(SceneDocument.Blank(look, SceneNames()), change);
+        NotifyScenePart();
+        ScheduleSave();
+        if (HasBackground && DecorationsEnabled)
+            Feedback.Show(FeedbackSeverity.Informational, "已新建场景", "背景图片在场景里不显示。撤销即可回到原来的样子。");
     }
 
     /// <summary>保存外观，先写它引用的场景文件：反过来的话，候选窗会短暂找不到场景。</summary>
@@ -242,6 +280,7 @@ public sealed partial class AppearanceViewModel
     private void NotifyScenePart()
     {
         foreach (string name in PartProperties) OnPropertyChanged(name);
+        NotifyMaterial();
     }
 
     private double PartNumber(string key, double fallback, int index = -1) => _scene?.Number(SelectedPart, key, fallback, index) ?? fallback;

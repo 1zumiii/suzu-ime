@@ -110,6 +110,9 @@ struct SceneTheme {
   LinearColor ambient{};
   float glare = 0.0f;
   Rgba panel_color{}, selected_color{};  // 主题自己的底板色与选中色，不透明度在 a
+  // 颜色跟随用户的配色和深浅色：平台总是用当前配色调用 Adjust。此时上面两种颜色的 a 恒为 255，
+  // 材质的不透明度与用户颜色的不透明度相乘
+  bool user_colors = false;
   std::map<std::string, Rgba> text;  // 键同 Palette 里的文字颜色字段
 
   // 没有任何运动时，平台只需在内容变化时重画，不必开定时器

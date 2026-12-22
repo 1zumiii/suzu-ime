@@ -7,10 +7,16 @@ namespace SuzuSettings.ViewModels;
 public sealed partial class AppearanceViewModel
 {
     /// <summary>新增一个灯光、光环或光晕，放在看得见的默认位置并选中它。</summary>
-    public void AddPart(ScenePartKind kind) => AddPart(kind, s => s.Add(kind));
+    public void AddPart(ScenePartKind kind) => AddPart(kind, s =>
+        // 空白场景的第一盏灯：连环境光一起配好，否则浅色底板上看不出变化
+        kind == ScenePartKind.Light && s.FollowsUserColors && s.EnsureLight() is { Kind: ScenePartKind.Light } first ? first : s.Add(kind));
 
     /// <summary>新增一个模型。file 是场景目录或安装目录里的 .glb 文件名。</summary>
-    public void AddModel(string file, string name) => AddPart(ScenePartKind.Model, s => s.AddModel(file, name));
+    public void AddModel(string file, string name) => AddPart(ScenePartKind.Model, s =>
+    {
+        s.EnsureLight();
+        return s.AddModel(file, name);
+    });
 
     /// <summary>导入一个 .glb 并放进场景。check 由引擎检查内容，返回 null 表示可用，否则是原因。</summary>
     public async Task ImportModelAsync(string path, Func<byte[], string?> check)
@@ -71,9 +77,10 @@ public sealed partial class AppearanceViewModel
 
     private bool CanAdd(ScenePartKind kind)
     {
+        if (SceneStartable) return true;   // 从当前的候选框起一份空白场景
         if (!SceneEditable)
         {
-            if (!SkinBusy) Feedback.Show(FeedbackSeverity.Informational, "还没有场景", "先在资源库里选一个场景，再往里添加。");
+            if (!SkinBusy) Feedback.Show(FeedbackSeverity.Informational, "这个场景打不开", "先在资源库里换一个场景，再往里添加。");
             return false;
         }
         int max = SceneDocument.Limit(kind);

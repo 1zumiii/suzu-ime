@@ -273,6 +273,39 @@ int Run(const fs::path& themes, const fs::path& temp) {
     fs::remove(model, ec);
   }
 
+  // 空白场景：颜色跟随配色和深浅色，底板和选中框与普通样式相同；改了配色立即跟上
+  {
+    const std::string blank = R"({"version":1,"name":"b","colors":"user","materials":{"a":{"base":"#FCFCFD","roughness":1},"b":{"base":"#E0EEFF","roughness":1}},
+      "slots":{"panel":{"material":"a","elevation":5},"selected":{"material":"b"}},"ambient":{"intensity":1}})";
+    cache->scenes.SetDraft("my-blank-abc123", blank);
+    AppearanceConfig c;
+    c.theme = tip::ThemeMode::kCustom;
+    c.panel_bg = 0x406040FF, c.highlight_bg = 0xA04020FF, c.text = 0xFFF0E0FF, c.highlight_text = 0x102030FF;
+    AppearanceConfig light, dark, custom = c;
+    light.theme = tip::ThemeMode::kLight, dark.theme = tip::ThemeMode::kDark;
+    for (AppearanceConfig v : {light, dark, custom, light}) {
+      Preview flat, scene;
+      v.shadow_mode = tip::ShadowMode::kNone;
+      CHECK(preview(v, flat));
+      v.scene_theme = "my-blank-abc123";
+      CHECK(preview(v, scene) && !scene.scene_failed && !scene.animated);
+      CHECK(scene.panel_w == flat.panel_w && scene.panel_h == flat.panel_h);
+      int off = 0, total = 0;
+      for (int y = 3; y < flat.panel_h - 3; ++y) {
+        for (int x = 3; x < flat.panel_w - 3; ++x, ++total) {
+          const uint8_t* a = &flat.pbgra[(static_cast<size_t>(y + flat.panel_y) * flat.full_w + x + flat.panel_x) * 4];
+          const uint8_t* b = &scene.pbgra[(static_cast<size_t>(y + scene.panel_y) * scene.full_w + x + scene.panel_x) * 4];
+          for (int k = 0; k < 4; ++k) {
+            if (std::abs(a[k] - b[k]) > 2) { ++off; break; }
+          }
+        }
+      }
+      std::printf("blank vs plain: %d of %d px differ\n", off, total);
+      CHECK(off * 200 < total);  // 只有选中框圆角的边缘可以略有出入
+    }
+    cache->scenes.SetDraft("", "");
+  }
+
   // 候选窗的绘制入口：共享内存、中英提示、动画定时器、跨连接复用
   auto surface = std::make_unique<render::Surface>();
   auto write_config = [&](const std::string& id) {

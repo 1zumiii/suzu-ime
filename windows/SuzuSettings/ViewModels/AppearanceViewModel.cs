@@ -333,8 +333,11 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         {
             _loading = wasLoading;
         }
-        SetX("scene_custom_colors", false, save: false);
-        SetX("scene_theme", "", save: false);   // 场景会盖住预设的配色
+        if (SceneOwnsColors)
+        {
+            SetX("scene_custom_colors", false, save: false);
+            SetX("scene_theme", "", save: false);   // 场景会盖住预设的配色
+        }
         OnColorsChanged();
         ScheduleSave();
     }

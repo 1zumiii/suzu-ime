@@ -45,6 +45,11 @@ public sealed partial class AppearanceInspector : UserControl
 
     private void PartColor_ColorPicked(object? sender, string hex) => ViewModel?.SetPartColor(hex);
 
+    private void Outline_ColorPicked(object? sender, string hex)
+    {
+        if (sender is ColorSwatchButton swatch) ViewModel?.SetOutlineColor(swatch.Key == "to", hex);
+    }
+
     // 焦点离开的当下就提交。TwoWay 绑定要等 LostFocus，那时可能已经选中了别的部件，名字会写错地方
     private void PartName_LosingFocus(UIElement sender, Microsoft.UI.Xaml.Input.LosingFocusEventArgs args)
     {

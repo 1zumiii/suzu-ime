@@ -79,6 +79,15 @@ float ShapeDistance(const SceneElement& e, float px, float py) noexcept {
   return std::sqrt(ox * ox + oy * oy) + std::min(std::max(qx, qy), 0.0f) - c;
 }
 
+// 金属的底色随高度变化：t 从上到下 0 到 1，streak 为这一行的拉丝噪声。
+// 深色也要看得出反光，所以除了按比例变化，还按底色的色相加一点亮度
+LinearColor Metal(const LinearColor& c, float metal, float t, float streak) noexcept {
+  const float sky = 0.5f + 0.5f * std::cos(3.14159265f * Sat(t));
+  const float mul = 1.0f + metal * (0.7f * sky - 0.35f + 0.08f * streak);
+  const float add = metal * (0.045f * sky + 0.006f * (1.0f + streak)) / std::max({c.r, c.g, c.b, 1e-3f});
+  return LinearColor{c.r * (mul + add), c.g * (mul + add), c.b * (mul + add)};
+}
+
 // 光源越大、离得越近，投影越软
 float ShadowSoftness(const SceneLight& l) noexcept {
   return std::clamp((l.half_w + l.half_h) * 0.5f / std::max(1.0f, l.position.z), 0.4f, 1.0f);
@@ -90,13 +99,23 @@ struct Shadow {
   RectF bounds{};
 };
 
-Shadow MakeShadow(const SceneElement& e, const SceneLight& l) noexcept {
+// 没有灯时的投影：正上方偏后的一大片柔光
+constexpr float kSkySlope = 0.3f, kSkySoftness = 1.0f, kSkyShare = 0.3f;
+
+// light 为空表示没有灯
+Shadow MakeShadow(const SceneElement& e, const SceneLight* light) noexcept {
   Shadow s;
-  const float z = std::max(1.0f, l.position.z);
-  const float cx = (e.rect.left + e.rect.right) * 0.5f, cy = (e.rect.top + e.rect.bottom) * 0.5f;
-  s.dx = std::clamp((cx - l.position.x) / z, -kMaxSlope, kMaxSlope) * e.elevation;
-  s.dy = std::clamp((cy - l.position.y) / z, -kMaxSlope, kMaxSlope) * e.elevation;
-  s.sigma = std::max(0.5f, e.elevation * ShadowSoftness(l));
+  if (light == nullptr) {
+    s.dy = kSkySlope * e.elevation;
+    s.sigma = std::max(0.5f, e.elevation * kSkySoftness);
+  } else {
+    const SceneLight& l = *light;
+    const float z = std::max(1.0f, l.position.z);
+    const float cx = (e.rect.left + e.rect.right) * 0.5f, cy = (e.rect.top + e.rect.bottom) * 0.5f;
+    s.dx = std::clamp((cx - l.position.x) / z, -kMaxSlope, kMaxSlope) * e.elevation;
+    s.dy = std::clamp((cy - l.position.y) / z, -kMaxSlope, kMaxSlope) * e.elevation;
+    s.sigma = std::max(0.5f, e.elevation * ShadowSoftness(l));
+  }
   const float r = 2.0f * s.sigma;
   s.bounds = RectF{e.rect.left + s.dx - r, e.rect.top + s.dy - r,
                    e.rect.right + s.dx + r, e.rect.bottom + s.dy + r};
@@ -180,7 +199,7 @@ bool Same(const SurfaceMaterial& a, const SurfaceMaterial& b) noexcept {
   return a.gradient == b.gradient && a.gradient_angle == b.gradient_angle && Same(a.base_end, b.base_end) &&
          Same(a.emission_end, b.emission_end) && a.dot_spacing == b.dot_spacing && a.dot_radius == b.dot_radius &&
          a.dot_strength == b.dot_strength && Same(a.base, b.base) && a.opacity == b.opacity && a.roughness == b.roughness &&
-         Same(a.emission, b.emission) && a.thickness == b.thickness && a.grain == b.grain;
+         Same(a.emission, b.emission) && a.thickness == b.thickness && a.grain == b.grain && a.metal == b.metal;
 }
 bool Same(const SceneElement& a, const SceneElement& b) noexcept {
   return a.shape == b.shape && a.rect.left == b.rect.left && a.rect.top == b.rect.top &&
@@ -281,7 +300,7 @@ LinearColor ToLinear(Rgba c) noexcept {
 }
 
 float SceneElementMargin(const SceneElement& e, const std::vector<SceneLight>& lights) noexcept {
-  float m = 0.0f;
+  float m = lights.empty() ? e.elevation * kSkySlope + 2.0f * std::max(0.5f, e.elevation * kSkySoftness) : 0.0f;
   for (const SceneLight& l : lights) {
     m = std::max(m, e.elevation * kMaxSlope + 2.0f * std::max(0.5f, e.elevation * ShadowSoftness(l)));
   }
@@ -354,6 +373,7 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
   const int fx1 = std::clamp(static_cast<int>(std::floor(e.rect.right - inset)), fx0, x1);
   const float normal_grain = m.grain * 0.05f, base_grain = m.grain * 0.06f;
   std::vector<float> mix(m.gradient && flat ? static_cast<size_t>(x1 - x0) : 0);
+  LinearColor from = m.base, to_end = m.base_end;  // 这一行的底色
   auto fill_flat = [&](int y, float row_ny, const float* n0, const float* n1) {
     const size_t row = static_cast<size_t>(y) * stride_;
     std::fill(&surface_.rough[row] + fx0, &surface_.rough[row] + fx1, m.roughness);
@@ -368,16 +388,16 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
       float *nx = &surface_.nx[row + x], *ny = &surface_.ny[row + x];
       if (m.gradient) {
         for (int i = 0; i < n; ++i) mix[static_cast<size_t>(i)] = ramp.At(x + i + 0.5f, y + 0.5f);
-        auto blend = [&](float* to, float from, float end) {
-          for (int i = 0; i < n; ++i) to[i] = (from + (end - from) * mix[static_cast<size_t>(i)]) * (1.0f + a[i] * base_grain);
+        auto blend = [&](float* to, float start, float end) {
+          for (int i = 0; i < n; ++i) to[i] = (start + (end - start) * mix[static_cast<size_t>(i)]) * (1.0f + a[i] * base_grain);
         };
-        blend(r, m.base.r, m.base_end.r);
-        blend(g, m.base.g, m.base_end.g);
-        blend(bl, m.base.b, m.base_end.b);
+        blend(r, from.r, to_end.r);
+        blend(g, from.g, to_end.g);
+        blend(bl, from.b, to_end.b);
       } else {
-        for (int i = 0; i < n; ++i) r[i] = m.base.r * (1.0f + a[i] * base_grain);
-        for (int i = 0; i < n; ++i) g[i] = m.base.g * (1.0f + a[i] * base_grain);
-        for (int i = 0; i < n; ++i) bl[i] = m.base.b * (1.0f + a[i] * base_grain);
+        for (int i = 0; i < n; ++i) r[i] = from.r * (1.0f + a[i] * base_grain);
+        for (int i = 0; i < n; ++i) g[i] = from.g * (1.0f + a[i] * base_grain);
+        for (int i = 0; i < n; ++i) bl[i] = from.b * (1.0f + a[i] * base_grain);
       }
       for (int i = 0; i < n; ++i) nx[i] = a[i] * normal_grain;
       for (int i = 0; i < n; ++i) ny[i] = row_ny + b[i] * normal_grain;
@@ -388,6 +408,11 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
     const float *n0 = NoiseRow(y), *n1 = NoiseRow(y + 71);
     const float to_top = y + 0.5f - e.rect.top, to_bottom = e.rect.bottom - (y + 0.5f);
     const float depth = std::min(to_top, to_bottom);
+    if (m.metal > 0.0f) {
+      const float t = to_top / e.rect.Height(), streak = n1[7];
+      from = Metal(m.base, m.metal, t, streak);
+      to_end = Metal(m.base_end, m.metal, t, streak);
+    }
     const bool flat_row = flat && fx1 > fx0 && depth >= 0.5f;
     if (flat_row) {
       const float t = Sat(1.0f - depth / bevel);
@@ -408,7 +433,7 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
         ny = (ShapeDistance(e, px, py + 0.5f) - ShapeDistance(e, px, py - 0.5f)) * tilt;
       }
       const float at = m.gradient ? ramp.At(px, py) : 0.0f;
-      LinearColor base = m.gradient ? Mix(m.base, m.base_end, at) : m.base;
+      LinearColor base = m.gradient ? Mix(from, to_end, at) : from;
       if (m.grain > 0.0f) {
         const float n = n0[x & (kNoiseSide - 1)];
         nx += n * normal_grain;
@@ -854,11 +879,14 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
   const size_t n_li = s.lights.size();
   float total = Luma(s.ambient);
   for (const SceneLight& l : s.lights) total += Luma(l.color);
+  const size_t n_cast = std::max<size_t>(1, n_li);  // 投影的来源；没有灯时是天光
+  // 只有环境光时亮度不会超过底色，不需要压缩亮部，颜色与指定的完全相同
+  const bool exact = n_li == 0 && emitters_.empty() && std::max({s.ambient.r, s.ambient.g, s.ambient.b}) <= 1.0f;
 
   const Surface& f = surface_;
   const std::vector<float>& encode = EncodeTable();
   const size_t stride = static_cast<size_t>(stride_);
-  std::vector<float> lit(stride * std::max<size_t>(1, n_li)), cast(stride), drop(stride);
+  std::vector<float> lit(stride * n_cast), cast(stride), drop(stride);
   out.assign(static_cast<size_t>(s.width) * s.height * 4, 0);
   for (int y = 0; y < s.height; ++y) {
     const size_t row = static_cast<size_t>(y) * stride;
@@ -867,12 +895,13 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
     // 投影：lit 是形状落在下层表面上的遮挡；drop 是落在窗口背后的，只能以黑色加透明度表示
     std::fill(drop.begin(), drop.end(), 0.0f);
     std::fill(lit.begin(), lit.end(), 1.0f);
-    for (size_t j = 0; j < n_li; ++j) {
+    for (size_t j = 0; j < n_cast; ++j) {
+      const SceneLight* light = n_li > 0 ? &s.lights[j] : nullptr;
       bool any = false;
       for (size_t i = 0; i < s.elements.size(); ++i) {
         const SceneElement& e = s.elements[i];
         if (e.elevation <= 0.0f) continue;
-        const Shadow sh = MakeShadow(e, s.lights[j]);
+        const Shadow sh = MakeShadow(e, light);
         if (py < sh.bounds.top || py > sh.bounds.bottom) continue;
         if (!any) std::fill(cast.begin(), cast.end(), 0.0f);
         any = true;
@@ -904,7 +933,7 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
         }
       }
       if (!any || total <= 0.0f) continue;
-      const float share = Luma(s.lights[j].color) / total;
+      const float share = light != nullptr ? Luma(light->color) / total : kSkyShare;
       for (size_t x = 0; x < stride; ++x) drop[x] += cast[x] * share;
     }
 
@@ -958,7 +987,7 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
       const F4 inv = F4::Load(&f.inv_alpha[p]), scale = alpha * 255.0f;
       auto channel = [&](F4 c, int32_t* to) {
         int32_t code[4];
-        (ToneMap(c * inv) * 4096.0f + 0.5f).StoreInt(code);
+        ((exact ? Clamp(c * inv, 0.0f, 1.0f) : ToneMap(c * inv)) * 4096.0f + 0.5f).StoreInt(code);
         const float v[4] = {encode[static_cast<size_t>(code[0])], encode[static_cast<size_t>(code[1])],
                             encode[static_cast<size_t>(code[2])], encode[static_cast<size_t>(code[3])]};
         Min(F4::Load(v) * scale + bias, a8).StoreInt(to);  // 恒非负，截断即取整

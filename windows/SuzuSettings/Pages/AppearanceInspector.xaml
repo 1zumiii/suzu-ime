@@ -180,6 +180,44 @@
                     </StackPanel>
                 </StackPanel>
 
+                <!-- 底板和选中框的材质 -->
+                <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch" IsEnabled="{x:Bind ViewModel.MaterialEditable, Mode=OneWay}"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MaterialShown), Mode=OneWay}">
+                    <StackPanel Spacing="14">
+                        <TextBlock Text="材质" Style="{StaticResource SectionTitleStyle}" Margin="0,8,0,0" />
+                        <ui:SettingRow Title="部位" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasMaterialSlots), Mode=OneWay}">
+                            <ComboBox ItemsSource="{x:Bind ViewModel.MaterialSlotNames, Mode=OneWay}" SelectedIndex="{x:Bind ViewModel.MaterialSlotIndex, Mode=TwoWay}" />
+                        </ui:SettingRow>
+                        <ui:SettingRow Title="材质">
+                            <ComboBox ItemsSource="{x:Bind ViewModel.MaterialChoices}" SelectedIndex="{x:Bind ViewModel.MaterialIndex, Mode=TwoWay}" />
+                        </ui:SettingRow>
+                        <StackPanel Spacing="14" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MaterialDetails), Mode=OneWay}">
+                            <ui:SliderRow Title="光滑" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.MaterialSmooth, Mode=TwoWay}" />
+                            <ui:SliderRow Title="厚度" Minimum="0" Maximum="20" Step="0.5" Unit="px" Value="{x:Bind ViewModel.MaterialThickness, Mode=TwoWay}" />
+                            <ui:SliderRow Title="颗粒感" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.MaterialGrain, Mode=TwoWay}" />
+                            <ui:SliderRow Title="金属感" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.MaterialMetal, Mode=TwoWay}" />
+                            <ui:SliderRow Title="发光" Minimum="0" Maximum="300" Step="5" Unit="%" Value="{x:Bind ViewModel.MaterialGlow, Mode=TwoWay}" />
+                            <ui:SliderRow Title="不透明度" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.MaterialOpacity, Mode=TwoWay}" />
+                            <TextBlock Text="形状" Style="{StaticResource SectionTitleStyle}" Margin="0,8,0,0" />
+                            <ui:SettingRow Title="切角">
+                                <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShapeChamfer, Mode=TwoWay}" />
+                            </ui:SettingRow>
+                            <ui:SliderRow Title="投影" Minimum="0" Maximum="24" Step="0.5" Unit="px" Value="{x:Bind ViewModel.ShapeElevation, Mode=TwoWay}" />
+                            <ui:SliderRow Title="上浮" Minimum="0" Maximum="12" Step="0.5" Unit="px" Value="{x:Bind ViewModel.ShapeLift, Mode=TwoWay}"
+                                          Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShapeCanLift), Mode=OneWay}" />
+                            <TextBlock Text="描边" Style="{StaticResource SectionTitleStyle}" Margin="0,8,0,0" />
+                            <ui:SliderRow Title="粗细" Minimum="0" Maximum="8" Step="0.25" Unit="px" Value="{x:Bind ViewModel.OutlineWidth, Mode=TwoWay}" />
+                            <StackPanel Spacing="14" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasOutline), Mode=OneWay}">
+                                <ui:ColorSwatchButton Title="颜色" Key="from" ColorPicked="Outline_ColorPicked" Hex="{x:Bind ViewModel.OutlineFrom, Mode=OneWay}" />
+                                <ui:ColorSwatchButton Title="渐变到" Key="to" ColorPicked="Outline_ColorPicked" Hex="{x:Bind ViewModel.OutlineTo, Mode=OneWay}" />
+                                <ui:SliderRow Title="不透明度" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.OutlineOpacity, Mode=TwoWay}" />
+                                <ui:SliderRow Title="每秒流动" Minimum="-180" Maximum="180" Step="5" Unit="°" Value="{x:Bind ViewModel.OutlineSpeed, Mode=TwoWay}"
+                                              Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.OutlineCanFlow), Mode=OneWay}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </ContentControl>
+
                 <!-- 候选文字 -->
                 <StackPanel Spacing="14" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Text'), Mode=OneWay}">
                     <ui:ColorSwatchButton Title="颜色" Key="text" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.DisplayColors.Text, Mode=OneWay}" />
@@ -232,10 +270,10 @@
                     <ui:SettingRow Title="显示" Description="关闭后拼音只在输入处显示。">
                         <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowPreedit, Mode=TwoWay}" />
                     </ui:SettingRow>
-                    <StackPanel Spacing="14" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}">
+                    <StackPanel Spacing="14" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneKeepsColors), Mode=OneWay}">
                         <ui:ColorSwatchButton Title="颜色（同候选文字）" Key="text" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.DisplayColors.Text, Mode=OneWay}" />
                     </StackPanel>
-                    <TextBlock Text="颜色由场景决定。" Style="{StaticResource CardDescriptionStyle}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneActive), Mode=OneWay}" />
+                    <TextBlock Text="颜色由场景决定。" Style="{StaticResource CardDescriptionStyle}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneOwnsColors), Mode=OneWay}" />
                     <TextBlock Text="字号与候选文字相同。" Style="{StaticResource CardDescriptionStyle}" />
                 </StackPanel>
 

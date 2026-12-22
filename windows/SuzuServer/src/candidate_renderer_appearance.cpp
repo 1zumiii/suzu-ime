@@ -90,6 +90,10 @@ void CandidateRenderer::SyncScene(const std::wstring& user_dir) {
   adjust.recolor = !SceneUsesOwnColors();
   adjust.panel = suzu::render::Rgba::FromHexRgba(appearance_.panel_bg);
   adjust.selected = suzu::render::Rgba::FromHexRgba(appearance_.highlight_bg);
+  if (r.theme != nullptr && r.theme->user_colors) {
+    adjust.recolor = true;
+    CurrentBackgrounds(adjust.panel, adjust.selected);
+  }
   if (r.theme == nullptr || adjust == suzu::render::SceneAdjust{}) {
     scene_ = r.theme;
   } else if (scene_ == nullptr || scene_source_ != r.theme || !(scene_adjust_ == adjust)) {

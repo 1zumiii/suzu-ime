@@ -227,7 +227,7 @@ public sealed class SceneEditTests : IDisposable
     }
 
     [Fact]
-    public async Task Adding_stops_at_the_engine_limit_and_needs_a_scene()
+    public async Task Adding_stops_at_the_engine_limit_and_works_without_a_scene()
     {
         AppearanceViewModel vm = await LoadAsync();
         for (int i = 0; i < 5; i++) vm.AddPart(ScenePartKind.Light);
@@ -237,9 +237,13 @@ public sealed class SceneEditTests : IDisposable
 
         vm.SceneIndex = 0;
         vm.AddPart(ScenePartKind.Ring);
-        Assert.Equal("还没有场景", _feedback.Last.Title);
-        Assert.Equal("", vm.SceneDraft.Id);
+        Assert.Equal(("我的场景", ScenePartKind.Ring), (vm.SceneSummary, vm.PartKind));   // 没有场景时从原版候选框起一份
         await vm.PendingSave;
+
+        vm.SceneIndex = 1;
+        vm.SceneFailed = true;   // 场景文件有误时不动它
+        vm.AddPart(ScenePartKind.Ring);
+        Assert.Equal("这个场景打不开", _feedback.Last.Title);
     }
 
     [Fact]

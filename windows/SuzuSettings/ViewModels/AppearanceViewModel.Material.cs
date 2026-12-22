@@ -1,0 +1,276 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using SuzuSettings.Services;
+
+namespace SuzuSettings.ViewModels;
+
+/// <summary>
+/// 底板和选中框的材质、形状、描边和投影，写进场景文件。没有选场景时换材质，会从当前的候选框起一份空白场景。
+/// </summary>
+public sealed partial class AppearanceViewModel
+{
+    /// <summary>一套材质参数。Opacity 小于 1 的才改不透明度。</summary>
+    private sealed record MaterialPreset(string Name, double Roughness, double Thickness, double Grain, double Metal = 0, double Glow = 0, double Opacity = 1);
+
+    private static readonly MaterialPreset[] MaterialPresets =
+    {
+        new("平光", 1, 0, 0),
+        new("磨砂玻璃", 0.42, 5, 0.35),
+        new("玻璃", 0.12, 6, 0, Opacity: 0.7),
+        new("纸", 0.95, 1.5, 0.8),
+        new("金属", 0.25, 4, 0.1, Metal: 1),
+        new("发光", 0.35, 9, 0, Glow: 1.1),
+    };
+
+    private const string CustomMaterial = "自定义";
+
+    public IReadOnlyList<string> MaterialChoices { get; } = MaterialPresets.Select(p => p.Name).Append(CustomMaterial).ToList();
+
+    // ---------------------------------------------------------------- 正在改的部位
+
+    private static readonly (string Slot, string Name)[] PanelSlots =
+    {
+        (SceneDocument.Panel, "整块底板"), (SceneDocument.Item, "候选卡片"), (SceneDocument.Header, "输入码底板"),
+    };
+
+    /// <summary>选中“底板”时在改哪一块；当前场景没有这一块时用第一块有的。</summary>
+    private string _panelSlot = SceneDocument.Panel;
+
+    private List<(string Slot, string Name)> PanelSlotsHere =>
+        SceneActive && _scene != null ? PanelSlots.Where(s => _scene.HasSlot(s.Slot)).ToList() : new();
+
+    private string MaterialSlot
+    {
+        get
+        {
+            if (SelectedElement == CanvasElement.Highlight) return SceneDocument.Selected;
+            List<(string Slot, string Name)> here = PanelSlotsHere;
+            return here.Count == 0 || here.Any(s => s.Slot == _panelSlot) ? _panelSlot : here[0].Slot;
+        }
+    }
+
+    /// <summary>候选卡片主题的底板不止一块，要先选改哪一块。</summary>
+    public bool HasMaterialSlots => SelectedElement == CanvasElement.Panel && PanelSlotsHere.Count > 1;
+
+    /// <summary>内容没变时给同一个列表，拖滑块时下拉框不会反复重建。</summary>
+    public IReadOnlyList<string> MaterialSlotNames
+    {
+        get
+        {
+            List<string> names = PanelSlotsHere.Select(s => s.Name).ToList();
+            return names.SequenceEqual(_materialSlotNames) ? _materialSlotNames : _materialSlotNames = names;
+        }
+    }
+    private IReadOnlyList<string> _materialSlotNames = Array.Empty<string>();
+
+    public int MaterialSlotIndex
+    {
+        get => PanelSlotsHere.FindIndex(s => s.Slot == MaterialSlot);
+        set
+        {
+            List<(string Slot, string Name)> here = PanelSlotsHere;
+            if (value < 0 || value >= here.Count || here[value].Slot == MaterialSlot) return;
+            _panelSlot = here[value].Slot;
+            NotifyMaterial();
+        }
+    }
+
+    private bool HasMaterial => SelectedElement is CanvasElement.Panel or CanvasElement.Highlight &&
+        SceneActive && _scene?.HasSlot(MaterialSlot) == true;
+
+    /// <summary>可以换材质：场景里有这个部位，或者还没有场景、可以现起一份。</summary>
+    public bool MaterialShown => HasMaterial || (SelectedElement is CanvasElement.Panel or CanvasElement.Highlight && T("scene_theme").Length == 0);
+    public bool MaterialEditable => SceneEditable || SceneStartable;
+    public bool MaterialDetails => HasMaterial;
+
+    // ---------------------------------------------------------------- 材质
+
+    public int MaterialIndex
+    {
+        get
+        {
+            if (!HasMaterial) return 0;
+            int i = Array.FindIndex(MaterialPresets, p => p.Roughness == Raw("roughness") && p.Thickness == Raw("thickness") &&
+                p.Grain == Raw("grain") && p.Metal == Raw("metal") && p.Glow > 0 == _scene!.Glow(MaterialSlot) > 0);
+            return i >= 0 ? i : MaterialPresets.Length;
+        }
+        set
+        {
+            if (value < 0 || value == MaterialIndex || !MaterialEditable) return;
+            if (value >= MaterialPresets.Length)
+            {
+                OnPropertyChanged(nameof(MaterialIndex));   // “自定义”只用来显示
+                return;
+            }
+            MaterialPreset p = MaterialPresets[value];
+            // 从玻璃换走时恢复不透明；自己调过的不动
+            double before = HasMaterial ? MaterialOpacity : 100;
+            double? opacity = p.Opacity < 1 ? p.Opacity * 100 : before == MaterialPresets.Min(m => m.Opacity) * 100 ? 100 : null;
+            string slot = MaterialSlot;
+            EditScene(s =>
+            {
+                s.SetMaterialNumber(slot, "roughness", p.Roughness);
+                s.SetMaterialNumber(slot, "thickness", p.Thickness);
+                s.SetMaterialNumber(slot, "grain", p.Grain);
+                s.SetMaterialNumber(slot, "metal", p.Metal);
+                s.SetGlow(slot, p.Glow);
+                if (p.Roughness < 1 || p.Thickness > 0) s.EnsureLight();
+            });
+            if (opacity is { } o) MaterialOpacity = o;
+            RebuildStructure();
+            NotifyMaterial();
+        }
+    }
+
+    private double Raw(string key) => HasMaterial ? _scene!.MaterialNumber(MaterialSlot, key) : 0;
+
+    /// <summary>改材质的一项。没有灯时看不出变化，一并补上主灯。</summary>
+    private void SetRaw(double now, double value, string key, double unit)
+    {
+        SetShape(double.IsNaN(value) || now == value, (s, slot) =>
+        {
+            s.SetMaterialNumber(slot, key, Math.Round(value * unit, 4));
+            s.EnsureLight();
+        });
+        RebuildStructure();
+    }
+
+    private void SetShape(bool same, Action<SceneDocument, string> change)
+    {
+        if (same || !HasMaterial || !SceneEditable) return;
+        string slot = MaterialSlot;
+        EditScene(s => change(s, slot));
+        NotifyMaterial();
+    }
+
+    /// <summary>光滑度，百分比；引擎里存的是粗糙度。</summary>
+    public double MaterialSmooth
+    {
+        get => Math.Round((1 - Raw("roughness")) * 100);
+        set => SetRaw(100 - MaterialSmooth, 100 - value, "roughness", 0.01);
+    }
+
+    public double MaterialThickness
+    {
+        get => Raw("thickness");
+        set => SetRaw(MaterialThickness, value, "thickness", 1);
+    }
+
+    public double MaterialGrain
+    {
+        get => Math.Round(Raw("grain") * 100);
+        set => SetRaw(MaterialGrain, value, "grain", 0.01);
+    }
+
+    public double MaterialMetal
+    {
+        get => Math.Round(Raw("metal") * 100);
+        set => SetShape(double.IsNaN(value) || value == MaterialMetal, (s, slot) => s.SetMaterialNumber(slot, "metal", Math.Round(value / 100, 4)));
+    }
+
+    /// <summary>自发光强度，0 为不发光。</summary>
+    public double MaterialGlow
+    {
+        get => HasMaterial ? Math.Round(_scene!.Glow(MaterialSlot) * 100) : 0;
+        set => SetShape(double.IsNaN(value) || value == MaterialGlow, (s, slot) => s.SetGlow(slot, Math.Round(value / 100, 4)));
+    }
+
+    /// <summary>
+    /// 这个部位的颜色由外观里的自定义配色盖住了场景的，不透明度也在那个颜色里。
+    /// </summary>
+    private string? RecoloredKey => !SceneRecolored || _scene == null ? null
+        : MaterialSlot == SceneDocument.Selected ? "highlight_bg"
+        : MaterialSlot == SceneDocument.Panel || !_scene.HasSlot(SceneDocument.Panel) ? "panel_bg" : null;
+
+    public double MaterialOpacity
+    {
+        get
+        {
+            if (RecoloredKey is { } key) return Models.AppearanceHex.TryParse(GetColor(key), out _, out byte a) ? Math.Round(a / 2.55) : 100;
+            return HasMaterial ? Math.Round(Raw("opacity") * 100) : 100;
+        }
+        set
+        {
+            if (double.IsNaN(value) || value == MaterialOpacity || !HasMaterial) return;
+            if (RecoloredKey is { } key)
+            {
+                SetColor(key, $"{GetColor(key)[..7]}{(int)Math.Round(value * 2.55):X2}");
+                NotifyMaterial();
+                return;
+            }
+            SetShape(false, (s, slot) => s.SetMaterialNumber(slot, "opacity", Math.Round(value / 100, 4)));
+        }
+    }
+
+    // ---------------------------------------------------------------- 形状和描边
+
+    public bool ShapeChamfer
+    {
+        get => HasMaterial && _scene!.IsChamfer(MaterialSlot);
+        set => SetShape(value == ShapeChamfer, (s, slot) => s.SetChamfer(slot, value));
+    }
+
+    /// <summary>离开下面表面的高度，决定投影。</summary>
+    public double ShapeElevation
+    {
+        get => HasMaterial ? _scene!.SlotNumber(MaterialSlot, "elevation") : 0;
+        set => SetShape(double.IsNaN(value) || value == ShapeElevation, (s, slot) => s.SetSlotNumber(slot, "elevation", value));
+    }
+
+    public bool ShapeCanLift => HasMaterial && MaterialSlot == SceneDocument.Selected;
+
+    /// <summary>选中框连同文字上浮。</summary>
+    public double ShapeLift
+    {
+        get => ShapeCanLift ? _scene!.SlotNumber(MaterialSlot, "lift") : 0;
+        set => SetShape(double.IsNaN(value) || value == ShapeLift || !ShapeCanLift, (s, slot) => s.SetSlotNumber(slot, "lift", value));
+    }
+
+    private (string From, string To)? Outline => HasMaterial ? _scene!.OutlineColors(MaterialSlot) : null;
+
+    public bool HasOutline => Outline != null;
+
+    public double OutlineWidth
+    {
+        get => HasOutline ? _scene!.OutlineNumber(MaterialSlot, "width", 1) : 0;
+        set => SetShape(double.IsNaN(value) || value == OutlineWidth, (s, slot) => s.SetOutlineWidth(slot, value));
+    }
+
+    public double OutlineOpacity
+    {
+        get => HasOutline ? Math.Round(_scene!.OutlineNumber(MaterialSlot, "opacity", 1) * 100) : 100;
+        set => SetShape(double.IsNaN(value) || value == OutlineOpacity, (s, slot) => s.SetOutlineNumber(slot, "opacity", Math.Round(value / 100, 4)));
+    }
+
+    public string OutlineFrom => Outline?.From ?? "#FFFFFF";
+    public string OutlineTo => Outline?.To ?? "#FFFFFF";
+
+    public void SetOutlineColor(bool end, string hex)
+    {
+        if (Models.AppearanceHex.Normalize(hex) is not { Length: >= 7 } c || !HasOutline) return;
+        c = c[..7];
+        SetShape(c.Equals(end ? OutlineTo : OutlineFrom, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetOutlineColor(slot, end, c));
+    }
+
+    /// <summary>两端颜色不同时，颜色才能绕着边缘流动。</summary>
+    public bool OutlineCanFlow => Outline is { } o && (!o.From.Equals(o.To, StringComparison.OrdinalIgnoreCase) || OutlineSpeed != 0);
+
+    public double OutlineSpeed
+    {
+        get => HasOutline ? _scene!.OutlineNumber(MaterialSlot, "speed", 0) : 0;
+        set => SetShape(double.IsNaN(value) || value == OutlineSpeed, (s, slot) => s.SetOutlineNumber(slot, "speed", value));
+    }
+
+    private static readonly string[] MaterialProperties =
+    {
+        nameof(HasMaterialSlots), nameof(MaterialSlotNames), nameof(MaterialSlotIndex), nameof(MaterialShown), nameof(MaterialEditable),
+        nameof(MaterialDetails), nameof(MaterialIndex), nameof(MaterialSmooth), nameof(MaterialThickness), nameof(MaterialGrain), nameof(MaterialMetal),
+        nameof(MaterialGlow), nameof(MaterialOpacity), nameof(ShapeChamfer), nameof(ShapeElevation), nameof(ShapeCanLift), nameof(ShapeLift),
+        nameof(HasOutline), nameof(OutlineWidth), nameof(OutlineOpacity), nameof(OutlineFrom), nameof(OutlineTo), nameof(OutlineCanFlow),
+        nameof(OutlineSpeed), nameof(DisplayColors), nameof(SceneMoves), nameof(HasMotionSettings), nameof(NoMotionSettings), nameof(SceneDraft),
+    };
+
+    private void NotifyMaterial()
+    {
+        foreach (string name in MaterialProperties) OnPropertyChanged(name);
+    }
+}

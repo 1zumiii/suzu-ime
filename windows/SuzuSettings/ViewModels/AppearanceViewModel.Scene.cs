@@ -70,17 +70,34 @@ public sealed partial class AppearanceViewModel
     /// <summary>正按场景显示。此时描边和阴影由场景决定，对应的设置不显示。</summary>
     public bool SceneActive => T("scene_theme").Length > 0 && !SceneFailed;
     public bool SceneInactive => !SceneActive;
-    public bool SceneMoves => SceneActive && (_scene is { } s ? SceneThemes.Read(s.Text, s.Id) : CurrentScene)?.HasMotion == true;
+    public bool SceneMoves => SceneActive && CurrentScene?.HasMotion == true;
+
+    /// <summary>场景的颜色跟随用户的配色，改颜色和没有场景时一样。</summary>
+    public bool SceneFollowsColors => SceneActive && CurrentScene?.FollowsUserColors == true;
+    public bool SceneOwnsColors => SceneActive && !SceneFollowsColors;
+    public bool SceneKeepsColors => !SceneOwnsColors;
+    public string PresetHint => SceneOwnsColors ? "配色预设（会取消场景）" : "配色预设";
 
     /// <summary>用户改过场景的颜色，可以恢复。</summary>
-    public bool SceneRecolored => SceneActive && F("scene_custom_colors");
+    public bool SceneRecolored => SceneOwnsColors && F("scene_custom_colors");
 
-    private SceneThemeInfo? CurrentScene => SceneIndex is > 0 and int i ? _scenes[i - 1] : null;
+    private (string Text, SceneThemeInfo Info)? _sceneInfo;
+
+    /// <summary>当前场景的颜色等信息，含还没保存的改动。</summary>
+    private SceneThemeInfo? CurrentScene
+    {
+        get
+        {
+            if (_scene is not { } s) return SceneIndex is > 0 and int i ? _scenes[i - 1] : null;
+            if (_sceneInfo is not { } known || !ReferenceEquals(known.Text, s.Text)) _sceneInfo = known = (s.Text, SceneThemes.Read(s.Text, s.Id));
+            return known.Info;
+        }
+    }
 
     /// <summary>场景自己的颜色；主题没有指定的沿用用户的配色。没有启用场景或已自定义时为 null。</summary>
     private AppearanceColors? OwnSceneColors()
     {
-        if (!SceneActive || F("scene_custom_colors") || CurrentScene?.Colors is not { } c) return null;
+        if (!SceneOwnsColors || F("scene_custom_colors") || CurrentScene?.Colors is not { } c) return null;
         AppearanceColors user = IsCustomTheme ? _customColors : BuiltinColors();
         return new(c.Panel ?? user.PanelBackground, c.Highlight ?? user.HighlightBackground, c.Text ?? user.Text,
             c.HighlightText ?? user.HighlightText, c.Label ?? user.Label, c.Comment ?? user.Comment);
@@ -125,6 +142,9 @@ public sealed partial class AppearanceViewModel
         RebuildStructure();
         OnPropertyChanged(nameof(SceneActive));
         OnPropertyChanged(nameof(SceneInactive));
+        OnPropertyChanged(nameof(SceneOwnsColors));
+        OnPropertyChanged(nameof(SceneKeepsColors));
+        OnPropertyChanged(nameof(PresetHint));
         OnPropertyChanged(nameof(SceneMoves));
         OnPropertyChanged(nameof(HasMotionSettings));
         OnPropertyChanged(nameof(NoMotionSettings));
@@ -132,5 +152,6 @@ public sealed partial class AppearanceViewModel
         OnPropertyChanged(nameof(DisplayColors));
         OnPropertyChanged(nameof(AiBadgeDisplayColor));
         OnPropertyChanged(nameof(HasCustomAiBadgeColor));
+        NotifyMaterial();
     }
 }

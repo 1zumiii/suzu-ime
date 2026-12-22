@@ -423,6 +423,12 @@ bool CandidateRenderer::Draw(render::Surface& surface, uint32_t request,
   return published_;
 }
 
+void CandidateRenderer::CurrentBackgrounds(suzu::render::Rgba& panel, suzu::render::Rgba& selected) const {
+  const Palette pal = ResolvePalette(appearance_, dark_);
+  panel = ToRgba(pal.bg);
+  selected = ToRgba(pal.hl_bg);
+}
+
 void CandidateRenderer::Update(const protocol::SnapshotResponse& snapshot) {
   if (!EnsureCreated()) return;
   toast_mode_ = false;

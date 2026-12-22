@@ -186,7 +186,7 @@ public sealed partial class AppearanceViewModel
     }
 
     /// <summary>是否自定义了右上角 AI 状态标识颜色（空字符串表示跟随配色自动选择）。</summary>
-    public bool HasCustomAiBadgeColor => T("color_ai_badge").Length > 0 && !(SceneActive && !F("scene_custom_colors"));
+    public bool HasCustomAiBadgeColor => T("color_ai_badge").Length > 0 && !(SceneOwnsColors && !F("scene_custom_colors"));
 
     /// <summary>右上角 AI 状态标识当前实际显示的颜色。</summary>
     public string AiBadgeDisplayColor

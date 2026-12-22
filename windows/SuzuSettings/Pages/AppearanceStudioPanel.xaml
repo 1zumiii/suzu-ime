@@ -94,9 +94,13 @@
         <ScrollViewer x:Name="LibraryView" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch" IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
                 <StackPanel Spacing="8" Padding="4,0,12,8">
-                    <TextBlock Text="场景主题" Style="{StaticResource CardDescriptionStyle}" />
+                    <Grid>
+                        <TextBlock Text="场景主题" Style="{StaticResource CardDescriptionStyle}" VerticalAlignment="Center" />
+                        <Button Content="新建空白场景" Padding="10,4" FontSize="12" HorizontalAlignment="Right" Click="NewScene_Click"
+                                ToolTipService.ToolTip="从原版候选框开始搭" />
+                    </Grid>
                     <ui:ScenePicker x:Name="Scenes" />
-                    <TextBlock Text="配色预设（会取消场景）" Style="{StaticResource CardDescriptionStyle}" Margin="0,8,0,0" />
+                    <TextBlock Text="{x:Bind ViewModel.PresetHint, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" Margin="0,8,0,0" />
                     <ItemsRepeater ItemsSource="{x:Bind ViewModel.Presets, Mode=OneWay}">
                         <ItemsRepeater.Layout>
                             <UniformGridLayout MinItemWidth="120" MinColumnSpacing="8" MinRowSpacing="8" ItemsStretch="Fill" />

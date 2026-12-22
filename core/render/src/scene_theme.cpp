@@ -55,11 +55,11 @@ class ThemeReader {
 
   bool Read(const Value& root, SceneTheme& t) {
     float version = 0.0f;
-    if (!Keys(root, "theme", {"version", "name", "template", "materials", "slots", "lights", "models", "rings", "halos",
+    if (!Keys(root, "theme", {"version", "name", "template", "colors", "materials", "slots", "lights", "models", "rings", "halos",
                              "ambient", "glare", "text"}) ||
         !Num(root, "theme", "version", 1, 1, version, true) || !Str(root, "theme", "name", t.name, true) ||
-        !Template(root, t) ||
-        !Num(root, "theme", "glare", 0, 1, t.glare) || !Materials(root) || !Slots(root, t)) {
+        !Template(root, t) || !Choice(root, "theme", "colors", "theme", "user", t.user_colors) ||
+        !Num(root, "theme", "glare", 0, 1, t.glare) || !Materials(root, t.user_colors) || !Slots(root, t)) {
       return false;
     }
     if (const Value* a = root.Find("ambient")) {
@@ -219,20 +219,21 @@ class ThemeReader {
     return true;
   }
 
-  bool Materials(const Value& root) {
+  bool Materials(const Value& root, bool user_colors) {
     const Value* all = root.Find("materials");
     if (all == nullptr || !all->Is(Value::Kind::kObject)) return Fail("materials", "expected object");
     for (const auto& [name, v] : all->object) {
       const std::string at = "materials." + name;
       SurfaceMaterial m{};
-      if (!Keys(v, at, {"base", "opacity", "roughness", "thickness", "grain", "emission", "gradient", "dots"})) return false;
+      if (!Keys(v, at, {"base", "opacity", "roughness", "thickness", "grain", "metal", "emission", "gradient", "dots"})) return false;
       const Value* base = v.Find("base");
       Rgba c{};
       if (base == nullptr) return Fail(at, "missing 'base'");
       if (!Hex(*base, at + ".base", c)) return false;
       m.base = ToLinear(c);
       if (!Num(v, at, "opacity", 0, 1, m.opacity) || !Num(v, at, "roughness", 0, 1, m.roughness) ||
-          !Num(v, at, "thickness", 0, 40, m.thickness) || !Num(v, at, "grain", 0, 1, m.grain)) {
+          !Num(v, at, "thickness", 0, 40, m.thickness) || !Num(v, at, "grain", 0, 1, m.grain) ||
+          !Num(v, at, "metal", 0, 1, m.metal)) {
         return false;
       }
       if (const Value* e = v.Find("emission")) {
@@ -264,7 +265,7 @@ class ThemeReader {
       }
       // 自发光材质看到的主要是发光的颜色
       if (const Value* e = v.Find("emission"); e != nullptr && !Color(*e, at + ".emission", "color", c)) return false;
-      c.a = static_cast<uint8_t>(m.opacity * 255.0f + 0.5f);
+      c.a = user_colors ? 255 : static_cast<uint8_t>(m.opacity * 255.0f + 0.5f);
       main_colors_[name] = c;
       materials_[name] = m;
     }
@@ -500,8 +501,8 @@ bool SameColor(const Rgba& a, const Rgba& b) noexcept {
   return a.r == b.r && a.g == b.g && a.b == b.b && std::abs(a.a - b.a) <= 1;
 }
 
-// 换成 to，明暗关系照旧：底色与发光各自相对主色的亮度不变
-void Recolor(SurfaceMaterial& m, const Rgba& from, const Rgba& to) noexcept {
+// 换成 to，明暗关系照旧：底色与发光各自相对主色的亮度不变。opacity 是颜色之外另有的不透明度
+void Recolor(SurfaceMaterial& m, const Rgba& from, const Rgba& to, float opacity) noexcept {
   const LinearColor a = ToLinear(from), b = ToLinear(to);
   auto peak = [](const LinearColor& c) { return std::max({c.r, c.g, c.b}); };
   auto scaled = [&](const LinearColor& old, float limit) {
@@ -510,7 +511,7 @@ void Recolor(SurfaceMaterial& m, const Rgba& from, const Rgba& to) noexcept {
   };
   m.base = scaled(m.base, 1.0f);
   m.emission = scaled(m.emission, 8.0f);
-  m.opacity = to.a / 255.0f;
+  m.opacity = opacity * to.a / 255.0f;
   m.gradient = false;
 }
 
@@ -539,15 +540,18 @@ void SceneTheme::Adjust(const SceneAdjust& a) {
   for (SceneThemeRing& r : rings) r.speed *= a.speed;
   for (SceneThemeHalo& h : halos) pace(h.motion.period_s), pace(h.pulse.period_s);
   if (!a.recolor) return;
+  auto recolor = [this](SceneSlot& slot, const Rgba& from, const Rgba& to) {
+    Recolor(slot.material, from, to, user_colors ? slot.material.opacity : 1.0f);
+  };
   if (!SameColor(a.panel, panel_color)) {
     if (panel.enabled) {
-      Recolor(panel.material, panel_color, a.panel);
+      recolor(panel, panel_color, a.panel);
     } else {
-      Recolor(item.material, panel_color, a.panel);
-      Recolor(header.material, panel_color, a.panel);
+      recolor(item, panel_color, a.panel);
+      recolor(header, panel_color, a.panel);
     }
   }
-  if (!SameColor(a.selected, selected_color)) Recolor(selected.material, selected_color, a.selected);
+  if (!SameColor(a.selected, selected_color)) recolor(selected, selected_color, a.selected);
 }
 
 bool SceneTheme::Animated() const noexcept {

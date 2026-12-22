@@ -9,6 +9,9 @@ public sealed record SceneThemeInfo(string Id, string Name)
     /// <summary>主题自己的颜色；主题没有指定的为 null。</summary>
     public SceneColors Colors { get; init; } = new(null, null, null, null, null, null, null);
 
+    /// <summary>颜色跟随用户的配色。</summary>
+    public bool FollowsUserColors { get; init; }
+
     /// <summary>主题里有会动的内容，动画速度才有意义。</summary>
     public bool HasMotion { get; init; }
 }
@@ -88,9 +91,11 @@ public static class SceneThemes
             string? name = Text(root, "name");
             string? Label(string key) => AppearanceHex.Normalize(Text(Get(root, "text"), key));
             string? panel = Main(root, "panel") ?? Main(root, "item");
+            bool user = Text(root, "colors") == "user";
             return new(id, string.IsNullOrWhiteSpace(name) ? id : name)
             {
-                Colors = new(panel, Main(root, "selected"), Label("text"), Label("selected"), Label("label"), Label("comment"), Label("badge")),
+                FollowsUserColors = user,
+                Colors = user ? new(null, null, null, null, null, null, null) : new(panel, Main(root, "selected"), Label("text"), Label("selected"), Label("label"), Label("comment"), Label("badge")),
                 HasMotion = Moves(root),
             };
         }

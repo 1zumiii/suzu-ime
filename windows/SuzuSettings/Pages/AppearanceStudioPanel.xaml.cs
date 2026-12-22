@@ -68,6 +68,13 @@ public sealed partial class AppearanceStudioPanel : UserControl
         if (sender is FrameworkElement { Tag: AppearancePreset preset }) ViewModel?.ApplyPresetCommand.Execute(preset);
     }
 
+    /// <summary>新建后转到结构标签，接着往里加东西。</summary>
+    private void NewScene_Click(object sender, RoutedEventArgs e)
+    {
+        ViewModel?.NewScene();
+        StructureTab.IsChecked = true;
+    }
+
     private void AddPart_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: string kind }) ViewModel?.AddPart(Enum.Parse<ScenePartKind>(kind));

@@ -37,6 +37,7 @@ class CandidateRenderer {
       : user_dir_(dir), shared_(cache), skin_(cache), anim_epoch_ms_(cache->epoch) {}
   void Preload() {
     ReloadAppearanceIfNeeded();
+    RefreshDarkMode();
     SyncScene(user_dir_);
   }
   bool Visible() const { return visible_; }
@@ -99,6 +100,8 @@ class CandidateRenderer {
   // 场景主题：底板、选中框、描边和阴影由 core/render 的场景渲染画成位图垫在最下面，
   // 文字、边缘装饰和挂件仍由本类画。
   void SyncScene(const std::wstring& user_dir);
+  // 当前配色（含内置深浅色）的底板色和选中色
+  void CurrentBackgrounds(suzu::render::Rgba& panel, suzu::render::Rgba& selected) const;
   void ApplyScene(suzu::render::Appearance& ap) const;
   void ApplySceneColors(suzu::render::Palette& palette) const;
   bool SceneUsesOwnColors() const {
