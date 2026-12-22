@@ -63,16 +63,6 @@ public static class UiConverters
     public static string ColorToHex(Color c) =>
         c.A == 255 ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : $"#{c.R:X2}{c.G:X2}{c.B:X2}{c.A:X2}";
 
-    /// <summary>颜色按 opacity（0～1）再乘一次透明度，用于背景蒙版。</summary>
-    public static Brush HexBrushWithOpacity(string? hex, double opacity)
-    {
-        Color c = HexColor(hex);
-        c.A = (byte)Math.Clamp(Math.Round(c.A * opacity), 0, 255);
-        return new SolidColorBrush(c);
-    }
-
-    public static CornerRadius Radius(double r) => new(Math.Max(0, r));
-
     /// <summary>空串用默认字体，与候选框一致：安装目录 share\fonts 里内置的霞鹜新晰黑，没有这个文件时用微软雅黑 UI。</summary>
     public static FontFamily Font(string? family) =>
         new(string.IsNullOrWhiteSpace(family) ? DefaultFontSource : family);
@@ -98,12 +88,6 @@ public static class UiConverters
 
     /// <summary>字重数值（100～900）转 FontWeight。</summary>
     public static FontWeight Weight(int weight) => new() { Weight = (ushort)Math.Clamp(weight, 1, 999) };
-
-    public static Brush CandidateWordBrush(bool isFirst) =>
-        Resource(isFirst ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush");
-
-    public static FontWeight CandidateWordWeight(bool isFirst) =>
-        isFirst ? Microsoft.UI.Text.FontWeights.Normal : Microsoft.UI.Text.FontWeights.Normal;
 
     public static Brush PleromaStatusForeground(bool success) =>
         Resource(success ? "SystemFillColorSuccessBrush" : "TextFillColorSecondaryBrush");

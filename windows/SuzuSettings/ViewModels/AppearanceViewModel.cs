@@ -5,41 +5,6 @@ using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
-/// <summary>候选栏预览中的一个候选。颜色是 #RRGGBB，视图里再转成画刷。</summary>
-public sealed record PreviewCandidate(
-    string IndexText,
-    string Word,
-    string Comment,
-    bool IsFirst,
-    double IndexFontSize,
-    double WordFontSize,
-    double CommentFontSize,
-    string Background,
-    string IndexColor,
-    string WordColor,
-    string CommentColor,
-    int WordWeight,
-    double PaddingX,
-    double MinHeight,
-    double CornerRadius,
-    double BadgeOffsetX = 0,
-    double BadgeOffsetY = 0,
-    string ShadowColor = "",
-    double ShadowOutset = 0,
-    double ShadowX = 0,
-    double ShadowY = 0,
-    double BadgeSide = 12,
-    int IndexWeight = 400)
-{
-    public bool HasComment => Comment.Length > 0;
-
-    /// <summary>AI 标志向上偏移为正，画面坐标向下为正。</summary>
-    public double BadgeShiftY => -BadgeOffsetY;
-
-    /// <summary>菱形在 Height=0 的 Canvas 里垂直居中用的顶部坐标。</summary>
-    public double BadgeHalfNeg => -BadgeSide * 0.5;
-}
-
 public sealed partial class AppearanceViewModel : PageViewModelBase
 {
     public const int MinPageSize = 3;
@@ -48,12 +13,6 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
 
     /// <summary>字体下拉框里代表“不指定字体”的一项。</summary>
     public const string DefaultFontChoice = "默认（霞鹜新晰黑）";
-
-    /// <summary>注释与候选字的字号比例，与候选框（kCommentScale）一致。</summary>
-    public const double CommentScale = 0.75;
-
-    private static readonly string[] PreviewWords = { "你好世界", "你好", "拟好", "泥嚎", "你豪", "妮好", "霓虹", "逆行", "泥河" };
-    private static readonly string[] PreviewComments = { "◇", "", "", "", "", "", "", "", "" };
 
     private readonly ISettingsService _service;
     private bool _loading;
@@ -133,27 +92,12 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
 
     // ---------------------------------------------------------------- 预览
 
-    /// <summary>
-    /// 预览候选。每次整体替换成新列表，不在原集合上 Clear/Add：拖动字号滑块时
-    /// 会连续重建，逐条增删的集合通知曾让 ItemsRepeater 越界崩溃（E_BOUNDS）。
-    /// </summary>
-    [ObservableProperty]
-    private IReadOnlyList<PreviewCandidate> _previewCandidates = Array.Empty<PreviewCandidate>();
-
     [ObservableProperty]
     private AppearancePalette _palette = AppearancePalette.Builtin(false);
 
     public bool IsVerticalLayout => Layout == "vertical";
 
     public bool IsCustomTheme => Theme == "custom";
-
-    public double PreviewSpacing => ItemSpacing;
-
-    /// <summary>预览里输入码一行与候选文字左对齐：缩进半个候选留白。</summary>
-    public double PreviewTextInset => ItemPaddingX / 2;
-
-    /// <summary>预览里显示翻页箭头（示例里总有下一页）。</summary>
-    public bool PreviewShowPager => ShowPagination;
 
     public string FontSizeText => $"{(int)FontSize} pt";
     public string LabelFontSizeText => $"{(int)LabelFontSize} pt";
@@ -402,7 +346,6 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
 
     partial void OnShowPaginationChanged(bool value)
     {
-        OnPropertyChanged(nameof(PreviewShowPager));
         Changed();
     }
 
@@ -421,14 +364,12 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     partial void OnItemPaddingXChanged(double value)
     {
         OnPropertyChanged(nameof(ItemPaddingXText));
-        OnPropertyChanged(nameof(PreviewTextInset));
         Changed();
     }
 
     partial void OnItemSpacingChanged(double value)
     {
         OnPropertyChanged(nameof(ItemSpacingText));
-        OnPropertyChanged(nameof(PreviewSpacing));
         Changed();
     }
 
@@ -591,58 +532,14 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         }
     }
 
+    /// <summary>
+    /// 外观变了：更新画布叠加层和配色。Decor 每次都是新的，画布靠它的通知重画，所以每条改动都要走到这里。
+    /// </summary>
     private void RebuildPreview()
     {
         if (_loading) return;
         Decor = BuildDecorPreview();
-        PanelLook = BuildPanelLook();
-        double badgeScale = N("badge_scale");
-        // 与候选框 candidate_window.cpp 的 kMarkerSide = 0.74 一致：side = font_size * 0.74 * badge_scale
-        double badgeSide = Math.Round(FontSize * 0.74 * badgeScale, 2);
-        bool highlightShadow = F("highlight_shadow");
-        string highlightShadowColor = highlightShadow ? HalfAlpha(T("highlight_shadow_color")) : "";
-        double highlightOutset = N("highlight_shadow_spread") + N("highlight_shadow_radius") / 2;
-
-        AppearancePalette pal = IsCustomTheme
-            ? AppearancePalette.Custom(_customColors)
-            : AppearancePalette.Builtin(ResolvedDark());
-        Palette = pal;
+        Palette = IsCustomTheme ? AppearancePalette.Custom(_customColors) : AppearancePalette.Builtin(ResolvedDark());
         OnPropertyChanged(nameof(AiBadgeDisplayColor));
-
-        double fontSize = FontSize;
-        int count = EffectivePageSize;
-        var list = new List<PreviewCandidate>(count);
-        for (int i = 0; i < count && i < PreviewWords.Length; i++)
-        {
-            bool first = i == 0;
-            // 预览里的注释只有推理标识 ◇
-            string comment = ShowComment && ShowModelBadge ? PreviewComments[i] : "";
-            list.Add(new PreviewCandidate(
-                IndexText: $"{i + 1}.",
-                Word: PreviewWords[i],
-                Comment: comment,
-                IsFirst: first,
-                IndexFontSize: LabelFontSize,
-                WordFontSize: fontSize,
-                CommentFontSize: fontSize * CommentScale * badgeScale,
-                Background: first ? pal.HighlightBackground : "",
-                IndexColor: first ? pal.HighlightText : pal.Label,
-                WordColor: first ? pal.HighlightText : pal.Text,
-                // ◇ 标志：内置配色与候选字同色，自定义配色用注释色（与候选框一致）
-                CommentColor: first ? pal.HighlightText : (IsCustomTheme ? pal.Comment : pal.Text),
-                WordWeight: (int)(first ? HighlightWeight : TextWeight),
-                IndexWeight: (int)LabelWeight,
-                PaddingX: ItemPaddingX / 2,
-                MinHeight: ItemHeight,
-                CornerRadius: CornerRadius,
-                BadgeOffsetX: N("badge_offset_x"),
-                BadgeOffsetY: N("badge_offset_y"),
-                ShadowColor: first ? highlightShadowColor : "",
-                ShadowOutset: highlightOutset,
-                ShadowX: N("highlight_shadow_offset_x"),
-                ShadowY: N("highlight_shadow_offset_y"),
-                BadgeSide: badgeSide));
-        }
-        PreviewCandidates = list;
     }
 }

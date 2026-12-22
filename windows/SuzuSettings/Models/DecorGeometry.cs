@@ -7,93 +7,11 @@ public readonly record struct DecorRect(double X, double Y, double W, double H)
 }
 
 /// <summary>
-/// 设置页预览的个性装饰几何，照候选框的 skin_geometry.cpp 写（BackgroundStrip、AspectRect、FrameRuns、
-/// FramePieceRect、SliceRects、WidgetRect）。单位是预览里的 DIP，图片按 1 像素 = 1 DIP 计。
+/// 设置页预览的个性装饰几何，照候选框的 skin_geometry.cpp 写（FramePieceRect、
+/// SliceRects、WidgetRect），用来在画布上点选。单位是预览里的 DIP，图片按 1 像素 = 1 DIP 计。
 /// </summary>
 public static class DecorGeometry
 {
-    /// <summary>
-    /// 背景图片要画的各段。fit 为 height、fill、fit、tile 之一；height 下自动滚动时从左边铺起、多铺一段
-    /// （预览不滚动，只画起点那一帧）。
-    /// </summary>
-    public static IReadOnlyList<DecorRect> BackgroundTiles(double boxW, double boxH, double imgW, double imgH,
-        string fit, double align, bool repeat, bool scroll, bool pixelated)
-    {
-        var list = new List<DecorRect>();
-        if (!(boxW > 0 && boxH > 0 && imgW > 0 && imgH > 0)) return list;
-        switch (fit)
-        {
-            case "fill":
-            case "fit":
-            {
-                double sx = boxW / imgW, sy = boxH / imgH;
-                double k = fit == "fill" ? Math.Max(sx, sy) : Math.Min(sx, sy);
-                double w = imgW * k, h = imgH * k;
-                list.Add(new DecorRect((boxW - w) / 2, (boxH - h) / 2, w, h));
-                return list;
-            }
-            case "tile":
-                // 平铺：按原始像素大小从左上角铺起。图片极小时限制段数，免得预览里放上千个控件。
-                if (Math.Ceiling(boxW / imgW) * Math.Ceiling(boxH / imgH) > 400) return list;
-                for (double y = 0; y < boxH; y += imgH)
-                {
-                    for (double x = 0; x < boxW; x += imgW) list.Add(new DecorRect(x, y, imgW, imgH));
-                }
-                return list;
-        }
-        double tileH = pixelated ? imgH * Math.Max(1, Math.Ceiling(boxH / imgH - 1e-4)) : boxH;
-        double tileW = imgW * tileH / imgH;
-        double top = (boxH - tileH) / 2;
-        double firstX;
-        int count;
-        if (scroll)
-        {
-            firstX = 0;
-            count = (int)Math.Ceiling(boxW / tileW) + 1;
-        }
-        else
-        {
-            double aligned = align * (boxW - tileW);
-            if (!repeat)
-            {
-                firstX = aligned;
-                count = 1;
-            }
-            else
-            {
-                firstX = aligned - Math.Ceiling(Math.Max(0, aligned) / tileW) * tileW;
-                count = Math.Max(1, (int)Math.Ceiling((boxW - firstX) / tileW));
-            }
-        }
-        count = Math.Min(count, 400);
-        for (int i = 0; i < count; i++) list.Add(new DecorRect(firstX + tileW * i, top, tileW, tileH));
-        return list;
-    }
-
-    /// <summary>一条边上各段的起点和长度，与 skin::FrameRuns 相同。</summary>
-    public static IReadOnlyList<(double Start, double Length)> FrameRuns(double span, double length, bool stretch, bool pixelated)
-    {
-        var list = new List<(double, double)>();
-        if (!(span > 0 && length > 0)) return list;
-        if (stretch)
-        {
-            list.Add((0, span));
-            return list;
-        }
-        if (!pixelated)
-        {
-            int n = Math.Max(1, (int)Math.Round(span / length, MidpointRounding.AwayFromZero));
-            double l = span / n;
-            for (int i = 0; i < n; i++) list.Add((i * l, l));
-            return list;
-        }
-        // 像素画：两端各自向中间铺满一半，中间重叠处由后铺的一侧盖住
-        int half = Math.Min((int)Math.Ceiling(span / 2 / length), 200);
-        for (int i = 0; i < half; i++) list.Add((i * length, length));
-        for (int i = 0; i < half; i++) list.Add((span - (i + 1) * length, length));
-        return list;
-    }
-
     /// <summary>
     /// 一块边框装饰的位置：四角的内顶点对准候选框顶点，四边贴着候选框外沿。w、h 是已乘缩放的大小，
     /// x、y 是偏移（y 向下为正）。
@@ -114,10 +32,6 @@ public static class DecorGeometry
         };
         return r with { X = r.X + x, Y = r.Y + y };
     }
-
-    public static bool IsCorner(string piece) => piece is "top_left" or "top_right" or "bottom_left" or "bottom_right";
-
-    public static bool IsHorizontalEdge(string piece) => piece is "top" or "bottom";
 
     /// <summary>整张边框图按切线切出的一块（图片像素），与 skin::SliceRects 相同。空块宽高为 0。</summary>
     public static DecorRect SliceRect(string piece, int w, int h, int top, int right, int bottom, int left)

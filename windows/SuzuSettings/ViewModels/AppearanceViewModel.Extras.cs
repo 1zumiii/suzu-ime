@@ -222,14 +222,4 @@ public sealed partial class AppearanceViewModel
 
     /// <summary>候选栏一组的摘要（Windows 独有的分组）。</summary>
     public string CandidateBarSummary => $"{(IsVerticalLayout ? "竖排" : "横排")}，每页 {EffectivePageSize} 个";
-
-    /// <summary>a 带 #RRGGBBAA 透明度时减半，用来画柔和的阴影层。</summary>
-    private static string HalfAlpha(string hex) => ScaleAlpha(hex, 0.5);
-
-    private static string ScaleAlpha(string hex, double k)
-    {
-        if (!AppearanceHex.TryParse(hex, out uint rgb, out byte alpha)) return "";
-        byte a = (byte)Math.Clamp(Math.Round(alpha * k), 0, 255);
-        return $"#{rgb:X6}{a:X2}";
-    }
 }

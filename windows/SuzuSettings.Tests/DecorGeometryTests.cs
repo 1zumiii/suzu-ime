@@ -7,68 +7,11 @@ namespace SuzuSettings.Tests;
 public class DecorGeometryTests
 {
     [Fact]
-    public void HeightFitAlignsAndRepeats()
-    {
-        // 200×40 的框，100×20 的图：普通图片放大到 40 高、宽 200，正好一段
-        var one = DecorGeometry.BackgroundTiles(200, 40, 100, 20, "height", 0.5, false, false, false);
-        Assert.Equal(new DecorRect(0, 0, 200, 40), Assert.Single(one));
-
-        // 窄图居中、宽度不足时显示底色
-        var narrow = DecorGeometry.BackgroundTiles(200, 40, 20, 20, "height", 0.5, false, false, false);
-        Assert.Equal(new DecorRect(80, 0, 40, 40), Assert.Single(narrow));
-
-        // 重复：保留居中那一段的位置，向两边补齐
-        var repeat = DecorGeometry.BackgroundTiles(200, 40, 20, 20, "height", 0.5, true, false, false);
-        Assert.Equal(0, repeat[0].X);
-        Assert.Contains(repeat, r => r.X == 80);
-        Assert.True(repeat[^1].X + repeat[^1].W >= 200);
-
-        // 像素画按整数倍放大到不低于框高，多出的上下均分
-        var pixel = DecorGeometry.BackgroundTiles(100, 30, 10, 16, "height", 0, false, false, true);
-        DecorRect p = Assert.Single(pixel);
-        Assert.Equal(32, p.H);
-        Assert.Equal(-1, p.Y);
-        Assert.Equal(20, p.W);
-
-        // 滚动：从左边铺起，多铺一段
-        var scroll = DecorGeometry.BackgroundTiles(200, 40, 20, 20, "height", 0.5, false, true, false);
-        Assert.Equal(6, scroll.Count);
-        Assert.Equal(0, scroll[0].X);
-    }
-
-    [Fact]
-    public void FillFitAndTile()
-    {
-        DecorRect fill = Assert.Single(DecorGeometry.BackgroundTiles(200, 40, 100, 100, "fill", 0, false, false, false));
-        Assert.Equal(new DecorRect(0, -80, 200, 200), fill);
-        DecorRect fit = Assert.Single(DecorGeometry.BackgroundTiles(200, 40, 100, 100, "fit", 0, false, false, false));
-        Assert.Equal(new DecorRect(80, 0, 40, 40), fit);
-        var tile = DecorGeometry.BackgroundTiles(50, 30, 20, 20, "tile", 0, false, false, false);
-        Assert.Equal(6, tile.Count);
-        Assert.Empty(DecorGeometry.BackgroundTiles(2000, 2000, 1, 1, "tile", 0, false, false, false));
-    }
-
-    [Fact]
-    public void FrameRunsMatchCandidateWindow()
-    {
-        Assert.Equal(new[] { (0.0, 100.0) }, DecorGeometry.FrameRuns(100, 30, stretch: true, pixelated: false));
-        var even = DecorGeometry.FrameRuns(100, 30, stretch: false, pixelated: false);
-        Assert.Equal(3, even.Count);
-        Assert.Equal(100.0 / 3, even[1].Length, 6);
-        var pixel = DecorGeometry.FrameRuns(100, 30, stretch: false, pixelated: true);
-        Assert.Equal(4, pixel.Count);
-        Assert.Equal(70, pixel[2].Start);
-        Assert.Empty(DecorGeometry.FrameRuns(0, 30, false, false));
-    }
-
-    [Fact]
     public void PiecesSitOutsideTheBox()
     {
         Assert.Equal(new DecorRect(-6, -4, 6, 4), DecorGeometry.PieceRect("top_left", 6, 4, 100, 30, 0, 0));
         Assert.Equal(new DecorRect(0, 30, 100, 4), DecorGeometry.PieceRect("bottom", 6, 4, 100, 30, 0, 0));
         Assert.Equal(new DecorRect(102, -1, 6, 30), DecorGeometry.PieceRect("right", 6, 4, 100, 30, 2, -1));
-        Assert.True(DecorGeometry.IsCorner("bottom_right"));
-        Assert.True(DecorGeometry.IsHorizontalEdge("top"));
     }
 
     [Fact]

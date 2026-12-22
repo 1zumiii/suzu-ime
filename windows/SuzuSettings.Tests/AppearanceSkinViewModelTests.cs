@@ -158,36 +158,6 @@ public class AppearanceSkinViewModelTests
     }
 
     [Fact]
-    public async Task Panel_look_draws_the_palette_hairline_only_without_border_and_with_system_shadow()
-    {
-        AppearanceViewModel vm = await LoadAsync("{}");
-        Assert.True(vm.PanelLook.PaletteBorder);
-        Assert.True(vm.PanelLook.SystemShadow);
-        Assert.False(vm.PanelLook.HasBorder);
-
-        vm.BorderWidth = 2;
-        Assert.True(vm.PanelLook.HasBorder);
-        Assert.False(vm.PanelLook.PaletteBorder);
-        Assert.Equal((2.0, 2.0, 2.0, 2.0), (vm.PanelLook.Top, vm.PanelLook.Right, vm.PanelLook.Bottom, vm.PanelLook.Left));
-
-        vm.BorderPerSide = true;
-        vm.BorderLeft = 0;
-        Assert.Equal((2.0, 0.0), (vm.PanelLook.Top, vm.PanelLook.Left));
-
-        vm.ShadowModeIndex = 1;
-        Assert.False(vm.PanelLook.SystemShadow);
-        Assert.True(vm.PanelLook.HasCustomShadow);
-        vm.ShadowModeIndex = 2;
-        Assert.False(vm.PanelLook.SystemShadow);
-        Assert.False(vm.PanelLook.HasCustomShadow);
-
-        vm.BorderPerSide = false;
-        vm.BorderWidth = 0;
-        Assert.False(vm.PanelLook.HasBorder);
-        Assert.False(vm.PanelLook.PaletteBorder);   // 阴影为“无”时也不画细边框
-    }
-
-    [Fact]
     public async Task Turning_on_scroll_switches_the_fit_to_height()
     {
         AppearanceViewModel vm = await LoadAsync("""{"decorations_enabled":true,"background_fit":"tile"}""");
@@ -326,14 +296,10 @@ public class AppearanceSkinViewModelTests
     }
 
     [Fact]
-    public async Task ViewModel_decorations_switch_swaps_basic_styles_and_preview_badge_geometry()
+    public async Task ViewModel_decorations_switch_swaps_basic_styles()
     {
         AppearanceViewModel vm = await LoadAsync("""{"theme":"dark","font_size":16.5,"badge_scale":1.5,"badge_offset_x":2,"badge_offset_y":3}""");
         Assert.Equal(16.5, vm.FontSize);
-        PreviewCandidate first = vm.PreviewCandidates[0];
-        Assert.Equal(Math.Round(16.5 * 0.74 * 1.5, 2), first.BadgeSide);
-        Assert.Equal(2, first.BadgeOffsetX);
-        Assert.Equal(-3, first.BadgeShiftY);
 
         // 开启个性装饰：首次开启沿用当前样式并保存另一套
         vm.DecorationsEnabled = true;

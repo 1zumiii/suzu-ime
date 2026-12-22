@@ -23,31 +23,35 @@ public class AppearanceViewModelTests
         AppearanceViewModel vm = Create();
         vm.PageSizeInput = input;
         Assert.Equal(expected, vm.EffectivePageSize);
-        Assert.Equal(expected, vm.PreviewCandidates.Count);
     }
 
     [Fact]
-    public void Preview_follows_layout_font_and_comment_switch()
+    public void Every_look_change_tells_the_canvas_to_redraw()
     {
         AppearanceViewModel vm = Create();
-        Assert.Equal("◇", vm.PreviewCandidates[0].Comment);
-        Assert.True(vm.PreviewCandidates[0].IsFirst);
-
-        vm.ShowComment = false;
-        Assert.All(vm.PreviewCandidates, c => Assert.False(c.HasComment));
-
-        vm.FontSize = 20;
-        Assert.Equal(20, vm.PreviewCandidates[0].WordFontSize);
-        Assert.Equal(16, vm.PreviewCandidates[0].IndexFontSize);   // 序号字号单独设
-        Assert.Equal(15, vm.PreviewCandidates[0].CommentFontSize);  // 注释是候选字的 0.75 倍
+        int redraws = 0;
+        vm.PropertyChanged += (_, e) => redraws += e.PropertyName == nameof(vm.Decor) ? 1 : 0;
+        void Changes(Action change)
+        {
+            int before = redraws;
+            change();
+            Assert.True(redraws > before);
+        }
+        Changes(() => vm.ShowComment = false);
+        Changes(() => vm.FontSize = 20);
+        Changes(() => vm.LabelFontSize = 12);
+        Changes(() => vm.LayoutIndex = 1);
+        Changes(() => vm.ItemSpacing += 2);
+        Changes(() => vm.ItemPaddingX += 2);
+        Changes(() => vm.CornerRadius += 2);
+        Changes(() => vm.ShowPagination = !vm.ShowPagination);
+        Changes(() => vm.PageSizeInput = 8);
+        Changes(() => vm.BorderWidth = 2);
+        Changes(() => vm.ShadowModeIndex = 2);
+        Changes(() => vm.SetColor("panel_bg", "#102030"));
+        Changes(() => vm.SystemIsDark = !vm.SystemIsDark);
         Assert.Equal("20 pt", vm.FontSizeText);
-
-        vm.LabelFontSize = 12;
-        Assert.Equal(12, vm.PreviewCandidates[1].IndexFontSize);
-
-        vm.LayoutIndex = 1;
         Assert.True(vm.IsVerticalLayout);
-        Assert.Equal(6, vm.PreviewSpacing);
     }
 
     [Fact]
@@ -61,7 +65,7 @@ public class AppearanceViewModelTests
         Assert.Equal(1, vm.LayoutIndex);
         Assert.Equal(2, vm.ThemeIndex);
         Assert.Equal(20, vm.FontSize);
-        Assert.Equal(7, vm.PreviewCandidates.Count);
+        Assert.Equal(7, vm.EffectivePageSize);
         Assert.False(vm.ShowComment);
     }
 
@@ -141,7 +145,7 @@ public class AppearanceViewModelTests
 
         Assert.Equal(3, vm.ThemeIndex);
         Assert.Equal(AppearanceColors.Dark with { HighlightBackground = "#00B175" }, vm.DisplayColors);
-        Assert.Equal("#00B175", vm.PreviewCandidates[0].Background);
+        Assert.Equal("#00B175", vm.Palette.HighlightBackground);
         Assert.Equal(1, _service.AppearanceSaveCount);
         Assert.Equal("custom", _service.SavedAppearance!.Theme);
         Assert.Equal("#00B175", _service.SavedAppearance.Colors.HighlightBackground);

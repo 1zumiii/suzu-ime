@@ -2,21 +2,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace SuzuSettings.ViewModels;
 
-/// <summary>
-/// 预览里候选框本身的描边和阴影，与候选框（CandidateWindow::Paint）的取法相同：有自定义描边时画描边；
-/// 没有描边且阴影为系统默认时画一圈配色里的细边框。偏移为正时阴影向右、向下。
-/// </summary>
-public sealed record PanelLook(
-    string BorderColor, double Top, double Right, double Bottom, double Left, bool PaletteBorder,
-    string ShadowColor, double ShadowSpread, double ShadowRadius, double ShadowX, double ShadowY, bool SystemShadow)
-{
-    public static readonly PanelLook None = new("", 0, 0, 0, 0, true, "", 0, 0, 0, 0, true);
-
-    public bool HasBorder => Math.Max(Math.Max(Top, Right), Math.Max(Bottom, Left)) > 0;
-
-    public bool HasCustomShadow => ShadowColor.Length > 0;
-}
-
 /// <summary>外观页“基础样式”的描边、阴影和 AI 标志（Mac 的 AppearanceView、AppearanceShadowSections）。</summary>
 public sealed partial class AppearanceViewModel
 {
@@ -268,28 +253,4 @@ public sealed partial class AppearanceViewModel
         get => N("badge_offset_y");
         set => SetNumber("badge_offset_y", value);
     }
-
-    // ---------------------------------------------------------------- 预览
-
-    [ObservableProperty]
-    private PanelLook _panelLook = PanelLook.None;
-
-    private PanelLook BuildPanelLook()
-    {
-        bool perSide = F("border_per_side");
-        double w = N("border_width");
-        double top = perSide ? N("border_top") : w, right = perSide ? N("border_right") : w;
-        double bottom = perSide ? N("border_bottom") : w, left = perSide ? N("border_left") : w;
-        string mode = T("shadow_mode");
-        bool hasBorder = Math.Max(Math.Max(top, right), Math.Max(bottom, left)) > 0;
-        string shadow = mode == "custom" && HasAlpha(T("shadow_color")) ? T("shadow_color") : "";
-        return new PanelLook(
-            T("border_color"), top, right, bottom, left, !hasBorder && mode != "custom" && mode != "none",
-            shadow, N("shadow_spread"), N("shadow_radius"), N("shadow_offset_x"), N("shadow_offset_y"),
-            mode != "custom" && mode != "none");
-    }
-
-    /// <summary>#RRGGBBAA 的 AA 为 00 时阴影不画（候选框也这样判断）。</summary>
-    private static bool HasAlpha(string hex) =>
-        hex.Length > 0 && !(hex.Length == 9 && hex.EndsWith("00", StringComparison.Ordinal));
 }
