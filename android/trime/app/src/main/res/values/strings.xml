@@ -867,7 +867,7 @@
     <string name="suzu_sync_this_device">This device</string>
     <string name="suzu_sync_not_running">Sync service could not start</string>
     <string name="suzu_sync_nearby">Nearby devices</string>
-    <string name="suzu_sync_searching">Looking for nearby devices…</string>
+    <string name="suzu_sync_searching">Waiting for nearby devices…</string>
     <string name="suzu_sync_pairing">Connecting…</string>
     <string name="suzu_sync_now">Sync now</string>
     <string name="suzu_sync_running">Syncing…</string>
@@ -891,17 +891,17 @@
     <string name="suzu_sync_pair_failed">Pairing not completed: %1$s</string>
     <string name="suzu_sync_done">Sync complete</string>
     <string name="suzu_sync_failed">Sync failed: %1$s</string>
-    <string name="suzu_sync_permission">The Nearby devices permission is needed to find devices on this network</string>
+    <string name="suzu_sync_permission">Suzu connects to your other devices over Bluetooth and needs the Nearby devices permission (Location on Android 11 and earlier)</string>
     <string name="suzu_sync_permission_grant">Grant permission</string>
-    <string name="suzu_sync_search_again">Search again</string>
-    <string name="suzu_sync_none_found">No other devices found</string>
+    <string name="suzu_sync_bluetooth_off">Bluetooth is off. Tap to turn it on</string>
+    <string name="suzu_sync_bluetooth_unsupported">This device does not support sync over Bluetooth</string>
     <string name="suzu_sync_device_name">Device name</string>
     <string name="suzu_sync_paired">Paired devices</string>
     <string name="suzu_sync_pair">Pair</string>
     <string name="suzu_sync_just_now">just now</string>
-    <string name="suzu_sync_footer">To pair, open Sync &amp; Migration on both devices.</string>
+    <string name="suzu_sync_footer">Keep the sync page open on both devices while pairing and syncing. Leaving the page disconnects them.</string>
     <string name="suzu_sync_nearby_switch">Discover nearby devices</string>
-    <string name="suzu_sync_nearby_switch_summary">When off, this device neither searches nor can be found</string>
+    <string name="suzu_sync_nearby_switch_summary">Connects directly over Bluetooth, no network needed. When off, this device cannot be found</string>
     <string name="suzu_sync_pair_title">Confirm pairing code</string>
     <string name="suzu_sync_migration">Migration</string>
     <string name="suzu_sync_pick_host">Pair with %1$s</string>
@@ -926,5 +926,5 @@
     <string name="suzu_sync_config_send_to">Send settings to the other device</string>
     <string name="suzu_sync_config_host_summary">This device is the host. Its settings replace those on %1$s</string>
     <string name="suzu_sync_config_client_summary">Decided by the host %1$s. When on, its settings replace this device\'s</string>
-    <string name="suzu_sync_no_address">Address unknown. Turn on Discover nearby devices to find it once</string>
+    <string name="suzu_sync_not_nearby">The other device is not nearby. Open the sync page on both devices</string>
 </resources>

@@ -857,7 +857,7 @@
     <string name="suzu_sync_this_device">本機</string>
     <string name="suzu_sync_not_running">同步服務沒能啟動</string>
     <string name="suzu_sync_nearby">附近的裝置</string>
-    <string name="suzu_sync_searching">正在尋找附近的裝置…</string>
+    <string name="suzu_sync_searching">正在等待附近的裝置…</string>
     <string name="suzu_sync_pairing">正在連線…</string>
     <string name="suzu_sync_now">立即同步</string>
     <string name="suzu_sync_running">正在同步…</string>
@@ -881,17 +881,17 @@
     <string name="suzu_sync_pair_failed">配對沒有完成：%1$s</string>
     <string name="suzu_sync_done">同步完成</string>
     <string name="suzu_sync_failed">同步失敗：%1$s</string>
-    <string name="suzu_sync_permission">需要「附近裝置」權限才能找到同一網路裡的裝置</string>
+    <string name="suzu_sync_permission">Suzu 用藍牙連線你的其他裝置，需要「附近的裝置」權限（Android 11 及更早為位置權限）</string>
     <string name="suzu_sync_permission_grant">授予權限</string>
-    <string name="suzu_sync_search_again">重新尋找</string>
-    <string name="suzu_sync_none_found">沒有找到其他裝置</string>
+    <string name="suzu_sync_bluetooth_off">藍牙已關閉，點按開啟</string>
+    <string name="suzu_sync_bluetooth_unsupported">這台裝置不支援藍牙同步</string>
     <string name="suzu_sync_device_name">裝置名稱</string>
     <string name="suzu_sync_paired">已配對的裝置</string>
     <string name="suzu_sync_pair">配對</string>
     <string name="suzu_sync_just_now">剛剛</string>
-    <string name="suzu_sync_footer">配對時，請在兩台裝置上開啟「同步與遷移」頁面。</string>
+    <string name="suzu_sync_footer">配對和同步時，請在兩台裝置上都開啟同步頁面，離開後連線會中斷。</string>
     <string name="suzu_sync_nearby_switch">發現附近的裝置</string>
-    <string name="suzu_sync_nearby_switch_summary">關閉後不尋找附近的裝置，本機也不會被發現</string>
+    <string name="suzu_sync_nearby_switch_summary">透過藍牙直接連線，不需要網路。關閉後本機也不會被發現</string>
     <string name="suzu_sync_pair_title">確認配對碼</string>
     <string name="suzu_sync_migration">遷移</string>
     <string name="suzu_sync_pick_host">與 %1$s 配對</string>
@@ -916,5 +916,5 @@
     <string name="suzu_sync_config_send_to">同步設定到對方</string>
     <string name="suzu_sync_config_host_summary">本機是主機，本機的設定會整份覆蓋 %1$s</string>
     <string name="suzu_sync_config_client_summary">由主機 %1$s 決定，開啟時它的設定會覆蓋本機</string>
-    <string name="suzu_sync_no_address">不知道對方的位址，請開啟「發現附近的裝置」尋找一次</string>
+    <string name="suzu_sync_not_nearby">對方不在附近，請確認兩台裝置都開啟了同步頁面</string>
 </resources>

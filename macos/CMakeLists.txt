@@ -63,6 +63,7 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/App/UpdateNotifier.swift
   SuzuInput/Sources/App/CoreSwap.swift
   SuzuInput/Sources/App/DeviceSync.swift
+  SuzuInput/Sources/App/SyncBluetooth.swift
   SuzuInput/Sources/App/Maintenance.swift
   SuzuInput/Sources/Core/CoreBridge.swift
   SuzuInput/Sources/Core/CoreRuntime.swift
@@ -173,7 +174,7 @@ set(_render_include "${CMAKE_CURRENT_SOURCE_DIR}/../core/render/include")
 target_include_directories(SuzuInput PRIVATE "${_core_include}" "${_render_include}" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources")
 add_dependencies(SuzuInput suzu_input_core)
 target_link_libraries(SuzuInput PRIVATE suzu_render_core "-framework InputMethodKit" "-framework AppKit"
-  "-framework Carbon" "-framework ApplicationServices" "-framework CoreText" "-framework UserNotifications")
+  "-framework Carbon" "-framework ApplicationServices" "-framework CoreText" "-framework CoreBluetooth" "-framework UserNotifications")
 
 # macOS 26 起，图标要用 Icon Composer 格式（Suzu.icon）编译成 Assets.car，
 # 否则系统会把旧式图标缩小一号、垫上浅色底板。AppIcon.icns 留作没有 Assets.car 时的备用。

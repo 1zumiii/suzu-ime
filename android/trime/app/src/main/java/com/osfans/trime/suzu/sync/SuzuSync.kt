@@ -5,10 +5,9 @@
 
 package com.osfans.trime.suzu.sync
 
+import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.net.nsd.NsdManager
-import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -24,26 +23,18 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
-import java.net.Inet4Address
-import java.net.InetAddress
 
 /**
- * 设备同步（ime-201）：本机同步服务、局域网发现（DNS-SD，服务类型 [SERVICE_TYPE]）和界面状态。
+ * 设备同步（ime-201）：本机同步服务、蓝牙连接（[SyncBluetooth]）和界面状态。
  *
- * 用到同步功能才启动：打开“设备同步”页，或输入法启动时已有配对设备。启动后监听并对外广播，进程退出时结束。
- * 查找附近设备由同步页发起，每次 30 秒就停；查到的地址留着，供“立即同步”用。
- * “附近的设备”开关（[setNearby]）关掉时既不广播本机也不查找，已配对的设备只能用之前查到的地址同步。
+ * 设备之间经蓝牙直连，不需要共同的网络。只在“设备同步”页打开时接通蓝牙（[openPage]），离开就断开（[closePage]）。
+ * “发现附近的设备”开关（[setNearby]）没动过时，配对过设备就算开着，否则关着。
  */
 object SuzuSync {
-    const val SERVICE_TYPE = "_suzu-sync._tcp"
-
     data class Nearby(
         val id: String,
         val name: String,
         val platform: String,
-        val host: String,
-        val port: Int,
-        val serviceName: String,
     )
 
     data class Peer(
@@ -62,8 +53,6 @@ object SuzuSync {
         val lastMs: Long,
         val lastOk: Boolean,
         val lastError: String,
-        /** 最近一次连通的地址，没开附近设备发现时“立即同步”用它 */
-        val addr: String,
     )
 
     data class PairPrompt(
@@ -84,7 +73,7 @@ object SuzuSync {
         val text: String,
     )
 
-    data class State(
+    internal data class State(
         val running: Boolean = false,
         val myId: String = "",
         val myName: String = "",
@@ -93,242 +82,103 @@ object SuzuSync {
         val prompt: PairPrompt? = null,
         val busy: Map<String, String> = emptyMap(),
         val pairing: Boolean = false,
-        val searching: Boolean = false,
         val nearbyOn: Boolean = false,
+        val radio: SyncBluetooth.Radio = SyncBluetooth.Radio.OFF,
         val notice: Notice? = null,
     )
 
     private val _state = MutableStateFlow(State())
-    val state: StateFlow<State> = _state.asStateFlow()
+    internal val state: StateFlow<State> = _state.asStateFlow()
 
     private var native: SyncNative? = null
-    private var port = -1
-    private var nsd: NsdManager? = null
-    private var registration: NsdManager.RegistrationListener? = null
-    private var discovery: NsdManager.DiscoveryListener? = null
-    private val resolveQueue = ArrayDeque<NsdServiceInfo>()
-    private var resolving = false
+    private var bluetooth: SyncBluetooth? = null
+    private var pageOpen = false
     private var noticeSeq = 0L
-    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val stopSearch = Runnable { stopDiscovery() }
-    private const val SEARCH_MS = 30_000L
 
-    /** Android 17 起访问局域网要 ACCESS_LOCAL_NETWORK；更早的系统不需要 */
+    /** 用蓝牙要的权限：Android 12 起是“附近的设备”，更早的系统扫描蓝牙要位置权限 */
+    val permissions: Array<String> =
+        when {
+            Build.VERSION.SDK_INT >= 31 ->
+                arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
+            Build.VERSION.SDK_INT >= 23 -> arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+            else -> emptyArray()
+        }
+
     fun needsPermission(ctx: Context): Boolean =
-        Build.VERSION.SDK_INT >= 37 &&
-            ContextCompat.checkSelfPermission(ctx, LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
-
-    const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+        permissions.any { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("suzu_sync", Context.MODE_PRIVATE)
 
-    // “发现附近的设备”默认关：要配对时再打开
-    fun nearbyEnabled(ctx: Context) = prefs(ctx).getBoolean("nearby", false)
+    // 局域网时代的开关（键 nearby）关着也能同步，不能当成用户关了蓝牙，所以换了键
+    private fun nearbyEnabled(ctx: Context) = prefs(ctx).getBoolean("bluetooth", hasPeers())
 
-    /** “附近的设备”开关：开时广播本机并查找 30 秒；关时停止广播和查找 */
+    private fun hasPeers(): Boolean {
+        val peers = DataManager.userDataDir.resolve("suzu_sync/peers.tsv")
+        // 解除配对的设备仍留一行（公钥列为空，保留历史同步状态），不算已配对
+        return peers.isFile && peers.readLines().any { !it.startsWith("#") && it.split('\t').getOrNull(3)?.isNotEmpty() == true }
+    }
+
     @Synchronized
     fun setNearby(
         ctx: Context,
         on: Boolean,
     ) {
-        prefs(ctx).edit().putBoolean("nearby", on).apply()
+        prefs(ctx).edit().putBoolean("bluetooth", on).apply()
         _state.update { it.copy(nearbyOn = on) }
-        if (on) {
-            val id = _state.value.myId
-            if (native != null) register(ctx.applicationContext, _state.value.myName, id, port)
-            startDiscovery(ctx)
-        } else {
-            stopDiscovery()
-            unregister()
-        }
+        updateBluetooth(ctx.applicationContext)
     }
 
-    private fun unregister() {
-        val l = registration ?: return
-        registration = null
-        runCatching { nsd?.unregisterService(l) }
+    /** 同步页打开了，或刚拿到权限。返回 false 表示同步服务没能启动 */
+    @Synchronized
+    fun openPage(ctx: Context): Boolean {
+        pageOpen = true
+        if (!start(ctx)) return false
+        refreshPeers()
+        updateBluetooth(ctx.applicationContext)
+        return true
+    }
+
+    @Synchronized
+    fun closePage() {
+        pageOpen = false
+        bluetooth?.stop()
+    }
+
+    @Synchronized
+    private fun updateBluetooth(app: Context) {
+        val n = native
+        if (n == null || !pageOpen || !_state.value.nearbyOn || needsPermission(app)) {
+            bluetooth?.stop()
+            return
+        }
+        if (bluetooth != null) return // 正在收尾的，结束后会再到这里
+        bluetooth =
+            SyncBluetooth(
+                app,
+                n,
+                onRadio = { r -> _state.update { it.copy(radio = r) } },
+                onFinished = {
+                    synchronized(this) { bluetooth = null }
+                    updateBluetooth(app)
+                },
+            ).also { it.start() }
     }
 
     fun deviceName(ctx: Context): String =
         runCatching { Settings.Global.getString(ctx.contentResolver, Settings.Global.DEVICE_NAME) }.getOrNull()
             ?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
-    /** 已有配对设备时启动（输入法启动时调用，没配对过就什么都不做） */
-    fun startIfPaired(ctx: Context) {
-        if (needsPermission(ctx)) return
-        val peers = DataManager.userDataDir.resolve("suzu_sync/peers.tsv")
-        // 解除配对的设备仍留一行（公钥列为空，保留历史同步状态），不算已配对
-        if (!peers.isFile || peers.readLines().none { !it.startsWith("#") && it.split('\t').getOrNull(3)?.isNotEmpty() == true }) return
-        start(ctx)
-    }
-
     @Synchronized
-    fun start(ctx: Context): Boolean {
+    private fun start(ctx: Context): Boolean {
         if (native != null) return true
         val app = ctx.applicationContext
         val name = deviceName(app)
         val n = SyncNative(DataManager.userDataDir.absolutePath, name, ::onEvent)
         if (!n.ok) return false
-        val p = n.start()
-        if (p <= 0) {
-            n.close()
-            return false
-        }
         native = n
-        port = p
         val id = runCatching { JSONObject(n.identity()).optString("id") }.getOrDefault("")
-        val on = nearbyEnabled(app)
-        _state.update { it.copy(running = true, myId = id, myName = name, nearbyOn = on) }
-        refreshPeers()
-        if (on) register(app, name, id, p)
+        _state.update { it.copy(running = true, myId = id, myName = name, nearbyOn = nearbyEnabled(app)) }
         return true
-    }
-
-    private fun register(
-        ctx: Context,
-        name: String,
-        id: String,
-        port: Int,
-    ) {
-        if (registration != null) return
-        val manager = ctx.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
-        nsd = manager
-        val info =
-            NsdServiceInfo().apply {
-                serviceName = name
-                serviceType = SERVICE_TYPE
-                setPort(port)
-                setAttribute("id", id)
-                setAttribute("platform", "android")
-            }
-        val l =
-            object : NsdManager.RegistrationListener {
-                override fun onServiceRegistered(info: NsdServiceInfo) = Timber.d("sync: registered ${info.serviceName}")
-
-                override fun onRegistrationFailed(
-                    info: NsdServiceInfo,
-                    code: Int,
-                ) = Timber.w("sync: register failed $code")
-
-                override fun onServiceUnregistered(info: NsdServiceInfo) {}
-
-                override fun onUnregistrationFailed(
-                    info: NsdServiceInfo,
-                    code: Int,
-                ) {}
-            }
-        runCatching { manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, l) }
-            .onSuccess { registration = l }
-            .onFailure { Timber.w(it, "sync: register failed") }
-    }
-
-    /** 查找附近设备 30 秒（已在查找时从现在起重新计时） */
-    @Synchronized
-    fun startDiscovery(ctx: Context) {
-        if (!nearbyEnabled(ctx)) return
-        handler.removeCallbacks(stopSearch)
-        handler.postDelayed(stopSearch, SEARCH_MS)
-        if (discovery != null) return
-        val manager = nsd ?: (ctx.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager) ?: return
-        nsd = manager
-        val l =
-            object : NsdManager.DiscoveryListener {
-                override fun onDiscoveryStarted(type: String) {}
-
-                override fun onDiscoveryStopped(type: String) {}
-
-                override fun onStartDiscoveryFailed(
-                    type: String,
-                    code: Int,
-                ) {
-                    Timber.w("sync: discovery failed $code")
-                    synchronized(this@SuzuSync) { discovery = null }
-                }
-
-                override fun onStopDiscoveryFailed(
-                    type: String,
-                    code: Int,
-                ) {}
-
-                override fun onServiceFound(info: NsdServiceInfo) = enqueueResolve(info)
-
-                override fun onServiceLost(info: NsdServiceInfo) {
-                    _state.update { s -> s.copy(nearby = s.nearby.filterNot { it.serviceName == info.serviceName }) }
-                }
-            }
-        runCatching { manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, l) }
-            .onSuccess {
-                discovery = l
-                _state.update { it.copy(searching = true) }
-            }.onFailure { Timber.w(it, "sync: discovery failed") }
-    }
-
-    // 停止查找；查到的地址留着（对方换了地址时立即同步会连不上，再查一次即可）
-    @Synchronized
-    fun stopDiscovery() {
-        handler.removeCallbacks(stopSearch)
-        val l = discovery ?: return
-        discovery = null
-        runCatching { nsd?.stopServiceDiscovery(l) }
-        resolveQueue.clear()
-        _state.update { it.copy(searching = false) }
-    }
-
-    // 旧系统上 NsdManager 同一时间只能解析一个服务，排队逐个解析
-    @Synchronized
-    private fun enqueueResolve(info: NsdServiceInfo) {
-        resolveQueue.addLast(info)
-        resolveNext()
-    }
-
-    @Synchronized
-    private fun resolveNext() {
-        if (resolving) return
-        val manager = nsd ?: return
-        val info = resolveQueue.removeFirstOrNull() ?: return
-        resolving = true
-        val l =
-            object : NsdManager.ResolveListener {
-                override fun onResolveFailed(
-                    info: NsdServiceInfo,
-                    code: Int,
-                ) = done()
-
-                override fun onServiceResolved(info: NsdServiceInfo) {
-                    onResolved(info)
-                    done()
-                }
-
-                private fun done() {
-                    synchronized(this@SuzuSync) { resolving = false }
-                    resolveNext()
-                }
-            }
-        @Suppress("DEPRECATION")
-        runCatching { manager.resolveService(info, l) }.onFailure {
-            resolving = false
-        }
-    }
-
-    private fun onResolved(info: NsdServiceInfo) {
-        val id = info.attributes["id"]?.let { String(it, Charsets.UTF_8) } ?: return
-        if (id.isEmpty() || id == _state.value.myId) return
-        val platform = info.attributes["platform"]?.let { String(it, Charsets.UTF_8) } ?: ""
-        val host = pickAddress(info) ?: return
-        val n = Nearby(id, info.serviceName, platform, host, info.port, info.serviceName)
-        _state.update { s -> s.copy(nearby = s.nearby.filterNot { it.id == id } + n) }
-    }
-
-    private fun pickAddress(info: NsdServiceInfo): String? {
-        val all: List<InetAddress> =
-            if (Build.VERSION.SDK_INT >= 34) {
-                info.hostAddresses
-            } else {
-                @Suppress("DEPRECATION")
-                listOfNotNull(info.host)
-            }
-        val a = all.firstOrNull { it is Inet4Address } ?: all.firstOrNull() ?: return null
-        return a.hostAddress
     }
 
     // ---- 操作（主线程调用，结果见事件）
@@ -338,8 +188,9 @@ object SuzuSync {
         n: Nearby,
         asHost: Boolean,
     ): Boolean {
-        val ok = native?.pair(n.host, n.port, asHost) == true
-        if (ok) _state.update { it.copy(pairing = true) }
+        _state.update { it.copy(pairing = true) } // 先标再发起，理由同 syncNow
+        val ok = native?.pair(n.id, asHost) == true
+        if (!ok) _state.update { it.copy(pairing = false) }
         return ok
     }
 
@@ -349,13 +200,12 @@ object SuzuSync {
         _state.update { it.copy(prompt = null) }
     }
 
-    /** 不知道对方地址（没查到过、也没连通过）时返回 false */
+    /** 对方没接上时返回 false */
     fun syncNow(peer: String): Boolean {
-        val n = _state.value.nearby.firstOrNull { it.id == peer }
-        // 刚查到的地址优先，否则用上次连通的地址（由核心记录）
+        if (_state.value.nearby.none { it.id == peer }) return false
         // 先标“同步中”再发起：连不上时 synced 事件可能在调用返回前就到了，后标会一直转圈
         _state.update { it.copy(busy = it.busy + (peer to "connect")) }
-        val ok = native?.syncNow(peer, n?.host ?: "", n?.port ?: 0) == true
+        val ok = native?.syncNow(peer) == true
         if (!ok) _state.update { it.copy(busy = it.busy - peer) }
         return ok
     }
@@ -395,7 +245,12 @@ object SuzuSync {
         return ok
     }
 
-    fun forget(peer: String): Boolean {
+    fun forget(
+        ctx: Context,
+        peer: String,
+    ): Boolean {
+        // 解除最后一台后开关的默认值会变成关，先记下它是开着的，下次打开页面还能重新配对
+        if (_state.value.nearbyOn) prefs(ctx).edit().putBoolean("bluetooth", true).apply()
         val ok = native?.forget(peer) == true
         refreshPeers()
         return ok
@@ -422,7 +277,6 @@ object SuzuSync {
                         o.optLong("last_ms"),
                         o.optBoolean("last_ok"),
                         o.optString("last_error"),
-                        o.optString("addr"),
                     )
                 }
             }.getOrDefault(emptyList())
@@ -438,6 +292,12 @@ object SuzuSync {
         val o = runCatching { JSONObject(detail) }.getOrDefault(JSONObject())
         val peer = o.optString("peer")
         when (event) {
+            "link" ->
+                _state.update { s ->
+                    val others = s.nearby.filterNot { it.id == peer }
+                    s.copy(nearby = if (o.optBoolean("up")) others + Nearby(peer, o.optString("name"), o.optString("platform")) else others)
+                }
+
             "pair_code" ->
                 _state.update {
                     it.copy(

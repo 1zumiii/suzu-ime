@@ -866,7 +866,7 @@
     <string name="suzu_sync_this_device">本机</string>
     <string name="suzu_sync_not_running">同步服务没能启动</string>
     <string name="suzu_sync_nearby">附近的设备</string>
-    <string name="suzu_sync_searching">正在查找附近的设备…</string>
+    <string name="suzu_sync_searching">正在等待附近的设备…</string>
     <string name="suzu_sync_pairing">正在连接…</string>
     <string name="suzu_sync_now">立即同步</string>
     <string name="suzu_sync_running">正在同步…</string>
@@ -890,17 +890,17 @@
     <string name="suzu_sync_pair_failed">配对没有完成：%1$s</string>
     <string name="suzu_sync_done">同步完成</string>
     <string name="suzu_sync_failed">同步失败：%1$s</string>
-    <string name="suzu_sync_permission">需要“附近设备”权限才能找到同一网络里的设备</string>
+    <string name="suzu_sync_permission">Suzu 用蓝牙连接你的其他设备，需要“附近的设备”权限（Android 11 及更早为位置权限）</string>
     <string name="suzu_sync_permission_grant">授予权限</string>
-    <string name="suzu_sync_search_again">重新查找</string>
-    <string name="suzu_sync_none_found">没有找到其他设备</string>
+    <string name="suzu_sync_bluetooth_off">蓝牙已关闭，点按打开</string>
+    <string name="suzu_sync_bluetooth_unsupported">这台设备不支持蓝牙同步</string>
     <string name="suzu_sync_device_name">设备名称</string>
     <string name="suzu_sync_paired">已配对的设备</string>
     <string name="suzu_sync_pair">配对</string>
     <string name="suzu_sync_just_now">刚刚</string>
-    <string name="suzu_sync_footer">配对时，请在两台设备上打开“同步与迁移”页面。</string>
+    <string name="suzu_sync_footer">配对和同步时，请在两台设备上都打开同步页面，离开后连接会断开。</string>
     <string name="suzu_sync_nearby_switch">发现附近的设备</string>
-    <string name="suzu_sync_nearby_switch_summary">关闭后不查找附近的设备，本机也不会被发现</string>
+    <string name="suzu_sync_nearby_switch_summary">通过蓝牙直接连接，不需要网络。关闭后本机也不会被发现</string>
     <string name="suzu_sync_pair_title">确认配对码</string>
     <string name="suzu_sync_migration">迁移</string>
     <string name="suzu_sync_pick_host">与 %1$s 配对</string>
@@ -925,5 +925,5 @@
     <string name="suzu_sync_config_send_to">同步配置到对方</string>
     <string name="suzu_sync_config_host_summary">本机是主机，本机的配置会整份覆盖 %1$s</string>
     <string name="suzu_sync_config_client_summary">由主机 %1$s 决定，开启时它的配置会覆盖本机</string>
-    <string name="suzu_sync_no_address">不知道对方的地址，请打开“发现附近的设备”查找一次</string>
+    <string name="suzu_sync_not_nearby">对方不在附近，请确认两台设备都打开了同步页面</string>
 </resources>

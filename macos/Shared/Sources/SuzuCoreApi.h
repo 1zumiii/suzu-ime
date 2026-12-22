@@ -44,14 +44,19 @@ typedef struct SuzuCoreApi {
   /* 设备同步（ime-201） */
   __typeof__(&suzu_sync_create) _Nullable suzu_sync_create;
   __typeof__(&suzu_sync_destroy) _Nullable suzu_sync_destroy;
-  __typeof__(&suzu_sync_start) _Nullable suzu_sync_start;
   __typeof__(&suzu_sync_identity_json) _Nullable suzu_sync_identity_json;
   __typeof__(&suzu_sync_peers_json) _Nullable suzu_sync_peers_json;
-  __typeof__(&suzu_sync_pair) _Nullable suzu_sync_pair;
+  __typeof__(&suzu_sync_pair_linked) _Nullable suzu_sync_pair_linked;
   __typeof__(&suzu_sync_confirm) _Nullable suzu_sync_confirm;
   __typeof__(&suzu_sync_now) _Nullable suzu_sync_now;
   __typeof__(&suzu_sync_set_peer) _Nullable suzu_sync_set_peer;
   __typeof__(&suzu_sync_forget) _Nullable suzu_sync_forget;
+  __typeof__(&suzu_sync_link_open) _Nullable suzu_sync_link_open;
+  __typeof__(&suzu_sync_link_start) _Nullable suzu_sync_link_start;
+  __typeof__(&suzu_sync_link_packet) _Nullable suzu_sync_link_packet;
+  __typeof__(&suzu_sync_link_ready) _Nullable suzu_sync_link_ready;
+  __typeof__(&suzu_sync_link_close) _Nullable suzu_sync_link_close;
+  __typeof__(&suzu_sync_link_free) _Nullable suzu_sync_link_free;
 } SuzuCoreApi;
 
 /* 打开 path 处的核心动态库并填好函数表。成功时返回的表与库一直有效，不卸载：

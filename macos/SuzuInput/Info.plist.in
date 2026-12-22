@@ -28,12 +28,8 @@
 	<string>15.0</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>Suzu 在同一网络里查找你的其他设备，配对后同步词频和配置。</string>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_suzu-sync._tcp</string>
-	</array>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Suzu 用蓝牙连接你的其他设备，在它们之间同步词频和配置。</string>
 	<key>NSAppSleepDisabled</key>
 	<true/>
 	<key>NSPrincipalClass</key>

@@ -184,8 +184,6 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
     override fun onCreate() {
         rime = RimeDaemon.createSession(javaClass.name)
         AiBackends.onImeCreate(this)   // 选了应用内推理服务时绑定它；默认的 Shizuku 方案不受影响
-        // 已配对过设备时启动同步服务，电脑随时可以发起同步（ime-201）
-        lifecycleScope.launch(Dispatchers.IO) { com.osfans.trime.suzu.sync.SuzuSync.startIfPaired(this@TrimeInputMethodService) }
         lifecycleScope.launch {
             runtimeOptionJobs.consumeEach { it.join() }
         }

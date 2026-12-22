@@ -31,23 +31,16 @@ class SyncNative(
 
     val ok: Boolean get() = handle != 0L
 
-    /** 开始监听，返回实际端口；失败为 -1 */
-    fun start(port: Int = PORT): Int = if (ok) nativeStart(handle, port) else -1
-
     fun identity(): String = if (ok) nativeIdentity(handle).str() else "{}"
 
     fun peers(): String = if (ok) nativePeers(handle).str() else "[]"
 
-    /** asHost：本机做主机（本机的配置同步给对方），否则对方做主机 */
-    fun pair(
-        host: String,
-        port: Int,
-        asHost: Boolean,
-    ): Boolean = ok && nativePair(handle, host.utf8(), port, asHost)
+    /** 向蓝牙已接上的设备发起配对。asHost：本机做主机（本机的配置同步给对方），否则对方做主机 */
+    fun pair(peer: String, asHost: Boolean): Boolean = ok && nativePair(handle, peer.utf8(), asHost)
 
     fun confirm(peer: String, accept: Boolean): Boolean = ok && nativeConfirm(handle, peer.utf8(), accept)
 
-    fun syncNow(peer: String, host: String, port: Int): Boolean = ok && nativeSyncNow(handle, peer.utf8(), host.utf8(), port)
+    fun syncNow(peer: String): Boolean = ok && nativeSyncNow(handle, peer.utf8())
 
     fun setPeer(peer: String, prefsJson: String): Boolean = ok && nativeSetPeer(handle, peer.utf8(), prefsJson.utf8())
 
@@ -57,6 +50,42 @@ class SyncNative(
         if (handle != 0L) nativeDestroy(handle)
         handle = 0
     }
+
+    /** 一条蓝牙连接的收发口。两个方法都在核心的线程上回调 */
+    interface LinkPort {
+        /** 送出一个包，不能阻塞：1 已交给系统，0 系统队列已满（腾出后调 [Link.ready]），-1 链路断了 */
+        @Keep
+        fun send(packet: ByteArray): Int
+
+        /** 连接用完了，恰好回调一次，之后要 [Link.free] */
+        @Keep
+        fun closed(reason: Int)
+    }
+
+    /** 核心里的一条 link（suzu_core.h 的 suzu_sync_link_*）。各方法在同一个线程上调用 */
+    inner class Link internal constructor(
+        private var ref: Long,
+    ) {
+        fun start() = nativeLinkStart(ref)
+
+        fun packet(data: ByteArray) = nativeLinkPacket(ref, data)
+
+        fun ready() = nativeLinkReady(ref)
+
+        /** down：链路已经断了；否则是本机离开同步页，会先告诉对方 */
+        fun close(down: Boolean) = nativeLinkClose(ref, down)
+
+        fun free() {
+            nativeLinkFree(ref)
+            ref = 0
+        }
+    }
+
+    fun openLink(
+        central: Boolean,
+        maxPacket: Int,
+        port: LinkPort,
+    ): Link? = if (ok) nativeLinkOpen(handle, central, maxPacket, port).takeIf { it != 0L }?.let { Link(it) } else null
 
     // ---- 原生层回调（在同步服务的工作线程上，不在主线程）
 
@@ -89,26 +118,33 @@ class SyncNative(
 
     private external fun nativeDestroy(handle: Long)
 
-    private external fun nativeStart(handle: Long, port: Int): Int
-
     private external fun nativeIdentity(handle: Long): ByteArray
 
     private external fun nativePeers(handle: Long): ByteArray
 
-    private external fun nativePair(handle: Long, host: ByteArray, port: Int, asHost: Boolean): Boolean
+    private external fun nativePair(handle: Long, peer: ByteArray, asHost: Boolean): Boolean
 
     private external fun nativeConfirm(handle: Long, peer: ByteArray, accept: Boolean): Boolean
 
-    private external fun nativeSyncNow(handle: Long, peer: ByteArray, host: ByteArray, port: Int): Boolean
+    private external fun nativeSyncNow(handle: Long, peer: ByteArray): Boolean
 
     private external fun nativeSetPeer(handle: Long, peer: ByteArray, prefs: ByteArray): Boolean
 
     private external fun nativeForget(handle: Long, peer: ByteArray): Boolean
 
-    companion object {
-        /** 优先用的固定端口（与桌面端相同，被占用时由系统另挑） */
-        const val PORT = 47321
+    private external fun nativeLinkOpen(handle: Long, central: Boolean, maxPacket: Int, port: LinkPort): Long
 
+    private external fun nativeLinkStart(link: Long)
+
+    private external fun nativeLinkPacket(link: Long, data: ByteArray)
+
+    private external fun nativeLinkReady(link: Long)
+
+    private external fun nativeLinkClose(link: Long, down: Boolean)
+
+    private external fun nativeLinkFree(link: Long)
+
+    companion object {
         private val loaded =
             runCatching { System.loadLibrary("suzu_jni") }
                 .onFailure { Timber.w("SyncNative: libsuzu_jni.so not loaded") }

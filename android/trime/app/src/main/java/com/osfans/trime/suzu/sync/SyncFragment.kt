@@ -5,6 +5,8 @@
 
 package com.osfans.trime.suzu.sync
 
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.SpannableString
@@ -52,7 +54,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * “同步与迁移”页：本机、已配对的设备（立即同步、同步内容、解除配对）、附近的设备（开关、点按配对）、迁移。
- * 打开页面时查找附近设备 30 秒，可点“重新查找”再查；离开页面时停止查找。同步服务本身继续运行。
+ * 只在页面打开时接通蓝牙，离开就断开。
  */
 class SyncFragment : PaddingPreferenceFragment() {
     private data class StructureKey(
@@ -60,7 +62,7 @@ class SyncFragment : PaddingPreferenceFragment() {
         val peers: List<Pair<String, Boolean>>,
         val nearbyOn: Boolean,
         val unpairedIds: List<String>,
-        val searching: Boolean,
+        val radio: SyncBluetooth.Radio,
     )
 
     private var promptDialog: BottomSheetDialog? = null
@@ -68,12 +70,15 @@ class SyncFragment : PaddingPreferenceFragment() {
     private var lastNotice = 0L
     private val expandedPeers = mutableSetOf<String>()
     private var lastStructure: StructureKey? = null
+    private var askedPermission = false
 
     private val askPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) begin()
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            SuzuSync.openPage(requireContext())
             render(SuzuSync.state.value)
         }
+
+    private val turnOnBluetooth = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
 
     private val exportRimeData =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -97,11 +102,18 @@ class SyncFragment : PaddingPreferenceFragment() {
 
     override fun onStart() {
         super.onStart()
-        if (SuzuSync.needsPermission(requireContext())) askPermission.launch(SuzuSync.LOCAL_NETWORK) else begin()
+        val ctx = requireContext()
+        if (!SuzuSync.openPage(ctx)) {
+            Toast.makeText(ctx, R.string.suzu_sync_not_running, Toast.LENGTH_LONG).show()
+        } else if (SuzuSync.state.value.nearbyOn && !askedPermission && SuzuSync.needsPermission(ctx)) {
+            askedPermission = true
+            askPermission.launch(SuzuSync.permissions)
+        }
     }
 
     override fun onStop() {
-        SuzuSync.stopDiscovery()
+        // 旋转屏幕会马上重建页面，不断开
+        if (activity?.isChangingConfigurations != true) SuzuSync.closePage()
         super.onStop()
     }
 
@@ -117,23 +129,14 @@ class SyncFragment : PaddingPreferenceFragment() {
         }
     }
 
-    private fun begin() {
-        val ctx = requireContext()
-        if (!SuzuSync.start(ctx)) {
-            Toast.makeText(ctx, R.string.suzu_sync_not_running, Toast.LENGTH_LONG).show()
-            return
-        }
-        SuzuSync.refreshPeers()
-        SuzuSync.startDiscovery(ctx)
-    }
-
     private fun render(s: SuzuSync.State) {
         if (!isAdded) return
         val ctx = requireContext()
         showNotice(s)
         showPrompt(s.prompt)
+        view?.keepScreenOn = s.pairing || s.busy.isNotEmpty() // 熄屏会离开页面，连接就断了
         val screen = preferenceScreen
-        val needsPerm = SuzuSync.needsPermission(ctx)
+        val needsPerm = s.nearbyOn && SuzuSync.needsPermission(ctx)
         val pairedIds = s.peers.map { it.id }.toSet()
         expandedPeers.retainAll(pairedIds)
         val unpaired = if (s.nearbyOn) s.nearby.filter { it.id !in pairedIds } else emptyList()
@@ -143,32 +146,18 @@ class SyncFragment : PaddingPreferenceFragment() {
                 peers = s.peers.map { it.id to it.host },
                 nearbyOn = s.nearbyOn,
                 unpairedIds = unpaired.map { it.id },
-                searching = s.searching,
+                radio = s.radio,
             )
 
         // 结构没变时只原地更新属性，不清空重建整页（避免切换开关时页面闪烁）
-        if (key == lastStructure && !needsPerm) {
+        if (key == lastStructure) {
             updateInPlace(screen, s, unpaired)
             return
         }
         lastStructure = key
         screen.removeAll()
 
-        if (needsPerm) {
-            category(screen, R.string.suzu_sync_nearby).addPreference(
-                Preference(ctx).apply {
-                    isIconSpaceReserved = false
-                    title = getString(R.string.suzu_sync_permission_grant)
-                    summary = getString(R.string.suzu_sync_permission)
-                    setOnPreferenceClickListener {
-                        askPermission.launch(SuzuSync.LOCAL_NETWORK)
-                        true
-                    }
-                },
-            )
-        } else {
-            renderSync(screen, s, unpaired)
-        }
+        renderSync(screen, s, unpaired, needsPerm)
         renderMigration(screen)
         decorateForCards(screen)
     }
@@ -203,7 +192,7 @@ class SyncFragment : PaddingPreferenceFragment() {
                 val newSummary = status(p, near)
                 if (title != newTitle) title = newTitle
                 if (summary != newSummary) summary = newSummary
-                updateButton(syncButton(s.busy[p.id]), enabled = !busy)
+                updateButton(syncButton(s.busy[p.id]), enabled = near && !busy)
             }
             screen.findPreference<Preference>("peer_toggle_${p.id}")?.apply {
                 val optSum = peerOptionsSummary(p)
@@ -247,6 +236,7 @@ class SyncFragment : PaddingPreferenceFragment() {
         screen: PreferenceGroup,
         s: SuzuSync.State,
         unpaired: List<SuzuSync.Nearby>,
+        needsPerm: Boolean,
     ) {
         val ctx = requireContext()
         // 本机
@@ -280,8 +270,8 @@ class SyncFragment : PaddingPreferenceFragment() {
             val busy = p.id in s.busy
             val expanded = p.id in expandedPeers
             cat.addPreference(
-                ButtonPreference(ctx, syncButton(s.busy[p.id]), enabled = !busy) {
-                    if (!SuzuSync.syncNow(p.id)) Toast.makeText(ctx, R.string.suzu_sync_no_address, Toast.LENGTH_LONG).show()
+                ButtonPreference(ctx, syncButton(s.busy[p.id]), enabled = near && !busy) {
+                    if (!SuzuSync.syncNow(p.id)) Toast.makeText(ctx, R.string.suzu_sync_not_nearby, Toast.LENGTH_LONG).show()
                 }.apply {
                     key = "peer_head_${p.id}"
                     mdiIcon(platformIcon(p.platform))
@@ -426,6 +416,7 @@ class SyncFragment : PaddingPreferenceFragment() {
                 isChecked = s.nearbyOn
                 setOnPreferenceChangeListener { _, v ->
                     SuzuSync.setNearby(ctx, v as Boolean)
+                    if (v && SuzuSync.needsPermission(ctx)) askPermission.launch(SuzuSync.permissions)
                     true
                 }
             },
@@ -445,29 +436,46 @@ class SyncFragment : PaddingPreferenceFragment() {
                     },
                 )
             }
-            if (s.searching) {
-                cat.addPreference(
-                    Preference(ctx).apply {
-                        layoutResource = R.layout.preference_progress_row
-                        isSelectable = false
-                        title = getString(R.string.suzu_sync_searching)
-                    },
-                )
-            } else {
-                cat.addPreference(
-                    Preference(ctx).apply {
-                        isIconSpaceReserved = false
-                        title = getString(R.string.suzu_sync_search_again)
-                        if (unpaired.isEmpty()) summary = getString(R.string.suzu_sync_none_found)
-                        setOnPreferenceClickListener {
-                            SuzuSync.startDiscovery(ctx)
-                            true
-                        }
-                    },
-                )
-            }
+            nearbyStatus(s, unpaired.isEmpty(), needsPerm)?.let { cat.addPreference(it) }
             screen.addPreference(footer(getString(R.string.suzu_sync_footer)))
         }
+    }
+
+    /** 附近设备列表下面的一行：缺权限、蓝牙没开，或正在等 */
+    private fun nearbyStatus(
+        s: SuzuSync.State,
+        waiting: Boolean,
+        needsPerm: Boolean,
+    ): Preference? {
+        val pref = Preference(requireContext()).apply { isIconSpaceReserved = false }
+        when {
+            needsPerm -> {
+                pref.title = getString(R.string.suzu_sync_permission_grant)
+                pref.summary = getString(R.string.suzu_sync_permission)
+                pref.setOnPreferenceClickListener {
+                    askPermission.launch(SuzuSync.permissions)
+                    true
+                }
+            }
+            s.radio == SyncBluetooth.Radio.DISABLED -> {
+                pref.title = getString(R.string.suzu_sync_bluetooth_off)
+                pref.setOnPreferenceClickListener {
+                    turnOnBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                    true
+                }
+            }
+            s.radio == SyncBluetooth.Radio.UNSUPPORTED -> {
+                pref.title = getString(R.string.suzu_sync_bluetooth_unsupported)
+                pref.isSelectable = false
+            }
+            waiting -> {
+                pref.layoutResource = R.layout.preference_progress_row
+                pref.isSelectable = false
+                pref.title = getString(R.string.suzu_sync_searching)
+            }
+            else -> return null
+        }
+        return pref
     }
 
     private fun peerOptionsSummary(p: SuzuSync.Peer): String {
@@ -543,7 +551,7 @@ class SyncFragment : PaddingPreferenceFragment() {
                 p.lastOk -> getString(R.string.suzu_sync_last_ok, ago(p.lastMs))
                 else -> getString(R.string.suzu_sync_last_failed, ago(p.lastMs), p.lastError)
             }
-        return if (near || !SuzuSync.state.value.nearbyOn || p.addr.isNotEmpty()) head else head + " · " + getString(R.string.suzu_sync_offline)
+        return if (near) head else head + " · " + getString(R.string.suzu_sync_offline)
     }
 
     private fun ago(ms: Long): String {
@@ -586,7 +594,7 @@ class SyncFragment : PaddingPreferenceFragment() {
                 message = getString(R.string.suzu_sync_forget_confirm, p.name),
                 cancel = getString(android.R.string.cancel),
                 destructive = true,
-                confirm = SheetButton(getString(R.string.suzu_sync_forget)) { SuzuSync.forget(p.id) },
+                confirm = SheetButton(getString(R.string.suzu_sync_forget)) { context?.let { SuzuSync.forget(it, p.id) } },
             ).show()
     }
 

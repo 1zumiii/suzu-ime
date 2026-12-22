@@ -15,6 +15,7 @@
 #include "settings/settings.h"
 #include "sync/habits_sync.h"
 #include "sync/mapping_sync.h"
+#include "sync/packet_stream.h"
 #include "sync/service.h"
 #include "sync/userdb_sync.h"
 #include "util/json_lite.h"
@@ -172,6 +173,61 @@ struct Handle {
 
 Handle* H(jlong h) { return reinterpret_cast<Handle*>(h); }
 
+// 一条蓝牙连接在 Java 侧的收发口（SyncNative.LinkPort）
+class JavaPort {
+ public:
+  JavaPort(JNIEnv* env, jobject port) : port_(env->NewGlobalRef(port)) {
+    jclass c = env->GetObjectClass(port);
+    send_ = env->GetMethodID(c, "send", "([B)I");
+    closed_ = env->GetMethodID(c, "closed", "(I)V");
+    env->DeleteLocalRef(c);
+  }
+  ~JavaPort() {
+    ScopedEnv e(g_vm);
+    if (e.get()) e.get()->DeleteGlobalRef(port_);
+  }
+  JavaPort(const JavaPort&) = delete;
+  JavaPort& operator=(const JavaPort&) = delete;
+
+  bool ok() const { return port_ && send_ && closed_; }
+
+  // 只在这条连接自己的发送线程上调用，每个包一次，所以线程结束前一直连着虚拟机
+  int send(const uint8_t* data, size_t n) {
+    thread_local ScopedEnv e(g_vm);
+    JNIEnv* env = e.get();
+    if (!env) return -1;
+    jbyteArray a = env->NewByteArray(static_cast<jsize>(n));
+    if (!a) {
+      env->ExceptionClear();
+      return -1;
+    }
+    env->SetByteArrayRegion(a, 0, static_cast<jsize>(n), reinterpret_cast<const jbyte*>(data));
+    int r = env->CallIntMethod(port_, send_, a);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      r = -1;
+    }
+    env->DeleteLocalRef(a);
+    return r;
+  }
+
+  void closed(int reason) {
+    ScopedEnv e(g_vm);
+    JNIEnv* env = e.get();
+    if (!env) return;
+    env->CallVoidMethod(port_, closed_, static_cast<jint>(reason));
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
+
+ private:
+  jobject port_;
+  jmethodID send_ = nullptr;
+  jmethodID closed_ = nullptr;
+};
+
+using LinkRef = std::shared_ptr<sy::PacketStream>;
+LinkRef& L(jlong h) { return *reinterpret_cast<LinkRef*>(h); }
+
 }  // namespace
 
 #define SYNC_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_osfans_trime_suzu_sync_SyncNative_##name
@@ -197,14 +253,6 @@ SYNC_JNI(void, nativeDestroy)(JNIEnv*, jobject, jlong h) {
   delete H(h);
 }
 
-// 返回实际端口，失败为 -1
-SYNC_JNI(jint, nativeStart)(JNIEnv*, jobject, jlong h, jint port) {
-  if (!h) return -1;
-  int p = 0;
-  std::string err;
-  return H(h)->service->start(port, &p, &err) ? p : -1;
-}
-
 SYNC_JNI(jbyteArray, nativeIdentity)(JNIEnv* env, jobject, jlong h) {
   return to_bytes(env, h ? H(h)->service->identity_json() : "{}");
 }
@@ -213,18 +261,18 @@ SYNC_JNI(jbyteArray, nativePeers)(JNIEnv* env, jobject, jlong h) {
   return to_bytes(env, h ? H(h)->service->peers_json() : "[]");
 }
 
-SYNC_JNI(jboolean, nativePair)(JNIEnv* env, jobject, jlong h, jbyteArray host, jint port, jboolean asHost) {
+SYNC_JNI(jboolean, nativePair)(JNIEnv* env, jobject, jlong h, jbyteArray peer, jboolean asHost) {
   std::string err;
-  return h && H(h)->service->pair(bytes(env, host), port, asHost == JNI_TRUE, &err) ? JNI_TRUE : JNI_FALSE;
+  return h && H(h)->service->pair_linked(bytes(env, peer), asHost == JNI_TRUE, &err) ? JNI_TRUE : JNI_FALSE;
 }
 
 SYNC_JNI(jboolean, nativeConfirm)(JNIEnv* env, jobject, jlong h, jbyteArray peer, jboolean accept) {
   return h && H(h)->service->confirm(bytes(env, peer), accept == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
 
-SYNC_JNI(jboolean, nativeSyncNow)(JNIEnv* env, jobject, jlong h, jbyteArray peer, jbyteArray host, jint port) {
+SYNC_JNI(jboolean, nativeSyncNow)(JNIEnv* env, jobject, jlong h, jbyteArray peer) {
   std::string err;
-  return h && H(h)->service->sync_now(bytes(env, peer), bytes(env, host), port, &err) ? JNI_TRUE : JNI_FALSE;
+  return h && H(h)->service->sync_now(bytes(env, peer), "", 0, &err) ? JNI_TRUE : JNI_FALSE;
 }
 
 SYNC_JNI(jboolean, nativeSetPeer)(JNIEnv* env, jobject, jlong h, jbyteArray peer, jbyteArray prefs) {
@@ -235,3 +283,37 @@ SYNC_JNI(jboolean, nativeSetPeer)(JNIEnv* env, jobject, jlong h, jbyteArray peer
 SYNC_JNI(jboolean, nativeForget)(JNIEnv* env, jobject, jlong h, jbyteArray peer) {
   return h && H(h)->service->forget(bytes(env, peer)) ? JNI_TRUE : JNI_FALSE;
 }
+
+SYNC_JNI(jlong, nativeLinkOpen)(JNIEnv* env, jobject, jlong h, jboolean central, jint max_packet, jobject port) {
+  if (!h || max_packet < static_cast<jint>(sy::PacketStream::kMinPacket)) return 0;
+  try {
+    auto p = std::make_shared<JavaPort>(env, port);
+    if (!p->ok()) return 0;
+    LinkRef s = H(h)->service->open_link(
+        central == JNI_TRUE, static_cast<size_t>(max_packet), [p](const uint8_t* d, size_t n) { return p->send(d, n); },
+        [p](sy::LinkClose why) { p->closed(static_cast<int>(why)); });
+    return s ? reinterpret_cast<jlong>(new LinkRef(std::move(s))) : 0;
+  } catch (...) {
+    return 0;
+  }
+}
+
+SYNC_JNI(void, nativeLinkStart)(JNIEnv*, jobject, jlong l) {
+  if (l) L(l)->start();
+}
+
+SYNC_JNI(void, nativeLinkPacket)(JNIEnv* env, jobject, jlong l, jbyteArray data) {
+  if (!l) return;
+  const std::string p = bytes(env, data);
+  if (!p.empty()) L(l)->on_packet(reinterpret_cast<const uint8_t*>(p.data()), p.size());
+}
+
+SYNC_JNI(void, nativeLinkReady)(JNIEnv*, jobject, jlong l) {
+  if (l) L(l)->on_ready();
+}
+
+SYNC_JNI(void, nativeLinkClose)(JNIEnv*, jobject, jlong l, jboolean down) {
+  if (l) L(l)->close(down == JNI_TRUE ? sy::LinkClose::Down : sy::LinkClose::Cancelled);
+}
+
+SYNC_JNI(void, nativeLinkFree)(JNIEnv*, jobject, jlong l) { delete reinterpret_cast<LinkRef*>(l); }
