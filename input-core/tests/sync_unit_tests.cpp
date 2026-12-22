@@ -570,6 +570,15 @@ void test_sync_patch() {
     CHECK(!sy::apply_patch(base, patch.substr(0, patch.size() - 5), &out));
     CHECK(sy::apply_patch(now, sy::make_patch(now, base), &out) && out == base);          // 往回移也可以
     CHECK(sy::apply_patch(base, sy::make_patch(base, base), &out) && out == base);
+    // 读音有长有短、同音多词：行的先后与用户词写出的一致
+    UserWords words;
+    for (const char * code : {"ni", "ni hao", "ni hao a", "nih", "n", "a", "zhong", "zhong guo"})
+        for (const char * text : {"甲", "甲乙", "a", "Z"}) words.learn({code, text}, {});
+    const std::string before = hollow::write_snapshot(words, "suzu", "id", "");
+    words.learn({"ni hao", "甲乙"}, {});
+    words.learn({"ni ha", "新"}, {});
+    const std::string after = hollow::write_snapshot(words, "suzu", "id", ""), step = sy::make_patch(before, after);
+    CHECK(!step.empty() && step.size() < after.size() / 2 && sy::apply_patch(before, step, &out) && out == after);
     CHECK(sy::make_patch(base, "看不懂的内容\n").empty() && sy::make_patch("x", now).empty());
 }
 
