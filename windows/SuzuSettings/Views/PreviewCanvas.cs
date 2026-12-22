@@ -164,6 +164,9 @@ public sealed class PreviewCanvas : UserControl
     private List<CanvasRegion> _regions = new();    // 画布外的灯光标记挪到边上之后的
     private DispatcherQueueTimer? _timer;
     private bool _queued;
+    private bool _rendering, _again;   // 后台正在画一张；画的时候又变了，画完再画最新的
+    private int _generation;           // 换了外观或离开页面后，迟到的图不再显示
+    private byte[]? _spare;            // 上上张图的像素，留给下一张用
     private bool _animated;
     private readonly CanvasView _view = new();
     private readonly TranslateTransform _dotsShift = new();
@@ -394,7 +397,7 @@ public sealed class PreviewCanvas : UserControl
     {
         ViewModel = viewModel;
         if (viewModel != null) viewModel.PropertyChanged += OnViewModelChanged;
-        _frame = null;
+        Forget();
         _image.Opacity = 0;
         SetLoadingVisible(true);
         ApplyBackdrop();
@@ -408,8 +411,17 @@ public sealed class PreviewCanvas : UserControl
         _floatingBar.Visibility = Visibility.Collapsed;
         if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelChanged;
         ViewModel = null;
+        Forget();
         NativePreviewRenderer.SetSceneDraft(("", ""));   // 画廊里同一编号的场景要按存档画
         NativePreviewRenderer.Release();
+    }
+
+    private void Forget()
+    {
+        _generation++;
+        _rendering = _again = false;
+        _frame = null;
+        _spare = null;
     }
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
@@ -481,12 +493,35 @@ public sealed class PreviewCanvas : UserControl
     private void Render()
     {
         if (ViewModel is not { } vm) return;
+        if (_rendering)
+        {
+            _again = true;
+            return;
+        }
         double scale = Math.Max(0.1, (XamlRoot?.RasterizationScale ?? 1.0) * _view.RenderScale);
         uint dpi = (uint)Math.Max(96, Math.Round(96.0 * scale));
         string json = JsonSerializer.Serialize(AppearanceFormat.ToFlat(vm.ToSettings()));
-        NativePreviewRenderer.SetSceneDraft(vm.SceneDraft);
-        bool ok = NativePreviewRenderer.TryRender(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, out var frame, _frame?.PbgraPixels) &&
-                  frame is not null;
+        var request = new NativePreviewRequest(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, vm.SceneDraft);
+        byte[]? spare = _spare;
+        _spare = null;
+        _rendering = true;
+        int generation = _generation;
+        DispatcherQueue ui = DispatcherQueue;
+        NativePreviewRenderer.Queue(request, spare, frame => ui.TryEnqueue(() =>
+        {
+            if (generation != _generation) return;
+            _rendering = false;
+            Show(frame);
+            if (!_again) return;
+            _again = false;
+            Render();
+        }));
+    }
+
+    private void Show(NativePreviewFrame? frame)
+    {
+        if (ViewModel is not { } vm) return;
+        bool ok = frame is not null;
         SetLoadingVisible(false);
         _stage.Visibility = ok ? Visibility.Visible : Visibility.Collapsed;
         _unavailable.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
@@ -498,6 +533,7 @@ public sealed class PreviewCanvas : UserControl
         }
 
         bool firstFrame = _frame is null;
+        _spare = _frame?.PbgraPixels;
         _frame = frame!;
         if (_bitmap is null || _bitmap.PixelWidth != _frame.FullWidth || _bitmap.PixelHeight != _frame.FullHeight)
         {
@@ -511,7 +547,7 @@ public sealed class PreviewCanvas : UserControl
         _bitmap.Invalidate();
         if (firstFrame) _image.Opacity = 1;
 
-        var panel = new CanvasPanel(_frame.PanelX, _frame.PanelY, _frame.PanelWidth, _frame.PanelHeight, dpi / 96.0);
+        var panel = new CanvasPanel(_frame.PanelX, _frame.PanelY, _frame.PanelWidth, _frame.PanelHeight, _frame.Dpi / 96.0);
         List<CanvasRegion> regions = CanvasHit.Compose(_frame.Regions, panel, vm.Decor,
             _frame.Parts.Select(p => p with { Sparse = vm.IsSparsePart(p.Id) }).ToList());
         // 动画逐帧重画时位置通常不变，不必重排
@@ -537,7 +573,7 @@ public sealed class PreviewCanvas : UserControl
         {
             _timer = DispatcherQueue.CreateTimer();
             _timer.Interval = TimeSpan.FromMilliseconds(33);
-            _timer.Tick += (_, _) => Render();
+            _timer.Tick += (_, _) => { if (!_rendering) Render(); };
         }
         if (!_timer.IsRunning) _timer.Start();
     }

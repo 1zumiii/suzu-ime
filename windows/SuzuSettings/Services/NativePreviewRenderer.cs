@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using SuzuSettings.Models;
 using SuzuSettings.ViewModels;
 
 namespace SuzuSettings.Services;
@@ -12,15 +13,27 @@ public sealed record NativePreviewFrame(
     int PanelWidth,
     int PanelHeight,
     byte[] PbgraPixels,
+    uint Dpi,
     bool Animated,
     bool SceneFailed,
+    bool Clipped,
     IReadOnlyList<CanvasRegion> Regions,
     IReadOnlyList<CanvasPart> Parts);
+
+/// <summary>要画什么。Draft 是正在编辑、还没写进文件的场景。</summary>
+public sealed record NativePreviewRequest(
+    string AppearanceJson,
+    string? UserDir,
+    uint Dpi,
+    bool SystemDark,
+    int PageSize,
+    (string Id, string Text) Draft);
 
 /// <summary>
 /// 调用同目录 SuzuControl.dll 中的 suzu_win_control_render_preview，
 /// 直接复用与 SuzuServer 完全相同的 Suzu Render Core + Direct2D/DirectWrite + CandidateSkin 渲染管线。
 /// 缺失 DLL 时 <see cref="IsAvailable"/> 为 false，画布只显示提示。
+/// 渲染器只能在创建它的线程上用，所以画图、草稿和释放都排到同一个后台线程。
 /// </summary>
 public static class NativePreviewRenderer
 {
@@ -92,15 +105,41 @@ public static class NativePreviewRenderer
 
     public static bool IsAvailable => NativeApi.Value.Render is not null && NativeApi.Value.Free is not null;
 
-    public static void Release()
-    {
-        try { NativeApi.Value.Release?.Invoke(); } catch { }
-    }
+    private static readonly Lazy<SerialThread> Worker = new(() => new SerialThread("SuzuSettings.Preview"));
 
+    // 以下两个只在 Worker 上用
+    private static readonly FitDpi<NativePreviewRequest> Fit = new();
     private static (string Id, string Text) s_draft = ("", "");
 
+    public static void Release() => Worker.Value.Post(() => NativeApi.Value.Release?.Invoke());
+
     /// <summary>之后的预览里，编号为 Id 的场景用这份内容代替文件；空串表示照文件来。</summary>
-    public static void SetSceneDraft((string Id, string Text) draft)
+    public static void SetSceneDraft((string Id, string Text) draft) => Worker.Value.Post(() => ApplyDraft(draft));
+
+    /// <summary>
+    /// 在后台画一张，画好后在后台线程上调用 done；画不出来时给 null。放不下时自动降低精细度，实际用的见 Dpi。
+    /// </summary>
+    /// <param name="spare">不再用的像素，大小相同时直接写进去，免得逐帧重画时每帧新建一整张图。</param>
+    public static void Queue(NativePreviewRequest request, byte[]? spare, Action<NativePreviewFrame?> done) =>
+        Worker.Value.Post(() =>
+        {
+            NativePreviewFrame? frame = null;
+            try
+            {
+                ApplyDraft(request.Draft);
+                frame = Fit.Find(request, request.Dpi, dpi =>
+                {
+                    NativePreviewFrame? f = Draw(request.AppearanceJson, request.UserDir, dpi, request.SystemDark, request.PageSize, spare);
+                    return (f, f is { Clipped: false });
+                });
+            }
+            finally
+            {
+                done(frame);
+            }
+        });
+
+    private static void ApplyDraft((string Id, string Text) draft)
     {
         if (draft == s_draft || NativeApi.Value.Draft is not { } set) return;
         set(draft.Id, draft.Text);
@@ -116,20 +155,18 @@ public static class NativePreviewRenderer
         return System.Text.Encoding.UTF8.GetString(error, 0, Math.Max(0, Array.IndexOf(error, (byte)0)));
     }
 
-    /// <param name="reuse">上一帧的像素，大小相同时直接写进去；调用后上一帧不能再用。逐帧重画时免得每帧新建一整张图。</param>
-    public static bool TryRender(
-        string appearanceJson,
-        string? userDir,
-        uint dpi,
-        bool systemDark,
-        int pageSize,
-        out NativePreviewFrame? frame,
-        byte[]? reuse = null)
+    /// <summary>画一张并等它画好，用于不常换的小图。</summary>
+    public static bool TryRender(string appearanceJson, string? userDir, uint dpi, bool systemDark, int pageSize, out NativePreviewFrame? frame)
     {
-        frame = null;
+        frame = Worker.Value.Run(() => Draw(appearanceJson, userDir, dpi, systemDark, pageSize, null));
+        return frame is not null;
+    }
+
+    private static NativePreviewFrame? Draw(string appearanceJson, string? userDir, uint dpi, bool systemDark, int pageSize, byte[]? reuse)
+    {
         var (render, free, _, regions, parts, _, _) = NativeApi.Value;
         if (render is null || free is null || string.IsNullOrWhiteSpace(appearanceJson))
-            return false;
+            return null;
 
         var res = new NativePreviewResult
         {
@@ -142,19 +179,18 @@ public static class NativePreviewRenderer
             if (status != SuzuControlOk || res.PbgraPixels == nint.Zero || res.PbgraSize == 0 ||
                 res.FullW <= 0 || res.FullH <= 0)
             {
-                return false;
+                return null;
             }
 
             byte[] pixels = reuse?.Length == res.PbgraSize ? reuse : new byte[res.PbgraSize];
             Marshal.Copy(res.PbgraPixels, pixels, 0, (int)res.PbgraSize);
-            frame = new NativePreviewFrame(
+            return new NativePreviewFrame(
                 res.FullW, res.FullH, res.PanelX, res.PanelY, res.PanelW, res.PanelH, pixels,
-                (res.Flags & 1) != 0, (res.Flags & 2) != 0, ReadRegions(regions), ReadParts(parts));
-            return true;
+                dpi, (res.Flags & 1) != 0, (res.Flags & 2) != 0, (res.Flags & 4) != 0, ReadRegions(regions), ReadParts(parts));
         }
         catch
         {
-            return false;
+            return null;
         }
         finally
         {
