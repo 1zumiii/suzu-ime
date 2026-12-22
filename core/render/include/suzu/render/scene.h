@@ -93,31 +93,42 @@ class SceneRenderer {
   bool LastFrameRebaked() const noexcept { return rebaked_; }
 
  private:
+  // 逐像素表面数据，按通道分开存放；行宽补齐到 4 的倍数，便于四路并行
   struct Surface {
-    LinearColor base{};      // 预乘 alpha
-    float nx = 0.0f, ny = 0.0f;
-    float roughness = 0.0f;  // 预乘 alpha
-    float alpha = 0.0f;
-    int top = -1;            // 最上层形状的下标，模型为 elements.size()
+    std::vector<float> r, g, b;            // 底色，预乘 alpha
+    std::vector<float> nx, ny, nz;         // 光栅化时预乘 alpha，Resolve 后为单位法线
+    std::vector<float> rough;              // 同上；Resolve 后存 GGX 的 α²
+    std::vector<float> alpha, inv_alpha;
+    std::vector<int32_t> top;              // 最上层形状的下标，模型为 elements.size()
+    void Reset(size_t count);
   };
-  struct Emitters {
+  // 一个发光的形状或模型，缓冲只覆盖它自己的范围
+  struct Emitter {
     float height = 0.0f;
-    std::vector<LinearColor> full;
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    std::vector<LinearColor> light;
+    bool Contains(int x, int y) const noexcept { return x >= x0 && x < x1 && y >= y0 && y < y1; }
+    LinearColor& At(int x, int y) noexcept { return light[static_cast<size_t>(y - y0) * (x1 - x0) + (x - x0)]; }
+    const LinearColor& At(int x, int y) const noexcept {
+      return light[static_cast<size_t>(y - y0) * (x1 - x0) + (x - x0)];
+    }
   };
 
   void Bake(const Scene& s);
   void RasterElement(const Scene& s, int index);
   void RasterModel(const Scene& s, const SceneModel& m);
-  void Cover(size_t p, float k, const LinearColor& base, float nx, float ny, float rough,
+  void Cover(int x, int y, float k, const LinearColor& base, float nx, float ny, float rough,
              int top) noexcept;
-  std::vector<LinearColor>& EmittersAt(float height);
+  Emitter& AddEmitter(float height, int x0, int y0, int x1, int y1);
+  void Resolve(const Scene& s);
 
   Scene baked_;
   bool valid_ = false;
   bool rebaked_ = false;
-  std::vector<Surface> surface_;
-  std::vector<LinearColor> steady_;  // 自发光 + 环境光 + 自发光照到的表面
-  std::vector<Emitters> emitters_;
+  int stride_ = 0;
+  Surface surface_;
+  std::vector<float> steady_r_, steady_g_, steady_b_;  // 自发光 + 环境光 + 自发光照到的表面
+  std::vector<Emitter> emitters_;
 };
 
 }  // namespace suzu::render
