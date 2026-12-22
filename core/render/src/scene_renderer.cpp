@@ -14,7 +14,11 @@ namespace {
 
 constexpr int kMaxSide = 8192;
 constexpr int kLow = 4;           // 自发光扩散在 1/4 分辨率上算
-constexpr int kModelSamples = 3;  // 网格每轴超采样数
+// 网格每轴超采样数：模型合计占的像素多时少取几个，免得每帧太久
+constexpr int kModelSamples = 3;
+constexpr float kFineModelPixels = 200e3f, kFairModelPixels = 600e3f;
+// 一帧里所有光环加起来最多算多少次像素距离，超出时收窄柔光
+constexpr float kRingBudget = 16e6f;
 constexpr float kShoulder = 0.8f; // 超过此亮度开始压缩高光
 
 // 高度 h 的朗伯面光源照到平面上的核 h²/(π(d²+h²)²) 恰好是高斯核的指数混合：
@@ -289,6 +293,30 @@ Vec3 Rotate(Vec3 v, const Vec3& cs_x, const Vec3& cs_y, const Vec3& cs_z) noexce
   return Vec3{v.x * cs_z.x - v.y * cs_z.y, v.x * cs_z.y + v.y * cs_z.x, v.z};
 }
 
+// 光环每一段怎么走：步长随线的粗细放宽，但折线偏离圆弧不超过 0.1 像素
+struct RingSteps {
+  int per_segment = 1;  // 每段弧分成几步
+  int drawn = 1;        // 实际画几步：一段长过相邻两段的间隔时，后面的部分被下一段盖住，不必画
+};
+RingSteps PlanRing(const SceneRing& r, float glow) noexcept {
+  const float radius = std::max(r.rx, r.ry), length = r.arc * radius;
+  const float pad = r.width * 0.5f + 0.5f + glow;
+  const float step = std::max(6.0f, std::min(pad * 0.5f, std::sqrt(0.8f * radius)));
+  int n = static_cast<int>(std::min(length / step, 255.0f)) + 1;
+  // 拖尾逐步变淡，步数太少看得出台阶
+  if (r.trail != 0.0f) n = std::max(n, std::min(48, static_cast<int>(std::min(length / 6.0f, 255.0f)) + 1));
+  const float share = 6.2831853f / (static_cast<float>(r.count) * std::max(1e-3f, r.arc));
+  return RingSteps{n, share < 1.0f ? std::min(n, static_cast<int>(std::ceil(n * share)) + 1) : n};
+}
+// 画这个环大约要算多少次像素距离
+float RingWork(const SceneRing& r, float glow) noexcept {
+  const float pad = 2.0f * (r.width * 0.5f + 0.5f + glow) + 1.0f;
+  const RingSteps steps = PlanRing(r, glow);
+  const float reach = r.radial > 0.0f ? r.radial : r.arc * std::max(r.rx, r.ry) / static_cast<float>(steps.per_segment);
+  const float strokes = static_cast<float>(r.count) * static_cast<float>(r.radial > 0.0f ? 1 : steps.drawn);
+  return strokes * (pad + reach) * (pad + reach);
+}
+
 }  // namespace
 
 LinearColor ToLinear(Rgba c) noexcept {
@@ -331,7 +359,7 @@ SceneRenderer::Emitter& SceneRenderer::AddEmitter(float height, int x0, int y0, 
 }
 
 void SceneRenderer::Cover(int x, int y, float k, const LinearColor& base, float nx, float ny,
-                          float rough, int top) noexcept {
+                          float rough, int top, bool on_top) noexcept {
   Surface& s = surface_;
   const size_t p = static_cast<size_t>(y) * stride_ + x;
   const float keep = 1.0f - k;
@@ -342,7 +370,7 @@ void SceneRenderer::Cover(int x, int y, float k, const LinearColor& base, float 
   s.ny[p] = s.ny[p] * keep + ny * k;
   s.rough[p] = s.rough[p] * keep + rough * k;
   s.alpha[p] = s.alpha[p] * keep + k;
-  if (k > 0.5f) s.top[p] = top;
+  if (on_top) s.top[p] = top;
   for (Emitter& e : emitters_) {
     if (!e.Contains(x, y)) continue;
     LinearColor& c = e.At(x, y);
@@ -423,7 +451,7 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
       if (x >= x1) break;
       const float px = x + 0.5f, py = y + 0.5f;
       const float d = ShapeDistance(e, px, py);
-      const float k = Sat(0.5f - d) * m.opacity;
+      const float shape = Sat(0.5f - d), k = shape * m.opacity;
       if (k <= 0.0f) continue;
       float nx = 0.0f, ny = 0.0f;
       if (d > -bevel) {
@@ -441,7 +469,7 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
         const float g = 1.0f + n * base_grain;
         base = LinearColor{base.r * g, base.g * g, base.b * g};
       }
-      Cover(x, y, k, base, nx, ny, m.roughness, index);
+      Cover(x, y, k, base, nx, ny, m.roughness, index, k > 0.5f);
       // 中心的发光路径更长，略亮于边缘
       if (light != nullptr) {
         AddScaled(light->At(x, y), m.gradient ? Mix(m.emission, m.emission_end, at) : m.emission,
@@ -470,6 +498,7 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
 void SceneRenderer::RasterModel(const Scene& s, const SceneModel& model) {
   if (model.mesh == nullptr || !(model.radius > 0.0f)) return;
   const Mesh& mesh = *model.mesh;
+  const int samples = samples_;
   const int x0 = std::max(0, static_cast<int>(std::floor(model.x - model.radius)));
   const int y0 = std::max(0, static_cast<int>(std::floor(model.y - model.radius)));
   const int x1 = std::min(s.width, static_cast<int>(std::ceil(model.x + model.radius)));
@@ -481,8 +510,8 @@ void SceneRenderer::RasterModel(const Scene& s, const SceneModel& model) {
   std::vector<Vec3> pos(mesh.positions.size()), nrm(mesh.normals.size());
   for (size_t i = 0; i < pos.size(); ++i) {
     const Vec3 v = Rotate(mesh.positions[i], rx, ry, rz);
-    pos[i] = Vec3{(model.x + v.x * model.radius - x0) * kModelSamples,
-                  (model.y - v.y * model.radius - y0) * kModelSamples, v.z};
+    pos[i] = Vec3{(model.x + v.x * model.radius - x0) * samples,
+                  (model.y - v.y * model.radius - y0) * samples, v.z};
   }
   for (size_t i = 0; i < nrm.size(); ++i) nrm[i] = Rotate(mesh.normals[i], rx, ry, rz);
 
@@ -490,7 +519,7 @@ void SceneRenderer::RasterModel(const Scene& s, const SceneModel& model) {
     float z = -1e9f, nx = 0.0f, ny = 0.0f;
     int part = -1;
   };
-  const int tw = (x1 - x0) * kModelSamples, th = (y1 - y0) * kModelSamples;
+  const int tw = (x1 - x0) * samples, th = (y1 - y0) * samples;
   std::vector<Sample> tile(static_cast<size_t>(tw) * th);
   for (size_t pi = 0; pi < mesh.parts.size(); ++pi) {
     const Mesh::Part& part = mesh.parts[pi];
@@ -503,7 +532,7 @@ void SceneRenderer::RasterModel(const Scene& s, const SceneModel& model) {
       if (!nrm.empty()) {
         na = nrm[ia], nb = nrm[ib], nc = nrm[ic];
       } else {
-        const float k = 1.0f / (kModelSamples * model.radius);  // 屏幕坐标还原到模型尺度，y 翻回向上
+        const float k = 1.0f / (samples * model.radius);  // 屏幕坐标还原到模型尺度，y 翻回向上
         const Vec3 u{(b.x - a.x) * k, -(b.y - a.y) * k, b.z - a.z};
         const Vec3 v{(c.x - a.x) * k, -(c.y - a.y) * k, c.z - a.z};
         na = nb = nc = Vec3{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
@@ -512,9 +541,23 @@ void SceneRenderer::RasterModel(const Scene& s, const SceneModel& model) {
       const int ty0 = std::max(0, static_cast<int>(std::floor(std::min({a.y, b.y, c.y}))));
       const int tx1 = std::min(tw - 1, static_cast<int>(std::ceil(std::max({a.x, b.x, c.x}))));
       const int ty1 = std::min(th - 1, static_cast<int>(std::ceil(std::max({a.y, b.y, c.y}))));
+      const float slope[3] = {(b.y - c.y) / area, (c.y - a.y) / area, (a.y - b.y) / area};
       for (int y = ty0; y <= ty1; ++y) {
-        for (int x = tx0; x <= tx1; ++x) {
-          const float px = x + 0.5f, py = y + 0.5f;
+        const float py = y + 0.5f;
+        // 先求这一行落在三角形里的一段，细长的三角形不必逐格试整个外框；两头各多留一格，由下面的判断定夺
+        float from = static_cast<float>(tx0), to = static_cast<float>(tx1);
+        const float at0[3] = {(b.x * (c.y - py) - (b.y - py) * c.x) / area, (c.x * (a.y - py) - (c.y - py) * a.x) / area,
+                              (a.x * (b.y - py) - (a.y - py) * b.x) / area};
+        for (int e = 0; e < 3; ++e) {
+          if (std::fabs(slope[e] * area) < 0.25f) continue;  // 近乎水平的边定不出准确的交点
+          const float cross = -at0[e] / slope[e] - 0.5f;
+          if (slope[e] > 0.0f) from = std::max(from, cross - 1.0f);
+          else to = std::min(to, cross + 1.0f);
+        }
+        const int span0 = static_cast<int>(std::floor(std::min(from, static_cast<float>(tx1) + 1.0f)));
+        const int span1 = static_cast<int>(std::ceil(std::max(to, static_cast<float>(tx0) - 1.0f)));
+        for (int x = std::max(tx0, span0); x <= std::min(tx1, span1); ++x) {
+          const float px = x + 0.5f;
           const float wa = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area;
           const float wb = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
           const float wc = 1.0f - wa - wb;
@@ -541,10 +584,10 @@ void SceneRenderer::RasterModel(const Scene& s, const SceneModel& model) {
     for (int x = x0; x < x1; ++x) {
       LinearColor base{}, glow{};
       float nx = 0.0f, ny = 0.0f, rough = 0.0f, k = 0.0f;
-      for (int sy = 0; sy < kModelSamples; ++sy) {
-        for (int sx = 0; sx < kModelSamples; ++sx) {
-          const Sample& t = tile[static_cast<size_t>((y - y0) * kModelSamples + sy) * tw +
-                                 (x - x0) * kModelSamples + sx];
+      for (int sy = 0; sy < samples; ++sy) {
+        for (int sx = 0; sx < samples; ++sx) {
+          const Sample& t = tile[static_cast<size_t>((y - y0) * samples + sy) * tw +
+                                 (x - x0) * samples + sx];
           if (t.part < 0) continue;
           const SurfaceMaterial& m = mesh.parts[static_cast<size_t>(t.part)].material;
           AddScaled(base, m.base, m.opacity);
@@ -557,9 +600,10 @@ void SceneRenderer::RasterModel(const Scene& s, const SceneModel& model) {
       }
       if (k <= 0.0f) continue;
       const float inv = 1.0f / k;
-      Cover(x, y, k / (kModelSamples * kModelSamples),
-            LinearColor{base.r * inv, base.g * inv, base.b * inv}, nx * inv, ny * inv, rough * inv, top);
-      if (light != nullptr) AddScaled(light->At(x, y), glow, 1.0f / (kModelSamples * kModelSamples));
+      const float cover = k / static_cast<float>(samples * samples);
+      Cover(x, y, cover, LinearColor{base.r * inv, base.g * inv, base.b * inv}, nx * inv, ny * inv, rough * inv, top,
+            cover > 0.5f);
+      if (light != nullptr) AddScaled(light->At(x, y), glow, 1.0f / static_cast<float>(samples * samples));
     }
   }
 }
@@ -796,41 +840,51 @@ void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>&
   }
 }
 
-void SceneRenderer::DrawRing(const Scene& s, const SceneRing& r, bool front, std::vector<uint8_t>& out) {
+void SceneRenderer::DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, std::vector<uint8_t>& out) {
   const float opacity = front ? r.front : r.back;
   if (!(r.rx > 0.0f) || !(r.ry > 0.0f) || r.count <= 0 || opacity <= 0.0f) return;
-  coverage_.resize(static_cast<size_t>(s.width) * s.height, 0.0f);
+  const int stride = (s.width + 3) / 4 * 4;
+  coverage_.resize(static_cast<size_t>(stride) * s.height, 0.0f);
+  spans_.assign(static_cast<size_t>(s.height), {stride, 0});
+  int top = s.height, bottom = 0;
   const float ct = std::cos(r.tilt), st = std::sin(r.tilt);
   auto place = [&](float lx, float ly) { return Vec3{r.x + lx * ct - ly * st, r.y + lx * st + ly * ct, 0.0f}; };
   // 各段在接头处重叠，取最大值而不是相加，否则接头会变亮
   auto stroke = [&](const Vec3& a, const Vec3& b, float half, float k) {
-    const float pad = half + 0.5f + r.glow;
-    const int x0 = std::max(0, static_cast<int>(std::min(a.x, b.x) - pad)), x1 = std::min(s.width, static_cast<int>(std::max(a.x, b.x) + pad) + 1);
+    const float pad = half + 0.5f + glow;
+    const int x0 = std::max(0, static_cast<int>(std::min(a.x, b.x) - pad)) / 4 * 4, x1 = std::min(s.width, static_cast<int>(std::max(a.x, b.x) + pad) + 1);
     const int y0 = std::max(0, static_cast<int>(std::min(a.y, b.y) - pad)), y1 = std::min(s.height, static_cast<int>(std::max(a.y, b.y) + pad) + 1);
+    if (x1 <= x0 || y1 <= y0) return;
     const float ux = b.x - a.x, uy = b.y - a.y, len2 = std::max(1e-6f, ux * ux + uy * uy);
     // 细于一个像素时按宽度减淡
     const float core = k * std::min(1.0f, half * 2.0f);
     const float reach = std::max(half, 0.5f);
+    const float along_x = ux / len2, along_y = uy / len2, limit = reach + std::max(1.0f, glow), limit2 = limit * limit;
+    const float inv_glow = glow > 0.0f ? 1.0f / glow : 0.0f, soft = glow > 0.0f ? 0.5f * k : 0.0f;
+    top = std::min(top, y0), bottom = std::max(bottom, y1);
     for (int y = y0; y < y1; ++y) {
-      for (int x = x0; x < x1; ++x) {
-        const float vx = x + 0.5f - a.x, vy = y + 0.5f - a.y;
-        const float t = Sat((vx * ux + vy * uy) / len2);
-        const float dx = vx - ux * t, dy = vy - uy * t;
-        const float d = std::sqrt(dx * dx + dy * dy) - reach;
-        float c = Sat(0.5f - d) * core;
-        if (r.glow > 0.0f && d < r.glow) {
-          const float g = 1.0f - std::max(0.0f, d) / r.glow;
-          c = std::max(c, g * g * 0.5f * k);
-        }
-        if (c <= 0.0f) continue;
-        const size_t p = static_cast<size_t>(y) * s.width + x;
-        if (coverage_[p] == 0.0f) touched_.push_back(static_cast<uint32_t>(p));
-        coverage_[p] = std::max(coverage_[p], c);
+      auto& span = spans_[static_cast<size_t>(y)];
+      span.first = std::min(span.first, x0), span.second = std::max(span.second, x1);
+      float* row = &coverage_[static_cast<size_t>(y) * stride];
+      const float vy = y + 0.5f - a.y;
+      for (int x = x0; x < x1; x += 4) {
+        const float xs[4] = {x + 0.5f, x + 1.5f, x + 2.5f, x + 3.5f};
+        const F4 vx = F4::Load(xs) - a.x;
+        const F4 t = Clamp(vx * along_x + vy * along_y, 0.0f, 1.0f);
+        const F4 dx = vx - t * ux, dy = F4(vy) - t * uy;
+        const F4 d2 = dx * dx + dy * dy;
+        if (!AnyGt(limit2, d2)) continue;
+        const F4 d = Sqrt(d2) - reach;
+        const F4 g = Max(F4(1.0f) - Max(d, 0.0f) * inv_glow, 0.0f);
+        const F4 c = Max(Clamp(F4(0.5f) - d, 0.0f, 1.0f) * core, g * g * soft);
+        Max(F4::Load(row + x), c).Store(row + x);
       }
     }
   };
 
   const float half = r.width * 0.5f;
+  const RingSteps steps = PlanRing(r, glow);
+  const float dir = r.trail > 0.0f ? -1.0f : 1.0f;
   for (int i = 0; i < r.count; ++i) {
     const float head = r.start + 6.2831853f * static_cast<float>(i) / static_cast<float>(r.count);
     if (r.radial > 0.0f) {
@@ -840,30 +894,41 @@ void SceneRenderer::DrawRing(const Scene& s, const SceneRing& r, bool front, std
       stroke(place(c * r.rx - nx * k, sn * r.ry - ny * k), place(c * r.rx + nx * k, sn * r.ry + ny * k), half, opacity);
       continue;
     }
-    const int steps = std::clamp(static_cast<int>(r.arc * std::max(r.rx, r.ry) / 6.0f) + 1, 1, 256);
-    const float dir = r.trail > 0.0f ? -1.0f : 1.0f;
     float c0 = std::cos(head), s0 = std::sin(head);
-    for (int j = 0; j < steps; ++j) {
-      const float a1 = head + dir * r.arc * static_cast<float>(j + 1) / static_cast<float>(steps);
+    for (int j = 0; j < steps.drawn; ++j) {
+      const float a1 = head + dir * r.arc * static_cast<float>(j + 1) / static_cast<float>(steps.per_segment);
       const float c1 = std::cos(a1), s1 = std::sin(a1);
       if ((s0 + s1 >= 0.0f) == front) {
-        const float left = r.trail == 0.0f ? 1.0f : 1.0f - static_cast<float>(j) / static_cast<float>(steps);
+        const float left = r.trail == 0.0f ? 1.0f : 1.0f - static_cast<float>(j) / static_cast<float>(steps.per_segment);
         stroke(place(c0 * r.rx, s0 * r.ry), place(c1 * r.rx, s1 * r.ry), half * (0.35f + 0.65f * left), opacity * left * left);
       }
       c0 = c1, s0 = s1;
     }
   }
-  for (uint32_t p : touched_) {
-    const float bias = NoiseRow(static_cast<int>(p / static_cast<uint32_t>(s.width)))[p % static_cast<uint32_t>(s.width) & (kNoiseSide - 1)] * 0.4f + 0.5f;
-    if (front) BlendOver(&out[static_cast<size_t>(p) * 4], r.color, coverage_[p], bias);
-    else BlendUnder(&out[static_cast<size_t>(p) * 4], r.color, coverage_[p], bias);
-    coverage_[p] = 0.0f;
+  for (int y = top; y < bottom; ++y) {
+    const auto [x0, x1] = spans_[static_cast<size_t>(y)];
+    if (x1 <= x0) continue;
+    const float* noise = NoiseRow(y);
+    float* row = &coverage_[static_cast<size_t>(y) * stride];
+    for (int x = x0; x < std::min(x1, s.width); ++x) {
+      if (row[x] <= 0.0f) continue;
+      const float bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
+      uint8_t* o = &out[(static_cast<size_t>(y) * s.width + x) * 4];
+      if (front) BlendOver(o, r.color, row[x], bias);
+      else BlendUnder(o, r.color, row[x], bias);
+    }
+    std::fill(row + x0, row + std::min(stride, (x1 + 3) / 4 * 4), 0.0f);
   }
-  touched_.clear();
 }
 
 bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
   if (s.width <= 0 || s.height <= 0 || s.width > kMaxSide || s.height > kMaxSide) return false;
+  float model_pixels = 0.0f;
+  for (const SceneModel& m : s.models) {
+    // 层层叠叠的模型同一处要涂很多遍，按面积算；球的面积正好对应 4
+    model_pixels += std::max(4.0f, m.mesh ? m.mesh->surface / 3.1415927f : 0.0f) * m.radius * m.radius;
+  }
+  samples_ = model_pixels <= kFineModelPixels ? kModelSamples : model_pixels <= kFairModelPixels ? 2 : 1;
   const bool same = valid_ && s.width == baked_.width && s.height == baked_.height &&
                     s.glare == baked_.glare && Same(s.ambient, baked_.ambient) &&
                     Same(s.elements, baked_.elements) && s.models.size() == baked_.models.size();
@@ -1008,9 +1073,25 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
     }
   }
 
+  // 光环太多、柔光太宽时按同一比例收窄柔光，保证一帧画得完
+  auto ring_work = [&](float k) {
+    float sum = 0.0f;
+    for (const SceneRing& r : s.rings) sum += RingWork(r, r.glow * k);
+    return sum;
+  };
+  float glow = 1.0f;
+  if (ring_work(1.0f) > kRingBudget) {
+    float lo = 0.0f, hi = 1.0f;
+    for (int i = 0; i < 12; ++i) {
+      const float mid = (lo + hi) * 0.5f;
+      (ring_work(mid) > kRingBudget ? hi : lo) = mid;
+    }
+    glow = lo;
+  }
+
   for (size_t i = 0; i < s.elements.size(); ++i) DrawOutline(s, static_cast<int>(i), out);
   // 垫在后面的由近及远：环的后半圈、会动的光斑、不动的光斑
-  for (auto r = s.rings.rbegin(); r != s.rings.rend(); ++r) DrawRing(s, *r, false, out);
+  for (auto r = s.rings.rbegin(); r != s.rings.rend(); ++r) DrawRing(s, *r, r->glow * glow, false, out);
   std::vector<SceneHalo> still;
   for (auto h = s.halos.rbegin(); h != s.halos.rend(); ++h) {
     if (h->moving) DrawHalo(*h, s.width, s.height, out, true);
@@ -1032,7 +1113,7 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
       for (size_t c = 0; c < 4; ++c) o[i + c] = static_cast<uint8_t>(o[i + c] + (b[i + c] * room + 127u) / 255u);
     }
   }
-  for (const SceneRing& r : s.rings) DrawRing(s, r, true, out);
+  for (const SceneRing& r : s.rings) DrawRing(s, r, r.glow * glow, true, out);
   return true;
 }
 

@@ -3,11 +3,13 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <unordered_set>
 
 namespace suzu::render::json {
 namespace {
 
 constexpr int kMaxDepth = 32;
+constexpr size_t kMaxValues = 200000;  // 每个值占的内存远大于文本，不能只靠文件大小限制
 
 class Reader {
  public:
@@ -41,6 +43,7 @@ class Reader {
 
   bool ReadValue(Value& out, int depth) {
     if (depth > kMaxDepth) return Fail("nesting too deep");
+    if (++values_ > kMaxValues) return Fail("too many values");
     SkipSpace();
     if (i_ >= s_.size()) return Fail("unexpected end");
     switch (s_[i_]) {
@@ -65,12 +68,16 @@ class Reader {
     out.kind = Value::Kind::kObject;
     ++i_;
     if (Eat('}')) return true;
+    std::unordered_set<std::string> seen;  // 键多时才用，少的时候逐个比更快
     do {
       SkipSpace();
       std::string key;
       if (i_ >= s_.size() || s_[i_] != '"') return Fail("expected key");
       if (!ReadString(key)) return false;
-      if (out.Find(key) != nullptr) return Fail("duplicate key");
+      if (out.object.size() == 16) {
+        for (const auto& kv : out.object) seen.insert(kv.first);
+      }
+      if (out.object.size() < 16 ? out.Find(key) != nullptr : !seen.insert(key).second) return Fail("duplicate key");
       if (!Eat(':')) return Fail("expected ':'");
       out.object.emplace_back(std::move(key), Value{});
       if (!ReadValue(out.object.back().second, depth + 1)) return false;
@@ -188,7 +195,7 @@ class Reader {
 
   std::string_view s_;
   std::string& error_;
-  size_t i_ = 0;
+  size_t i_ = 0, values_ = 0;
 };
 
 }  // namespace

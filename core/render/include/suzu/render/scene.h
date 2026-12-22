@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "suzu/render/types.h"
@@ -97,6 +98,7 @@ struct Mesh {
   std::vector<Vec3> normals;  // 为空时按三角面求法线
   std::vector<uint32_t> indices;
   std::vector<Part> parts;
+  float surface = 0.0f;  // 归一化后所有面的面积之和，用来估计画一遍要涂多少像素；0 为不知道
 };
 
 struct SceneModel {
@@ -133,6 +135,7 @@ float SceneElementMargin(const SceneElement& e, const std::vector<SceneLight>& l
 
 // 长期持有，缓冲区反复使用。几何、材质不变时只重算灯光；只有不发光的前景模型在动时，
 // 只重画模型所在的一块。环、光斑和描边每帧叠加，不影响缓存。
+// 主题可能来自别人：模型占的像素太多时减少采样，光环太多太宽时收窄柔光，不让一帧无限变慢。
 class SceneRenderer {
  public:
   // 输出 sRGB 预乘 PBGRA。尺寸非法时返回 false。
@@ -166,7 +169,7 @@ class SceneRenderer {
   void RasterElement(const Scene& s, int index);
   void RasterModel(const Scene& s, const SceneModel& m);
   void Cover(int x, int y, float k, const LinearColor& base, float nx, float ny, float rough,
-             int top) noexcept;
+             int top, bool on_top) noexcept;
   Emitter& AddEmitter(float height, int x0, int y0, int x1, int y1);
   struct Box { int x0 = 0, y0 = 0, x1 = 0, y1 = 0; };
   void Spread(const Scene& s);
@@ -174,7 +177,7 @@ class SceneRenderer {
   void SaveBehindModels(const Scene& s);
   bool RepaintModels(const Scene& s);
   void DrawOutline(const Scene& s, int index, std::vector<uint8_t>& out) const;
-  void DrawRing(const Scene& s, const SceneRing& r, bool front, std::vector<uint8_t>& out);
+  void DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, std::vector<uint8_t>& out);
 
   Scene baked_;
   bool valid_ = false;
@@ -195,7 +198,8 @@ class SceneRenderer {
   std::vector<uint8_t> halo_layer_;
   std::vector<SceneHalo> halo_key_;
   std::vector<float> coverage_;
-  std::vector<uint32_t> touched_;
+  std::vector<std::pair<int, int>> spans_;  // 光环在每一行碰到的列
+  int samples_ = 3;                         // 网格每轴超采样数
 };
 
 }  // namespace suzu::render

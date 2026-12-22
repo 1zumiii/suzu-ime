@@ -303,6 +303,7 @@ public sealed class SceneEditTests : IDisposable
 
     [Theory]
     [InlineData("too many vertices", "减面")]
+    [InlineData("too much overlapping surface", "叠在一起")]
     [InlineData("skinning is not supported", "骨骼")]
     [InlineData("unsupported extension KHR_draco_mesh_compression", "压缩")]
     [InlineData("no triangles", "没有可以显示")]

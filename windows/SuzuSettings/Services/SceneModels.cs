@@ -15,6 +15,7 @@ public static partial class SceneModels
     public static string Explain(string reason) => reason switch
     {
         _ when reason.Contains("texture") => "模型带有贴图，暂不支持。请在建模软件里改用纯色材质后再导出。",
+        _ when reason.Contains("overlapping") => "模型里叠在一起的面太多，画起来会卡。请删掉内部和重复的面后再导出。",
         _ when reason.Contains("too many") || reason.Contains("out of bounds") => "模型太精细，最多支持 2 万个顶点和 2 万个三角面。请减面后再导出。",
         _ when reason.Contains("skinning") => "模型带有骨骼，暂不支持。请应用骨架修改器后再导出。",
         _ when reason.Contains("extension") => "模型用了压缩等扩展，暂不支持。请在导出时关闭压缩。",

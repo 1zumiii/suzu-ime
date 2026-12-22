@@ -20,6 +20,9 @@ constexpr size_t kMaxFile = 8u << 20;
 constexpr size_t kMaxVertices = 20000;
 constexpr size_t kMaxIndices = 60000;
 constexpr int kMaxNodeDepth = 32;
+// 归一化到单位球后，所有面的面积之和、最长边之和。球面的面积约 12.6；超出很多说明大量面叠在一起，
+// 每帧要反复画同一块地方
+constexpr double kMaxSurface = 64.0, kMaxEdges = 4000.0;
 
 uint32_t U32(const uint8_t* p) noexcept {
   return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
@@ -316,6 +319,18 @@ class GlbReader {
     }
     if (!(r > 1e-9f) || !std::isfinite(r)) return Fail("degenerate mesh");
     for (Vec3& v : out_.positions) v = Vec3{v.x / r, v.y / r, v.z / r};
+    double surface = 0.0, edges = 0.0;
+    for (size_t i = 0; i + 2 < out_.indices.size(); i += 3) {
+      const Vec3 &a = out_.positions[out_.indices[i]], &b = out_.positions[out_.indices[i + 1]], &d = out_.positions[out_.indices[i + 2]];
+      const double u[3] = {double(b.x) - a.x, double(b.y) - a.y, double(b.z) - a.z}, v[3] = {double(d.x) - a.x, double(d.y) - a.y, double(d.z) - a.z};
+      const double n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+      auto len2 = [](const double* p) { return p[0] * p[0] + p[1] * p[1] + p[2] * p[2]; };
+      const double w[3] = {v[0] - u[0], v[1] - u[1], v[2] - u[2]};
+      surface += 0.5 * std::sqrt(len2(n));
+      edges += std::sqrt(std::max({len2(u), len2(v), len2(w)}));
+    }
+    if (surface > kMaxSurface || edges > kMaxEdges) return Fail("too much overlapping surface");
+    out_.surface = static_cast<float>(surface);
     return true;
   }
 
