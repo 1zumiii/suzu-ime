@@ -1,0 +1,52 @@
+import AppKit
+import InputMethodKit
+
+/// 光标换词在输入会话里的几步：发起、列出候选、替换、作废
+extension SuzuInputController {
+    /// 发起一次换词。旧的换词先作废，列着的换词面板跟着收起（光标移到别处、改主意不换了都会走到这里）
+    func scheduleSwap() {
+        dismissSwap()
+        guard SuzuApp.cursorSwapEnabled, !secure, SuzuApp.active === self, !CursorSwapper.unsupported(appID) else {
+            return
+        }
+        syncCursorSwap()
+        swapper.schedule(observer: caretObserver) { [weak self] offer in
+            guard let self, SuzuApp.active === self, !self.secure, self.snapshot?.composing != true,
+                  let host = self.host else { self?.swapper.cancel(); return }
+            self.showSwap(offer, on: host)
+        }
+    }
+
+    func showSwap(_ offer: CursorSwapper.Offer, on client: IMKTextInput) {
+        guard let rect = offer.anchor,
+              PanelPlacement.screenIndex(for: rect, frames: NSScreen.screens.map(\.frame)) != nil else {
+            swapper.cancel()
+            return
+        }
+        anchor = rect
+        SuzuApp.panel.show(page: swapper.page(offer), message: nil, anchor: rect,
+                           hostLevel: Int(client.windowLevel())) { [weak self] action in
+            guard let self, case .select(let index) = action, self.host != nil else { return }
+            self.chooseSwap(index)
+            SuzuApp.panel.hide()
+        }
+    }
+
+    /// 原文已选中而宿主不让辅助功能写入时，按平时上屏的方式替换选区
+    func chooseSwap(_ index: Int) {
+        let current = activation
+        swapper.choose(index, observer: caretObserver) { [weak self] word in
+            guard let self, SuzuApp.active === self, self.activation == current, !self.secure,
+                  self.snapshot?.composing != true, let host = self.host else { return }
+            host.insertText(word, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+            self.reader?.invalidate()
+        }
+    }
+
+    /// 作废换词；列着换词面板时一并收起。正在组字（有输入候选）时面板属于输入候选，不动它
+    func dismissSwap() {
+        let shown = swapper.offer != nil
+        swapper.cancel()
+        if shown, candidates == nil { SuzuApp.panel.hide() }
+    }
+}

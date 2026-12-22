@@ -180,6 +180,13 @@ final class AXCaretSource: CaretSource {
         return st == .success ? .value(()) : Self.miss(st)
     }
 
+    func canInsert() -> Bool {
+        guard let focused else { return false }
+        var settable = DarwinBoolean(false)
+        // 问不到时照旧直接写，由写入的结果说明
+        return AXUIElementIsAttributeSettable(focused, kAXSelectedTextAttribute as CFString, &settable) != .success || settable.boolValue
+    }
+
     func insert(_ text: String) -> CaretProbe<Void> {
         guard let focused, !IsSecureEventInputEnabled() else { return .none }
         let st = AXUIElementSetAttributeValue(focused, kAXSelectedTextAttribute as CFString, text as CFString)
@@ -236,8 +243,10 @@ final class CaretObserver {
 
     /// 选词时同步调用：按键代次和截止时间从这一刻算起。done 在辅助功能线程上调用
     func replace(epoch: UInt64, caret: Int, range: NSRange, original: String, with word: String,
-                 done: @escaping @Sendable (CaretTracker.ReplaceResult) -> Void = { _ in }) {
-        tracker.replace(epoch: epoch, caret: caret, range: range, original: original, with: word, done: done)
+                 commit: @escaping @MainActor @Sendable () -> Void) {
+        tracker.replace(epoch: epoch, caret: caret, range: range, original: original, with: word, commit: { stillOwned in
+            Task { @MainActor in if stillOwned() { commit() } }
+        })
     }
 
     /// 辅助功能的屏幕矩形（原点在主屏左上）换成 Cocoa 坐标（原点在主屏左下）
@@ -376,12 +385,13 @@ final class CursorSwapper {
     /// 替换第 i 个候选。返回 true 只表示这次选择已处理，不表示宿主已经改动：
     /// 替换交给后台，在截止时间内核对按键代次、焦点、光标和原文后才写入，结果计入 CaretTracker 的计数
     @discardableResult
-    func choose(_ i: Int, observer: CaretObserver?) -> Bool {
+    func choose(_ i: Int, observer: CaretObserver?, commit: @escaping @MainActor @Sendable (String) -> Void) -> Bool {
         guard let offer, i >= 0, i < offer.options.count else { return false }
         cancel()
         guard let observer else { return false }
+        let word = offer.options[i].text
         observer.replace(epoch: offer.epoch, caret: offer.caret, range: offer.ranges[i], original: offer.originals[i],
-                         with: offer.options[i].text)
+                         with: word) { commit(word) }
         return true
     }
 

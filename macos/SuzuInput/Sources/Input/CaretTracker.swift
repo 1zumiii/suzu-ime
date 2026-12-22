@@ -43,6 +43,8 @@ protocol CaretSource: AnyObject {
     func bounds(_ range: NSRange) -> CaretProbe<CGRect>
     /// 把选区设为 range（替换的第一步，也用来把光标放回原处）
     func select(_ range: NSRange) -> CaretProbe<Void>
+    /// 能否直接写入选区。有的宿主（如微信）只让设置选区，写入要改走输入法的上屏通道
+    func canInsert() -> Bool
     /// 用 text 替换当前选区（替换的第二步）
     func insert(_ text: String) -> CaretProbe<Void>
     /// 退订全部通知
@@ -133,6 +135,8 @@ final class CaretTracker: @unchecked Sendable {
 
     enum ReplaceResult: Sendable {
         case replaced
+        /// 已选中原文，写入交给了调用方的上屏通道
+        case handedOver
         /// 核对不通过，宿主文字没有改动
         case skipped
         /// 写入出错或超时；已尝试把光标放回原处
@@ -342,9 +346,11 @@ final class CaretTracker: @unchecked Sendable {
 
     /// 替换 range。调用时记下按键代次，并定下截止时间（withinMs 之后）。
     /// 写入前核对会话、暂停状态、焦点、按键代次、截止时间、光标和原文；两步之间再核对一次，并确认选区正是 range。
-    /// 任何一项不符都不写入，已经选中时把光标放回原处。done 在执行器上调用
+    /// 任何一项不符都不写入，已经选中时把光标放回原处。done 在执行器上调用。
+    /// 宿主不让直接写入选区时调用 commit，由它像平时上屏一样替换选区；动手前须再调一次传给它的核对
     func replace(epoch expected: UInt64, caret: Int, range: NSRange, original: String, with word: String,
                  withinMs: Int = CaretTracker.replaceWindowMs,
+                 commit: (@Sendable (_ stillOwned: @escaping @Sendable () -> Bool) -> Void)? = nil,
                  done: @escaping @Sendable (ReplaceResult) -> Void = { _ in }) {
         let location = range.location, length = range.length
         let deadline = now() &+ UInt64(max(0, withinMs))
@@ -355,10 +361,10 @@ final class CaretTracker: @unchecked Sendable {
         executor.run { [self] in
             let check = WriteCheck(epoch: expected, generation: generation, deadline: deadline)
             let result = write(NSRange(location: location, length: length), caret: caret, original: original,
-                               word: word, check: check)
+                               word: word, check: check, commit: commit)
             shared.withLock {
                 switch result {
-                case .replaced: $0.stats.replaced += 1
+                case .replaced, .handedOver: $0.stats.replaced += 1
                 case .skipped: $0.stats.abandoned += 1
                 case .failed: break
                 }
@@ -634,7 +640,8 @@ final class CaretTracker: @unchecked Sendable {
         return !paused && generation == check.generation && now() <= check.deadline
     }
 
-    private func write(_ range: NSRange, caret: Int, original: String, word: String, check: WriteCheck) -> ReplaceResult {
+    private func write(_ range: NSRange, caret: Int, original: String, word: String, check: WriteCheck,
+                       commit: (@Sendable (_ stillOwned: @escaping @Sendable () -> Bool) -> Void)?) -> ReplaceResult {
         guard valid(check), probe(.caret, source.caret()).value == caret, valid(check),
               probe(.text, source.text(range)).value == original, valid(check) else { return .skipped }
         switch probe(.select, source.select(range)) {
@@ -654,12 +661,22 @@ final class CaretTracker: @unchecked Sendable {
             restoreIfOwned(range, caret: caret, original: original, check: check)
             return .skipped
         }
+        if let commit, !source.canInsert() {
+            commit { [self] in stillCurrent(check) }
+            return .handedOver
+        }
         guard case .value = probe(.insert, source.insert(word)) else {
             // 写入可能已经生效：原文仍被选中才放回光标
             restoreIfOwned(range, caret: caret, original: original, check: check)
             return .failed
         }
         return .replaced
+    }
+
+    /// 任意线程可用的核对：会话、暂停状态、焦点代次、按键代次、截止时间都没变
+    private func stillCurrent(_ check: WriteCheck) -> Bool {
+        let s = shared.withLock { $0 }
+        return !s.stopped && !s.paused && s.epoch == check.epoch && s.inputGeneration == check.generation && now() <= check.deadline
     }
 
     /// 宿主状态是否仍属于这次替换：会话没结束、焦点和代次没变、选词之后没有新输入
