@@ -323,6 +323,42 @@ void test_sync(const fs::path & shared, const fs::path & user) {
     CHECK(mine.find("工事\tc=-2 ") != std::string::npos && mine.find("#@/db_type\tuserdb\n") != std::string::npos);
     CHECK(b.type("nihao").cands[0] == "拟好");
     b.key(kEsc);
+
+    // 对方的快照没变就不再并入：打了些别的词以后，冷下来的热度不会被抬回去
+    auto heat = [](const std::string & text) {
+        const size_t at = text.find("ni hao \t拟好\t");
+        return at == std::string::npos ? std::string() : text.substr(at, text.find('\n', at) - at);
+    };
+    auto sync = [&] {
+        CHECK(b.until([&] { return suzu_core_sync_user_data(b.core) == SUZU_OK; }));
+        CHECK(b.until([&] { return !suzu_core_is_maintaining(b.core); }));
+        return read_text(own);
+    };
+    const std::string row = heat(mine);
+    for (int i = 0; i < 20; i++) b.pick("gongshi", "攻势");
+    CHECK(!row.empty() && heat(sync()) == row && heat(sync()) == row);
+    const fs::path peer = user / "sync" / "peer-1" / "mini.userdb.txt";
+    std::string next = read_text(peer);
+    next.replace(next.find("c=7 d=3 t=40"), 12, "c=9 d=3 t=40");
+    write_text(peer, next);                      // 对方又同步了一份新的：照常并入
+    CHECK(sync().find("ni hao \t拟好\tc=9 ") != std::string::npos);
+}
+
+// 用户词被清空后，同步目录里已并入过的快照要重新并入
+void test_sync_after_reset(const fs::path & shared, const fs::path & user) {
+    write_text(user / "sync" / "peer-1" / "mini.userdb.txt",
+               "# Rime user dictionary\n#@/db_name\tmini\n#@/db_type\tuserdb\n#@/rime_version\t1.18.0\n#@/tick\t40\n#@/user_id\tpeer-1\n"
+               "ni hao \t拟好\tc=7 d=3 t=40\n");
+    for (int i = 0; i < 2; i++) {
+        {
+            Box b(shared, user);
+            CHECK(b.until([&] { return suzu_core_sync_user_data(b.core) == SUZU_OK; }));
+            CHECK(b.until([&] { return !suzu_core_is_maintaining(b.core); }));
+            CHECK(b.type("nihao").cands[0] == "拟好");
+            b.key(kEsc);
+        }
+        CHECK(fs::remove(user / "suzu" / "mini.words.tsv"));
+    }
 }
 
 int g_done = 0, g_bad = 0;
@@ -525,7 +561,7 @@ int main(int argc, char ** argv) {
     fs::remove_all(root, ec);
     struct Case { const char * name; void (*run)(const fs::path &, const fs::path &); };
     const std::vector<Case> cases = {
-        {"view", test_view}, {"traditional", test_traditional}, {"learning", test_learning}, {"deleted", test_deleted}, {"legacy", test_legacy}, {"sync", test_sync},
+        {"view", test_view}, {"traditional", test_traditional}, {"learning", test_learning}, {"deleted", test_deleted}, {"legacy", test_legacy}, {"sync", test_sync}, {"sync_reset", test_sync_after_reset},
         {"update", test_update}, {"packs", test_packs}, {"kept", test_kept}, {"startup", test_startup},
     };
     for (const Case & c : cases) {

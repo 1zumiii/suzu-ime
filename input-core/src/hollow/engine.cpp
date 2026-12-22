@@ -11,6 +11,7 @@
 
 #include "hollow/legacy_words.h"
 #include "input/grammar.h"
+#include "input/section_file.h"
 #include "input/spelling.h"
 #include "input/word_index.h"
 #include "logic/t9.h"
@@ -202,16 +203,30 @@ std::vector<std::pair<std::string, std::string>> Engine::dicts() const {
     return v;
 }
 
-void Engine::import_legacy() {
-    if (!core_.words().persistent()) return;
-    const fs::path mark = fs::u8path(file("legacy_import.tsv"));
+namespace {
+// 已并入过的文件：每行一个名字和它当时的特征
+std::map<std::string, std::string> read_marks(const std::string & path) {
     std::map<std::string, std::string> done;
-    const std::string text = read_file(mark);
+    const std::string text = read_file(fs::u8path(path));
     for (size_t at = 0; at < text.size();) {
         const size_t end = std::min(text.find('\n', at), text.size()), tab = text.find('\t', at);
         if (tab < end) done[text.substr(at, tab - at)] = text.substr(tab + 1, end - tab - 1);
         at = end + 1;
     }
+    return done;
+}
+
+bool write_marks(const std::string & path, const std::map<std::string, std::string> & done) {
+    std::string out;
+    for (const auto & [name, sig] : done) if (!sig.empty()) out += name + "\t" + sig + "\n";
+    return write_file(path, out);
+}
+}  // namespace
+
+void Engine::import_legacy() {
+    if (!core_.words().persistent()) return;
+    const std::string mark = file("legacy_import.tsv");
+    auto done = read_marks(mark);
     bool changed = false;
     for (const auto & [name, prefix] : dicts()) {
         const std::string sig = legacy_signature(assets_->user_dir, name);
@@ -226,29 +241,38 @@ void Engine::import_legacy() {
         done[name] = sig;
         changed = true;
     }
-    if (!changed) return;
-    std::string out;
-    for (const auto & [name, sig] : done) if (!sig.empty()) out += name + "\t" + sig + "\n";
-    write_file(mark.u8string(), out);
+    if (changed) write_marks(mark, done);
 }
 
 bool Engine::sync(const std::string & sync_dir, const std::string & own_id) {
     if (own_id.empty()) return false;
     std::error_code ec;
     const fs::path root = fs::u8path(sync_dir);
-    bool ok = true;
+    // 别的设备的快照留在同步目录里，每份只并入一次：再并一次会把已经冷下来的词又抬高。
+    // 特征是内容的哈希与并入后的时刻。用户词的时刻比它还早，说明词库被清空或换回了旧的，要重新并入
+    const std::string mark = file("sync_merged.tsv");
+    auto done = read_marks(mark);
+    bool ok = true, changed = false;
     for (const auto & [name, prefix] : dicts()) {
         const std::string leaf = name + ".userdb.txt";
         for (const auto & d : fs::directory_iterator(root, ec)) {
             if (d.path().filename().u8string() == own_id) continue;
             const fs::path f = d.path() / fs::u8path(leaf);
             if (!fs::is_regular_file(f, ec)) continue;
-            const LegacyWords w = parse_snapshot(read_file(f), prefix);
-            if (w.damaged) ok = false;           // 别的设备照常并入，但要让用户知道没有同步完整
-            else core_.words().merge(w.entries, w.tick);
+            const std::string text = read_file(f), hash = std::to_string(hash64(text.data(), text.size())) + ":";
+            std::string & seen = done[d.path().filename().u8string() + "/" + leaf];
+            if (seen.compare(0, hash.size(), hash) == 0 &&
+                std::strtoull(seen.c_str() + hash.size(), nullptr, 10) <= core_.words().tick()) continue;
+            const LegacyWords w = parse_snapshot(text, prefix);
+            if (w.damaged) { ok = false; continue; }   // 别的设备照常并入，但要让用户知道没有同步完整
+            core_.words().merge(w.entries, w.tick);
+            if (!core_.words().saved()) continue;
+            seen = hash + std::to_string(core_.words().tick());
+            changed = true;
         }
         ok = write_file((root / fs::u8path(own_id) / fs::u8path(leaf)).u8string(), write_snapshot(core_.words(), name, own_id, prefix)) && ok;
     }
+    if (changed) write_marks(mark, done);
     return ok && core_.words().saved();
 }
 
