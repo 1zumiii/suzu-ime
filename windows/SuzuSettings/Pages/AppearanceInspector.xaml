@@ -304,10 +304,17 @@
                     <ui:SettingRow Title="显示">
                         <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShowPagination, Mode=TwoWay}" />
                     </ui:SettingRow>
-                    <TextBlock Text="颜色、字号和粗细跟随序号。" Style="{StaticResource CardDescriptionStyle}" />
+                    <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowPagination), Mode=OneWay}">
+                        <ui:ColorSwatchButton Title="颜色" Key="color_pager" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.PagerDisplayColor, Mode=OneWay}" />
+                        <ui:SliderRow Title="大小" Minimum="8" Maximum="28" Step="0.5" Unit="pt" Value="{x:Bind ViewModel.PagerFontSize, Mode=TwoWay}" />
+                        <ui:SliderRow Title="粗细" Minimum="100" Maximum="900" Step="50" Value="{x:Bind ViewModel.PagerWeight, Mode=TwoWay}" />
+                        <ui:SliderRow Title="间距" Minimum="0" Maximum="24" Unit="px" Value="{x:Bind ViewModel.PagerSpacing, Mode=TwoWay}" />
+                        <Button Content="恢复跟随序号" Padding="10,4" FontSize="12" HorizontalAlignment="Right"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasCustomPager), Mode=OneWay}" Click="ResetPager_Click" />
+                    </StackPanel>
                 </StackPanel>
 
-                <StackPanel Spacing="14" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Panel Highlight Text HighlightText Label Comment'), Mode=OneWay}">
+                <StackPanel Spacing="14" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Panel Highlight Text HighlightText Label Comment Pager'), Mode=OneWay}">
                     <Button Content="恢复场景配色" Padding="10,4" FontSize="12" HorizontalAlignment="Right" Margin="0,14,0,0"
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneRecolored), Mode=OneWay}" Click="ResetSceneColors_Click" />
                 </StackPanel>

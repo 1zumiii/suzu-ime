@@ -204,6 +204,11 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
                 if (norm == AiBadgeDisplayColor) return;
                 AdoptSceneColors();
             }
+            else if (key == "color_pager")
+            {
+                if (norm == PagerDisplayColor) return;
+                AdoptSceneColors();
+            }
             SetX(key, norm);
             return;
         }
@@ -326,6 +331,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     partial void OnLabelFontSizeChanged(double value)
     {
         OnPropertyChanged(nameof(LabelFontSizeText));
+        OnPropertyChanged(nameof(PagerFontSize));
         Changed();
     }
 
@@ -541,5 +547,6 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         Decor = BuildDecorPreview();
         Palette = IsCustomTheme ? AppearancePalette.Custom(_customColors) : AppearancePalette.Builtin(ResolvedDark());
         OnPropertyChanged(nameof(AiBadgeDisplayColor));
+        OnPropertyChanged(nameof(PagerDisplayColor));
     }
 }

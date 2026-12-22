@@ -117,6 +117,13 @@ void CandidateRenderer::ApplyScene(suzu::render::Appearance& ap) const {
 }
 
 void CandidateRenderer::ApplySceneColors(suzu::render::Palette& palette) const {
+  if (SceneUsesOwnColors() && palette.pager) {
+    // 场景没有单独的箭头颜色，用它的序号颜色；场景没指定序号颜色时仍用外观里的
+    suzu::render::Palette arrows = palette;
+    arrows.label = *palette.pager;
+    scene_->ApplyTextColors(arrows);
+    palette.pager = arrows.label;
+  }
   scene_->ApplyTextColors(palette);
   if (SceneUsesOwnColors()) return;
   // 设置页里能改的几种以用户的为准；拼音行没有单独的设置，仍用场景的

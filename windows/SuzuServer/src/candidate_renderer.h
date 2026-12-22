@@ -105,6 +105,8 @@ class CandidateRenderer {
   void CurrentBackgrounds(suzu::render::Rgba& panel, suzu::render::Rgba& selected) const;
   void ApplyScene(suzu::render::Appearance& ap) const;
   void ApplySceneColors(suzu::render::Palette& palette) const;
+  // 箭头按行高居中时字号越大越往下沉，抬回到与序号字号时一样高
+  void LiftPager(suzu::render::Appearance& ap);
   bool SceneUsesOwnColors() const {
     return !(appearance_.scene_custom_colors && appearance_.theme == ThemeMode::kCustom);
   }

@@ -1,4 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using SuzuSettings.Models;
+using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
@@ -186,7 +188,49 @@ public sealed partial class AppearanceViewModel
     /// <summary>清除自定义的 AI 状态标识颜色，恢复跟随当前配色自动计算。</summary>
     public void ResetAiBadgeColor() => SetX("color_ai_badge", "");
 
-    /// <summary>标志大小，50%～200%，以注释字号为 100%。</summary>
+    // ---------------------------------------------------------------- 翻页箭头
+
+    /// <summary>箭头实际显示的颜色：场景自己的序号颜色优先，没设过时同序号。</summary>
+    public string PagerDisplayColor
+    {
+        get
+        {
+            if (OwnSceneColors() != null && CurrentScene?.Colors.Label is { } scene) return scene;
+            string own = T("color_pager");
+            return own.Length > 0 ? own : DisplayColors.Label;
+        }
+    }
+
+    /// <summary>箭头大小，没设过时等于序号字号。</summary>
+    public double PagerFontSize
+    {
+        get => N("pager_font_size") is > 0 and double own ? own : LabelFontSize;
+        set => SetNumber("pager_font_size", Math.Clamp(value, 8, 28));
+    }
+
+    /// <summary>箭头粗细，没设过时等于序号字重。</summary>
+    public double PagerWeight
+    {
+        get => N("pager_font_weight") is > 0 and double own ? own : LabelWeight;
+        set => SetNumber("pager_font_weight", Math.Clamp(Math.Round(value / 50) * 50, 100, 900));
+    }
+
+    /// <summary>两个箭头的间距。没设过时排得比 0 还紧一点，显示为 0。</summary>
+    public double PagerSpacing
+    {
+        get => Math.Max(0, N("pager_spacing"));
+        set => SetNumber("pager_spacing", Math.Clamp(value, 0, 24));
+    }
+
+    public bool HasCustomPager => AppearanceFormat.PagerKeys.Any(k => !Equals(X(k), AppearanceExtras.DefaultOf(k)));
+
+    public void ResetPager()
+    {
+        bool changed = false;
+        foreach (string k in AppearanceFormat.PagerKeys) changed |= SetX(k, AppearanceExtras.DefaultOf(k), save: false);
+        if (changed) Changed();
+    }
+
     // ---------------------------------------------------------------- 字重
 
     /// <summary>候选文字字重（100～900）。</summary>
@@ -234,6 +278,7 @@ public sealed partial class AppearanceViewModel
         set => SetNumber("label_font_weight", Math.Clamp(Math.Round(value / 50) * 50, 100, 900));
     }
 
+    /// <summary>标志大小，50%～200%，以注释字号为 100%。</summary>
     public double BadgeScalePercent
     {
         get => Math.Round(N("badge_scale") * 100);

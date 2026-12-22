@@ -150,6 +150,19 @@ void TestAppearanceStore(const std::filesystem::path& dir) {
   Check(saved.find("\"highlight_font_weight\":780") != std::string::npos, "highlight weight saved");
   Check(saved.find("\"label_font_weight\":250") != std::string::npos, "label weight saved");
   Check(WriteAppearanceJson(user, "{\"font_weight\":2000}", res) != 0, "weight out of range rejected");
+  Check(saved.find("\"pager_font_size\":0") != std::string::npos &&
+            saved.find("\"pager_spacing\":-1") != std::string::npos &&
+            saved.find("\"color_pager\":\"\"") != std::string::npos,
+        "pager follows label by default");
+  Check(WriteAppearanceJson(user, "{\"pager_font_size\":20.5,\"pager_font_weight\":700,"
+                                  "\"pager_spacing\":0,\"color_pager\":\"#a1b2c3\"}", res) == 0,
+        "pager accepted");
+  saved = ReadAppearanceJson(user);
+  Check(saved.find("\"pager_font_size\":20.5") != std::string::npos &&
+            saved.find("\"pager_font_weight\":700") != std::string::npos &&
+            saved.find("\"pager_spacing\":0") != std::string::npos &&
+            saved.find("\"color_pager\":\"#A1B2C3\"") != std::string::npos,
+        "pager saved");
 
   const char* bad[] = {
       "{\"theme\":\"neon\"}",

@@ -67,6 +67,12 @@ struct AppearanceConfig {
   float panel_padding_x = 8.0f;
   float panel_padding_y = 7.0f;
   bool show_pagination = true;
+  // 翻页箭头。没有单独设置时（字号、字重 0，间距 -1，没有颜色）跟随序号，间距按箭头本身的宽度留
+  float pager_font_size = 0.0f;
+  int pager_font_weight = 0;
+  float pager_spacing = -1.0f;
+  bool has_pager_color = false;
+  uint32_t pager_color = 0;
   bool show_ai_badge = true;
   bool has_ai_badge_color = false;
   uint32_t ai_badge_color = 0;

@@ -234,7 +234,8 @@ public static class AppearanceFormat
         ShowPagination = p.ShowPagination,
         BoldHighlight = p.BoldHighlight,
         // 预设只管“加不加粗”：高亮字重回到跟随，按预设的开关显示。场景会盖住预设的配色，一并取消
-        Extras = s.Extras.With("highlight_font_weight", 0.0).With("scene_theme", "").With("scene_custom_colors", false),
+        Extras = s.Extras.With("highlight_font_weight", 0.0).With("scene_theme", "").With("scene_custom_colors", false)
+            .With("color_pager", ""),
     };
 
     // ---------------------------------------------------------------- Mac 外观包
@@ -277,6 +278,9 @@ public static class AppearanceFormat
         return flat;
     }
 
+    /// <summary>翻页箭头的四项设置，取默认值时跟随序号。</summary>
+    public static readonly IReadOnlyList<string> PagerKeys = new[] { "color_pager", "pager_font_size", "pager_font_weight", "pager_spacing" };
+
     private static readonly (string Mac, string Win)[] PartFields =
     {
         ("scale", "scale"), ("x", "x"), ("y", "y"), ("edge", "edge"), ("pixelated", "pixelated"),
@@ -310,6 +314,8 @@ public static class AppearanceFormat
         {
             if (k.MacKey == null) continue;
             object v = flat[k.Key];
+            // Mac 没有“跟随序号”的取值，箭头没单独设过的项不写，由 Mac 取默认
+            if (PagerKeys.Contains(k.Key) && Equals(v, k.Default)) continue;
             mac[k.MacKey] = k.Kind == AppearanceKind.File ? JsonValue.Create(Rename((string)v, names)) : Node(v);
         }
         var pieces = new JsonObject();

@@ -58,6 +58,10 @@ constexpr NumberSpec kBasicNumbers[] = {
     {"font_weight", 100, 900, 400, true},
     {"highlight_font_weight", 0, 900, 0, true},
     {"label_font_weight", 0, 900, 0, true},
+    // 翻页箭头：字号、字重 0 和间距 -1 为跟随序号
+    {"pager_font_size", 0, 28, 0},
+    {"pager_font_weight", 0, 900, 0, true},
+    {"pager_spacing", -1, 24, -1},
     {"corner_radius", 0, 16, 6},
     {"item_height", 18, 44, 24},
     {"item_padding_x", 0, 28, 8},
@@ -393,6 +397,7 @@ bool WriteBasic(Writer& w, const std::string& prefix) {
     if (!w.Color(c, prefix)) return false;
   }
   return w.OptionalColor(prefix + "color_ai_badge") &&
+         w.OptionalColor(prefix + "color_pager") &&
          w.OptionalColor(prefix + "panel_gradient_end") &&
          w.OptionalColor(prefix + "highlight_gradient_end");
 }

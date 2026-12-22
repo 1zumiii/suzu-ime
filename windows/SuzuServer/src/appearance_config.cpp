@@ -406,6 +406,15 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
   if (cfg.highlight_font_weight > 0) cfg.highlight_font_weight = std::max(cfg.highlight_font_weight, 100);
   if (cfg.label_font_weight > 0) cfg.label_font_weight = std::max(cfg.label_font_weight, 100);
   r.Bool("show_pagination", cfg.show_pagination);
+  r.Num("pager_font_size", 0.0f, 28.0f, cfg.pager_font_size);
+  r.Int("pager_font_weight", 0, 900, cfg.pager_font_weight);
+  r.Num("pager_spacing", -1.0f, 24.0f, cfg.pager_spacing);
+  if (cfg.pager_font_size > 0.0f) cfg.pager_font_size = std::max(cfg.pager_font_size, 8.0f);
+  if (cfg.pager_font_weight > 0) cfg.pager_font_weight = std::max(cfg.pager_font_weight, 100);
+  if (cfg.pager_spacing < 0.0f) cfg.pager_spacing = -1.0f;
+  if (r.Str("color_pager", s) && !s.empty() && ParseHexColor(s, cfg.pager_color)) {
+    cfg.has_pager_color = true;
+  }
   r.Bool("show_ai_badge", cfg.show_ai_badge);
   if (r.Str("color_ai_badge", s) && !s.empty() && ParseHexColor(s, cfg.ai_badge_color)) {
     cfg.has_ai_badge_color = true;

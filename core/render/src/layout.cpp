@@ -173,8 +173,10 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
   const bool has_pager = ap.show_pager && !rows.empty() && (snapshot.page_no > 0 || !snapshot.is_last_page);
   const std::string_view prev_sym = ap.pager_prev.empty() ? std::string_view("<") : std::string_view(ap.pager_prev);
   const std::string_view next_sym = ap.pager_next.empty() ? std::string_view(">") : std::string_view(ap.pager_next);
-  const TextMetrics prev_m = has_pager ? measure(prev_sym, TextRole::kPager, label_px, ap.label_weight) : TextMetrics{};
-  const TextMetrics next_m = has_pager ? measure(next_sym, TextRole::kPager, label_px, ap.label_weight) : TextMetrics{};
+  const float pager_px = ap.pager_font_size > 0.0f ? std::clamp(ap.pager_font_size, 8.0f, 28.0f) * s : label_px;
+  const int pager_weight = ap.pager_weight > 0 ? ap.pager_weight : ap.label_weight;
+  const TextMetrics prev_m = has_pager ? measure(prev_sym, TextRole::kPager, pager_px, pager_weight) : TextMetrics{};
+  const TextMetrics next_m = has_pager ? measure(next_sym, TextRole::kPager, pager_px, pager_weight) : TextMetrics{};
   const float pager_gap = std::round(6.0f * s);
   // 固定宽度的翻页格：外侧留 2 dp，两格之间留 pager_spacing
   const float pager_cell = has_pager && ap.pager_cell_width > 0.0f ? ap.pager_cell_width * s : 0.0f;
@@ -257,10 +259,10 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     }
     if (has_pager) {
       if (ap.vertical_pager_inline && !rows.empty()) {
-        content_w = std::max(content_w, last_row_w + item_gap + cell_pad_x * 2.0f + pager_w);
+        content_w = std::max(content_w, last_row_w + (pager_cell > 0.0f ? pager_reserve : item_gap + cell_pad_x * 2.0f + pager_w));
       } else {
         content_h += row_gap + pager_h;
-        content_w = std::max(content_w, pager_w);
+        content_w = std::max(content_w, pager_cell > 0.0f ? pager_reserve : pager_w);
       }
     }
   }
@@ -662,11 +664,12 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
         (ap.orientation == LayoutOrientation::kHorizontal)
             ? std::round(ox + last_h_end_x + cell_pad_x)
             : std::round(ox + panel_w - pad_x - (ap.vertical_pager_inline ? cell_pad_x : 0.0f) - pager_w);
+    const float lift = ap.pager_lift * s;
     const float py0 =
         (ap.orientation == LayoutOrientation::kHorizontal)
-            ? std::round(oy + last_h_row_y + (last_h_row_h - pager_h) * 0.5f)
+            ? std::round(oy + last_h_row_y + (last_h_row_h - pager_h) * 0.5f - lift)
             : (ap.vertical_pager_inline
-                   ? std::round(oy + last_v_row_y + (last_v_row_h - pager_h) * 0.5f)
+                   ? std::round(oy + last_v_row_y + (last_v_row_h - pager_h) * 0.5f - lift)
                    : std::round(oy + cur_y));
     auto push_pager = [&](std::string_view sym, float x, const TextMetrics& m, bool dim) {
       DrawCommand p{};
@@ -677,9 +680,9 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       p.text_role = TextRole::kPager;
       p.dim = dim;
       p.rect = RectF{std::round(x), py0, std::round(x + m.width), py0 + m.height};
-      p.font_size_px = label_px;
-      p.font_weight = ap.label_weight;
-      p.color = ap.palette.label;
+      p.font_size_px = pager_px;
+      p.font_weight = pager_weight;
+      p.color = ap.palette.pager.value_or(ap.palette.label);
       p.text_offset = AppendText(sym);
       p.text_length = static_cast<uint32_t>(sym.size());
       list_.commands.push_back(p);

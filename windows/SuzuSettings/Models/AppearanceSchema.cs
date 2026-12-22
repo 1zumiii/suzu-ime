@@ -84,6 +84,11 @@ public static class AppearanceSchema
         Num("panel_padding_x", S, 8, 0, 24, "panelPaddingX"),
         Num("panel_padding_y", S, 7, 0, 20, "panelPaddingY"),
         Flag("show_pagination", S, true, "showPagination"),
+        // 翻页箭头。默认值表示跟随序号；没设过的不写进外观包（见 AppearanceFormat.ToMac）
+        Col("color_pager", S, "", "pagerColorHex"),
+        Num("pager_font_size", S, 0, 0, 28, "pagerFontSize"),
+        Num("pager_font_weight", S, 0, 0, 900, "pagerFontWeight"),
+        Num("pager_spacing", S, -1, -1, 24, "pagerSpacing"),
         Flag("show_ai_badge", S, true),
         Col("color_ai_badge", S, "", "aiBadgeColorHex"),
         Col("border_color", S, "#C8C8CC", "borderColorHex"),

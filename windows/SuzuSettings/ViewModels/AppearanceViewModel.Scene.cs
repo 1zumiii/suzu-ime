@@ -108,6 +108,7 @@ public sealed partial class AppearanceViewModel
     {
         if (OwnSceneColors() is not { } own) return;
         _customColors = own;
+        if (CurrentScene?.Colors.Label != null) SetX("color_pager", "", save: false);   // 场景里箭头用序号的颜色
         SetX("color_ai_badge", "", save: false);
         SetX("scene_custom_colors", true, save: false);
         Theme = "custom";
@@ -152,6 +153,7 @@ public sealed partial class AppearanceViewModel
         OnPropertyChanged(nameof(DisplayColors));
         OnPropertyChanged(nameof(AiBadgeDisplayColor));
         OnPropertyChanged(nameof(HasCustomAiBadgeColor));
+        OnPropertyChanged(nameof(PagerDisplayColor));
         NotifyMaterial();
     }
 }

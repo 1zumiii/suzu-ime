@@ -645,6 +645,7 @@ public sealed class PreviewCanvas : UserControl
             CanvasElement.Label => vm.DisplayColors.Label,
             CanvasElement.Comment => vm.DisplayColors.Comment,
             CanvasElement.AiBadge => vm.AiBadgeDisplayColor,
+            CanvasElement.Pager => vm.PagerDisplayColor,
             _ => "#FFFFFF",
         };
     }
@@ -684,6 +685,7 @@ public sealed class PreviewCanvas : UserControl
             CanvasElement.Label => "label",
             CanvasElement.Comment => "comment",
             CanvasElement.AiBadge => "color_ai_badge",
+            CanvasElement.Pager => "color_pager",
             _ => null,
         };
 

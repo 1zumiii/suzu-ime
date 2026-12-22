@@ -124,6 +124,14 @@ suzu::render::Appearance ToRenderAppearance(const AppearanceConfig& ap,
   out.vertical_pager_inline = true;
   out.pager_prev = "\xE2\x80\xB9";  // ‹
   out.pager_next = "\xE2\x80\xBA";  // ›
+  out.pager_font_size = ap.pager_font_size;
+  out.pager_weight = ap.pager_font_weight;
+  if (ap.pager_spacing >= 0.0f) {
+    // 与 Mac 一样：每个箭头占字号的 12/14 宽，两格之间留 pager_spacing
+    const float size = ap.pager_font_size > 0.0f ? ap.pager_font_size : out.label_font_size;
+    out.pager_cell_width = size * 12.0f / 14.0f;
+    out.pager_spacing = ap.pager_spacing;
+  }
   out.badge_scale = ap.badge_scale;
   out.badge_offset_x = ap.badge_offset_x;
   out.badge_offset_y = ap.badge_offset_y;
@@ -151,6 +159,7 @@ suzu::render::Appearance ToRenderAppearance(const AppearanceConfig& ap,
   out.palette.hl_fg = ToRgba(pal.hl_fg);
   out.palette.marker = ToRgba(pal.marker);
   out.palette.badge = ToRgba(pal.badge);
+  if (ap.has_pager_color) out.palette.pager = HexToRgba(ap.pager_color);
   return out;
 }
 
@@ -371,6 +380,26 @@ IDWriteTextLayout* CandidateRenderer::BuildDWriteLayout(
   return layout;
 }
 
+void CandidateRenderer::LiftPager(suzu::render::Appearance& ap) {
+  if (!ap.show_pager || ap.pager_font_size <= 0.0f) return;
+  // 箭头的中心比行的中心低多少（像素）
+  const auto drop = [&](float size, int weight) {
+    suzu::render::TextMetrics m{};
+    IDWriteTextLayout* layout =
+        BuildDWriteLayout(L"\u203A", suzu::render::TextRole::kPager, size * scale_, weight, m);
+    if (layout == nullptr) return 0.0f;
+    DWRITE_OVERHANG_METRICS ink{};
+    float d = 0.0f;
+    if (SUCCEEDED(layout->GetOverhangMetrics(&ink))) {
+      d = (layout->GetMaxHeight() + ink.bottom - ink.top - m.height) * 0.5f;
+    }
+    layout->Release();
+    return d;
+  };
+  const int weight = ap.pager_weight > 0 ? ap.pager_weight : ap.label_weight;
+  ap.pager_lift = (drop(ap.pager_font_size, weight) - drop(ap.label_font_size, ap.label_weight)) / scale_;
+}
+
 suzu::render::TextMetrics CandidateRenderer::MeasureText(std::string_view utf8,
                                                          suzu::render::TextRole role,
                                                          float font_size_px,
@@ -447,6 +476,7 @@ void CandidateRenderer::Update(const protocol::SnapshotResponse& snapshot) {
   suzu::render::Appearance render_ap =
       ToRenderAppearance(appearance_, pal, scale_, work_width_);
   ApplyScene(render_ap);
+  LiftPager(render_ap);
 
   suzu::render::CandidateSnapshot render_snap{};
   render_snap.highlighted = snapshot.highlighted;
@@ -1085,6 +1115,7 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
   suzu::render::Appearance render_ap =
       ToRenderAppearance(appearance_, pal, scale_, 0);
   ApplyScene(render_ap);
+  LiftPager(render_ap);
 
   suzu::render::CandidateSnapshot render_snap{};
   render_snap.highlighted = snapshot.highlighted;

@@ -580,6 +580,41 @@ void TestPlatformMetrics() {
   ap.pager_spacing = 10;
   CHECK(std::fabs(session.Build(snap, ap, 2.0f, measure).panel_w - wide.panel_w - 16) <= 1.0f);
   ap.pager_spacing = 2;
+  // 翻页箭头的字号、字重、颜色各用各的；抬高只动箭头
+  {
+    const auto arrow = [&](const Appearance& a) {
+      for (const DrawCommand& c : session.Build(snap, a, 2.0f, measure).commands) {
+        if (c.kind == DrawOpKind::kDrawText && c.text_role == TextRole::kPager) return c;
+      }
+      return DrawCommand{};
+    };
+    const DrawCommand base = arrow(ap);
+    CHECK(base.font_size_px == ap.label_font_size * 2 && base.font_weight == ap.label_weight);
+    CHECK(base.color.r == ap.palette.label.r && base.color.b == ap.palette.label.b);
+    Appearance own = ap;
+    own.pager_font_size = 20;
+    own.pager_weight = 700;
+    own.palette.pager = Rgba{1, 2, 3, 255};
+    const DrawCommand set = arrow(own);
+    CHECK(set.font_size_px == 40 && set.font_weight == 700 && set.color.r == 1 && set.color.b == 3);
+    own.pager_lift = 3;
+    CHECK(std::fabs(set.rect.top - arrow(own).rect.top - 6) <= 1.0f);
+    // 竖排贴在最后一行右侧时也留够两格
+    own.orientation = LayoutOrientation::kVertical;
+    own.vertical_pager_inline = true;
+    own.pager_spacing = 24;
+    CandidateSnapshot one = snap;
+    one.preedit.clear();
+    one.candidates.resize(1);
+    one.highlighted = 0;
+    float text_right = 0, arrow_left = 1e6f;
+    for (const DrawCommand& c : session.Build(one, own, 2.0f, measure).commands) {
+      if (c.kind != DrawOpKind::kDrawText) continue;
+      if (c.text_role == TextRole::kPager) arrow_left = std::min(arrow_left, c.rect.left);
+      else text_right = std::max(text_right, c.rect.right);
+    }
+    CHECK(text_right > 0 && text_right < arrow_left);
+  }
   int markers = 0, pagers = 0;
   RectF highlight{};
   for (const DrawCommand& c : wide.commands) {

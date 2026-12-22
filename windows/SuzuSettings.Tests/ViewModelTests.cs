@@ -192,6 +192,7 @@ public class AppearanceViewModelTests
             Assert.Equal("#041019", vm.DisplayColors.HighlightText);
             Assert.Equal(AppearanceColors.Light.Label, vm.DisplayColors.Label);
             Assert.Equal("#123456", vm.AiBadgeDisplayColor);
+            Assert.Equal(AppearanceColors.Light.Label, vm.PagerDisplayColor);
 
             // 改一种颜色：其余保持场景的样子
             vm.SetColor("highlight_text", "#E8EBF7");
@@ -305,6 +306,37 @@ public class AppearanceViewModelTests
         vm.HighlightWeight = 750;
         await vm.PendingSave;
         Assert.True(_service.SavedAppearance!.BoldHighlight);
+    }
+
+    [Fact]
+    public async Task Pager_shows_label_values_until_set_and_can_go_back()
+    {
+        _service.Appearance = new AppearanceSettings("horizontal", 16, 5, true, "light") { LabelFontSize = 12 };
+        AppearanceViewModel vm = Create();
+        vm.SaveDelay = TimeSpan.FromMilliseconds(20);
+        await vm.ActivateAsync(CancellationToken.None);
+        string label = vm.DisplayColors.Label;
+        Assert.Equal((label, 12.0, 400.0, 0.0), (vm.PagerDisplayColor, vm.PagerFontSize, vm.PagerWeight, vm.PagerSpacing));
+
+        vm.LabelWeight = 600;
+        Assert.Equal(600, vm.PagerWeight);
+        vm.SetColor("color_pager", label);   // 打开取色器时回填当前值
+        Assert.False(vm.HasCustomPager);
+
+        vm.SetColor("color_pager", "#FF8800");
+        vm.PagerFontSize = 20;
+        vm.PagerWeight = 300;
+        vm.PagerSpacing = 6;
+        await vm.PendingSave;
+        Assert.Equal(label, vm.DisplayColors.Label);
+        Assert.Equal("#FF8800", vm.PagerDisplayColor);
+        Assert.Equal(6, _service.SavedAppearance!.Extras.Number("pager_spacing"));
+
+        vm.ResetPager();
+        await vm.PendingSave;
+        Assert.False(vm.HasCustomPager);
+        Assert.Equal((label, 12.0, 600.0), (vm.PagerDisplayColor, vm.PagerFontSize, vm.PagerWeight));
+        Assert.Equal(-1, _service.SavedAppearance!.Extras.Number("pager_spacing"));
     }
 
     [Fact]

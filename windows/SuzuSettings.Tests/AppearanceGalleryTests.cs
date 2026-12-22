@@ -40,6 +40,26 @@ public class AppearanceGalleryTests
     }
 
     [Fact]
+    public void Pager_follows_label_until_set_and_survives_export()
+    {
+        var names = new Dictionary<string, string>();
+        // 没设过的不写进外观包，读回来仍是跟随
+        AppearanceSettings plain = Parse("{}");
+        Assert.DoesNotContain("pager", AppearanceFormat.ToMac(plain, plain.Colors, names).ToJsonString());
+
+        AppearanceSettings s = Parse("""{"color_pager":"#ff8800","pager_font_size":20.5,"pager_font_weight":700,"pager_spacing":0}""");
+        var mac = AppearanceFormat.ToMac(s, s.Colors, names);
+        Assert.Equal("#FF8800", (string)mac["pagerColorHex"]!);
+        Assert.Equal(20.5, (double)mac["pagerFontSize"]!);
+        using JsonDocument doc = JsonDocument.Parse(mac.ToJsonString());
+        AppearanceSettings back = AppearanceFormat.FromFlat(AppearanceFormat.FromMac(doc.RootElement));
+        foreach (string k in AppearanceFormat.PagerKeys) Assert.Equal(s.Extras.Get(k), back.Extras.Get(k));
+
+        // 预设连箭头颜色一起换
+        Assert.Equal("", AppearanceFormat.ApplyPreset(s, AppearancePreset.DarkMinimal).Extras.Text("color_pager"));
+    }
+
+    [Fact]
     public void Preset_puts_highlight_weight_back_to_follow()
     {
         AppearanceSettings s = Parse("""{"highlight_font_weight":300}""");

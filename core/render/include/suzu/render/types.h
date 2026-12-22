@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -99,6 +100,7 @@ struct Palette {
   Rgba hl_fg{255, 255, 255, 255};
   Rgba marker{110, 128, 172, 255};
   Rgba badge{110, 128, 172, 255};
+  std::optional<Rgba> pager;   // 翻页箭头，没有值时同 label
 };
 
 struct Appearance {
@@ -178,6 +180,9 @@ struct Appearance {
   float min_height = 0.0f;          // 面板最小高（dp），<=0 不限
   float pager_cell_width = 0.0f;    // 大于 0 时翻页符号各占固定宽度的一格（dp），靠面板右侧
   float pager_spacing = 2.0f;       // 两个固定宽度的翻页格之间的距离（dp）
+  float pager_font_size = 0.0f;     // 翻页符号的字号，<=0 时同序号
+  int pager_weight = 0;             // 翻页符号的字重，<=0 时同序号
+  float pager_lift = 0.0f;          // 翻页符号比行内居中的位置高多少（dp）
   float scroll_x = 0.0f;            // overflow_scroll 时列表向左滚过的距离（dp）
   bool preedit_below = false;       // 拼音行放在候选下面
   bool subpixel = false;            // 文字与格子不对齐到整像素，每格宽度按 dp 取整

@@ -103,6 +103,13 @@ void TestFontWeights() {
   EXPECT(cfg.font_weight == 900);
   EXPECT(cfg.highlight_font_weight == 100);
   EXPECT(cfg.LabelWeight() == 900);   // -3 收到 0：跟随整体
+
+  // 翻页箭头：没写时跟随序号，写了就用自己的
+  cfg = Parse("{}");
+  EXPECT(cfg.pager_font_size == 0 && cfg.pager_font_weight == 0 && cfg.pager_spacing == -1 && !cfg.has_pager_color);
+  cfg = Parse("{\"pager_font_size\":3,\"pager_font_weight\":40,\"pager_spacing\":99,\"color_pager\":\"#112233\"}");
+  EXPECT(cfg.pager_font_size == 8 && cfg.pager_font_weight == 100 && cfg.pager_spacing == 24);
+  EXPECT(cfg.has_pager_color && cfg.pager_color == 0x112233FF);
 }
 
 void TestKeyIsolation() {
