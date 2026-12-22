@@ -17,10 +17,11 @@ namespace SuzuSettings.Services;
 /// 点击监视：查“动画在动、但哪里都点不动”。后台线程看鼠标左键，在窗口内容上按下后 1 秒界面还没收到，
 /// 就往诊断日志记一行现场：鼠标下是哪个窗口和控件、谁占着鼠标、开着哪些弹出层、消息队列里积着什么。
 /// 界面收到了、却送给了别处的控件，也记一行。只记类型和状态，不记文字内容；只看不改，不影响点击。
+/// 窗口在前台时才细看，在后台或最小化时只偶尔看一眼前台换成了谁。
 /// </summary>
 public static class ClickWatch
 {
-    private const int PollMs = 20, TimeoutMs = 1000, SlackMs = 250, QuietMs = 3000, MaxLines = 60, PopupMs = 200;
+    private const int PollMs = 20, IdleMs = 200, TimeoutMs = 1000, SlackMs = 250, QuietMs = 3000, MaxLines = 60, PopupMs = 200;
     private const double TitleBarHeight = 40;
 
     private static readonly ClickTracker Tracker = new(TimeoutMs, SlackMs);
@@ -45,6 +46,11 @@ public static class ClickWatch
         s_popups.Interval = TimeSpan.FromMilliseconds(PopupMs);
         s_popups.Tick += (_, _) => { if (HasPopup(window)) Tracker.PopupSeen(RequestLog.NowMs); };
         s_popups.Start();
+        window.Activated += (_, e) =>
+        {
+            if (e.WindowActivationState == WindowActivationState.Deactivated) s_popups.Stop();
+            else s_popups.Start();
+        };
         new Thread(() => Run(window, window.DispatcherQueue, hwnd))
         {
             IsBackground = true,
@@ -63,12 +69,11 @@ public static class ClickWatch
         IntPtr front = hwnd;
         while (IsWindow(hwnd))
         {
-            Thread.Sleep(PollMs);
+            Thread.Sleep(front == hwnd ? PollMs : IdleMs);
             try
             {
                 short s = GetAsyncKeyState(button);
-                bool down = s < 0, pressed = !wasDown && (down || (s & 1) != 0);
-                wasDown = down;
+                bool down = s < 0;
                 long now = RequestLog.NowMs;
                 IntPtr top = GetForegroundWindow();
                 if (top != front && top != IntPtr.Zero)
@@ -80,7 +85,11 @@ public static class ClickWatch
                         s_backAt = now;
                     }
                     front = top;
+                    // 刚切过来的这一下按得多早说不准，不算；从下一次按下开始看
+                    wasDown = true;
                 }
+                bool pressed = front == hwnd && !wasDown && (down || (s & 1) != 0);
+                wasDown = down;
                 if (pressed && GetCursorPos(out NativePoint p))
                 {
                     switch (Locate(hwnd, p, out string what))
