@@ -195,9 +195,8 @@ add_dependencies(SuzuInput SuzuIconAssets)
 set_property(TARGET SuzuInput APPEND PROPERTY LINK_DEPENDS
   "${_icon_out}/Assets.car" "${_shared_res}/AppIcon.icns" "${_input_res}/suzu_menu.pdf")
 
-# 随包自带的场景主题，输入法和设置程序都从这里读
-file(GLOB _scene_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../core/render/themes/*.json"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../core/render/themes/*.glb")
+# 绘境“添加元素”里的 3D 模型。场景主题不随包自带，从方寸画廊下载
+file(GLOB _scene_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../core/render/themes/*.glb")
 set_property(TARGET SuzuInput APPEND PROPERTY LINK_DEPENDS ${_scene_files})
 
 # 把动态库放进应用包
@@ -214,7 +213,7 @@ add_custom_command(TARGET SuzuInput POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/scenes"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/scenes"
   COMMAND ${CMAKE_COMMAND} -E copy ${_scene_files} "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/scenes/"
-  COMMENT "复制图标、本地化资源与场景主题到应用包")
+  COMMENT "复制图标、本地化资源与 3D 模型到应用包")
 
 # 独立按需启动的 SwiftUI 设置 App（打包到 Suzu.app/Contents/Helpers/SuzuSettings.app）
 add_executable(SuzuSettings MACOSX_BUNDLE ${SUZU_SETTINGS_SOURCES} ${SUZU_SHARED_SOURCES})
@@ -394,7 +393,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
   add_test(NAME suzu_settings_check
     COMMAND "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Helpers/SuzuSettings.app/Contents/MacOS/SuzuSettings"
             --check-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-test")
-  # 外观包样例不打进 App，自检从源码目录读
+  # 外观包和场景的样例不打进 App，自检从源码目录读
   set_tests_properties(suzu_settings_check PROPERTIES TIMEOUT 20
-    ENVIRONMENT "SUZU_THEME_FIXTURES=${_settings_res}")
+    ENVIRONMENT "SUZU_THEME_FIXTURES=${_settings_res};SUZU_SCENE_FIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/../core/render/themes")
 endif()

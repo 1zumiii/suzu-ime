@@ -15,8 +15,16 @@ struct GalleryMiniPreview: View {
         ZStack {
             RoundedRectangle(cornerRadius: 9)
                 .fill(SyzygyTheme.previewWell)
-            CandidateThumbnail(settings: settings, background: media.background, widget: media.widget, frame: media.frame,
-                               userDataDir: folder)
+            if let scene = media.scene {
+                Image(decorative: scene, scale: 2)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: CGFloat(scene.width) / 2, maxHeight: CGFloat(scene.height) / 2)
+                    .padding(8)
+            } else {
+                CandidateThumbnail(settings: settings, background: media.background, widget: media.widget, frame: media.frame,
+                                   userDataDir: folder)
+            }
         }
         .accessibilityHidden(true)
     }

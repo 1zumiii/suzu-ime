@@ -3,9 +3,10 @@ import AppKit
 extension SceneSelfCheck {
     private typealias Material = SceneStudio.MaterialField
 
-    /// 内置场景能用的东西，绘境里都要能调：从空白场景起，把每个控件拨成和内置场景一样的读数
-    static func rebuild(_ id: String, _ root: URL) throws {
-        let source = try Machine(root) { $0.sceneTheme = id }, target = try Machine(root), a = source.studio, b = target.studio
+    /// 现成主题能用的东西，绘境里都要能调：从空白场景起，把每个控件拨成和主题一样的读数
+    static func rebuild(_ theme: (id: String, text: String), _ root: URL) throws {
+        let id = theme.id
+        let source = try Machine(root, scene: theme), target = try Machine(root), a = source.studio, b = target.studio
         for key in [\AppearanceSettings.panelBackgroundHex, \.highlightBackgroundHex, \.textColorHex, \.highlightTextColorHex,
                     \.labelColorHex, \.commentColorHex] as [SceneStudio.ColorKey] { b.setColor(key, SceneHex.opaque(a.color(key))!) }
         b.newScene()

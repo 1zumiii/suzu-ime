@@ -1,6 +1,6 @@
 import Foundation
 
-/// 场景文件的位置与命名。主题先找用户目录的 scenes/，再找应用包自带的；同名时用户目录优先，与 Windows 相同
+/// 场景文件的位置与命名。先找用户目录的 scenes/，再找应用包自带的；同名时用户目录优先，与 Windows 相同
 enum SceneFiles {
     static let directoryName = "scenes"
     static let maxThemeBytes = 256 * 1024
@@ -10,7 +10,7 @@ enum SceneFiles {
         userDataDir.appendingPathComponent(directoryName, isDirectory: true)
     }
 
-    /// 应用包自带的场景。设置程序在 Suzu.app/Contents/Helpers/ 里，用的是外层应用包的那一份
+    /// 应用包自带的 3D 模型（不带场景主题）。设置程序在 Suzu.app/Contents/Helpers/ 里，用的是外层应用包的那一份
     static let bundled: URL? = {
         let bundle = Bundle.main.bundleURL
         let candidates = [

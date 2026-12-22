@@ -1,7 +1,7 @@
 import AppKit
 
 /// 方寸绘境的编辑状态：选中的元素、正在编辑的场景、撤销和重做。规则与 Windows 的 AppearanceViewModel 相同。
-/// 内置场景和别人的场景第一次改动时自动另存一份自己的，之后都改这一份
+/// 不是自己做的场景第一次改动时自动另存一份自己的，之后都改这一份
 @MainActor
 @Observable
 final class SceneStudio {

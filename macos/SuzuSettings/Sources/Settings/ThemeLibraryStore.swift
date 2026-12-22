@@ -118,6 +118,8 @@ struct GalleryPreviewMedia {
     var background: CGImage?
     var widget: CGImage?
     var frame: SkinFrame.Pieces = [:]
+    /// 场景外观的效果图（2 倍像素），只有还没下载的在线外观用
+    var scene: CGImage?
     /// 有动图或背景滚动：卡片右上角标“动态”
     var animated = false
 }

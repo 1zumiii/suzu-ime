@@ -24,6 +24,8 @@ struct GalleryCatalog: Decodable, Sendable {
         let background: String?
         let widget: String?
         let frameTop: String?
+        /// 场景外观的效果图：场景随外观包下载，下载前画不出来
+        var scene: String?
     }
 
     struct Theme: Decodable, Identifiable, Sendable {
@@ -202,6 +204,7 @@ final class OnlineGallery: ObservableObject {
         m.background = await image(theme.previews.background)
         m.widget = await image(theme.previews.widget)
         if let top = await image(theme.previews.frameTop) { m.frame = [.top: top] }
+        m.scene = await image(theme.previews.scene)
         media[theme.id] = m
     }
 

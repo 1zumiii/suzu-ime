@@ -352,7 +352,7 @@ struct AppearanceForm: View {
                 if studio.sceneMoves { scaleRow(String(localized: "动画速度"), \.sceneSpeed) }
             }
         } footer: {
-            Text("改动内置场景时会自动另存一份，原来的不变。")
+            if studio.sceneActive, !studio.isOwn { Text("改动这个场景时会自动另存一份，原来的不变。") }
         }
         if studio.sceneActive {
             Section {

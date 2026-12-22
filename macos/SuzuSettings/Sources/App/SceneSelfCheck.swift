@@ -99,17 +99,17 @@ enum SceneSelfCheck {
         defer { try? FileManager.default.removeItem(at: root) }
         try json()
         try documents()
-        try bundledThemes(root)
+        let samples = try sampleThemes(root)
         try firstEdit(root)
         try parts(root)
-        try linkedRings(root)
+        try linkedRings(root, samples)
         try motion(root)
         try models(root)
         try blankAndMaterials(root)
         try boards(root)
         try boardsAndTexture(root)
         try details(root)
-        for t in SceneThemeInfo.list(userDataDir: root) { try rebuild(t.id, root) }
+        for t in samples { try rebuild(t, root) }
         try canvas()
         try viewport()
         try packages(root)
@@ -155,15 +155,29 @@ enum SceneSelfCheck {
         try check(!s.has(ring, "position"), "矩形没有大小时不动")
     }
 
-    /// 内置主题都能读、引擎认得、能列出来
-    private static func bundledThemes(_ root: URL) throws {
+    /// 应用包只带 3D 模型，不带场景主题。源码里的主题（发到方寸画廊的那些）都能读、能列出来，也能打进外观包
+    private static func sampleThemes(_ root: URL) throws -> [(id: String, text: String)] {
+        try check(SceneThemeInfo.list(userDataDir: root).isEmpty, "应用包不该自带场景主题")
+        for name in ["crystal.glb", "faceted_gem.glb"] {
+            try check(SceneFiles.find(name, in: SceneFiles.directories(root)) != nil, "应用包缺少 \(name)")
+        }
+        guard let path = ProcessInfo.processInfo.environment["SUZU_SCENE_FIXTURES"] else {
+            throw Failure(detail: "没有设置 SUZU_SCENE_FIXTURES", line: #line)
+        }
+        let source = URL(fileURLWithPath: path, isDirectory: true), dir = SceneFiles.directory(in: root)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for name in try FileManager.default.contentsOfDirectory(atPath: path) where name.hasSuffix(".json") {
+            try FileManager.default.copyItem(at: source.appendingPathComponent(name), to: dir.appendingPathComponent(name))
+        }
         let list = SceneThemeInfo.list(userDataDir: root)
         try equal(["celestial_orrery", "crystal", "frosted_glass", "liquid_prism", "paper_light"], list.map(\.id).sorted())
         for t in list {
-            try check(t.name != t.id && t.colors.panel != nil && t.colors.text != nil, "内置主题 \(t.id) 读不出名称或颜色")
-            try check(try PackagedScene.collect(id: t.id, in: root) == nil, "内置主题不该打进包")
+            try check(t.name != t.id && t.colors.panel != nil && t.colors.text != nil, "主题 \(t.id) 读不出名称或颜色")
+            try check(try PackagedScene.collect(id: t.id, in: root) != nil, "主题 \(t.id) 没有打进包")
         }
         try check(list.first { $0.id == "celestial_orrery" }?.moves == true, "天界仪轨会动")
+        return try list.map { ($0.id, try String(contentsOf: dir.appendingPathComponent($0.id + ".json"), encoding: .utf8)) }
     }
 
     // MARK: 编辑
@@ -279,8 +293,8 @@ enum SceneSelfCheck {
     }
 
     /// 天界仪轨：线、两种刻度和两颗流星在同一条轨道上，另有一条外环
-    private static func linkedRings(_ root: URL) throws {
-        let m = try Machine(root) { $0.sceneTheme = "celestial_orrery" }, vm = m.studio
+    private static func linkedRings(_ root: URL, _ samples: [(id: String, text: String)]) throws {
+        let m = try Machine(root, scene: samples.first { $0.id == "celestial_orrery" }), vm = m.studio
         func r(_ i: Int) -> ScenePartID { .init(kind: .ring, index: i) }
         let parts = (1...5).map { CanvasPart(id: r($0), center: CGPoint(x: 150, y: 50), half: CGSize(width: 140, height: 30), sparse: vm.isSparse(r($0))) }
         let hits = CanvasHit.at(CanvasHit.compose(native: [], box: CGSize(width: 250, height: 30), parts: parts), CGPoint(x: 290, y: 50), slop: 3)
