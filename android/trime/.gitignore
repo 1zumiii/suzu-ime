@@ -482,10 +482,6 @@ app/src/main/assets/suzu_packs.tsv
 app/src/main/assets/dicts.json
 app/src/main/assets/.pack-tmp/
 
-# boost
-app/boost-*.tar.xz
-app/src/main/jni/boost/
-
 # kotlin
 .kotlin
 
