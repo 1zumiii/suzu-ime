@@ -1,0 +1,206 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace SuzuSettings.Services;
+
+/// <summary>场景里的部件种类，数值与 suzu::render::ScenePartKind 相同。</summary>
+public enum ScenePartKind
+{
+    None,
+    Light,
+    Model,
+    Ring,
+    Halo,
+}
+
+/// <summary>场景里的一个部件：种类和它在主题文件对应列表里的序号。</summary>
+public readonly record struct ScenePartId(ScenePartKind Kind, int Index);
+
+/// <summary>
+/// 一份正在编辑的场景主题（格式见 core/render/themes/README.md）。只改动到的键，其余内容和顺序照旧；
+/// 内置场景和别人的场景不改，先用 <see cref="Fork"/> 另存一份自己的。
+/// </summary>
+public sealed partial class SceneDocument
+{
+    private static readonly JsonSerializerOptions Format = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    private static readonly (ScenePartKind Kind, string Key, string Name)[] Lists =
+    {
+        (ScenePartKind.Light, "lights", "灯光"),
+        (ScenePartKind.Model, "models", "模型"),
+        (ScenePartKind.Ring, "rings", "光环"),
+        (ScenePartKind.Halo, "halos", "光晕"),
+    };
+
+    private readonly JsonObject _root;
+    private string? _text;
+
+    private SceneDocument(string id, JsonObject root)
+    {
+        Id = id;
+        _root = root;
+        Parts = Lists.SelectMany(l => Enumerable.Range(0, (root[l.Key] as JsonArray)?.Count ?? 0).Select(i => new ScenePartId(l.Kind, i))).ToList();
+    }
+
+    /// <summary>不含扩展名的文件名。</summary>
+    public string Id { get; }
+
+    /// <summary>在设置页里改出来的，可以直接改。</summary>
+    public bool IsOwn => OwnId().IsMatch(Id);
+
+    /// <summary>由哪个场景改来；不是改来的就是它自己。</summary>
+    public string BaseId => OwnId().Match(Id) is { Success: true } m ? m.Groups[1].Value : Id;
+
+    /// <summary>全部部件，含隐藏的。编辑只改部件的内容，不增减，所以固定不变。</summary>
+    public IReadOnlyList<ScenePartId> Parts { get; }
+
+    public string Name
+    {
+        get => _root["name"] is JsonValue v && v.TryGetValue(out string? s) && s.Trim().Length > 0 ? s : Id;
+        set => Set(_root, "name", value);
+    }
+
+    public string Text => _text ??= _root.ToJsonString(Format);
+
+    /// <summary>内容不是有效的主题结构时返回 null。数值是否越界由引擎检查。</summary>
+    public static SceneDocument? Parse(string id, string text)
+    {
+        try
+        {
+            if (JsonNode.Parse(text) is not JsonObject root) return null;
+            foreach (var (_, key, _) in Lists)
+            {
+                if (root[key] is { } list && (list is not JsonArray a || a.Any(e => e is not JsonObject))) return null;
+            }
+            return new(id, root) { _text = text };
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+        {
+            return null;   // ArgumentException：对象里有重复的键
+        }
+    }
+
+    /// <summary>另存一份自己的，名称不与已有的重复。</summary>
+    public SceneDocument Fork(IReadOnlyCollection<string> takenNames)
+    {
+        string first = Name + "（我的）", name = first;
+        for (int n = 2; takenNames.Contains(name); n++) name = $"{first}{n}";
+        return new($"my-{BaseId}-{Guid.NewGuid().ToString("N")[..6]}", (JsonObject)_root.DeepClone()) { Name = name };
+    }
+
+    // ---------------------------------------------------------------- 部件
+
+    public static string KindName(ScenePartKind kind) => Lists.First(l => l.Kind == kind).Name;
+
+    /// <summary>主题里起的名字；没有就按种类和序号叫，例如“灯光 2”。</summary>
+    public string NameOf(ScenePartId part)
+    {
+        string name = String(part, "name", "").Trim();
+        if (name.Length > 0) return name;
+        string kind = KindName(part.Kind);
+        return Parts.Count(p => p.Kind == part.Kind) > 1 ? $"{kind} {part.Index + 1}" : kind;
+    }
+
+    public bool IsHidden(ScenePartId part) => At(part)?["hidden"] is JsonValue v && v.TryGetValue(out bool b) && b;
+
+    public void SetHidden(ScenePartId part, bool hidden)
+    {
+        if (At(part) is { } o) Set(o, "hidden", hidden ? true : null);
+    }
+
+    public string String(ScenePartId part, string key, string fallback) =>
+        At(part)?[key] is JsonValue v && v.TryGetValue(out string? s) ? s : fallback;
+
+    public void SetString(ScenePartId part, string key, string value)
+    {
+        if (At(part) is { } o) Set(o, key, value);
+    }
+
+    public bool Has(ScenePartId part, string key) => At(part)?[key] is not null;
+
+    /// <summary>一个数，或数组里的第 index 个。</summary>
+    public double Number(ScenePartId part, string key, double fallback, int index = -1)
+    {
+        JsonNode? node = At(part)?[key];
+        if (index >= 0) node = node is JsonArray a && index < a.Count ? a[index] : null;
+        return node is JsonValue v && v.TryGetValue(out double d) ? d : fallback;
+    }
+
+    public void SetNumber(ScenePartId part, string key, double value)
+    {
+        if (At(part) is { } o) Set(o, key, value);
+    }
+
+    /// <summary>改数组里的一个数；原来没有这个键时，其余的取 defaults。</summary>
+    public void SetNumber(ScenePartId part, string key, int index, double value, params double[] defaults)
+    {
+        double[] all = defaults.Select((d, i) => i == index ? value : Number(part, key, d, i)).ToArray();
+        SetNumbers(part, key, all);
+    }
+
+    public void SetNumbers(ScenePartId part, string key, params double[] values)
+    {
+        if (At(part) is { } o) Set(o, key, new JsonArray(values.Select(v => (JsonNode)JsonValue.Create(v)).ToArray()));
+    }
+
+    public void Remove(ScenePartId part, string key)
+    {
+        if (At(part) is { } o) Set(o, key, null);
+    }
+
+    /// <summary>
+    /// 把部件的中心移到 (x, y)：相对它所跟随的矩形左上角，w、h 是矩形大小，单位都是 dp。
+    /// 模型和光晕在矩形外时贴着最近的边、按固定距离离开，候选框变长变短都不会走样；在矩形里按比例。
+    /// 靠近正中时吸附过去。
+    /// </summary>
+    public void Move(ScenePartId part, double x, double y, double w, double h)
+    {
+        if (!(w > 0 && h > 0)) return;
+        const double snap = 3;
+        if (Math.Abs(x - w / 2) < snap) x = w / 2;
+        if (Math.Abs(y - h / 2) < snap) y = h / 2;
+        double u = x / w, v = y / h;
+        switch (part.Kind)
+        {
+            case ScenePartKind.Light:
+                SetNumbers(part, "position", Ratio(u, -4, 5), Ratio(v, -4, 5), Number(part, "position", 60, 2));
+                break;
+            case ScenePartKind.Ring:
+                SetNumbers(part, "position", Ratio(u, -1, 2), Ratio(v, -1, 2));
+                break;
+            default:
+                u = Ratio(u, 0, 1);
+                v = Ratio(v, 0, 1);
+                SetNumbers(part, "position", u, v);
+                double dx = u is > 0 and < 1 ? 0 : Distance(x - u * w), dy = v is > 0 and < 1 ? 0 : Distance(y - v * h);
+                if (dx == 0 && dy == 0) Remove(part, "offset");
+                else SetNumbers(part, "offset", dx, dy);
+                break;
+        }
+    }
+
+    private static double Ratio(double value, double min, double max) => Math.Round(Math.Clamp(value, min, max), 4);
+    private static double Distance(double value) => Math.Round(Math.Clamp(value, -200, 200), 1);
+
+    private JsonObject? At(ScenePartId part)
+    {
+        string? key = Lists.FirstOrDefault(l => l.Kind == part.Kind).Key;
+        return key != null && _root[key] is JsonArray a && part.Index >= 0 && part.Index < a.Count ? a[part.Index] as JsonObject : null;
+    }
+
+    private void Set(JsonObject target, string key, JsonNode? value)
+    {
+        if (value is null) target.Remove(key);
+        else target[key] = value;
+        _text = null;
+    }
+
+    [GeneratedRegex(@"\Amy-(.+)-[0-9a-f]{6}\z")]
+    private static partial Regex OwnId();
+}

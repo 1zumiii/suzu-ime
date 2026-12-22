@@ -7,7 +7,7 @@ using SuzuSettings.Services;
 namespace SuzuSettings.Views;
 
 /// <summary>
-/// 属性栏里的一项：标题（可带一行说明）和控件。下拉框和数值框放在标题下面、占满宽度，
+/// 属性栏里的一项：标题（可带一行说明）和控件。下拉框、数值框和文本框放在标题下面、占满宽度，
 /// 开关和按钮放在标题右边。
 /// </summary>
 [ContentProperty(Name = nameof(Control))]
@@ -65,7 +65,7 @@ public sealed class SettingRow : UserControl
 
     private void PlaceControl()
     {
-        bool below = Control is ComboBox or NumberBox;
+        bool below = Control is ComboBox or NumberBox or TextBox;
         if (below)
         {
             var field = (FrameworkElement)Control!;

@@ -10,10 +10,10 @@
     "selected": { "material": "gold", "shape": "chamfer", "elevation": 3 }
   },
   "lights": [
-    { "position": [0.3, -1, 70], "size": [40, 20], "color": "#FFF3DC", "intensity": 0.9 }
+    { "name": "主灯", "position": [0.3, -1, 70], "size": [40, 20], "color": "#FFF3DC", "intensity": 0.9 }
   ],
   "models": [
-    { "file": "crystal.glb", "position": [0.5, 0], "offset": [0, -12], "size": 28, "rotation": [12, 20, 0], "spin": [0, 40, 0] }
+    { "name": "晶体", "file": "crystal.glb", "position": [0.5, 0], "offset": [0, -12], "size": 28, "rotation": [12, 20, 0], "spin": [0, 40, 0] }
   ],
   "ambient": { "color": "#CFD4FF", "intensity": 0.4 },
   "glare": 0.2,

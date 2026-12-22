@@ -19,7 +19,8 @@ namespace SuzuSettings.Views;
 
 /// <summary>
 /// 绘境画布：中间是与候选窗同一套引擎画出的候选框，点哪个元素就选中哪个，挂件可以直接拖。
-/// 同一处再点一次选中下面一层；点空白处选中“候选窗”，点在场景自己的光影和模型上选中“场景”。
+/// 同一处再点一次选中下面一层；点空白处选中“候选窗”。场景里的灯光、模型、光环和光晕也能点选和拖动，
+/// 灯光没有形状，选中场景或它的部件时在画布上显示标记。
 /// </summary>
 public sealed class PreviewCanvas : UserControl
 {
@@ -41,7 +42,8 @@ public sealed class PreviewCanvas : UserControl
     private WriteableBitmap? _bitmap;
     private NativePreviewFrame? _frame;
     private CanvasPanel _panel;
-    private List<CanvasRegion> _regions = new();
+    private List<CanvasRegion> _composed = new();   // 引擎给的原样
+    private List<CanvasRegion> _regions = new();    // 画布外的灯光标记挪到边上之后的
     private DispatcherQueueTimer? _timer;
     private bool _queued;
     private bool _animated;
@@ -51,12 +53,14 @@ public sealed class PreviewCanvas : UserControl
     // 预览图在画布上的位置：左上角，和每像素多少 DIP
     private double _left, _top, _unit = 1;
 
-    private CanvasElement? _hover;
+    private CanvasTarget? _hover;
     private Point _lastClick = new(-100, -100);
     private bool _dragging;
-    private Point _grab;         // 按下处相对挂件左上角（像素）
+    private Point _grab;         // 按下处相对挂件左上角、部件中心（像素）
+    private CanvasPanel _dragPanel;
     private Point _panelAnchor;  // 拖动期间候选框左上角钉在画布的这个位置
-    private CanvasRegion _dragWidget;
+    private CanvasRegion _drag;
+    private CanvasTarget? _clickTarget;   // 按下后没有拖动，松开时改选这个
 
     public PreviewCanvas()
     {
@@ -128,10 +132,16 @@ public sealed class PreviewCanvas : UserControl
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(AppearanceViewModel.SelectedElement) or nameof(AppearanceViewModel.SelectedElementIndex))
+        switch (e.PropertyName)
         {
-            DrawMarks();
-            return;
+            case nameof(AppearanceViewModel.SelectedElementIndex) or nameof(AppearanceViewModel.PartColor):
+                DrawMarks();
+                return;
+            // 只影响属性栏和结构列表；部件真的改了会另外通知 SceneDraft
+            case nameof(AppearanceViewModel.SelectedElement) or nameof(AppearanceViewModel.Structure) or nameof(AppearanceViewModel.ElementNames)
+                or nameof(AppearanceViewModel.SceneExpanded):
+            case { } name when name.StartsWith("Part", StringComparison.Ordinal):
+                return;
         }
         QueueRender();
     }
@@ -183,6 +193,7 @@ public sealed class PreviewCanvas : UserControl
         double scale = Math.Max(0.1, (XamlRoot?.RasterizationScale ?? 1.0) * _zoom);
         uint dpi = (uint)Math.Max(96, Math.Round(96.0 * scale));
         string json = JsonSerializer.Serialize(AppearanceFormat.ToFlat(vm.ToSettings()));
+        NativePreviewRenderer.SetSceneDraft(vm.SceneDraft);
         bool ok = NativePreviewRenderer.TryRender(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, out var frame) &&
                   frame is not null;
         _stage.Visibility = ok ? Visibility.Visible : Visibility.Collapsed;
@@ -206,12 +217,12 @@ public sealed class PreviewCanvas : UserControl
         _bitmap.Invalidate();
 
         var panel = new CanvasPanel(_frame.PanelX, _frame.PanelY, _frame.PanelWidth, _frame.PanelHeight, dpi / 96.0);
-        List<CanvasRegion> regions = CanvasHit.Compose(_frame.Regions, panel, vm.Decor);
+        List<CanvasRegion> regions = CanvasHit.Compose(_frame.Regions, panel, vm.Decor, _frame.Parts);
         // 动画逐帧重画时位置通常不变，不必重排
-        if (panel != _panel || !regions.SequenceEqual(_regions) || _image.Width != _frame.FullWidth * _unit)
+        if (panel != _panel || !regions.SequenceEqual(_composed) || _image.Width != _frame.FullWidth * _unit)
         {
             _panel = panel;
-            _regions = regions;
+            _composed = regions;
             Arrange();
         }
         vm.SceneFailed = _frame.SceneFailed;
@@ -257,7 +268,16 @@ public sealed class PreviewCanvas : UserControl
         _image.Height = f.FullHeight * _unit;
         Canvas.SetLeft(_image, _left);
         Canvas.SetTop(_image, _top);
+        _regions = _composed.Select(r => r.IsLight ? KeepVisible(r, w, h) : r).ToList();
         DrawMarks();
+    }
+
+    /// <summary>灯常常在画布外面，标记停在最近的边上，仍然点得到。</summary>
+    private CanvasRegion KeepVisible(CanvasRegion r, double w, double h)
+    {
+        double Fit(double at, double size, double origin, double room) =>
+            (Math.Clamp(origin + at * _unit, 4, Math.Max(4, room - 4 - size * _unit)) - origin) / _unit;
+        return r with { X = Fit(r.X, r.W, _left, w), Y = Fit(r.Y, r.H, _top, h) };
     }
 
     private double Place(double room, double center, double length)
@@ -273,16 +293,42 @@ public sealed class PreviewCanvas : UserControl
     {
         _marks.Children.Clear();
         if (ViewModel is not { } vm || _frame is null) return;
-        if (_hover is { } hover && hover != vm.SelectedElement) Outline(hover, 1, 0.65);
-        Outline(vm.SelectedElement, 2, 1);
+        if (LightsVisible)
+        {
+            foreach (CanvasRegion r in _regions)
+            {
+                if (r.IsLight) AddLight(r, vm.PartColorOf(r.Part.Id));
+            }
+        }
+        if (_hover is { } hover && hover != vm.Selected) Outline(hover, 1, 0.65);
+        Outline(vm.Selected, 2, 1);
     }
 
-    private void Outline(CanvasElement element, double thickness, double opacity)
+    private bool LightsVisible => ViewModel?.SelectedElement is CanvasElement.Scene or CanvasElement.ScenePart;
+
+    /// <summary>灯光标记：灯的颜色的圆点，中间一个灯泡。</summary>
+    private void AddLight(CanvasRegion r, string hex)
+    {
+        double size = r.W * _unit;
+        var mark = new Grid { Width = size, Height = size };
+        mark.Children.Add(new Ellipse
+        {
+            Fill = UiConverters.HexBrush(hex),
+            Stroke = new SolidColorBrush(Color.FromArgb(0x90, 0, 0, 0)),
+            StrokeThickness = 1.5,
+        });
+        mark.Children.Add(new FontIcon { Glyph = "\uEA80", FontSize = size * 0.55, Foreground = new SolidColorBrush(Color.FromArgb(0xB0, 0, 0, 0)) });
+        Canvas.SetLeft(mark, _left + r.X * _unit);
+        Canvas.SetTop(mark, _top + r.Y * _unit);
+        _marks.Children.Add(mark);
+    }
+
+    private void Outline(CanvasTarget target, double thickness, double opacity)
     {
         Brush accent = ThemeBrushes.Get("AccentFillColorDefaultBrush", ThemeBrushes.ThemeOf(this));
         foreach (CanvasRegion r in _regions)
         {
-            if (r.Element != element) continue;
+            if (r.Target != target) continue;
             // 底下垫一圈半透明黑，浅色和同色的候选框上也看得清
             AddOutline(r, new SolidColorBrush(Color.FromArgb(0x60, 0, 0, 0)), thickness + 2, 1, opacity);
             AddOutline(r, accent, thickness, 0, opacity);
@@ -292,16 +338,19 @@ public sealed class PreviewCanvas : UserControl
     private void AddOutline(CanvasRegion r, Brush stroke, double thickness, double grow, double opacity)
     {
         double pad = 2 + thickness - grow;
-        var rect = new Rectangle
-        {
-            Width = r.W * _unit + pad * 2,
-            Height = r.H * _unit + pad * 2,
-            RadiusX = 4,
-            RadiusY = 4,
-            Stroke = stroke,
-            StrokeThickness = thickness,
-            Opacity = opacity,
-        };
+        // 场景部件是圆或椭圆，光环还带倾斜
+        Shape rect = r.Element == CanvasElement.ScenePart
+            ? new Ellipse
+            {
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new RotateTransform { Angle = r.Part.Tilt * 180 / Math.PI },
+            }
+            : new Rectangle { RadiusX = 4, RadiusY = 4 };
+        rect.Width = r.W * _unit + pad * 2;
+        rect.Height = r.H * _unit + pad * 2;
+        rect.Stroke = stroke;
+        rect.StrokeThickness = thickness;
+        rect.Opacity = opacity;
         Canvas.SetLeft(rect, _left + r.X * _unit - pad);
         Canvas.SetTop(rect, _top + r.Y * _unit - pad);
         _marks.Children.Add(rect);
@@ -311,13 +360,35 @@ public sealed class PreviewCanvas : UserControl
 
     private Point ToPixels(Point p) => new((p.X - _left) / _unit, (p.Y - _top) / _unit);
 
-    private List<CanvasElement> HitsAt(Point p)
+    private List<CanvasTarget> HitsAt(Point p)
     {
         Point px = ToPixels(p);
-        List<CanvasElement> hits = CanvasHit.At(_regions, px.X, px.Y, 3 / _unit);
-        // 候选框以外还有画出来的东西，就是场景的光影、光环或模型
-        if (hits.Count == 0) hits.Add(ViewModel?.SceneActive == true && Painted(px) ? CanvasElement.Scene : CanvasElement.Overall);
+        List<CanvasTarget> hits = CanvasHit.At(_regions, px.X, px.Y, 3 / _unit, LightsVisible);
+        // 点到部件时，再往下一层是整个场景；候选框以外的投影也算场景
+        if (hits.Any(h => h.Element == CanvasElement.ScenePart) || (hits.Count == 0 && ViewModel?.SceneActive == true && Painted(px)))
+            hits.Add(new(CanvasElement.Scene));
+        if (hits.Count == 0) hits.Add(new(CanvasElement.Overall));
         return hits;
+    }
+
+    private bool CanDrag(CanvasTarget t) => t.Element switch
+    {
+        CanvasElement.Widget => ViewModel?.DecorationEditable == true,
+        CanvasElement.ScenePart => ViewModel?.SceneEditable == true,
+        _ => false,
+    };
+
+    private void BeginDrag(CanvasTarget target, Point p, PointerRoutedEventArgs e)
+    {
+        _drag = _regions.Last(r => r.Target == target);
+        Point px = ToPixels(p);
+        // 灯光标记可能被挪到边上，仍按灯的真实位置算，拖起来不会跳
+        _grab = target.Element == CanvasElement.Widget
+            ? new Point(px.X - _drag.X, px.Y - _drag.Y)
+            : new Point(px.X - _drag.Part.X, px.Y - _drag.Part.Y);
+        _panelAnchor = new Point(_left + _panel.X * _unit, _top + _panel.Y * _unit);
+        _dragPanel = _panel;
+        _dragging = _stage.CapturePointer(e.Pointer);
     }
 
     private bool Painted(Point px)
@@ -333,22 +404,23 @@ public sealed class PreviewCanvas : UserControl
         PointerPoint point = e.GetCurrentPoint(_stage);
         if (ViewModel is not { } vm || _frame is null || !point.Properties.IsLeftButtonPressed) return;
         Point p = point.Position;
-        List<CanvasElement> hits = HitsAt(p);
+        List<CanvasTarget> hits = HitsAt(p);
         bool samePlace = Math.Abs(p.X - _lastClick.X) < 4 && Math.Abs(p.Y - _lastClick.Y) < 4;
         _lastClick = p;
         e.Handled = true;
 
-        if (hits[0] == CanvasElement.Widget && vm.DecorationEditable && !(samePlace && vm.SelectedElement == CanvasElement.Widget))
+        CanvasTarget next = samePlace ? CanvasHit.Next(hits, vm.Selected) : hits[0];
+        _clickTarget = null;
+        if (CanDrag(vm.Selected) && hits.Contains(vm.Selected))
         {
-            vm.SelectedElement = CanvasElement.Widget;
-            _dragWidget = _regions.Last(r => r.Element == CanvasElement.Widget);
-            Point px = ToPixels(p);
-            _grab = new Point(px.X - _dragWidget.X, px.Y - _dragWidget.Y);
-            _panelAnchor = new Point(_left + _panel.X * _unit, _top + _panel.Y * _unit);
-            _dragging = _stage.CapturePointer(e.Pointer);
+            // 已选中的优先拖，即使上面盖着别的；没有拖动就当作点选，松开时再换
+            _clickTarget = next;
+            BeginDrag(vm.Selected, p, e);
             return;
         }
-        vm.SelectedElement = samePlace ? CanvasHit.Next(hits, vm.SelectedElement) : hits[0];
+        vm.Select(next);
+        // 垫在后面的光晕比候选框还大，第一下只选中，免得想点空白却拖走了它
+        if (!samePlace && CanDrag(next) && !_regions.Any(r => r.Target == next && r.Part.Behind)) BeginDrag(next, p, e);
     }
 
     private void Stage_PointerMoved(object sender, PointerRoutedEventArgs e)
@@ -361,19 +433,30 @@ public sealed class PreviewCanvas : UserControl
         }
         if (Math.Abs(p.X - _lastClick.X) < 4 && Math.Abs(p.Y - _lastClick.Y) < 4) return;   // 手抖不算拖
         _lastClick = new Point(-100, -100);
+        _clickTarget = null;
         // 换算成相对候选框左上角的 DIP；底边高出候选框上边为正
         double x = (p.X - _panelAnchor.X) / _unit - _grab.X;
         double y = (p.Y - _panelAnchor.Y) / _unit - _grab.Y;
         double s = _panel.Scale;
-        ViewModel?.MoveWidget(x / s, _dragWidget.W / s, _panel.W / s, -(y + _dragWidget.H) / s);
+        if (_drag.Element == CanvasElement.Widget)
+        {
+            ViewModel?.MoveWidget(x / s, _drag.W / s, _panel.W / s, -(y + _drag.H) / s);
+        }
+        else
+        {
+            CanvasPart part = _drag.Part;
+            ViewModel?.MovePart(part.Id, (x - (part.AnchorX - _dragPanel.X)) / s, (y - (part.AnchorY - _dragPanel.Y)) / s, part.AnchorW / s, part.AnchorH / s);
+        }
         e.Handled = true;
     }
 
     private void Stage_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
         if (!_dragging) return;
+        CanvasTarget? click = _clickTarget;
         _stage.ReleasePointerCapture(e.Pointer);
         EndDrag();
+        if (click is { } target) ViewModel?.Select(target);
         e.Handled = true;
     }
 
@@ -381,16 +464,17 @@ public sealed class PreviewCanvas : UserControl
     {
         if (!_dragging) return;
         _dragging = false;
+        _clickTarget = null;
         Arrange();
     }
 
-    private void SetHover(CanvasElement? element)
+    private void SetHover(CanvasTarget? target)
     {
-        if (element == _hover) return;
-        _hover = element;
-        ProtectedCursor = InputSystemCursor.Create(element switch
+        if (target == _hover) return;
+        _hover = target;
+        ProtectedCursor = InputSystemCursor.Create(target?.Element switch
         {
-            CanvasElement.Widget => InputSystemCursorShape.SizeAll,
+            CanvasElement.Widget or CanvasElement.ScenePart => InputSystemCursorShape.SizeAll,
             null or CanvasElement.Overall => InputSystemCursorShape.Arrow,
             _ => InputSystemCursorShape.Hand,
         });

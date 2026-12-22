@@ -23,12 +23,20 @@ public static class SceneThemes
 {
     private const long MaxBytes = 256 * 1024;
 
-    public static IReadOnlyList<SceneThemeInfo> List(string? userDir) => List(new[]
+    private static string[] Dirs(string? userDir) => new[]
     {
         string.IsNullOrEmpty(userDir) ? "" : Path.Combine(userDir, "scenes"),
         Path.Combine(AppContext.BaseDirectory, "share", "scenes"),
         Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "share", "scenes")),
-    });
+    };
+
+    public static IReadOnlyList<SceneThemeInfo> List(string? userDir) => List(Dirs(userDir));
+
+    /// <summary>主题文件的路径，查找顺序与 <see cref="List(string?)"/> 相同；没有或过大时返回 null。</summary>
+    public static string? Find(string? userDir, string id) =>
+        id.Length == 0 || !AppearanceSchema.IsValidFileName(id) ? null
+            : Dirs(userDir).Where(d => d.Length > 0).Select(d => Path.Combine(d, id + ".json"))
+                .FirstOrDefault(f => File.Exists(f) && new FileInfo(f).Length <= MaxBytes);
 
     public static IReadOnlyList<SceneThemeInfo> List(IEnumerable<string> dirs)
     {
@@ -41,7 +49,7 @@ public static class SceneThemes
                 foreach (string file in Directory.EnumerateFiles(dir, "*.json"))
                 {
                     string id = Path.GetFileNameWithoutExtension(file);
-                    if (id.Length > 0 && AppearanceSchema.IsValidFileName(id)) found.TryAdd(id, Read(file, id));
+                    if (id.Length > 0 && AppearanceSchema.IsValidFileName(id)) found.TryAdd(id, ReadFile(file, id));
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -52,12 +60,25 @@ public static class SceneThemes
     }
 
     /// <summary>读显示名称和颜色。读不出来时仍按文件名列出，选中后预览会说明文件有误。</summary>
-    private static SceneThemeInfo Read(string file, string id)
+    private static SceneThemeInfo ReadFile(string file, string id)
     {
         try
         {
             if (new FileInfo(file).Length > MaxBytes) return new(id, id);
-            using JsonDocument doc = JsonDocument.Parse(File.ReadAllBytes(file));
+            return Read(File.ReadAllText(file), id);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new(id, id);
+        }
+    }
+
+    /// <summary>由主题内容读出显示名称和颜色。</summary>
+    public static SceneThemeInfo Read(string json, string id)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
             JsonElement root = doc.RootElement;
             string? name = Text(root, "name");
             string? Label(string key) => AppearanceHex.Normalize(Text(Get(root, "text"), key));
@@ -68,7 +89,7 @@ public static class SceneThemes
                 HasMotion = Moves(root),
             };
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (JsonException)
         {
             return new(id, id);
         }

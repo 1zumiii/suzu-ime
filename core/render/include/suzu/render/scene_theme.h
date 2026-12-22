@@ -49,6 +49,7 @@ struct SceneThemeLight {
   LinearColor color{1.0f, 1.0f, 1.0f};
   SceneMotion motion{};  // 摆幅为锚点矩形的比例
   ScenePulse pulse{};
+  int source = 0;  // 在主题文件列表里的序号；隐藏的不读入，所以可能不连续
 };
 
 struct SceneThemeModel {
@@ -61,6 +62,7 @@ struct SceneThemeModel {
   Vec3 spin{};           // 弧度/秒
   bool behind = false;
   SceneMotion motion{};  // 摆幅为 dp
+  int source = 0;
 };
 
 // 中心 u、v 与半径均为锚点矩形的比例；ring 里的宽度、刻度、柔光为 dp
@@ -70,6 +72,7 @@ struct SceneThemeRing {
   float half_u = 0.5f, half_v = 0.5f;
   SceneRing ring{};
   float speed = 0.0f;  // 弧度/秒
+  int source = 0;
 };
 
 struct SceneThemeHalo {
@@ -82,6 +85,7 @@ struct SceneThemeHalo {
   float opacity = 1.0f;
   SceneMotion motion{};  // 摆幅为 dp
   ScenePulse pulse{};
+  int source = 0;
 };
 
 // 用户在主题之上的调整，对任何主题含义相同
@@ -134,6 +138,22 @@ struct SceneFrame {
 
 bool BuildScene(const DisplayList& list, const SceneTheme& theme, float dpi_scale,
                 double elapsed_s, SceneFrame& out);
+
+// 编辑器点选和拖动用：场景里的一个部件。数值经 C ABI 传给设置页，只增不改。
+enum class ScenePartKind : uint8_t { kLight = 1, kModel = 2, kRing = 3, kHalo = 4 };
+
+struct ScenePart {
+  ScenePartKind kind = ScenePartKind::kLight;
+  int index = 0;        // 在主题文件对应列表里的序号
+  bool behind = false;  // 画在底板后面
+  float x = 0.0f, y = 0.0f;  // 静止时的中心，与 DrawCommand::rect 同一坐标
+  float half_w = 0.0f, half_h = 0.0f;  // 灯光没有大小，为 0
+  float tilt = 0.0f, stroke = 0.0f;    // 仅光环：倾斜（弧度）和线宽
+  RectF anchor{};  // position 的比例相对这个矩形
+};
+
+// 按从下到上的顺序列出，不含隐藏的部件。
+std::vector<ScenePart> CollectSceneParts(const DisplayList& list, const SceneTheme& theme, float dpi_scale);
 
 // 平台后端画文字、标记前要向上移动的像素数：跟随被抬起的选中框
 float SceneTextLift(const SceneTheme& theme, const DrawCommand& cmd, float dpi_scale) noexcept;

@@ -1,8 +1,9 @@
 using SuzuSettings.Models;
+using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
-/// <summary>绘境画布上可以单独设置的元素。顺序就是场景结构和元素下拉框的顺序。</summary>
+/// <summary>绘境画布上可以单独设置的元素。顺序就是场景结构和元素下拉框的顺序；ScenePart 是场景里的部件，可以有多个。</summary>
 public enum CanvasElement
 {
     Overall,
@@ -16,17 +17,52 @@ public enum CanvasElement
     AiBadge,
     Pager,
     Scene,
+    ScenePart,
     Decor,
     Background,
     Widget,
     Frame,
 }
 
+/// <summary>选中或点到的是哪一个。Part 只在 Element 为 ScenePart 时有意义。</summary>
+public readonly record struct CanvasTarget(CanvasElement Element, ScenePartId Part = default);
+
+/// <summary>引擎给出的场景部件：静止时的中心和半宽半高，单位是预览图的物理像素。灯光没有大小。</summary>
+public readonly record struct CanvasPart(ScenePartId Id, bool Behind, double X, double Y, double HalfW, double HalfH)
+{
+    /// <summary>光环的倾斜（弧度）和线宽。</summary>
+    public double Tilt { get; init; }
+    public double Stroke { get; init; }
+
+    /// <summary>它所跟随的矩形，拖动时换算比例用。</summary>
+    public double AnchorX { get; init; }
+    public double AnchorY { get; init; }
+    public double AnchorW { get; init; }
+    public double AnchorH { get; init; }
+}
+
 /// <summary>画布上一个元素占的位置，单位是预览图的物理像素。</summary>
 public readonly record struct CanvasRegion(CanvasElement Element, double X, double Y, double W, double H)
 {
-    public bool Contains(double x, double y, double slop) =>
-        x >= X - slop && x < X + W + slop && y >= Y - slop && y < Y + H + slop;
+    /// <summary>场景部件：X、Y、W、H 是没有倾斜时的外框。</summary>
+    public CanvasPart Part { get; init; }
+
+    public CanvasTarget Target => new(Element, Part.Id);
+    public bool IsLight => Part.Id.Kind == ScenePartKind.Light;
+
+    public bool Contains(double x, double y, double slop)
+    {
+        if (Element != CanvasElement.ScenePart)
+            return x >= X - slop && x < X + W + slop && y >= Y - slop && y < Y + H + slop;
+        if (!(W > 0 && H > 0)) return false;
+        // 部件都是圆或椭圆；光环只有线条附近算点中
+        double dx = x - (X + W / 2), dy = y - (Y + H / 2);
+        double c = Math.Cos(Part.Tilt), s = Math.Sin(Part.Tilt);
+        double r = Math.Sqrt(Math.Pow((dx * c + dy * s) / (W / 2), 2) + Math.Pow((dy * c - dx * s) / (H / 2), 2));
+        if (Part.Id.Kind == ScenePartKind.Ring)
+            return r > 0 && Math.Abs(r - 1) * Math.Sqrt(dx * dx + dy * dy) / r <= Part.Stroke / 2 + slop;
+        return r <= 1 + (Part.Behind ? 0 : 2 * slop / Math.Min(W, H));
+    }
 }
 
 /// <summary>预览图里候选框的位置和每 DIP 的像素数。</summary>
@@ -50,15 +86,38 @@ public static class CanvasHit
         _ => null,
     };
 
-    /// <summary>按从下到上的顺序排出全部区域：面板、背景图片、引擎给的其余元素、边缘装饰、挂件。</summary>
-    public static List<CanvasRegion> Compose(IReadOnlyList<CanvasRegion> native, CanvasPanel panel, DecorPreview decor)
+    /// <summary>灯光标记的半径，DIP。</summary>
+    public const double LightRadius = 11;
+
+    /// <summary>
+    /// 按从下到上的顺序排出全部区域：垫在后面的场景部件、面板、背景图片、选中框、光环、引擎给的其余元素、
+    /// 前面的模型、边缘装饰、挂件、灯光标记。光环排在文字下面，免得点字时点到横过的线。
+    /// </summary>
+    public static List<CanvasRegion> Compose(IReadOnlyList<CanvasRegion> native, CanvasPanel panel, DecorPreview decor,
+        IReadOnlyList<CanvasPart>? parts = null)
     {
-        var all = new List<CanvasRegion>(native.Where(r => r.Element == CanvasElement.Panel));
+        parts ??= Array.Empty<CanvasPart>();
+        IEnumerable<CanvasRegion> Parts(Func<CanvasPart, bool> which) => parts.Where(which).Select(p =>
+        {
+            bool light = p.Id.Kind == ScenePartKind.Light;
+            double w = light ? LightRadius * panel.Scale : p.HalfW, h = light ? LightRadius * panel.Scale : p.HalfH;
+            return new CanvasRegion(CanvasElement.ScenePart, p.X - w, p.Y - h, w * 2, h * 2) { Part = p };
+        });
+        var all = new List<CanvasRegion>(Parts(p => p.Behind));
+        all.AddRange(native.Where(r => r.Element == CanvasElement.Panel));
         if (decor.Enabled && decor.HasBackground)
             all.Add(new(CanvasElement.Background, panel.X, panel.Y, panel.W, panel.H));
-        all.AddRange(native.Where(r => r.Element != CanvasElement.Panel));
-        if (!decor.Enabled || !(panel.Scale > 0)) return all;
+        all.AddRange(native.Where(r => r.Element == CanvasElement.Highlight));
+        all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Ring));
+        all.AddRange(native.Where(r => r.Element is not (CanvasElement.Panel or CanvasElement.Highlight)));
+        all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Model && !p.Behind));
+        if (decor.Enabled && panel.Scale > 0) AddDecor(all, panel, decor);
+        all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Light));
+        return all;
+    }
 
+    private static void AddDecor(List<CanvasRegion> all, CanvasPanel panel, DecorPreview decor)
+    {
         double boxW = panel.W / panel.Scale, boxH = panel.H / panel.Scale;
         void Add(CanvasElement element, DecorRect r)
         {
@@ -80,24 +139,23 @@ public static class CanvasHit
         if (decor.HasWidget)
             Add(CanvasElement.Widget, DecorGeometry.WidgetRect(boxW, decor.WidgetWidth, decor.WidgetHeight,
                 decor.WidgetAnchor, decor.WidgetX, decor.WidgetY));
-        return all;
     }
 
-    /// <summary>这一点上的元素，最上面的在前，不重复。slop 是小元素四周放宽的像素。</summary>
-    public static List<CanvasElement> At(IReadOnlyList<CanvasRegion> regions, double x, double y, double slop)
+    /// <summary>这一点上的元素，最上面的在前，不重复。slop 是小元素四周放宽的像素；lights 为 false 时灯光标记没有显示，不算。</summary>
+    public static List<CanvasTarget> At(IReadOnlyList<CanvasRegion> regions, double x, double y, double slop, bool lights = true)
     {
-        var hits = new List<CanvasElement>();
+        var hits = new List<CanvasTarget>();
         for (int i = regions.Count - 1; i >= 0; i--)
         {
             CanvasRegion r = regions[i];
             bool small = r.Element is not (CanvasElement.Panel or CanvasElement.Highlight or CanvasElement.Background);
-            if (r.Contains(x, y, small ? slop : 0) && !hits.Contains(r.Element)) hits.Add(r.Element);
+            if ((lights || !r.IsLight) && r.Contains(x, y, small ? slop : 0) && !hits.Contains(r.Target)) hits.Add(r.Target);
         }
         return hits;
     }
 
     /// <summary>在同一处再点一次时，选当前元素下面的一层；到底后回到最上面。</summary>
-    public static CanvasElement Next(IReadOnlyList<CanvasElement> hits, CanvasElement current)
+    public static CanvasTarget Next(IReadOnlyList<CanvasTarget> hits, CanvasTarget current)
     {
         for (int i = 0; i < hits.Count - 1; i++)
         {

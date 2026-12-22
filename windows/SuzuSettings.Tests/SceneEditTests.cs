@@ -1,0 +1,230 @@
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+using SuzuSettings.ViewModels;
+using Xunit;
+
+namespace SuzuSettings.Tests;
+
+public sealed class SceneEditTests : IDisposable
+{
+    private const string Orbit = """
+        {
+          "version": 1, "name": "轨道",
+          "materials": { "a": { "base": "#202040" } },
+          "slots": { "panel": { "material": "a" } },
+          "lights": [ { "name": "主灯", "position": [0.5, -1, 80], "color": "#FFEEDD" }, { "position": [0, 0, 40] } ],
+          "models": [ { "file": "gem.glb", "position": [0.5, 0], "offset": [0, -6], "size": 30, "spin": [0, 40, 0] } ],
+          "rings": [ { "size": [1.2, 1.4], "color": "#E5C687", "opacity": [0.7, 0.4], "speed": 10 } ]
+        }
+        """;
+
+    private static readonly ScenePartId Main = new(ScenePartKind.Light, 0), Second = new(ScenePartKind.Light, 1),
+        Gem = new(ScenePartKind.Model, 0), Ring = new(ScenePartKind.Ring, 0);
+
+    private readonly string _dir = Directory.CreateTempSubdirectory("suzu-scene-").FullName;
+    private readonly FakeSettingsService _service = new();
+    private readonly RecordingFeedback _feedback = new();
+
+    private string Scenes => Path.Combine(_dir, "scenes");
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    private async Task<AppearanceViewModel> LoadAsync()
+    {
+        Directory.CreateDirectory(Scenes);
+        File.WriteAllText(Path.Combine(Scenes, "orbit.json"), Orbit);
+        _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { UserDir = _dir });
+        _service.Appearance = new AppearanceSettings("horizontal", 16, 5, true, "light")
+        {
+            Extras = AppearanceExtras.From(new Dictionary<string, object> { ["scene_theme"] = "orbit" }),
+        };
+        var vm = new AppearanceViewModel(_service, _feedback, new CountingBusy()) { SaveDelay = TimeSpan.FromMilliseconds(20) };
+        await vm.ActivateAsync(CancellationToken.None);
+        return vm;
+    }
+
+    private string[] OwnFiles() => Directory.GetFiles(Scenes, "my-*.json");
+    private SceneDocument Saved() => SceneDocument.Parse(Path.GetFileNameWithoutExtension(OwnFiles().Single()), File.ReadAllText(OwnFiles().Single()))!;
+
+    [Fact]
+    public void Moving_sticks_to_edges_outside_and_stays_proportional_inside()
+    {
+        SceneDocument s = SceneDocument.Parse("orbit", Orbit)!;
+        double At(ScenePartId p, string key, int i) => s.Number(p, key, 0, i);
+
+        s.Move(Gem, 330, -20, 300, 60);   // 右上角外面：贴着右边和上边，距离固定
+        Assert.Equal((1, 0, 30, -20), (At(Gem, "position", 0), At(Gem, "position", 1), At(Gem, "offset", 0), At(Gem, "offset", 1)));
+        s.Move(Gem, 75, 45, 300, 60);     // 里面：按比例，不再有固定距离
+        Assert.Equal((0.25, 0.75), (At(Gem, "position", 0), At(Gem, "position", 1)));
+        Assert.False(s.Has(Gem, "offset"));
+        s.Move(Gem, 152, 28, 300, 60);    // 靠近正中吸附
+        Assert.Equal((0.5, 0.5), (At(Gem, "position", 0), At(Gem, "position", 1)));
+
+        s.Move(Main, -60, 9000, 300, 60); // 灯光可以在外面，高度不变，越界收回
+        Assert.Equal((-0.2, 5, 80), (At(Main, "position", 0), At(Main, "position", 1), At(Main, "position", 2)));
+        s.Move(Ring, 150, 30, 0, 0);      // 矩形没有大小时不动
+        Assert.False(s.Has(Ring, "position"));
+    }
+
+    [Fact]
+    public void Broken_documents_are_rejected_and_names_have_a_fallback()
+    {
+        Assert.Null(SceneDocument.Parse("x", "{"));
+        Assert.Null(SceneDocument.Parse("x", "[]"));
+        Assert.Null(SceneDocument.Parse("x", """{"lights":[1]}"""));
+        Assert.Null(SceneDocument.Parse("x", """{"rings":{}}"""));
+        SceneDocument s = SceneDocument.Parse("orbit", Orbit)!;
+        Assert.Equal(new[] { "主灯", "灯光 2", "模型", "光环" }, s.Parts.Select(s.NameOf));
+
+        SceneDocument own = s.Fork(new[] { "轨道（我的）" });
+        Assert.True(own.IsOwn && !s.IsOwn);
+        Assert.Equal(("orbit", "轨道（我的）2", "轨道"), (own.BaseId, own.Name, s.Name));
+        Assert.Equal("orbit", own.Fork(Array.Empty<string>()).BaseId);
+        Assert.True(AppearanceSchema.IsValidFileName(own.Id));
+    }
+
+    [Fact]
+    public async Task Structure_lists_parts_and_keeps_selection_when_collapsed()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        int scene = (int)CanvasElement.Scene;
+        Assert.Equal(new[] { "场景", "主灯", "灯光 2", "模型", "光环", "个性装饰" }, vm.ElementNames.Skip(scene).Take(6));
+        Assert.True(vm.Structure[scene].CanExpand);
+
+        vm.SelectedElementIndex = scene + 3;
+        Assert.Equal(new CanvasTarget(CanvasElement.ScenePart, Gem), vm.Selected);
+        Assert.Equal((ScenePartKind.Model, 30, 40), (vm.PartKind, vm.PartSize, vm.PartTurn));
+        vm.SceneExpanded = false;
+        Assert.Equal("个性装饰", vm.ElementNames[scene + 1]);
+        Assert.Equal(CanvasElement.Scene, vm.SelectedElement);
+        vm.Select(new(CanvasElement.ScenePart, Ring));   // 在画布上点到，自动展开
+        Assert.Equal(scene + 4, vm.SelectedElementIndex);
+
+        vm.SceneIndex = 0;
+        Assert.Equal(CanvasElement.Scene, vm.SelectedElement);
+        Assert.Equal("个性装饰", vm.ElementNames[scene + 1]);
+    }
+
+    [Fact]
+    public async Task First_edit_saves_a_copy_and_undo_removes_it()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.Select(new(CanvasElement.ScenePart, Main));
+        // 控件回传原值不算改动
+        vm.PartStrength = vm.PartStrength;
+        vm.PartAnchorIndex = vm.PartAnchorIndex;
+        vm.SetPartColor("#ffeedd");
+        vm.PartShown = true;
+        Assert.False(vm.SceneIsOwn);
+
+        vm.PartStrength = 150;
+        Assert.True(vm.SceneIsOwn);
+        Assert.Equal(new CanvasTarget(CanvasElement.ScenePart, Main), vm.Selected);
+        Assert.Equal("轨道（我的）", vm.SceneSummary);
+        Assert.Contains("1.5", vm.SceneDraft.Text);
+        await vm.PendingSave;
+        Assert.Equal(1.5, Saved().Number(Main, "intensity", 1));
+        Assert.Equal(Orbit, File.ReadAllText(Path.Combine(Scenes, "orbit.json")));
+        Assert.Equal(vm.SceneDraft.Id, _service.SavedAppearance!.Extras.Text("scene_theme"));
+
+        vm.SetPartColor("#11223380");
+        await vm.PendingSave;
+        Assert.Equal("#112233", Saved().String(Main, "color", ""));
+
+        vm.UndoCommand.Execute(null);
+        Assert.Equal((true, "#FFEEDD", 150), (vm.SceneIsOwn, vm.PartColor, vm.PartStrength));
+        await vm.PendingSave;
+        Assert.Equal("#FFEEDD", Saved().String(Main, "color", ""));
+        vm.UndoCommand.Execute(null);
+        Assert.Equal((false, 100, "轨道"), (vm.SceneIsOwn, vm.PartStrength, vm.SceneSummary));
+        await vm.PendingSave;
+        Assert.Empty(OwnFiles());
+        Assert.Equal(new[] { "无", "轨道" }, vm.SceneChoices);
+
+        vm.RedoCommand.Execute(null);
+        vm.RedoCommand.Execute(null);
+        await vm.PendingSave;
+        Assert.Equal("#112233", Saved().String(Main, "color", ""));
+        Assert.True(vm.SceneIsOwn);
+    }
+
+    [Fact]
+    public async Task Hidden_parts_follow_the_eye_and_own_scenes_can_be_renamed_and_deleted()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        StructureItem Row(ScenePartId p) => vm.Structure.Single(i => i.Part == p);
+        Assert.True(Row(Gem).CanHide);
+        Row(Gem).Toggle();
+        Assert.False(Row(Gem).Shown);
+        Assert.True(Row(Ring).Shown);
+        vm.MovePart(Ring, 150, 90, 300, 60);
+        await vm.PendingSave;
+        Assert.True(Saved().IsHidden(Gem));
+        Assert.Equal(1.5, Saved().Number(Ring, "position", 0, 1));
+        Row(Gem).Toggle();
+        await vm.PendingSave;
+        Assert.False(Saved().Has(Gem, "hidden"));
+
+        vm.SceneName = "  夜航 ";
+        Assert.Equal("夜航", vm.SceneSummary);
+        vm.SceneName = "";
+        Assert.Equal("夜航", vm.SceneName);
+        await vm.PendingSave;
+        Assert.Equal("夜航", Saved().Name);
+
+        // 重新读到同一份外观，撤销记录还在
+        _service.Appearance = _service.SavedAppearance;
+        await vm.ActivateAsync(CancellationToken.None);
+        Assert.True(vm.UndoCommand.CanExecute(null));
+
+        await vm.DeleteSceneAsync();
+        Assert.Empty(OwnFiles());
+        Assert.Equal("轨道", vm.SceneSummary);
+        Assert.Equal("orbit", _service.SavedAppearance!.Extras.Text("scene_theme"));
+        Assert.False(vm.UndoCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Switching_right_after_an_edit_still_saves_it()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.Select(new(CanvasElement.ScenePart, Gem));
+        vm.PartSize = 50;
+        vm.SceneIndex = 0;
+        await vm.PendingSave;
+        Assert.Equal(50, Saved().Number(Gem, "size", 0));
+        Assert.Contains("轨道（我的）", vm.SceneChoices);
+    }
+
+    [Fact]
+    public void Parts_are_hit_by_shape_and_layer()
+    {
+        CanvasRegion[] native =
+        {
+            new(CanvasElement.Panel, 100, 100, 400, 80),
+            new(CanvasElement.Highlight, 110, 105, 100, 70),
+            new(CanvasElement.HighlightText, 130, 120, 60, 40),
+        };
+        var halo = new ScenePartId(ScenePartKind.Halo, 0);
+        CanvasPart[] parts =
+        {
+            new(halo, true, 300, 140, 280, 100),
+            new(Ring, false, 300, 140, 240, 60) { Stroke = 2 },
+            new(Gem, false, 300, 90, 30, 30),
+            new(Main, false, 300, 90, 0, 0),
+        };
+        List<CanvasRegion> all = CanvasHit.Compose(native, new CanvasPanel(100, 100, 400, 80, 2), DecorPreview.None, parts);
+        List<CanvasElement> Kinds(double x, double y, bool lights = false) => CanvasHit.At(all, x, y, 3, lights).Select(h => h.Element).ToList();
+
+        Assert.Equal(new[] { CanvasElement.HighlightText, CanvasElement.Highlight, CanvasElement.Panel, CanvasElement.ScenePart }, Kinds(160, 140));
+        Assert.Equal(Gem, CanvasHit.At(all, 300, 90, 3, lights: false)[0].Part);
+        Assert.Equal(Main, CanvasHit.At(all, 300, 90, 3)[0].Part);
+        Assert.Equal(Ring, CanvasHit.At(all, 540, 140, 3)[0].Part);
+        Assert.Equal(halo, CanvasHit.At(all, 560, 140, 3)[0].Part);
+        Assert.Empty(CanvasHit.At(all, 575, 50, 3));   // 外框里、椭圆外
+
+        // 光环倾斜 90 度后，长轴在竖直方向
+        CanvasRegion turned = all.Single(r => r.Part.Id == Ring) is var r ? r with { Part = r.Part with { Tilt = Math.PI / 2 } } : default;
+        Assert.True(turned.Contains(300, 380, 3) && turned.Contains(360, 140, 3) && !turned.Contains(540, 140, 3));
+    }
+}

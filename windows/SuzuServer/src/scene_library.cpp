@@ -63,9 +63,9 @@ SceneLibrary::Result SceneLibrary::Load(const std::wstring& user_dir, const std:
   }
   const ULONGLONG now = GetTickCount64();
   if (id == id_ && user_dir == user_dir_) {
-    if (now - checked_ms_ < kCheckIntervalMs) return current_;
+    if (!stale_ && now - checked_ms_ < kCheckIntervalMs) return current_;
     checked_ms_ = now;
-    if (std::all_of(files_.begin(), files_.end(),
+    if (!stale_ && std::all_of(files_.begin(), files_.end(),
                     [](const Stamp& f) { return ModifiedTime(f.first) == f.second; })) {
       return current_;
     }
@@ -79,8 +79,17 @@ SceneLibrary::Result SceneLibrary::Load(const std::wstring& user_dir, const std:
   return current_;
 }
 
+void SceneLibrary::SetDraft(const std::string& id, const std::string& json) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (id == draft_id_ && json == draft_) return;
+  stale_ = stale_ || id_ == id || id_ == draft_id_;
+  draft_id_ = id;
+  draft_ = json;
+}
+
 void SceneLibrary::Read(const std::wstring& user_dir, const std::string& id) {
   files_.clear();
+  stale_ = false;
   current_.failed = true;
   if (!IsPlainName(id)) return;
   // 先记时间再读：读的过程中文件又变了，下次检查会重读
@@ -94,16 +103,22 @@ void SceneLibrary::Read(const std::wstring& user_dir, const std::string& id) {
     dirs.push_back(shared + L"\\");
   }
   std::string error = "not found";
+  const bool draft = !draft_id_.empty() && id == draft_id_;
   for (const std::wstring& dir : dirs) {
     const std::wstring path = dir + Widen(id) + L".json";
-    if (!watch(path)) continue;
+    if (!draft && !watch(path)) continue;
     std::string json;
     auto theme = std::make_shared<suzu::render::SceneTheme>();
     const auto asset = [&](const std::string& name, std::vector<uint8_t>& bytes) {
+      if (!IsPlainName(name)) return false;
       const std::wstring file = dir + Widen(name);
-      return IsPlainName(name) && watch(file) && ReadWholeFile(file, kMaxAssetBytes, bytes);
+      if (watch(file)) return ReadWholeFile(file, kMaxAssetBytes, bytes);
+      // 由内置场景改来的主题仍引用安装目录里的模型
+      return dir != dirs.back() && watch(dirs.back() + Widen(name)) &&
+             ReadWholeFile(dirs.back() + Widen(name), kMaxAssetBytes, bytes);
     };
-    if (!ReadWholeFile(path, kMaxThemeBytes, json)) {
+    if (draft) json = draft_;
+    if (!draft && !ReadWholeFile(path, kMaxThemeBytes, json)) {
       error = "cannot read file";
     } else if (suzu::render::LoadSceneTheme(json, asset, *theme, error)) {
       current_ = {std::move(theme), false};

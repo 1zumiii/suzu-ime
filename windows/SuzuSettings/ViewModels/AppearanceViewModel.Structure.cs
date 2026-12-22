@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
@@ -17,6 +18,18 @@ public sealed partial class StructureItem : ObservableObject
     }
 
     public CanvasElement Element { get; }
+
+    /// <summary>场景里的部件是哪一个。</summary>
+    public ScenePartId Part { get; init; }
+    public CanvasTarget Target => new(Element, Part);
+
+    /// <summary>缩进几级：组为 0，组里的元素为 1。</summary>
+    public int Level => IsGroup ? 0 : 1;
+
+    /// <summary>下面有可以收起的行。</summary>
+    public bool CanExpand { get; init; }
+    public bool Expanded { get; init; }
+    public string ExpandName => (Expanded ? "收起" : "展开") + Name;
     public string Name { get; }
     public string Glyph { get; }
 
@@ -47,12 +60,58 @@ public sealed partial class AppearanceViewModel
 {
     private IReadOnlyList<StructureItem>? _structure;
 
-    /// <summary>与 <see cref="CanvasElement"/> 一一对应，顺序相同，所以列表的选中行直接用 <see cref="SelectedElementIndex"/>。</summary>
-    public IReadOnlyList<StructureItem> Structure => _structure ??= BuildStructure();
+    /// <summary>每行一个元素，顺序同 <see cref="CanvasElement"/>；场景下面接着列出它的部件。</summary>
+    public IReadOnlyList<StructureItem> Structure
+    {
+        get
+        {
+            if (_structure != null) return _structure;
+            _structure = BuildStructure();
+            RefreshStructure();
+            PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName is null or "" or nameof(ShowComment) or nameof(ShowPreedit) or nameof(ShowAiBadge)
+                    or nameof(ShowPagination) or nameof(DecorationsEnabled) or nameof(SceneSummary) or nameof(FrameSummary)
+                    or nameof(PartShown))
+                {
+                    RefreshStructure();
+                }
+            };
+            return _structure;
+        }
+    }
+
+    /// <summary>场景的部件列在结构里；收起时只剩“场景”一行。只在界面里切换，不保存。</summary>
+    [ObservableProperty]
+    private bool _sceneExpanded = true;
+
+    partial void OnSceneExpandedChanged(bool value)
+    {
+        if (!value && SelectedElement == CanvasElement.ScenePart) Select(new(CanvasElement.Scene));
+        RebuildStructure();
+    }
+
+    private IReadOnlyList<ScenePartId> SceneParts => SceneActive && _scene != null ? _scene.Parts : Array.Empty<ScenePartId>();
+
+    /// <summary>部件或展开状态变了才换列表，免得每次改动都重置滚动位置。</summary>
+    private void RebuildStructure()
+    {
+        if (_structure == null) return;
+        IReadOnlyList<StructureItem> next = BuildStructure();
+        if (next.Select(Key).SequenceEqual(_structure.Select(Key))) return;
+        _structure = next;
+        _elementNames = null;
+        RefreshStructure();
+        OnPropertyChanged(nameof(Structure));
+        OnPropertyChanged(nameof(ElementNames));
+        OnPropertyChanged(nameof(SelectedElementIndex));
+
+        static (CanvasTarget, string, bool, bool) Key(StructureItem i) => (i.Target, i.Name, i.CanExpand, i.Expanded);
+    }
 
     private IReadOnlyList<StructureItem> BuildStructure()
     {
-        var items = new StructureItem[]
+        var items = new List<StructureItem>
         {
             new(CanvasElement.Overall, "候选窗", "\uE737", isGroup: true),
             new(CanvasElement.Panel, "底板", "\uE739"),
@@ -64,27 +123,34 @@ public sealed partial class AppearanceViewModel
             new(CanvasElement.Preedit, "输入码", "\uE765", setShown: v => ShowPreedit = v),
             new(CanvasElement.AiBadge, "AI 状态", "\uE945", setShown: v => ShowAiBadge = v),
             new(CanvasElement.Pager, "翻页箭头", "\uE8AB", setShown: v => ShowPagination = v),
-            new(CanvasElement.Scene, "场景", "\uE706", isGroup: true),
+            new(CanvasElement.Scene, "场景", "\uE706", isGroup: true) { CanExpand = SceneParts.Count > 0, Expanded = SceneExpanded },
+        };
+        if (SceneExpanded)
+        {
+            items.AddRange(SceneParts.Select(p => new StructureItem(CanvasElement.ScenePart, _scene!.NameOf(p), PartGlyph(p.Kind),
+                setShown: v => SetPartShown(p, v)) { Part = p }));
+        }
+        items.AddRange(new StructureItem[]
+        {
             new(CanvasElement.Decor, "个性装饰", "\uE790", isGroup: true, setShown: v => DecorationsEnabled = v),
             new(CanvasElement.Background, "背景图片", "\uE8B9"),
             new(CanvasElement.Widget, "小挂件", "\uE76E"),
             new(CanvasElement.Frame, "边缘装饰", "\uE7A8"),
-        };
-        RefreshStructure(items);
-        PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName is null or "" or nameof(ShowComment) or nameof(ShowPreedit) or nameof(ShowAiBadge)
-                or nameof(ShowPagination) or nameof(DecorationsEnabled) or nameof(SceneSummary) or nameof(FrameSummary))
-            {
-                RefreshStructure(items);
-            }
-        };
+        });
         return items;
     }
 
-    private void RefreshStructure(StructureItem[] items)
+    private static string PartGlyph(ScenePartKind kind) => kind switch
     {
-        foreach (StructureItem i in items)
+        ScenePartKind.Light => "\uEA80",
+        ScenePartKind.Model => "\uE7B8",
+        ScenePartKind.Ring => "\uEA3A",
+        _ => "\uEA3B",
+    };
+
+    private void RefreshStructure()
+    {
+        foreach (StructureItem i in _structure!)
         {
             i.Shown = i.Element switch
             {
@@ -93,11 +159,13 @@ public sealed partial class AppearanceViewModel
                 CanvasElement.AiBadge => ShowAiBadge,
                 CanvasElement.Pager => ShowPagination,
                 CanvasElement.Decor => DecorationsEnabled,
+                CanvasElement.ScenePart => _scene?.IsHidden(i.Part) != true,
                 _ => true,
             };
             i.Detail = i.Element switch
             {
                 CanvasElement.Scene => SceneSummary,
+                CanvasElement.ScenePart when !i.Name.StartsWith(SceneDocument.KindName(i.Part.Kind)) => SceneDocument.KindName(i.Part.Kind),
                 CanvasElement.AiBadge when ShowAiBadge && !ShowPreedit => "随输入码显示",
                 CanvasElement.Background => BackgroundSummary,
                 CanvasElement.Widget => WidgetSummary,

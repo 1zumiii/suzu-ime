@@ -36,6 +36,9 @@ class SceneLibrary {
   // 主题或它引用的模型改动后自动重读。id 为空时释放全部缓存。
   Result Load(const std::wstring& user_dir, const std::string& id);
 
+  // 设置页正在编辑、还没写进文件的主题：id 相同时用它代替文件。id 为空表示取消。
+  void SetDraft(const std::string& id, const std::string& json);
+
   std::unique_ptr<SceneCanvas> Borrow();
   void Return(std::unique_ptr<SceneCanvas> canvas);
 
@@ -46,6 +49,8 @@ class SceneLibrary {
   std::mutex mu_;
   std::wstring user_dir_;
   std::string id_;
+  std::string draft_id_, draft_;
+  bool stale_ = false;
   Result current_;
   std::vector<Stamp> files_;
   ULONGLONG checked_ms_ = 0;

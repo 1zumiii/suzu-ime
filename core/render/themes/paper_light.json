@@ -10,7 +10,7 @@
     "selected": { "material": "card", "elevation": 2.5 }
   },
   "lights": [
-    { "position": [0.3, -1.5, 420], "size": [260, 160], "color": "#FFF8EC", "intensity": 0.68 }
+    { "name": "主灯", "position": [0.3, -1.5, 420], "size": [260, 160], "color": "#FFF8EC", "intensity": 0.68 }
   ],
   "ambient": { "color": "#EEF3FF", "intensity": 0.36 },
   "text": {

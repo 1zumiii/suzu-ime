@@ -9,7 +9,7 @@ public sealed partial class AppearanceViewModel
 {
     // ---------------------------------------------------------------- 选中的元素
 
-    /// <summary>元素下拉框的文字，顺序与 <see cref="CanvasElement"/> 相同。</summary>
+    /// <summary>元素下拉框的文字，与 <see cref="Structure"/> 一一对应。</summary>
     public IReadOnlyList<string> ElementNames => _elementNames ??= Structure.Select(i => i.Name).ToList();
     private IReadOnlyList<string>? _elementNames;
 
@@ -17,14 +17,46 @@ public sealed partial class AppearanceViewModel
     [ObservableProperty]
     private CanvasElement _selectedElement;
 
-    partial void OnSelectedElementChanged(CanvasElement value) => OnPropertyChanged(nameof(SelectedElementIndex));
+    partial void OnSelectedElementChanged(CanvasElement value)
+    {
+        OnPropertyChanged(nameof(SelectedElementIndex));
+        NotifyScenePart();
+    }
 
+    /// <summary>选中的元素；场景里的部件还要说明是哪一个。</summary>
+    public CanvasTarget Selected => SelectedElement == CanvasElement.ScenePart ? new(SelectedElement, SelectedPart) : new(SelectedElement);
+
+    public void Select(CanvasTarget target)
+    {
+        if (target == Selected) return;
+        bool samePage = target.Element == SelectedElement;
+        if (target.Element == CanvasElement.ScenePart)
+        {
+            SelectedPart = target.Part;
+            SceneExpanded = true;   // 在画布上点到收起来的部件，把它露出来
+        }
+        SelectedElement = target.Element;
+        if (!samePage) return;
+        OnPropertyChanged(nameof(SelectedElementIndex));
+        NotifyScenePart();
+    }
+
+    /// <summary>选中的是 <see cref="Structure"/> 的第几行。</summary>
     public int SelectedElementIndex
     {
-        get => (int)SelectedElement;
+        get
+        {
+            CanvasTarget now = Selected;
+            for (int i = 0; i < Structure.Count; i++)
+            {
+                if (Structure[i].Target == now) return i;
+            }
+            return 0;
+        }
         set
         {
-            if (value >= 0 && value < ElementNames.Count) SelectedElement = (CanvasElement)value;
+            // 列表换内容时会短暂给 -1
+            if (value >= 0 && value < Structure.Count) Select(Structure[value].Target);
         }
     }
 
@@ -32,11 +64,19 @@ public sealed partial class AppearanceViewModel
 
     private const int MaxHistory = 100;
 
-    private readonly List<AppearanceSettings> _undo = new();
-    private readonly List<AppearanceSettings> _redo = new();
+    /// <summary>某一时刻的外观，连同自己改出来的场景的内容；用的不是自己的场景时 Scene 为空。</summary>
+    private sealed record LookState(AppearanceSettings Settings, string Scene)
+    {
+        public string SceneId => Settings.Extras.Text("scene_theme");
+    }
+
+    private LookState CurrentLook() => new(ToSettings(), SceneDraft.Text);
+
+    private readonly List<LookState> _undo = new();
+    private readonly List<LookState> _redo = new();
 
     /// <summary>最近一次停手时的外观。连续改动（拖一次滑块）只算一步，撤销回到这里。</summary>
-    private AppearanceSettings? _settled;
+    private LookState? _settled;
     private bool _editing;
 
     private bool CanUndo => _undo.Count > 0 && !SkinBusy;
@@ -48,15 +88,26 @@ public sealed partial class AppearanceViewModel
     [RelayCommand(CanExecute = nameof(CanRedo))]
     private void Redo() => StepHistory(_redo, _undo);
 
-    private void StepHistory(List<AppearanceSettings> from, List<AppearanceSettings> to)
+    private void StepHistory(List<LookState> from, List<LookState> to)
     {
         SettleEdit();
         if (from.Count == 0) return;
-        AppearanceSettings target = from[^1];
+        LookState target = from[^1], now = CurrentLook();
         from.RemoveAt(from.Count - 1);
-        to.Add(ToSettings());
-        ApplySettings(target);
-        _settled = ToSettings();
+        to.Add(now);
+        // 退到另存之前：那份场景没人用了，保存时删掉；重做时再写回来
+        if (_createdScenes.Contains(now.SceneId) && target.SceneId != now.SceneId && _undo.All(l => l.SceneId != now.SceneId))
+        {
+            _droppedScenes.Add(now.SceneId);
+            _unsavedScenes.Remove(now.SceneId);
+        }
+        if (target.Scene.Length > 0)
+        {
+            _droppedScenes.Remove(target.SceneId);
+            _unsavedScenes[target.SceneId] = target.Scene;
+        }
+        ApplySettings(target.Settings);
+        _settled = CurrentLook();
         NotifyHistory();
         QueueSave();
     }
@@ -77,7 +128,7 @@ public sealed partial class AppearanceViewModel
     {
         if (!_editing) return;
         _editing = false;
-        AppearanceSettings now = ToSettings();
+        LookState now = CurrentLook();
         if (now == _settled) _undo.RemoveAt(_undo.Count - 1);
         _settled = now;
         NotifyHistory();
@@ -92,7 +143,7 @@ public sealed partial class AppearanceViewModel
         _editing = false;
         _undo.Clear();
         _redo.Clear();
-        _settled = ToSettings();
+        _settled = CurrentLook();
         NotifyHistory();
     }
 

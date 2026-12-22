@@ -18,7 +18,12 @@ public sealed partial class AppearanceViewModel
     private void RebuildSceneChoices()
     {
         string current = T("scene_theme");
-        var list = SceneThemes.List(UserDir).ToList();
+        var list = SceneThemes.List(UserDir).Where(t => !_droppedScenes.Contains(t.Id) && !_unsavedScenes.ContainsKey(t.Id)).ToList();
+        if (_unsavedScenes.Count > 0)
+        {
+            list.AddRange(_unsavedScenes.Select(s => SceneThemes.Read(s.Value, s.Key)));
+            list = list.OrderBy(t => t.Name, StringComparer.CurrentCulture).ToList();
+        }
         if (current.Length > 0 && !list.Any(t => t.Id.Equals(current, StringComparison.OrdinalIgnoreCase)))
         {
             list.Add(new(current, current));
@@ -114,6 +119,10 @@ public sealed partial class AppearanceViewModel
 
     private void NotifyScene()
     {
+        SyncScene();
+        OnPropertyChanged(nameof(SceneEditable));
+        OnPropertyChanged(nameof(SceneIsOwn));
+        RebuildStructure();
         OnPropertyChanged(nameof(SceneActive));
         OnPropertyChanged(nameof(SceneInactive));
         OnPropertyChanged(nameof(SceneMoves));

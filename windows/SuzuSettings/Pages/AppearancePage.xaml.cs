@@ -54,7 +54,7 @@ public sealed partial class AppearancePage : Page
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(AppearanceViewModel.SelectedElement))
+        if (e.PropertyName == nameof(AppearanceViewModel.SelectedElementIndex))
             InspectorScroller.ChangeView(null, 0, null, disableAnimation: true);
     }
 

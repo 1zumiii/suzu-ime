@@ -178,6 +178,7 @@ public sealed partial class AppearanceViewModel
         if (!_loaded || SkinBusy || SkinsDir is not string skinsDir) return null;
         AppearanceSettings s = ToSettings();
         AppearanceColors colors = DisplayColors;
+        _createdScenes.Remove(s.Extras.Text("scene_theme"));   // 画廊里有一份在用，撤销时不能删
         return await RunSkinJobAsync(async () =>
         {
             try
@@ -344,7 +345,8 @@ public sealed partial class AppearanceViewModel
             try
             {
                 await Task.Run(() => AppearanceArchive.Export(s, colors, skinsDir, zipPath));
-                Feedback.Show(FeedbackSeverity.Success, "外观已导出", Path.GetFileName(zipPath));
+                Feedback.Show(FeedbackSeverity.Success, "外观已导出",
+                    SceneIsOwn ? "你改过的场景没有包含在内，换一台电脑会按普通样式显示。" : Path.GetFileName(zipPath));
                 return true;
             }
             catch (Exception ex) when (IsArchiveError(ex))

@@ -187,6 +187,7 @@ public sealed partial class AppearanceViewModel
         OnPropertyChanged(nameof(DecorationLocked));
         OnPropertyChanged(nameof(DecorationEditable));
         OnPropertyChanged(nameof(CanChangeTheme));
+        OnPropertyChanged(nameof(SceneEditable));
         NotifyHistory();
     }
 

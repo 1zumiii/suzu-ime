@@ -854,6 +854,31 @@ void TestSceneThemeStrictAndBinding() {
     CHECK(second.scene.width == first.scene.width && second.scene.height == first.scene.height &&
           second.origin_x == first.origin_x && second.origin_y == first.origin_y);
   }
+
+  // 部件的位置与画出来的一致；隐藏的不画也不列出，其余的序号不变
+  CHECK(load(head + slots +
+             R"(,"lights":[{"hidden":true,"position":[0,0,50]},{"name":"灯","anchor":"selected","position":[0.5,-1,50]}],)"
+             R"("rings":[{"size":[1.2,1.4],"tilt":10,"color":"#FFFFFF","ticks":6}],"halos":[{"diameter":80,"offset":[4,0],"color":"#FFFFFF"}],)"
+             R"("models":[{"file":"tri.glb","position":[1,0],"offset":[0,-10],"size":40},{"file":"tri.glb","position":[0,0],"layer":"back"}]})"));
+  const DisplayList& flat = session.Build(snap, ap, 2.0f, measure);
+  const std::vector<ScenePart> parts = CollectSceneParts(flat, t, 2.0f);
+  CHECK(BuildScene(flat, t, 2.0f, 0.0, first) && first.scene.lights.size() == 1);
+  CHECK(parts.size() == 5);
+  if (parts.size() == 5) {
+    const ScenePartKind order[] = {ScenePartKind::kHalo, ScenePartKind::kModel, ScenePartKind::kRing, ScenePartKind::kModel, ScenePartKind::kLight};
+    const int index[] = {0, 1, 0, 0, 1};
+    for (size_t i = 0; i < 5; ++i) CHECK(parts[i].kind == order[i] && parts[i].index == index[i] && parts[i].behind == (i < 2));
+    auto at = [&](const ScenePart& p, float x, float y) {
+      return std::fabs(p.x + first.origin_x - x) < 0.01f && std::fabs(p.y + first.origin_y - y) < 0.01f;
+    };
+    CHECK(at(parts[0], first.scene.halos[0].x, first.scene.halos[0].y) && parts[0].half_w == first.scene.halos[0].rx);
+    CHECK(at(parts[2], first.scene.rings[0].x, first.scene.rings[0].y) && parts[2].half_h == first.scene.rings[0].ry && parts[2].stroke == 12.0f);
+    CHECK(at(parts[3], first.scene.models[0].x, first.scene.models[0].y) && parts[3].half_w == 40.0f);
+    CHECK(at(parts[4], first.scene.lights[0].position.x, first.scene.lights[0].position.y) && parts[4].half_w == 0.0f);
+    CHECK(std::fabs(parts[4].y - (parts[4].anchor.top - parts[4].anchor.Height())) < 0.01f);
+  }
+  CHECK(!load(head + slots + R"(,"lights":[{"hidden":1,"position":[0,0,50]}]})") && err.find("hidden") != std::string::npos);
+  CHECK(!load(head + slots + R"(,"models":[{"hidden":true,"file":"none.glb","position":[0,0]}]})"));  // 隐藏的也要检查
 }
 
 void TestHitRegions() {

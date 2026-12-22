@@ -475,7 +475,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         if (s == null || cancellationToken.IsCancellationRequested) return;
         ApplySettings(s);
         _loaded = true;
-        if (ToSettings() != _settled) ResetHistory();   // 切走再切回来，外观没变就保留撤销记录
+        if (CurrentLook() != _settled) ResetHistory();   // 切走再切回来，外观没变就保留撤销记录
     }
 
     /// <summary>把一份外观整体换进来（读取、开关装饰、导入外观包、恢复上一次的外观），不触发保存。</summary>
@@ -507,6 +507,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
             _loading = false;
         }
         RebuildFontChoices();
+        SyncScene(reload: true);
         RebuildSceneChoices();
         OnPropertyChanged(nameof(DisplayColors));
         NotifyAllExtras();
@@ -556,7 +557,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
             if (cancellationToken.IsCancellationRequested) return;
             await GuardedAsync(async () =>
             {
-                var (ok, error) = await _service.SaveAppearanceAsync(ToSettings());
+                var (ok, error) = await SaveLookAsync(ToSettings());
                 if (!ok)
                 {
                     Feedback.Show(FeedbackSeverity.Error, "外观没有保存", error ?? "未知错误");
@@ -578,7 +579,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         await _saveGate.WaitAsync();
         try
         {
-            return await _service.SaveAppearanceAsync(settings);
+            return await SaveLookAsync(settings);
         }
         finally
         {

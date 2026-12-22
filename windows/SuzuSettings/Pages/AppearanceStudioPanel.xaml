@@ -52,13 +52,18 @@
             </ListView.ItemContainerStyle>
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="vm:StructureItem">
-                    <Grid ColumnSpacing="10" Height="32" Padding="{x:Bind local:AppearanceStudioPanel.Indent(IsGroup)}">
+                    <Grid ColumnSpacing="10" Height="32" Padding="{x:Bind local:AppearanceStudioPanel.Indent(Level)}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="16" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
+                        <Button Grid.Column="3" Style="{StaticResource SubtleButtonStyle}" Padding="8,4" Click="Expand_Click"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(CanExpand)}"
+                                AutomationProperties.Name="{x:Bind ExpandName}" ToolTipService.ToolTip="{x:Bind ExpandName}">
+                            <FontIcon Glyph="{x:Bind local:AppearanceStudioPanel.Chevron(Expanded)}" FontSize="12" />
+                        </Button>
                         <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <TextBlock Grid.Column="1" Text="{x:Bind Name}" VerticalAlignment="Center"
                                    FontWeight="{x:Bind ui:UiConverters.Weight(IsGroup)}"

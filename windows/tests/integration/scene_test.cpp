@@ -232,6 +232,47 @@ int Run(const fs::path& themes, const fs::path& temp) {
   WriteText(scenes / "live.json", "{\"version\":1,");
   CHECK(preview(ap, broken) && broken.scene_failed && broken.pbgra == blue.pbgra);
 
+  // 编辑中的草稿代替文件，立即生效；取消后回到文件
+  {
+    AppearanceConfig c;
+    c.scene_theme = "draft_only";
+    Preview none, drafted, moved, back;
+    CHECK(preview(c, none) && none.scene_failed);
+    auto draft = [](const char* light, const char* hidden) {
+      return std::string(R"({"version":1,"name":"d","materials":{"a":{"base":"#803010"}},"slots":{"panel":{"material":"a"}},)") +
+             R"("ambient":{"intensity":0.4},"models":[{"file":"crystal.glb","position":[0.5,0],"size":30,"hidden":)" + hidden +
+             R"(}],"lights":[{"position":[)" + light + R"(,0.5,60]}]})";
+    };
+    cache->scenes.SetDraft("draft_only", draft("0", "false"));
+    CHECK(preview(c, drafted) && !drafted.scene_failed && drafted.scene_parts.size() == 2);
+    cache->scenes.SetDraft("draft_only", draft("1", "true"));
+    CHECK(preview(c, moved) && !moved.scene_failed && moved.pbgra != drafted.pbgra && moved.scene_parts.size() == 1);
+    if (moved.scene_parts.size() == 1) {
+      const suzu::render::ScenePart& p = moved.scene_parts[0];
+      CHECK(p.x == moved.panel_x + moved.panel_w && std::fabs(p.y - (moved.panel_y + moved.panel_h * 0.5f)) < 0.01f);
+    }
+    cache->scenes.SetDraft("", "");
+    CHECK(preview(c, back) && back.scene_failed);
+
+    // 由内置场景改来的主题放在用户目录，模型还在安装目录：两种读法都找得到
+    wchar_t exe[MAX_PATH * 2] = {};
+    GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
+    const fs::path shared = fs::path(exe).parent_path() / "share" / "scenes";
+    fs::create_directories(shared);
+    const fs::path model = shared / "only_shared.glb";
+    fs::copy_file(themes / "crystal.glb", model, fs::copy_options::overwrite_existing);
+    std::string own = draft("0", "false");
+    own.replace(own.find("crystal.glb"), 11, "only_shared.glb");
+    c.scene_theme = "my-own-abc123";
+    Preview unsaved, saved;
+    cache->scenes.SetDraft(c.scene_theme, own);
+    CHECK(preview(c, unsaved) && !unsaved.scene_failed && unsaved.scene_parts.size() == 2);
+    cache->scenes.SetDraft("", "");
+    WriteText(scenes / "my-own-abc123.json", own);
+    CHECK(preview(c, saved) && !saved.scene_failed && saved.pbgra == unsaved.pbgra);
+    fs::remove(model, ec);
+  }
+
   // 候选窗的绘制入口：共享内存、中英提示、动画定时器、跨连接复用
   auto surface = std::make_unique<render::Surface>();
   auto write_config = [&](const std::string& id) {

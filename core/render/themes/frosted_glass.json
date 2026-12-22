@@ -14,7 +14,7 @@
   },
   "lights": [
     {
-      "position": [0.5, -0.5, 80], "size": [120, 0], "color": "#FFF1DE", "intensity": 0.45,
+      "name": "主灯", "position": [0.5, -0.5, 80], "size": [120, 0], "color": "#FFF1DE", "intensity": 0.45,
       "motion": { "amplitude": [0.45, 0], "period": 12 }
     }
   ],

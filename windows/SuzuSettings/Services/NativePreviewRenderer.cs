@@ -14,7 +14,8 @@ public sealed record NativePreviewFrame(
     byte[] PbgraPixels,
     bool Animated,
     bool SceneFailed,
-    IReadOnlyList<CanvasRegion> Regions);
+    IReadOnlyList<CanvasRegion> Regions,
+    IReadOnlyList<CanvasPart> Parts);
 
 /// <summary>
 /// 调用同目录 SuzuControl.dll 中的 suzu_win_control_render_preview，
@@ -62,19 +63,45 @@ public static class NativePreviewRenderer
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int PreviewRegionsFn([Out] NativePreviewRegion[]? regions, int capacity);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeScenePart
+    {
+        public int Kind, Index, Behind;
+        public float X, Y, HalfW, HalfH, Tilt, Stroke;
+        public float AnchorX, AnchorY, AnchorW, AnchorH;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int PreviewPartsFn([Out] NativeScenePart[]? parts, int capacity);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void SceneDraftFn(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string idUtf8,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string jsonUtf8);
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void FreeBytesFn(nint buf);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void ReleasePreviewFn();
 
-    private static readonly Lazy<(RenderPreviewFn? Render, FreeBytesFn? Free, ReleasePreviewFn? Release, PreviewRegionsFn? Regions)> NativeApi = new(LoadNative);
+    private static readonly Lazy<(RenderPreviewFn? Render, FreeBytesFn? Free, ReleasePreviewFn? Release, PreviewRegionsFn? Regions, PreviewPartsFn? Parts, SceneDraftFn? Draft)> NativeApi = new(LoadNative);
 
     public static bool IsAvailable => NativeApi.Value.Render is not null && NativeApi.Value.Free is not null;
 
     public static void Release()
     {
         try { NativeApi.Value.Release?.Invoke(); } catch { }
+    }
+
+    private static (string Id, string Text) s_draft = ("", "");
+
+    /// <summary>之后的预览里，编号为 Id 的场景用这份内容代替文件；空串表示照文件来。</summary>
+    public static void SetSceneDraft((string Id, string Text) draft)
+    {
+        if (draft == s_draft || NativeApi.Value.Draft is not { } set) return;
+        set(draft.Id, draft.Text);
+        s_draft = draft;
     }
 
     public static bool TryRender(
@@ -86,7 +113,7 @@ public static class NativePreviewRenderer
         out NativePreviewFrame? frame)
     {
         frame = null;
-        var (render, free, _, regions) = NativeApi.Value;
+        var (render, free, _, regions, parts, _) = NativeApi.Value;
         if (render is null || free is null || string.IsNullOrWhiteSpace(appearanceJson))
             return false;
 
@@ -108,7 +135,7 @@ public static class NativePreviewRenderer
             Marshal.Copy(res.PbgraPixels, pixels, 0, (int)res.PbgraSize);
             frame = new NativePreviewFrame(
                 res.FullW, res.FullH, res.PanelX, res.PanelY, res.PanelW, res.PanelH, pixels,
-                (res.Flags & 1) != 0, (res.Flags & 2) != 0, ReadRegions(regions));
+                (res.Flags & 1) != 0, (res.Flags & 2) != 0, ReadRegions(regions), ReadParts(parts));
             return true;
         }
         catch
@@ -139,7 +166,27 @@ public static class NativePreviewRenderer
         return list;
     }
 
-    private static (RenderPreviewFn?, FreeBytesFn?, ReleasePreviewFn?, PreviewRegionsFn?) LoadNative()
+    private static IReadOnlyList<CanvasPart> ReadParts(PreviewPartsFn? read)
+    {
+        int count = read?.Invoke(null, 0) ?? 0;
+        if (count <= 0) return Array.Empty<CanvasPart>();
+        var raw = new NativeScenePart[count];
+        count = Math.Min(count, read!(raw, count));
+        return raw.Take(count).Select(p => new CanvasPart(new((ScenePartKind)p.Kind, p.Index), p.Behind != 0, p.X, p.Y, p.HalfW, p.HalfH)
+        {
+            Tilt = p.Tilt,
+            Stroke = p.Stroke,
+            AnchorX = p.AnchorX,
+            AnchorY = p.AnchorY,
+            AnchorW = p.AnchorW,
+            AnchorH = p.AnchorH,
+        }).ToList();
+    }
+
+    private static T? Export<T>(nint handle, string name) where T : Delegate =>
+        NativeLibrary.TryGetExport(handle, name, out nint ptr) ? Marshal.GetDelegateForFunctionPointer<T>(ptr) : null;
+
+    private static (RenderPreviewFn?, FreeBytesFn?, ReleasePreviewFn?, PreviewRegionsFn?, PreviewPartsFn?, SceneDraftFn?) LoadNative()
     {
         string[] candidates =
         {
@@ -150,23 +197,17 @@ public static class NativePreviewRenderer
         foreach (string path in candidates)
         {
             if (!NativeLibrary.TryLoad(path, out nint handle)) continue;
-            if (NativeLibrary.TryGetExport(handle, "suzu_win_control_render_preview", out nint renderPtr) &&
-                NativeLibrary.TryGetExport(handle, "suzu_win_control_free_bytes", out nint freePtr))
+            if (Export<RenderPreviewFn>(handle, "suzu_win_control_render_preview") is { } render &&
+                Export<FreeBytesFn>(handle, "suzu_win_control_free_bytes") is { } free)
             {
-                ReleasePreviewFn? rel = NativeLibrary.TryGetExport(handle, "suzu_win_control_release_preview", out nint relPtr)
-                    ? Marshal.GetDelegateForFunctionPointer<ReleasePreviewFn>(relPtr)
-                    : null;
-                PreviewRegionsFn? regions = NativeLibrary.TryGetExport(handle, "suzu_win_control_preview_regions", out nint regionsPtr)
-                    ? Marshal.GetDelegateForFunctionPointer<PreviewRegionsFn>(regionsPtr)
-                    : null;
-                return (
-                    Marshal.GetDelegateForFunctionPointer<RenderPreviewFn>(renderPtr),
-                    Marshal.GetDelegateForFunctionPointer<FreeBytesFn>(freePtr),
-                    rel,
-                    regions);
+                return (render, free,
+                    Export<ReleasePreviewFn>(handle, "suzu_win_control_release_preview"),
+                    Export<PreviewRegionsFn>(handle, "suzu_win_control_preview_regions"),
+                    Export<PreviewPartsFn>(handle, "suzu_win_control_preview_scene_parts"),
+                    Export<SceneDraftFn>(handle, "suzu_win_control_set_scene_draft"));
             }
             NativeLibrary.Free(handle);
         }
-        return (null, null, null, null);
+        return (null, null, null, null, null, null);
     }
 }

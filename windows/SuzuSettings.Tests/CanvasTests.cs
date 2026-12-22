@@ -30,9 +30,9 @@ public class CanvasTests
     public void Element_names_match_the_enum()
     {
         var vm = new AppearanceViewModel(_service, _feedback, new CountingBusy());
-        Assert.Equal(Enum.GetValues<CanvasElement>().Length, vm.ElementNames.Count);
+        Assert.Equal(Enum.GetValues<CanvasElement>().Length - 1, vm.ElementNames.Count);   // 没有场景，就没有场景部件
         Assert.Equal("选中框", vm.ElementNames[(int)CanvasElement.Highlight]);
-        Assert.All(vm.Structure.Select((item, i) => (item, i)), p => Assert.Equal(p.i, (int)p.item.Element));
+        Assert.Equal(Enum.GetValues<CanvasElement>().Where(e => e != CanvasElement.ScenePart), vm.Structure.Select(i => i.Element));
         vm.SelectedElementIndex = -1;   // 下拉框重建时会短暂给 -1
         Assert.Equal(CanvasElement.Overall, vm.SelectedElement);
     }
@@ -42,19 +42,19 @@ public class CanvasTests
     {
         var panel = new CanvasPanel(20, 40, 400, 80, 2);
         List<CanvasRegion> all = CanvasHit.Compose(Native, panel, DecorPreview.None);
-        List<CanvasElement> hits = CanvasHit.At(all, 80, 80, 0);
-        Assert.Equal(new[] { CanvasElement.HighlightText, CanvasElement.Highlight, CanvasElement.Panel }, hits);
+        List<CanvasTarget> hits = CanvasHit.At(all, 80, 80, 0);
+        Assert.Equal(new[] { CanvasElement.HighlightText, CanvasElement.Highlight, CanvasElement.Panel }, hits.Select(h => h.Element));
 
-        CanvasElement e = hits[0];
+        CanvasTarget e = hits[0];
         e = CanvasHit.Next(hits, e);
-        Assert.Equal(CanvasElement.Highlight, e);
+        Assert.Equal(CanvasElement.Highlight, e.Element);
         e = CanvasHit.Next(hits, e);
-        Assert.Equal(CanvasElement.Panel, e);
-        Assert.Equal(CanvasElement.HighlightText, CanvasHit.Next(hits, e));
+        Assert.Equal(CanvasElement.Panel, e.Element);
+        Assert.Equal(CanvasElement.HighlightText, CanvasHit.Next(hits, e).Element);
 
         Assert.Empty(CanvasHit.At(all, 5, 5, 3));
         // 小元素四周放宽一点，候选框不放宽
-        Assert.Equal(CanvasElement.Text, CanvasHit.At(all, 158, 80, 3)[0]);
+        Assert.Equal(CanvasElement.Text, CanvasHit.At(all, 158, 80, 3)[0].Element);
         Assert.Empty(CanvasHit.At(all, 18, 80, 3));
     }
 
@@ -76,7 +76,7 @@ public class CanvasTests
         // 200 宽的框，40 见方的挂件靠右再左移 8，底边低于框上沿 6
         Assert.Equal(new CanvasRegion(CanvasElement.Widget, 20 + 152 * 2, 40 - 34 * 2, 80, 80), all[^1]);
         Assert.Equal(CanvasElement.Background, all[1].Element);
-        Assert.Equal(new[] { CanvasElement.Background, CanvasElement.Panel }, CanvasHit.At(all, 300, 115, 0));
+        Assert.Equal(new[] { CanvasElement.Background, CanvasElement.Panel }, CanvasHit.At(all, 300, 115, 0).Select(h => h.Element));
         Assert.DoesNotContain(CanvasHit.Compose(Native, new CanvasPanel(20, 40, 400, 80, 2), decor with { Enabled = false }),
             r => r.Element is CanvasElement.Widget or CanvasElement.Background);
     }
@@ -85,7 +85,7 @@ public class CanvasTests
     public async Task Structure_eyes_hide_and_show_and_follow_undo()
     {
         AppearanceViewModel vm = await LoadAsync();
-        StructureItem Row(CanvasElement e) => vm.Structure[(int)e];
+        StructureItem Row(CanvasElement e) => vm.Structure.Single(i => i.Element == e);
         Assert.False(Row(CanvasElement.Panel).CanHide);
         Assert.Equal("未设置", Row(CanvasElement.Widget).Detail);
 

@@ -31,18 +31,18 @@
   },
   "lights": [
     {
-      "position": [0.22, 0.28, 90], "color": "#38BDF8", "intensity": 1.5,
+      "name": "蓝灯", "position": [0.22, 0.28, 90], "color": "#38BDF8", "intensity": 1.5,
       "motion": { "amplitude": [0.18, 0.22], "period": 8.4, "phase": [0, 90] }
     },
     {
-      "position": [0.76, 0.74, 90], "color": "#A855F7", "intensity": 1.5,
+      "name": "紫灯", "position": [0.76, 0.74, 90], "color": "#A855F7", "intensity": 1.5,
       "motion": { "amplitude": [0.16, 0.2], "period": 10.1, "phase": [90, 0] }
     },
     {
-      "position": [0.5, 0.15, 70], "color": "#F573B5", "intensity": 0.7,
+      "name": "粉灯", "position": [0.5, 0.15, 70], "color": "#F573B5", "intensity": 0.7,
       "motion": { "amplitude": [0.28, 0.18], "period": 14, "phase": [115, 147] }
     },
-    { "position": [0.5, -1.2, 70], "size": [400, 0], "color": "#FFFFFF", "intensity": 0.6 }
+    { "name": "顶灯", "position": [0.5, -1.2, 70], "size": [400, 0], "color": "#FFFFFF", "intensity": 0.6 }
   ],
   "ambient": { "color": "#CBD8FF", "intensity": 0.6 },
   "glare": 0.12,

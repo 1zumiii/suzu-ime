@@ -339,19 +339,41 @@ void suzu_win_control_free_bytes(uint8_t* buf) {
 namespace {
 thread_local std::unique_ptr<suzu::win::tip::CandidateRenderer> g_tl_preview_renderer;
 thread_local std::vector<SuzuControlPreviewRegion> g_tl_preview_regions;
+thread_local std::vector<SuzuControlScenePart> g_tl_preview_parts;
+
+const std::shared_ptr<suzu::win::tip::CandidateSkin::Cache>& PreviewCache() {
+  static const auto cache = std::make_shared<suzu::win::tip::CandidateSkin::Cache>();
+  return cache;
+}
+
+extern "C++" template <class T>
+int32_t CopyOut(const std::vector<T>& from, T* out, int32_t capacity) {
+  const int32_t total = static_cast<int32_t>(from.size());
+  if (out != nullptr && capacity > 0) std::copy_n(from.begin(), std::min(total, capacity), out);
+  return total;
+}
 }  // namespace
 
 void suzu_win_control_release_preview(void) {
   g_tl_preview_renderer.reset();
   g_tl_preview_regions.clear();
+  g_tl_preview_parts.clear();
 }
 
 int32_t suzu_win_control_preview_regions(SuzuControlPreviewRegion* out_regions, int32_t capacity) {
-  const int32_t total = static_cast<int32_t>(g_tl_preview_regions.size());
-  if (out_regions != nullptr && capacity > 0) {
-    std::copy_n(g_tl_preview_regions.begin(), std::min(total, capacity), out_regions);
+  return CopyOut(g_tl_preview_regions, out_regions, capacity);
+}
+
+int32_t suzu_win_control_preview_scene_parts(SuzuControlScenePart* out_parts, int32_t capacity) {
+  return CopyOut(g_tl_preview_parts, out_parts, capacity);
+}
+
+void suzu_win_control_set_scene_draft(const char* id_utf8, const char* json_utf8) {
+  try {
+    const bool on = id_utf8 != nullptr && id_utf8[0] != '\0' && json_utf8 != nullptr;
+    PreviewCache()->scenes.SetDraft(on ? id_utf8 : "", on ? json_utf8 : "");
+  } catch (...) {
   }
-  return total;
 }
 
 int32_t suzu_win_control_render_preview(
@@ -376,6 +398,7 @@ int32_t suzu_win_control_render_preview(
   out_result->pbgra_size = 0;
   out_result->flags = 0;
   g_tl_preview_regions.clear();
+  g_tl_preview_parts.clear();
 
   try {
     suzu::win::tip::AppearanceConfig ap{};
@@ -417,11 +440,9 @@ int32_t suzu_win_control_render_preview(
       snap.candidates.push_back(std::move(item));
     }
 
-    static std::shared_ptr<suzu::win::tip::CandidateSkin::Cache> shared_cache =
-        std::make_shared<suzu::win::tip::CandidateSkin::Cache>();
     if (!g_tl_preview_renderer) {
       g_tl_preview_renderer =
-          std::make_unique<suzu::win::tip::CandidateRenderer>(L"", shared_cache);
+          std::make_unique<suzu::win::tip::CandidateRenderer>(L"", PreviewCache());
     }
 
     suzu::win::tip::CandidateRenderer::PreviewOutput pv{};
@@ -446,6 +467,11 @@ int32_t suzu_win_control_render_preview(
     for (const auto& r : pv.regions) {
       g_tl_preview_regions.push_back({static_cast<int32_t>(r.kind), r.rect.left, r.rect.top,
                                       r.rect.Width(), r.rect.Height()});
+    }
+    for (const auto& p : pv.scene_parts) {
+      g_tl_preview_parts.push_back({static_cast<int32_t>(p.kind), p.index, p.behind ? 1 : 0, p.x, p.y, p.half_w,
+                                    p.half_h, p.tilt, p.stroke, p.anchor.left, p.anchor.top, p.anchor.Width(),
+                                    p.anchor.Height()});
     }
     out_result->flags = (pv.animated ? SUZU_CONTROL_PREVIEW_ANIMATED : 0u) |
                         (pv.scene_failed ? SUZU_CONTROL_PREVIEW_SCENE_FAILED : 0u);

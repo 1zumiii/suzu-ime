@@ -312,6 +312,12 @@ class ThemeReader {
     return true;
   }
 
+  // 每个部件都可以有 name（编辑器里显示）和 hidden（照常检查，但不画）
+  bool Label(const Value& o, const std::string& at, bool& hidden) {
+    std::string name;
+    return Str(o, at, "name", name) && Flag(o, at, "hidden", hidden);
+  }
+
   bool List(const Value& root, const char* key, size_t max, const Value*& out) {
     out = root.Find(key);
     if (out == nullptr) return true;
@@ -326,13 +332,15 @@ class ThemeReader {
       const Value& v = all->array[i];
       const std::string at = "lights[" + std::to_string(i) + "]";
       SceneThemeLight l{};
-      if (!Keys(v, at, {"anchor", "position", "size", "color", "intensity", "motion", "pulse"}) || !Anchor(v, at, l.anchor) ||
+      bool hidden = false;
+      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "size", "color", "intensity", "motion", "pulse"}) || !Label(v, at, hidden) || !Anchor(v, at, l.anchor) ||
           !Nums<3>(v, at, "position", {{{-4, 5}, {-4, 5}, {1, 1000}}}, {&l.u, &l.v, &l.z}, true) ||
           !Nums<2>(v, at, "size", {{{0, 2000}, {0, 2000}}}, {&l.width, &l.height}) || !Light(v, at, l.color) ||
           !Motion(v, at, 4, l.motion) || !Pulse(v, at, l.pulse)) {
         return false;
       }
-      t.lights.push_back(l);
+      l.source = static_cast<int>(i);
+      if (!hidden) t.lights.push_back(l);
     }
     return true;
   }
@@ -346,7 +354,9 @@ class ThemeReader {
       const std::string at = "models[" + std::to_string(i) + "]";
       SceneThemeModel m{};
       std::string file;
-      if (!Keys(v, at, {"file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "motion"}) ||
+      bool hidden = false;
+      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "motion"}) ||
+          !Label(v, at, hidden) ||
           !Motion(v, at, 100, m.motion) ||
           !Str(v, at, "file", file, true) || !Anchor(v, at, m.anchor) ||
           !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&m.u, &m.v}, true) ||
@@ -373,7 +383,8 @@ class ThemeReader {
         cached = std::move(mesh);
       }
       m.mesh = cached;
-      t.models.push_back(std::move(m));
+      m.source = static_cast<int>(i);
+      if (!hidden) t.models.push_back(std::move(m));
     }
     return true;
   }
@@ -387,9 +398,10 @@ class ThemeReader {
       SceneThemeRing o{};
       SceneRing& r = o.ring;
       float width = 1.0f, height = 1.0f, count = 1.0f, arc = 360.0f;
-      bool trail = false;
-      if (!Keys(v, at, {"anchor", "position", "size", "tilt", "width", "color", "opacity", "count", "start", "arc", "trail",
+      bool trail = false, hidden = false;
+      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "size", "tilt", "width", "color", "opacity", "count", "start", "arc", "trail",
                         "ticks", "glow", "speed"}) ||
+          !Label(v, at, hidden) ||
           !Anchor(v, at, o.anchor) || !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&o.u, &o.v}) ||
           !Nums<2>(v, at, "size", {{{0.05f, 4}, {0.05f, 4}}}, {&width, &height}, true) || !Deg(v, at, "tilt", r.tilt) ||
           !Num(v, at, "width", 0.25f, 16, r.width) || !Color(v, at, "color", r.color, true) ||
@@ -403,7 +415,8 @@ class ThemeReader {
       r.count = static_cast<int>(count);
       r.arc = arc * kDeg;
       if (trail) r.trail = o.speed < 0.0f ? -1.0f : 1.0f;  // 拖在运动方向的后面
-      t.rings.push_back(o);
+      o.source = static_cast<int>(i);
+      if (!hidden) t.rings.push_back(o);
     }
     return true;
   }
@@ -416,7 +429,9 @@ class ThemeReader {
       const std::string at = "halos[" + std::to_string(i) + "]";
       SceneThemeHalo h{};
       float width = 1.0f, height = 1.0f;
-      if (!Keys(v, at, {"anchor", "position", "offset", "size", "diameter", "color", "opacity", "motion", "pulse"}) ||
+      bool hidden = false;
+      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "offset", "size", "diameter", "color", "opacity", "motion", "pulse"}) ||
+          !Label(v, at, hidden) ||
           !Anchor(v, at, h.anchor) || !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&h.u, &h.v}) ||
           !Nums<2>(v, at, "offset", {{{-200, 200}, {-200, 200}}}, {&h.offset_x, &h.offset_y}) ||
           !Nums<2>(v, at, "size", {{{0.05f, 4}, {0.05f, 4}}}, {&width, &height}) ||
@@ -426,7 +441,8 @@ class ThemeReader {
       }
       h.half_u = width * 0.5f;
       h.half_v = height * 0.5f;
-      t.halos.push_back(h);
+      h.source = static_cast<int>(i);
+      if (!hidden) t.halos.push_back(h);
     }
     return true;
   }
@@ -449,6 +465,35 @@ class ThemeReader {
   std::map<std::string, SurfaceMaterial> materials_;
   std::map<std::string, Rgba> main_colors_;
   std::map<std::string, std::shared_ptr<const Mesh>> meshes_;
+};
+
+// 部件定位用的两个矩形：底板，和抬起之后的选中框
+struct Anchors {
+  RectF rect[2];
+  bool has[2] = {false, false};
+
+  Anchors(const DisplayList& list, const SceneTheme& theme, float s) {
+    for (const DrawCommand& c : list.commands) {
+      if (c.kind != DrawOpKind::kFillRoundedRect) continue;
+      const bool panel = c.layer == RenderLayer::kPanelFill;
+      if (!panel && (c.layer != RenderLayer::kHighlight || !c.selected)) continue;
+      RectF r = c.rect;
+      if (!panel) {
+        const float lift = SceneTextLift(theme, c, s);
+        r.top -= lift;
+        r.bottom -= lift;
+      }
+      rect[panel ? 0 : 1] = r;
+      has[panel ? 0 : 1] = true;
+    }
+  }
+  const RectF& Of(SceneAnchor a) const noexcept { return rect[static_cast<size_t>(a)]; }
+  bool Place(SceneAnchor a, float u, float v, float& x, float& y) const noexcept {
+    if (!has[static_cast<size_t>(a)]) return false;
+    x = Of(a).left + Of(a).Width() * u;
+    y = Of(a).top + Of(a).Height() * v;
+    return true;
+  }
 };
 
 bool SameColor(const Rgba& a, const Rgba& b) noexcept {
@@ -542,6 +587,52 @@ float SceneTextLift(const SceneTheme& theme, const DrawCommand& cmd, float s) no
   return cmd.selected && theme.selected.enabled ? std::round(theme.selected.lift * s) : 0.0f;
 }
 
+std::vector<ScenePart> CollectSceneParts(const DisplayList& list, const SceneTheme& theme, float s) {
+  std::vector<ScenePart> out;
+  const Anchors anchors(list, theme, s);
+  auto add = [&](ScenePartKind kind, const auto& t) -> ScenePart* {
+    ScenePart p{};
+    if (!anchors.Place(t.anchor, t.u, t.v, p.x, p.y)) return nullptr;
+    p.kind = kind;
+    p.index = t.source;
+    p.anchor = anchors.Of(t.anchor);
+    out.push_back(p);
+    return &out.back();
+  };
+  auto models = [&](bool behind) {
+    for (const SceneThemeModel& m : theme.models) {
+      if (m.behind != behind) continue;
+      ScenePart* p = add(ScenePartKind::kModel, m);
+      if (p == nullptr) continue;
+      p->x += m.offset_x * s;
+      p->y += m.offset_y * s;
+      p->half_w = p->half_h = m.size * s * 0.5f;
+      p->behind = behind;
+    }
+  };
+  for (const SceneThemeHalo& h : theme.halos) {
+    ScenePart* p = add(ScenePartKind::kHalo, h);
+    if (p == nullptr) continue;
+    p->x += h.offset_x * s;
+    p->y += h.offset_y * s;
+    p->half_w = h.size > 0.0f ? h.size * 0.5f * s : p->anchor.Width() * h.half_u;
+    p->half_h = h.size > 0.0f ? h.size * 0.5f * s : p->anchor.Height() * h.half_v;
+    p->behind = true;
+  }
+  models(true);
+  for (const SceneThemeRing& r : theme.rings) {
+    ScenePart* p = add(ScenePartKind::kRing, r);
+    if (p == nullptr) continue;
+    p->half_w = p->anchor.Width() * r.half_u;
+    p->half_h = p->anchor.Height() * r.half_v;
+    p->tilt = r.ring.tilt;
+    p->stroke = std::max(r.ring.width, r.ring.radial) * s;
+  }
+  models(false);
+  for (const SceneThemeLight& l : theme.lights) add(ScenePartKind::kLight, l);
+  return out;
+}
+
 bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, double elapsed_s, SceneFrame& out) {
   out = SceneFrame{};
   if (!(s > 0.0f) || list.canvas_w <= 0 || list.canvas_h <= 0) return false;
@@ -549,8 +640,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   sc.ambient = theme.ambient;
   sc.glare = theme.glare;
 
-  RectF anchors[2];
-  bool has[2] = {false, false};
+  const Anchors anchors(list, theme, s);
   auto add = [&](const SceneSlot& slot, const RectF& rect, float corner) {
     if (!slot.enabled) return;
     SceneElement e{};
@@ -578,10 +668,6 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     if (c.kind != DrawOpKind::kFillRoundedRect) continue;
     const bool panel = c.layer == RenderLayer::kPanelFill;
     if (!panel && c.layer != RenderLayer::kHighlight) continue;
-    if (panel || c.selected) {
-      anchors[panel ? 0 : 1] = c.rect;
-      has[panel ? 0 : 1] = true;
-    }
     if (panel) {
       add(theme.panel, c.rect, c.radius);
       if (header.bottom > header.top) {
@@ -595,18 +681,11 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
       const float lift = SceneTextLift(theme, c, s);
       rect.top -= lift;
       rect.bottom -= lift;
-      anchors[1] = rect;
     }
     add(c.selected ? theme.selected : theme.item, rect, c.radius);
   }
 
-  auto place = [&](SceneAnchor a, float u, float v, float& x, float& y) {
-    const size_t i = static_cast<size_t>(a);
-    if (!has[i]) return false;
-    x = anchors[i].left + anchors[i].Width() * u;
-    y = anchors[i].top + anchors[i].Height() * v;
-    return true;
-  };
+  auto place = [&](SceneAnchor a, float u, float v, float& x, float& y) { return anchors.Place(a, u, v, x, y); };
   for (const SceneThemeLight& l : theme.lights) {
     SceneLight o{};
     float u = l.u, v = l.v;
@@ -637,7 +716,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   for (const SceneThemeRing& t : theme.rings) {
     SceneRing r = t.ring;
     if (!place(t.anchor, t.u, t.v, r.x, r.y)) continue;
-    const RectF& a = anchors[static_cast<size_t>(t.anchor)];
+    const RectF& a = anchors.Of(t.anchor);
     r.rx = a.Width() * t.half_u;
     r.ry = a.Height() * t.half_v;
     r.width *= s;
@@ -649,7 +728,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   for (const SceneThemeHalo& t : theme.halos) {
     SceneHalo h{};
     if (!place(t.anchor, t.u, t.v, h.x, h.y)) continue;
-    const RectF& a = anchors[static_cast<size_t>(t.anchor)];
+    const RectF& a = anchors.Of(t.anchor);
     float dx = t.offset_x, dy = t.offset_y;
     Sway(t.motion, elapsed_s, dx, dy);
     h.x += dx * s;
@@ -681,7 +760,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   for (const SceneThemeHalo& t : theme.halos) {
     float x = 0.0f, y = 0.0f;
     if (!place(t.anchor, t.u, t.v, x, y)) continue;
-    const RectF& a = anchors[static_cast<size_t>(t.anchor)];
+    const RectF& a = anchors.Of(t.anchor);
     const float rx = (t.size > 0.0f ? t.size * 0.5f * s : a.Width() * t.half_u) + std::fabs(t.motion.x) * s;
     const float ry = (t.size > 0.0f ? t.size * 0.5f * s : a.Height() * t.half_v) + std::fabs(t.motion.y) * s;
     x += t.offset_x * s;

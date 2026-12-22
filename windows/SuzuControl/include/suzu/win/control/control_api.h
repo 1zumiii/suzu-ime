@@ -119,6 +119,34 @@ SUZU_WIN_CONTROL_API int32_t suzu_win_control_preview_regions(
     SuzuControlPreviewRegion* out_regions,
     int32_t capacity);
 
+// One light, model, ring or halo of the scene theme, in physical pixels of the full image.
+typedef struct SuzuControlScenePart {
+  int32_t kind;    // suzu::render::ScenePartKind
+  int32_t index;   // position in the matching list of the theme file
+  int32_t behind;  // drawn behind the panel
+  float x;         // centre at rest
+  float y;
+  float half_w;    // 0 for lights
+  float half_h;
+  float tilt;      // rings only, radians
+  float stroke;    // rings only
+  float anchor_x;  // "position" is relative to this rectangle
+  float anchor_y;
+  float anchor_w;
+  float anchor_h;
+} SuzuControlScenePart;
+
+// Same calling convention as suzu_win_control_preview_regions. Hidden parts are not listed.
+SUZU_WIN_CONTROL_API int32_t suzu_win_control_preview_scene_parts(
+    SuzuControlScenePart* out_parts,
+    int32_t capacity);
+
+// Previews use this JSON in place of the file of scene theme `id_utf8`, so edits show before they are saved.
+// Pass NULL or an empty id to go back to the files.
+SUZU_WIN_CONTROL_API void suzu_win_control_set_scene_draft(
+    const char* id_utf8,
+    const char* json_utf8);
+
 #ifdef __cplusplus
 }
 #endif

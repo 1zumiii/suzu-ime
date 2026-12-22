@@ -16,7 +16,8 @@ public sealed partial class AppearanceStudioPanel : UserControl
 
     public AppearanceViewModel? ViewModel { get; private set; }
 
-    public static Thickness Indent(bool isGroup) => new(isGroup ? 0 : 20, 0, 0, 0);
+    public static Thickness Indent(int level) => new(level * 20, 0, 0, 0);
+    public static string Chevron(bool expanded) => expanded ? "\uE70D" : "\uE76C";
     public static double Dim(bool shown) => shown ? 1 : 0.5;
     public static string Eye(bool shown) => shown ? "\uE7B3" : "\uED1A";
 
@@ -38,7 +39,7 @@ public sealed partial class AppearanceStudioPanel : UserControl
     /// <summary>在画布上点选后，把对应的一行滚到看得见的地方。</summary>
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(AppearanceViewModel.SelectedElement) && ViewModel is { } vm)
+        if (e.PropertyName == nameof(AppearanceViewModel.SelectedElementIndex) && ViewModel is { } vm)
             StructureView.ScrollIntoView(vm.Structure[vm.SelectedElementIndex]);
     }
 
@@ -54,6 +55,11 @@ public sealed partial class AppearanceStudioPanel : UserControl
     private void Eye_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: StructureItem item }) item.Toggle();
+    }
+
+    private void Expand_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is { } vm) vm.SceneExpanded = !vm.SceneExpanded;
     }
 
     private void Preset_Click(object sender, RoutedEventArgs e)

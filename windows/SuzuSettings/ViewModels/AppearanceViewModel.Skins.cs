@@ -41,7 +41,7 @@ public sealed partial class AppearanceViewModel
         await _saveGate.WaitAsync();
         try
         {
-            var (ok, error) = await _service.SaveAppearanceAsync(ToSettings());
+            var (ok, error) = await SaveLookAsync(ToSettings());
             if (!ok) Feedback.Show(FeedbackSeverity.Error, "外观没有保存", error ?? "未知错误");
             return ok;
         }

@@ -1134,6 +1134,12 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
     const float lift = scene_ != nullptr ? suzu::render::SceneTextLift(*scene_, probe, scale_) : 0.0f;
     h.rect = {h.rect.left + dx, h.rect.top + dy - lift, h.rect.right + dx, h.rect.bottom + dy - lift};
   }
+  if (scene_ != nullptr) out.scene_parts = suzu::render::CollectSceneParts(dl, *scene_, scale_);
+  for (suzu::render::ScenePart& p : out.scene_parts) {
+    p.x += dx;
+    p.y += dy;
+    p.anchor = {p.anchor.left + dx, p.anchor.top + dy, p.anchor.right + dx, p.anchor.bottom + dy};
+  }
   out.pbgra.resize(bytes);
   std::memcpy(out.pbgra.data(), bits_, bytes);
   return true;

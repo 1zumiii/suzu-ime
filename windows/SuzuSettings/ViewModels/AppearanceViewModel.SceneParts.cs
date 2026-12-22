@@ -1,0 +1,342 @@
+using System.Text;
+using SuzuSettings.Services;
+
+namespace SuzuSettings.ViewModels;
+
+/// <summary>
+/// 场景里的灯光、模型、光环和光晕。改动写进场景文件；内置场景第一次改动时自动另存一份自己的，之后都改这一份。
+/// </summary>
+public sealed partial class AppearanceViewModel
+{
+    /// <summary>当前场景的内容；没有选场景或文件读不出来时为 null。</summary>
+    private SceneDocument? _scene;
+
+    /// <summary>改过、还没写进文件的场景：编号到内容。随外观一起保存。</summary>
+    private readonly Dictionary<string, string> _unsavedScenes = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>这次打开后另存出来的。撤销到另存之前时一并删掉，不在资源库里留下没用过的场景。</summary>
+    private readonly HashSet<string> _createdScenes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _droppedScenes = new(StringComparer.OrdinalIgnoreCase);
+
+    private string? ScenesDir => UserDir is { } dir ? Path.Combine(dir, "scenes") : null;
+
+    /// <summary>可以改场景里的部件。</summary>
+    public bool SceneEditable => SceneActive && CanChangeTheme && _scene != null && ScenesDir != null;
+
+    /// <summary>当前是自己的场景，可以改名和删除。</summary>
+    public bool SceneIsOwn => SceneActive && _scene?.IsOwn == true;
+
+    /// <summary>给预览用的场景内容，让还没保存的改动立即显示。不是自己的场景时为空。</summary>
+    public (string Id, string Text) SceneDraft => _scene is { IsOwn: true } s ? (s.Id, s.Text) : ("", "");
+
+    public string SceneName
+    {
+        get => _scene?.Name ?? "";
+        set
+        {
+            string name = (value ?? "").Trim();
+            if (!SceneIsOwn || name.Length is 0 or > 40 || name == SceneName)
+            {
+                OnPropertyChanged(nameof(SceneName));
+                return;
+            }
+            EditScene(s => s.Name = name);
+            RebuildSceneChoices();
+            OnPropertyChanged(nameof(SceneSummary));
+            OnPropertyChanged(nameof(SceneName));
+        }
+    }
+
+    // ---------------------------------------------------------------- 读取、另存、写回
+
+    /// <summary>让 <see cref="_scene"/> 跟上当前选的场景。reload 时重读文件（没保存的改动优先）。</summary>
+    private void SyncScene(bool reload = false)
+    {
+        string id = T("scene_theme");
+        if (!reload && string.Equals(_scene?.Id ?? "", id, StringComparison.OrdinalIgnoreCase)) return;
+        string? before = _scene?.BaseId;
+        _scene = id.Length == 0 ? null : ReadScene(id);
+        // 换成别的场景后，原来选中的部件就不是同一个东西了
+        if (SelectedElement == CanvasElement.ScenePart && (_scene?.BaseId != before || _scene?.Parts.Contains(SelectedPart) != true))
+            Select(new(CanvasElement.Scene));
+        RebuildStructure();
+        NotifyScenePart();
+        OnPropertyChanged(nameof(SceneName));
+    }
+
+    private SceneDocument? ReadScene(string id)
+    {
+        if (_unsavedScenes.TryGetValue(id, out string? text)) return SceneDocument.Parse(id, text);
+        try
+        {
+            return SceneThemes.Find(UserDir, id) is { } file ? SceneDocument.Parse(id, File.ReadAllText(file)) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>改当前场景。不是自己的先另存一份并换上；配色等其他设置不变。</summary>
+    private void EditScene(Action<SceneDocument> change)
+    {
+        if (!_loaded || !SceneEditable) return;
+        if (!_scene!.IsOwn)
+        {
+            _scene = _scene.Fork(_scenes.Select(s => s.Name).ToList());
+            _createdScenes.Add(_scene.Id);
+            change(_scene);
+            _unsavedScenes[_scene.Id] = _scene.Text;
+            SetX("scene_theme", _scene.Id, save: false);
+            RebuildSceneChoices();
+            NotifyScene();
+            OnPropertyChanged(nameof(SceneSummary));
+            OnPropertyChanged(nameof(SceneName));
+        }
+        else
+        {
+            change(_scene);
+            _unsavedScenes[_scene.Id] = _scene.Text;
+        }
+        ScheduleSave();
+    }
+
+    /// <summary>保存外观，先写它引用的场景文件：反过来的话，候选窗会短暂找不到场景。</summary>
+    private async Task<(bool Ok, string? Error)> SaveLookAsync(Models.AppearanceSettings settings)
+    {
+        try
+        {
+            foreach (var (id, text) in _unsavedScenes.ToList())
+            {
+                if (ScenesDir is not { } dir) break;
+                await Task.Run(() => WriteScene(dir, id, text));
+                if (_unsavedScenes.TryGetValue(id, out string? now) && ReferenceEquals(now, text)) _unsavedScenes.Remove(id);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (false, "场景文件写入失败：" + ex.Message);
+        }
+        var (ok, error) = await _service.SaveAppearanceAsync(settings);
+        if (ok)
+        {
+            foreach (string id in _droppedScenes.ToList()) DeleteSceneFile(id);
+            _droppedScenes.Clear();
+        }
+        return (ok, error);
+    }
+
+    private static void WriteScene(string dir, string id, string text)
+    {
+        Directory.CreateDirectory(dir);
+        string path = Path.Combine(dir, id + ".json"), tmp = path + ".tmp";
+        File.WriteAllText(tmp, text, new UTF8Encoding(false));
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    private void DeleteSceneFile(string id)
+    {
+        _unsavedScenes.Remove(id);
+        try
+        {
+            if (ScenesDir is { } dir) File.Delete(Path.Combine(dir, id + ".json"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 删不掉只是资源库里多一项，用户可以再删
+        }
+    }
+
+    /// <summary>删掉当前这份自己的场景，换回它原来的场景。</summary>
+    public async Task DeleteSceneAsync()
+    {
+        if (!SceneIsOwn || !SceneEditable) return;
+        string id = _scene!.Id, back = _scene.BaseId;
+        SetX("scene_theme", _scenes.Any(s => s.Id.Equals(back, StringComparison.OrdinalIgnoreCase)) ? back : "", save: false);
+        _unsavedScenes.Remove(id);
+        if (!await SaveNowAsync()) return;
+        DeleteSceneFile(id);
+        ResetHistory();   // 撤销记录里还引用着删掉的场景
+        RebuildSceneChoices();
+    }
+
+    // ---------------------------------------------------------------- 选中的部件
+
+    /// <summary><see cref="SelectedElement"/> 为 ScenePart 时，选中的是哪一个。</summary>
+    public ScenePartId SelectedPart { get; private set; }
+
+    public ScenePartKind PartKind => SelectedElement == CanvasElement.ScenePart ? SelectedPart.Kind : ScenePartKind.None;
+
+    /// <summary>画布上灯光标记的颜色。</summary>
+    public string PartColorOf(ScenePartId part) => _scene?.String(part, "color", "#FFFFFF") ?? "#FFFFFF";
+
+    /// <summary>拖动部件，参数见 <see cref="SceneDocument.Move"/>。</summary>
+    public void MovePart(ScenePartId part, double x, double y, double w, double h)
+    {
+        EditScene(s => s.Move(part, x, y, w, h));
+        NotifyScenePart();
+    }
+
+    private void SetPartShown(ScenePartId part, bool shown)
+    {
+        if (_scene == null || _scene.IsHidden(part) != shown) return;
+        EditScene(s => s.SetHidden(part, !shown));
+        NotifyScenePart();
+    }
+
+    private static readonly string[] PartProperties =
+    {
+        nameof(PartKind), nameof(PartShown), nameof(PartAnchorIndex), nameof(PartColor), nameof(PartStrength), nameof(PartHeight),
+        nameof(PartSize), nameof(PartTilt), nameof(PartTurn), nameof(PartLayerIndex), nameof(PartScaleX), nameof(PartScaleY),
+        nameof(PartFixedSize), nameof(PartProportional), nameof(PartDiameter), nameof(PartLine), nameof(PartOpacity),
+        nameof(PartFront), nameof(PartBack), nameof(SceneDraft),
+    };
+
+    private void NotifyScenePart()
+    {
+        foreach (string name in PartProperties) OnPropertyChanged(name);
+    }
+
+    private double PartNumber(string key, double fallback, int index = -1) => _scene?.Number(SelectedPart, key, fallback, index) ?? fallback;
+
+    /// <summary>改选中部件的一项。控件回传同样的值时什么也不做，免得只是看一眼就另存了一份。</summary>
+    private void SetPart(bool same, Action<SceneDocument, ScenePartId> change)
+    {
+        if (same || PartKind == ScenePartKind.None) return;
+        ScenePartId part = SelectedPart;
+        EditScene(s => change(s, part));
+        NotifyScenePart();
+    }
+
+    private void SetPartNumber(double now, double value, string key, double unit = 1) =>
+        SetPart(double.IsNaN(value) || now == value, (s, p) => s.SetNumber(p, key, Math.Round(value * unit, 4)));
+
+    private void SetPartItem(double now, double value, string key, int index, double unit, params double[] defaults) =>
+        SetPart(double.IsNaN(value) || now == value, (s, p) => s.SetNumber(p, key, index, Math.Round(value * unit, 4), defaults));
+
+    public bool PartShown
+    {
+        get => _scene?.IsHidden(SelectedPart) != true;
+        set
+        {
+            if (PartKind != ScenePartKind.None) SetPartShown(SelectedPart, value);
+        }
+    }
+
+    /// <summary>跟随：0 候选框，1 选中候选。</summary>
+    public int PartAnchorIndex
+    {
+        get => _scene?.String(SelectedPart, "anchor", "panel") == "selected" ? 1 : 0;
+        set => SetPart(value is not (0 or 1) || value == PartAnchorIndex, (s, p) => s.SetString(p, "anchor", value == 1 ? "selected" : "panel"));
+    }
+
+    public string PartColor => PartColorOf(SelectedPart);
+
+    /// <summary>场景的颜色没有不透明度，取色器给的只留前六位。</summary>
+    public void SetPartColor(string hex)
+    {
+        if (Models.AppearanceHex.Normalize(hex) is not { Length: >= 7 } c) return;
+        c = c[..7];
+        SetPart(c.Equals(PartColor, StringComparison.OrdinalIgnoreCase), (s, p) => s.SetString(p, "color", c));
+    }
+
+    /// <summary>灯光亮度，百分比。</summary>
+    public double PartStrength
+    {
+        get => Math.Round(PartNumber("intensity", 1) * 100);
+        set => SetPartNumber(PartStrength, value, "intensity", 0.01);
+    }
+
+    /// <summary>灯光离候选框的高度：越高照得越匀，越低明暗越分明。</summary>
+    public double PartHeight
+    {
+        get => Math.Round(PartNumber("position", 60, 2));
+        set => SetPartItem(PartHeight, value, "position", 2, 1, 0.5, 0, 60);
+    }
+
+    public double PartSize
+    {
+        get => Math.Round(PartNumber("size", 24));
+        set => SetPartNumber(PartSize, value, "size");
+    }
+
+    /// <summary>光环在画面里倾斜；模型前后倾。</summary>
+    public double PartTilt
+    {
+        get => Math.Round(PartKind == ScenePartKind.Model ? PartNumber("rotation", 0, 0) : PartNumber("tilt", 0));
+        set
+        {
+            if (PartKind == ScenePartKind.Model) SetPartItem(PartTilt, value, "rotation", 0, 1, 0, 0, 0);
+            else SetPartNumber(PartTilt, value, "tilt");
+        }
+    }
+
+    /// <summary>每秒转多少度，负数为反方向。</summary>
+    public double PartTurn
+    {
+        get => Math.Round(PartKind == ScenePartKind.Model ? PartNumber("spin", 0, 1) : PartNumber("speed", 0));
+        set
+        {
+            if (PartKind == ScenePartKind.Model) SetPartItem(PartTurn, value, "spin", 1, 1, 0, 0, 0);
+            else SetPartNumber(PartTurn, value, "speed");
+        }
+    }
+
+    /// <summary>模型在候选框的前面还是后面。</summary>
+    public int PartLayerIndex
+    {
+        get => _scene?.String(SelectedPart, "layer", "front") == "back" ? 1 : 0;
+        set => SetPart(value is not (0 or 1) || value == PartLayerIndex, (s, p) => s.SetString(p, "layer", value == 1 ? "back" : "front"));
+    }
+
+    /// <summary>光环和光晕的宽高，相对所跟随的矩形的百分比。</summary>
+    public double PartScaleX
+    {
+        get => PartScale(0);
+        set => SetPartItem(PartScaleX, value, "size", 0, 0.01, 1, 1);
+    }
+
+    public double PartScaleY
+    {
+        get => PartScale(1);
+        set => SetPartItem(PartScaleY, value, "size", 1, 0.01, 1, 1);
+    }
+
+    private double PartScale(int index) =>
+        PartKind is ScenePartKind.Ring or ScenePartKind.Halo ? Math.Round(PartNumber("size", 1, index) * 100) : 100;
+
+    /// <summary>光晕是固定大小，不随候选框变。</summary>
+    public bool PartFixedSize => PartKind == ScenePartKind.Halo && _scene?.Has(SelectedPart, "diameter") == true;
+    public bool PartProportional => PartKind is ScenePartKind.Ring or ScenePartKind.Halo && !PartFixedSize;
+
+    public double PartDiameter
+    {
+        get => Math.Round(PartNumber("diameter", 60));
+        set => SetPart(double.IsNaN(value) || !PartFixedSize || value == PartDiameter, (s, p) => s.SetNumber(p, "diameter", value));
+    }
+
+    public double PartLine
+    {
+        get => PartNumber("width", 1);
+        set => SetPartNumber(PartLine, value, "width");
+    }
+
+    public double PartOpacity
+    {
+        get => Math.Round(PartKind == ScenePartKind.Halo ? PartNumber("opacity", 1) * 100 : 100);
+        set => SetPartNumber(PartOpacity, value, "opacity", 0.01);
+    }
+
+    /// <summary>光环前半圈和后半圈的不透明度。</summary>
+    public double PartFront
+    {
+        get => Math.Round(PartNumber("opacity", 1, 1) * 100);
+        set => SetPartItem(PartFront, value, "opacity", 1, 0.01, 1, 1);
+    }
+
+    public double PartBack
+    {
+        get => Math.Round(PartNumber("opacity", 1, 0) * 100);
+        set => SetPartItem(PartBack, value, "opacity", 0, 0.01, 1, 1);
+    }
+}
