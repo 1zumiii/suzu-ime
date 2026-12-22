@@ -16,6 +16,7 @@ namespace fs = std::filesystem;
 namespace {
 
 int g_failures = 0;
+fs::path g_fixtures;
 #define CHECK(cond)                                                                            \
     do {                                                                                       \
         if (!(cond)) { std::fprintf(stderr, "%s:%d: 检查失败：%s\n", __FILE__, __LINE__, #cond); g_failures++; } \
@@ -198,6 +199,22 @@ void test_view(const fs::path & shared, const fs::path & user) {
     CHECK(!b.key('a').handled);
 }
 
+// 简繁用随包的那份词典：改了格式或文件名，这里就查不到
+void test_traditional(const fs::path & shared, const fs::path & user) {
+    write_shared(shared, "头发\ttou fa\t900\n");
+    fs::copy(g_fixtures.parent_path().parent_path().parent_path() / "shared" / "opencc", shared / "opencc", fs::copy_options::recursive);
+    write_text(shared / "mini.schema.yaml", read_text(shared / "mini.schema.yaml") +
+               "traditionalize: {option_name: traditionalization, opencc_config: s2t.json}\n"
+               "__patch:\n  engine/filters: [simplifier@traditionalize]\n");
+    Box b(shared, user);
+    CHECK(b.type("toufa").at("头发") == 0);
+    b.key(kEsc);
+    const SuzuSnapshot * p = nullptr;
+    CHECK(suzu_session_set_option(b.s, "traditionalization", true, &p) == SUZU_OK);
+    suzu_snapshot_release(p);
+    CHECK(b.pick("toufa", "頭髮").commit == "頭髮");                // 整词，不是逐字
+}
+
 void test_learning(const fs::path & shared, const fs::path & user) {
     {
         Box b(shared, user);
@@ -260,7 +277,6 @@ int count_of(const std::string & text, const std::string & word) {   // 用户�
     return n;
 }
 
-fs::path g_fixtures;
 
 // 导入旧用户词库。样本由真正的 LevelDB 写出，不需要旧引擎
 void test_legacy(const fs::path & shared, const fs::path & user) {
@@ -509,7 +525,7 @@ int main(int argc, char ** argv) {
     fs::remove_all(root, ec);
     struct Case { const char * name; void (*run)(const fs::path &, const fs::path &); };
     const std::vector<Case> cases = {
-        {"view", test_view}, {"learning", test_learning}, {"deleted", test_deleted}, {"legacy", test_legacy}, {"sync", test_sync},
+        {"view", test_view}, {"traditional", test_traditional}, {"learning", test_learning}, {"deleted", test_deleted}, {"legacy", test_legacy}, {"sync", test_sync},
         {"update", test_update}, {"packs", test_packs}, {"kept", test_kept}, {"startup", test_startup},
     };
     for (const Case & c : cases) {

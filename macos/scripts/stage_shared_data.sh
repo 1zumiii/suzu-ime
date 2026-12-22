@@ -121,7 +121,7 @@ for d in opencc en_dicts; do
     cp -R "$RIME_CONFIG_DIR/$d" "$STAGE_TMP/$d"
   fi
 done
-# 补齐简繁转换 OpenCC 数据（s2t.json + STCharacters/STPhrases.ocd2）
+# 补齐简繁转换 OpenCC 数据（s2t.json + STCharacters/STPhrases.txt）
 if [[ -d "$REPO_ROOT/shared/opencc" ]]; then
   mkdir -p "$STAGE_TMP/opencc"
   for f in "$REPO_ROOT/shared/opencc/"*; do
