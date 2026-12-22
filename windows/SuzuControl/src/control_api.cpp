@@ -376,6 +376,24 @@ void suzu_win_control_set_scene_draft(const char* id_utf8, const char* json_utf8
   }
 }
 
+int32_t suzu_win_control_check_model(const uint8_t* data, int32_t size, char* out_error, int32_t capacity) {
+  if (out_error == nullptr || capacity <= 0) return SUZU_CONTROL_INVALID_ARGUMENT;
+  out_error[0] = '\0';
+  try {
+    suzu::render::Mesh mesh;
+    std::string error;
+    if (data != nullptr && size > 0 && suzu::render::LoadGlbMesh(data, static_cast<size_t>(size), mesh, error)) {
+      return SUZU_CONTROL_OK;
+    }
+    const size_t n = std::min(error.size(), static_cast<size_t>(capacity) - 1);
+    std::memcpy(out_error, error.data(), n);
+    out_error[n] = '\0';
+    return SUZU_CONTROL_INVALID_ARGUMENT;
+  } catch (...) {
+    return SUZU_CONTROL_INTERNAL_ERROR;
+  }
+}
+
 int32_t suzu_win_control_render_preview(
     const char* appearance_json_utf8,
     const char* user_dir_utf8,

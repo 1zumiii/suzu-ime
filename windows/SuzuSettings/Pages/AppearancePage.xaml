@@ -9,6 +9,8 @@
         <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="Undo_Invoked" />
         <KeyboardAccelerator Key="Y" Modifiers="Control" Invoked="Redo_Invoked" />
         <KeyboardAccelerator Key="Z" Modifiers="Control,Shift" Invoked="Redo_Invoked" />
+        <KeyboardAccelerator Key="D" Modifiers="Control" Invoked="Duplicate_Invoked" />
+        <KeyboardAccelerator Key="Delete" Invoked="Delete_Invoked" />
     </Page.KeyboardAccelerators>
     <Grid x:Name="Root" ColumnSpacing="12" SizeChanged="Root_SizeChanged">
         <Grid.RowDefinitions>

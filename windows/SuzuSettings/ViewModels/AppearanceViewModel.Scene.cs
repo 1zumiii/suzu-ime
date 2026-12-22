@@ -70,7 +70,7 @@ public sealed partial class AppearanceViewModel
     /// <summary>正按场景显示。此时描边和阴影由场景决定，对应的设置不显示。</summary>
     public bool SceneActive => T("scene_theme").Length > 0 && !SceneFailed;
     public bool SceneInactive => !SceneActive;
-    public bool SceneMoves => SceneActive && CurrentScene?.HasMotion == true;
+    public bool SceneMoves => SceneActive && (_scene is { } s ? SceneThemes.Read(s.Text, s.Id) : CurrentScene)?.HasMotion == true;
 
     /// <summary>用户改过场景的颜色，可以恢复。</summary>
     public bool SceneRecolored => SceneActive && F("scene_custom_colors");

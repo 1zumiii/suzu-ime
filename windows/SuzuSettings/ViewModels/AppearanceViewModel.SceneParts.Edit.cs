@@ -1,0 +1,90 @@
+using SuzuSettings.Models;
+using SuzuSettings.Services;
+
+namespace SuzuSettings.ViewModels;
+
+/// <summary>新增、复制和删除场景里的部件，导入模型。都能撤销。</summary>
+public sealed partial class AppearanceViewModel
+{
+    /// <summary>新增一个灯光、光环或光晕，放在看得见的默认位置并选中它。</summary>
+    public void AddPart(ScenePartKind kind) => AddPart(kind, s => s.Add(kind));
+
+    /// <summary>新增一个模型。file 是场景目录或安装目录里的 .glb 文件名。</summary>
+    public void AddModel(string file, string name) => AddPart(ScenePartKind.Model, s => s.AddModel(file, name));
+
+    /// <summary>导入一个 .glb 并放进场景。check 由引擎检查内容，返回 null 表示可用，否则是原因。</summary>
+    public async Task ImportModelAsync(string path, Func<byte[], string?> check)
+    {
+        if (!CanAdd(ScenePartKind.Model) || ScenesDir is not { } dir) return;
+        const string title = "模型没有导入";
+        try
+        {
+            if (new FileInfo(path).Length > SceneModels.MaxBytes)
+            {
+                Feedback.Show(FeedbackSeverity.Error, title, "文件太大，最多 8 MB。");
+                return;
+            }
+            var (file, reason) = await RunSkinJobAsync(() => Task.Run(() =>
+            {
+                byte[] bytes = File.ReadAllBytes(path);
+                return check(bytes) is { } why ? ("", why) : (SceneModels.Save(dir, bytes), "");
+            }));
+            if (file.Length == 0)
+            {
+                Feedback.Show(FeedbackSeverity.Error, title, SceneModels.Explain(reason));
+                return;
+            }
+            string name = Path.GetFileNameWithoutExtension(path).Trim();
+            AddModel(file, name.Length > 40 ? name[..40] : name);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Feedback.Show(FeedbackSeverity.Error, title, ex.Message);
+        }
+    }
+
+    public void DuplicatePart()
+    {
+        if (PartKind is var kind && kind == ScenePartKind.None) return;
+        ScenePartId part = SelectedPart;
+        AddPart(kind, s => s.Duplicate(part));
+    }
+
+    public void DeletePart()
+    {
+        if (PartKind == ScenePartKind.None || !SceneEditable) return;
+        ScenePartId part = SelectedPart;
+        Select(new(CanvasElement.Scene));   // 后面的部件序号会前移，先放开选择
+        EditScene(s => s.Delete(part));
+        PartsChanged();
+    }
+
+    private void AddPart(ScenePartKind kind, Func<SceneDocument, ScenePartId> add)
+    {
+        if (!CanAdd(kind)) return;
+        ScenePartId added = default;
+        EditScene(s => added = add(s));
+        if (added.Kind == ScenePartKind.None) return;
+        PartsChanged();
+        Select(new(CanvasElement.ScenePart, added));
+    }
+
+    private bool CanAdd(ScenePartKind kind)
+    {
+        if (!SceneEditable)
+        {
+            if (!SkinBusy) Feedback.Show(FeedbackSeverity.Informational, "还没有场景", "先在资源库里选一个场景，再往里添加。");
+            return false;
+        }
+        int max = SceneDocument.Limit(kind);
+        if (_scene!.Parts.Count(p => p.Kind == kind) < max) return true;
+        Feedback.Show(FeedbackSeverity.Informational, $"{SceneDocument.KindName(kind)}已经有 {max} 个", "隐藏的也算在内。删掉一个再添加。");
+        return false;
+    }
+
+    private void PartsChanged()
+    {
+        RebuildStructure();
+        NotifyScenePart();
+    }
+}

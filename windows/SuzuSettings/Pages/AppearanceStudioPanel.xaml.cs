@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SuzuSettings.Models;
+using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
 
 namespace SuzuSettings.Pages;
@@ -65,6 +66,30 @@ public sealed partial class AppearanceStudioPanel : UserControl
     private void Preset_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: AppearancePreset preset }) ViewModel?.ApplyPresetCommand.Execute(preset);
+    }
+
+    private void AddPart_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string kind }) ViewModel?.AddPart(Enum.Parse<ScenePartKind>(kind));
+    }
+
+    private void AddModel_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem { Tag: string file } item) ViewModel?.AddModel(file, item.Text);
+    }
+
+    private async void ImportModel_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || WindowPickerService.Shared is not { } pickers) return;
+        try
+        {
+            if (await pickers.PickModelAsync() is string path) await vm.ImportModelAsync(path, NativePreviewRenderer.CheckModel);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError($"导入模型失败：{ex}");
+            vm.ReportError("模型没有导入", ex.Message);
+        }
     }
 
     private async void Add_Click(object sender, RoutedEventArgs e)

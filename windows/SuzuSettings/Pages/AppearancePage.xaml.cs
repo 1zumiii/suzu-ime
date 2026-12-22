@@ -110,10 +110,25 @@ public sealed partial class AppearancePage : Page
     private void Redo_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) =>
         args.Handled = RunHistory(ViewModel?.RedoCommand);
 
+    private void Duplicate_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) =>
+        args.Handled = RunPart(vm => vm.DuplicatePart());
+
+    private void Delete_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) =>
+        args.Handled = RunPart(vm => vm.DeletePart());
+
+    private bool RunPart(Action<AppearanceViewModel> action)
+    {
+        if (Typing || ViewModel is not { SelectedElement: CanvasElement.ScenePart } vm) return false;
+        action(vm);
+        return true;
+    }
+
     /// <summary>正在输入框里打字时，把快捷键留给输入框自己。</summary>
+    private bool Typing => FocusManager.GetFocusedElement(XamlRoot) is TextBox;
+
     private bool RunHistory(System.Windows.Input.ICommand? command)
     {
-        if (command is null || FocusManager.GetFocusedElement(XamlRoot) is TextBox) return false;
+        if (command is null || Typing) return false;
         if (command.CanExecute(null)) command.Execute(null);
         return true;
     }

@@ -105,6 +105,16 @@ public sealed class WindowPickerService : IPickerService
         return picked?.Path;
     }
 
+    /// <summary>往场景里导入 3D 模型。</summary>
+    public async Task<string?> PickModelAsync()
+    {
+        var picker = new FileOpenPicker();
+        InitializeWithWindow.Initialize(picker, WindowHandle);
+        picker.FileTypeFilter.Add(".glb");
+        var picked = await picker.PickSingleFileAsync();
+        return picked?.Path;
+    }
+
     /// <summary>导入外观包（.zip）。</summary>
     public async Task<string?> PickThemeOpenFileAsync()
     {

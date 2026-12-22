@@ -45,6 +45,30 @@ public sealed partial class AppearanceInspector : UserControl
 
     private void PartColor_ColorPicked(object? sender, string hex) => ViewModel?.SetPartColor(hex);
 
+    // 焦点离开的当下就提交。TwoWay 绑定要等 LostFocus，那时可能已经选中了别的部件，名字会写错地方
+    private void PartName_LosingFocus(UIElement sender, Microsoft.UI.Xaml.Input.LosingFocusEventArgs args)
+    {
+        if (ViewModel is { } vm && sender is TextBox box) vm.PartName = box.Text;
+    }
+
+    private void SceneName_LosingFocus(UIElement sender, Microsoft.UI.Xaml.Input.LosingFocusEventArgs args)
+    {
+        if (ViewModel is { } vm && sender is TextBox box) vm.SceneName = box.Text;
+    }
+
+    /// <summary>按回车即提交：把焦点移出输入框。</summary>
+    private void Name_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key != Windows.System.VirtualKey.Enter) return;
+        e.Handled = true;
+        Microsoft.UI.Xaml.Input.FocusManager.TryMoveFocus(Microsoft.UI.Xaml.Input.FocusNavigationDirection.Next,
+            new Microsoft.UI.Xaml.Input.FindNextElementOptions { SearchRoot = XamlRoot.Content });
+    }
+
+    private void DuplicatePart_Click(object sender, RoutedEventArgs e) => ViewModel?.DuplicatePart();
+
+    private void DeletePart_Click(object sender, RoutedEventArgs e) => ViewModel?.DeletePart();
+
     private async void DeleteScene_Click(object sender, RoutedEventArgs e)
     {
         if (ViewModel is not { } vm) return;

@@ -55,9 +55,10 @@ public sealed partial class AppearanceViewModel
         string id = T("scene_theme");
         if (!reload && string.Equals(_scene?.Id ?? "", id, StringComparison.OrdinalIgnoreCase)) return;
         string? before = _scene?.BaseId;
+        int count = _scene?.Parts.Count ?? 0;
         _scene = id.Length == 0 ? null : ReadScene(id);
-        // 换成别的场景后，原来选中的部件就不是同一个东西了
-        if (SelectedElement == CanvasElement.ScenePart && (_scene?.BaseId != before || _scene?.Parts.Contains(SelectedPart) != true))
+        // 换成别的场景，或者撤销了增删之后，同一个序号就不是原来那个部件了
+        if (SelectedElement == CanvasElement.ScenePart && (_scene?.BaseId != before || _scene?.Parts.Count != count || _scene?.Parts.Contains(SelectedPart) != true))
             Select(new(CanvasElement.Scene));
         RebuildStructure();
         NotifyScenePart();
@@ -157,6 +158,7 @@ public sealed partial class AppearanceViewModel
         if (!await SaveNowAsync()) return;
         DeleteSceneFile(id);
         ResetHistory();   // 撤销记录里还引用着删掉的场景
+        PruneModels();
         RebuildSceneChoices();
     }
 
@@ -184,8 +186,16 @@ public sealed partial class AppearanceViewModel
         NotifyScenePart();
     }
 
+    /// <summary>清理没有场景在用的已导入模型。只在没有撤销记录时做，撤销可能还要用到它们。</summary>
+    private void PruneModels()
+    {
+        if (ScenesDir is { } dir && _undo.Count == 0 && _redo.Count == 0) SceneModels.Prune(dir, _unsavedScenes.Values);
+    }
+
     private static readonly string[] PartProperties =
     {
+        nameof(PartName), nameof(PartArc), nameof(PartHasArc), nameof(PartTrail),
+        nameof(SceneMoves), nameof(HasMotionSettings), nameof(NoMotionSettings),
         nameof(PartKind), nameof(PartShown), nameof(PartAnchorIndex), nameof(PartColor), nameof(PartStrength), nameof(PartHeight),
         nameof(PartSize), nameof(PartTilt), nameof(PartTurn), nameof(PartLayerIndex), nameof(PartScaleX), nameof(PartScaleY),
         nameof(PartFixedSize), nameof(PartProportional), nameof(PartDiameter), nameof(PartLine), nameof(PartOpacity),
@@ -213,6 +223,23 @@ public sealed partial class AppearanceViewModel
 
     private void SetPartItem(double now, double value, string key, int index, double unit, params double[] defaults) =>
         SetPart(double.IsNaN(value) || now == value, (s, p) => s.SetNumber(p, key, index, Math.Round(value * unit, 4), defaults));
+
+    /// <summary>部件的名字；清空就按种类和序号叫。</summary>
+    public string PartName
+    {
+        get => PartKind != ScenePartKind.None && _scene?.Parts.Contains(SelectedPart) == true ? _scene.NameOf(SelectedPart) : "";
+        set
+        {
+            string name = (value ?? "").Trim();
+            SetPart(name == PartName, (s, p) =>
+            {
+                if (name.Length == 0) s.Remove(p, "name");
+                else s.SetString(p, "name", name);
+            });
+            RebuildStructure();
+            OnPropertyChanged(nameof(PartName));   // 去掉了首尾空格或清空时，让输入框显示实际的名字
+        }
+    }
 
     public bool PartShown
     {
@@ -319,6 +346,22 @@ public sealed partial class AppearanceViewModel
     {
         get => PartNumber("width", 1);
         set => SetPartNumber(PartLine, value, "width");
+    }
+
+    /// <summary>光环每一段的长度，360 度是整圈。画成刻度的光环没有长度。</summary>
+    public double PartArc
+    {
+        get => Math.Round(PartNumber("arc", 360));
+        set => SetPartNumber(PartArc, value, "arc");
+    }
+
+    public bool PartHasArc => PartKind == ScenePartKind.Ring && PartNumber("ticks", 0) == 0;
+
+    /// <summary>光环沿转动方向的后面逐渐变淡，像流星。</summary>
+    public bool PartTrail
+    {
+        get => _scene?.Flag(SelectedPart, "trail") == true;
+        set => SetPart(value == PartTrail, (s, p) => s.SetFlag(p, "trail", value));
     }
 
     public double PartOpacity

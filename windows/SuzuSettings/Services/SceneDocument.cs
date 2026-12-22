@@ -45,8 +45,11 @@ public sealed partial class SceneDocument
     {
         Id = id;
         _root = root;
-        Parts = Lists.SelectMany(l => Enumerable.Range(0, (root[l.Key] as JsonArray)?.Count ?? 0).Select(i => new ScenePartId(l.Kind, i))).ToList();
+        Parts = ListParts();
     }
+
+    private IReadOnlyList<ScenePartId> ListParts() =>
+        Lists.SelectMany(l => Enumerable.Range(0, (_root[l.Key] as JsonArray)?.Count ?? 0).Select(i => new ScenePartId(l.Kind, i))).ToList();
 
     /// <summary>不含扩展名的文件名。</summary>
     public string Id { get; }
@@ -57,8 +60,8 @@ public sealed partial class SceneDocument
     /// <summary>由哪个场景改来；不是改来的就是它自己。</summary>
     public string BaseId => OwnId().Match(Id) is { Success: true } m ? m.Groups[1].Value : Id;
 
-    /// <summary>全部部件，含隐藏的。编辑只改部件的内容，不增减，所以固定不变。</summary>
-    public IReadOnlyList<ScenePartId> Parts { get; }
+    /// <summary>全部部件，含隐藏的。</summary>
+    public IReadOnlyList<ScenePartId> Parts { get; private set; }
 
     public string Name
     {
@@ -98,6 +101,81 @@ public sealed partial class SceneDocument
 
     public static string KindName(ScenePartKind kind) => Lists.First(l => l.Kind == kind).Name;
 
+    /// <summary>每种最多几个，与引擎 scene_theme.cpp 相同。</summary>
+    public static int Limit(ScenePartKind kind) => kind == ScenePartKind.Light ? 4 : 8;
+
+    /// <summary>新增一个灯光、光环或光晕，给一套在任何场景里都看得出来的默认值。</summary>
+    public ScenePartId Add(ScenePartKind kind) => Append(kind, kind switch
+    {
+        ScenePartKind.Light => new JsonObject
+        {
+            ["position"] = Array(0.5, -0.4, 60), ["size"] = Array(60, 0), ["color"] = "#FFE2B0", ["intensity"] = 0.8,
+        },
+        ScenePartKind.Ring => new JsonObject
+        {
+            ["position"] = Array(0.5, 0.5), ["size"] = Array(1.15, 2.2), ["tilt"] = -2, ["width"] = 1.5,
+            ["color"] = "#E5C687", ["opacity"] = Array(0.5, 0.9),
+        },
+        ScenePartKind.Halo => new JsonObject
+        {
+            ["position"] = Array(0.5, 0.5), ["size"] = Array(1.3, 2.2), ["color"] = "#9D8ED1", ["opacity"] = 0.5,
+        },
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    });
+
+    /// <summary>新增一个模型，悬在上边正中，慢慢自转。</summary>
+    public ScenePartId AddModel(string file, string name)
+    {
+        var o = new JsonObject
+        {
+            ["file"] = file, ["position"] = Array(0.5, 0), ["offset"] = Array(0, -12), ["size"] = 36,
+            ["rotation"] = Array(12, 0, 0), ["spin"] = Array(0, 40, 0),
+        };
+        if (name.Length > 0) o["name"] = name;
+        return Append(ScenePartKind.Model, o);
+    }
+
+    /// <summary>复制一个，往右错开一点，免得和原来的完全重合。</summary>
+    public ScenePartId Duplicate(ScenePartId part)
+    {
+        if (At(part)?.DeepClone() is not JsonObject copy) return default;
+        ScenePartId added = Append(part.Kind, copy);
+        string name = String(part, "name", "").Trim();
+        if (name.Length > 0) SetString(added, "name", name + " 副本");
+        double dx = Number(added, "offset", 0, 0) + 14;
+        if (part.Kind == ScenePartKind.Model || (part.Kind == ScenePartKind.Halo && Has(part, "diameter")))
+            SetNumber(added, "offset", 0, Distance(dx), 0, 0);
+        else if (part.Kind == ScenePartKind.Light)
+            SetNumber(added, "position", 0, Ratio(Number(added, "position", 0.5, 0) + 0.06, -4, 5), 0.5, 0, 60);
+        else
+            SetNumber(added, "position", 0, Ratio(Number(added, "position", 0.5, 0) + 0.03, -1, 2), 0.5, 0.5);
+        return added;
+    }
+
+    public void Delete(ScenePartId part)
+    {
+        if (At(part) is not { } o) return;
+        ((JsonArray)o.Parent!).RemoveAt(part.Index);
+        Changed();
+    }
+
+    private ScenePartId Append(ScenePartKind kind, JsonObject part)
+    {
+        string key = Lists.First(l => l.Kind == kind).Key;
+        if (_root[key] is not JsonArray list) _root[key] = list = new JsonArray();
+        list.Add((JsonNode)part);
+        Changed();
+        return new(kind, list.Count - 1);
+    }
+
+    private void Changed()
+    {
+        _text = null;
+        Parts = ListParts();
+    }
+
+    private static JsonArray Array(params double[] values) => new(values.Select(v => (JsonNode)JsonValue.Create(v)).ToArray());
+
     /// <summary>主题里起的名字；没有就按种类和序号叫，例如“灯光 2”。</summary>
     public string NameOf(ScenePartId part)
     {
@@ -107,12 +185,8 @@ public sealed partial class SceneDocument
         return Parts.Count(p => p.Kind == part.Kind) > 1 ? $"{kind} {part.Index + 1}" : kind;
     }
 
-    public bool IsHidden(ScenePartId part) => At(part)?["hidden"] is JsonValue v && v.TryGetValue(out bool b) && b;
-
-    public void SetHidden(ScenePartId part, bool hidden)
-    {
-        if (At(part) is { } o) Set(o, "hidden", hidden ? true : null);
-    }
+    public bool IsHidden(ScenePartId part) => Flag(part, "hidden");
+    public void SetHidden(ScenePartId part, bool hidden) => SetFlag(part, "hidden", hidden);
 
     public string String(ScenePartId part, string key, string fallback) =>
         At(part)?[key] is JsonValue v && v.TryGetValue(out string? s) ? s : fallback;
@@ -146,8 +220,15 @@ public sealed partial class SceneDocument
 
     public void SetNumbers(ScenePartId part, string key, params double[] values)
     {
-        if (At(part) is { } o) Set(o, key, new JsonArray(values.Select(v => (JsonNode)JsonValue.Create(v)).ToArray()));
+        if (At(part) is { } o) Set(o, key, Array(values));
     }
+
+    public void SetFlag(ScenePartId part, string key, bool on)
+    {
+        if (At(part) is { } o) Set(o, key, on ? true : null);
+    }
+
+    public bool Flag(ScenePartId part, string key) => At(part)?[key] is JsonValue v && v.TryGetValue(out bool b) && b;
 
     public void Remove(ScenePartId part, string key)
     {

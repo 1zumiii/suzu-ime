@@ -27,11 +27,21 @@
                              Style="{StaticResource SegmentRadioButtonStyle}" Checked="Tab_Checked" />
             </StackPanel>
             <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Padding="8,6"
-                    AutomationProperties.Name="添加图片" ToolTipService.ToolTip="添加图片"
+                    AutomationProperties.Name="添加" ToolTipService.ToolTip="添加"
                     IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
                 <FontIcon Glyph="&#xE710;" FontSize="14" />
                 <Button.Flyout>
                     <MenuFlyout>
+                        <MenuFlyoutItem Text="灯光" Tag="Light" Click="AddPart_Click" />
+                        <MenuFlyoutItem Text="光环" Tag="Ring" Click="AddPart_Click" />
+                        <MenuFlyoutItem Text="光晕" Tag="Halo" Click="AddPart_Click" />
+                        <MenuFlyoutSubItem Text="3D 模型">
+                            <MenuFlyoutItem Text="金色晶体" Tag="crystal.glb" Click="AddModel_Click" />
+                            <MenuFlyoutItem Text="紫色宝石" Tag="faceted_gem.glb" Click="AddModel_Click" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="导入 .glb…" Click="ImportModel_Click" />
+                        </MenuFlyoutSubItem>
+                        <MenuFlyoutSeparator />
                         <MenuFlyoutItem Text="背景图片…" Tag="Background" Click="Add_Click" />
                         <MenuFlyoutItem Text="小挂件…" Tag="Widget" Click="Add_Click" />
                         <MenuFlyoutItem Text="边缘装饰…" Tag="Frame" Click="Add_Click" />

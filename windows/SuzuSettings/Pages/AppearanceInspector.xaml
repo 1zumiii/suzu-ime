@@ -51,7 +51,7 @@
                     </StackPanel>
                     <StackPanel Spacing="14" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneIsOwn), Mode=OneWay}">
                         <ui:SettingRow Title="场景名称">
-                            <TextBox MaxLength="40" Text="{x:Bind ViewModel.SceneName, Mode=TwoWay}" />
+                            <TextBox MaxLength="40" Text="{x:Bind ViewModel.SceneName, Mode=OneWay}" LosingFocus="SceneName_LosingFocus" KeyDown="Name_KeyDown" />
                         </ui:SettingRow>
                         <Button Content="删除这个场景…" Padding="10,4" FontSize="12" HorizontalAlignment="Right" Click="DeleteScene_Click" />
                     </StackPanel>
@@ -61,6 +61,9 @@
                 <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch" IsEnabled="{x:Bind ViewModel.SceneEditable, Mode=OneWay}"
                                 Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'ScenePart'), Mode=OneWay}">
                     <StackPanel Spacing="14">
+                        <ui:SettingRow Title="名称">
+                            <TextBox MaxLength="40" Text="{x:Bind ViewModel.PartName, Mode=OneWay}" LosingFocus="PartName_LosingFocus" KeyDown="Name_KeyDown" />
+                        </ui:SettingRow>
                         <ui:SettingRow Title="显示">
                             <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PartShown, Mode=TwoWay}" />
                         </ui:SettingRow>
@@ -92,6 +95,12 @@
                             <ui:SliderRow Title="前半圈不透明度" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.PartFront, Mode=TwoWay}" />
                             <ui:SliderRow Title="后半圈不透明度" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.PartBack, Mode=TwoWay}" />
                         </StackPanel>
+                        <StackPanel Spacing="14" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartHasArc), Mode=OneWay}">
+                            <ui:SliderRow Title="弧长（360 为整圈）" Minimum="10" Maximum="360" Step="5" Unit="°" Value="{x:Bind ViewModel.PartArc, Mode=TwoWay}" />
+                            <ui:SettingRow Title="拖尾">
+                                <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PartTrail, Mode=TwoWay}" />
+                            </ui:SettingRow>
+                        </StackPanel>
                         <StackPanel Spacing="14" Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Model Ring'), Mode=OneWay}">
                             <ui:SliderRow Title="倾斜" Minimum="-90" Maximum="90" Step="1" Unit="°" Value="{x:Bind ViewModel.PartTilt, Mode=TwoWay}" />
                             <ui:SliderRow Title="每秒转动" Minimum="-180" Maximum="180" Step="1" Unit="°" Value="{x:Bind ViewModel.PartTurn, Mode=TwoWay}" />
@@ -103,6 +112,10 @@
                             </ComboBox>
                         </ui:SettingRow>
                         <TextBlock Text="在画布上拖动可调整位置。" Style="{StaticResource CardDescriptionStyle}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                            <Button Content="复制" Padding="10,4" FontSize="12" Click="DuplicatePart_Click" ToolTipService.ToolTip="复制（Ctrl+D）" />
+                            <Button Content="删除" Padding="10,4" FontSize="12" Click="DeletePart_Click" ToolTipService.ToolTip="删除（Delete）" />
+                        </StackPanel>
                     </StackPanel>
                 </ContentControl>
 

@@ -75,6 +75,9 @@ public static class NativePreviewRenderer
     private delegate int PreviewPartsFn([Out] NativeScenePart[]? parts, int capacity);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int CheckModelFn(byte[] data, int size, byte[] error, int capacity);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void SceneDraftFn(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string idUtf8,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string jsonUtf8);
@@ -85,7 +88,7 @@ public static class NativePreviewRenderer
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void ReleasePreviewFn();
 
-    private static readonly Lazy<(RenderPreviewFn? Render, FreeBytesFn? Free, ReleasePreviewFn? Release, PreviewRegionsFn? Regions, PreviewPartsFn? Parts, SceneDraftFn? Draft)> NativeApi = new(LoadNative);
+    private static readonly Lazy<(RenderPreviewFn? Render, FreeBytesFn? Free, ReleasePreviewFn? Release, PreviewRegionsFn? Regions, PreviewPartsFn? Parts, SceneDraftFn? Draft, CheckModelFn? Check)> NativeApi = new(LoadNative);
 
     public static bool IsAvailable => NativeApi.Value.Render is not null && NativeApi.Value.Free is not null;
 
@@ -104,6 +107,15 @@ public static class NativePreviewRenderer
         s_draft = draft;
     }
 
+    /// <summary>引擎能不能用这个 .glb：可以时返回 null，否则是原因（英文，见 SceneModels.Explain）。</summary>
+    public static string? CheckModel(byte[] bytes)
+    {
+        if (NativeApi.Value.Check is not { } check) return "engine unavailable";
+        var error = new byte[256];
+        if (check(bytes, bytes.Length, error, error.Length) == SuzuControlOk) return null;
+        return System.Text.Encoding.UTF8.GetString(error, 0, Math.Max(0, Array.IndexOf(error, (byte)0)));
+    }
+
     public static bool TryRender(
         string appearanceJson,
         string? userDir,
@@ -113,7 +125,7 @@ public static class NativePreviewRenderer
         out NativePreviewFrame? frame)
     {
         frame = null;
-        var (render, free, _, regions, parts, _) = NativeApi.Value;
+        var (render, free, _, regions, parts, _, _) = NativeApi.Value;
         if (render is null || free is null || string.IsNullOrWhiteSpace(appearanceJson))
             return false;
 
@@ -186,7 +198,7 @@ public static class NativePreviewRenderer
     private static T? Export<T>(nint handle, string name) where T : Delegate =>
         NativeLibrary.TryGetExport(handle, name, out nint ptr) ? Marshal.GetDelegateForFunctionPointer<T>(ptr) : null;
 
-    private static (RenderPreviewFn?, FreeBytesFn?, ReleasePreviewFn?, PreviewRegionsFn?, PreviewPartsFn?, SceneDraftFn?) LoadNative()
+    private static (RenderPreviewFn?, FreeBytesFn?, ReleasePreviewFn?, PreviewRegionsFn?, PreviewPartsFn?, SceneDraftFn?, CheckModelFn?) LoadNative()
     {
         string[] candidates =
         {
@@ -204,10 +216,11 @@ public static class NativePreviewRenderer
                     Export<ReleasePreviewFn>(handle, "suzu_win_control_release_preview"),
                     Export<PreviewRegionsFn>(handle, "suzu_win_control_preview_regions"),
                     Export<PreviewPartsFn>(handle, "suzu_win_control_preview_scene_parts"),
-                    Export<SceneDraftFn>(handle, "suzu_win_control_set_scene_draft"));
+                    Export<SceneDraftFn>(handle, "suzu_win_control_set_scene_draft"),
+                    Export<CheckModelFn>(handle, "suzu_win_control_check_model"));
             }
             NativeLibrary.Free(handle);
         }
-        return (null, null, null, null, null, null);
+        return (null, null, null, null, null, null, null);
     }
 }

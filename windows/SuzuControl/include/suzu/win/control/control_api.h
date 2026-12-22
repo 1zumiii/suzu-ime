@@ -147,6 +147,14 @@ SUZU_WIN_CONTROL_API void suzu_win_control_set_scene_draft(
     const char* id_utf8,
     const char* json_utf8);
 
+// Checks that a .glb can be used as a scene model. Returns SUZU_CONTROL_OK, or SUZU_CONTROL_INVALID_ARGUMENT
+// with the reason (English, always NUL-terminated) in out_error.
+SUZU_WIN_CONTROL_API int32_t suzu_win_control_check_model(
+    const uint8_t* data,
+    int32_t size,
+    char* out_error,
+    int32_t capacity);
+
 #ifdef __cplusplus
 }
 #endif

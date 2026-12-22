@@ -55,6 +55,7 @@
     <Compile Include="..\SuzuSettings\Services\GalleryCli.cs" Link="Linked\Services\GalleryCli.cs" />
     <Compile Include="..\SuzuSettings\Services\ShuangpinState.cs" Link="Linked\Services\ShuangpinState.cs" />
     <Compile Include="..\SuzuSettings\Services\SceneThemes.cs" Link="Linked\Services\SceneThemes.cs" />
+    <Compile Include="..\SuzuSettings\Services\SceneModels.cs" Link="Linked\Services\SceneModels.cs" />
     <Compile Include="..\SuzuSettings\Services\SceneDocument.cs" Link="Linked\Services\SceneDocument.cs" />
     <Compile Include="..\SuzuSettings\Services\DefaultTheme.cs" Link="Linked\Services\DefaultTheme.cs" />
   </ItemGroup>

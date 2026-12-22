@@ -185,6 +185,127 @@ public sealed class SceneEditTests : IDisposable
     }
 
     [Fact]
+    public async Task Parts_can_be_added_duplicated_and_deleted_with_undo()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        int before = vm.Structure.Count;
+        foreach (ScenePartKind kind in new[] { ScenePartKind.Light, ScenePartKind.Ring, ScenePartKind.Halo })
+        {
+            vm.AddPart(kind);
+            Assert.Equal(kind, vm.PartKind);
+            Assert.Equal(vm.Selected, vm.Structure[vm.SelectedElementIndex].Target);
+            await vm.PendingSave;
+        }
+        vm.AddModel("crystal.glb", "金色晶体");
+        Assert.Equal(("金色晶体", before + 4), (vm.PartName, vm.Structure.Count));
+        await vm.PendingSave;
+        Assert.Equal(new[] { 3, 2, 2, 1 }, new[] { ScenePartKind.Light, ScenePartKind.Model, ScenePartKind.Ring, ScenePartKind.Halo }
+            .Select(k => Saved().Parts.Count(p => p.Kind == k)));
+
+        vm.DuplicatePart();
+        Assert.Equal("金色晶体 副本", vm.PartName);
+        await vm.PendingSave;
+        Assert.Equal((14, -12), (Saved().Number(vm.SelectedPart, "offset", 0, 0), Saved().Number(vm.SelectedPart, "offset", 0, 1)));
+
+        // 删掉前面的，后面的序号前移；撤销后原样回来，也不会选错部件
+        vm.Select(new(CanvasElement.ScenePart, Gem));
+        vm.DeletePart();
+        Assert.Equal(CanvasElement.Scene, vm.SelectedElement);
+        await vm.PendingSave;
+        Assert.Equal("金色晶体", Saved().NameOf(Gem));
+        vm.Select(new(CanvasElement.ScenePart, Gem));
+        vm.UndoCommand.Execute(null);
+        Assert.Equal(CanvasElement.Scene, vm.SelectedElement);
+        await vm.PendingSave;
+        Assert.Equal("gem.glb", Saved().String(Gem, "file", ""));
+
+        // 一路撤销，回到原来的场景
+        while (vm.UndoCommand.CanExecute(null)) vm.UndoCommand.Execute(null);
+        await vm.PendingSave;
+        Assert.Equal(("轨道", before), (vm.SceneSummary, vm.Structure.Count));
+        Assert.Empty(OwnFiles());
+    }
+
+    [Fact]
+    public async Task Adding_stops_at_the_engine_limit_and_needs_a_scene()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        for (int i = 0; i < 5; i++) vm.AddPart(ScenePartKind.Light);
+        await vm.PendingSave;
+        Assert.Equal(4, Saved().Parts.Count(p => p.Kind == ScenePartKind.Light));
+        Assert.Equal("灯光已经有 4 个", _feedback.Last.Title);
+
+        vm.SceneIndex = 0;
+        vm.AddPart(ScenePartKind.Ring);
+        Assert.Equal("还没有场景", _feedback.Last.Title);
+        Assert.Equal("", vm.SceneDraft.Id);
+        await vm.PendingSave;
+    }
+
+    [Fact]
+    public async Task Renaming_and_speed_update_the_list_and_the_motion_tab()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.Select(new(CanvasElement.ScenePart, Second));
+        vm.PartName = " 侧光 ";
+        Assert.Equal("侧光", vm.ElementNames[vm.SelectedElementIndex]);
+        vm.PartName = "";
+        Assert.Equal("灯光 2", vm.PartName);
+
+        Assert.True(vm.SceneMoves);
+        vm.Select(new(CanvasElement.ScenePart, Gem));
+        vm.PartTurn = 0;
+        Assert.True(vm.SceneMoves);
+        vm.Select(new(CanvasElement.ScenePart, Ring));
+        vm.PartTurn = 0;
+        Assert.False(vm.SceneMoves);
+        vm.PartArc = 40;
+        vm.PartTrail = true;
+        await vm.PendingSave;
+        Assert.Equal((40, true), (Saved().Number(Ring, "arc", 0), Saved().Flag(Ring, "trail")));
+    }
+
+    [Fact]
+    public async Task Imported_models_are_checked_stored_once_and_cleaned_up()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        string file = Path.Combine(_dir, "小猫.glb");
+        File.WriteAllBytes(file, new byte[] { 1, 2, 3 });
+        string[] Models() => Directory.GetFiles(Scenes, "*.glb");
+        File.WriteAllText(Path.Combine(Scenes, "mine.glb"), "user file");
+
+        await vm.ImportModelAsync(file, _ => "textures are not supported");
+        Assert.Contains("贴图", _feedback.Last.Message);
+        Assert.False(vm.SceneIsOwn);
+        Assert.Single(Models());
+
+        await vm.ImportModelAsync(file, _ => null);
+        Assert.Equal("小猫", vm.PartName);
+        await vm.ImportModelAsync(file, _ => null);
+        Assert.Equal(2, Models().Length);
+        await vm.PendingSave;
+        string stored = Saved().String(vm.SelectedPart, "file", "");
+        Assert.True(File.Exists(Path.Combine(Scenes, stored)));
+        Assert.True(AppearanceSchema.IsValidFileName(stored));
+
+        // 还能撤销时不清理；重新打开设置后，没有场景引用的才删，用户自己放的不动
+        await vm.DeleteSceneAsync();
+        Assert.Equal(new[] { "mine.glb" }, Models().Select(Path.GetFileName));
+
+        File.WriteAllBytes(file, new byte[SceneModels.MaxBytes + 1]);
+        await vm.ImportModelAsync(file, _ => null);
+        Assert.Contains("8 MB", _feedback.Last.Message);
+    }
+
+    [Theory]
+    [InlineData("too many vertices", "减面")]
+    [InlineData("skinning is not supported", "骨骼")]
+    [InlineData("unsupported extension KHR_draco_mesh_compression", "压缩")]
+    [InlineData("no triangles", "没有可以显示")]
+    [InlineData("truncated chunk", "不是有效")]
+    public void Model_errors_are_explained(string reason, string expected) => Assert.Contains(expected, SceneModels.Explain(reason));
+
+    [Fact]
     public async Task Switching_right_after_an_edit_still_saves_it()
     {
         AppearanceViewModel vm = await LoadAsync();

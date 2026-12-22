@@ -73,6 +73,8 @@ public sealed class PreviewCanvas : UserControl
         _surface.Child = grid;
         Content = _surface;
         AutomationProperties.SetName(this, "候选框画布");
+        IsTabStop = true;
+        UseSystemFocusVisuals = true;
 
         _stage.SizeChanged += (_, e) =>
         {
@@ -408,6 +410,7 @@ public sealed class PreviewCanvas : UserControl
         bool samePlace = Math.Abs(p.X - _lastClick.X) < 4 && Math.Abs(p.Y - _lastClick.Y) < 4;
         _lastClick = p;
         e.Handled = true;
+        Focus(FocusState.Pointer);   // 从名称框里出来，Delete 等快捷键才会作用在选中的部件上
 
         CanvasTarget next = samePlace ? CanvasHit.Next(hits, vm.Selected) : hits[0];
         _clickTarget = null;

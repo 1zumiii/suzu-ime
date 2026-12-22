@@ -112,9 +112,18 @@ public static class SceneThemes
         return AppearanceHex.Normalize($"{hex}{(int)(opacity * 255 + 0.5):X2}");
     }
 
+    /// <summary>转速不为 0。</summary>
+    private static bool Turns(JsonElement e) => e.ValueKind switch
+    {
+        JsonValueKind.Number => e.GetDouble() != 0,
+        JsonValueKind.Array => e.EnumerateArray().Any(Turns),
+        _ => false,
+    };
+
     private static bool Moves(JsonElement e) => e.ValueKind switch
     {
-        JsonValueKind.Object => e.EnumerateObject().Any(p => p.Name is "motion" or "pulse" or "spin" or "speed" || Moves(p.Value)),
+        JsonValueKind.Object => !(e.TryGetProperty("hidden", out JsonElement h) && h.ValueKind == JsonValueKind.True) &&
+            e.EnumerateObject().Any(p => p.Name is "motion" or "pulse" || (p.Name is "spin" or "speed" && Turns(p.Value)) || Moves(p.Value)),
         JsonValueKind.Array => e.EnumerateArray().Any(Moves),
         _ => false,
     };
