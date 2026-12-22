@@ -1,0 +1,310 @@
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using SuzuSettings.Services;
+
+namespace SuzuSettings.ViewModels;
+
+/// <summary>动画页里的一条可动画轨道（3D 模型自转、光环旋转、描边流光、背景滚动）。</summary>
+public sealed partial class MotionTrack : ObservableObject
+{
+    private readonly Action<double> _apply;
+    private bool _syncing;
+
+    public MotionTrack(
+        string key,
+        string name,
+        string subtitle,
+        string glyph,
+        CanvasTarget target,
+        double minimum,
+        double maximum,
+        double step,
+        string unit,
+        double speed,
+        bool canEdit,
+        Action<double> apply)
+    {
+        Key = key;
+        Name = name;
+        Subtitle = subtitle;
+        Glyph = glyph;
+        Target = target;
+        Minimum = minimum;
+        Maximum = maximum;
+        Step = step;
+        Unit = unit;
+        _speed = speed;
+        _canEdit = canEdit;
+        _apply = apply;
+    }
+
+    public string Key { get; }
+    public string Name { get; }
+    public string Subtitle { get; }
+    public string Glyph { get; }
+    public CanvasTarget Target { get; }
+    public double Minimum { get; }
+    public double Maximum { get; }
+    public double Step { get; }
+    public string Unit { get; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SpeedText))]
+    [NotifyPropertyChangedFor(nameof(IsActive))]
+    private double _speed;
+
+    [ObservableProperty]
+    private bool _canEdit;
+
+    public bool IsActive => Math.Abs(Speed) > 0.001;
+
+    public string SpeedText
+    {
+        get
+        {
+            if (!IsActive) return "静止";
+            string num = Speed.ToString(Step < 1 ? "0.#" : "0", CultureInfo.InvariantCulture);
+            return Unit == "°/s" ? $"{num}{Unit}" : $"{num} {Unit}";
+        }
+    }
+
+    partial void OnSpeedChanged(double value)
+    {
+        if (_syncing || double.IsNaN(value)) return;
+        _apply(value);
+    }
+
+    /// <summary>从模型同步最新数值，不回写以免触发另存场景。</summary>
+    public void Sync(double speed, bool canEdit)
+    {
+        _syncing = true;
+        Speed = speed;
+        CanEdit = canEdit;
+        _syncing = false;
+    }
+
+    public void Stop()
+    {
+        if (IsActive && CanEdit) Speed = 0;
+    }
+}
+
+/// <summary>绘境“动画”标签的播放总控与动态轨道列表。</summary>
+public sealed partial class AppearanceViewModel
+{
+    private double _savedSpeedBeforePause = 100;
+    private IReadOnlyList<MotionTrack>? _motionTracks;
+    private bool _motionSubscribed;
+
+    public bool ScenePlaying => SceneSpeedPercent > 0;
+    public string PlayGlyph => ScenePlaying ? "\uE769" : "\uE768";
+    public string PlayLabel => ScenePlaying ? "暂停" : "播放";
+    public string SceneSpeedBadge => SceneSpeedPercent <= 0 ? "静止" : $"{Math.Round(SceneSpeedPercent)}%";
+
+    /// <summary>播放/暂停总控：暂停时记住当前速度，再点恢复。</summary>
+    public void ToggleScenePlay()
+    {
+        if (SceneSpeedPercent > 0)
+        {
+            _savedSpeedBeforePause = SceneSpeedPercent;
+            SceneSpeedPercent = 0;
+        }
+        else
+        {
+            SceneSpeedPercent = _savedSpeedBeforePause > 0 ? _savedSpeedBeforePause : 100;
+        }
+    }
+
+    public void SetSceneSpeedPreset(double percent)
+    {
+        if (percent > 0) _savedSpeedBeforePause = percent;
+        SceneSpeedPercent = percent;
+    }
+
+    /// <summary>当前外观里所有支持动画的轨道（模型自转、光环旋转、渐变描边流光、背景滚动）。</summary>
+    public IReadOnlyList<MotionTrack> MotionTracks
+    {
+        get
+        {
+            EnsureMotionSubscribed();
+            _motionTracks ??= BuildMotionTracks();
+            return _motionTracks;
+        }
+    }
+
+    public bool HasMotionTracks => MotionTracks.Count > 0;
+    public bool ShowMotionEmpty => !SceneMoves && !HasMotionTracks;
+    public bool ShowMotionTransport => SceneMoves || (SceneActive && MotionTracks.Any(t => t.Target.Element != CanvasElement.Background));
+
+    public string ActiveMotionSummary
+    {
+        get
+        {
+            int active = MotionTracks.Count(t => t.IsActive);
+            if (MotionTracks.Count == 0) return "";
+            if (SceneActive && SceneSpeedPercent <= 0 && active > 0) return $"共 {MotionTracks.Count} 条轨道（已暂停）";
+            return active > 0 ? $"{active} / {MotionTracks.Count} 条运行中" : $"共 {MotionTracks.Count} 条（均静止）";
+        }
+    }
+
+    private void EnsureMotionSubscribed()
+    {
+        if (_motionSubscribed) return;
+        _motionSubscribed = true;
+        PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(SceneSpeedPercent))
+            {
+                OnPropertyChanged(nameof(ScenePlaying));
+                OnPropertyChanged(nameof(PlayGlyph));
+                OnPropertyChanged(nameof(PlayLabel));
+                OnPropertyChanged(nameof(SceneSpeedBadge));
+                OnPropertyChanged(nameof(ActiveMotionSummary));
+                return;
+            }
+            if (e.PropertyName is null or "" or nameof(SceneDraft) or nameof(SceneActive) or nameof(SceneEditable)
+                or nameof(Structure) or nameof(PartTurn) or nameof(OutlineSpeed) or nameof(OutlineCanFlow)
+                or nameof(HasBackground) or nameof(BackgroundScroll) or nameof(BackgroundScrollSpeed)
+                or nameof(DecorationEditable) or nameof(CanChangeTheme))
+            {
+                RefreshMotionTracks();
+            }
+        };
+    }
+
+    private void RefreshMotionTracks()
+    {
+        List<MotionTrack> next = BuildMotionTracks();
+        if (_motionTracks != null &&
+            _motionTracks.Count == next.Count &&
+            _motionTracks.Select(t => (t.Key, t.Name)).SequenceEqual(next.Select(t => (t.Key, t.Name))))
+        {
+            for (int i = 0; i < next.Count; i++)
+                _motionTracks[i].Sync(next[i].Speed, next[i].CanEdit);
+        }
+        else
+        {
+            _motionTracks = next;
+            OnPropertyChanged(nameof(MotionTracks));
+        }
+        OnPropertyChanged(nameof(HasMotionTracks));
+        OnPropertyChanged(nameof(ShowMotionEmpty));
+        OnPropertyChanged(nameof(ShowMotionTransport));
+        OnPropertyChanged(nameof(ActiveMotionSummary));
+    }
+
+    private List<MotionTrack> BuildMotionTracks()
+    {
+        var tracks = new List<MotionTrack>();
+
+        if (SceneActive && _scene is { } scene)
+        {
+            bool canEdit = SceneEditable;
+            foreach (ScenePartId part in scene.Parts)
+            {
+                if (part.Kind is not (ScenePartKind.Model or ScenePartKind.Ring)) continue;
+                bool isModel = part.Kind == ScenePartKind.Model;
+                double speed = Math.Round(isModel ? scene.Number(part, "spin", 0, 1) : scene.Number(part, "speed", 0));
+                ScenePartId captured = part;
+                tracks.Add(new MotionTrack(
+                    key: $"part:{part.Kind}:{part.Index}",
+                    name: scene.NameOf(part),
+                    subtitle: isModel ? "3D 模型自转" : "光环旋转",
+                    glyph: isModel ? "\uF158" : "\uEA3A",
+                    target: new CanvasTarget(CanvasElement.ScenePart, part),
+                    minimum: -180,
+                    maximum: 180,
+                    step: 1,
+                    unit: "°/s",
+                    speed: speed,
+                    canEdit: canEdit,
+                    apply: v => ApplyPartMotionSpeed(captured, v)));
+            }
+
+            (string Slot, string Name, CanvasElement Elem)[] outlineSlots =
+            {
+                (SceneDocument.Selected, "选中框描边", CanvasElement.Highlight),
+                (SceneDocument.Panel, "底板描边", CanvasElement.Panel),
+                (SceneDocument.Item, "候选卡片描边", CanvasElement.Panel),
+                (SceneDocument.Header, "输入码底板描边", CanvasElement.Panel),
+            };
+            foreach (var (slot, name, elem) in outlineSlots)
+            {
+                if (!scene.HasSlot(slot) || scene.OutlineColors(slot) is not { } o) continue;
+                double speed = scene.OutlineNumber(slot, "speed", 0);
+                if (o.From.Equals(o.To, StringComparison.OrdinalIgnoreCase) && speed == 0) continue;
+                string capturedSlot = slot;
+                tracks.Add(new MotionTrack(
+                    key: $"outline:{slot}",
+                    name: name,
+                    subtitle: "渐变描边流光",
+                    glyph: "\uE945",
+                    target: new CanvasTarget(elem),
+                    minimum: -180,
+                    maximum: 180,
+                    step: 5,
+                    unit: "°/s",
+                    speed: speed,
+                    canEdit: canEdit,
+                    apply: v => ApplyOutlineMotionSpeed(capturedSlot, v)));
+            }
+        }
+
+        if (HasBackground)
+        {
+            double speed = BackgroundScroll ? BackgroundScrollSpeed : 0;
+            tracks.Add(new MotionTrack(
+                key: "decor:bg-scroll",
+                name: "背景图片",
+                subtitle: "循环滚动",
+                glyph: "\uE91B",
+                target: new CanvasTarget(CanvasElement.Background),
+                minimum: 0,
+                maximum: 80,
+                step: 1,
+                unit: "px/s",
+                speed: speed,
+                canEdit: DecorationEditable,
+                apply: ApplyBackgroundMotionSpeed));
+        }
+
+        return tracks;
+    }
+
+    private void ApplyPartMotionSpeed(ScenePartId part, double value)
+    {
+        if (_scene == null || !SceneEditable || double.IsNaN(value)) return;
+        bool isModel = part.Kind == ScenePartKind.Model;
+        double current = Math.Round(isModel ? _scene.Number(part, "spin", 0, 1) : _scene.Number(part, "speed", 0));
+        if (value == current) return;
+        EditScene(s =>
+        {
+            if (isModel) s.SetNumber(part, "spin", 1, value, 0, 0, 0);
+            else s.SetNumber(part, "speed", value);
+        });
+        NotifyScenePart();
+    }
+
+    private void ApplyOutlineMotionSpeed(string slot, double value)
+    {
+        if (_scene == null || !SceneEditable || double.IsNaN(value)) return;
+        double current = _scene.OutlineNumber(slot, "speed", 0);
+        if (value == current) return;
+        EditScene(s => s.SetOutlineNumber(slot, "speed", value));
+        NotifyMaterial();
+    }
+
+    private void ApplyBackgroundMotionSpeed(double value)
+    {
+        if (!DecorationEditable || double.IsNaN(value)) return;
+        if (value <= 0)
+        {
+            if (BackgroundScroll) BackgroundScroll = false;
+        }
+        else
+        {
+            if (!BackgroundScroll) BackgroundScroll = true;
+            if (BackgroundScrollSpeed != value) BackgroundScrollSpeed = value;
+        }
+    }
+}

@@ -75,6 +75,27 @@ public sealed partial class AppearanceStudioPanel : UserControl
         StructureTab.IsChecked = true;
     }
 
+    private void PlayToggle_Click(object sender, RoutedEventArgs e) => ViewModel?.ToggleScenePlay();
+
+    private void SpeedPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string tag } &&
+            double.TryParse(tag, System.Globalization.CultureInfo.InvariantCulture, out double pct))
+        {
+            ViewModel?.SetSceneSpeedPreset(pct);
+        }
+    }
+
+    private void TrackSelect_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: MotionTrack track }) ViewModel?.Select(track.Target);
+    }
+
+    private void TrackStop_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: MotionTrack track }) track.Stop();
+    }
+
     private void AddPart_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: string kind }) ViewModel?.AddPart(Enum.Parse<ScenePartKind>(kind));

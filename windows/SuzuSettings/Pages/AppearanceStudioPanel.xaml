@@ -133,30 +133,142 @@
         </ScrollViewer>
 
         <ScrollViewer x:Name="MotionView" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Spacing="12" Padding="14,12,14,14">
-                <StackPanel Spacing="6" HorizontalAlignment="Center" Margin="0,20,0,12"
-                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.NoMotionSettings), Mode=OneWay}">
+            <StackPanel Spacing="10" Padding="12,10,12,12">
+                <!-- 空状态 -->
+                <StackPanel Spacing="6" HorizontalAlignment="Center" Margin="0,24,0,12"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowMotionEmpty), Mode=OneWay}">
                     <FontIcon Glyph="&#xE768;" FontSize="22" Foreground="{ThemeResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" />
                     <TextBlock Text="当前外观暂无动态效果" FontSize="13" FontWeight="SemiBold"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
-                    <TextBlock Text="可在资源库选择带动画的场景主题，或为背景图开启自动滚动。"
+                    <TextBlock Text="可在资源库选择带动画的场景主题，或添加 3D 模型、光环、背景图片。"
                                Style="{StaticResource CardDescriptionStyle}" TextAlignment="Center" HorizontalAlignment="Center" />
                 </StackPanel>
-                <ui:SliderRow Title="场景动画速度（0 为静止）" Minimum="0" Maximum="200" Step="5" Unit="%"
-                              Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneMoves), Mode=OneWay}"
-                              Value="{x:Bind ViewModel.SceneSpeedPercent, Mode=TwoWay}" />
-                <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch"
-                                IsEnabled="{x:Bind ViewModel.DecorationEditable, Mode=OneWay}"
-                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasBackground), Mode=OneWay}">
-                    <StackPanel Spacing="12">
-                        <ui:SettingRow Title="背景图片自动滚动">
-                            <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.BackgroundScroll, Mode=TwoWay}" />
-                        </ui:SettingRow>
-                        <ui:SliderRow Title="滚动速度" Minimum="2" Maximum="80" Step="1" Unit="px/s"
-                                      Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowScrollSpeed), Mode=OneWay}"
-                                      Value="{x:Bind ViewModel.BackgroundScrollSpeed, Mode=TwoWay}" />
-                    </StackPanel>
-                </ContentControl>
+
+                <!-- 顶部播放控制条（Transport Bar） -->
+                <Border CornerRadius="8"
+                        Padding="10,8"
+                        Background="{ThemeResource StudioHeaderBrush}"
+                        BorderBrush="{ThemeResource StudioDividerBrush}"
+                        BorderThickness="1"
+                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowMotionTransport), Mode=OneWay}">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button Padding="10,5" MinHeight="28" FontSize="12"
+                                Style="{StaticResource AccentButtonStyle}"
+                                Click="PlayToggle_Click"
+                                IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}"
+                                AutomationProperties.Name="{x:Bind ViewModel.PlayLabel, Mode=OneWay}"
+                                ToolTipService.ToolTip="播放或暂停场景动画">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <FontIcon Glyph="{x:Bind ViewModel.PlayGlyph, Mode=OneWay}" FontSize="11" />
+                                <TextBlock Text="{x:Bind ViewModel.PlayLabel, Mode=OneWay}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Slider Grid.Column="1" Minimum="0" Maximum="200" StepFrequency="5" SmallChange="5"
+                                VerticalAlignment="Center" Margin="2,0,2,0"
+                                IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}"
+                                Value="{x:Bind ViewModel.SceneSpeedPercent, Mode=TwoWay}"
+                                AutomationProperties.Name="场景动画全局倍速" />
+                        <Border Grid.Column="2" CornerRadius="4" Padding="7,2" VerticalAlignment="Center"
+                                Background="{ThemeResource StudioBadgeBrush}">
+                            <TextBlock Text="{x:Bind ViewModel.SceneSpeedBadge, Mode=OneWay}"
+                                       FontSize="11.5" FontFamily="Consolas, Segoe UI Variable Text"
+                                       MinWidth="34" TextAlignment="Center" />
+                        </Border>
+                        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center"
+                                    IsHitTestVisible="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
+                            <Button Content="0.5×" Tag="50" Padding="7,3" MinWidth="0" MinHeight="24" FontSize="11.5"
+                                    Style="{StaticResource SubtleButtonStyle}" Click="SpeedPreset_Click"
+                                    AutomationProperties.Name="0.5 倍速" />
+                            <Button Content="1×" Tag="100" Padding="7,3" MinWidth="0" MinHeight="24" FontSize="11.5"
+                                    Style="{StaticResource SubtleButtonStyle}" Click="SpeedPreset_Click"
+                                    AutomationProperties.Name="1 倍速" />
+                            <Button Content="1.5×" Tag="150" Padding="7,3" MinWidth="0" MinHeight="24" FontSize="11.5"
+                                    Style="{StaticResource SubtleButtonStyle}" Click="SpeedPreset_Click"
+                                    AutomationProperties.Name="1.5 倍速" />
+                            <Button Content="2×" Tag="200" Padding="7,3" MinWidth="0" MinHeight="24" FontSize="11.5"
+                                    Style="{StaticResource SubtleButtonStyle}" Click="SpeedPreset_Click"
+                                    AutomationProperties.Name="2 倍速" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- 动态轨道列表 -->
+                <StackPanel Spacing="6" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasMotionTracks), Mode=OneWay}">
+                    <Grid>
+                        <TextBlock Text="动态轨道" Style="{StaticResource InspectorSectionTitleStyle}" Margin="2,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock Text="{x:Bind ViewModel.ActiveMotionSummary, Mode=OneWay}"
+                                   FontSize="11.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                   HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    </Grid>
+                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.MotionTracks, Mode=OneWay}">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="6" />
+                        </ItemsRepeater.Layout>
+                        <ItemsRepeater.ItemTemplate>
+                            <DataTemplate x:DataType="vm:MotionTrack">
+                                <Border CornerRadius="8" Padding="8,5,8,5"
+                                        Background="{ThemeResource StudioSceneCardBrush}"
+                                        BorderBrush="{ThemeResource StudioDividerBrush}"
+                                        BorderThickness="1">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="148" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="4,3" MinWidth="0" MinHeight="0"
+                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                Click="TrackSelect_Click" Tag="{x:Bind}"
+                                                AutomationProperties.Name="{x:Bind Name}"
+                                                ToolTipService.ToolTip="点击在画布中选中该元素">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <FontIcon Glyph="{x:Bind Glyph}" FontSize="13" VerticalAlignment="Center"
+                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <StackPanel Grid.Column="1" Spacing="0" VerticalAlignment="Center">
+                                                    <TextBlock Text="{x:Bind Name}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{x:Bind Subtitle}" FontSize="10.5"
+                                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Button>
+                                        <Slider Grid.Column="1" VerticalAlignment="Center" Margin="2,0,2,0"
+                                                Minimum="{x:Bind Minimum}" Maximum="{x:Bind Maximum}"
+                                                StepFrequency="{x:Bind Step}" SmallChange="{x:Bind Step}"
+                                                IsEnabled="{x:Bind CanEdit, Mode=OneWay}"
+                                                Value="{x:Bind Speed, Mode=TwoWay}"
+                                                AutomationProperties.Name="{x:Bind Name}" />
+                                        <Border Grid.Column="2" CornerRadius="4" Padding="6,2" VerticalAlignment="Center"
+                                                Background="{ThemeResource StudioBadgeBrush}">
+                                            <TextBlock Text="{x:Bind SpeedText, Mode=OneWay}"
+                                                       FontSize="11.5" FontFamily="Consolas, Segoe UI Variable Text"
+                                                       MinWidth="46" TextAlignment="Right" />
+                                        </Border>
+                                        <Button Grid.Column="3" Style="{StaticResource SubtleButtonStyle}"
+                                                Padding="5,4" MinWidth="0" MinHeight="0"
+                                                Click="TrackStop_Click" Tag="{x:Bind}"
+                                                IsEnabled="{x:Bind IsActive, Mode=OneWay}"
+                                                AutomationProperties.Name="停止该轨道动画"
+                                                ToolTipService.ToolTip="归零（静止）">
+                                            <FontIcon Glyph="&#xE71A;" FontSize="11" />
+                                        </Button>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsRepeater.ItemTemplate>
+                    </ItemsRepeater>
+                </StackPanel>
             </StackPanel>
         </ScrollViewer>
     </Grid>
