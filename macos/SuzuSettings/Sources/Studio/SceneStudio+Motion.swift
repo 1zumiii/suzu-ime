@@ -114,9 +114,9 @@ extension SceneStudio {
                 (.item, String(localized: "候选卡片描边"), .panel), (.header, String(localized: "输入码底板描边"), .panel),
             ]
             for (s, name, target) in slots {
-                guard let o = scene.outlineColors(s) else { continue }
+                guard scene.outlineColors(s) != nil else { continue }
                 let v = speed(.outline(s))
-                if o.from.caseInsensitiveCompare(o.to) == .orderedSame, v == 0 { continue }
+                if !scene.outlineIsGradient(s), v == 0 { continue }
                 add(.outline(s), name, String(localized: "描边流光"), "wand.and.rays", target, -180...180, 5, "°/s", v, editable)
             }
         }

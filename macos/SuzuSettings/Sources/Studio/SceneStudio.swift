@@ -261,6 +261,38 @@ final class SceneStudio {
         }
     }
 
+    // MARK: 折叠的分组
+
+    /// 属性栏里展开着的分组，按标题记
+    private(set) var openGroups: Set<String> = []
+    func setOpen(_ group: String, _ open: Bool) { if open { openGroups.insert(group) } else { openGroups.remove(group) } }
+
+    // 收起时标题右边写的现状
+    var boardsSummary: String { Self.listed(Self.panelSlots.map { (hasBoard($0), Self.title($0)) }) }
+    var textureSummary: String { Self.listed([(gradientEnabled, String(localized: "渐变")), (hasDots, String(localized: "点阵"))]) }
+    var outlineSummary: String { Self.points(value(.outlineWidth)) }
+    var motionSummary: String { Self.listed([(pulseEnabled, String(localized: "呼吸")), (motionEnabled, String(localized: "摆动"))]) }
+    var borderSummary: String {
+        let a = store.appearance
+        guard a.borderPerSide else { return Self.points(a.borderWidth) }
+        return max(a.borderTop, a.borderRight, a.borderBottom, a.borderLeft) > 0 ? String(localized: "四边不同") : Self.none
+    }
+    var shadowSummary: String {
+        switch PanelShadowMode(rawValue: store.appearance.shadowMode) ?? .system {
+        case .system: String(localized: "系统默认")
+        case .custom: String(localized: "自定义")
+        case .none: Self.none
+        }
+    }
+    var highlightShadowSummary: String { store.appearance.highlightShadow ? String(localized: "有") : Self.none }
+
+    private static let none = String(localized: "无")
+    private static func points(_ v: Double) -> String { v > 0 ? "\(v.formatted(.number.precision(.fractionLength(0...2)))) pt" : none }
+    private static func listed(_ items: [(on: Bool, name: String)]) -> String {
+        let on = items.filter(\.on).map(\.name)
+        return on.isEmpty ? none : on.joined(separator: "、")
+    }
+
     // MARK: 撤销和重做
 
     /// 某一时刻的外观，连同自己改出来的场景的内容；用的不是自己的场景时 scene 为空
@@ -364,10 +396,10 @@ final class SceneStudio {
     }
 
     /// 部件上能调的数值，都按界面上的单位读写
-    enum PartField {
-        case strength, height, size, tilt, yaw, roll, turn, scaleX, scaleY, diameter, line, arc, opacity, front, back
+    enum PartField: CaseIterable {
+        case strength, height, lightWidth, lightHeight, size, tilt, yaw, roll, turn, scaleX, scaleY, diameter, line, arc, opacity, front, back
         case ringCount, ringTicks, ringGlow, ringStart
-        case pulseAmount, pulsePeriod, motionX, motionY, motionPeriod
+        case pulseAmount, pulsePeriod, pulsePhase, motionX, motionY, motionPeriod, motionPhaseX, motionPhaseY
     }
 
     func value(_ f: PartField) -> Double {
@@ -376,6 +408,8 @@ final class SceneStudio {
         switch f {
         case .strength: return (s.number(p, "intensity", 1) * 100).rounded()
         case .height: return s.number(p, "position", 60, index: 2).rounded()
+        case .lightWidth: return light ? s.number(p, "size", 0, index: 0).rounded() : 0
+        case .lightHeight: return light ? s.number(p, "size", 0, index: 1).rounded() : 0
         case .size: return s.number(p, "size", 24).rounded()
         case .tilt: return (model ? s.number(p, "rotation", 0, index: 0) : s.number(p, "tilt", 0)).rounded()
         case .yaw: return s.number(p, "rotation", 0, index: 1).rounded()
@@ -395,8 +429,11 @@ final class SceneStudio {
         case .ringStart: return s.number(p, "start", 0).rounded()
         case .pulseAmount: return (s.pulseNumber(p, "amount", 0.35) * 100).rounded()
         case .pulsePeriod: return (s.pulseNumber(p, "period", 3.0) * 10).rounded() / 10
-        case .motionX: return light ? (s.motionAmplitude(p, index: 0) * 100).rounded() : s.motionAmplitude(p, index: 0).rounded()
-        case .motionY: return light ? (s.motionAmplitude(p, index: 1) * 100).rounded() : s.motionAmplitude(p, index: 1).rounded()
+        case .pulsePhase: return s.pulseNumber(p, "phase", 0).rounded()
+        case .motionX: return (s.motionAmplitude(p, index: 0) * (light ? 1000 : 10)).rounded() / 10
+        case .motionY: return (s.motionAmplitude(p, index: 1) * (light ? 1000 : 10)).rounded() / 10
+        case .motionPhaseX: return s.motionPhase(p, index: 0).rounded()
+        case .motionPhaseY: return s.motionPhase(p, index: 1).rounded()
         case .motionPeriod: return (s.motionPeriod(p) * 10).rounded() / 10
         }
     }
@@ -408,6 +445,8 @@ final class SceneStudio {
         switch f {
         case .strength: editParts(p, shared: false) { $0.set($1, "intensity", ratio) }
         case .height: editParts(p, shared: false) { $0.set($1, "position", index: 2, v, defaults: [0.5, 0, 60]) }
+        case .lightWidth: if light { editParts(p, shared: false) { $0.set($1, "size", index: 0, v, defaults: [0, 0]) } }
+        case .lightHeight: if light { editParts(p, shared: false) { $0.set($1, "size", index: 1, v, defaults: [0, 0]) } }
         case .size: editParts(p, shared: false) { $0.set($1, "size", v) }
         case .tilt where model: editParts(p, shared: false) { $0.set($1, "rotation", index: 0, v, defaults: [0, 0, 0]) }
         case .tilt: editParts(p) { $0.set($1, "tilt", v) }
@@ -431,6 +470,9 @@ final class SceneStudio {
         case .motionX: editParts(p, shared: false) { $0.setMotionAmplitude($1, index: 0, light ? ratio : v) }
         case .motionY: editParts(p, shared: false) { $0.setMotionAmplitude($1, index: 1, light ? ratio : v) }
         case .motionPeriod: editParts(p, shared: false) { $0.setMotionPeriod($1, v) }
+        case .pulsePhase: if pulseEnabled { editParts(p, shared: false) { $0.setPulse($1, "phase", v) } }
+        case .motionPhaseX: editParts(p, shared: false) { $0.setMotionPhase($1, index: 0, v) }
+        case .motionPhaseY: editParts(p, shared: false) { $0.setMotionPhase($1, index: 1, v) }
         }
     }
 
@@ -453,8 +495,15 @@ final class SceneStudio {
 
     var layoutTemplate: String {
         get { scene?.layoutTemplate ?? "" }
-        set { if editable, newValue != layoutTemplate { edit { $0.layoutTemplate = newValue } } }
+        set {
+            guard editable, newValue != layoutTemplate else { return }
+            edit {
+                $0.layoutTemplate = newValue
+                if newValue == Self.cardGrid { $0.setSlot(.item, on: true) }   // 没有卡片时这个排版看不出来
+            }
+        }
     }
+    static let cardGrid = "card_grid"
 
     var ambientColor: String { scene?.ambientColor ?? "#FFFFFF" }
     func setAmbientColor(_ hex: String) {
@@ -463,7 +512,7 @@ final class SceneStudio {
     }
 
     var ambientIntensity: Double {
-        get { ((scene?.ambientIntensity ?? 0.5) * 100).rounded() }
+        get { ((scene?.ambientIntensity ?? 0) * 100).rounded() }
         set {
             let v = (newValue.clamped(to: 0...200) * 100).rounded() / 10000
             if editable, newValue != ambientIntensity { edit { $0.ambientIntensity = v } }
@@ -478,8 +527,38 @@ final class SceneStudio {
         }
     }
 
+    // MARK: 推理标识的颜色
+
+    /// 没有单独设时同注释
+    var markerColor: String {
+        let comment = SceneHex.opaque(color(\.commentColorHex)) ?? "#999999"
+        return markerFollowsComment ? comment : scene?.textColor("marker") ?? comment
+    }
+
+    /// 改过场景的注释颜色后，推理标识跟着注释走（与 CandidateStyle 相同）
+    private var markerFollowsComment: Bool {
+        guard recolored, let own = scene?.textColor("comment") else { return false }
+        return own != SceneHex.normalize(color(\.commentColorHex))
+    }
+
+    func setMarkerColor(_ hex: String) {
+        guard editable, let c = SceneHex.opaque(hex), c != markerColor else { return }
+        let comment = SceneHex.normalize(color(\.commentColorHex))
+        let pin = markerFollowsComment ? comment.flatMap { $0.count == 7 ? $0 : nil } : nil
+        edit {
+            $0.setTextColor("marker", c)
+            if let pin { $0.setTextColor("comment", pin) }   // 场景的注释颜色和现在的一致，标识才用得上自己的颜色
+        }
+    }
+
     /// 光晕是固定大小，不随候选框变
-    var fixedSize: Bool { part.map { $0.kind == .halo && scene?.has($0, "diameter") == true } ?? false }
+    var fixedSize: Bool {
+        get { part.map { $0.kind == .halo && scene?.has($0, "diameter") == true } ?? false }
+        set {
+            guard let p = part, p.kind == .halo, newValue != fixedSize else { return }
+            edit { if newValue { $0.set(p, "diameter", 60) } else { $0.remove(p, "diameter") } }
+        }
+    }
     /// 画成刻度的光环没有弧长
     var hasArc: Bool { part.map { $0.kind == .ring && scene?.number($0, "ticks", 0) == 0 } ?? false }
 
@@ -639,6 +718,20 @@ final class SceneStudio {
         set { if panelSlotsHere.contains(newValue) { panelSlot = newValue } }
     }
 
+    /// 可以增删底板
+    var boardsEditable: Bool { selected == .panel && editable }
+
+    /// 每个候选一张卡片，只在“独立卡片”排版里有，打开时一并换过去
+    func hasBoard(_ s: SceneSlot) -> Bool { scene?.hasSlot(s) == true && (s != .item || layoutTemplate == Self.cardGrid) }
+    func setBoard(_ s: SceneSlot, _ on: Bool) {
+        guard boardsEditable, on != hasBoard(s) else { return }
+        if on { panelSlot = s }
+        edit {
+            $0.setSlot(s, on: on)
+            if on, s == .item { $0.layoutTemplate = Self.cardGrid }
+        }
+    }
+
     private var onSurface: Bool { selected == .panel || selected == .highlight }
     /// 当前场景里有这个部位，材质的各项可以细调
     var hasMaterial: Bool { onSurface && sceneActive && scene?.hasSlot(slot) == true }
@@ -675,7 +768,10 @@ final class SceneStudio {
         if p.opacity < 1 { set(.opacity as MaterialField, p.opacity * 100) } else if before == glass { set(.opacity as MaterialField, 100) }
     }
 
-    enum MaterialField { case smooth, thickness, grain, metal, glow, opacity, elevation, lift, outlineWidth, outlineOpacity, outlineSpeed, gradientAngle }
+    enum MaterialField: CaseIterable {
+        case smooth, thickness, grain, metal, glow, opacity, elevation, lift
+        case outlineWidth, outlineOpacity, outlineAngle, outlineSpeed, gradientAngle, dotSpacing, dotRadius, dotStrength
+    }
 
     func value(_ f: MaterialField) -> Double {
         if f == .opacity, let key = recoloredKey { return (SceneHex.alpha(color(key)) * 100).rounded() }
@@ -693,7 +789,11 @@ final class SceneStudio {
         case .outlineWidth: return outline == nil ? 0 : d.outlineNumber(s, "width", 1)
         case .outlineOpacity: return outline == nil ? 100 : (d.outlineNumber(s, "opacity", 1) * 100).rounded()
         case .outlineSpeed: return outline == nil ? 0 : d.outlineNumber(s, "speed", 0)
-        case .gradientAngle: return (d.gradient(s)?.angle ?? 90).rounded()
+        case .outlineAngle: return outline == nil ? 0 : d.outlineNumber(s, "angle", 0).rounded()
+        case .gradientAngle: return (gradient?.angle ?? 0).rounded()
+        case .dotSpacing: return d.dotsNumber(s, "spacing")
+        case .dotRadius: return d.dotsNumber(s, "radius")
+        case .dotStrength: return (d.dotsNumber(s, "strength") * 100).rounded()
         }
     }
 
@@ -720,30 +820,62 @@ final class SceneStudio {
         case .outlineWidth: edit { $0.setOutlineWidth(s, v) }
         case .outlineOpacity: edit { $0.setOutline(s, "opacity", ratio) }
         case .outlineSpeed: setSpeed(.outline(s), v)
+        case .outlineAngle: edit { $0.setOutline(s, "angle", v) }
         case .gradientAngle: edit { $0.setGradientAngle(s, v) }
+        case .dotSpacing: edit { $0.setDots(s, "spacing", v) }
+        case .dotRadius: edit { $0.setDots(s, "radius", v) }
+        case .dotStrength: edit { $0.setDots(s, "strength", ratio) }
         }
     }
 
-    var glowColor: String? { hasMaterial ? scene?.glowColor(slot) : nil }
+    /// 候选卡片和输入码底板自己的颜色。整块底板和选中框的颜色在配色里；没有整块底板时，卡片用底板的颜色
+    var hasOwnColor: Bool {
+        guard hasMaterial, let scene else { return false }
+        switch slot {
+        case .item: return scene.hasSlot(.panel)
+        case .header: return scene.hasSlot(.panel) || !recolored
+        case .panel, .selected: return false
+        }
+    }
+    var materialColor: String { hasMaterial ? scene!.mainColor(slot) : "#FFFFFF" }
+    func setMaterialColor(_ hex: String) {
+        guard hasOwnColor, editable, let c = SceneHex.opaque(hex), c != materialColor else { return }
+        let s = slot
+        edit { $0.setMainColor(s, c) }
+    }
+
+    /// 发光的颜色。颜色跟随用户配色或已改过配色时，光就是背景颜色，不单独列出
+    var glowColor: String? {
+        hasMaterial && !hasOwnColor && ownsColors && recoloredKey == nil ? scene?.glowColor(slot).flatMap(SceneHex.opaque) : nil
+    }
     func setGlowColor(_ hex: String) {
-        guard hasMaterial, editable, let c = SceneHex.opaque(hex), c != glowColor else { return }
+        guard editable, let now = glowColor, let c = SceneHex.opaque(hex), c != now else { return }
         let s = slot
         edit { $0.setGlowColor(s, c) }
     }
 
-    var gradient: (base: String, angle: Double)? { hasMaterial ? scene?.gradient(slot) : nil }
+    /// 改过场景配色的部位，引擎不画渐变
+    var canGradient: Bool { hasMaterial && recoloredKey == nil }
+    var gradient: (color: String, angle: Double)? { canGradient ? scene?.gradient(slot) : nil }
     var gradientEnabled: Bool {
         get { gradient != nil }
         set {
-            guard hasMaterial, editable, newValue != gradientEnabled else { return }
+            guard canGradient, editable, newValue != gradientEnabled else { return }
             let s = slot
-            edit { $0.setGradientEnabled(s, newValue) }
+            let from = followsUserColors && !hasOwnColor
+                ? SceneHex.opaque(color(s == .selected ? \.highlightBackgroundHex : \.panelBackgroundHex)) ?? "#FFFFFF" : materialColor
+            edit { $0.setGradient(s, on: newValue, from: from) }
         }
     }
-    func setGradientBase(_ hex: String) {
-        guard hasMaterial, editable, let c = SceneHex.opaque(hex), c != gradient?.base else { return }
+    func setGradientColor(_ hex: String) {
+        guard editable, let now = gradient, let c = SceneHex.opaque(hex), c != now.color else { return }
         let s = slot
-        edit { $0.setGradientBase(s, c) }
+        edit { $0.setGradientColor(s, c) }
+    }
+
+    var hasDots: Bool {
+        get { hasMaterial && scene!.hasDots(slot) }
+        set { if hasMaterial, editable, newValue != hasDots { let s = slot; edit { $0.setDots(s, on: newValue) } } }
     }
 
     /// 这个部位的颜色由外观里的自定义配色盖住了场景的，不透明度也在那个颜色里
@@ -766,8 +898,23 @@ final class SceneStudio {
         edit { $0.setOutlineColor(s, end: end, c) }
     }
 
-    /// 两端颜色不同时，颜色才能绕着边缘流动
-    var outlineCanFlow: Bool {
-        outline.map { $0.from.caseInsensitiveCompare($0.to) != .orderedSame || value(.outlineSpeed) != 0 } ?? false
+    /// 有不同的颜色时，才能绕着边缘流动、才有方向
+    var outlineCanFlow: Bool { outline != nil && (scene!.outlineIsGradient(slot) || value(.outlineSpeed) != 0) }
+
+    /// 描边两端之间的颜色，最多加到两个
+    var outlineMiddle: [String] { outline == nil ? [] : scene!.outlineMiddle(slot).map { SceneHex.opaque($0) ?? "#FFFFFF" } }
+    var canAddOutlineMiddle: Bool { outline != nil && outlineMiddle.count < 2 }
+    func addOutlineMiddle() { if canAddOutlineMiddle { setOutlineMiddle(outlineMiddle + ["#FFFFFF"]) } }
+    func removeOutlineMiddle() { if !outlineMiddle.isEmpty { setOutlineMiddle(Array(outlineMiddle.dropLast())) } }
+    func setOutlineMiddle(at index: Int, _ hex: String) {
+        var next = outlineMiddle
+        guard next.indices.contains(index), let c = SceneHex.opaque(hex), c != next[index] else { return }
+        next[index] = c
+        setOutlineMiddle(next)
+    }
+    private func setOutlineMiddle(_ colors: [String]) {
+        guard editable else { return }
+        let s = slot
+        edit { $0.setOutlineMiddle(s, colors) }
     }
 }

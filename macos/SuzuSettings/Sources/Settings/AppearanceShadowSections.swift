@@ -2,10 +2,13 @@ import SwiftUI
 
 /// 属性栏里的阴影和“AI 标志”
 extension AppearanceForm {
-    /// AI 标志（◇、❖）的位置
-    var badgeSection: some View {
-        Section {
+    /// AI 标志（◇、❖）的颜色和位置
+    var badgeGroup: some View {
+        fold(String(localized: "AI 标志")) {
             Group {
+                if studio.editable {
+                    ColorRow(title: String(localized: "颜色"), hex: studio.markerColor, opacity: false) { studio.setMarkerColor($0) }
+                }
                 sliderRow(title: String(localized: "大小"),
                           value: Binding(get: { (store.appearance.badgeScale * 100).rounded() },
                                          set: { v in store.updateAppearance { $0.badgeScale = v / 100 } }),
@@ -14,16 +17,15 @@ extension AppearanceForm {
                 valueRow(String(localized: "垂直偏移"), \.badgeOffsetY, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
             }
             .disabled(!options.showModelBadge)
-        } header: {
-            Text("AI 标志")
-        } footer: {
             Text("◇ 表示 Suzu 模型参与了这个候选，❖ 表示万象语法模型参与，两者都参与时合成一个标志。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
     }
 
     /// 候选框的阴影
-    var panelShadowSection: some View {
-        Section("阴影") {
+    var panelShadowGroup: some View {
+        fold(String(localized: "阴影"), studio.shadowSummary) {
             Picker("候选框阴影", selection: Binding(
                 get: { PanelShadowMode(rawValue: options.shadowMode) ?? .system },
                 set: { v in store.updateAppearance { $0.shadowMode = v.rawValue } }
@@ -43,8 +45,8 @@ extension AppearanceForm {
     }
 
     /// 选中候选的阴影
-    var highlightShadowSection: some View {
-        Section("阴影") {
+    var highlightShadowGroup: some View {
+        fold(String(localized: "阴影"), studio.highlightShadowSummary) {
             Toggle("选中候选的阴影", isOn: Binding(
                 get: { options.highlightShadow },
                 set: { v in store.updateAppearance { $0.highlightShadow = v } }

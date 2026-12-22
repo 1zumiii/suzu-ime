@@ -274,20 +274,27 @@ struct SceneDocument: Sendable {
         set { root["template"] = newValue.isEmpty ? nil : .string(newValue) }
     }
 
+    /// 环境光。没写时引擎按没有环境光处理
     var ambientColor: String {
-        get { root["ambient"]?["color"]?.string ?? "#FFFFFF" }
-        set {
-            let intensity = ambientIntensity
-            root["ambient"] = .fields(["color": .string(newValue), "intensity": .number(intensity)])
-        }
+        get { root["ambient"]?["color"]?.string.flatMap(SceneHex.opaque) ?? "#FFFFFF" }
+        set { setAmbient("color", .string(newValue)) }
     }
 
     var ambientIntensity: Double {
-        get { root["ambient"]?["intensity"]?.double ?? 0.5 }
-        set {
-            let color = ambientColor
-            root["ambient"] = .fields(["color": .string(color), "intensity": .number(newValue.clamped(to: 0...4))])
-        }
+        get { root["ambient"]?.isObject == true ? root["ambient"]?["intensity"]?.double ?? 1 : 0 }
+        set { setAmbient("intensity", .number(newValue.clamped(to: 0...4))) }
+    }
+
+    private mutating func setAmbient(_ key: String, _ value: SceneJSON) {
+        if root["ambient"]?.isObject != true { root["ambient"] = .fields(["color": .string("#FFFFFF"), "intensity": .number(0)]) }
+        root["ambient"]?[key] = value
+    }
+
+    /// 场景指定的文字颜色，没有指定时为 nil。key 是 text 里的键
+    func textColor(_ key: String) -> String? { root["text"]?[key]?.string.flatMap(SceneHex.opaque) }
+    mutating func setTextColor(_ key: String, _ hex: String) {
+        if root["text"]?.isObject != true { root["text"] = .object([]) }
+        root["text"]?[key] = .string(hex)
     }
 
     var glare: Double {
@@ -339,6 +346,15 @@ struct SceneDocument: Sendable {
         let items = at(p)?["motion"]?["amplitude"]?.items ?? []
         return items.indices.contains(index) ? (items[index].double ?? 0) : 0
     }
+    /// 横竖两个方向各自的起点，一个周期是 360 度
+    func motionPhase(_ p: ScenePartID, index: Int) -> Double {
+        let items = at(p)?["motion"]?["phase"]?.items ?? []
+        return items.indices.contains(index) ? (items[index].double ?? 0) : 0
+    }
+    mutating func setMotionPhase(_ p: ScenePartID, index: Int, _ value: Double) {
+        let next = (0..<2).map { $0 == index ? value : motionPhase(p, index: $0) }
+        update(p) { $0["motion"]?["phase"] = .numbers(next) }
+    }
     func motionPeriod(_ p: ScenePartID) -> Double { at(p)?["motion"]?["period"]?.double ?? 3.5 }
     mutating func setMotionEnabled(_ p: ScenePartID, _ on: Bool) {
         if on {
@@ -373,6 +389,28 @@ struct SceneDocument: Sendable {
 
     private func slot(_ s: SceneSlot) -> SceneJSON? { root["slots"]?[s.rawValue].flatMap { $0.isObject ? $0 : nil } }
     func hasSlot(_ s: SceneSlot) -> Bool { slot(s) != nil }
+
+    /// 加上或去掉一块底板。候选卡片和输入码底板先用半透明的中性灰，深浅配色下都看得出来；
+    /// 没有整块底板时它们就是底板，改成不透明
+    mutating func setSlot(_ s: SceneSlot, on: Bool) {
+        guard on != hasSlot(s), root["slots"]?.isObject == true else { return }
+        if on {
+            if root["materials"]?.isObject != true { root["materials"] = .object([]) }
+            var name = s.rawValue, n = 2
+            while root["materials"]?[name] != nil { name = "\(s.rawValue)\(n)"; n += 1 }
+            let material: SceneJSON = s == .panel
+                ? .fields(["base": .string("#FCFCFD"), "roughness": .number(1)])
+                : .fields(["base": .string("#808894"), "opacity": .number(0.16), "roughness": .number(1)])
+            root["materials"]?[name] = material
+            root["slots"]?[s.rawValue] = .fields(["material": .string(name)])
+            if s != .panel { setOutline(s, width: 0.75, color: "#808894", opacity: 0.35) }
+        } else {
+            root["slots"]?[s.rawValue] = nil
+        }
+        guard !hasSlot(.panel) else { return }
+        for t in [SceneSlot.item, .header] where hasSlot(t) && materialNumber(t, "opacity") < 0.5 { setMaterial(t, "opacity", 1) }
+    }
+
     func slotNumber(_ s: SceneSlot, _ key: String) -> Double { slot(s)?[key]?.double ?? 0 }
     mutating func setSlot(_ s: SceneSlot, _ key: String, _ value: Double) {
         root["slots"]?[s.rawValue]?[key] = value == 0 ? nil : .number(value)
@@ -411,6 +449,19 @@ struct SceneDocument: Sendable {
         if all.count == 1 { all.append(all[0]) }
         all[end ? all.count - 1 : 0] = hex
         if all.count == 2, all[0].caseInsensitiveCompare(all[1]) == .orderedSame { all.removeLast() }
+        root["slots"]?[s.rawValue]?["outline"]?["colors"] = .array(all.map(SceneJSON.string))
+    }
+
+    private func outlineList(_ s: SceneSlot) -> [String] { slot(s)?["outline"]?["colors"]?.items.compactMap { $0.string } ?? [] }
+
+    /// 描边是渐变：几个颜色里有不同的
+    func outlineIsGradient(_ s: SceneSlot) -> Bool { Set(outlineList(s).map { $0.uppercased() }).count > 1 }
+
+    /// 描边两端之间的颜色，最多加到两个
+    func outlineMiddle(_ s: SceneSlot) -> [String] { Array(outlineList(s).dropFirst().dropLast()) }
+    mutating func setOutlineMiddle(_ s: SceneSlot, _ middle: [String]) {
+        guard let ends = outlineColors(s) else { return }
+        let all: [String] = [ends.from] + Array(middle.prefix(2)) + [ends.to]
         root["slots"]?[s.rawValue]?["outline"]?["colors"] = .array(all.map(SceneJSON.string))
     }
 
@@ -461,36 +512,66 @@ struct SceneDocument: Sendable {
         }
     }
 
-    /// 材质渐变（另一端颜色和角度），未启用时为 nil
-    func gradient(_ s: SceneSlot) -> (base: String, angle: Double)? {
-        guard let g = material(s)?["gradient"], g.isObject, let base = g["base"]?.string else { return nil }
-        return (base, g["angle"]?.double ?? 90)
+    /// 看上去的主色：发光的材质取光的颜色
+    func mainColor(_ s: SceneSlot) -> String {
+        (glowColor(s) ?? material(s)?["base"]?.string).flatMap(SceneHex.opaque) ?? "#FFFFFF"
     }
 
-    mutating func setGradientEnabled(_ s: SceneSlot, _ on: Bool) {
+    /// 改看上去的主色：发光的材质改光的颜色，底色压暗跟着
+    mutating func setMainColor(_ s: SceneSlot, _ hex: String) {
         editMaterial(s) { m in
-            if on {
-                guard m["gradient"]?.isObject != true else { return }
-                let base = m["base"]?.string ?? "#4A5568"
-                m["gradient"] = .fields(["base": .string(SceneHex.darker(base)), "angle": .number(90)])
+            let glows = m["emission"]?.isObject == true
+            if glows { m["emission"]?["color"] = .string(hex) }
+            m["base"] = .string(glows ? SceneHex.darker(hex) : hex)
+        }
+    }
+
+    /// 渐变的另一端看上去的颜色和方向；没有渐变时为 nil。发光的材质看到的是光的颜色
+    func gradient(_ s: SceneSlot) -> (color: String, angle: Double)? {
+        guard let g = material(s)?["gradient"], g.isObject else { return nil }
+        let end = (g["emission"]?["color"]?.string ?? g["base"]?.string).flatMap(SceneHex.opaque)
+        return (end ?? mainColor(s), g["angle"]?.double ?? 0)
+    }
+
+    /// 打开渐变：另一端先用 color 压暗的颜色
+    mutating func setGradient(_ s: SceneSlot, on: Bool, from color: String) {
+        guard on != (gradient(s) != nil) else { return }
+        let end = SceneHex.darker(color)
+        editMaterial(s) { $0["gradient"] = on ? .fields(["base": .string(end), "angle": .number(90)]) : nil }
+        if on { setGradientColor(s, end) }
+    }
+
+    mutating func setGradientColor(_ s: SceneSlot, _ hex: String) {
+        guard gradient(s) != nil else { return }
+        editMaterial(s) { m in
+            if let glow = m["emission"], glow.isObject {
+                let own = m["gradient"]?["emission"]
+                let intensity = (own?.isObject == true ? own : glow)?["intensity"]?.double ?? 1
+                m["gradient"]?["emission"] = .fields(["color": .string(hex), "intensity": .number(intensity)])
+                m["gradient"]?["base"] = .string(SceneHex.darker(hex))
             } else {
-                m["gradient"] = nil
+                m["gradient"]?["base"] = .string(hex)
             }
         }
     }
 
-    mutating func setGradientBase(_ s: SceneSlot, _ hex: String) {
-        editMaterial(s) { m in
-            guard m["gradient"]?.isObject == true else { return }
-            m["gradient"]?["base"] = .string(hex)
-        }
+    mutating func setGradientAngle(_ s: SceneSlot, _ deg: Double) {
+        guard gradient(s) != nil else { return }
+        editMaterial(s) { $0["gradient"]?["angle"] = .number(deg.clamped(to: -360...360)) }
     }
 
-    mutating func setGradientAngle(_ s: SceneSlot, _ deg: Double) {
-        editMaterial(s) { m in
-            guard m["gradient"]?.isObject == true else { return }
-            m["gradient"]?["angle"] = .number(deg.clamped(to: -360...360))
-        }
+    /// 点阵：spacing、radius、strength
+    func hasDots(_ s: SceneSlot) -> Bool { material(s)?["dots"]?.isObject == true }
+    func dotsNumber(_ s: SceneSlot, _ key: String) -> Double {
+        material(s)?["dots"]?[key]?.double ?? (key == "spacing" ? 12 : key == "radius" ? 0.75 : 0.05)
+    }
+    mutating func setDots(_ s: SceneSlot, on: Bool) {
+        guard on != hasDots(s) else { return }
+        editMaterial(s) { $0["dots"] = on ? .fields(["spacing": .number(12), "radius": .number(1), "strength": .number(0.15)]) : nil }
+    }
+    mutating func setDots(_ s: SceneSlot, _ key: String, _ value: Double) {
+        guard hasDots(s) else { return }
+        editMaterial(s) { $0["dots"]?[key] = .number(value) }
     }
 
     /// 开始发光时把底色变成光的颜色、底色压暗；关掉时换回来。看上去的主色不变

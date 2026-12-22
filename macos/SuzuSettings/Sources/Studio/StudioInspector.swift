@@ -99,13 +99,32 @@ struct AppearanceForm: View {
         Section {
             colorRow(String(localized: "背景颜色"), hex: \.panelBackgroundHex)
             valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...14)
-            valueRow(String(localized: "左右留白"), \.panelPaddingX, range: 0...24)
-            valueRow(String(localized: "上下留白"), \.panelPaddingY, range: 0...20)
+            fold(String(localized: "留白")) {
+                valueRow(String(localized: "左右留白"), \.panelPaddingX, range: 0...24)
+                valueRow(String(localized: "上下留白"), \.panelPaddingY, range: 0...20)
+            }
+            if sceneOff {
+                borderGroup
+                panelShadowGroup
+            }
+            if studio.boardsEditable { boards }
         }
         material
-        if sceneOff {
-            borderSection
-            panelShadowSection
+    }
+
+    /// 有哪几块底板。输入码底板只衬在输入码下面，Mac 的输入码显示在光标处，所以只有场景里已经有时才列出
+    private var boards: some View {
+        fold(String(localized: "组成"), studio.boardsSummary) {
+            board(.panel)
+            board(.item)
+            if studio.hasBoard(.header) { board(.header) }
+        }
+    }
+
+    private func board(_ s: SceneSlot) -> some View {
+        Toggle(isOn: Binding(get: { studio.hasBoard(s) }, set: { studio.setBoard(s, $0) })) {
+            Text(SceneStudio.title(s))
+            if s == .item { Text("每个候选一张，排版会换成“独立卡片”") }
         }
     }
 
@@ -116,9 +135,9 @@ struct AppearanceForm: View {
             valueRow(String(localized: "行高"), \.itemHeight, range: 18...38)
             valueRow(String(localized: "左右留白"), \.itemPaddingX, range: 4...24)
             valueRow(String(localized: "候选间距"), \.itemSpacing, range: 0...12)
+            if sceneOff { highlightShadowGroup }
         }
         material
-        if sceneOff { highlightShadowSection }
     }
 
     private func text(_ color: WritableKeyPath<AppearanceSettings, String>, highlighted: Bool) -> some View {
@@ -166,8 +185,8 @@ struct AppearanceForm: View {
                                                 set: { v in store.updateAppearance { $0.showModelBadge = v } }))
             colorRow(String(localized: "颜色"), hex: \.commentColorHex)
             colorRow(String(localized: "选中时（同高亮文字）"), hex: \.highlightTextColorHex)
+            badgeGroup
         }
-        badgeSection
     }
 
     private var pager: some View {
@@ -187,8 +206,8 @@ struct AppearanceForm: View {
     }
 
     /// 边框：统一粗细，或打开“分别设置四边粗细”后逐边调
-    private var borderSection: some View {
-        Section("描边") {
+    private var borderGroup: some View {
+        fold(String(localized: "描边"), studio.borderSummary) {
             colorRow(String(localized: "描边颜色"), hex: \.borderColorHex)
             Toggle("分别设置四边粗细", isOn: Binding(
                 get: { options.borderPerSide },
@@ -224,52 +243,92 @@ struct AppearanceForm: View {
     @ViewBuilder
     private var material: some View {
         if studio.materialShown {
-            Group {
-                Section("材质") {
-                    let slots = studio.panelSlotsHere
-                    if selected == .panel, slots.count > 1 {
-                        Picker("部位", selection: Binding(get: { studio.slot }, set: { studio.slot = $0 })) {
-                            ForEach(slots, id: \.self) { Text(SceneStudio.title($0)).tag($0) }
-                        }
-                    }
-                    MaterialPicker(studio: studio)
-                    if studio.hasMaterial {
-                        materialRow(String(localized: "光滑"), .smooth, 0...100, unit: "%")
-                        materialRow(String(localized: "厚度"), .thickness, 0...20, step: 0.5, unit: "pt")
-                        materialRow(String(localized: "颗粒感"), .grain, 0...100, unit: "%")
-                        materialRow(String(localized: "金属感"), .metal, 0...100, unit: "%")
-                        materialRow(String(localized: "发光"), .glow, 0...300, step: 5, unit: "%")
-                        if let glowColor = studio.glowColor {
-                            ColorRow(title: String(localized: "发光颜色"), hex: glowColor, opacity: false) { studio.setGlowColor($0) }
-                        }
-                        materialRow(String(localized: "不透明度"), .opacity, 0...100, unit: "%")
-                        Toggle("材质渐变", isOn: Binding(get: { studio.gradientEnabled }, set: { studio.gradientEnabled = $0 }))
-                        if let grad = studio.gradient {
-                            ColorRow(title: String(localized: "渐变到"), hex: grad.base, opacity: false) { studio.setGradientBase($0) }
-                            materialRow(String(localized: "渐变方向"), .gradientAngle, 0...360, step: 5, unit: "°")
-                        }
+            Section("材质") {
+                let slots = studio.panelSlotsHere
+                if selected == .panel, slots.count > 1 {
+                    Picker("部位", selection: Binding(get: { studio.slot }, set: { studio.slot = $0 })) {
+                        ForEach(slots, id: \.self) { Text(SceneStudio.title($0)).tag($0) }
                     }
                 }
+                MaterialPicker(studio: studio)
                 if studio.hasMaterial {
-                    Section("形状") {
-                        Toggle("切角", isOn: Binding(get: { studio.chamfer }, set: { studio.chamfer = $0 }))
-                        materialRow(String(localized: "投影"), .elevation, 0...24, step: 0.5, unit: "pt")
-                        if studio.canLift { materialRow(String(localized: "上浮"), .lift, 0...12, step: 0.5, unit: "pt") }
+                    if studio.hasOwnColor {
+                        ColorRow(title: String(localized: "颜色"), hex: studio.materialColor, opacity: false) { studio.setMaterialColor($0) }
                     }
-                    Section("描边") {
-                        materialRow(String(localized: "粗细"), .outlineWidth, 0...8, step: 0.25, unit: "pt")
-                        if let outline = studio.outline {
-                            ColorRow(title: String(localized: "颜色"), hex: outline.from, opacity: false) { studio.setOutlineColor(end: false, $0) }
-                            ColorRow(title: String(localized: "渐变到"), hex: outline.to, opacity: false) { studio.setOutlineColor(end: true, $0) }
-                            materialRow(String(localized: "不透明度"), .outlineOpacity, 0...100, unit: "%")
-                            if studio.outlineCanFlow {
-                                materialRow(String(localized: "每秒流动"), .outlineSpeed, -180...180, step: 5, unit: "°")
-                            }
-                        }
-                    }
+                    materialRow(String(localized: "不透明度"), .opacity, 0...100, unit: "%")
+                    surfaceGroup
+                    textureGroup
+                    shapeGroup
+                    outlineGroup
                 }
             }
             .disabled(!studio.materialEditable)
+        }
+    }
+
+    private var surfaceGroup: some View {
+        fold(String(localized: "质感和发光")) {
+            materialRow(String(localized: "光滑"), .smooth, 0...100, unit: "%")
+            materialRow(String(localized: "厚度"), .thickness, 0...20, step: 0.5, unit: "pt")
+            materialRow(String(localized: "颗粒感"), .grain, 0...100, unit: "%")
+            materialRow(String(localized: "金属感"), .metal, 0...100, unit: "%")
+            materialRow(String(localized: "发光"), .glow, 0...300, step: 5, unit: "%")
+            if let glowColor = studio.glowColor {
+                ColorRow(title: String(localized: "发光颜色"), hex: glowColor, opacity: false) { studio.setGlowColor($0) }
+            }
+        }
+    }
+
+    private var textureGroup: some View {
+        fold(String(localized: "渐变和纹理"), studio.textureSummary) {
+            if studio.canGradient {
+                Toggle("颜色渐变", isOn: Binding(get: { studio.gradientEnabled }, set: { studio.gradientEnabled = $0 }))
+                if let end = studio.gradient?.color {
+                    ColorRow(title: String(localized: "渐变到"), hex: end, opacity: false) { studio.setGradientColor($0) }
+                    materialRow(String(localized: "渐变方向"), .gradientAngle, 0...360, step: 5, unit: "°")
+                }
+            }
+            Toggle("点阵纹理", isOn: Binding(get: { studio.hasDots }, set: { studio.hasDots = $0 }))
+            if studio.hasDots {
+                materialRow(String(localized: "点距"), .dotSpacing, 4...64, unit: "pt")
+                materialRow(String(localized: "点的大小"), .dotRadius, 0.25...4, step: 0.25, unit: "pt")
+                materialRow(String(localized: "深浅"), .dotStrength, 0...100, unit: "%")
+            }
+        }
+    }
+
+    private var shapeGroup: some View {
+        fold(String(localized: "形状和投影")) {
+            Toggle("切角", isOn: Binding(get: { studio.chamfer }, set: { studio.chamfer = $0 }))
+            materialRow(String(localized: "投影"), .elevation, 0...24, step: 0.5, unit: "pt")
+            if studio.canLift { materialRow(String(localized: "上浮"), .lift, 0...12, step: 0.5, unit: "pt") }
+        }
+    }
+
+    private var outlineGroup: some View {
+        fold(String(localized: "描边"), studio.outlineSummary) {
+            materialRow(String(localized: "粗细"), .outlineWidth, 0...8, step: 0.25, unit: "pt")
+            if let outline = studio.outline {
+                ColorRow(title: String(localized: "颜色"), hex: outline.from, opacity: false) { studio.setOutlineColor(end: false, $0) }
+                let middle = studio.outlineMiddle
+                ForEach(middle.indices, id: \.self) { i in
+                    ColorRow(title: i == 0 ? String(localized: "中间色") : String(localized: "中间色 \(i + 1)"), hex: middle[i], opacity: false) {
+                        studio.setOutlineMiddle(at: i, $0)
+                    }
+                }
+                ColorRow(title: String(localized: "渐变到"), hex: outline.to, opacity: false) { studio.setOutlineColor(end: true, $0) }
+                HStack(spacing: 6) {
+                    Spacer()
+                    Button("加中间色") { studio.addOutlineMiddle() }.disabled(!studio.canAddOutlineMiddle)
+                    Button("去掉中间色") { studio.removeOutlineMiddle() }.disabled(middle.isEmpty)
+                }
+                .controlSize(.small)
+                materialRow(String(localized: "不透明度"), .outlineOpacity, 0...100, unit: "%")
+                if studio.outlineCanFlow {
+                    materialRow(String(localized: "渐变方向"), .outlineAngle, 0...360, step: 5, unit: "°")
+                    materialRow(String(localized: "每秒流动"), .outlineSpeed, -180...180, step: 5, unit: "°")
+                }
+            }
         }
     }
 
@@ -300,21 +359,23 @@ struct AppearanceForm: View {
             Text("场景用光影、材质和立体装饰绘制候选框。改动内置场景时会自动另存一份，原来的不变。")
         }
         if studio.sceneActive {
-            Section("场景氛围与排版") {
+            Section {
                 Picker("排版样式", selection: Binding(get: { studio.layoutTemplate }, set: { studio.layoutTemplate = $0 })) {
                     Text("默认").tag("")
                     Text("常规").tag("classic")
                     Text("胶囊").tag("pill")
-                    Text("独立卡片").tag("card_grid")
+                    Text("独立卡片").tag(SceneStudio.cardGrid)
                     Text("极简").tag("minimal_inline")
                 }
-                ColorRow(title: String(localized: "环境光颜色"), hex: studio.ambientColor, opacity: false) { studio.setAmbientColor($0) }
-                sliderRow(title: String(localized: "环境光强度"),
-                          value: Binding(get: { studio.ambientIntensity }, set: { studio.ambientIntensity = $0 }),
-                          range: 0...200, step: 5, unit: "%")
-                sliderRow(title: String(localized: "泛光"),
-                          value: Binding(get: { studio.glare }, set: { studio.glare = $0 }),
-                          range: 0...100, step: 5, unit: "%")
+                fold(String(localized: "环境光和泛光")) {
+                    ColorRow(title: String(localized: "环境光颜色"), hex: studio.ambientColor, opacity: false) { studio.setAmbientColor($0) }
+                    sliderRow(title: String(localized: "环境光强度"),
+                              value: Binding(get: { studio.ambientIntensity }, set: { studio.ambientIntensity = $0 }),
+                              range: 0...200, step: 5, unit: "%")
+                    sliderRow(title: String(localized: "泛光"),
+                              value: Binding(get: { studio.glare }, set: { studio.glare = $0 }),
+                              range: 0...100, step: 1, unit: "%")
+                }
             }
             .disabled(!studio.editable)
         }
@@ -356,39 +417,7 @@ struct AppearanceForm: View {
                 if p.kind != .model {
                     ColorRow(title: String(localized: "颜色"), hex: studio.partColor(p), opacity: false) { studio.setPartColor($0) }
                 }
-                switch p.kind {
-                case .light:
-                    partRow(String(localized: "亮度"), .strength, 0...300, step: 5, unit: "%")
-                    partRow(String(localized: "离候选框的高度"), .height, 5...500, step: 5, unit: "pt")
-                case .model:
-                    partRow(String(localized: "大小"), .size, 8...128, unit: "pt")
-                    Picker("位置", selection: Binding(get: { studio.behind }, set: { studio.behind = $0 })) {
-                        Text("候选框前面").tag(false)
-                        Text("候选框后面").tag(true)
-                    }
-                    partRow(String(localized: "水平朝向"), .yaw, -180...180, step: 5, unit: "°")
-                    partRow(String(localized: "平面旋转"), .roll, -180...180, step: 5, unit: "°")
-                case .ring:
-                    scaleRows
-                    partRow(String(localized: "线条粗细"), .line, 0.25...12, step: 0.25, unit: "pt")
-                    partRow(String(localized: "前半圈不透明度"), .front, 0...100, unit: "%")
-                    partRow(String(localized: "后半圈不透明度"), .back, 0...100, unit: "%")
-                    partRow(String(localized: "发光"), .ringGlow, 0...24, step: 0.5, unit: "pt")
-                    partRow(String(localized: "分段数"), .ringCount, 1...36, unit: "")
-                    partRow(String(localized: "起始角度"), .ringStart, 0...360, step: 5, unit: "°")
-                    partRow(String(localized: "刻度长度"), .ringTicks, 0...20, step: 0.5, unit: "pt")
-                    if studio.hasArc {
-                        partRow(String(localized: "弧长（360 为整圈）"), .arc, 10...360, step: 5, unit: "°")
-                        Toggle("拖尾", isOn: Binding(get: { studio.trail }, set: { studio.trail = $0 }))
-                    }
-                case .halo:
-                    if studio.fixedSize { partRow(String(localized: "大小"), .diameter, 10...300, step: 2, unit: "pt") } else { scaleRows }
-                    partRow(String(localized: "不透明度"), .opacity, 0...100, unit: "%")
-                }
-                if p.kind == .model || p.kind == .ring {
-                    partRow(String(localized: "倾斜"), .tilt, -90...90, unit: "°")
-                    partRow(String(localized: "每秒转动"), .turn, -180...180, unit: "°")
-                }
+                partBasics(p.kind)
                 Picker("跟随", selection: Binding(get: { studio.followsSelected }, set: { studio.followsSelected = $0 })) {
                     Text("候选框").tag(false)
                     Text("选中的候选").tag(true)
@@ -400,32 +429,100 @@ struct AppearanceForm: View {
                     }
                     .controlSize(.small)
                 }
+                partDetails(p.kind)
+                if p.kind != .ring { motionGroup(p.kind) }
             } footer: {
                 Text("在画布上拖动可以调整位置。")
-            }
-            if p.kind == .light || p.kind == .halo || p.kind == .model {
-                Section("动态效果") {
-                    if p.kind == .light || p.kind == .halo {
-                        Toggle("明暗呼吸", isOn: Binding(get: { studio.pulseEnabled }, set: { studio.pulseEnabled = $0 }))
-                        if studio.pulseEnabled {
-                            partRow(String(localized: "呼吸幅度"), .pulseAmount, 5...100, step: 5, unit: "%")
-                            partRow(String(localized: "呼吸周期"), .pulsePeriod, 0.5...12, step: 0.5, unit: "s")
-                        }
-                    }
-                    Toggle("漂浮摆动", isOn: Binding(get: { studio.motionEnabled }, set: { studio.motionEnabled = $0 }))
-                    if studio.motionEnabled {
-                        let light = p.kind == .light
-                        partRow(String(localized: "水平摆幅"), .motionX, light ? -100...100 : -40...40, step: light ? 5 : 1, unit: light ? "%" : "pt")
-                        partRow(String(localized: "垂直摆幅"), .motionY, light ? -100...100 : -40...40, step: light ? 5 : 1, unit: light ? "%" : "pt")
-                        partRow(String(localized: "摆动周期"), .motionPeriod, 0.5...12, step: 0.5, unit: "s")
-                    }
-                }
             }
             Section {
                 HStack {
                     Button("复制") { studio.duplicatePart() }.help("复制（⌘D）")
                     Button("删除", role: .destructive) { studio.deletePart() }.help("删除（⌫）")
                 }
+            }
+        }
+    }
+
+    /// 每种部件常用的几项
+    @ViewBuilder
+    private func partBasics(_ kind: ScenePartKind) -> some View {
+        switch kind {
+        case .light:
+            partRow(String(localized: "亮度"), .strength, 0...300, step: 5, unit: "%")
+            partRow(String(localized: "离候选框的高度"), .height, 5...500, step: 5, unit: "pt")
+        case .model:
+            partRow(String(localized: "大小"), .size, 8...128, unit: "pt")
+            Picker("位置", selection: Binding(get: { studio.behind }, set: { studio.behind = $0 })) {
+                Text("候选框前面").tag(false)
+                Text("候选框后面").tag(true)
+            }
+            partRow(String(localized: "每秒转动"), .turn, -180...180, unit: "°")
+        case .ring:
+            scaleRows
+            partRow(String(localized: "线条粗细"), .line, 0.25...12, step: 0.25, unit: "pt")
+            partRow(String(localized: "倾斜"), .tilt, -90...90, unit: "°")
+            partRow(String(localized: "每秒转动"), .turn, -180...180, unit: "°")
+        case .halo:
+            if studio.fixedSize { partRow(String(localized: "大小"), .diameter, 10...300, step: 2, unit: "pt") } else { scaleRows }
+            partRow(String(localized: "不透明度"), .opacity, 0...100, unit: "%")
+            Toggle(isOn: Binding(get: { studio.fixedSize }, set: { studio.fixedSize = $0 })) {
+                Text("固定大小")
+                Text("不随候选框变长变短")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func partDetails(_ kind: ScenePartKind) -> some View {
+        switch kind {
+        case .light:
+            fold(String(localized: "灯面大小")) {
+                partRow(String(localized: "灯面宽度（越大越柔）"), .lightWidth, 0...400, step: 10, unit: "pt")
+                partRow(String(localized: "灯面高度"), .lightHeight, 0...400, step: 10, unit: "pt")
+            }
+        case .model:
+            fold(String(localized: "朝向")) {
+                partRow(String(localized: "水平朝向"), .yaw, -180...180, step: 5, unit: "°")
+                partRow(String(localized: "平面旋转"), .roll, -180...180, step: 5, unit: "°")
+                partRow(String(localized: "倾斜"), .tilt, -90...90, unit: "°")
+            }
+        case .ring:
+            fold(String(localized: "线条细节")) {
+                partRow(String(localized: "前半圈不透明度"), .front, 0...100, unit: "%")
+                partRow(String(localized: "后半圈不透明度"), .back, 0...100, unit: "%")
+                partRow(String(localized: "柔光"), .ringGlow, 0...24, step: 0.5, unit: "pt")
+                if studio.hasArc {
+                    partRow(String(localized: "弧长（360 为整圈）"), .arc, 10...360, step: 5, unit: "°")
+                    Toggle("拖尾", isOn: Binding(get: { studio.trail }, set: { studio.trail = $0 }))
+                }
+                partRow(String(localized: "分段数"), .ringCount, 1...36, unit: "")
+                partRow(String(localized: "起始角度"), .ringStart, -180...360, step: 5, unit: "°")
+                partRow(String(localized: "刻度长度（0 为线条）"), .ringTicks, 0...20, step: 0.5, unit: "pt")
+            }
+        case .halo:
+            EmptyView()
+        }
+    }
+
+    private func motionGroup(_ kind: ScenePartKind) -> some View {
+        fold(String(localized: "动态效果"), studio.motionSummary) {
+            if kind != .model {
+                Toggle("明暗呼吸", isOn: Binding(get: { studio.pulseEnabled }, set: { studio.pulseEnabled = $0 }))
+                if studio.pulseEnabled {
+                    partRow(String(localized: "呼吸幅度"), .pulseAmount, 5...100, step: 5, unit: "%")
+                    partRow(String(localized: "呼吸周期"), .pulsePeriod, 0.5...20, step: 0.5, unit: "s")
+                    partRow(String(localized: "错开"), .pulsePhase, -180...360, step: 5, unit: "°")
+                }
+            }
+            Toggle("漂浮摆动", isOn: Binding(get: { studio.motionEnabled }, set: { studio.motionEnabled = $0 }))
+            if studio.motionEnabled {
+                let light = kind == .light
+                let reach: ClosedRange<Double> = light ? -100...100 : -40...40
+                partRow(String(localized: "水平摆幅"), .motionX, reach, step: light ? 5 : 1, unit: light ? "%" : "pt")
+                partRow(String(localized: "垂直摆幅"), .motionY, reach, step: light ? 5 : 1, unit: light ? "%" : "pt")
+                partRow(String(localized: "摆动周期"), .motionPeriod, 0.5...20, step: 0.5, unit: "s")
+                partRow(String(localized: "水平错开"), .motionPhaseX, -180...360, step: 5, unit: "°")
+                partRow(String(localized: "垂直错开（相差 90 走椭圆）"), .motionPhaseY, -180...360, step: 5, unit: "°")
             }
         }
     }
@@ -453,6 +550,11 @@ struct AppearanceForm: View {
 
     // MARK: 行
 
+    /// 可折叠的一组细节，标题右边写现状
+    func fold<Rows: View>(_ title: String, _ summary: String = "", @ViewBuilder rows: @escaping () -> Rows) -> some View {
+        FoldGroup(studio: studio, title: title, summary: summary, rows: rows)
+    }
+
     func valueRow(_ title: String, _ kp: WritableKeyPath<AppearanceSettings, Double>, range: ClosedRange<Double>, step: Double = 1) -> some View {
         sliderRow(title: title,
                   value: Binding(get: { store.appearance[keyPath: kp] }, set: { v in store.updateAppearance { $0[keyPath: kp] = v } }),
@@ -473,6 +575,29 @@ struct AppearanceForm: View {
 
     func colorRow(_ title: String, hex keyPath: WritableKeyPath<AppearanceSettings, String>) -> some View {
         AppearanceColor(studio: studio, title: title, keyPath: keyPath)
+    }
+}
+
+/// 属性栏里可折叠的一组细节，默认收起。换选别的元素再回来，展开与否保持不变
+private struct FoldGroup<Rows: View>: View {
+    let studio: SceneStudio
+    let title: String
+    let summary: String
+    @ViewBuilder let rows: () -> Rows
+
+    var body: some View {
+        let open = studio.openGroups.contains(title)
+        DisclosureGroup(isExpanded: Binding(get: { open }, set: { studio.setOpen(title, $0) })) {
+            rows()
+        } label: {
+            HStack(spacing: 8) {
+                Text(title)
+                Spacer(minLength: 8)
+                Text(summary).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { withAnimation(.easeInOut(duration: 0.18)) { studio.setOpen(title, !open) } }
+        }
     }
 }
 

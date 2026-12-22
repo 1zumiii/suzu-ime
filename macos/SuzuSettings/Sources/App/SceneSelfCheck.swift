@@ -107,6 +107,9 @@ enum SceneSelfCheck {
         try models(root)
         try blankAndMaterials(root)
         try boards(root)
+        try boardsAndTexture(root)
+        try details(root)
+        for t in SceneThemeInfo.list(userDataDir: root) { try rebuild(t.id, root) }
         try canvas()
         try viewport()
         try packages(root)
@@ -481,6 +484,176 @@ enum SceneSelfCheck {
         let label = vm.color(\.labelColorHex)
         vm.setColor(\.pagerColorHex, "#FF8800")
         try check(vm.color(\.pagerColorHex) == "#FF8800" && vm.color(\.labelColorHex) == label, "箭头颜色独立于序号")
+    }
+
+    /// 增删底板、点阵、描边中间色，以及折叠分组的现状
+    private static func boardsAndTexture(_ root: URL) throws {
+        let m = try Machine(root) { $0.borderWidth = 1.5; $0.shadowMode = PanelShadowMode.none.rawValue }, vm = m.studio
+        try equal(["1.5 pt", "无", "无"], [vm.borderSummary, vm.shadowSummary, vm.highlightShadowSummary])
+        vm.select(.panel)
+        try check(!vm.boardsEditable, "还没有场景，不能增删底板")
+        vm.newScene()
+        vm.select(.panel)
+        try equal(["整块底板", "无", "1.5 pt"], [vm.boardsSummary, vm.textureSummary, vm.outlineSummary])
+        m.save()
+
+        // 选“独立卡片”就有卡片；打开卡片也会换成这个排版
+        vm.layoutTemplate = SceneStudio.cardGrid
+        try check(vm.hasBoard(.item), "独立卡片没有卡片")
+        vm.settle()
+        vm.undo()
+        try check(!vm.hasBoard(.item) && vm.layoutTemplate.isEmpty, "一步撤销")
+        vm.setBoard(.item, true)
+        try check(vm.layoutTemplate == SceneStudio.cardGrid && vm.slot == .item && vm.value(.opacity as Material) == 16 && vm.hasOwnColor, "新加的卡片")
+        vm.setMaterialColor("#112233FF")
+        try equal("#112233", vm.materialColor)
+
+        // 去掉整块底板后，剩下的几块不能还是半透明的
+        vm.setBoard(.header, true)
+        vm.setBoard(.panel, false)
+        try equal([1, 1], [vm.scene!.materialNumber(.item, "opacity"), vm.scene!.materialNumber(.header, "opacity")])
+        try equal([.item, .header], vm.panelSlotsHere)
+        vm.slot = .item
+        try check(!vm.hasOwnColor, "没有整块底板时，卡片用配色里的底板颜色")
+        vm.setBoard(.panel, true)
+        try equal("整块底板、候选卡片、输入码底板", vm.boardsSummary)
+
+        vm.slot = .panel
+        vm.hasDots = true
+        vm.set(.dotSpacing, 20)
+        try equal([20, 15], [vm.value(.dotSpacing), vm.value(.dotStrength)])
+        vm.gradientEnabled = true
+        try equal("渐变、点阵", vm.textureSummary)
+        vm.setGradientColor("#FF8800")
+        vm.set(.glow, 100)
+        try equal("#FF8800", vm.gradient?.color)
+        vm.setGradientColor("#A855F7")
+        try check(vm.gradient?.color == "#A855F7" && vm.scene!.text.contains("\"color\": \"#A855F7\""), "发光的材质改的是光的颜色")
+        vm.set(.glow, 0)
+        try equal("#A855F7", vm.gradient?.color)
+        vm.hasDots = false
+        vm.gradientEnabled = false
+        try check(!vm.scene!.text.contains("dots") && !vm.scene!.text.contains("gradient"), "关掉纹理")
+
+        try check(!vm.outlineCanFlow, "只有一种颜色")
+        for _ in 0..<3 { vm.addOutlineMiddle() }
+        try check(vm.outlineMiddle.count == 2 && !vm.canAddOutlineMiddle, "中间色最多两个")
+        vm.setOutlineMiddle(at: 1, "#FF0000")
+        vm.set(.outlineAngle, 45)
+        try check(vm.outlineCanFlow && vm.outlineMiddle == ["#FFFFFF", "#FF0000"] && vm.value(.outlineAngle) == 45, "两端相同、中间不同也能流动")
+        vm.removeOutlineMiddle()
+        vm.removeOutlineMiddle()
+        try check(vm.outlineMiddle.isEmpty && !vm.outlineCanFlow, "去掉中间色")
+        m.save()
+        try equal(1, m.own.count)
+    }
+
+    /// 推理标识颜色、灯面大小、光晕固定大小、呼吸和摆动错开
+    private static func details(_ root: URL) throws {
+        let m = try Machine(root, scene: ("cards", cards)), vm = m.studio
+        vm.setMarkerColor(vm.markerColor)
+        vm.setAmbientColor(vm.ambientColor)
+        vm.ambientIntensity = vm.ambientIntensity
+        try check(!vm.isOwn && vm.ambientIntensity == 0, "原值不另存；没写环境光就是没有")
+        let comment = vm.color(\.commentColorHex)
+        vm.setMarkerColor("#654321FF")
+        try check(vm.markerColor == "#654321" && vm.color(\.commentColorHex) == comment, "标识颜色独立于注释")
+        vm.setColor(\.commentColorHex, "#0A0B0C")
+        vm.setMarkerColor("#ABCDEF")
+        try check(vm.markerColor == "#ABCDEF" && vm.color(\.commentColorHex) == "#0A0B0C", "改过注释颜色后仍能单独改标识")
+
+        vm.addPart(.halo)
+        try equal("无", vm.motionSummary)
+        vm.fixedSize = true
+        try equal(60, vm.value(.diameter))
+        vm.pulseEnabled = true
+        vm.motionEnabled = true
+        try equal("呼吸、摆动", vm.motionSummary)
+        vm.set(.pulsePhase, 90)
+        vm.set(.motionPhaseY, 45)
+        try equal([90, 0, 45], [vm.value(.pulsePhase), vm.value(.motionPhaseX), vm.value(.motionPhaseY)])
+        vm.fixedSize = false
+        try check(!vm.scene!.has(vm.part!, "diameter"), "改回按比例")
+        vm.addPart(.light)
+        vm.set(.lightWidth, 200)
+        try equal([200, 0], [vm.value(.lightWidth), vm.value(.lightHeight)])
+        vm.setOpen("动态效果", true)
+        vm.select(.panel)
+        vm.select(.part(main))
+        try check(vm.openGroups.contains("动态效果"), "换选元素后仍展开")
+    }
+
+    /// 内置场景能用的东西，绘境里都要能调：从空白场景起，把每个控件拨成和内置场景一样的读数
+    private static func rebuild(_ id: String, _ root: URL) throws {
+        let source = try Machine(root) { $0.sceneTheme = id }, target = try Machine(root), a = source.studio, b = target.studio
+        for key in [\AppearanceSettings.panelBackgroundHex, \.highlightBackgroundHex, \.textColorHex, \.highlightTextColorHex,
+                    \.labelColorHex, \.commentColorHex] as [SceneStudio.ColorKey] { b.setColor(key, SceneHex.opaque(a.color(key))!) }
+        b.newScene()
+        let origin = a.scene!, size = CGSize(width: 424, height: 68)
+        func same<T: Equatable>(_ x: T, _ y: T, _ what: String) throws { try check(x == y, "\(id) \(what)：要 \(x)，得到 \(y)") }
+
+        // 灯先放，免得改材质时自动补一盏。种类的顺序就是灯在最前
+        for p in origin.parts {
+            a.select(.part(p))
+            if p.kind == .model { b.addModel(file: origin.string(p, "file"), name: a.partName) } else { b.addPart(p.kind) }
+            b.linked = false
+            b.followsSelected = a.followsSelected
+            b.behind = a.behind
+            b.fixedSize = a.fixedSize
+            b.trail = a.trail
+            b.pulseEnabled = a.pulseEnabled
+            b.motionEnabled = a.motionEnabled
+            for f in SceneStudio.PartField.allCases { b.set(f, a.value(f)) }
+            for f in SceneStudio.PartField.allCases { try same(a.value(f), b.value(f), "\(a.partName) \(f)") }
+            b.setPartColor(a.partColor(p))
+            b.partName = a.partName
+            func at(_ key: String, _ i: Int, _ fallback: Double) -> Double { origin.number(p, key, fallback, index: i) }
+            b.movePart(b.part!, to: CGPoint(x: at("position", 0, 0.5) * size.width + at("offset", 0, 0),
+                                            y: at("position", 1, 0.5) * size.height + at("offset", 1, 0)), in: size)
+        }
+
+        a.select(.panel)
+        b.select(.panel)
+        b.layoutTemplate = a.layoutTemplate
+        for s in [SceneSlot.panel, .item, .header] { b.setBoard(s, a.hasBoard(s)) }
+        try same(a.panelSlotsHere, b.panelSlotsHere, "底板")
+        for s in a.panelSlotsHere + [.selected] {
+            for vm in [a, b] {
+                vm.select(s == .selected ? .highlight : .panel)
+                if s != .selected { vm.slot = s }
+            }
+            if b.hasOwnColor { b.setMaterialColor(a.materialColor) }
+            func copy() { for f in Material.allCases { b.set(f, a.value(f)) } }
+            copy()
+            b.chamfer = a.chamfer
+            b.hasDots = a.hasDots
+            b.gradientEnabled = a.gradientEnabled
+            if let end = a.gradient?.color { b.setGradientColor(end) }
+            if let line = a.outline {
+                b.setOutlineColor(end: false, line.from)
+                b.setOutlineColor(end: true, line.to)
+                while !b.outlineMiddle.isEmpty { b.removeOutlineMiddle() }
+                for (i, hex) in a.outlineMiddle.enumerated() { b.addOutlineMiddle(); b.setOutlineMiddle(at: i, hex) }
+            }
+            copy()   // 渐变和点阵打开以后，方向、点距等才有地方写
+            for f in Material.allCases { try same(a.value(f), b.value(f), "\(s) \(f)") }
+            try same([a.chamfer, a.hasDots, a.gradientEnabled], [b.chamfer, b.hasDots, b.gradientEnabled], "\(s) 开关")
+            try same([a.gradient?.color, a.outline?.from, a.outline?.to] + a.outlineMiddle, [b.gradient?.color, b.outline?.from, b.outline?.to] + b.outlineMiddle, "\(s) 颜色")
+        }
+
+        b.setAmbientColor(a.ambientColor)
+        b.ambientIntensity = a.ambientIntensity
+        b.glare = a.glare
+        b.setMarkerColor(a.markerColor)
+        try same([a.ambientColor, a.markerColor], [b.ambientColor, b.markerColor], "环境光和标识颜色")
+        try same([a.ambientIntensity, a.glare], [b.ambientIntensity, b.glare], "环境光和泛光")
+        do {
+            _ = try SceneTheme.load(b.scene!.data) { name in
+                SceneFiles.find(name, in: SceneFiles.directories(target.dir)).flatMap { SceneFiles.read($0, limit: SceneFiles.maxModelBytes) }
+            }
+        } catch let e as SceneTheme.LoadError {
+            throw Failure(detail: "\(id) 重搭后引擎不认：\(e.reason)", line: #line)
+        }
     }
 
     // MARK: 画布
