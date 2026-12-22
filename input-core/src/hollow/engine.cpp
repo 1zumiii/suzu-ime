@@ -240,7 +240,7 @@ bool Engine::sync(const std::string & sync_dir, const std::string & own_id) {
 
 std::string Engine::status_fields() const {
     auto & self = const_cast<Engine &>(*this);
-    return "\"engine\":\"hollow\",\"index_words\":" + std::to_string(assets_->words->word_count()) +
+    return "\"input_engine\":\"hollow\",\"index_words\":" + std::to_string(assets_->words->word_count()) +
            ",\"index_mapped\":" + (assets_->words->mapped() ? "true" : "false") + ",\"grammar\":" + (assets_->grammar ? "true" : "false") +
            ",\"user_words\":" + std::to_string(self.core_.words().size()) + ",\"user_words_saved\":" + (self.core_.words().saved() ? "true" : "false") +
            ",\"imported\":" + std::to_string(imported_) + ",\"import_skipped\":" + std::to_string(skipped_) + ",\"error\":" + json::quote(error_);

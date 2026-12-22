@@ -463,7 +463,7 @@ std::string status_fields(RimeCoreState * st) {
     std::lock_guard<std::mutex> lk(st->rime_mu);
     const Backend & b = *st->hollow;
     const std::string down = b.fallback ? "true" : "false";
-    const std::string head = b.engine ? b.engine->status_fields() : "\"engine\":\"hollow\",\"loading\":" + std::string(b.fallback ? "false" : "true");
+    const std::string head = b.engine ? b.engine->status_fields() : "\"input_engine\":\"hollow\",\"loading\":" + std::string(b.fallback ? "false" : "true");
     return head + ",\"fallback\":" + down + ",\"prepare_error\":" + json::quote(b.error);
 }
 

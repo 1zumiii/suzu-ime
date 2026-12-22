@@ -855,7 +855,7 @@ std::string rime_core_status_fields(RimeCoreState * state) {
     if (state && state->hollow) return hollow::status_fields(state);
 #endif
     (void)state;
-    return "\"engine\":\"rime\"";
+    return "\"input_engine\":\"rime\"";   // “engine”是 AI 引擎的状态，不能重名
 }
 
 SnapshotData rime_session_snapshot(RimeCoreState * core_state, RimeSessionState * session_state) {
@@ -975,7 +975,7 @@ SuzuStatus rime_session_command(RimeCoreState *, RimeSessionState *, const SuzuS
 }
 SnapshotData rime_session_snapshot(RimeCoreState *, RimeSessionState *) { return SnapshotData{}; }
 SuzuStatus rime_session_commit_result(RimeCoreState *, RimeSessionState *, uint64_t, bool) { return SUZU_OK; }
-std::string rime_core_status_fields(RimeCoreState *) { return "\"engine\":\"none\""; }
+std::string rime_core_status_fields(RimeCoreState *) { return "\"input_engine\":\"none\""; }
 SuzuStatus rime_session_set_option(RimeCoreState *, RimeSessionState *, const char *, bool, SnapshotData &) {
     return SUZU_E_NOT_IMPLEMENTED;
 }

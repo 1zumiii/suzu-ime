@@ -163,7 +163,7 @@ constexpr int kEsc = 0xff1b, kBack = 0xff08, kReturn = 0xff0d, kSpace = 0x20;
 
 void test_view(const fs::path & shared, const fs::path & user) {
     Box b(shared, user);
-    CHECK(b.diag().find("\"engine\":\"hollow\"") != std::string::npos);
+    CHECK(b.diag().find("\"input_engine\":\"hollow\"") != std::string::npos);
     Snap v = b.type("nihao");
     CHECK(v.handled && v.composing && v.schema == "小方案" && v.token != 0);
     CHECK(v.preedit == "ni hao" && v.raw == "nihao" && v.caret == 6 && v.sel_start == 0 && v.sel_end == 6);
@@ -265,7 +265,7 @@ void test_import(const fs::path & shared, const fs::path & user) {
     use_engine("rime");
     {
         Box b(shared, user);
-        CHECK(b.diag().find("\"engine\":\"rime\"") != std::string::npos);
+        CHECK(b.diag().find("\"input_engine\":\"rime\"") != std::string::npos);
         for (int i = 0; i < 3; i++) b.cmd(SUZU_CMD_SELECT, b.type("gongshi").at("攻势"));
         b.cmd(SUZU_CMD_SELECT, b.type("nihao").at("拟好"));
         b.type("nihao");
