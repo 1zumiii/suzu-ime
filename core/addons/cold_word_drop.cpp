@@ -441,6 +441,7 @@ private:
 
         if (remaining_head_ > 0) {
             if (tables_->is_reduce(word, code)) {
+                it.cand.not_before = word_reduce_idx_ - 1;   // 重排之后照样不早于这个位次
                 if (static_cast<int>(deferred_.size()) < cap()) {
                     deferred_.push_back(std::move(it));
                     return;
