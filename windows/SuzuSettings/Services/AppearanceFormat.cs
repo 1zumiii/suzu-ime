@@ -164,6 +164,17 @@ public static class AppearanceFormat
         return obj.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }
 
+    /// <summary>画廊卡片用的预览载荷：单行、三个候选，不带拼音行和翻页箭头。没有启用场景主题时返回 null。</summary>
+    public static string? SceneCardJson(AppearanceSettings s)
+    {
+        if (s.Extras.Text("scene_theme").Length == 0) return null;
+        Dictionary<string, object> flat = ToFlat(s);
+        flat["layout"] = "horizontal";
+        flat["show_preedit"] = false;
+        flat["show_pagination"] = false;
+        return JsonSerializer.Serialize(flat);
+    }
+
     // ---------------------------------------------------------------- 两套基础样式
 
     /// <summary>

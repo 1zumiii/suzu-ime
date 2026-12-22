@@ -99,6 +99,7 @@ public sealed partial class GalleryPage : Page
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             ViewModel.CardsPrepared -= OnCardsPrepared;
         }
+        GalleryMiniPreview.ReleaseScenes();
         base.OnNavigatedFrom(e);
     }
 
@@ -301,10 +302,10 @@ public sealed partial class GalleryPage : Page
         string author = vm.DisplayAuthor(item);
         bool prepared = vm.Library?.IsPrepared(item.Id) == true;
         GalleryPreviewMedia media = vm.Library?.Preview(item) ?? GalleryPreviewMedia.Empty;
-        bool isAnimated = prepared && media.Animated;
-
         var preview = new GalleryMiniPreview();
         preview.ApplySettings(item.Settings);
+        bool isAnimated = preview.ShowScene(item.Settings, item.Folder, vm.UserDir, XamlRoot?.RasterizationScale ?? 1) ||
+                          (prepared && media.Animated);
         if (prepared) preview.SetLocalImages(media.Background, media.Widget, media.FrameTop);
 
         var previewHost = new Grid();
@@ -481,6 +482,7 @@ public sealed partial class GalleryPage : Page
         bool official = theme.ClaimsOfficial;
         var preview = new GalleryMiniPreview();
         preview.ApplySettings(theme.Appearance);
+        bool sceneAnimated = preview.ShowScene(theme.Appearance, "", vm.UserDir, XamlRoot?.RasterizationScale ?? 1);
 
         var previewHost = new Grid();
         previewHost.Children.Add(preview);
@@ -488,7 +490,7 @@ public sealed partial class GalleryPage : Page
         Border skeleton = MakeSkeleton();
         previewHost.Children.Add(skeleton);
         LoadOnlinePreview(vm, theme, preview, skeleton);
-        if (theme.Animated)
+        if (theme.Animated || sceneAnimated)
         {
             previewHost.Children.Add(MakeMotionBadge());
         }

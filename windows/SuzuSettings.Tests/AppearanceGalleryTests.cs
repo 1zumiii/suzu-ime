@@ -63,6 +63,19 @@ public class AppearanceGalleryTests
     }
 
     [Fact]
+    public void Scene_card_payload_is_a_single_row()
+    {
+        Assert.Null(AppearanceFormat.SceneCardJson(Parse("{}")));
+        string json = AppearanceFormat.SceneCardJson(Parse("""{"experimental_shader":"liquid_prism","layout":"vertical","show_preedit":true,"corner_radius":15}"""))!;
+        AppearanceSettings s = Parse(json);
+        Assert.Equal("liquid_prism", s.Extras.Text("scene_theme"));
+        Assert.Equal("horizontal", s.Layout);
+        Assert.False(s.Extras.Flag("show_preedit"));
+        Assert.False(s.ShowPagination);
+        Assert.Equal(15, s.CornerRadius);
+    }
+
+    [Fact]
     public void Legacy_shader_becomes_scene_theme()
     {
         AppearanceSettings s = Parse("""{"experimental_shader":"celestial_orrery","other_style_saved":true,"other_experimental_shader":"liquid_prism"}""");

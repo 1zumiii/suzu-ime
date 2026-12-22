@@ -13,6 +13,9 @@ namespace SuzuSettings.ViewModels;
 public sealed partial class GalleryViewModel : PageViewModelBase
 {
     private readonly AppearanceViewModel _appearance;
+
+    /// <summary>用户目录，卡片预览从这里找用户自己放的场景主题。</summary>
+    public string? UserDir => _appearance.UserDir;
     private readonly OnlineGallery _online;
     private readonly Func<string, ThemeLibrary> _openLibrary;
 
