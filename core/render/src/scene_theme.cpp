@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <initializer_list>
 
 #include "json_reader.h"
@@ -637,7 +638,28 @@ std::vector<ScenePart> CollectSceneParts(const DisplayList& list, const SceneThe
   return out;
 }
 
-bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, double elapsed_s, SceneFrame& out) {
+bool FitMargins(int width, int height, size_t max_pixels, CanvasMargins& m) noexcept {
+  constexpr int kMaxSide = 8192;
+  auto fits = [&](const CanvasMargins& c) {
+    const int64_t w = int64_t{width} + c.left + c.right, h = int64_t{height} + c.top + c.bottom;
+    return w <= kMaxSide && h <= kMaxSide && static_cast<uint64_t>(w * h) <= max_pixels;
+  };
+  if (fits(m)) return false;
+  CanvasMargins best{};
+  float lo = 0.0f, hi = 1.0f;
+  for (int i = 0; i < 16; ++i) {
+    const float k = (lo + hi) * 0.5f;
+    const CanvasMargins c{static_cast<int>(m.left * k), static_cast<int>(m.top * k), static_cast<int>(m.right * k),
+                          static_cast<int>(m.bottom * k)};
+    if (fits(c)) lo = k, best = c;
+    else hi = k;
+  }
+  m = best;
+  return true;
+}
+
+bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, double elapsed_s, SceneFrame& out,
+                size_t max_pixels) {
   out = SceneFrame{};
   if (!(s > 0.0f) || list.canvas_w <= 0 || list.canvas_h <= 0) return false;
   Scene& sc = out.scene;
@@ -776,10 +798,13 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     SceneRingExtent(r, w, h);
     include(r.x - w, r.y - h, r.x + w, r.y + h);
   }
-  out.origin_x = static_cast<int>(std::ceil(-box.left));
-  out.origin_y = static_cast<int>(std::ceil(-box.top));
-  sc.width = out.origin_x + static_cast<int>(std::ceil(box.right));
-  sc.height = out.origin_y + static_cast<int>(std::ceil(box.bottom));
+  CanvasMargins edge{static_cast<int>(std::ceil(-box.left)), static_cast<int>(std::ceil(-box.top)),
+                     static_cast<int>(std::ceil(box.right)) - list.canvas_w, static_cast<int>(std::ceil(box.bottom)) - list.canvas_h};
+  if (max_pixels > 0) out.clipped = FitMargins(list.canvas_w, list.canvas_h, max_pixels, edge);
+  out.origin_x = edge.left;
+  out.origin_y = edge.top;
+  sc.width = edge.left + list.canvas_w + edge.right;
+  sc.height = edge.top + list.canvas_h + edge.bottom;
   const float ox = static_cast<float>(out.origin_x), oy = static_cast<float>(out.origin_y);
   for (SceneElement& e : sc.elements) {
     e.rect = RectF{e.rect.left + ox, e.rect.top + oy, e.rect.right + ox, e.rect.bottom + oy};

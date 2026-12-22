@@ -692,7 +692,7 @@ bool CandidateRenderer::DrawScene(double elapsed) {
   if (scene_ == nullptr) return false;
   SceneCanvas& c = *scene_canvas_;
   const suzu::render::DisplayList& dl = ActiveList();
-  if (!suzu::render::BuildScene(dl, *scene_, scale_, elapsed, c.frame) ||
+  if (!suzu::render::BuildScene(dl, *scene_, scale_, elapsed, c.frame, render::kPixels) ||
       !c.renderer.Render(c.frame.scene, c.pixels)) {
     return false;
   }
@@ -1130,6 +1130,7 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
   out.panel_h = height_;
   out.animated = LiveBackdrop();
   out.scene_failed = scene_failed_;
+  out.clipped = canvas_clipped_;
   out.regions = suzu::render::CollectHitRegions(dl);
   const float dx = static_cast<float>(margin_left_ - dl.panel_x);
   const float dy = static_cast<float>(margin_top_ - dl.panel_y);

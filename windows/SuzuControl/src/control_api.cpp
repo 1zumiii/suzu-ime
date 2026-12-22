@@ -492,7 +492,8 @@ int32_t suzu_win_control_render_preview(
                                     p.anchor.Height()});
     }
     out_result->flags = (pv.animated ? SUZU_CONTROL_PREVIEW_ANIMATED : 0u) |
-                        (pv.scene_failed ? SUZU_CONTROL_PREVIEW_SCENE_FAILED : 0u);
+                        (pv.scene_failed ? SUZU_CONTROL_PREVIEW_SCENE_FAILED : 0u) |
+                        (pv.clipped ? SUZU_CONTROL_PREVIEW_CLIPPED : 0u);
     return SUZU_CONTROL_OK;
   } catch (...) {
     return SUZU_CONTROL_INTERNAL_ERROR;

@@ -306,8 +306,47 @@ int Run(const fs::path& themes, const fs::path& temp) {
     cache->scenes.SetDraft("", "");
   }
 
-  // 候选窗的绘制入口：共享内存、中英提示、动画定时器、跨连接复用
+  // 光影超出画面上限：裁掉外圈，候选框本身照样完整画出来
   auto surface = std::make_unique<render::Surface>();
+  {
+    protocol::SnapshotResponse nine = Sample();
+    for (int i = 5; i < 9; ++i) {
+      nine.candidates.push_back(nine.candidates[static_cast<size_t>(i) - 4]);
+      nine.candidates.back().label = std::to_string(i + 1);
+    }
+    const std::string start = R"({"version":1,"name":"big","materials":{"a":{"base":"#305080"},"b":{"base":"#C0D0E0"}},
+      "slots":{"panel":{"material":"a","elevation":5},"selected":{"material":"b"}},"ambient":{"intensity":0.8})";
+    WriteText(scenes / "small.json", start + "}");
+    WriteText(scenes / "big.json", start + R"(,"halos":[{"size":[2.5,2.5],"color":"#FFFFFF","opacity":0.5}],"rings":[{"size":[1.1,1.3],"color":"#FFFFFF"}]})");
+    for (UINT dpi : {96u, 240u, 384u}) {
+      Preview bare, big;
+      AppearanceConfig c;
+      c.vertical = true;
+      CandidateRenderer r(L"", cache);
+      c.scene_theme = "small";
+      CHECK(r.RenderPreview(c, user, dpi, false, nine, bare) && !bare.scene_failed && !bare.clipped);
+      c.scene_theme = "big";
+      CHECK(r.RenderPreview(c, user, dpi, false, nine, big) && !big.scene_failed && regions_ok(big));
+      CHECK(big.panel_w == bare.panel_w && big.panel_h == bare.panel_h);
+      CHECK(static_cast<size_t>(big.full_w) * big.full_h <= render::kPixels);
+      CHECK(big.clipped == (dpi == 384));
+      std::printf("big halo %u dpi: %dx%d panel %dx%d clipped=%d\n", dpi, big.full_w, big.full_h, big.panel_w, big.panel_h, big.clipped);
+      Dump("big_" + std::to_string(dpi), big.full_w, big.full_h, big.pbgra.data());
+    }
+    WriteText(temp / "suzu_appearance.json", R"({"layout":"vertical","scene_theme":"big"})");
+    CandidateRenderer r(user, cache);
+    render::Layout big{};
+    std::vector<uint8_t> shown;
+    CHECK(r.Draw(*surface, 5, {384, 0, 3840}, nine));
+    DWORD last = 0;
+    CHECK(render::Copy(*surface, last, 5, big, [&](UINT w, UINT h) {
+      shown.resize(static_cast<size_t>(w) * h * 4);
+      return static_cast<void*>(shown.data());
+    }));
+    CHECK(big.width * big.height > render::kPixels * 9 / 10 && big.width * big.height <= render::kPixels);
+  }
+
+  // 候选窗的绘制入口：共享内存、中英提示、动画定时器、跨连接复用
   auto write_config = [&](const std::string& id) {
     WriteText(temp / "suzu_appearance.json", "{\"theme\":\"light\",\"scene_theme\":\"" + id + "\"}");
   };

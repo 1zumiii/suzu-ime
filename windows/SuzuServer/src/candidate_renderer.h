@@ -61,6 +61,7 @@ class CandidateRenderer {
     int panel_h = 0;
     bool animated = false;      // 底板持续变化，需要按帧重画
     bool scene_failed = false;  // 选了场景主题但读不出来
+    bool clipped = false;       // 四周的光影放不下，裁掉了外圈
     std::vector<suzu::render::HitRegion> regions;  // 可点选的元素，整张图的物理像素
     std::vector<suzu::render::ScenePart> scene_parts;  // 场景里的部件，坐标同上
     std::vector<uint8_t> pbgra;
@@ -179,6 +180,7 @@ class CandidateRenderer {
   float ref_line_baseline_ = 0.0f;
   bool ref_line_valid_ = false;
   // 面板四周留给阴影和装饰的边距（像素）。
+  bool canvas_clipped_ = false;
   int margin_left_ = 0;
   int margin_top_ = 0;
   int margin_right_ = 0;

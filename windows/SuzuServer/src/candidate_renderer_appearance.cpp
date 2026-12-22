@@ -141,6 +141,7 @@ void CandidateRenderer::UpdateCanvas() {
   const skin::RectF panel{0, 0, w, h};
   skin::RectF canvas = panel;
   const bool scene = scene_ != nullptr;
+  canvas_clipped_ = false;
   sys_shadow_ = !scene && ap.shadow_mode == ShadowMode::kSystem
                     ? static_cast<int>(std::ceil(kShadowSize * s))
                     : 0;
@@ -150,7 +151,8 @@ void CandidateRenderer::UpdateCanvas() {
     // 投影和模型的外扩由场景按几何算出，不随动画变化
     suzu::render::SceneFrame& f = scene_canvas_->frame;
     const suzu::render::DisplayList& dl = ActiveList();
-    if (suzu::render::BuildScene(dl, *scene_, s, 0.0, f)) {
+    if (suzu::render::BuildScene(dl, *scene_, s, 0.0, f, render::kPixels)) {
+      canvas_clipped_ = f.clipped;
       const float l = -static_cast<float>(f.origin_x + dl.panel_x);
       const float t = -static_cast<float>(f.origin_y + dl.panel_y);
       canvas = skin::Union(canvas, skin::RectF{l, t, l + f.scene.width, t + f.scene.height});
@@ -166,10 +168,14 @@ void CandidateRenderer::UpdateCanvas() {
     skin::RectF widget{};
     if (has_rows_ && skin_.WidgetRect(ap, w, s, widget)) canvas = skin::Union(canvas, widget);
   }
-  margin_left_ = static_cast<int>(std::ceil(std::max(0.0f, -canvas.left)));
-  margin_top_ = static_cast<int>(std::ceil(std::max(0.0f, -canvas.top)));
-  margin_right_ = static_cast<int>(std::ceil(std::max(0.0f, canvas.right - w)));
-  margin_bottom_ = static_cast<int>(std::ceil(std::max(0.0f, canvas.bottom - h)));
+  auto margin = [](float v) { return static_cast<int>(std::ceil(std::max(0.0f, v))); };
+  suzu::render::CanvasMargins m{margin(-canvas.left), margin(-canvas.top), margin(canvas.right - w), margin(canvas.bottom - h)};
+  // 共享画面放不下时裁掉外圈：光影缺一点，总比整个候选窗画不出来好
+  canvas_clipped_ |= suzu::render::FitMargins(width_, height_, render::kPixels, m);
+  margin_left_ = m.left;
+  margin_top_ = m.top;
+  margin_right_ = m.right;
+  margin_bottom_ = m.bottom;
 }
 
 double CandidateRenderer::AnimationElapsed() const noexcept {

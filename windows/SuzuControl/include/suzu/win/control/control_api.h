@@ -89,6 +89,8 @@ typedef struct SuzuControlPreviewResult {
 #define SUZU_CONTROL_PREVIEW_ANIMATED 1u
 // scene_theme is set but its file is missing or invalid; the plain style was drawn instead.
 #define SUZU_CONTROL_PREVIEW_SCENE_FAILED 2u
+// The glow around the panel did not fit the canvas limit and was cropped; a lower dpi shows more of it.
+#define SUZU_CONTROL_PREVIEW_CLIPPED 4u
 
 SUZU_WIN_CONTROL_API void suzu_win_control_free_string(char* str);
 SUZU_WIN_CONTROL_API void suzu_win_control_free_bytes(uint8_t* buf);
