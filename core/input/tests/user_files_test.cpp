@@ -1,9 +1,13 @@
 // 用户词与拼写习惯的文件：断电、损坏、更新的版本、写不进去。只写参数给出的临时目录。
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <random>
 #include <string>
 
 #include "input/spelling_habits.h"
@@ -159,6 +163,63 @@ void test_merge() {            // 并入别处的词库：次数取大的，删�
     old_y.merge({{a, {-5, 1, 90}}}, 100);
     old_x.merge({{a, {5, 1, 90}}}, 100);
     CHECK(get(old_x, a).c == -5 && get(old_y, a).c == -5);
+
+    // 对方多打了很多字：本机独有的词和两边都没再用的词，热度都不变
+    auto heat = [&](const UserWords & u, const WordKey & k) {
+        const auto r = get(u, k);
+        return r.d * std::exp(-static_cast<double>(u.tick() - r.t) / 200);
+    };
+    auto entries = [](const UserWords & u) {
+        std::vector<UserWords::Entry> v;
+        u.each([&](const WordKey & k, const UserWords::Record & r) { v.push_back({k, r}); });
+        return v;
+    };
+    UserWords p, q;
+    p.merge(theirs, 100);
+    q.merge(theirs, 100);
+    const WordKey own{"ben ji", "本机"};
+    p.learn(own, {});
+    for (int i = 0; i < 1000; i++) q.learn({"dui fang", "对方" + std::to_string(i)}, {});
+    const double own_before = heat(p, own), a_before = heat(p, a), a_theirs = heat(q, a);
+    p.merge(entries(q), q.tick());
+    CHECK(p.tick() == q.tick() && std::abs(heat(p, own) - own_before) < 1e-9 && std::abs(heat(p, a) - a_before) < 1e-9);
+    q.merge(entries(p), p.tick());
+    CHECK(std::abs(heat(q, a) - a_theirs) < 1e-9 && std::abs(heat(q, own) - own_before) < 1e-9);
+    q.learn(a, {});                               // 真的又用过：较高的一方说了算
+    p.merge(entries(q), q.tick());
+    q.merge(entries(p), p.tick());
+    CHECK(get(p, a).c == 6 && get(q, a).c == 6 && std::abs(heat(p, a) - heat(q, a)) < 1e-6);
+}
+
+void test_merge_three() {       // 三台设备离线各自学习、删除、恢复，两两同步几轮后一致
+    std::mt19937 rnd(7);
+    std::array<UserWords, 3> w;
+    auto word = [&] { const int i = static_cast<int>(rnd() % 60); return WordKey{"ci", "词" + std::to_string(i)}; };
+    auto sync = [&](size_t i, size_t j) {
+        std::vector<UserWords::Entry> x, y;
+        w[i].each([&](const WordKey & k, const UserWords::Record & r) { x.push_back({k, r}); });
+        w[j].each([&](const WordKey & k, const UserWords::Record & r) { y.push_back({k, r}); });
+        const uint64_t tx = w[i].tick(), ty = w[j].tick();
+        w[i].merge(y, ty);
+        w[j].merge(x, tx);
+    };
+    auto counts = [](const UserWords & u) {
+        std::map<std::string, int> m;
+        u.each([&](const WordKey & k, const UserWords::Record & r) { m[k.text] = r.c; });
+        return m;
+    };
+    for (int round = 0; round < 200; round++) {
+        for (auto & u : w) for (unsigned n = rnd() % 30; n > 0; n--) {
+            const WordKey k = word();
+            const unsigned what = rnd() % 10;
+            if (what == 0) u.forget(k); else if (what == 1) u.restore(k); else u.learn(k, {});
+        }
+        const size_t i = rnd() % 3;
+        sync(i, (i + 1) % 3);                     // 平时只同步其中一对，靠它转发
+        if (round % 10 != 9) continue;
+        for (int n = 0; n < 2; n++) { sync(0, 1); sync(1, 2); sync(0, 2); }
+        CHECK(counts(w[0]) == counts(w[1]) && counts(w[1]) == counts(w[2]));
+    }
 }
 
 }  // namespace
@@ -171,6 +232,7 @@ int main(int argc, char ** argv) {
     test_user_file();
     test_write_failure();
     test_merge();
+    test_merge_three();
     std::printf("%d 项失败\n", g_failed);
     return g_failed ? 1 : 0;
 }

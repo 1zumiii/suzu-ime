@@ -222,27 +222,35 @@ bool UserWords::restore(const WordKey & k) {
 }
 
 void UserWords::merge(const std::vector<Entry> & entries, uint64_t tick) {
-    const uint64_t now = std::max(tick_, tick);
-    bool changed = now != tick_;
+    const uint64_t now = std::max(tick_, tick), shift = now - tick_;
+    bool changed = shift != 0;
     if (words_.empty()) {                        // 整份搬过来，数值原样保留
         for (const auto & e : entries) if (storable(e.key)) changed = words_.insert({e.key, e.rec}).second || changed;
+        tick_ = now;
     } else {
+        // 时刻跟上对方时，本机的词一起后移：对方多打了多少字，不该让本机的词跟着变冷
+        if (shift) for (auto & [k, r] : words_) r.t += shift;
+        tick_ = now;
         for (const auto & e : entries) {
             if (!storable(e.key)) continue;
+            const uint64_t age = tick > e.rec.t ? tick - e.rec.t : 0;
             const auto it = words_.find(e.key);
-            Record r = it == words_.end() ? Record{} : it->second;
-            const double ours = cooled(r.d, tick_, r.t), theirs = cooled(e.rec.d, tick, e.rec.t);
+            if (it == words_.end()) {
+                words_.insert({e.key, {e.rec.c, e.rec.d, now - age}});
+                changed = true;
+                continue;
+            }
+            Record & r = it->second;
+            // 次数与热度都相同：两边记的是同一次使用，之后各自冷却，不必互相抬高
+            if (r.c == e.rec.c && std::abs(r.d - e.rec.d) <= 1e-8 * std::abs(r.d)) continue;
             // 次数相同而一边已删除：以删除为准。再打一次或恢复，次数会更大，又会回来
-            const bool more = std::abs(e.rec.c) > std::abs(r.c) || (e.rec.c < 0 && e.rec.c == -r.c), hotter = theirs > ours;
-            if (it != words_.end() && !more && !hotter && now == tick_) continue;
+            const bool more = std::abs(e.rec.c) > std::abs(r.c) || (e.rec.c < 0 && e.rec.c == -r.c);
+            const bool hotter = cooled(e.rec.d, now, now - age) > cooled(r.d, now, r.t) * (1 + 1e-8);
             if (more) r.c = e.rec.c;             // 次数带着“已删除”的符号一起取
-            r.d = std::max(ours, theirs);
-            r.t = now;
-            words_[e.key] = r;
-            changed = true;
+            if (hotter) { r.d = e.rec.d; r.t = now - age; }   // 原样取对方的数值，两边以后不再当成有差别
+            changed = changed || more || hotter;
         }
     }
-    tick_ = now;
     if (changed && !path_.empty()) { unsaved_ = true; save(); }
 }
 
