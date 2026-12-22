@@ -29,8 +29,9 @@ public sealed partial class MotionTrack : ObservableObject
         Subtitle = subtitle;
         Glyph = glyph;
         Target = target;
-        Minimum = minimum;
-        Maximum = maximum;
+        // 场景文件里的转速没有上限。滑块会把超出范围的值压回来并写回去，所以范围要先容得下现在的值
+        Minimum = Math.Min(minimum, speed);
+        Maximum = Math.Max(maximum, speed);
         Step = step;
         Unit = unit;
         _speed = speed;
@@ -197,7 +198,8 @@ public sealed partial class AppearanceViewModel
         List<MotionTrack> next = BuildMotionTracks();
         if (_motionTracks != null &&
             _motionTracks.Count == next.Count &&
-            _motionTracks.Select(t => (t.Key, t.Name)).SequenceEqual(next.Select(t => (t.Key, t.Name))))
+            _motionTracks.Select(t => (t.Key, t.Name)).SequenceEqual(next.Select(t => (t.Key, t.Name))) &&
+            _motionTracks.Zip(next).All(p => p.Second.Speed >= p.First.Minimum && p.Second.Speed <= p.First.Maximum))
         {
             for (int i = 0; i < next.Count; i++)
                 _motionTracks[i].Sync(next[i].Speed, next[i].CanEdit);

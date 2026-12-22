@@ -184,6 +184,44 @@ public sealed class SceneEditTests : IDisposable
         Assert.False(vm.UndoCommand.CanExecute(null));
     }
 
+    /// <summary>滑块绑定后会把值压进自己的范围再写回来，范围容不下就等于擅自改了场景。</summary>
+    [Fact]
+    public async Task Motion_tracks_never_clamp_the_speed_a_scene_came_with()
+    {
+        Directory.CreateDirectory(Scenes);
+        AppearanceViewModel vm = await LoadAsync();
+        File.WriteAllText(Path.Combine(Scenes, "orbit.json"), Orbit.Replace("\"speed\": 10", "\"speed\": -300").Replace("[0, 40, 0]", "[0, 720, 0]"));
+        await vm.ActivateAsync(CancellationToken.None);
+        MotionTrack gem = vm.MotionTracks.Single(t => t.Target.Part == Gem), ring = vm.MotionTracks.Single(t => t.Target.Part == Ring);
+        Assert.Equal((-180.0, 720.0, 720.0), (gem.Minimum, gem.Maximum, gem.Speed));
+        Assert.Equal((-300.0, 180.0, -300.0), (ring.Minimum, ring.Maximum, ring.Speed));
+        foreach (MotionTrack t in new[] { gem, ring }) t.Speed = Math.Clamp(t.Speed, t.Minimum, t.Maximum);
+        Assert.Empty(OwnFiles());
+
+        // 拖慢之后范围不变，滑块不会在手里跳
+        ring.Speed = -100;
+        await vm.PendingSave;
+        Assert.Equal(-100, Saved().Number(Ring, "speed", 0));
+        Assert.Same(ring, vm.MotionTracks.Single(t => t.Target.Part == Ring));
+        ring.Reverse();
+        Assert.Equal(100, ring.Speed);
+        ring.Stop();
+        Assert.False(ring.IsActive);
+        Assert.Equal(720, gem.Speed);
+    }
+
+    [Fact]
+    public async Task Pausing_the_scene_remembers_the_speed()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.SceneSpeedPercent = 150;
+        vm.ToggleScenePlay();
+        Assert.Equal(0, vm.SceneSpeedPercent);
+        Assert.False(vm.ScenePlaying);
+        vm.ToggleScenePlay();
+        Assert.Equal(150, vm.SceneSpeedPercent);
+    }
+
     [Fact]
     public async Task Parts_can_be_added_duplicated_and_deleted_with_undo()
     {
