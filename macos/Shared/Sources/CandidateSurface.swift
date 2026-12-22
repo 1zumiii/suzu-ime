@@ -55,6 +55,7 @@ final class CandidateSurface: NSView {
     private var busy = false
     private var pending: Job?
     private var timer: Timer?
+    private var nextTick: CFTimeInterval = 0     // 动画的下一帧不早于这时
 
     private let sceneLayer = CALayer()
     private let shadowLayer = CALayer()
@@ -239,12 +240,22 @@ final class CandidateSurface: NSView {
         let elapsed = CACurrentMediaTime() - epoch
         let margin = Int(Self.sceneMargin * job.layout.scale)
         renderer.async { [renderer, weak self] in
+            let begin = CACurrentMediaTime()
             let image = renderer.draw(job.layout.list, scene: job.scene, scale: job.layout.scale, elapsed: elapsed)
+            let cost = CACurrentMediaTime() - begin
             let content = job.drawsContent ? job.layout.drawContent(scene: job.scene, margin: margin) : nil
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.finish(job, image: image, content: content, margin: margin) }
+                MainActor.assumeIsolated {
+                    self?.nextTick = Self.nextFrame(after: CACurrentMediaTime(), cost: cost)
+                    self?.finish(job, image: image, content: content, margin: margin)
+                }
             }
         }
+    }
+
+    /// 一帧要画很久的主题放慢动画：把大半时间空出来，按键换候选时不用排在动画后面
+    nonisolated static func nextFrame(after now: CFTimeInterval, cost: CFTimeInterval) -> CFTimeInterval {
+        cost > 0.03 ? now + cost * 3 : now
     }
 
     private func finish(_ job: Job, image: SceneRenderer.Image?, content: CGImage?, margin: Int) {
@@ -280,7 +291,7 @@ final class CandidateSurface: NSView {
     }
 
     private func tick() {
-        guard !busy, let scene, let layout = layoutResult, !layout.isNotice, window?.occlusionState.contains(.visible) == true else { return }
+        guard !busy, CACurrentMediaTime() >= nextTick, let scene, let layout = layoutResult, !layout.isNotice, window?.occlusionState.contains(.visible) == true else { return }
         submit(Job(layout: layout, scene: scene, generation: generation, drawsContent: false))
     }
 

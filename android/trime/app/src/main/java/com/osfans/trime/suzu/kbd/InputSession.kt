@@ -16,14 +16,11 @@ import com.osfans.trime.suzu.HostDeleteTracker
 import com.osfans.trime.suzu.SuzuAppContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import timber.log.Timber
 
 interface SessionControl {
     /** 入队 commitComposition()，并按阶段 3 的规则处理上屏 */
@@ -70,12 +67,6 @@ class InputSession(
     /** 输入码变了（九键拼音栏用） */
     private val onRawInput: (String) -> Unit = {},
 ) : SessionUnderTest, SessionControl {
-    private data class EngineJob(
-        val generation: Int,
-        val sessionScoped: Boolean,
-        val block: suspend () -> Unit,
-    )
-
     private var generation: Int = 0
     private var current: EditorSpec? = null
     private var viewCreated: Boolean = false
@@ -111,26 +102,9 @@ class InputSession(
     private var asciiTipsJob: Job? = null
     private val preferenceHistory = mutableListOf<String>()
 
-    private val engineQueue = Channel<EngineJob>(Channel.UNLIMITED)
+    private val engineQueue = EngineQueue(scope, { generation }, clock::uptimeMillis, engine::awaitReady)
 
     init {
-        scope.launch {
-            for (job in engineQueue) {
-                if (job.sessionScoped && job.generation != generation) continue
-                try {
-                    job.block()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    val handler = scope.coroutineContext[CoroutineExceptionHandler]
-                    if (handler != null) {
-                        handler.handleException(scope.coroutineContext, e)
-                    } else {
-                        Timber.w(e, "InputSession: engine queue job failed")
-                    }
-                }
-            }
-        }
         enqueue { if (syncT9()) onSchemaChanged() }
         scope.launch {
             engine.outOfBand.collect { event ->
@@ -246,7 +220,7 @@ class InputSession(
         when (command) {
             is KeyCommand.Char -> {
                 val c = command.char
-                enqueue {
+                enqueueKey {
                     val result = if (c in 'A'..'Z') {
                         if (engine.snapshot.value.asciiMode) {
                             engine.processKey(c.code, Keysyms.SHIFT_MASK)
@@ -263,7 +237,7 @@ class InputSession(
                 }
             }
             is KeyCommand.Special -> {
-                enqueue {
+                enqueueKey {
                     val result = engine.processKey(Keysyms.of(command.nav))
                     applyEngineOutput(result.commits)
                     if (!result.handled) {
@@ -272,7 +246,7 @@ class InputSession(
                 }
             }
             is KeyCommand.Commit -> {
-                enqueue {
+                enqueueKey {
                     val committed = engine.commitComposition()
                     applyEngineOutput(committed.commits)
                     if (current != null) {
@@ -282,7 +256,7 @@ class InputSession(
                 }
             }
             is KeyCommand.Insert -> {
-                enqueue {
+                enqueueKey {
                     if (command.text.isNotEmpty()) {
                         val asciiPrintable = command.text[0].code in 0x20..0x7E
                         if (!asciiPrintable && engine.snapshot.value.isComposing) {
@@ -309,7 +283,7 @@ class InputSession(
                 }
             }
             is KeyCommand.Chord -> {
-                enqueue {
+                enqueueKey {
                     val mods = (if (command.ctrl) Keysyms.CONTROL_MASK else 0) or
                         (if (command.shift) Keysyms.SHIFT_MASK else 0)
                     val result = engine.processKey(Keysyms.ofName(command.key), mods)
@@ -325,7 +299,7 @@ class InputSession(
                 }
             }
             is KeyCommand.Editor -> {
-                enqueue {
+                enqueueKey {
                     if (!host.editorShortcut(command.op)) {
                         val result = engine.processKey(command.op.letter.code, Keysyms.CONTROL_MASK)
                         applyEngineOutput(result.commits)
@@ -333,7 +307,7 @@ class InputSession(
                 }
             }
             KeyCommand.PasteClipboard -> {
-                enqueue {
+                enqueueKey {
                     val text = host.clipboardText()
                     if (!text.isNullOrEmpty() && current != null) {
                         commitTextToHost(text)
@@ -341,7 +315,7 @@ class InputSession(
                 }
             }
             KeyCommand.InsertDateTime -> {
-                enqueue {
+                enqueueKey {
                     val text = host.formattedNow()
                     if (text.isNotEmpty() && current != null) {
                         commitTextToHost(text)
@@ -568,18 +542,9 @@ class InputSession(
         }
     }
 
-    private fun enqueue(
-        sessionScoped: Boolean = false,
-        block: suspend () -> Unit,
-    ) {
-        engineQueue.trySend(
-            EngineJob(
-                generation = generation,
-                sessionScoped = sessionScoped,
-                block = block,
-            ),
-        )
-    }
+    private fun enqueue(sessionScoped: Boolean = false, block: suspend () -> Unit) = engineQueue.add(sessionScoped, block = block)
+
+    private fun enqueueKey(block: suspend () -> Unit) = engineQueue.add(key = true, block = block)
 
     private fun enqueueOption(name: String, value: Boolean, sessionScoped: Boolean = false) {
         enqueue(sessionScoped = sessionScoped) {

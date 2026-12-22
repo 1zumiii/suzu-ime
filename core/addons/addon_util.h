@@ -98,6 +98,13 @@ inline int keysym_from_name(std::string_view s) {
     if (s == "bar") return 0x007c;
     if (s == "braceright") return 0x007d;
     if (s == "asciitilde") return 0x007e;
+    if (s.size() == 4 && s.substr(0, 3) == "KP_" && s[3] >= '0' && s[3] <= '9') return 0xffb0 + (s[3] - '0');
+    if (s == "KP_Enter") return 0xff8d;
+    if (s == "KP_Multiply") return 0xffaa;
+    if (s == "KP_Add") return 0xffab;
+    if (s == "KP_Subtract") return 0xffad;
+    if (s == "KP_Decimal") return 0xffae;
+    if (s == "KP_Divide") return 0xffaf;
     if (s == "BackSpace") return 0xff08;
     if (s == "Tab") return 0xff09;
     if (s == "Return") return 0xff0d;

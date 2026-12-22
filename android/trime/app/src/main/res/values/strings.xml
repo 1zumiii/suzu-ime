@@ -872,6 +872,7 @@
     <string name="suzu_sync_now">Sync now</string>
     <string name="suzu_sync_running">Syncing…</string>
     <string name="suzu_sync_connect">Connecting…</string>
+    <string name="suzu_engine_preparing">Preparing dictionaries. Your typing will appear shortly.</string>
     <string name="suzu_sync_prepare">Preparing…</string>
     <string name="suzu_sync_transfer">Transferring…</string>
     <string name="suzu_sync_merge">Merging…</string>

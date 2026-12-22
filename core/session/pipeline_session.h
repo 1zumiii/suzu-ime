@@ -18,7 +18,8 @@
 namespace suzu::session {
 
 // 从方案配置取会话选项：每页候选数、标点表、识别规则、开始组合的键。没有写的用默认值
-input::Options read_options(const logic::ConfigReader & config, std::shared_ptr<const Tables> tables = nullptr);
+input::Options read_options(const logic::ConfigReader & config, std::shared_ptr<const Tables> tables = nullptr,
+                            const logic::ConfigReader * base = nullptr);   // base 是 default.yaml
 
 struct Env {
     std::string schema_id = "rime_ice";

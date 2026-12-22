@@ -252,9 +252,9 @@ final class CaretObserver {
 
     /// 选词时同步调用：按键代次和截止时间从这一刻算起。done 在辅助功能线程上调用
     func replace(epoch: UInt64, caret: Int, range: NSRange, original: String, with word: String, typed: String?,
-                 commit: @escaping @MainActor @Sendable () -> Void) {
-        tracker.replace(epoch: epoch, caret: caret, range: range, original: original, with: word, typed: typed, commit: { stillOwned in
-            Task { @MainActor in if stillOwned() { commit() } }
+                 commit: @escaping @MainActor @Sendable () -> Bool) {
+        tracker.replace(epoch: epoch, caret: caret, range: range, original: original, with: word, typed: typed, commit: { stillOwned, giveUp in
+            Task { @MainActor in if !stillOwned() || !commit() { giveUp() } }
         })
     }
 
@@ -395,8 +395,9 @@ final class CursorSwapper {
 
     /// 替换第 i 个候选。返回 true 只表示这次选择已处理，不表示宿主已经改动：
     /// 替换交给后台，在截止时间内核对按键代次、焦点、光标和原文后才写入，结果计入 CaretTracker 的计数
+    /// 宿主不让直接写入时由 commit 上屏，没能上屏时它返回 false
     @discardableResult
-    func choose(_ i: Int, typed: String?, observer: CaretObserver?, commit: @escaping @MainActor @Sendable (String) -> Void) -> Bool {
+    func choose(_ i: Int, typed: String?, observer: CaretObserver?, commit: @escaping @MainActor @Sendable (String) -> Bool) -> Bool {
         guard let offer, i >= 0, i < offer.options.count else { return false }
         cancel()
         guard let observer else { return false }

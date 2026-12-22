@@ -145,6 +145,8 @@ final class CaretTracker: @unchecked Sendable {
         case failed
     }
 
+    typealias Commit = @Sendable (_ stillOwned: @escaping @Sendable () -> Bool, _ giveUp: @escaping @Sendable () -> Void) -> Void
+
     enum Placement: @unchecked Sendable {
         /// 光标动过、焦点换过或已作废
         case moved
@@ -351,11 +353,11 @@ final class CaretTracker: @unchecked Sendable {
     /// 替换 range。调用时记下按键代次，并定下截止时间（withinMs 之后）。
     /// 写入前核对会话、暂停状态、焦点、按键代次、截止时间、光标和原文；两步之间再核对一次，并确认选区正是 range。
     /// 任何一项不符都不写入，已经选中时把光标放回原处。done 在执行器上调用。
-    /// 宿主不让直接写入选区时调用 commit，由它像平时上屏一样替换选区；动手前须再调一次传给它的核对。
+    /// 宿主不让直接写入选区时调用 commit，由它像平时上屏一样替换选区；动手前须再调一次 stillOwned，没能上屏时调用 giveUp。
     /// typed 是选词按的键，只在宿主可能把它也写进文字时传（Qt 5）：稍等宿主处理完，确实漏进去了就连它一起换掉
     func replace(epoch expected: UInt64, caret: Int, range: NSRange, original: String, with word: String,
                  typed: String? = nil, withinMs: Int = CaretTracker.replaceWindowMs,
-                 commit: (@Sendable (_ stillOwned: @escaping @Sendable () -> Bool) -> Void)? = nil,
+                 commit: Commit? = nil,
                  done: @escaping @Sendable (ReplaceResult) -> Void = { _ in }) {
         let location = range.location, length = range.length
         let deadline = now() &+ UInt64(max(0, withinMs))
@@ -662,7 +664,7 @@ final class CaretTracker: @unchecked Sendable {
     }
 
     private func write(_ range: NSRange, caret: Int, original: String, word: String, check: WriteCheck,
-                       commit: (@Sendable (_ stillOwned: @escaping @Sendable () -> Bool) -> Void)?) -> ReplaceResult {
+                       commit: Commit?) -> ReplaceResult {
         guard valid(check), probe(.caret, source.caret()).value == caret, valid(check),
               probe(.text, source.text(range)).value == original, valid(check) else { return .skipped }
         switch probe(.select, source.select(range)) {
@@ -683,7 +685,8 @@ final class CaretTracker: @unchecked Sendable {
             return .skipped
         }
         if let commit, !source.canInsert() {
-            commit { [self] in stillCurrent(check) }
+            commit({ [self] in stillCurrent(check) },
+                   { [self] in executor.run { self.release(range, caret: caret, original: original, epoch: check.epoch) } })
             return .handedOver
         }
         guard case .value = probe(.insert, source.insert(word)) else {
@@ -712,6 +715,15 @@ final class CaretTracker: @unchecked Sendable {
               selected == range, owns(check),
               case .value(let text) = probe(.text, source.text(range), force: true), text == original,
               owns(check) else { return }
+        restore(caret)
+    }
+
+    /// 交出去的替换没能上屏：原文还选中着就取消选中，免得下一个键把它盖掉。
+    /// 放弃多半正是因为又按了键，所以不看按键代次；选区或原文变过说明那个键已经生效，不再动它
+    private func release(_ range: NSRange, caret: Int, original: String, epoch expected: UInt64) {
+        guard !discardIfStopped(), !focusPending, focused, expected == epoch,
+              probe(.selection, source.selection(), force: true).value == range,
+              probe(.text, source.text(range), force: true).value == original else { return }
         restore(caret)
     }
 

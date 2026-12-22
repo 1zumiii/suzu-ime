@@ -248,11 +248,10 @@ void UserWords::merge(const std::vector<Entry> & entries, uint64_t tick) {
                 continue;
             }
             Record & r = it->second;
-            // 次数与热度都相同：两边记的是同一次使用，之后各自冷却，不必互相抬高
-            if (r.c == e.rec.c && std::abs(r.d - e.rec.d) <= 1e-8 * std::abs(r.d)) continue;
             // 次数相同而一边已删除：以删除为准。再打一次或恢复，次数会更大，又会回来
             const bool more = std::abs(e.rec.c) > std::abs(r.c) || (e.rec.c < 0 && e.rec.c == -r.c);
-            const bool hotter = cooled(e.rec.d, now, now - age) > cooled(r.d, now, r.t) * (1 + 1e-8);
+            // 对方用得更多，才是这边不知道的使用，热度取高的。次数不比这边多时，对方看着热只是因为那边打字少、还没冷下来
+            const bool hotter = std::abs(e.rec.c) > std::abs(r.c) && cooled(e.rec.d, now, now - age) > cooled(r.d, now, r.t) * (1 + 1e-8);
             if (more) r.c = e.rec.c;             // 次数带着“已删除”的符号一起取
             if (hotter) { r.d = e.rec.d; r.t = now - age; }   // 原样取对方的数值，两边以后不再当成有差别
             changed = changed || more || hotter;

@@ -862,6 +862,7 @@
     <string name="suzu_sync_now">立即同步</string>
     <string name="suzu_sync_running">正在同步…</string>
     <string name="suzu_sync_connect">正在連線…</string>
+    <string name="suzu_engine_preparing">正在準備詞庫，輸入的字稍後出現</string>
     <string name="suzu_sync_prepare">正在準備資料…</string>
     <string name="suzu_sync_transfer">正在傳輸…</string>
     <string name="suzu_sync_merge">正在合併資料…</string>

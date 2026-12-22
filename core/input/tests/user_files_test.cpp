@@ -214,10 +214,26 @@ void test_merge() {            // 并入别处的词库：次数取大的，删�
     CHECK(p.tick() == q.tick() && std::abs(heat(p, own) - own_before) < 1e-9 && std::abs(heat(p, a) - a_before) < 1e-9);
     q.merge(entries(p), p.tick());
     CHECK(std::abs(heat(q, a) - a_theirs) < 1e-9 && std::abs(heat(q, own) - own_before) < 1e-9);
-    q.learn(a, {});                               // 真的又用过：较高的一方说了算
+    q.learn(a, {});                               // 真的又用过：次数传过去，热度各留各的，只会因此变热
     p.merge(entries(q), q.tick());
     q.merge(entries(p), p.tick());
-    CHECK(get(p, a).c == 6 && get(q, a).c == 6 && std::abs(heat(p, a) - heat(q, a)) < 1e-6);
+    CHECK(get(p, a).c == 6 && get(q, a).c == 6 && heat(p, a) > a_before - 0.02 && std::abs(heat(q, a) - a_theirs - 1) < 1e-3);
+
+    // 两边都用过、一边多用一次，之后那边打了很多别的字：冷下来的词不因为另一边打字少又热回来，同步几次都一样
+    UserWords m, n;
+    for (UserWords * u : {&m, &n}) u->learn(a, {});
+    m.learn(a, {});
+    for (int round = 0; round < 3; round++) {
+        for (int i = 0; i < 2000; i++) m.learn({"bie de", "别的" + std::to_string(i)}, {});
+        const uint64_t tm = m.tick(), tn = n.tick();
+        const auto em = entries(m), en = entries(n);
+        m.merge(en, tn);
+        n.merge(em, tm);
+        CHECK(heat(m, a) < 1e-3 && get(m, a).c == 2 && get(n, a).c == 2);
+    }
+    n.learn(a, {});                               // 另一边真的又用了，就热回来
+    m.merge(entries(n), n.tick());
+    CHECK(heat(m, a) > 0.9 && get(m, a).c == 3);
 }
 
 void test_merge_three() {       // 三台设备离线各自学习、删除、恢复，两两同步几轮后一致

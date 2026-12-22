@@ -8,8 +8,8 @@ final class SceneRenderer: @unchecked Sendable {
         let clipped: Bool
     }
 
-    /// 场景画布的像素上限。大光晕放不下时裁掉外圈，候选框本体不受影响
-    static let maxPixels = 4096 * 1024
+    /// 场景画布的像素上限，与 Windows 相同。大光晕放不下时裁掉外圈，候选框本体不受影响
+    static let maxPixels = 2048 * 1024
 
     private let queue = DispatchQueue(label: "izumiii.suzu.scene-renderer", qos: .userInteractive)
     private var canvas: OpaquePointer?   // 只在 queue 上访问

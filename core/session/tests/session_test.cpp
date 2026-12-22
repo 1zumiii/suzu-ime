@@ -324,6 +324,34 @@ void test_policy() {   // 宿主按快照预判的结果与实际一致，快捷
     }
 }
 
+void test_key_options() {      // 切换键、翻页键、选词键从配置里读
+    using S = input::SwitchStyle;
+    using B = input::KeyBinding;
+    const auto read = [](const std::string & text, const std::string & base = "") {
+        const auto b = session::FlatConfig::parse(base);
+        return session::read_options(session::FlatConfig::parse(text), nullptr, &b);
+    };
+    input::Options o = read("a=1\n");
+    CHECK(o.shift_left == S::CommitCode && o.shift_right == S::None && o.caps == S::Clear && o.bindings.size() == 2 && !o.ignored_keys);
+    const std::string base = "ascii_composer/switch_key/Shift_L=inline_ascii\nascii_composer/switch_key/Shift_R=commit_text\n"
+                             "ascii_composer/switch_key/Caps_Lock=commit_code\nascii_composer/switch_key/Control_L=noop\n";
+    o = read("a=1\n", base);
+    CHECK(o.shift_left == S::Inline && o.shift_right == S::CommitText && o.caps == S::CommitCode && !o.ignored_keys);
+    o = read("ascii_composer/switch_key/Shift_L=noop\nascii_composer/switch_key/Control_L=clear\n", base);   // 方案自己写了就只看方案的
+    CHECK(o.shift_left == S::None && o.shift_right == S::None && o.ignored_keys == 1);
+    const auto bind = [](int i, const std::string & when, const std::string & accept, const std::string & to) {
+        const std::string at = "key_binder/bindings/@" + std::to_string(i);
+        return at + "/when=" + when + "\n" + at + "/accept=" + accept + "\n" + at + "/" + to + "\n";
+    };
+    o = read(bind(0, "has_menu", "comma", "send=Page_Down") + bind(1, "paging", "comma", "send=Page_Up") + bind(2, "always", "Control+Shift+3", "toggle=ascii_punct") +
+             bind(3, "has_menu", "semicolon", "send=2") + bind(4, "always", "Control+m", "toggle=ascii_mode") + bind(5, "has_menu", "comma", "send=3") +
+             bind(6, "composing", "Control+p", "send=Up") + "menu/alternative_select_keys=ASDF\nmenu/alternative_select_labels/@0=①\n");
+    CHECK(o.bindings.size() == 5 && o.ignored_keys == 1 && o.select_keys == "ASDF" && o.select_labels == std::vector<std::string>{"①"});
+    if (o.bindings.size() != 5) return;
+    CHECK(o.bindings[0].when == B::Paging && o.bindings[0].to == input::kPageUp && o.bindings[1].to == '3' && o.bindings[2].to == '2');
+    CHECK(o.bindings[3].to == input::kPageDown && o.bindings[4].key == 'p' && o.bindings[4].mods == input::kControl && o.bindings[4].when == B::Composing);
+}
+
 int at(const input::Output & o, const std::string & t) {
     const auto & c = o.view.candidates;
     const auto i = std::find(c.begin(), c.end(), t);
@@ -591,6 +619,7 @@ int main(int argc, char ** argv) {
     test_undo_before_receipt();
     test_stale_candidates();
     test_policy();
+    test_key_options();
     test_keys();
     test_word_keys();
     test_partial();

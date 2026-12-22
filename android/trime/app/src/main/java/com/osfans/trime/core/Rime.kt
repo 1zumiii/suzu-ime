@@ -6,6 +6,7 @@
 package com.osfans.trime.core
 
 import com.osfans.trime.BuildConfig
+import com.osfans.trime.R
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.suzu.SuzuSetup
 import com.osfans.trime.suzu.dict.DictAddons
@@ -13,6 +14,8 @@ import com.osfans.trime.suzu.dict.DictCore
 import com.osfans.trime.suzu.migration.SuzuMigration
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.ime.core.InlinePreeditMode
+import com.osfans.trime.util.appContext
+import com.osfans.trime.util.toast
 import android.os.SystemClock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +78,10 @@ class Rime :
     private val showAsciiSwitchTips by AppPrefs.defaultInstance().general.asciiSwitchTips
 
     private var asciiSwitchTipsJob: Job? = null
+
+    private val gate = ReadyGate { withContext(Dispatchers.Main) { appContext.toast(R.string.suzu_engine_preparing) } }
+
+    override suspend fun awaitPrepared() = gate.await()
 
     private var isNullInputType = true
     private var lastAsciiTipsText = ""
@@ -276,6 +283,7 @@ class Rime :
     }
 
     private fun startRime() {
+        gate.close()
         DataManager.sync()
         val sharedDataDir = DataManager.sharedDataDir.absolutePath
         val userDataDir = DataManager.userDataDir.absolutePath
@@ -387,6 +395,7 @@ class Rime :
             is RimeMessage.DeployMessage -> {
                 if (it.data == RimeMessage.DeployMessage.State.Success) statusCached = getRimeStatus()
                 if (it.data != RimeMessage.DeployMessage.State.Start) {
+                    gate.open()
                     afterDeploy(it.data == RimeMessage.DeployMessage.State.Success)
                 }
             }

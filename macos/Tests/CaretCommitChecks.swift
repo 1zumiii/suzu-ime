@@ -18,34 +18,48 @@ enum CaretCommitChecks {
         for _ in 0..<50 where tracker.currentEpoch == 0 { usleep(10_000); queue.sync {} }
         queue.sync {}
         let results = OSAllocatedUnfairLock(initialState: [String]())
-        func replace(_ commit: (@Sendable (@escaping @Sendable () -> Bool) -> Void)?) {
+        func replace(_ commit: CaretTracker.Commit?) {
             tracker.replace(epoch: tracker.currentEpoch, caret: 2, range: swap, original: "完", with: "玩", withinMs: 5000,
                             commit: commit) { r in results.withLock { $0.append("\(r)") } }
+            queue.sync {}
             queue.sync {}
         }
         func check(_ ok: Bool, _ what: String) throws {
             guard ok else { throw Failure(description: "\(what)：\(source.string) \(results.withLock { $0 })") }
         }
-        replace { owned in if owned() { source.type("玩") } }
+        replace { owned, _ in if owned() { source.type("玩") } }
         try check(source.string == "该爽玩了" && source.currentSelection == NSRange(location: 3, length: 0), "Commit replaces the selected word")
         source.set(text, caret: 2)
-        replace { owned in
+        replace { owned, giveUp in
             tracker.noteInput()
-            if owned() { source.type("玩") }
+            if owned() { source.type("玩") } else { giveUp() }
         }
-        try check(source.string == text, "A key press before committing stops the replacement")
+        try check(source.string == text && source.currentSelection == NSRange(location: 2, length: 0),
+                  "A key press before committing stops the replacement and deselects the word")
+        source.set(text, caret: 2)
+        replace { _, giveUp in
+            source.type("x")                     // 那个键已经写进宿主：不再动光标
+            giveUp()
+        }
+        try check(source.string == "该爽x了" && source.currentSelection == NSRange(location: 3, length: 0), "Text typed over the word is left alone")
+        source.set(text, caret: 2)
+        replace { _, giveUp in
+            source.setSelection(NSRange(location: 4, length: 0))
+            giveUp()
+        }
+        try check(source.currentSelection == NSRange(location: 4, length: 0), "A caret moved by the user is left alone")
         // 宿主接受写入时照旧直接写，不走上屏通道
         source.set(text, caret: 2)
         source.setReadOnlySelection(false)
-        replace { _ in source.type("错") }
+        replace { _, _ in source.type("错") }
         try check(source.string == "该爽玩了", "A writable host is still written directly")
-        try check(results.withLock { $0 } == ["handedOver", "handedOver", "replaced"], "Results tell the two paths apart")
+        try check(results.withLock { $0 } == ["handedOver", "handedOver", "handedOver", "handedOver", "replaced"], "Results tell the two paths apart")
         // 选词的数字漏进了宿主（Qt 5）：连它一起换掉；没漏进去、漏进去的不是它时分别照常替换和放弃
         source.setReadOnlySelection(true)
         func choose(caret: Int, range: NSRange, original: String, leak: String, _ want: String, _ what: String) throws {
             source.set(text, caret: caret)
             tracker.replace(epoch: tracker.currentEpoch, caret: caret, range: range, original: original, with: "玩", typed: "1",
-                            withinMs: 5000, commit: { owned in if owned() { source.type("玩") } }) { _ in }
+                            withinMs: 5000, commit: { owned, _ in if owned() { source.type("玩") } }) { _ in }
             source.type(leak)
             usleep(120_000)
             queue.sync {}

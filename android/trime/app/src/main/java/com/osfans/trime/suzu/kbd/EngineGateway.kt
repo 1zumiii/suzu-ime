@@ -60,6 +60,8 @@ data class EngineResult(
 interface EngineGateway {
     val snapshot: StateFlow<EngineSnapshot>
     val outOfBand: Flow<OutOfBand>
+    /** 引擎还在第一次准备词库时等它；已经好了时马上返回 */
+    suspend fun awaitReady()
     suspend fun processKey(keyval: Int, modifiers: Int = 0): EngineResult
     suspend fun simulateSequence(sequence: String): EngineResult
     suspend fun selectCandidate(index: Int): EngineResult

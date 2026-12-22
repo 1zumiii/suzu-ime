@@ -40,6 +40,12 @@ bool shortcut(int k, int mods) {
     default: return false;
     }
 }
+// 按下的是不是配置里写的这个键。Shift 打出的符号，写不写 Shift、写哪个符号都认
+bool same_key(const KeyBinding & b, int key, int mods) {
+    const int m = mods & (kModifiers | kShift);
+    if (key == b.key) return m == b.mods || (printable(key) && !is_letter(key) && (m | kShift) == (b.mods | kShift));
+    return b.mods & kShift && m == b.mods && logic::unshift_us(key) == logic::unshift_us(b.key);
+}
 }  // namespace
 
 bool decide_key(const KeyPolicy & p, int key, int mods) {
@@ -142,6 +148,8 @@ void Session::clear() {
 
 void Session::query() {
     query_ = ++core_.next_query_;
+    if (raw_.empty()) mode_ = Mode::Spell;
+    paged_ = false;
     cands_.clear();
     published_ = hl_ = 0;
     ext_done_ = true;
@@ -202,7 +210,14 @@ KeyPolicy Session::policy() const {
     if (!switches_.ascii_punct)
         for (const auto & [c, def] : switches_.full_shape ? core_.opt_.punct.full : core_.opt_.punct.half) p.keys += c;
     if (ext_) ext_->bind(p);
+    if (p.composing && mode_ != Mode::Inline)
+        for (const auto & b : core_.opt_.bindings)
+            if (active(b) && !decide_key(p, b.key, b.mods)) p.chords.push_back({b.key, b.mods});
     return p;
+}
+
+bool Session::active(const KeyBinding & b) const {
+    return b.when == KeyBinding::Composing || (!cands_.empty() && (b.when == KeyBinding::HasMenu || paged_));
 }
 
 Output Session::out(bool handled) const {
@@ -372,29 +387,53 @@ bool Session::reopen() {
     return true;
 }
 
+Output Session::switch_ascii(SwitchStyle how) {
+    if (mode_ == Mode::Inline || (how == SwitchStyle::Inline && spelling())) {   // 进出临时英文，组合留着
+        mode_ = mode_ == Mode::Inline ? Mode::Spell : Mode::Inline;
+        just_picked_ = false;
+        query();
+        return out(false);
+    }
+    Switches s = switches_;
+    s.ascii = how == SwitchStyle::ToAscii || (how != SwitchStyle::ToChinese && !s.ascii);
+    if (s.ascii == switches_.ascii) return out(false);
+    Output done;
+    if (how == SwitchStyle::Clear) clear();
+    else if (how == SwitchStyle::CommitText && !raw_.empty()) done = confirm_all();
+    Output o = set_switches(s);
+    if (done.commit_id) { o.commit = std::move(done.commit); o.commit_id = done.commit_id; }
+    return o;
+}
+
 Output Session::key(int code, int mods) {
     // 能开始一段拼写的键：小写字母，以及方案另外用到的（双拼的分号、九键的数字）
     const auto spells = [&](int k) { return is_letter(k) || (printable(k) && core_.extra_keys_.find(static_cast<char>(k)) != std::string::npos); };
     if (is_shift(code)) {
         if (!(mods & kRelease)) { shift_alone_ = !(mods & kModifiers); return out(false); }
-        if (!std::exchange(shift_alone_, false) || (code == kShiftR && !core_.opt_.right_shift)) return out(false);
-        Switches s = switches_;
-        s.ascii = !s.ascii;
-        Output o = set_switches(s);
+        const SwitchStyle how = code == kShiftR ? core_.opt_.shift_right : core_.opt_.shift_left;
+        if (!std::exchange(shift_alone_, false) || how == SwitchStyle::None) return out(false);
+        Output o = switch_ascii(how);
         o.handled = false;
         return o;
     }
     if (mods & kRelease) return out(false);
     shift_alone_ = false;
-    if (code == kCapsLock) {                     // 开大写：丢掉组合，进英文；关大写：回中文。键本身交还系统
+    if (code == kCapsLock) {                     // 开大写：默认丢掉组合，进英文；关大写：回中文。键本身交还系统
+        const SwitchStyle how = core_.opt_.caps;
+        if (how == SwitchStyle::None) return out(false);
         undoable_ = 0;
         after_digit_ = false;
         if (switches_.ascii && !caps_) return out(false);   // 英文是用别的键切的：只管大小写
         caps_ = !(mods & kLock);                 // kLock 是按下之前的状态
-        clear();
+        Output done;
+        if (caps_ && how == SwitchStyle::CommitText && !raw_.empty()) done = confirm_all();
+        else if (!caps_ || how != SwitchStyle::CommitCode) clear();
         Switches s = switches_;
         s.ascii = caps_;
-        return set_switches(s);
+        Output o = set_switches(s);
+        if (done.commit_id) { o.commit = std::move(done.commit); o.commit_id = done.commit_id; }
+        o.handled = false;
+        return o;
     }
     const uint64_t undoable = std::exchange(undoable_, 0);
     const bool after_digit = std::exchange(after_digit_, false);
@@ -407,10 +446,23 @@ Output Session::key(int code, int mods) {
         return out(false);
     }
     const bool composing = !raw_.empty();
-    const bool keypad = plain_key(code) != code;
+    const auto & opt = core_.opt_;
+    const auto recognized = [&](char k) {        // 加上这个键就是网址、计算式等：它是编码，不作别的用
+        if (!picked_.empty()) return false;
+        std::string next = raw_;
+        next.insert(next.begin() + static_cast<std::ptrdiff_t>(caret_), k);
+        return !opt.recognizer.match(next).empty();
+    };
+    if (composing && mode_ != Mode::Inline)
+        for (const auto & b : opt.bindings) {
+            if (!active(b) || !same_key(b, code, mods)) continue;
+            if (mode_ == Mode::Spell && printable(code) && !(mods & kModifiers) && recognized(static_cast<char>(code))) break;
+            code = b.to;
+            mods = b.to_mods;
+            break;
+        }
     if (composing) code = plain_key(code);
     const char c = static_cast<char>(code);
-    const auto & opt = core_.opt_;
 
     if (!composing) {
         if (switches_.full_shape && (switches_.ascii || (is_digit(code) && !spells(code)) || code == kSpace)) {
@@ -425,7 +477,10 @@ Output Session::key(int code, int mods) {
         return punct(c);
     }
 
-    if (mode_ != Mode::Spell) {
+    if (mode_ == Mode::Inline) {
+        if (mods & kModifiers || code == kTab) return out(true);
+        if (printable(code) || code == kSpace) { insert(c); return out(true); }
+    } else if (mode_ != Mode::Spell) {
         const bool same = raw_[0] == c;
         if (code == kBackspace) { clear(); return out(true); }
         if (mods & kModifiers || code == kTab || code == kLeft || code == kRight || code == kHome || code == kEnd || code == kDelete) return out(true);
@@ -505,22 +560,18 @@ Output Session::key(int code, int mods) {
         return out(true);
     }
 
+    const auto choose = [&](size_t i) { return i < page_size() ? pick(hl_ / page_size() * page_size() + i) : out(true); };
+    if (printable(code) && !spells(code) && !cands_.empty()) {
+        const size_t i = opt.select_keys.find(c);
+        if (i != std::string::npos && !recognized(c)) return choose(i);
+    }
     if (spells(code) || (code >= 'A' && code <= 'Z') || code == '\'' || (opt.aux_key && c == opt.aux_key && caret_ > start())) {
         insert(c);
         return out(true);
     }
     if (printable(code)) {
-        std::string next = raw_;
-        next.insert(next.begin() + static_cast<std::ptrdiff_t>(caret_), c);
-        if (picked_.empty() && !opt.recognizer.match(next).empty()) { insert(c); return out(true); }
-        if (code >= '1' && code <= '9') {
-            const size_t i = static_cast<size_t>(code - '1');
-            return i < page_size() ? pick(hl_ / page_size() * page_size() + i) : out(true);
-        }
-    }
-    if (!cands_.empty() && !keypad && opt.page_keys.size() == 2) {   // 小键盘的减号就是减号
-        if (c == opt.page_keys[0] && printable(code)) code = kPageUp;
-        else if (c == opt.page_keys[1] && printable(code)) code = kPageDown;
+        if (recognized(c)) { insert(c); return out(true); }
+        if (opt.select_keys.empty() && code >= '1' && code <= '9') return choose(static_cast<size_t>(code - '1'));
     }
     switch (code) {
     case kSpace:
@@ -530,9 +581,10 @@ Output Session::key(int code, int mods) {
     case kDown: goto_candidate(hl_ + 1); return out(true);
     case kUp: if (hl_) goto_candidate(hl_ - 1); return out(true);
     case kPageDown:
+        paged_ = true;
         if (!goto_candidate(hl_ + page_size()) && (hl_ / page_size() + 1) * page_size() < cands_.size()) goto_candidate(cands_.size() - 1);
         return out(true);
-    case kPageUp: if (hl_ >= page_size()) goto_candidate(hl_ - page_size()); return out(true);
+    case kPageUp: paged_ = true; if (hl_ >= page_size()) goto_candidate(hl_ - page_size()); return out(true);
     case kLeft:
         if (caret_ > start()) move(caret_ - 1);
         else if (reopen()) { caret_--; query(); }
@@ -616,7 +668,7 @@ Output Session::set_switches(const Switches & s) {
     switches_ = s;
     if (commit) return finish_raw();
     if (raw_.empty()) query();                   // 归输入法的键变了，换一个版本号
-    else if (mode_ != Mode::Spell) clear();      // 标点表换了，选到一半的标点作废
+    else if (mode_ != Mode::Spell && mode_ != Mode::Inline) clear();   // 标点表换了，选到一半的标点作废
     return out(false);
 }
 

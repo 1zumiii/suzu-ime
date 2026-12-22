@@ -44,6 +44,8 @@ class RimeEngineGateway(
         }
     }
 
+    override suspend fun awaitReady() = rime.runOnReady { awaitPrepared() }
+
     override suspend fun processKey(keyval: Int, modifiers: Int): EngineResult =
         runCaptured { processKey(keyval, modifiers.toUInt()) }
 

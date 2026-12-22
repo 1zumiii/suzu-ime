@@ -100,10 +100,24 @@ struct Switches {
     bool ascii = false, ascii_punct = false, full_shape = false;
 };
 
+// 单独按一下修饰键怎样切换中英，按下时还在组合：编码原样上屏、上屏拼出的词句、丢掉、改成临时英文（上屏后回到中文）
+enum class SwitchStyle { None, CommitCode, CommitText, Clear, Inline, ToAscii, ToChinese };
+
+// 组合中把一个键当作另一个键
+struct KeyBinding {
+    enum When { Paging, HasMenu, Composing };   // 翻过页、有候选、组合中。同一个键有几条时靠前的条件优先
+    int key = 0, mods = 0, to = 0, to_mods = 0;
+    When when = HasMenu;
+};
+
 struct Options {
     int page_size = 5;
-    bool right_shift = false;             // 右 Shift 也切换中英
-    std::string page_keys = "-=";         // 有候选时的上一页、下一页
+    SwitchStyle shift_left = SwitchStyle::CommitCode, shift_right = SwitchStyle::None;
+    SwitchStyle caps = SwitchStyle::Clear;   // 开大写时；只认 None、CommitCode、CommitText、Clear
+    std::vector<KeyBinding> bindings = {{'-', 0, kPageUp, 0}, {'=', 0, kPageDown, 0}};   // 按 when 排好
+    std::string select_keys;              // 依次选本页候选的键；为空时用数字
+    std::vector<std::string> select_labels;   // 候选前的标签；不够时用选词键或数字
+    int ignored_keys = 0;                 // 配置里没有支持的按键设置有几处，只用于诊断
     char aux_key = 0;                     // 组合中按它之后的字母是辅码，只用来筛选候选；0 为不用
     std::string start_keys;               // 小写字母之外能开始组合的键（大写字母）
     PunctOptions punct;
@@ -253,6 +267,8 @@ private:
     std::string punct_text(char c);           // 这个键现在打出什么；Choose 类取第一个
     const Punct * punct_of(char c) const;
     bool choosing() const { return mode_ == Mode::Choose; }
+    Output switch_ascii(SwitchStyle how);
+    bool active(const KeyBinding & b) const;  // 现在满不满足它的条件
     KeyPolicy policy() const;
     void insert(char c);
     void move(uint32_t caret);
@@ -265,8 +281,8 @@ private:
 
     Core & core_;
     Extension * ext_ = nullptr;
-    // Hold：raw_ 是数字后面暂存的分隔符。Choose：raw_ 是标点键，候选是它的几种写法
-    enum class Mode { Spell, Hold, Choose } mode_ = Mode::Spell;
+    // Hold：raw_ 是数字后面暂存的分隔符。Choose：raw_ 是标点键，候选是它的几种写法。Inline：临时英文，raw_ 原样上屏
+    enum class Mode { Spell, Hold, Choose, Inline } mode_ = Mode::Spell;
     std::string raw_;
     uint32_t caret_ = 0;                  // 不小于 start()
     // 查到光标为止；光标在最前面时查整段，不让候选窗变空
@@ -276,6 +292,7 @@ private:
     bool shift_alone_ = false, after_digit_ = false, learning_ = true;
     bool caps_ = false;                   // 英文是开大写时进的，关大写就回中文
     std::map<char, bool> second_;         // 成对标点下一次打后一半
+    bool paged_ = false;                  // 这批候选翻过页
     bool just_picked_ = false;            // 上一个操作是选词：退格先撤销它
     uint64_t undoable_ = 0;               // 刚上屏的提交号；按过别的键后清零
 

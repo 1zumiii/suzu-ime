@@ -12,6 +12,9 @@ interface RimeApi {
 
     val isReady: Boolean
 
+    /** 等引擎第一次准备好词库（或没能准备好）。已经好了时马上返回 */
+    suspend fun awaitPrepared()
+
     val schemaCached: RimeSchema
 
     val statusCached: StatusProto

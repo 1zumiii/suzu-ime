@@ -107,7 +107,7 @@ std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::str
     }
     a->spelling = std::make_shared<RuleSpelling>(syllables, config->get_list("speller/algebra"), so);
     a->tables = session::Tables::load(config, {user_dir, shared_dir, cache, &seen}, *a->words, files, *a->spelling);
-    a->options = session::read_options(*config, a->tables);
+    a->options = session::read_options(*config, a->tables, &base);
 
     const std::string lang = config->get_string("grammar/language").value_or("");
     if (!lang.empty()) {
@@ -263,7 +263,8 @@ void Engine::recover(const std::vector<std::string> & lost) {
         std::error_code ec;
         if (!fs::is_regular_file(path, ec)) continue;
         bool empty = true;
-        core_.words().each([&](const WordKey & k, const UserWords::Record &) { if ((k.code[0] == '/') == !prefix.empty()) empty = false; });
+        const bool english = !prefix.empty();
+        core_.words().each([&](const WordKey & k, const UserWords::Record &) { if ((k.code[0] == '/') == english) empty = false; });
         if (!empty && snapshot_tick(path.u8string()) <= tick && std::find(lost.begin(), lost.end(), name) == lost.end()) continue;
         const LegacyWords w = parse_snapshot(read_file(path), prefix);
         if (w.damaged || w.entries.empty()) continue;
@@ -372,7 +373,7 @@ std::string Engine::status_fields() const {
     return "\"input_engine\":\"hollow\",\"index_words\":" + std::to_string(assets_->words->word_count()) +
            ",\"index_mapped\":" + (assets_->words->mapped() ? "true" : "false") + ",\"grammar\":" + (assets_->grammar ? "true" : "false") +
            ",\"user_words\":" + std::to_string(self.core_.words().size()) + ",\"user_words_saved\":" + (self.core_.words().saved() ? "true" : "false") +
-           ",\"imported\":" + std::to_string(imported_) + ",\"import_skipped\":" + std::to_string(skipped_) + ",\"error\":" + json::quote(error_);
+           ",\"ignored_keys\":" + std::to_string(assets_->options.ignored_keys) + ",\"imported\":" + std::to_string(imported_) + ",\"import_skipped\":" + std::to_string(skipped_) + ",\"error\":" + json::quote(error_);
 }
 
 // ------------------------------------------------------------------ 会话
@@ -483,7 +484,8 @@ SnapshotData Session::snapshot(bool handled) {
         CandidateData c;
         c.text = v.candidates[i];
         if (i < v.comments.size() && !v.comments[i].empty()) c.comment = v.comments[i];
-        c.label = std::to_string((i + 1) % 10);
+        const Options & opt = engine_->assets().options;
+        c.label = i < opt.select_labels.size() ? opt.select_labels[i] : i < opt.select_keys.size() ? std::string(1, opt.select_keys[i]) : std::to_string((i + 1) % 10);
         d.candidates.push_back(std::move(c));
     }
     d.highlighted = v.highlighted;

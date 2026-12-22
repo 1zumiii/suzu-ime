@@ -37,9 +37,10 @@ extension SuzuInputController {
         let current = activation
         swapper.choose(index, typed: typed, observer: caretObserver) { [weak self] word in
             guard let self, SuzuApp.active === self, self.activation == current, !self.secure,
-                  self.snapshot?.composing != true, let host = self.host else { return }
+                  self.snapshot?.composing != true, let host = self.host else { return false }
             host.insertText(word, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
             self.reader?.invalidate()
+            return true
         }
     }
 
