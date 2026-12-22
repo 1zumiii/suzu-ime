@@ -1,5 +1,6 @@
 // 系统词典的只读索引：按读音逐个音节查词。编译、映射与缓存见 section_file.h
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -46,6 +47,9 @@ public:
 
     Range all_codes() const { return {0, n_groups_, 0}; }
     Range descend(Range r, uint16_t syl) const;                    // 再接一个音节；没有词以此开头时为空
+    // 已定两个以上音节、剩下的词组不多时，一次给出后面都接哪些音节，免得对每个音节各查一遍。其余情况返回 false
+    using SyllableSet = std::array<uint64_t, 16>;                  // 按编号一位一个
+    bool next_syllables(Range r, SyllableSet * out) const;
     WordRange words(Range r) const;                                // 读音恰好等于已定音节的词
     std::string word_text(uint32_t w) const;
     int32_t word_freq(uint32_t w) const { return w < n_words_ ? freq_[w] : 0; }

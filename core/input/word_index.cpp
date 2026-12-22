@@ -236,6 +236,16 @@ WordIndex::Range WordIndex::descend(Range r, uint16_t syl) const {
     return {b, bound(b, r.end, syl + 1u), depth};
 }
 
+bool WordIndex::next_syllables(Range r, SyllableSet * out) const {
+    if (r.depth < 2 || r.end - r.begin > 64 || r.end > n_groups_ || syllables_.size() > out->size() * 64) return false;
+    out->fill(0);
+    for (uint32_t g = r.begin; g < r.end; g++) {
+        const Key k = key(g);
+        if (k.n > r.depth && k.at[r.depth] < syllables_.size()) (*out)[k.at[r.depth] / 64] |= uint64_t{1} << (k.at[r.depth] % 64);
+    }
+    return true;
+}
+
 WordIndex::WordRange WordIndex::words(Range r) const {
     if (r.empty() || r.depth == 0 || r.begin >= n_groups_) return {};
     return key(r.begin).n == r.depth ? group_words(r.begin) : WordRange{};

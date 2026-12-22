@@ -44,6 +44,8 @@ struct Dictionary::Walk {
 };
 
 void Dictionary::walk(Walk & w, uint32_t at, WordIndex::Range r, bool in_user, float cost, float slip, Match match, uint32_t pairs) const {
+    WordIndex::SyllableSet after;
+    const bool known = lex_.next_syllables(r, &after);
     for (const auto & e : w.g.out[at]) {
         const Match worst = std::max(match, e.match);
         const float slips = slip + (e.match >= Match::Fuzzy && e.match <= Match::Repair ? e.cost : 0.f);
@@ -84,6 +86,7 @@ void Dictionary::walk(Walk & w, uint32_t at, WordIndex::Range r, bool in_user, f
             else if (w.begin == w.g.start && !w.repairs) extend(w, next, user, cost + e.cost, slips, worst);
         };
         for (uint16_t s : e.syllables) {
+            if (!in_user && known && !(after[s / 64] >> (s % 64) & 1)) continue;   // 词库里没有接这个音节的
             if (e.next.empty()) step(s, r, in_user, arrive);
             else step(s, r, in_user, [&](WordIndex::Range next, bool user) { for (uint16_t t : e.next) step(t, next, user, arrive); });
         }

@@ -152,7 +152,16 @@ std::vector<Candidate> Session::words_at(const Lattice & lat, uint32_t end) cons
     }
     const double off = ext_ && ext_->scored() ? 1 - core_.opt_.queue_slip : 0;
     const auto place = [&](const Item & i) { return i.score - off * i.group->slip; };
+    constexpr size_t kMost = 1000;               // 简拼能对上几万个词，没有人会翻到这么后面
+    if (items.size() > kMost) {
+        std::vector<double> scores;
+        for (const auto & i : items) scores.push_back(place(i));
+        std::nth_element(scores.begin(), scores.begin() + kMost - 1, scores.end(), std::greater<>());
+        const double least = scores[kMost - 1];
+        items.erase(std::remove_if(items.begin(), items.end(), [&](const Item & i) { return place(i) < least; }), items.end());
+    }
     std::stable_sort(items.begin(), items.end(), [&](const Item & a, const Item & b) { return place(a) > place(b); });
+    if (items.size() > kMost) items.resize(kMost);
     std::vector<Candidate> out;
     std::unordered_set<std::string> seen;
     for (const auto & i : items) {
