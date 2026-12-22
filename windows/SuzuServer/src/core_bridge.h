@@ -56,6 +56,9 @@ class CoreBridge {
   protocol::ErrorCode Command(const protocol::CommandRequest& req,
                               protocol::SnapshotResponse& out_snap);
 
+  // 宿主上屏失败的回报。核心没有这个接口时什么也不做。
+  protocol::ErrorCode CommitResult(const protocol::CommitResultRequest& req);
+
   protocol::ErrorCode SetHostContext(const protocol::SetHostContextRequest& req);
 
   // 光标换词（suzu_core_cursor_swap）：只用推理引擎、不碰会话，耗时可达数百毫秒，

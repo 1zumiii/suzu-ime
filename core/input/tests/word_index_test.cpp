@@ -145,6 +145,22 @@ int main(int argc, char ** argv) {
     check_content(*a);
     for (const auto & e : fs::directory_iterator(cache)) file = e.path();
 
+    b->write(file.u8string());                                                // 别的进程正映射着同名文件：能不能覆盖由系统决定，不能弄坏它，也不留临时文件
+    CHECK(all(*b, {"zhong"}) == "忠9999 种700 重700 中500 " && bins(cache) == 1);
+    {   // 编译期间别的进程先写好了同一份并映射着：用它的，不各留一份在内存里
+        std::shared_ptr<const WordIndex> first;
+        const auto open = [](const std::string & p) { return WordIndex::open(p, nullptr); };
+        const suzu::input::CacheName name{(dir / "抢写").u8string(), "t-", "t-1.bin"};
+        const auto mine = suzu::input::load_cached<WordIndex>(name, open, [&] {
+            suzu::input::make_cache_dir(name);
+            CHECK(b->write(name.path()));
+            first = open(name.path());
+            return WordIndex::build(files, nullptr);
+        });
+        CHECK(first && mine && mine->mapped() && all(*mine, {"zhong"}) == all(*b, {"zhong"}));
+    }
+    b.reset();                                                                // 映射着的文件在 Windows 上不能截断
+
     const std::string good = get(file);
     const auto other = WordIndex::load({dict.u8string()}, cache.u8string(), &err);   // 另一组词典互不影响
     CHECK(other && bins(cache) == 2);

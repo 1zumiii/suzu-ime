@@ -520,6 +520,11 @@ struct FakeServer {
         DecodeSetHostContextRequest(f.payload, req);
         Log("ctx:" + req.text_before_cursor);
         conn.SendFrame(static_cast<uint16_t>(MessageType::kAckResponse), f.header.request_id, out, 1000);
+      } else if (type == MessageType::kCommitResultRequest) {
+        CommitResultRequest req;
+        DecodeCommitResultRequest(f.payload, req);
+        Log("commit:" + std::to_string(req.commit_id) + (req.ok ? ":ok" : ":failed"));
+        conn.SendFrame(static_cast<uint16_t>(MessageType::kAckResponse), f.header.request_id, out, 1000);
       } else if (type == MessageType::kDestroySessionRequest) {
         return;
       }
@@ -789,6 +794,48 @@ void TestClientHostEditFailureKeepsPending() {
          log[1] == "ctx:后读到的");
 }
 
+// 上屏失败：先于下一个请求送到（核心把下一次操作视为上屏成功），只报一次；
+// 切焦点、断开也先报。旧服务不认这条消息，不发。
+void TestClientReportsCommitFailure() {
+  using namespace suzu::win::protocol;
+  using Log = std::vector<std::string>;
+  const std::wstring pipe =
+      L"\\\\.\\pipe\\Suzu.TipUnitTest." + std::to_wstring(GetCurrentProcessId()) + L".commit";
+  FakeServer fake(pipe);
+  fake.caps = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit;
+  SnapshotResponse snap;
+  {
+    IpcSessionClient client(pipe);
+    EXPECT(client.Activate("notepad.exe", false, snap));
+    client.NoteCommitFailed(0);  // 旧引擎没有提交号
+    EXPECT(client.ProcessKey('a', 0, snap));
+    EXPECT(fake.TakeLog() == Log{"key"});
+    client.NoteCommitFailed(5);
+    EXPECT(client.ProcessKey('a', 0, snap) && client.ProcessKey('b', 0, snap));
+    EXPECT((fake.TakeLog() == Log{"commit:5:failed", "key", "key"}));
+    client.NoteCommitFailed(6);
+    EXPECT(client.SetHostContext(0, false, "上文"));
+    EXPECT((fake.TakeLog() == Log{"commit:6:failed", "ctx:上文"}));
+    client.NoteCommitFailed(7);
+    client.NoteHostEdit(1);
+    client.FlushPending();
+    EXPECT((fake.TakeLog() == Log{"commit:7:failed", "cmd:1"}));
+    client.NoteCommitFailed(8);
+    client.AdvanceFocusGeneration();
+    EXPECT(client.Activate("notepad.exe", false, snap));
+    EXPECT(fake.TakeLog() == Log{"commit:8:failed"});
+    client.NoteCommitFailed(9);
+    client.Disconnect();
+    EXPECT(fake.TakeLog() == Log{"commit:9:failed"});
+  }
+  fake.caps = kCapPing | kCapInputSession;
+  IpcSessionClient client(pipe);
+  EXPECT(client.Activate("notepad.exe", false, snap));
+  client.NoteCommitFailed(5);
+  EXPECT(client.ProcessKey('a', 0, snap));
+  EXPECT(fake.TakeLog() == Log{"key"});
+}
+
 int main() {
   TestKeyTranslator();
   TestKeyFlowTestIsPure();
@@ -812,6 +859,7 @@ int main() {
   TestClientHostEditDropsOlderContext();
   TestClientHostEditFailureKeepsPending();
   TestClientHostEditRidesOnKey();
+  TestClientReportsCommitFailure();
 
   if (g_failures > 0) {
     std::cerr << g_failures << " TIP unit test(s) failed.\n";

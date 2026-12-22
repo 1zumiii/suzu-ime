@@ -33,6 +33,9 @@ inline constexpr uint64_t kCapControlManage = 1ull << 3;
 // ProcessKey 与 Command 请求可在末尾带 host_edit（SUZU_HOST_EDIT_ARG）：服务先在同一次核心调用里
 // 作废上文，再处理按键或命令。只在握手双方都声明此能力时发送，旧服务的严格解码不会见到多出的字段。
 inline constexpr uint64_t kCapKeyHostEdit = 1ull << 4;
+// 快照末尾可带 page_token 与 commit_id，Command 请求可带 page_token，并可发 CommitResult。
+// 同样只在双方都声明时使用：旧 TIP 的严格解码会拒绝多出的字段，服务对它须先清零这两项。
+inline constexpr uint64_t kCapPageCommit = 1ull << 5;
 
 struct HelloRequest {
   ChannelKind channel = ChannelKind::kInput;
@@ -111,6 +114,15 @@ struct CommandRequest {
   int32_t command = 0;
   int32_t arg = 0;
   int32_t host_edit = 0;  // 同 ProcessKeyRequest::host_edit
+  // 非 0 时随请求编码（kCapPageCommit）：选词、高亮、删词只对这一页生效，过期则不执行
+  uint64_t page_token = 0;
+};
+
+// 宿主没能写入某次上屏的文字。只需回报失败：不回报时核心把会话的下一次操作视为上屏成功。
+struct CommitResultRequest {
+  uint64_t session_id = 0;
+  uint64_t commit_id = 0;
+  bool ok = false;
 };
 
 struct SetHostContextRequest {
@@ -162,6 +174,9 @@ struct SnapshotResponse {
   std::string schema_id;
   std::string schema_name;
   std::vector<CandidateItem> candidates;
+  // 两项都为 0 时不编码，见 kCapPageCommit
+  uint64_t page_token = 0;  // 本页候选的身份
+  uint64_t commit_id = 0;   // commit_text 的提交号，没有上屏时为 0
 };
 
 struct ControlRequest {
@@ -233,6 +248,11 @@ ErrorCode EncodeCommandRequest(const CommandRequest& msg,
                                std::vector<uint8_t>& out_payload);
 ErrorCode DecodeCommandRequest(const std::vector<uint8_t>& payload,
                                CommandRequest& out_msg);
+
+ErrorCode EncodeCommitResultRequest(const CommitResultRequest& msg,
+                                    std::vector<uint8_t>& out_payload);
+ErrorCode DecodeCommitResultRequest(const std::vector<uint8_t>& payload,
+                                    CommitResultRequest& out_msg);
 
 ErrorCode EncodeSetHostContextRequest(const SetHostContextRequest& msg,
                                       std::vector<uint8_t>& out_payload);

@@ -57,7 +57,8 @@ std::shared_ptr<const T> load_cached(const CacheName & c, Open && open, Build &&
     std::shared_ptr<const T> built = build();
     if (!built) return nullptr;
     make_cache_dir(c);
-    std::shared_ptr<const T> x = built->write(c.path()) ? open(c.path()) : nullptr;
+    built->write(c.path());                 // 写不进也再打开一次：可能是别的进程刚写好同一份并映射着，Windows 不允许覆盖
+    std::shared_ptr<const T> x = open(c.path());
     if (!x) return built;
     drop_stale(c);
     return x;

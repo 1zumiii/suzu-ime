@@ -104,6 +104,16 @@ struct QueuedControl {
   ~QueuedControl() { g_inflight_controls.fetch_sub(1); }
 };
 
+// 没声明 kCapPageCommit 的旧 TIP 会拒绝快照里多出的字段
+ErrorCode EncodeSnapshotFor(uint64_t client_caps, SnapshotResponse& snap,
+                            std::vector<uint8_t>& out_payload) {
+  if ((client_caps & kCapPageCommit) == 0) {
+    snap.page_token = 0;
+    snap.commit_id = 0;
+  }
+  return EncodeSnapshotResponse(snap, out_payload);
+}
+
 void HandleConnection(PipeConnection& conn,
                       ChannelKind allowed_channel,
                       CoreQueue& core_queue,
@@ -113,6 +123,7 @@ void HandleConnection(PipeConnection& conn,
                       const std::string& instance_id,
                       bool stall_ping_for_test) {
   bool handshake_done = false;
+  uint64_t client_caps = kCapNone;  // 握手协商出的能力
   std::unordered_set<uint64_t> owned_sessions;
 
   struct SessionCleanupGuard {
@@ -199,6 +210,7 @@ void HandleConnection(PipeConnection& conn,
       }
 
       handshake_done = true;
+      client_caps = hello_resp.capabilities;
       const auto elapsed_us =
           std::chrono::duration_cast<std::chrono::microseconds>(
               std::chrono::steady_clock::now() - start)
@@ -445,7 +457,7 @@ void HandleConnection(PipeConnection& conn,
         continue;
       }
       std::vector<uint8_t> out_payload;
-      if (EncodeSnapshotResponse(snap, out_payload) != ErrorCode::kOk) {
+      if (EncodeSnapshotFor(client_caps, snap, out_payload) != ErrorCode::kOk) {
         SendError(conn, req_id, ErrorCode::kInternalError,
                   "snapshot encode failed");
         continue;
@@ -483,7 +495,7 @@ void HandleConnection(PipeConnection& conn,
         continue;
       }
       std::vector<uint8_t> out_payload;
-      if (EncodeSnapshotResponse(snap, out_payload) != ErrorCode::kOk) {
+      if (EncodeSnapshotFor(client_caps, snap, out_payload) != ErrorCode::kOk) {
         SendError(conn, req_id, ErrorCode::kInternalError,
                   "snapshot encode failed");
         continue;
@@ -520,7 +532,7 @@ void HandleConnection(PipeConnection& conn,
         continue;
       }
       std::vector<uint8_t> out_payload;
-      if (EncodeSnapshotResponse(snap, out_payload) != ErrorCode::kOk) {
+      if (EncodeSnapshotFor(client_caps, snap, out_payload) != ErrorCode::kOk) {
         SendError(conn, req_id, ErrorCode::kInternalError,
                   "snapshot encode failed");
         continue;
@@ -557,13 +569,43 @@ void HandleConnection(PipeConnection& conn,
         continue;
       }
       std::vector<uint8_t> out_payload;
-      if (EncodeSnapshotResponse(snap, out_payload) != ErrorCode::kOk) {
+      if (EncodeSnapshotFor(client_caps, snap, out_payload) != ErrorCode::kOk) {
         SendError(conn, req_id, ErrorCode::kInternalError,
                   "snapshot encode failed");
         continue;
       }
       if (conn.SendFrame(static_cast<uint16_t>(MessageType::kSnapshotResponse),
                          req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
+    if (mtype == MessageType::kCommitResultRequest) {
+      CommitResultRequest req;
+      if (DecodeCommitResultRequest(frame.payload, req) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid commit_result payload");
+        continue;
+      }
+      if (owned_sessions.count(req.session_id) == 0) {
+        SendError(conn, req_id, ErrorCode::kSessionNotFound,
+                  "session not owned by this connection");
+        continue;
+      }
+      ErrorCode ec = ErrorCode::kOk;
+      if (!RunOnCoreQueue(core_queue, [&]() {
+            ec = core_bridge.CommitResult(req);
+          })) {
+        SendError(conn, req_id, ErrorCode::kQueueFull, "core queue full");
+        continue;
+      }
+      if (ec != ErrorCode::kOk) {
+        SendError(conn, req_id, ec, "commit_result failed");
+        continue;
+      }
+      if (conn.SendFrame(static_cast<uint16_t>(MessageType::kAckResponse),
+                         req_id, {}, 2000) != TransportStatus::kOk) {
         return;
       }
       continue;
@@ -794,7 +836,7 @@ int RunServerMain(int argc, wchar_t** argv) {
   policy.protocol_major = kProtocolMajorV1;
   policy.min_minor = kProtocolMinorV0;
   policy.max_minor = kProtocolMinorV2;
-  policy.input_capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit;
+  policy.input_capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit;
   policy.control_capabilities =
       kCapPing | kCapControlStatus | kCapControlManage;
 

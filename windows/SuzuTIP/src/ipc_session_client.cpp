@@ -197,6 +197,7 @@ uint32_t IpcSessionClient::NextRequestId() {
 
 void IpcSessionClient::Disconnect() {
   DropPending();
+  FlushCommitFailure();
   if (pipe_.IsConnected() && session_id_ != 0) {
     std::vector<uint8_t> payload;
     if (EncodeDestroySessionRequest(DestroySessionRequest{session_id_},
@@ -314,7 +315,7 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
   hello.protocol_major = kProtocolMajorV1;
   hello.min_minor = kProtocolMinorV1;
   hello.max_minor = kProtocolMinorV1;
-  hello.capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit;
+  hello.capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit;
   hello.client_name = "SuzuTIP";
 
   std::vector<uint8_t> payload;
@@ -362,6 +363,7 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
   server_instance_id_ = hello_resp.server_instance_id;
   server_caps_ = hello_resp.capabilities;
   session_id_ = create_resp.session_id;
+  failed_commit_id_ = 0;        // 提交号属于旧会话
   host_edit_rejected_ = false;  // 新会话：服务可能已换成新核心
   backoff_ms_ = kMinBackoffMs;
   next_retry_ms_ = 0;
@@ -421,6 +423,10 @@ bool IpcSessionClient::Activate(const std::string& app_id,
 }
 
 bool IpcSessionClient::SendActivate(SnapshotResponse& out_snap) {
+  FlushCommitFailure();
+  if (!IsConnected()) {
+    return false;
+  }
   ActivateSessionRequest req;
   req.session_id = session_id_;
   req.focus_gen = focus_gen_;
@@ -448,6 +454,7 @@ bool IpcSessionClient::SendActivate(SnapshotResponse& out_snap) {
 
 bool IpcSessionClient::Deactivate(SnapshotResponse& out_snap) {
   have_activation_ = false;
+  FlushCommitFailure();
   if (!IsConnected()) {
     return false;
   }
@@ -514,7 +521,22 @@ bool IpcSessionClient::SendCommand(int32_t command,
   return SendCommandNow(command, arg, out_snap, edit);
 }
 
+void IpcSessionClient::FlushCommitFailure() {
+  const uint64_t commit_id = std::exchange(failed_commit_id_, 0);
+  if (commit_id == 0 || !IsConnected() || (server_caps_ & kCapPageCommit) == 0) {
+    return;
+  }
+  std::vector<uint8_t> payload;
+  Frame reply;
+  if (EncodeCommitResultRequest(CommitResultRequest{session_id_, commit_id, false}, payload) ==
+      ErrorCode::kOk) {
+    Exchange(MessageType::kCommitResultRequest, payload, MessageType::kAckResponse,
+             kKeyTimeoutMs, reply);
+  }
+}
+
 int32_t IpcSessionClient::FlushBeforeRequest() {
+  FlushCommitFailure();
   // 有编辑时只发编辑：编辑之后读到的上文可能早于编辑落地，不随请求发出，
   // 交给去抖定时器或上屏后的重读。没有编辑时把记下的上文先推上去。
   if (!HasPendingEdit()) {
@@ -679,6 +701,7 @@ void IpcSessionClient::SettleCarriedEdit(bool delivered) {
 }
 
 bool IpcSessionClient::FlushPendingEdits() {
+  FlushCommitFailure();
   if (!HasPendingEdit()) {
     return true;
   }

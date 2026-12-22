@@ -17,6 +17,7 @@
 #include "default_theme.h"
 #include "device_sync_util.h"
 #include "glyph_scan.h"
+#include "page_fields.h"
 #include "server_lifecycle.h"
 #include "skin_store.h"
 #include "update_check.h"
@@ -31,6 +32,18 @@ void Check(bool ok, const char* what) {
     std::fprintf(stderr, "FAIL: %s\n", what);
     g_failures++;
   }
+}
+
+// 快照的页令牌与提交号：旧头文件没有这两项、旧核心给的结构体更短时都当作 0
+void TestPageFields() {
+  struct Old { uint32_t struct_size; };
+  struct New { uint32_t struct_size; uint64_t page_token, commit_id; };
+  suzu::win::protocol::SnapshotResponse out;
+  suzu::win::server::CopyPageFields(Old{sizeof(Old)}, out);
+  suzu::win::server::CopyPageFields(New{sizeof(Old), 7, 9}, out);
+  Check(out.page_token == 0 && out.commit_id == 0, "old core has no page fields");
+  suzu::win::server::CopyPageFields(New{sizeof(New), 7, 9}, out);
+  Check(out.page_token == 7 && out.commit_id == 9, "page fields copied");
 }
 
 std::string ReadAll(const std::filesystem::path& p) {
@@ -482,6 +495,7 @@ int wmain(int argc, wchar_t** argv) {
   const std::filesystem::path scratch =
       argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::temp_directory_path() / L"suzu-server-tests";
   TestReadNotifiedVersion();
+  TestPageFields();
   TestGlyphScan(scratch / L"glyph");
   TestInstallHold(scratch / L"hold");
   TestDefaultThemeMark(scratch / L"default-theme");

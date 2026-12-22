@@ -13,6 +13,8 @@
 
 #include <suzu/win/transport/pipe_endpoint.h>
 
+#include "page_fields.h"
+
 namespace suzu::win::server {
 
 struct CoreBridge::Api {
@@ -30,6 +32,10 @@ struct CoreBridge::Api {
   decltype(&suzu_session_set_host_context) session_set_host_context = nullptr;
   decltype(&suzu_session_set_option) session_set_option = nullptr;  // 可选
   decltype(&suzu_session_get_option) session_get_option = nullptr;  // 可选
+  // 可选，新输入核心（ime-136）才有
+  SuzuStatus (*session_page_command)(SuzuSession*, int32_t command, uint64_t page_token,
+                                     int32_t index, const SuzuSnapshot** out) = nullptr;
+  SuzuStatus (*session_commit_result)(SuzuSession*, uint64_t commit_id, bool ok) = nullptr;
 };
 
 namespace {
@@ -102,6 +108,8 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
 
   LoadSym(mod, "suzu_session_set_option", api->session_set_option);
   LoadSym(mod, "suzu_session_get_option", api->session_get_option);
+  LoadSym(mod, "suzu_session_page_command", api->session_page_command);
+  LoadSym(mod, "suzu_session_commit_result", api->session_commit_result);
 
   // Load optional management & settings ABI symbols (best-effort).
   mgmt_api_ = ManagementApi{};
@@ -342,6 +350,7 @@ void CoreBridge::ConvertSnapshot(const SuzuSnapshot* src,
   out.page_size = src->page_size;
   out.page_no = src->page_no;
   out.ai_state = src->ai_state;
+  CopyPageFields(*src, out);
   if (src->commit_text != nullptr) out.commit_text = src->commit_text;
   if (src->preedit != nullptr) out.preedit = src->preedit;
   if (src->schema_id != nullptr) out.schema_id = src->schema_id;
@@ -497,7 +506,10 @@ protocol::ErrorCode CoreBridge::Command(const protocol::CommandRequest& req,
   ApplyHostEdit(it->second, req.host_edit);
   const SuzuSnapshot* snap = nullptr;
   const SuzuStatus st =
-      api_->session_command(it->second, req.command, req.arg, &snap);
+      req.page_token != 0 && api_->session_page_command != nullptr
+          ? api_->session_page_command(it->second, req.command, req.page_token,
+                                       req.arg, &snap)
+          : api_->session_command(it->second, req.command, req.arg, &snap);
   if (st != SUZU_OK) {
     if (snap) api_->snapshot_release(snap);
     return MapStatus(st);
@@ -505,6 +517,21 @@ protocol::ErrorCode CoreBridge::Command(const protocol::CommandRequest& req,
   ConvertSnapshot(snap, req.session_id, req.focus_gen, req.key_seq, out_snap);
   api_->snapshot_release(snap);
   return protocol::ErrorCode::kOk;
+}
+
+protocol::ErrorCode CoreBridge::CommitResult(
+    const protocol::CommitResultRequest& req) {
+  if (core_ == nullptr || api_ == nullptr) {
+    return protocol::ErrorCode::kServerNotReady;
+  }
+  auto it = sessions_.find(req.session_id);
+  if (it == sessions_.end()) {
+    return protocol::ErrorCode::kSessionNotFound;
+  }
+  if (api_->session_commit_result == nullptr) {
+    return protocol::ErrorCode::kOk;
+  }
+  return MapStatus(api_->session_commit_result(it->second, req.commit_id, req.ok));
 }
 
 protocol::ErrorCode CoreBridge::SetHostContext(

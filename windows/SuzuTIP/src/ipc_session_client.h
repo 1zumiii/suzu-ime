@@ -57,6 +57,11 @@ class IpcSessionClient {
   // 有一次无法推算就整体记为无法推算。下一次按键、命令、推送上文或 FlushPending 时合成一条发出。
   // 新编辑让更早读到、还没发出的上文作废。
   void NoteHostEdit(int32_t kind);
+  // 宿主没能写入这次上屏的文字（snap.commit_id）。同样只记在内存里，可在编辑会话里调用：
+  // 核心把会话的下一次操作视为上屏成功，所以下一个请求（含切焦点、断开）发出前先回报。
+  void NoteCommitFailed(uint64_t commit_id) noexcept {
+    if (commit_id != 0) failed_commit_id_ = commit_id;
+  }
   // 编辑后读到的光标前文字，等 FlushPending 时推送（新的一次覆盖旧的）。
   void SetPendingHostContext(int32_t source, bool secure_input, std::string text_before_cursor);
   bool HasPending() const noexcept { return HasPendingEdit() || pending_context_; }
@@ -112,6 +117,7 @@ class IpcSessionClient {
   // 编辑没送到：断线、会话失效、回复属于旧焦点时丢弃，服务忙等保留，下次再带。
   void KeepOrDropFailedEdits();
   void DropPending() noexcept;
+  void FlushCommitFailure();
   bool SendActivate(protocol::SnapshotResponse& out_snap);
   void HandleTransportFailure(uint64_t now_ms);
   uint32_t NextRequestId();
@@ -141,6 +147,7 @@ class IpcSessionClient {
   int32_t pending_backspaces_ = 0;
   bool pending_delete_ = false;
   bool pending_unsure_ = false;
+  uint64_t failed_commit_id_ = 0;    // 还没回报的上屏失败，见 NoteCommitFailed
   bool host_edit_rejected_ = false;  // 服务不认这条命令（旧核心）：本连接不再发
   bool pending_context_ = false;
   int32_t pending_source_ = 0;

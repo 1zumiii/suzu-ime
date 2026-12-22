@@ -338,11 +338,55 @@ void TestInputSessionMessagesRoundTrip() {
            out.serial == 42 && out.handled && out.composing && !out.is_last_page);
     EXPECT(out.preedit == "ni hao" && out.schema_id == "rime_ice" &&
            out.candidates.size() == 2 && out.candidates[0].text == "你好");
+    EXPECT(out.page_token == 0 && out.commit_id == 0);
+
+    // 页令牌与提交号：都为 0 时不占字节，旧 TIP 照常解码；截断则报错。
+    SnapshotResponse paged = snap;
+    paged.page_token = 0x1122334455667788ull;
+    std::vector<uint8_t> paged_buf;
+    EXPECT(EncodeSnapshotResponse(paged, paged_buf) == ErrorCode::kOk);
+    EXPECT(paged_buf.size() == buf.size() + 16);
+    EXPECT(DecodeSnapshotResponse(paged_buf, out) == ErrorCode::kOk &&
+           out.page_token == paged.page_token && out.commit_id == 0);
+    paged.commit_id = 9;
+    EXPECT(EncodeSnapshotResponse(paged, paged_buf) == ErrorCode::kOk);
+    EXPECT(DecodeSnapshotResponse(paged_buf, out) == ErrorCode::kOk && out.commit_id == 9);
+    paged_buf.pop_back();
+    EXPECT(DecodeSnapshotResponse(paged_buf, out) == ErrorCode::kMalformedPayload);
 
     // Truncated snapshot must fail cleanly.
     buf.pop_back();
     EXPECT(DecodeSnapshotResponse(buf, out) == ErrorCode::kMalformedPayload);
   }
+}
+
+void TestPageCommandAndCommitResult() {
+  std::vector<uint8_t> buf;
+  CommandRequest out;
+  CommandRequest req{7, 3, 5, 1, 2};
+  EXPECT(EncodeCommandRequest(req, buf) == ErrorCode::kOk);
+  const size_t plain = buf.size();
+  for (const int32_t edit : {0, 257}) {
+    for (const uint64_t token : {uint64_t{0}, uint64_t{1} << 40}) {
+      req.host_edit = edit;
+      req.page_token = token;
+      EXPECT(EncodeCommandRequest(req, buf) == ErrorCode::kOk);
+      EXPECT(buf.size() == plain + (token ? 12u : edit ? 4u : 0u));
+      EXPECT(DecodeCommandRequest(buf, out) == ErrorCode::kOk && out.arg == 2 &&
+             out.host_edit == edit && out.page_token == token);
+    }
+  }
+  buf.pop_back();
+  EXPECT(DecodeCommandRequest(buf, out) == ErrorCode::kMalformedPayload);
+
+  CommitResultRequest result{7, 42, false}, got;
+  got.ok = true;
+  EXPECT(EncodeCommitResultRequest(result, buf) == ErrorCode::kOk);
+  EXPECT(DecodeCommitResultRequest(buf, got) == ErrorCode::kOk &&
+         got.session_id == 7 && got.commit_id == 42 && !got.ok);
+  buf.push_back(0);
+  EXPECT(DecodeCommitResultRequest(buf, got) == ErrorCode::kMalformedPayload);
+  EXPECT(IsKnownMessageType(static_cast<uint16_t>(MessageType::kCommitResultRequest)));
 }
 
 void TestControlMessagesRoundTrip() {
@@ -377,6 +421,7 @@ int main() {
   TestVersionNegotiation();
   TestErrorResponseRoundTrip();
   TestInputSessionMessagesRoundTrip();
+  TestPageCommandAndCommitResult();
   TestControlMessagesRoundTrip();
 
   if (g_failures > 0) {

@@ -1186,14 +1186,15 @@ void TextService::ApplySnapshotInEditSession(
 
   // 1. Commit text if present.
   if (!snap.commit_text.empty()) {
+    bool written = false;
     last_own_edit_ms_ = GetTickCount64();  // 随后的编辑通知是自己上屏带来的
     std::wstring commit_w;
     transport::Utf8ToWide(snap.commit_text, commit_w);
     if (composition_ != nullptr) {
       ITfRange* range = nullptr;
       if (SUCCEEDED(composition_->GetRange(&range)) && range != nullptr) {
-        range->SetText(ec, 0, commit_w.c_str(),
-                       static_cast<LONG>(commit_w.size()));
+        written = SUCCEEDED(range->SetText(ec, 0, commit_w.c_str(),
+                                           static_cast<LONG>(commit_w.size())));
         range->Collapse(ec, TF_ANCHOR_END);
         TF_SELECTION sel{};
         sel.range = range;
@@ -1206,10 +1207,10 @@ void TextService::ApplySnapshotInEditSession(
       DropCompositionRef();
     } else if (insert_sel != nullptr) {
       ITfRange* inserted = nullptr;
-      if (SUCCEEDED(insert_sel->InsertTextAtSelection(
-              ec, 0, commit_w.c_str(), static_cast<LONG>(commit_w.size()),
-              &inserted)) &&
-          inserted != nullptr) {
+      written = SUCCEEDED(insert_sel->InsertTextAtSelection(
+          ec, 0, commit_w.c_str(), static_cast<LONG>(commit_w.size()),
+          &inserted));
+      if (written && inserted != nullptr) {
         inserted->Collapse(ec, TF_ANCHOR_END);
         TF_SELECTION sel{};
         sel.range = inserted;
@@ -1219,6 +1220,8 @@ void TextService::ApplySnapshotInEditSession(
         inserted->Release();
       }
     }
+    // 编辑锁内不做 IPC：只记下，下一个请求发出前回报，核心据此撤回这次学习
+    if (!written) ipc_client_.NoteCommitFailed(snap.commit_id);
   }
 
   // 2. Update or clear preedit composition.
@@ -2204,6 +2207,7 @@ void TextService::RepositionInEditSession(TfEditCookie ec,
 void TextService::ApplySnapshot(ITfContext* context,
                                 const protocol::SnapshotResponse& snap) {
   if (context == nullptr) {
+    ipc_client_.NoteCommitFailed(snap.commit_id);
     UpdateCandidateWindow(snap, RECT{});
     return;
   }
@@ -2243,13 +2247,14 @@ void TextService::ApplySnapshot(ITfContext* context,
   }
 
   shared->update_ui_in_session = true;
+  HRESULT hr_queued = S_OK;
   if (auto* session = make_session()) {
-    HRESULT hr_session = S_OK;
     hr = context->RequestEditSession(client_id_, session,
-                                     TF_ES_ASYNC | TF_ES_READWRITE, &hr_session);
+                                     TF_ES_ASYNC | TF_ES_READWRITE, &hr_queued);
     session->Release();
   }
-  if (FAILED(hr)) {
+  if (FAILED(hr) || FAILED(hr_queued)) {
+    ipc_client_.NoteCommitFailed(snap.commit_id);
     // 连异步都排不进去：至少别让候选窗停在旧内容上。
     candidate_window_.Hide();
   }

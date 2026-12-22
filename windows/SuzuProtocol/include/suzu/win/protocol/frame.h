@@ -37,6 +37,8 @@ enum class MessageType : uint16_t {
   // 光标换词：不属于某个输入会话，TIP 在专用连接上调用（耗时可达数百毫秒）
   kCursorSwapRequest = 0x010C,
   kCursorSwapResponse = 0x010D,
+  // 上屏结果（kCapPageCommit），回复 kAckResponse
+  kCommitResultRequest = 0x010E,
 
   // Control management messages (protocol v1.2+)
   kControlRequest = 0x0201,
@@ -67,6 +69,7 @@ constexpr bool IsKnownMessageType(uint16_t raw_type) noexcept {
     case MessageType::kAckResponse:
     case MessageType::kCursorSwapRequest:
     case MessageType::kCursorSwapResponse:
+    case MessageType::kCommitResultRequest:
     case MessageType::kRenderRequest:
     case MessageType::kRenderResponse:
     case MessageType::kControlRequest:

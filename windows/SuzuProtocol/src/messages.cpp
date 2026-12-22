@@ -349,7 +349,10 @@ ErrorCode EncodeCommandRequest(const CommandRequest& msg,
   writer.WriteU32(msg.key_seq);
   writer.WriteU32(static_cast<uint32_t>(msg.command));
   writer.WriteU32(static_cast<uint32_t>(msg.arg));
-  if (msg.host_edit != 0) writer.WriteU32(static_cast<uint32_t>(msg.host_edit));
+  if (msg.host_edit != 0 || msg.page_token != 0) {
+    writer.WriteU32(static_cast<uint32_t>(msg.host_edit));
+  }
+  if (msg.page_token != 0) writer.WriteU64(msg.page_token);
   return ErrorCode::kOk;
 }
 
@@ -363,13 +366,38 @@ ErrorCode DecodeCommandRequest(const std::vector<uint8_t>& payload,
   if (!reader.ReadU64(msg.session_id) || !reader.ReadU32(msg.focus_gen) ||
       !reader.ReadU32(msg.key_seq) || !reader.ReadU32(cmd) ||
       !reader.ReadU32(arg) ||
-      (reader.Remaining() == 4 && !reader.ReadU32(host_edit)) ||
+      (reader.Remaining() != 0 && !reader.ReadU32(host_edit)) ||
+      (reader.Remaining() != 0 && !reader.ReadU64(msg.page_token)) ||
       reader.Remaining() != 0) {
     return ErrorCode::kMalformedPayload;
   }
   msg.command = static_cast<int32_t>(cmd);
   msg.arg = static_cast<int32_t>(arg);
   msg.host_edit = static_cast<int32_t>(host_edit);
+  out_msg = msg;
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeCommitResultRequest(const CommitResultRequest& msg,
+                                    std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU64(msg.session_id);
+  writer.WriteU64(msg.commit_id);
+  writer.WriteU8(msg.ok ? 1 : 0);
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeCommitResultRequest(const std::vector<uint8_t>& payload,
+                                    CommitResultRequest& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  CommitResultRequest msg;
+  uint8_t ok = 0;
+  if (!reader.ReadU64(msg.session_id) || !reader.ReadU64(msg.commit_id) ||
+      !reader.ReadU8(ok) || reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  msg.ok = ok != 0;
   out_msg = msg;
   return ErrorCode::kOk;
 }
@@ -499,6 +527,10 @@ ErrorCode EncodeSnapshotResponse(const SnapshotResponse& msg,
     }
     writer.WriteU32(c.flags);
   }
+  if (msg.page_token != 0 || msg.commit_id != 0) {
+    writer.WriteU64(msg.page_token);
+    writer.WriteU64(msg.commit_id);
+  }
   if (out_payload.size() > kMaxFramePayloadSize) {
     out_payload.clear();
     return ErrorCode::kFrameTooLarge;
@@ -543,6 +575,10 @@ ErrorCode DecodeSnapshotResponse(const std::vector<uint8_t>& payload,
       return ErrorCode::kMalformedPayload;
     }
     msg.candidates.push_back(std::move(item));
+  }
+  if (reader.Remaining() != 0 &&
+      (!reader.ReadU64(msg.page_token) || !reader.ReadU64(msg.commit_id))) {
+    return ErrorCode::kMalformedPayload;
   }
   if (reader.Remaining() != 0) {
     return ErrorCode::kMalformedPayload;

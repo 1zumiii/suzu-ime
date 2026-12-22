@@ -457,6 +457,14 @@ int RunDesktopInputSuite(const std::wstring& pipe_name) {
               << "'\n";
     return 42;
   }
+  // 没声明 kCapPageCommit 的客户端（旧 TIP）收不到新字段；上屏失败的回报服务照收
+  if (snap.page_token != 0 || snap.commit_id != 0) return 43;
+  EncodeCommitResultRequest(CommitResultRequest{sid, 1, false}, payload);
+  if (!send_and_recv(MessageType::kCommitResultRequest, payload, reply) ||
+      reply.header.message_type !=
+          static_cast<uint16_t>(MessageType::kAckResponse)) {
+    return 44;
+  }
 
   // 5. Secure input mode
   EncodeActivateSessionRequest(
