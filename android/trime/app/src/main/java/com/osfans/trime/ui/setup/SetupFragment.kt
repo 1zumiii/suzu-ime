@@ -70,15 +70,9 @@ class SetupFragment : Fragment() {
             viewLifecycleOwner.lifecycleScope.launch {
                 queue.state.collect { state ->
                     binding.secondaryButton.apply {
-                        visibility = if (state == State.Idle) View.GONE else View.VISIBLE
-                        isEnabled = state == State.Failed
+                        visibility = if (state == State.Failed) View.VISIBLE else View.GONE
+                        setText(R.string.suzu_fuzzy_retry)
                         setOnClickListener { queue.request() }
-                        when (state) {
-                            State.Idle -> Unit
-                            State.Pending -> setText(R.string.suzu_fuzzy_pending)
-                            State.Deploying -> setText(R.string.suzu_fuzzy_deploying)
-                            State.Failed -> setText(R.string.suzu_fuzzy_retry)
-                        }
                     }
                 }
             }

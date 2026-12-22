@@ -40,37 +40,6 @@ object DeployNotification {
         createNotificationChannel(CHANNEL_ID, appContext.getString(R.string.rime_daemon))
     }
 
-    fun showProgress() {
-        ensureChannel()
-        NotificationCompat
-            .Builder(appContext, CHANNEL_ID)
-            .setContentTitle(appContext.getString(R.string.rime_daemon))
-            .setSmallIcon(R.drawable.ic_baseline_refresh_reversed_24)
-            .setContentText(appContext.getString(R.string.deploy_progress))
-            .setProgress(0, 0, true)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
-            .let { notificationManager.notify(MESSAGE_ID, it) }
-    }
-
-    fun showSuccess() {
-        ensureChannel()
-        NotificationCompat
-            .Builder(appContext, CHANNEL_ID)
-            .setContentTitle(appContext.getString(R.string.rime_daemon))
-            .setSmallIcon(R.drawable.ic_baseline_refresh_reversed_24)
-            .setColor(Color.GREEN)
-            .setContentText(appContext.getString(R.string.deploy_finish))
-            .setOngoing(false)
-            .setTimeoutAfter(3000L)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
-            .let { notificationManager.notify(MESSAGE_ID, it) }
-    }
-
     fun showFailure(contentIntent: PendingIntent) {
         ensureChannel()
         NotificationCompat

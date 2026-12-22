@@ -22,9 +22,7 @@ interface RimeApi {
 
     val paging: Boolean
 
-    suspend fun deploy()
-
-    suspend fun updateConfig()
+    suspend fun deploy(rebuildIndex: Boolean = false)
 
     suspend fun syncUserData(): Boolean
 

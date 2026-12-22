@@ -21,6 +21,7 @@ public interface ISettingsService
     Task<MigrationPreviewInfo?> PreviewMigrationAsync(string sourceDir);
     Task<MigrationExecuteResult> ExecuteMigrationAsync(string sourceDir, bool overwriteExisting);
     /// <summary>让输入核心现在就换上磁盘上的改动，不等下一次按键时检查。</summary>
+    Task<(bool Ok, string? Error)> RebuildIndexAsync();
     Task<(bool Ok, string? Error)> TriggerDeployAsync();
     Task<(bool Ok, string? Error)> TriggerSyncAsync();
 

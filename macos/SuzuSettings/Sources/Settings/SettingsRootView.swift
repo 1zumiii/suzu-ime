@@ -29,7 +29,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .formulaWorkshop: return String(localized: "造词工坊")
         case .dicts: return String(localized: "词库")
         case .sync: return String(localized: "同步与迁移")
-        case .status: return String(localized: "状态与诊断")
+        case .status: return String(localized: "高级与诊断")
         case .about: return String(localized: "关于")
         }
     }

@@ -424,6 +424,10 @@ void test_update(const fs::path & shared, const fs::path & user) {
     CHECK(b.until([&] { return g_done >= 4; }));
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     CHECK(before > 0 && swaps() == before);
+    CHECK(suzu_core_rebuild_index(nullptr) == SUZU_E_INVALID_ARGUMENT);
+    CHECK(suzu_core_rebuild_index(b.core) == SUZU_OK);
+    CHECK(b.until([&] { return swaps() == before + 1; }));
+    CHECK(fs::is_regular_file(user / "suzu/index/generation"));
     // 连改几次，停在最后一次的值上，不必等下一次按键
     for (int i = 1; i <= 10; i++) {
         write_text(user / "mini.custom.yaml", "patch:\n  menu/page_size: " + std::to_string(i % 2 ? 2 : 3) + "\n  x/n: " + std::to_string(i) + "\n");

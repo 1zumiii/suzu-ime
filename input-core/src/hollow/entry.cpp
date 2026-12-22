@@ -22,6 +22,12 @@ void rime_core_shutdown(RimeCoreState * st) {
     if (st) hollow::shutdown(st);
 }
 
+SuzuStatus rime_core_rebuild_index(RimeCoreState * st) {
+    if (!st) return SUZU_E_INVALID_ARGUMENT;
+    hollow::rebuild(st, true);
+    return SUZU_OK;
+}
+
 SuzuStatus rime_core_deploy(RimeCoreState * st, bool) {
     if (!st) return SUZU_E_INVALID_ARGUMENT;
     hollow::rebuild(st);

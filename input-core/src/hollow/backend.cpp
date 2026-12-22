@@ -47,6 +47,7 @@ struct Backend {
     std::mutex worker_mu;
     std::thread worker;
     std::thread sync_worker;
+    std::atomic<bool> force_index{false};
     std::atomic<bool> again{false}, busy{false}, stopping{false}, syncing{false};
 };
 
@@ -84,6 +85,18 @@ void prepare(RimeCoreState * st) {
     Backend & b = *st->hollow;
     const std::string & ud = st->core->user_data_dir, & sd = st->core->shared_data_dir;
     platform_prepare(ud, sd);
+    const bool force = b.force_index.exchange(false);
+    if (force) {
+        const auto marker = std::filesystem::u8path(ud) / "suzu" / "index" / "generation";
+        const auto generation = std::chrono::system_clock::now().time_since_epoch().count();
+        if (!write_file(marker.u8string(), std::to_string(generation))) {
+            std::lock_guard<std::mutex> lk(st->rime_mu);
+            b.rejected = true;
+            b.error = "无法写入词库索引目录";
+            if (st->core->events) st->core->events->post(SUZU_EVENT_DEPLOY_FAILED, nullptr, b.error);
+            return;
+        }
+    }
     // 导入词库的安装标记：装上后就没有了，之后再出现才是新的改动
     const std::string mark = (std::filesystem::u8path(ud) / "suzu_dicts" / "next.txt").u8string();
     config::Source next = config::stat_source(mark);
@@ -94,7 +107,7 @@ void prepare(RimeCoreState * st) {
         // 什么都没变：不重读，也不换引擎，只把现在的结果再报一次。连点多少次都一样
         std::lock_guard<std::mutex> lk(st->rime_mu);
         dicts::Pending p;
-        if (b.up && !dicts::read_pending(ud, &p) && !config::changed(b.watch)) {
+        if (!force && b.up && !dicts::read_pending(ud, &p) && !config::changed(b.watch)) {
             b.checked = std::chrono::steady_clock::now();
             if (b.ready || b.again || !st->core->events) return;       // 还没换上的那份换上时会通知
             if (b.rejected) st->core->events->post(SUZU_EVENT_DEPLOY_FAILED, nullptr, b.error);
@@ -253,10 +266,11 @@ void start(RimeCoreState * st, bool announce) {
     rebuild(st);
 }
 
-void rebuild(RimeCoreState * st) {
+void rebuild(RimeCoreState * st, bool force_index) {
     Backend & b = *st->hollow;
     std::lock_guard<std::mutex> lk(b.worker_mu);
     if (b.stopping) return;
+    if (force_index) b.force_index = true;
     b.again = true;
     if (b.busy.exchange(true)) return;          // 正在准备：做完接着再来一遍
     if (b.worker.joinable()) b.worker.join();

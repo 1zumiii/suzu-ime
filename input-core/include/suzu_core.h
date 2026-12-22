@@ -145,6 +145,8 @@ typedef enum SuzuDeployState {
  * 新配置有误时继续用原来的，发 SUZU_EVENT_DEPLOY_FAILED，detail 为文件、行号与原因。
  * full_check 不再起作用。 */
 SUZU_CORE_API SuzuStatus suzu_core_deploy(SuzuCore *core, bool full_check);
+/* 显式重建词库索引。日常配置更新仍用 suzu_core_deploy，结果沿用部署事件。 */
+SUZU_CORE_API SuzuStatus suzu_core_rebuild_index(SuzuCore *core);
 SUZU_CORE_API SuzuDeployState suzu_core_deploy_state(SuzuCore *core);
 
 /* 同步用户词库与用户数据（对应“同步”菜单）。SUZU_OK 只表示已启动，

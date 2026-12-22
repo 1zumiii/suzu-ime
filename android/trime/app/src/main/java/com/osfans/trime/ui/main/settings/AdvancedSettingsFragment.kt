@@ -13,6 +13,7 @@ import android.os.Bundle
 import androidx.annotation.Keep
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
+import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
 import androidx.preference.SwitchPreferenceCompat
 import com.osfans.trime.data.prefs.AppPrefs
@@ -36,7 +37,7 @@ class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
 
     private val viewModel: MainViewModel by activityViewModels()
 
-    private val diagSwitches = mutableListOf<SwitchPreferenceCompat>()
+    private val maintenanceControls = mutableListOf<Preference>()
 
     // 诊断记录：用户目录里的 .enabled 文件。原生管线在部署时读取，所以改完重新部署一次。
     // 部署期间这几个开关都不可用（离开页面再回来也一样），部署结束或超时后恢复，见 SettingsDeploy
@@ -56,11 +57,27 @@ class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
                 },
             )
         }
-        diagSwitches.clear()
+        maintenanceControls.clear()
+        screen.addCategory(screen.context.getString(R.string.suzu_maintenance)) {
+            addPreference(
+                Preference(context).also(maintenanceControls::add).apply {
+                    isIconSpaceReserved = false
+                    setTitle(R.string.suzu_rebuild_index)
+                    setSummary(R.string.suzu_rebuild_index_summary)
+                    setOnPreferenceClickListener {
+                        val app = context.applicationContext
+                        SettingsDeploy.start(viewModel.rime, rebuildIndex = true) { ok ->
+                            if (!ok) app.toast(app.getString(R.string.suzu_rebuild_index_failed))
+                        }
+                        true
+                    }
+                },
+            )
+        }
         screen.addCategory(screen.context.getString(R.string.suzu_cat_diagnostics)) {
             for (d in SuzuFeatures.Diag.entries) {
                 addPreference(
-                    SwitchPreferenceCompat(context).also(diagSwitches::add).apply {
+                    SwitchPreferenceCompat(context).also(maintenanceControls::add).apply {
                         isPersistent = false
                         isIconSpaceReserved = false
                         title = d.title
@@ -88,7 +105,7 @@ class AdvancedSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lifecycleScope.launch {
-            SettingsDeploy.running.collect { busy -> diagSwitches.forEach { it.isEnabled = !busy } }
+            SettingsDeploy.running.collect { busy -> maintenanceControls.forEach { it.isEnabled = !busy } }
         }
         showAppIcon.registerOnChangeListener(onShowAppIconChange)
     }

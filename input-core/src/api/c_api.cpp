@@ -181,6 +181,11 @@ extern "C" SuzuStatus suzu_core_deploy(SuzuCore * core, bool full_check) {
     return suzu::input::rime_core_deploy(core->rime.get(), full_check);
 }
 
+extern "C" SuzuStatus suzu_core_rebuild_index(SuzuCore * core) {
+    if (!core) return SUZU_E_INVALID_ARGUMENT;
+    return suzu::input::rime_core_rebuild_index(core->rime.get());
+}
+
 extern "C" SuzuDeployState suzu_core_deploy_state(SuzuCore * core) {
     if (!core) return SUZU_DEPLOY_IDLE;
     return suzu::input::rime_core_deploy_state(core->rime.get());

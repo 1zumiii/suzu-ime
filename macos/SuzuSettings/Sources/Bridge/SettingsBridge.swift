@@ -200,11 +200,11 @@ enum SettingsBridge {
         }
     }
 
-    static func notifyDeploy(fuzzyPairsChanged: Bool = false) {
+    static func notifyDeploy(fuzzyPairsChanged: Bool = false, rebuildIndex: Bool = false) {
         DistributedNotificationCenter.default().postNotificationName(
             deployNotification,
             object: nil,
-            userInfo: fuzzyPairsChanged ? ["fuzzyPairsChanged": true] : nil,
+            userInfo: ["fuzzyPairsChanged": fuzzyPairsChanged, "rebuildIndex": rebuildIndex],
             deliverImmediately: true
         )
     }

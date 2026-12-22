@@ -207,7 +207,7 @@ public partial class App : Application
                 }),
             new NavSection(
                 "status",
-                "状态与诊断",
+                "高级与诊断",
                 "查看运行状态、网络线路及维护数据。",
                 new StatusViewModel(service, shell, shell, shell, launcher)
                 {

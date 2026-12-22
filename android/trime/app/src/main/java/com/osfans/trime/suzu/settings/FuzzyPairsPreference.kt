@@ -51,15 +51,8 @@ internal class FuzzyPairsPreference(context: Context) : Preference(context) {
         bind(R.id.fuzzy_fh, Field.FH)
 
         val note = holder.findViewById(R.id.fuzzy_note) as TextView
-        // 平时不显示说明，只在部署排队、进行中或失败时显示状态
-        val text = when (state) {
-            State.Idle -> null
-            State.Pending -> R.string.suzu_fuzzy_pending
-            State.Deploying -> R.string.suzu_fuzzy_deploying
-            State.Failed -> R.string.suzu_fuzzy_retry
-        }
-        note.visibility = if (text == null) View.GONE else View.VISIBLE
-        text?.let(note::setText)
+        note.visibility = if (state == State.Failed) View.VISIBLE else View.GONE
+        note.setText(R.string.suzu_fuzzy_retry)
         note.setOnClickListener { SettingsDeploy.fuzzy.request() }
         note.isClickable = state == State.Failed
         note.isFocusable = note.isClickable

@@ -76,11 +76,6 @@ class Rime :
 
     private var asciiSwitchTipsJob: Job? = null
 
-    @Volatile
-    private var startupNotice: Job? = null
-
-    @Volatile
-    private var startedUp = false
     private var isNullInputType = true
     private var lastAsciiTipsText = ""
 
@@ -110,7 +105,7 @@ class Rime :
         }
     }
 
-    override suspend fun deploy() = RimeMaintenanceMutex.withLock {
+    override suspend fun deploy(rebuildIndex: Boolean) = RimeMaintenanceMutex.withLock {
         val deployFinished = CompletableDeferred<Boolean>()
         val deployHandler: (RimeMessage<*>) -> Unit = { message ->
             if (message is RimeMessage.DeployMessage) {
@@ -129,7 +124,7 @@ class Rime :
         }
         registerRimeMessageHandler(deployHandler)
         try {
-            withRimeContext { prepareAgain() }
+            withRimeContext { prepareAgain(rebuildIndex) }
             val success =
                 withContext(Dispatchers.IO) {
                     withTimeout(5.minutes) {
@@ -141,8 +136,6 @@ class Rime :
             unregisterRimeMessageHandler(deployHandler)
         }
     }
-
-    override suspend fun updateConfig() = withRimeContext { prepareAgain() }
 
     override suspend fun syncUserData(): Boolean = RimeMaintenanceMutex.withLock {
         // 同步在后台进行，结果用 DeployMessage 通知。等它结束再返回，调用方（如导出）才能读到
@@ -287,23 +280,14 @@ class Rime :
         val sharedDataDir = DataManager.sharedDataDir.absolutePath
         val userDataDir = DataManager.userDataDir.absolutePath
         Timber.d("Starting engine: shared=%s user=%s", sharedDataDir, userDataDir)
-        startedUp = false
         prepareRime(sharedDataDir, userDataDir, BuildConfig.BUILD_VERSION_NAME)
         SuzuSetup.beforeMaintenance()
-        startRimeMaintenance()
-        // 平时一眨眼就好，不打扰；第一次要建词典索引，等久了才提示正在部署
-        startupNotice = lifecycleScope.launch {
-            delay(STARTUP_NOTICE_MS)
-            if (!startedUp) handleRimeMessage(3, arrayOf("start"))
-        }
+        startRimeMaintenance(false)
     }
 
-    /** 重新合并配置、准备词典。引擎一直开着，准备好了才换上；组着的字会丢掉。在 Rime 线程上调用，结果用 DeployMessage 通知 */
-    private fun prepareAgain() {
-        val composing = getRimeRawInput().isNotEmpty()
+    private fun prepareAgain(rebuildIndex: Boolean) {
         SuzuSetup.beforeMaintenance()
-        startRimeMaintenance()
-        if (composing) emitResponse()
+        startRimeMaintenance(rebuildIndex)
     }
 
     /** 部署结束后：并入旧版本留下的用户词；刚迁移的附加词库没通过验证时退回旧的导入方式，再部署一次 */
@@ -403,8 +387,6 @@ class Rime :
             is RimeMessage.DeployMessage -> {
                 if (it.data == RimeMessage.DeployMessage.State.Success) statusCached = getRimeStatus()
                 if (it.data != RimeMessage.DeployMessage.State.Start) {
-                    startedUp = true
-                    startupNotice?.cancel()
                     afterDeploy(it.data == RimeMessage.DeployMessage.State.Success)
                 }
             }
@@ -514,7 +496,6 @@ class Rime :
     }
 
     companion object {
-        private const val STARTUP_NOTICE_MS = 800L
         private const val REFRESH_MAX = 3
         private const val REFRESH_FIRST_MS = 60L
         private const val REFRESH_NEXT_MS = 80L
@@ -541,7 +522,7 @@ class Rime :
         )
 
         @JvmStatic
-        external fun startRimeMaintenance()
+        external fun startRimeMaintenance(rebuildIndex: Boolean)
 
         @JvmStatic
         external fun exitRime()

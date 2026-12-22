@@ -690,16 +690,14 @@ enum SuzuApp {
             if let detail, let token = Int32(detail) { active?.refreshAfterLateResult(token) }
         case SUZU_EVENT_DEPLOY_STARTED:
             logger.info("Rime deploy started")
-            active?.showNotice("正在重新部署…", duration: 1.5)
         case SUZU_EVENT_DEPLOY_SUCCEEDED:
             // detail 为 auto：设置或词库变了，核心已在后台换好，不打扰用户
             logger.info("Configuration updated")
             resetSchemaCache()
             active?.syncCursorSwap()
-            if detail != "auto" { active?.showNotice("部署完成", duration: 1.5) }
         case SUZU_EVENT_DEPLOY_FAILED:
             logger.error("Configuration rejected: \(detail ?? "-")")
-            active?.showNotice(detail.map { "配置有误，没有换上：\($0)" } ?? "部署失败，请检查日志", duration: 4)
+            reportUpdateFailure(detail)
         case SUZU_EVENT_SYNC_SUCCEEDED:
             active?.showNotice("已同步用户数据", duration: 1.5)
         case SUZU_EVENT_SYNC_FAILED:
@@ -735,35 +733,6 @@ enum SuzuApp {
         active?.syncCursorSwap()
     }
 
-    private static var fuzzyDeployTask: Task<Void, Never>?
-
-    // 在输入法进程合并连续勾选，设置窗口关闭后仍能部署。上一次部署未结束时保留最后一次请求。
-    private static func scheduleFuzzyDeploy() {
-        fuzzyDeployTask?.cancel()
-        fuzzyDeployTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(600))
-            while !Task.isCancelled, let core {
-                if !core.isDeploying {
-                    let status = core.deploy(fullCheck: true)
-                    if status == SUZU_OK { return }
-                    if status != SUZU_E_NOT_READY {
-                        active?.showNotice("部署失败，请检查日志", duration: 2.5)
-                        return
-                    }
-                }
-                try? await Task.sleep(for: .milliseconds(300))
-            }
-        }
-    }
-
-    static func requestDeploy(fullCheck: Bool = true) {
-        guard let core else { return }
-        let st = core.deploy(fullCheck: fullCheck)
-        if st == SUZU_E_NOT_READY {
-            active?.showNotice("正在部署中，请稍候", duration: 1.2)
-        }
-    }
-
     static func observeHostChanges() {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
                                                           object: nil, queue: .main) { _ in
@@ -789,9 +758,12 @@ enum SuzuApp {
             forName: SuzuNotifications.deploy,
             object: nil, queue: .main
         ) { note in
+            let rebuild = note.userInfo?["rebuildIndex"] as? Bool == true
             let pairsChanged = note.userInfo?["fuzzyPairsChanged"] as? Bool == true
             Task { @MainActor in
-                if pairsChanged { scheduleFuzzyDeploy() }
+                if rebuild {
+                    if core?.rebuildIndex() != true { reportUpdateFailure(nil) }
+                } else if pairsChanged { scheduleFuzzyDeploy() }
                 else { requestDeploy(fullCheck: true) }
             }
         }

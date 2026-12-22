@@ -44,21 +44,21 @@ object SettingsDeploy {
         }
     }
 
-    private suspend fun deploy(rime: RimeSession): Boolean = try {
+    private suspend fun deploy(rime: RimeSession, rebuildIndex: Boolean = false): Boolean = try {
         _running.value = true
         withTimeoutOrNull(TIMEOUT_MS) {
-            runCatching { rime.runOnReady { deploy() } }.isSuccess
+            runCatching { rime.runOnReady { deploy(rebuildIndex) } }.isSuccess
         } ?: false
     } finally {
         _running.value = false
     }
 
     /** 在主线程调用。已有部署在进行时不再发起，返回 false。[onFinished] 在主线程回调是否成功 */
-    fun start(rime: RimeSession, onFinished: (Boolean) -> Unit = {}): Boolean {
+    fun start(rime: RimeSession, rebuildIndex: Boolean = false, onFinished: (Boolean) -> Unit = {}): Boolean {
         if (_running.value) return false
         _running.value = true
         TrimeApplication.getInstance().coroutineScope.launch {
-            onFinished(deploy(rime))
+            onFinished(deploy(rime, rebuildIndex))
         }
         return true
     }

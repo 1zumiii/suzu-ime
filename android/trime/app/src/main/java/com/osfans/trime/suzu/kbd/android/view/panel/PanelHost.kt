@@ -12,5 +12,4 @@ interface PanelHost {
     val scope: CoroutineScope
     fun showDialog(dialog: Dialog)
     fun startActivity(intent: Intent)
-    fun updateConfig()
 }

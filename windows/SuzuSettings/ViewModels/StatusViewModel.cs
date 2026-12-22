@@ -217,6 +217,14 @@ public sealed partial class StatusViewModel : PageViewModelBase
     }
 
     [RelayCommand]
+    private Task RebuildIndexAsync() =>
+        BusyAsync(async () =>
+        {
+            var (ok, error) = await _service.RebuildIndexAsync();
+            if (!ok) Feedback.Show(FeedbackSeverity.Error, "无法重建词库索引", error ?? "请检查输入法服务是否正在运行。");
+        });
+
+    [RelayCommand]
     private Task SyncAsync() =>
         BusyAsync(async () =>
         {

@@ -46,7 +46,8 @@ struct Host::Impl {
             break;
         }
         case SUZU_EVENT_DEPLOY_FAILED:
-            if (im.asked.exchange(false)) im.listener(Notice::Deploy, "failure");
+            im.asked = false;
+            im.listener(Notice::Deploy, "failure");
             break;
         case SUZU_EVENT_SYNC_FAILED: im.listener(Notice::Deploy, "failure"); break;
         case SUZU_EVENT_SYNC_SUCCEEDED: im.listener(Notice::Deploy, "success"); break;
@@ -125,12 +126,11 @@ void Host::stop() {
     impl_->core.events->stop();
 }
 
-void Host::start() {
+void Host::start(bool force_index) {
     impl_->asked = true;
     if (!impl_->running()) return hollow::start(impl_->st(), true);
     impl_->listener(Notice::Deploy, "start");
-    clear();                                    // 组着字时不会换上新引擎
-    hollow::rebuild(impl_->st());
+    hollow::rebuild(impl_->st(), force_index);
 }
 
 std::string Host::error() {

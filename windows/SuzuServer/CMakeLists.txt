@@ -19,6 +19,7 @@ endif()
 add_executable(SuzuServer WIN32
   src/appearance_store.cpp
   src/control_dispatcher.cpp
+  src/control_maintenance.cpp
   src/core_bridge.cpp
   src/core_queue.cpp
   src/default_theme.cpp
@@ -29,6 +30,7 @@ add_executable(SuzuServer WIN32
   src/server_util.cpp
   src/skin_store.cpp
   src/tray_icon.cpp
+  src/tray_wiring.cpp
   src/update_check.cpp
   src/main.cpp
   src/SuzuServer.rc

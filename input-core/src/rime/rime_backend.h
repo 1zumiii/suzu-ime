@@ -32,6 +32,7 @@ SuzuStatus rime_core_init(SuzuCore * core, RimeCoreStatePtr & out_state);
 void rime_core_shutdown(RimeCoreState * state);
 
 // 更新与同步
+SuzuStatus rime_core_rebuild_index(RimeCoreState * state);
 SuzuStatus rime_core_deploy(RimeCoreState * state, bool full_check);
 SuzuDeployState rime_core_deploy_state(const RimeCoreState * state);
 // 每次请求独立保存最终结果，避免后一次维护覆盖前一次结果。

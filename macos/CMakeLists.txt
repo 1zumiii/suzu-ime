@@ -63,6 +63,7 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/App/UpdateNotifier.swift
   SuzuInput/Sources/App/CoreSwap.swift
   SuzuInput/Sources/App/DeviceSync.swift
+  SuzuInput/Sources/App/Maintenance.swift
   SuzuInput/Sources/Core/CoreBridge.swift
   SuzuInput/Sources/Core/CoreRuntime.swift
   SuzuInput/Sources/Core/SuzuCoreApi.c

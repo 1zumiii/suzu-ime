@@ -12,7 +12,6 @@ import androidx.preference.PreferenceManager
 import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.osfans.trime.R
-import com.osfans.trime.data.base.DataManager
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -59,7 +58,7 @@ internal class PinyinPicker(
  * “拼音方式”：先选全拼、双拼或九键，选了双拼再选具体方案（全拼、双拼与 Mac 设置页的两级下拉框一致，九键只在 Android）。
  * 双拼是核心的字段 suzu_shuangpin/scheme（0 全拼，1 起为各双拼方案，顺序同核心 kSchemes）；
  * 九键是另一个字段 suzu_t9/enabled（跟设备走、不随同步），打开时核心不写双拼规则，所以选九键时双拼方案原样保留。
- * 拼写规则要重新部署才编译进方案，设置与已部署的方案不一致时显示“重新部署后生效”，点按立即部署。
+ * 拼写方案变化后由设置队列在后台应用。
  */
 internal class ShuangpinPrefs(
     private val context: Context,
@@ -82,8 +81,6 @@ internal class ShuangpinPrefs(
 
     private val mode = item(info.label) { pickMode() }
     private val scheme = item(context.getString(R.string.suzu_sp_scheme)) { picker.pickScheme(value(), ::set) }
-    private val pending = item(context.getString(R.string.suzu_sp_pending)) { if (!SettingsDeploy.running.value) deploy() }
-
     // 只对双拼有用：选了双拼方案（且没开九键）才显示。换的是编码显示规则，切换后直接重新部署
     private val rawPref = rawInfo?.let { info ->
         SwitchPreferenceCompat(context).apply {
@@ -106,7 +103,6 @@ internal class ShuangpinPrefs(
         group.addPreference(mode)
         group.addPreference(scheme)
         rawPref?.let(group::addPreference)
-        group.addPreference(pending)
         render()
     }
 
@@ -131,13 +127,6 @@ internal class ShuangpinPrefs(
             isVisible = v > 0 && !nine
             isChecked = raw()
         }
-        val compiled = readCompiled(DataManager.userDataDir)
-        val compiledT9 = readCompiledT9(DataManager.userDataDir)
-        // 九键打开时核心只写九键规则：只比九键标记；否则双拼方案和九键标记都要对上
-        pending.isVisible = compiled != null && (if (nine) !compiledT9 else compiled != v || compiledT9)
-        pending.summary = context.getString(
-            if (SettingsDeploy.running.value) R.string.suzu_fuzzy_deploying else R.string.suzu_sp_pending_action,
-        )
     }
 
     private fun set(v: Int) {

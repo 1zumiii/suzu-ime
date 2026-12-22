@@ -39,6 +39,20 @@ public sealed class SettingsBackupTests : IDisposable
     }
 
     [Fact]
+    public async Task Index_rebuild_only_reports_failure()
+    {
+        var (vm, service, feedback) = Create(_home);
+        await vm.RebuildIndexCommand.ExecuteAsync(null);
+        Assert.Contains("rebuild_index", service.Calls);
+        Assert.DoesNotContain("deploy", service.Calls);
+        Assert.Empty(feedback.Items);
+        service.RebuildError = "offline";
+        await vm.RebuildIndexCommand.ExecuteAsync(null);
+        Assert.Equal(FeedbackSeverity.Error, feedback.Last.Severity);
+        Assert.Equal("offline", feedback.Last.Message);
+    }
+
+    [Fact]
     public async Task Backup_round_trips_settings_mapping_and_appearance()
     {
         CandidateMappingStore.Save(_home, new[] { new CandidateMapping("xiao", "😄 😆") });

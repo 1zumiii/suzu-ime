@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - 状态与诊断
+// MARK: - 高级与诊断
 
 struct StatusView: View {
     @ObservedObject var store: SettingsStore
@@ -62,7 +62,21 @@ struct StatusView: View {
                     Text("包含输入设置、快捷键、候选映射和外观，不含词库、个人习惯和模型。可用于重装或换电脑。")
                 }
 
-                Section("快捷操作") {
+                Section("维护工具") {
+                    LabeledContent {
+                        Button("重建索引") {
+                            let source = Bundle.main.object(forInfoDictionaryKey: "SuzuInputSourceID") as? String
+                            let id = source.map { String($0.dropLast(".Hans".count)) } ?? "izumiii.suzu.inputmethod.Suzu"
+                            guard !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else {
+                                AppToast.shared.show("请先切换到 Suzu 输入法", .error)
+                                return
+                            }
+                            SettingsBridge.notifyDeploy(rebuildIndex: true)
+                        }
+                    } label: {
+                        Text("词库索引")
+                        Text("重新生成词库索引，保留已学词和设置。")
+                    }
                     HStack(spacing: 10) {
                         Button("打开数据目录") { NSWorkspace.shared.open(store.statusInfo.userDataDir) }
                         Button("打开日志目录") {
@@ -84,6 +98,11 @@ struct StatusView: View {
             .padding(.vertical, 12)
         }
         .onAppear { store.refreshStatus() }
+        .onReceive(DistributedNotificationCenter.default().publisher(
+            for: Notification.Name("izumiii.suzu.inputmethod.Suzu.updateFailed")
+        )) { _ in
+            AppToast.shared.show("更改未生效，请检查日志", .error)
+        }
         .appToastClearance(56)   // 底部按钮栏
     }
 }

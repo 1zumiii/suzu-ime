@@ -29,7 +29,8 @@ class CoreBridge {
                   const std::wstring& shared_data_dir,
                   const std::wstring& user_data_dir,
                   const std::wstring& state_dir,
-                  const std::wstring& log_dir);
+                  const std::wstring& log_dir,
+                  SuzuEventCallback callback = nullptr, void* user_data = nullptr);
 
   void Shutdown();
 
@@ -73,6 +74,7 @@ class CoreBridge {
     decltype(&suzu_string_free) string_free = nullptr;
     decltype(&suzu_core_deploy_state) deploy_state = nullptr;
     decltype(&suzu_core_deploy) deploy = nullptr;
+    decltype(&suzu_core_rebuild_index) rebuild_index = nullptr;
     decltype(&suzu_core_sync_user_data) sync_user_data = nullptr;
     decltype(&suzu_core_is_maintaining) is_maintaining = nullptr;
     decltype(&suzu_core_ai_get_status) ai_get_status = nullptr;

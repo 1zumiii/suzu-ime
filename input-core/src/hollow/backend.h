@@ -31,7 +31,7 @@ SuzuDeployState deploy_state(const RimeCoreState * st);
 void wait_ready(RimeCoreState * st);
 
 // 在后台重新合并配置、准备词典，好了且没有会话在组字时换上。用过的文件变了会自动调用，平时不必手动触发。任意线程
-void rebuild(RimeCoreState * st);
+void rebuild(RimeCoreState * st, bool force_index = false);
 void settings_changed(RimeCoreState * st);               // 设置页刚保存过：立即看一眼文件，不等下一次按键
 void shutdown(RimeCoreState * st);                      // 等后台线程结束，放下全部会话。不要持有 rime_mu
 

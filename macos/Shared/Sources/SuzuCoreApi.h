@@ -36,6 +36,7 @@ typedef struct SuzuCoreApi {
   SUZU_API_FN(suzu_session_select_schema);
   SUZU_API_FN(suzu_session_set_host_context);
   /* 可选符号（热更新兼容旧版核心） */
+  __typeof__(&suzu_core_rebuild_index) _Nullable suzu_core_rebuild_index;
   __typeof__(&suzu_core_deleted_words_list_json) _Nullable suzu_core_deleted_words_list_json;
   __typeof__(&suzu_core_deleted_word_restore_json) _Nullable suzu_core_deleted_word_restore_json;
   /* 带页令牌的候选操作（ime-136） */

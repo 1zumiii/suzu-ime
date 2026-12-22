@@ -129,6 +129,10 @@ final class CoreHandle: @unchecked Sendable {
     }
 
     func makeSession() -> SessionHandle? { SessionHandle(core: self) }
+    func rebuildIndex() -> Bool {
+        api.pointee.suzu_core_rebuild_index?(raw) == SUZU_OK
+    }
+
     var isDeploying: Bool { api.pointee.suzu_core_deploy_state(raw) == SUZU_DEPLOY_RUNNING }
 
     @discardableResult

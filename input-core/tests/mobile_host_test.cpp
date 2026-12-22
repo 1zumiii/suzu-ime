@@ -165,13 +165,15 @@ void test_basic(const fs::path & shared, const fs::path & user) {
     CHECK(c && c->get_int("menu/page_size") == 3 && c->get_list("switches/@2/options").size() == 2 && c->get_string("switches/@2/options/@1") == "b_two");
     CHECK(c && c->list_paths("switches") == (std::vector<std::string>{"switches/@0", "switches/@1", "switches/@2"}) && c->list_paths("menu").empty());
     CHECK(h.config("default") && h.config("default")->get_list("switcher/save_options").size() == 1 && !h.config("nothing"));
-    // 重新准备：什么都没改也有结果；改了词典就换上新的，组着的字丢掉
+    // 重新准备：什么都没改也有结果；改了词典要等组字结束再换，保留输入
     h.start();
     CHECK(b.wait(Notice::Deploy, "start") && b.deployed());
     h.keys("ni");
     write_text(user / "mini.dict.yaml", read_text(shared / "mini.dict.yaml") + "昵好\tni hao\t9999\n");
     h.start();
-    CHECK(h.input().empty() && b.wait(Notice::Schema, "mini/小方案") && b.deployed());
+    CHECK(h.input() == "ni");
+    h.clear();
+    CHECK(b.wait(Notice::Schema, "mini/小方案") && b.deployed());
     CHECK(h.keys("nihao"));
     CHECK(b.at("昵好") >= 0 && b.at("昵好") < b.at("你好"));
     CHECK(h.option("emoji"));
@@ -183,6 +185,18 @@ void test_basic(const fs::path & shared, const fs::path & user) {
     h.keys("a{Escape}");
     CHECK(b.wait(Notice::Schema, "mini/小方案") && b.count(Notice::Deploy, "success") == 0);
     CHECK(h.keys("nihao") && b.at("倪好") >= 0 && b.at("昵好") < 0);
+    h.clear();
+    // 模拟还原备份后文件名、大小和时间完全相同，只有显式重建才能看到新内容。
+    const auto path = user / "mini.dict.yaml";
+    const auto time = fs::last_write_time(path);
+    write_text(path, read_text(shared / "mini.dict.yaml") + "昵好\tni hao\t9999\n");
+    fs::last_write_time(path, time);
+    b.clear();
+    h.start();
+    CHECK(b.deployed() && h.keys("nihao") && b.at("倪好") >= 0);
+    h.clear();
+    h.start(true);
+    CHECK(b.deployed() && h.keys("nihao") && b.at("昵好") >= 0 && b.at("倪好") < 0);
     h.clear();
 }
 

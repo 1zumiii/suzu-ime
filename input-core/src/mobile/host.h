@@ -31,7 +31,7 @@ public:
 
     // 在后台合并配置、准备词典，好了换上并通知 Deploy。已经在运行时丢掉组合重新准备：什么都没变时很快，也会通知。
     // 第一次启动不通知 start：平时一眨眼就好，前端等久了再提示
-    void start();
+    void start(bool force_index = false);
     std::string error();                        // 最近一次没成功的原因
     // 等后台线程结束，保存用户词。之后再调用别的函数都得到空结果
     void stop();

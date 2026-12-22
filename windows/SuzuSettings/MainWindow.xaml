@@ -108,7 +108,7 @@
                         <FontIcon Glyph="&#xE8B5;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavStatus" Content="状态与诊断" Tag="status">
+                <NavigationViewItem x:Name="NavStatus" Content="高级与诊断" Tag="status">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE9D9;" />
                     </NavigationViewItem.Icon>

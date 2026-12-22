@@ -121,6 +121,13 @@ internal sealed class FakeSettingsService : ISettingsService
         return Task.FromResult(ExecuteResult);
     }
 
+    public string? RebuildError { get; set; }
+    public Task<(bool Ok, string? Error)> RebuildIndexAsync()
+    {
+        Calls.Add("rebuild_index");
+        return Task.FromResult((RebuildError is null, RebuildError));
+    }
+
     public Task<(bool Ok, string? Error)> TriggerDeployAsync()
     {
         Calls.Add("deploy");

@@ -6,8 +6,6 @@ package com.osfans.trime.daemon
 
 import android.app.PendingIntent
 import android.content.Intent
-import androidx.core.app.NotificationCompat
-import com.osfans.trime.R
 import com.osfans.trime.TrimeApplication
 import com.osfans.trime.core.Rime
 import com.osfans.trime.core.RimeApi
@@ -27,7 +25,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import splitties.systemservices.notificationManager
 import timber.log.Timber
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -132,49 +129,11 @@ object RimeDaemon {
      */
     fun getFirstSessionOrNull() = sessions.firstNotNullOfOrNull { it.value }
 
-    private var restartId = 0
-
     init {
         DeployNotification.ensureChannel()
         TrimeApplication.getInstance().coroutineScope.launch {
             realRime.messageFlow.collect {
                 handleRimeMessage(it)
-            }
-        }
-    }
-
-    private inline fun sendNotification(
-        id: Int,
-        buildAction: NotificationCompat.Builder.() -> Unit,
-    ) {
-        val builder =
-            NotificationCompat
-                .Builder(appContext, DeployNotification.CHANNEL_ID)
-                .setContentTitle(appContext.getString(R.string.rime_daemon))
-        builder.buildAction()
-        builder.build().let { notificationManager.notify(id, it) }
-    }
-
-    /**
-     * Restart Rime instance to deploy while keep the session
-     */
-    fun restartRime(fullCheck: Boolean = false) = lock.withLock {
-        val id = restartId++
-        if (!fullCheck) {
-            sendNotification(id) {
-                setSmallIcon(R.drawable.ic_baseline_sync_24)
-                setContentTitle(appContext.getString(R.string.rime_daemon))
-                setContentText(appContext.getString(R.string.restarting_rime))
-                setOngoing(true)
-                setProgress(100, 0, true)
-                setPriority(NotificationCompat.PRIORITY_HIGH)
-            }
-        }
-        realRime.finalize()
-        realRime.startup()
-        TrimeApplication.getInstance().coroutineScope.launch {
-            realRime.lifecycle.whenReady {
-                notificationManager.cancel(id)
             }
         }
     }
@@ -200,24 +159,11 @@ object RimeDaemon {
         }
     }
 
-    /** 提示过“正在部署”，还没有结果。只在收消息的协程里用 */
-    private var deployShown = false
-
     private suspend fun handleRimeMessage(it: RimeMessage<*>) {
         if (it is RimeMessage.DeployMessage) {
             when (it.data) {
-                RimeMessage.DeployMessage.State.Start -> {
-                    deployShown = true
-                    DeployNotification.showProgress()
-                    withContext(Dispatchers.IO) { subprocess("logcat", "--clear") }
-                }
-
-                RimeMessage.DeployMessage.State.Success -> {
-                    // 启动时很快就好的那种没提示过“正在部署”，结果也不提示
-                    if (deployShown) DeployNotification.showSuccess()
-                    deployShown = false
-                }
-
+                RimeMessage.DeployMessage.State.Start -> Unit
+                RimeMessage.DeployMessage.State.Success -> DeployNotification.cancel()
                 RimeMessage.DeployMessage.State.Failure -> {
                     // 读日志要等子进程结束，不在主线程上做
                     val log = withContext(Dispatchers.IO) {

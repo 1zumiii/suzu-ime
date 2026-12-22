@@ -359,9 +359,12 @@ public sealed class SettingsService : ISettingsService
         return new MigrationExecuteResult(false, 0, 0, reply.ResultJson ?? reply.ErrorDetail ?? reply.Status.ToString());
     }
 
-    public async Task<(bool Ok, string? Error)> TriggerDeployAsync()
+    public Task<(bool Ok, string? Error)> TriggerDeployAsync() => RequestMaintenanceAsync("core.deploy");
+    public Task<(bool Ok, string? Error)> RebuildIndexAsync() => RequestMaintenanceAsync("core.rebuild_index");
+
+    private async Task<(bool Ok, string? Error)> RequestMaintenanceAsync(string action)
     {
-        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "core.deploy");
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, action);
         return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0
             ? (true, null)
             : (false, reply.ResultJson ?? reply.ErrorDetail ?? reply.Status.ToString());

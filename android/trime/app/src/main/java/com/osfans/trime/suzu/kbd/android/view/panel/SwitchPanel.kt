@@ -73,9 +73,8 @@ internal class SwitchPanel(
         }
     }
 
-    /** 顶栏右侧的入口，从左往右：重载配置、虚拟键盘、功能状态、词库、设置 */
+    /** 顶栏右侧的入口，从左往右：虚拟键盘、功能状态、词库、设置 */
     private val barButtons = listOf(
-        R.drawable.ic_baseline_sync_24 to { host.updateConfig() },
         R.drawable.ic_baseline_keyboard_24 to { AppUtils.launchMainToKeyboard(context) },
         R.drawable.ic_monitor_heart_24 to {
             host.startActivity(Intent(context, ModuleStatusActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

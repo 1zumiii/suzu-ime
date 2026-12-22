@@ -229,15 +229,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupToolbarMenu(menu: Menu) {
-        val deploy = menu.item(R.string.deploy, showAsAction = true) {
-            viewModel.rime.launchOnReady { it.deploy() }
-        }.apply { icon = mdi("refresh", toolbarIconColor()) }
         updateItem = menu.item(R.string.suzu_update_check, showAsAction = true) {
             showAppUpdates(allowSkip = true)
         }
         refreshUpdateItem()
         val optionMenuItems = listOf(
-            deploy,
             updateItem,
             menu.item(R.string.test_input) {
                 if (testInputSheet?.isShowing != true) {

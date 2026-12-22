@@ -33,11 +33,9 @@
     <string name="popup_on_key_press">Popup on key press</string>
     <string name="expand_keypress_area_to_edge">Expand keypress area to edge</string>
     <string name="use_soft_cursor">Use soft cursor (^) in preedit</string>
-    <string name="deploy">Deploy</string>
     <string name="sync_user_data_immediately">Sync user data immediately</string>
     <string name="reset_success">Reset Succeeded!</string>
     <string name="reset_failure">Reset Failed!</string>
-    <string name="deploy_progress">Deploying…</string>
     <string name="other_ime">Other IMEs</string>
     <string name="ui_mode">Settings theme</string>
     <string name="advanced">Advanced &amp; diagnostics</string>
@@ -55,7 +53,6 @@
     <string name="clipboard_output_rules">Clipboard output rules</string>
     <string name="clipboard_suggestion">Show clipboard suggestions</string>
     <string name="clipboard_suggestion_timeout">Clipboard suggestion timeout</string>
-    <string name="deploy_finish">Deploy finish</string>
     <string name="open_source_licenses">Open Source Licenses</string>
     <string name="system_default">System default</string>
     <string name="key_swipe_travel">Min travel for gesture</string>
@@ -207,8 +204,8 @@
     <string name="top_left">Top left</string>
     <string name="top_right">Top right</string>
     <string name="candidates_window_position">Candidates window position</string>
-    <string name="deploy_failure">Deploy failure</string>
-    <string name="view_deploy_failure_log">Deploy failure. Click here to view error log.</string>
+    <string name="deploy_failure">Could not apply changes</string>
+    <string name="view_deploy_failure_log">Tap to view the error log.</string>
     <string name="hide_input_bar">Hide input bar</string>
     <string name="hide_key_symbol">Hide key symbol</string>
     <string name="hide_key_hint">Hide key hint</string>
@@ -360,6 +357,10 @@
     <string name="suzu_pleroma_intro_title">New: joint inference</string>
     <string name="suzu_pleroma_intro_message">Two models score candidates together by weight. Pick a combination for everyday chat, formal writing, gaming or tech. Models run on this device and are downloaded when needed.</string>
     <string name="suzu_pleroma_intro_open">Open Models &amp; inference</string>
+    <string name="suzu_maintenance">Maintenance</string>
+    <string name="suzu_rebuild_index">Rebuild index</string>
+    <string name="suzu_rebuild_index_summary">Recreate dictionary indexes without changing learned words or settings.</string>
+    <string name="suzu_rebuild_index_failed">Could not rebuild the dictionary index.</string>
     <string name="suzu_cat_setup">Setup guide</string>
     <string name="suzu_reopen_setup">Open the setup guide</string>
     <string name="suzu_reopen_setup_summary">Set up the keyboard, pinyin layout and inference mode again</string>
@@ -378,15 +379,11 @@
     <string name="suzu_fuzzy">Fuzzy pinyin</string>
     <string name="suzu_fuzzy_ai">AI fuzzy pinyin</string>
     <string name="suzu_fuzzy_ai_summary">Turning it on changes the default penalty from 3 to 2, and turning it off changes 2 back to 3. Other penalties set in Ranking parameters stay unchanged.</string>
-    <string name="suzu_fuzzy_pending">Saved. Waiting to redeploy…</string>
-    <string name="suzu_fuzzy_deploying">Redeploying…</string>
     <string name="suzu_sp_full">Full pinyin</string>
     <string name="suzu_sp_double">Shuangpin</string>
     <string name="suzu_sp_t9">T9 (9-key)</string>
     <string name="suzu_sp_scheme">Shuangpin scheme</string>
-    <string name="suzu_sp_pending">Takes effect after redeploy</string>
-    <string name="suzu_sp_pending_action">Tap to redeploy now</string>
-    <string name="suzu_fuzzy_retry">Redeployment failed. Tap to retry.</string>
+    <string name="suzu_fuzzy_retry">Could not apply changes. Tap to retry.</string>
     <string name="suzu_ranking">Ranking parameters</string>
     <string name="suzu_cat_long_sentence">Sentence input</string>
     <string name="suzu_rank_typo">Correct nearby key typos</string>
@@ -526,7 +523,7 @@
     <string name="suzu_cat_grammar">Grammar model</string>
     <string name="suzu_grammar_title">Wanxiang grammar model</string>
     <string name="suzu_grammar_switch_failed">Could not switch the grammar model. Try again later.</string>
-    <string name="suzu_redeploy_failed">Redeploy failed. Changes take effect after restarting the keyboard.</string>
+    <string name="suzu_redeploy_failed">Could not apply changes.</string>
     <string name="suzu_cat_storage">Storage</string>
     <string name="suzu_manage_models">Manage downloaded models</string>
     <string name="suzu_model_name">Suzu model</string>

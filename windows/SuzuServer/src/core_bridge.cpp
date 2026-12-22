@@ -62,7 +62,8 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
                             const std::wstring& shared_data_dir,
                             const std::wstring& user_data_dir,
                             const std::wstring& state_dir,
-                            const std::wstring& log_dir) {
+                            const std::wstring& log_dir,
+                            SuzuEventCallback callback, void* user_data) {
   Shutdown();
 
   const std::wstring search_dir = dll_dir.empty() ? GetExeDirectory() : dll_dir;
@@ -115,6 +116,7 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   mgmt_api_.deploy_state = api->deploy_state;
   LoadSym(mod, "suzu_string_free", mgmt_api_.string_free);
   LoadSym(mod, "suzu_core_deploy", mgmt_api_.deploy);
+  LoadSym(mod, "suzu_core_rebuild_index", mgmt_api_.rebuild_index);
   LoadSym(mod, "suzu_core_sync_user_data", mgmt_api_.sync_user_data);
   LoadSym(mod, "suzu_core_is_maintaining", mgmt_api_.is_maintaining);
   LoadSym(mod, "suzu_core_ai_get_status", mgmt_api_.ai_get_status);
@@ -190,6 +192,8 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
 
   SuzuCoreConfig cfg;
   SUZU_STRUCT_INIT(SuzuCoreConfig, cfg);
+  cfg.event_callback = callback;
+  cfg.event_user_data = user_data;
   cfg.shared_data_dir = shared_utf8.c_str();
   cfg.user_data_dir = user_utf8.c_str();
   cfg.state_dir = state_utf8.c_str();

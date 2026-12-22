@@ -154,8 +154,8 @@ RIME_JNI(void, prepareRime)(JNIEnv* env, jclass, jstring shared_dir, jstring use
   g_host.swap(h);
 }
 
-RIME_JNI(void, startRimeMaintenance)(JNIEnv*, jclass) {
-  if (auto h = host()) h->start();
+RIME_JNI(void, startRimeMaintenance)(JNIEnv*, jclass, jboolean rebuild_index) {
+  if (auto h = host()) h->start(rebuild_index == JNI_TRUE);
 }
 
 // 返回时后台线程已结束，用户词已写入文件。别的线程上还有没做完的调用时先等它

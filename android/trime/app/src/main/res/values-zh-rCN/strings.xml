@@ -30,11 +30,9 @@
     <string name="popup_on_key_press">按键时弹出显示字符</string>
     <string name="expand_keypress_area_to_edge">将按键范围扩展至边缘</string>
     <string name="use_soft_cursor">预编辑区使用插入符号（^）</string>
-    <string name="deploy">部署</string>
     <string name="sync_user_data_immediately">立即同步用户数据</string>
     <string name="reset_success">重置成功</string>
     <string name="reset_failure">重置失败</string>
-    <string name="deploy_progress">正在部署…</string>
     <string name="other_ime">其他输入法</string>
     <string name="ui_mode">设置页主题</string>
     <string name="advanced">高级与诊断</string>
@@ -52,7 +50,6 @@
     <string name="clipboard_output_rules">剪贴板过滤规则</string>
     <string name="clipboard_suggestion">显示剪贴板提示</string>
     <string name="clipboard_suggestion_timeout">剪贴板提示超时</string>
-    <string name="deploy_finish">部署完成</string>
     <string name="system_default">系统默认</string>
     <string name="key_swipe_travel">触发按键滑动手势的距离</string>
     <string name="trime_app_slogan">基于同文输入法</string>
@@ -206,8 +203,8 @@
     <string name="top_left">左上</string>
     <string name="top_right">右上</string>
     <string name="candidates_window_position">候选词窗口位置</string>
-    <string name="deploy_failure">部署失败</string>
-    <string name="view_deploy_failure_log">部署失败。点此查看错误日志。</string>
+    <string name="deploy_failure">无法应用更改</string>
+    <string name="view_deploy_failure_log">点按查看错误日志</string>
     <string name="hide_input_bar">隐藏输入工具栏</string>
     <string name="hide_key_symbol">隐藏按键符号</string>
     <string name="hide_key_hint">隐藏按键注解</string>
@@ -359,6 +356,10 @@
     <string name="suzu_pleroma_intro_title">新功能：联合推理</string>
     <string name="suzu_pleroma_intro_message">两个模型按权重一起给候选打分，可按日常口语、正式表达、游戏、技术等场景选择组合。模型在本机运行，用到时再下载。</string>
     <string name="suzu_pleroma_intro_open">前往模型与推理</string>
+    <string name="suzu_maintenance">维护工具</string>
+    <string name="suzu_rebuild_index">重建索引</string>
+    <string name="suzu_rebuild_index_summary">重新生成词库索引，保留已学词和设置。</string>
+    <string name="suzu_rebuild_index_failed">词库索引重建失败</string>
     <string name="suzu_cat_setup">使用引导</string>
     <string name="suzu_reopen_setup">重新打开使用引导</string>
     <string name="suzu_reopen_setup_summary">重新设置键盘、输入方案和推理模式</string>
@@ -377,15 +378,11 @@
     <string name="suzu_fuzzy">模糊音</string>
     <string name="suzu_fuzzy_ai">AI 模糊音增强</string>
     <string name="suzu_fuzzy_ai_summary">开启时把默认扣分 3 改为 2，关闭时把 2 改回 3；在“排序参数”中自定的其他扣分不受影响。</string>
-    <string name="suzu_fuzzy_pending">已保存，等待重新部署…</string>
-    <string name="suzu_fuzzy_deploying">正在重新部署…</string>
     <string name="suzu_sp_full">全拼</string>
     <string name="suzu_sp_double">双拼</string>
     <string name="suzu_sp_t9">九键</string>
     <string name="suzu_sp_scheme">双拼方案</string>
-    <string name="suzu_sp_pending">重新部署后生效</string>
-    <string name="suzu_sp_pending_action">点按立即部署</string>
-    <string name="suzu_fuzzy_retry">重新部署失败，点按重试。</string>
+    <string name="suzu_fuzzy_retry">更改未生效，点按重试</string>
     <string name="suzu_ranking">排序参数</string>
     <string name="suzu_cat_long_sentence">整句输入</string>
     <string name="suzu_rank_typo">误触纠错</string>
@@ -525,7 +522,7 @@
     <string name="suzu_cat_grammar">语法模型</string>
     <string name="suzu_grammar_title">万象语法模型</string>
     <string name="suzu_grammar_switch_failed">无法切换语法模型，请稍后重试</string>
-    <string name="suzu_redeploy_failed">重新部署失败，重启输入法后生效</string>
+    <string name="suzu_redeploy_failed">更改未生效</string>
     <string name="suzu_cat_storage">存储</string>
     <string name="suzu_manage_models">管理已下载的模型</string>
     <string name="suzu_model_name">Suzu 模型</string>

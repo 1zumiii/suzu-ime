@@ -120,6 +120,10 @@ std::string CacheName::path() const { return (fs::u8path(dir) / name).u8string()
 CacheName cache_name(const std::string & dir, const std::string & what, const SectionFile::Format & f,
                      const std::vector<std::string> & sources, uint64_t salt) {
     uint64_t which = hash64(&salt, sizeof salt), state = hash64(&f.version, sizeof f.version);
+    // 手动重建时换一代文件名，旧引擎仍可使用映射中的索引。未重建过的目录沿用原来的名字。
+    std::ifstream generation(fs::u8path(dir) / "generation", std::ios::binary);
+    uint64_t revision = 0;
+    if (generation >> revision) state = hash64(&revision, sizeof revision, state);
     for (const auto & s : sources) {
         std::error_code e1, e2;
         const fs::path p = fs::u8path(s);
