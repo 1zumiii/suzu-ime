@@ -111,6 +111,12 @@ private struct UpdateSection: View {
                 }
             }
 
+            if CommandLine.arguments.contains(UpdateHandoff.restartedFlag) {
+                Label("更新已完成。如果已打开的应用（例如微信）无法用 Suzu 打字，请重新打开该应用。", systemImage: "info.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
             Toggle(isOn: Binding(
                 get: { store.updateState.autoCheckEnabled },
                 set: { store.setAutoCheckUpdates($0) }

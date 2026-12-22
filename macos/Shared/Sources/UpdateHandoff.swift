@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// 设置 App 下载完安装包后，交给独立的更新程序（macos/Updater）安装。两边共用这里的约定。
 /// 只有装在用户目录的 Suzu 走这条路：安装不要管理员授权，直接装回原位置。装在 /Library 的交给系统安装器。
@@ -49,6 +49,17 @@ enum UpdateHandoff {
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         else { return nil }
         return plist["CFBundleShortVersionString"] as? String
+    }
+
+    /// 更新时结束过输入法进程。一直开着的个别应用（如微信）不会连上新进程，要重新打开，设置里据此提示
+    static let restartedFlag = "--restarted"
+
+    static func inputMethodProcesses() -> [pid_t] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "izumiii.suzu.inputmethod.Suzu").map(\.processIdentifier)
+    }
+
+    static func allAlive(_ pids: [pid_t]) -> Bool {
+        pids.allSatisfy { kill($0, 0) == 0 }
     }
 
     static func settingsApp(in app: URL) -> URL {

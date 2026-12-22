@@ -25,6 +25,13 @@ enum UpdateHandoffChecks {
         try check(UpdateHandoff.Request(arguments: ["SuzuUpdater"] + request.arguments) == request, "Arguments round trip")
         try check(UpdateHandoff.Request(arguments: ["SuzuUpdater", "--package", "/a.pkg", "--app"]) == nil, "Incomplete arguments")
 
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try child.run()
+        child.waitUntilExit()
+        try check(UpdateHandoff.allAlive([]) && UpdateHandoff.allAlive([getpid()]), "Processes kept")
+        try check(!UpdateHandoff.allAlive([getpid(), child.processIdentifier]), "A process was replaced")
+
         try check(UpdateHandoff.progress(fromInstallerLine: "installer:%97.750000") == 97.75, "Progress line")
         try check(UpdateHandoff.progress(fromInstallerLine: "installer:%120") == 100, "Progress is capped")
         for line in ["installer:PHASE:Preparing", "installer:STATUS:", "installer:%", ""] {

@@ -105,5 +105,5 @@ echo "安装完成：$DST_APP"
 codesign -dv --verbose=2 "$DST_APP" 2>&1 | grep -E '^(Authority|Identifier|CDHash|Signature)=' || true
 echo ""
 echo "注意："
-echo "  - 微信、Notion、iTerm、Claude 等切换一次输入法即可重连新进程。"
-echo "  - Antigravity、Codex (ChatGPT.app) 等长生命周期应用在 killall 后不会自动重连，需退出重开。"
+echo "  - 结束过旧进程时，先切换一次输入法，新进程才会启动，多数应用随之重连。"
+echo "  - 微信等个别应用切换输入法、移除再添加 Suzu 都不会重连，需退出重开。"

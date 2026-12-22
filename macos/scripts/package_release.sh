@@ -136,6 +136,7 @@ cat > "$OUT_DIR/components/Distribution" <<DIST
 <installer-gui-script minSpecVersion="2">
   <title>Suzu 输入法</title>
   <options customize="never" require-scripts="false" hostArchitectures="${ARCHS}"/>
+  <conclusion file="conclusion.html" mime-type="text/html"/>
   <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="true"/>
   <installation-check script="placeHint()"/>
   <script><![CDATA[
@@ -166,7 +167,19 @@ cat > "$OUT_DIR/components/Distribution" <<DIST
 </installer-gui-script>
 DIST
 
-PRODUCTBUILD_ARGS=(--distribution "$OUT_DIR/components/Distribution" --package-path "$OUT_DIR/components")
+mkdir -p "$OUT_DIR/resources"
+cat > "$OUT_DIR/resources/conclusion.html" <<'HTML'
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head><meta charset="utf-8"><style>:root{color-scheme:light dark}body{font:13px/1.6 -apple-system,sans-serif;margin:16px}</style></head>
+<body>
+<h3>Suzu 已安装</h3>
+<p>如果这次是升级，已打开的应用（例如微信）可能无法用 Suzu 打字。遇到这种情况，请重新打开该应用。</p>
+</body>
+</html>
+HTML
+
+PRODUCTBUILD_ARGS=(--distribution "$OUT_DIR/components/Distribution" --package-path "$OUT_DIR/components" --resources "$OUT_DIR/resources")
 if [[ "$MODE" == "release" && -n "${SUZU_INSTALLER_IDENTITY:-}" ]]; then
   PRODUCTBUILD_ARGS+=(--sign "$SUZU_INSTALLER_IDENTITY")
 fi

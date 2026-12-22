@@ -8,6 +8,7 @@ final class UpdaterDelegate: NSObject, NSApplicationDelegate {
     private let request: UpdateHandoff.Request
     private var window: NSWindow?
     private let bar = NSProgressIndicator()
+    private let running = UpdateHandoff.inputMethodProcesses()   // 更新前正在运行的输入法进程
 
     init(request: UpdateHandoff.Request) {
         self.request = request
@@ -68,7 +69,7 @@ final class UpdaterDelegate: NSObject, NSApplicationDelegate {
     private func finish(succeeded: Bool) {
         window?.close()
         if succeeded {
-            openSettings(arguments: ["--updated"])
+            openSettings(arguments: ["--updated"] + (UpdateHandoff.allAlive(running) ? [] : [UpdateHandoff.restartedFlag]))
             return
         }
         let alert = NSAlert()
