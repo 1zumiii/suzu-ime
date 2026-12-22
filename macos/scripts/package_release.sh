@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Suzu macOS 客户端发布签名、Hardened Runtime、公证装订与 .pkg 打包脚本。
 #
-# 安装包只装到当前用户的 ~/Library/Input Methods（Distribution 只开 enable_currentUserHome）：
-# 安装器以当前用户身份运行，不要 root，不会把打包机的路径写进包里。
+# 安装时由用户选位置：“仅为我安装”装到 ~/Library/Input Methods，不要管理员密码；
+# “为所有用户安装”装到 /Library/Input Methods，要管理员授权。只在首次安装时选，已经装在一处的不能改装另一处（见 pkg_preinstall.sh）。
 #
 # 用法：
 #   macos/scripts/package_release.sh [--local | --release] [--notarize]
@@ -100,19 +100,10 @@ for bin in "${DYLIBS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app" "$STAG
 done
 echo "TeamIdentifier 校验通过：$APP_TEAM"
 
-# postinstall 以当前用户身份运行。先用 stop_or_swap.sh 请正在运行的输入法进程在进程内换核心，换不了才结束进程。
-{
-  cat "$SCRIPT_DIR/stop_or_swap.sh"
-  cat <<'POSTINSTALL'
-/usr/bin/killall SuzuSettings 2>/dev/null || true
-# 注册输入源，Suzu 不在启用列表里时尝试启用。macOS 26.5 起系统不让程序启用第三方输入法，这时由收尾步骤打开设置引导。
-"$HOME/Library/Input Methods/Suzu.app/Contents/Helpers/suzu-input-source" install || true
-# 把设置启动器放进“应用程序”，没有输入框聚焦时也能从 Spotlight、启动台打开设置
-"$HOME/Library/Input Methods/Suzu.app/Contents/Helpers/suzu-input-source" install-launcher || true
-exit 0
-POSTINSTALL
-} > "$OUT_DIR/scripts/postinstall"
-chmod +x "$OUT_DIR/scripts/postinstall"
+# 两个组件包的脚本。stop_or_swap.sh 与开发安装脚本共用，pkg_location.sh 判断装在哪个位置、以哪个用户执行
+cp "$SCRIPT_DIR/pkg_preinstall.sh" "$OUT_DIR/scripts/preinstall"
+cp "$SCRIPT_DIR/pkg_postinstall.sh" "$OUT_DIR/scripts/postinstall"
+cp "$SCRIPT_DIR/pkg_location.sh" "$SCRIPT_DIR/stop_or_swap.sh" "$OUT_DIR/scripts/"
 
 PKG_ID="izumiii.suzu.inputmethod.Suzu.pkg"
 
@@ -120,19 +111,15 @@ PKG_ID="izumiii.suzu.inputmethod.Suzu.pkg"
 # 首次安装时打开设置引导（添加输入法、辅助功能、下载模型），升级时什么都不做。
 FINISH_SCRIPTS="$OUT_DIR/finish-scripts"
 mkdir -p "$FINISH_SCRIPTS"
-cat > "$FINISH_SCRIPTS/postinstall" <<'FINISH'
-#!/usr/bin/env bash
-"$HOME/Library/Input Methods/Suzu.app/Contents/Helpers/suzu-input-source" finish || true
-exit 0
-FINISH
-chmod +x "$FINISH_SCRIPTS/postinstall"
+cp "$SCRIPT_DIR/pkg_finish.sh" "$FINISH_SCRIPTS/postinstall"
+cp "$SCRIPT_DIR/pkg_location.sh" "$FINISH_SCRIPTS/"
 pkgbuild --nopayload --scripts "$FINISH_SCRIPTS" --identifier "$PKG_ID.finish" --version "$VERSION" \
   "$OUT_DIR/components/Suzu-finish.pkg" >/dev/null
 
 COMPONENT_PKG="$OUT_DIR/components/Suzu-component.pkg"
 PKG_PATH="$OUT_DIR/Suzu-${VERSION}.pkg"
-echo "[4/5] 生成安装包：${PKG_PATH}（安装到当前用户的 ~/Library/Input Methods）..."
-# 家目录域里，安装位置按用户家目录解析：/Library/Input Methods 落到 ~/Library/Input Methods
+echo "[4/5] 生成安装包：${PKG_PATH}..."
+# 选“仅为我安装”时，安装位置按用户家目录解析：/Library/Input Methods 落到 ~/Library/Input Methods
 pkgbuild \
   --component "$STAGED_APP" \
   --install-location "/Library/Input Methods" \
@@ -148,7 +135,7 @@ cat > "$OUT_DIR/components/Distribution" <<DIST
 <installer-gui-script minSpecVersion="2">
   <title>Suzu 输入法</title>
   <options customize="never" require-scripts="false" hostArchitectures="${ARCHS}"/>
-  <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+  <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="true"/>
   <allowed-os-versions><os-version min="${MIN_OS}"/></allowed-os-versions>
   <choices-outline>
     <line choice="suzu"/>

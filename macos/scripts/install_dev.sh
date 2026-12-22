@@ -21,6 +21,12 @@ STAGE_APP="$DST_DIR/.Suzu.app.new"
 BACKUP_APP="$DST_DIR/.Suzu.app.old"
 DEFAULT_CERT="Suzu Local Dev Signing"
 
+if [[ -d "/Library/Input Methods/Suzu.app" ]]; then
+  echo "错误：Suzu 目前为所有用户安装（/Library/Input Methods），再装到用户目录会两份并存。" >&2
+  echo "请先移除系统目录那一份并注销一次。" >&2
+  exit 1
+fi
+
 if [[ ! -d "$SRC_APP" ]]; then
   echo "错误：未找到构建产物：$SRC_APP" >&2
   echo "请先执行：cmake --build tmp/build-macos" >&2

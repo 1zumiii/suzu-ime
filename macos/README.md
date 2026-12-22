@@ -8,7 +8,7 @@ Suzu for macOS 是基于 macOS 原生输入法框架开发的独立输入法，�
 
 从 [发布页](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并安装 `suzu-macos-*.pkg`。安装包未经 Apple 公证，首次安装如遇系统拦截，在“系统设置 → 隐私与安全性”中找到安装包被阻止的提示，点按“仍要打开”并完成身份验证，或执行 `xattr -d com.apple.quarantine ~/Downloads/suzu-macos-*.pkg` 后再双击安装。
 
-安装包把输入法装到当前用户的 `~/Library/Input Methods`，不需要管理员密码，并在“应用程序”里放一个“Suzu 设置”（`/Applications` 不可写时放在 `~/Applications`），没有输入框聚焦时也能从 Spotlight 或启动台打开设置。首次安装结束后会打开 Suzu 设置的使用引导，依次完成三步：
+安装时可以选位置：“仅为我安装”装到 `~/Library/Input Methods`，不需要管理员密码；“为所有用户安装”装到 `/Library/Input Methods`，需要管理员授权。位置在首次安装时选定，之后升级请选同一个位置。安装包还会在“应用程序”里放一个“Suzu 设置”（`/Applications` 不可写时放在 `~/Applications`），没有输入框聚焦时也能从 Spotlight 或启动台打开设置。首次安装结束后会打开 Suzu 设置的使用引导，依次完成三步：
 
 1. 在系统设置里添加 Suzu。macOS 不允许安装包直接添加第三方输入法。添加后引导会自动切换到 Suzu。
 2. 授予辅助功能权限。可以跳过。
@@ -27,7 +27,7 @@ ctest --test-dir tmp/build-macos          # 前端与设置应用的自检
 macos/scripts/install_dev.sh              # 签名后装到 ~/Library/Input Methods，并切换一次输入源
 ```
 
-`install_dev.sh` 优先使用本机的“Suzu Local Dev Signing”证书签名。签名身份不变，辅助功能授权在重装后仍然有效。打安装包用 `macos/scripts/package_release.sh --local`，产物在 `tmp/release-macos`。安装包装到当前用户的 `~/Library/Input Methods`，安装时不要管理员密码。
+`install_dev.sh` 优先使用本机的“Suzu Local Dev Signing”证书签名。签名身份不变，辅助功能授权在重装后仍然有效。打安装包用 `macos/scripts/package_release.sh --local`，产物在 `tmp/release-macos`。
 
 ## 目录结构
 

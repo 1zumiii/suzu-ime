@@ -17,16 +17,27 @@ enum SandboxInputSourceCache {
     }
 
     /// 删掉没有记录 appPath 的缓存，返回这些应用的 ID 和没删成的个数。已经记录的不动，升级时通常什么都不做。
-    static func removeStale(in root: URL, appPath: String) -> (removed: [String], failed: Int) {
+    static func removeStale(in root: URL, appPath: String, home: String = NSHomeDirectory()) -> (removed: [String], failed: Int) {
         let fm = FileManager.default
         let path = Data(appPath.utf8) + [0]   // 缓存里的路径以 0 结尾
+        // 用户目录的路径以系统目录的路径结尾：前面紧挨着家目录时，匹配到的是用户目录那份。
+        // 不能只看前一个字节是不是可见字符，路径前的填充字节没有清零。
+        let homePath = Data(home.utf8)
+        func lists(_ data: Data) -> Bool {
+            var from = data.startIndex
+            while let hit = data.range(of: path, in: from..<data.endIndex) {
+                if !data[..<hit.lowerBound].suffix(homePath.count).elementsEqual(homePath) { return true }
+                from = hit.upperBound
+            }
+            return false
+        }
         var removed: [String] = [], failed = 0
         let entries = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         for entry in entries where (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
             let file = entry.appendingPathComponent(list)
             guard fm.fileExists(atPath: file.path) else { continue }
             do {
-                if try Data(contentsOf: file).range(of: path) != nil { continue }
+                if try lists(Data(contentsOf: file)) { continue }
                 try fm.removeItem(at: file)
                 try? fm.removeItem(at: entry.appendingPathComponent(header))
                 removed.append(entry.lastPathComponent)
