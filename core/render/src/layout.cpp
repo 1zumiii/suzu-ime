@@ -267,6 +267,12 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
                 (r.comment_text.empty() ? 0.0f : (comment_gap + r.comment_m.width)) +
                 (r.marks.empty() ? 0.0f : (comment_gap + r.mark_lead + r.mark_w));
     r.total_w = r.inner_w + cell_pad_x * 2.0f;
+    // 横排卡片：右侧至少空出与序号同样的宽度，字才在卡片中间；AI 标志或注释占用的就是这块位置
+    if (card_grid && ap.orientation == LayoutOrientation::kHorizontal) {
+      const float lead = r.label_m.width + label_gap;
+      const float trail = r.inner_w - lead - r.text_m.width;
+      r.total_w += std::max(0.0f, lead - trail);
+    }
     rows.push_back(std::move(r));
   }
 

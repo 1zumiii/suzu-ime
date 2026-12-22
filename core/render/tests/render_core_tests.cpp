@@ -490,6 +490,36 @@ void TestStage4TemplatesMaterialsAndPostProcess() {
   CHECK(!saw_shadow && !saw_border && saw_thin_bar && saw_sel_accent);
 }
 
+// 横排卡片：没有 AI 标志时字也在卡片中间；竖排与别的模板仍按内容定宽
+void TestCardTextCentered() {
+  using namespace suzu::render;
+  CandidateSnapshot snap;
+  snap.highlighted = 0;
+  snap.candidates = {{"1", "zhuan", ""}, {"2", "shuan", "\u25C7"}, {"3", "ka", ""}};
+  TextMeasurer m = [](std::string_view s, TextRole, float px, int) {
+    return TextMetrics{static_cast<float>(s.size()) * px * 0.5f, px * 1.2f, px * 0.9f};
+  };
+  // 字的中心偏离卡片中心多少，正数为偏右
+  auto offsets = [&](RenderTemplateKind kind, LayoutOrientation dir) {
+    RenderSession session;
+    Appearance ap;
+    ap.orientation = dir;
+    RenderPipelineConfig pipe;
+    pipe.render_template.kind = kind;
+    std::vector<float> out;
+    float center = 0.0f;
+    for (const DrawCommand& c : session.Build(snap, ap, 1.0f, m, &pipe).commands) {
+      if (c.kind == DrawOpKind::kFillRoundedRect && c.layer == RenderLayer::kHighlight) center = (c.rect.left + c.rect.right) * 0.5f;
+      if (c.kind == DrawOpKind::kDrawText && c.text_role == TextRole::kCandidate) out.push_back((c.rect.left + c.rect.right) * 0.5f - center);
+    }
+    return out;
+  };
+  const auto card = offsets(RenderTemplateKind::kCardGrid, LayoutOrientation::kHorizontal);
+  CHECK(card.size() == 3 && std::fabs(card[0]) <= 1.0f && std::fabs(card[2]) <= 1.0f);
+  CHECK(card.size() == 3 && card[1] <= 1.0f);  // 有标志的不会偏右
+  CHECK(offsets(RenderTemplateKind::kClassicBar, LayoutOrientation::kHorizontal)[0] > 1.0f);
+}
+
 // ---- 场景渲染 ----
 
 suzu::render::Scene MakeScene() {
@@ -1086,6 +1116,7 @@ int main() {
   TestCApiHardening();
   TestHorizontalEmojiBaselineAndWrapAndMarkers();
   TestStage4TemplatesMaterialsAndPostProcess();
+  TestCardTextCentered();
   TestSceneEmitterLightsSurroundings();
   TestSceneCacheAndShadow();
   TestSceneWithoutLights();
