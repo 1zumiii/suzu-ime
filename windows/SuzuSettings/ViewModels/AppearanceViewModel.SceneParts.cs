@@ -275,6 +275,9 @@ public sealed partial class AppearanceViewModel
         nameof(PartSize), nameof(PartTilt), nameof(PartTurn), nameof(PartLayerIndex), nameof(PartScaleX), nameof(PartScaleY),
         nameof(PartFixedSize), nameof(PartProportional), nameof(PartDiameter), nameof(PartLine), nameof(PartOpacity),
         nameof(PartFront), nameof(PartBack), nameof(SceneDraft),
+        nameof(PartRingGlow), nameof(PartCount), nameof(PartStart), nameof(PartTicks), nameof(PartYaw), nameof(PartRoll),
+        nameof(PartPulses), nameof(PartPulseAmount), nameof(PartPulsePeriod), nameof(PartSways), nameof(PartSwaysByRatio),
+        nameof(PartSwaysByDistance), nameof(PartSwayX), nameof(PartSwayY), nameof(PartSwayPeriod),
     };
 
     private void NotifyScenePart()
@@ -441,6 +444,110 @@ public sealed partial class AppearanceViewModel
         get => _scene?.Flag(SelectedPart, "trail") == true;
         set => SetPart(value == PartTrail, (s, p) => s.SetFlag(p, "trail", value));
     }
+
+    // ---------------------------------------------------------------- 光环的细节
+
+    /// <summary>向外的柔光，0 为没有。</summary>
+    public double PartRingGlow
+    {
+        get => PartNumber("glow", 0);
+        set => SetPart(double.IsNaN(value) || value == PartRingGlow, (s, p) => SetOrRemove(s, p, "glow", value));
+    }
+
+    /// <summary>沿环等分成几段。</summary>
+    public double PartCount
+    {
+        get => Math.Round(PartNumber("count", 1));
+        set => SetPartNumber(PartCount, Math.Max(1, Math.Round(value)), "count");
+    }
+
+    public double PartStart
+    {
+        get => Math.Round(PartNumber("start", 0));
+        set => SetPartNumber(PartStart, value, "start");
+    }
+
+    /// <summary>大于 0 时画成这么长的刻度。</summary>
+    public double PartTicks
+    {
+        get => PartNumber("ticks", 0);
+        set => SetPart(double.IsNaN(value) || value == PartTicks, (s, p) => SetOrRemove(s, p, "ticks", value));
+    }
+
+    private static void SetOrRemove(SceneDocument s, ScenePartId p, string key, double value)
+    {
+        if (value > 0) s.SetNumber(p, key, value);
+        else s.Remove(p, key);
+    }
+
+    /// <summary>模型绕竖轴、在画面里转过的角度。</summary>
+    public double PartYaw
+    {
+        get => Math.Round(PartNumber("rotation", 0, 1));
+        set => SetPartItem(PartYaw, value, "rotation", 1, 1, 0, 0, 0);
+    }
+
+    public double PartRoll
+    {
+        get => Math.Round(PartNumber("rotation", 0, 2));
+        set => SetPartItem(PartRoll, value, "rotation", 2, 1, 0, 0, 0);
+    }
+
+    public void CenterPart(int axis) => SetPart(false, (s, p) => s.Center(p, axis), shared: true);
+
+    // ---------------------------------------------------------------- 呼吸和摆动
+
+    public bool PartPulses
+    {
+        get => PartKind != ScenePartKind.None && _scene?.Has(SelectedPart, "pulse") == true;
+        set => SetPart(value == PartPulses, (s, p) => s.SetMove(p, "pulse", value));
+    }
+
+    public double PartPulseAmount
+    {
+        get => Math.Round(MoveNumber("pulse", "amount") * 100);
+        set => SetMoveNumber(PartPulseAmount, value, "pulse", "amount", 0.01);
+    }
+
+    public double PartPulsePeriod
+    {
+        get => MoveNumber("pulse", "period");
+        set => SetMoveNumber(PartPulsePeriod, value, "pulse", "period", 1);
+    }
+
+    public bool PartSways
+    {
+        get => PartKind != ScenePartKind.None && _scene?.Has(SelectedPart, "motion") == true;
+        set => SetPart(value == PartSways, (s, p) => s.SetMove(p, "motion", value));
+    }
+
+    /// <summary>灯光按跟随矩形的百分比摆，其余按 px；界面上是两组滑块，只显示对应的一组。</summary>
+    public bool PartSwaysByRatio => PartSways && PartKind == ScenePartKind.Light;
+    public bool PartSwaysByDistance => PartSways && PartKind != ScenePartKind.Light;
+    private double SwayUnit => PartKind == ScenePartKind.Light ? 0.01 : 1;
+
+    public double PartSwayX
+    {
+        get => Math.Round(MoveNumber("motion", "amplitude", 0) / SwayUnit, 1);
+        set => SetMoveNumber(PartSwayX, value, "motion", "amplitude", SwayUnit, 0);
+    }
+
+    public double PartSwayY
+    {
+        get => Math.Round(MoveNumber("motion", "amplitude", 1) / SwayUnit, 1);
+        set => SetMoveNumber(PartSwayY, value, "motion", "amplitude", SwayUnit, 1);
+    }
+
+    public double PartSwayPeriod
+    {
+        get => MoveNumber("motion", "period");
+        set => SetMoveNumber(PartSwayPeriod, value, "motion", "period", 1);
+    }
+
+    private double MoveNumber(string group, string key, int index = -1) => _scene?.MoveNumber(SelectedPart, group, key, 0, index) ?? 0;
+
+    private void SetMoveNumber(double now, double value, string group, string key, double unit, int index = -1) =>
+        SetPart(double.IsNaN(value) || now == value, (s, p) => s.SetMoveNumber(p, group, key, Math.Round(value * unit, 4), index));
 
     public double PartOpacity
     {

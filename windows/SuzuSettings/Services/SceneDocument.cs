@@ -220,8 +220,12 @@ public sealed partial class SceneDocument
     {
         JsonNode? node = At(part)?[key];
         if (index >= 0) node = node is JsonArray a && index < a.Count ? a[index] : null;
-        return node is JsonValue v && v.TryGetValue(out double d) ? d : fallback;
+        return Real(node) ?? fallback;
     }
+
+    /// <summary>文件里读来的数和代码里用整数写进去的都认。</summary>
+    private static double? Real(JsonNode? node) =>
+        node is not JsonValue v ? null : v.TryGetValue(out double d) ? d : v.TryGetValue(out int i) ? i : null;
 
     public void SetNumber(ScenePartId part, string key, double value)
     {
@@ -281,6 +285,42 @@ public sealed partial class SceneDocument
                 else SetNumbers(part, "offset", dx, dy);
                 break;
         }
+    }
+
+    /// <summary>对齐到所跟随矩形的正中：axis 0 水平，1 垂直。</summary>
+    public void Center(ScenePartId part, int axis)
+    {
+        if (part.Kind == ScenePartKind.Light) SetNumber(part, "position", axis, 0.5, 0.5, 0.5, 60);
+        else SetNumber(part, "position", axis, 0.5, 0.5, 0.5);
+        if (!Has(part, "offset")) return;
+        SetNumber(part, "offset", axis, 0, 0, 0);
+        if (Number(part, "offset", 0, 0) == 0 && Number(part, "offset", 0, 1) == 0) Remove(part, "offset");
+    }
+
+    // ---------------------------------------------------------------- 呼吸和摆动
+
+    /// <summary>pulse 或 motion 里的一项；index 用于 amplitude。没有这一段时返回 fallback。</summary>
+    public double MoveNumber(ScenePartId part, string group, string key, double fallback, int index = -1)
+    {
+        JsonNode? node = (At(part)?[group] as JsonObject)?[key];
+        if (index >= 0) node = node is JsonArray a && index < a.Count ? a[index] : null;
+        return Real(node) ?? fallback;
+    }
+
+    /// <summary>打开时给一套看得出来的默认值；灯光的摆幅是比例，其余是 dp。</summary>
+    public void SetMove(ScenePartId part, string group, bool on)
+    {
+        if (At(part) is not { } o || on == o[group] is JsonObject) return;
+        Set(o, group, !on ? null
+            : group == "pulse" ? new JsonObject { ["amount"] = 0.35, ["period"] = 3 }
+            : new JsonObject { ["amplitude"] = part.Kind == ScenePartKind.Light ? Numbers(0.15, 0.1) : Numbers(0, 4), ["period"] = 3.5 });
+    }
+
+    public void SetMoveNumber(ScenePartId part, string group, string key, double value, int index = -1)
+    {
+        if (At(part)?[group] is not JsonObject o) return;
+        if (index < 0) Set(o, key, value);
+        else Set(o, key, Numbers(Enumerable.Range(0, 2).Select(i => i == index ? value : MoveNumber(part, group, key, 0, i)).ToArray()));
     }
 
     /// <summary>

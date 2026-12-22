@@ -201,6 +201,41 @@ public sealed partial class AppearanceViewModel
         }
     }
 
+    /// <summary>发光的颜色。颜色跟随用户配色或已改过配色时，光就是背景颜色，不单独列出。</summary>
+    public bool MaterialGlows => HasMaterial && SceneOwnsColors && RecoloredKey == null && _scene!.GlowColor(MaterialSlot) != null;
+    public string MaterialGlowColor => HasMaterial ? _scene!.GlowColor(MaterialSlot) ?? "#FFFFFF" : "#FFFFFF";
+
+    /// <summary>改过场景配色的部位引擎不画渐变。</summary>
+    public bool MaterialCanGradient => HasMaterial && RecoloredKey == null;
+    public bool MaterialHasGradient
+    {
+        get => MaterialCanGradient && _scene!.Gradient(MaterialSlot) != null;
+        set
+        {
+            if (!MaterialCanGradient) return;
+            string from = SceneFollowsColors
+                ? MaterialSlot == SceneDocument.Selected ? DisplayColors.HighlightBackground : DisplayColors.PanelBackground
+                : _scene!.MainColor(MaterialSlot);
+            SetShape(value == MaterialHasGradient, (s, slot) => s.SetGradient(slot, value, from[..7]));
+        }
+    }
+
+    public string MaterialGradientColor => HasMaterial ? _scene!.Gradient(MaterialSlot)?.Color ?? "#FFFFFF" : "#FFFFFF";
+
+    public double MaterialGradientAngle
+    {
+        get => HasMaterial ? Math.Round(_scene!.Gradient(MaterialSlot)?.Angle ?? 0) : 0;
+        set => SetShape(double.IsNaN(value) || value == MaterialGradientAngle, (s, slot) => s.SetGradientAngle(slot, value));
+    }
+
+    public void SetMaterialColor(bool gradient, string hex)
+    {
+        if (Models.AppearanceHex.Normalize(hex) is not { Length: >= 7 } c) return;
+        c = c[..7];
+        if (gradient) SetShape(!MaterialHasGradient || c.Equals(MaterialGradientColor, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetGradientColor(slot, c));
+        else SetShape(!MaterialGlows || c.Equals(MaterialGlowColor, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetGlowColor(slot, c));
+    }
+
     // ---------------------------------------------------------------- 形状和描边
 
     public bool ShapeChamfer
@@ -264,7 +299,8 @@ public sealed partial class AppearanceViewModel
     {
         nameof(HasMaterialSlots), nameof(MaterialSlotNames), nameof(MaterialSlotIndex), nameof(MaterialShown), nameof(MaterialEditable),
         nameof(MaterialDetails), nameof(MaterialIndex), nameof(MaterialSmooth), nameof(MaterialThickness), nameof(MaterialGrain), nameof(MaterialMetal),
-        nameof(MaterialGlow), nameof(MaterialOpacity), nameof(ShapeChamfer), nameof(ShapeElevation), nameof(ShapeCanLift), nameof(ShapeLift),
+        nameof(MaterialGlow), nameof(MaterialGlows), nameof(MaterialGlowColor), nameof(MaterialCanGradient), nameof(MaterialHasGradient),
+        nameof(MaterialGradientColor), nameof(MaterialGradientAngle), nameof(MaterialOpacity), nameof(ShapeChamfer), nameof(ShapeElevation), nameof(ShapeCanLift), nameof(ShapeLift),
         nameof(HasOutline), nameof(OutlineWidth), nameof(OutlineOpacity), nameof(OutlineFrom), nameof(OutlineTo), nameof(OutlineCanFlow),
         nameof(OutlineSpeed), nameof(DisplayColors), nameof(SceneMoves), nameof(HasMotionSettings), nameof(NoMotionSettings), nameof(SceneDraft),
     };

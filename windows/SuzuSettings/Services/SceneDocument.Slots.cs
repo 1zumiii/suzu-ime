@@ -139,6 +139,85 @@ public sealed partial class SceneDocument
         }
     }
 
+    /// <summary>看上去的主色：发光的材质取光的颜色。</summary>
+    public string MainColor(string slot) => GlowColor(slot) ?? Hex(Material(slot), "base") ?? "#FFFFFF";
+
+    /// <summary>自发光的颜色，不发光时为 null。</summary>
+    public string? GlowColor(string slot) => Hex(Material(slot)?["emission"] as JsonObject, "color");
+
+    public void SetGlowColor(string slot, string hex)
+    {
+        if (GlowColor(slot) != null && OwnMaterial(slot)?["emission"] is JsonObject e) Set(e, "color", hex);
+    }
+
+    /// <summary>渐变的另一端看上去的颜色和方向；没有渐变时为 null。发光的材质看到的是光的颜色。</summary>
+    public (string Color, double Angle)? Gradient(string slot) =>
+        Material(slot)?["gradient"] is JsonObject g
+            ? (Hex(g["emission"] as JsonObject, "color") ?? Hex(g, "base") ?? GlowColor(slot) ?? Hex(Material(slot), "base") ?? "#FFFFFF", Read(g, "angle", 0))
+            : null;
+
+    /// <summary>打开渐变：另一端先用 color 压暗的颜色。</summary>
+    public void SetGradient(string slot, bool on, string color)
+    {
+        if (on == (Gradient(slot) != null) || OwnMaterial(slot) is not { } m) return;
+        Set(m, "gradient", on ? new JsonObject { ["base"] = Darker(color), ["angle"] = 90 } : null);
+        if (on) SetGradientColor(slot, Darker(color));
+    }
+
+    public void SetGradientColor(string slot, string hex)
+    {
+        if (Gradient(slot) == null || OwnMaterial(slot) is not { } m || m["gradient"] is not JsonObject g) return;
+        if (m["emission"] is JsonObject glow)
+        {
+            Set(g, "emission", new JsonObject { ["color"] = hex, ["intensity"] = Read(g["emission"] as JsonObject ?? glow, "intensity", 1) });
+            Set(g, "base", Darker(hex));
+        }
+        else
+        {
+            Set(g, "base", hex);
+        }
+    }
+
+    public void SetGradientAngle(string slot, double angle)
+    {
+        if (Gradient(slot) != null && OwnMaterial(slot)?["gradient"] is JsonObject g) Set(g, "angle", angle);
+    }
+
+    // ---------------------------------------------------------------- 整个场景
+
+    /// <summary>场景要求的排版模板，空为用户的设置。</summary>
+    public string Template
+    {
+        get => _root["template"] is JsonValue v && v.TryGetValue(out string? s) ? s : "";
+        set => Set(_root, "template", value.Length == 0 ? null : value);
+    }
+
+    /// <summary>环境光。没写时引擎按没有环境光处理。</summary>
+    public string AmbientColor
+    {
+        get => Hex(_root["ambient"] as JsonObject, "color") ?? "#FFFFFF";
+        set => SetAmbient("color", value);
+    }
+
+    public double AmbientIntensity
+    {
+        get => _root["ambient"] is JsonObject a ? Read(a, "intensity", 1) : 0;
+        set => SetAmbient("intensity", value);
+    }
+
+    private void SetAmbient(string key, JsonNode value)
+    {
+        if (_root["ambient"] is not JsonObject a) _root["ambient"] = a = new JsonObject { ["color"] = "#FFFFFF", ["intensity"] = 0 };
+        Set(a, key, value);
+    }
+
+    /// <summary>泛光，0～1。</summary>
+    public double Glare
+    {
+        get => Read(_root, "glare", 0);
+        set => Set(_root, "glare", value > 0 ? value : null);
+    }
+
     // ---------------------------------------------------------------- 灯光
 
     /// <summary>
@@ -180,7 +259,10 @@ public sealed partial class SceneDocument
     }
 
     private static double Read(JsonObject? o, string key, double fallback) =>
-        o?[key] is JsonValue v && v.TryGetValue(out double d) ? d : fallback;
+        Real(o?[key]) ?? fallback;
+
+    private static string? Hex(JsonObject? o, string key) =>
+        o?[key] is JsonValue v && v.TryGetValue(out string? s) && s.Length >= 7 ? s[..7] : null;
 
     private static string Darker(string hex) =>
         "#" + string.Concat(Enumerable.Range(0, 3).Select(i => ((int)(Convert.ToInt32(hex.Substring(1 + i * 2, 2), 16) * 0.35)).ToString("X2")));

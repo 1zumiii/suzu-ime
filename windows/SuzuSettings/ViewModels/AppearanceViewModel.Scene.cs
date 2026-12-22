@@ -135,9 +135,60 @@ public sealed partial class AppearanceViewModel
         set => SetNumber("scene_speed", value / 100);
     }
 
+    // ---------------------------------------------------------------- 排版和氛围
+
+    private static readonly string[] SceneTemplates = { "", "classic", "pill", "card_grid", "minimal_inline" };
+
+    /// <summary>排版样式：0 默认，1 常规，2 胶囊，3 独立卡片，4 极简。</summary>
+    public int SceneTemplateIndex
+    {
+        get => Math.Max(0, Array.IndexOf(SceneTemplates, _scene?.Template ?? ""));
+        set
+        {
+            if (value >= 0 && value < SceneTemplates.Length) SetWhole(value == SceneTemplateIndex, s => s.Template = SceneTemplates[value]);
+        }
+    }
+
+    public string SceneAmbientColor => _scene?.AmbientColor ?? "#FFFFFF";
+
+    public void SetSceneAmbientColor(string hex)
+    {
+        if (AppearanceHex.Normalize(hex) is not { Length: >= 7 } c) return;
+        SetWhole(c[..7].Equals(SceneAmbientColor, StringComparison.OrdinalIgnoreCase), s => s.AmbientColor = c[..7]);
+    }
+
+    public double SceneAmbientPercent
+    {
+        get => Math.Round((_scene?.AmbientIntensity ?? 0) * 100);
+        set => SetWhole(double.IsNaN(value) || value == SceneAmbientPercent, s => s.AmbientIntensity = Math.Round(value / 100, 4));
+    }
+
+    public double SceneGlarePercent
+    {
+        get => Math.Round((_scene?.Glare ?? 0) * 100);
+        set => SetWhole(double.IsNaN(value) || value == SceneGlarePercent, s => s.Glare = Math.Round(value / 100, 4));
+    }
+
+    private void SetWhole(bool same, Action<SceneDocument> change)
+    {
+        if (same || !SceneEditable) return;
+        EditScene(change);
+        NotifyWhole();
+        OnPropertyChanged(nameof(SceneDraft));
+    }
+
+    private void NotifyWhole()
+    {
+        OnPropertyChanged(nameof(SceneTemplateIndex));
+        OnPropertyChanged(nameof(SceneAmbientColor));
+        OnPropertyChanged(nameof(SceneAmbientPercent));
+        OnPropertyChanged(nameof(SceneGlarePercent));
+    }
+
     private void NotifyScene()
     {
         SyncScene();
+        NotifyWhole();
         OnPropertyChanged(nameof(SceneEditable));
         OnPropertyChanged(nameof(SceneIsOwn));
         RebuildStructure();

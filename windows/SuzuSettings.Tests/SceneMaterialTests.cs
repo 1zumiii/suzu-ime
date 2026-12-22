@@ -155,6 +155,40 @@ public sealed class SceneMaterialTests : IDisposable
     }
 
     [Fact]
+    public async Task Gradients_start_from_the_colour_on_screen_and_follow_the_glow()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.SetColor("panel_bg", "#6080A0");
+        vm.NewScene();
+        vm.Select(new(CanvasElement.Panel));
+        Assert.True(vm.MaterialCanGradient && !vm.MaterialHasGradient && !vm.MaterialGlows);
+        vm.MaterialHasGradient = true;
+        Assert.Equal(("#212C38", 90), (vm.MaterialGradientColor, vm.MaterialGradientAngle));
+        vm.SetMaterialColor(gradient: true, "#FF8800");
+        vm.MaterialGradientAngle = 25;
+        Assert.Equal(("#FF8800", 25.0), Doc(vm).Gradient("panel")!.Value);
+        // 开始发光后，看到的是光的颜色
+        vm.MaterialGlow = 100;
+        Assert.Equal("#FF8800", vm.MaterialGradientColor);
+        vm.SetMaterialColor(gradient: true, "#A855F7");
+        vm.MaterialGlow = 0;
+        Assert.Equal("#A855F7", vm.MaterialGradientColor);
+        vm.MaterialHasGradient = false;
+        Assert.DoesNotContain("gradient", vm.SceneDraft.Text);
+
+        // 场景自己的颜色：可以单独改光的颜色；改过配色后引擎不画渐变，不列出
+        vm = await LoadAsync(("scene_theme", "cards"));
+        vm.Select(new(CanvasElement.Highlight));
+        Assert.Equal((true, "#35CDF7", "#A855F7"), (vm.MaterialGlows, vm.MaterialGlowColor, vm.MaterialGradientColor));
+        vm.SetMaterialColor(gradient: false, "#35cdf7");
+        Assert.False(vm.SceneIsOwn);
+        vm.SetMaterialColor(gradient: false, "#00FF00");
+        Assert.Equal(("#00FF00", "#A855F7", "#00FF00"), (vm.MaterialGlowColor, vm.MaterialGradientColor, vm.DisplayColors.HighlightBackground));
+        vm.SetColor("highlight_bg", "#FF0000");
+        Assert.False(vm.MaterialGlows || vm.MaterialCanGradient);
+    }
+
+    [Fact]
     public async Task Scenes_with_several_boards_edit_one_at_a_time()
     {
         AppearanceViewModel vm = await LoadAsync(("scene_theme", "cards"));

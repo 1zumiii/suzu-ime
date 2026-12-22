@@ -43,6 +43,17 @@ public sealed partial class AppearanceInspector : UserControl
         if (sender is ColorSwatchButton swatch) ViewModel?.SetColor(swatch.Key, hex);
     }
 
+    private void Ambient_ColorPicked(object? sender, string hex) => ViewModel?.SetSceneAmbientColor(hex);
+
+    private void Material_ColorPicked(object? sender, string hex)
+    {
+        if (sender is ColorSwatchButton swatch) ViewModel?.SetMaterialColor(swatch.Key == "gradient", hex);
+    }
+
+    private void CenterX_Click(object sender, RoutedEventArgs e) => ViewModel?.CenterPart(0);
+
+    private void CenterY_Click(object sender, RoutedEventArgs e) => ViewModel?.CenterPart(1);
+
     private void PartColor_ColorPicked(object? sender, string hex) => ViewModel?.SetPartColor(hex);
 
     private void Outline_ColorPicked(object? sender, string hex)

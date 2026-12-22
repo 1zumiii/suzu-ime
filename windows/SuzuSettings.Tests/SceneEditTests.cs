@@ -184,6 +184,87 @@ public sealed class SceneEditTests : IDisposable
         Assert.False(vm.UndoCommand.CanExecute(null));
     }
 
+    [Fact]
+    public async Task Parts_can_pulse_sway_and_centre_and_keep_what_the_scene_wrote()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.Select(new(CanvasElement.ScenePart, Main));
+        Assert.False(vm.PartPulses || vm.PartSways);
+        vm.PartPulses = false;
+        Assert.False(vm.SceneIsOwn);
+
+        vm.PartPulses = true;
+        Assert.Equal((35, 3), (vm.PartPulseAmount, vm.PartPulsePeriod));
+        vm.PartPulseAmount = 60;
+        vm.PartSways = true;
+        Assert.True(vm.PartSwaysByRatio && !vm.PartSwaysByDistance && vm.SceneMoves);
+        vm.PartSwayX = -20;
+        await vm.PendingSave;
+        SceneDocument s = Saved();
+        Assert.Equal(0.6, s.MoveNumber(Main, "pulse", "amount", 0));
+        Assert.Equal((-0.2, 0.1, 3.5), (s.MoveNumber(Main, "motion", "amplitude", 0, 0), s.MoveNumber(Main, "motion", "amplitude", 0, 1), s.MoveNumber(Main, "motion", "period", 0)));
+        vm.PartPulses = false;
+        await vm.PendingSave;
+        Assert.False(Saved().Has(Main, "pulse"));
+
+        // 改周期时，场景里写的相位等其他项不动
+        SceneDocument kept = SceneDocument.Parse("a", """{"halos":[{"pulse":{"amount":0.4,"period":6,"phase":90},"position":[0.2,0],"offset":[5,-6]}]}""")!;
+        var halo = new ScenePartId(ScenePartKind.Halo, 0);
+        kept.SetMoveNumber(halo, "pulse", "period", 4);
+        Assert.Equal((90, 4), (kept.MoveNumber(halo, "pulse", "phase", 0), kept.MoveNumber(halo, "pulse", "period", 0)));
+        kept.Center(halo, 0);
+        Assert.Equal((0.5, 0, -6), (kept.Number(halo, "position", 0, 0), kept.Number(halo, "offset", 0, 0), kept.Number(halo, "offset", 0, 1)));
+        kept.Center(halo, 1);
+        Assert.False(kept.Has(halo, "offset"));
+    }
+
+    [Fact]
+    public async Task Added_parts_show_the_values_they_were_given()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.AddModel("crystal.glb", "晶体");
+        Assert.Equal((36, 12, 40), (vm.PartSize, vm.PartTilt, vm.PartTurn));
+        vm.AddPart(ScenePartKind.Ring);
+        Assert.Equal(-2, vm.PartTilt);
+    }
+
+    [Fact]
+    public async Task Rings_models_and_the_whole_scene_expose_their_details()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.Select(new(CanvasElement.ScenePart, Ring));
+        vm.PartTicks = vm.PartTicks;
+        vm.PartRingGlow = vm.PartRingGlow;
+        vm.SceneTemplateIndex = vm.SceneTemplateIndex;
+        vm.SceneGlarePercent = vm.SceneGlarePercent;
+        vm.SceneAmbientPercent = vm.SceneAmbientPercent;
+        vm.SetSceneAmbientColor(vm.SceneAmbientColor);
+        Assert.False(vm.SceneIsOwn);
+
+        vm.PartCount = 12;
+        vm.PartStart = -90;
+        vm.PartRingGlow = 6;
+        vm.PartTicks = 4;
+        Assert.False(vm.PartHasArc);
+        vm.PartRingGlow = 0;
+        vm.Select(new(CanvasElement.ScenePart, Gem));
+        vm.PartYaw = 30;
+        vm.PartRoll = -45;
+        vm.SceneTemplateIndex = 3;
+        vm.SceneGlarePercent = 20;
+        vm.SceneAmbientPercent = 55;
+        vm.SetSceneAmbientColor("#DDE2FFFF");
+        await vm.PendingSave;
+        SceneDocument s = Saved();
+        Assert.Equal((12, -90, 4, false), (s.Number(Ring, "count", 0), s.Number(Ring, "start", 0), s.Number(Ring, "ticks", 0), s.Has(Ring, "glow")));
+        Assert.Equal((30, -45), (s.Number(Gem, "rotation", 0, 1), s.Number(Gem, "rotation", 0, 2)));
+        Assert.Equal(("card_grid", 0.2, 0.55, "#DDE2FF"), (s.Template, s.Glare, s.AmbientIntensity, s.AmbientColor));
+        vm.SceneTemplateIndex = 0;
+        vm.SceneGlarePercent = 0;
+        Assert.DoesNotContain("template", vm.SceneDraft.Text);
+        Assert.DoesNotContain("glare", vm.SceneDraft.Text);
+    }
+
     /// <summary>滑块绑定后会把值压进自己的范围再写回来，范围容不下就等于擅自改了场景。</summary>
     [Fact]
     public async Task Motion_tracks_never_clamp_the_speed_a_scene_came_with()
