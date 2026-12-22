@@ -434,6 +434,12 @@ struct PipelineSession::Impl final : input::Extension {
         out.cand.comment = e.cand.comment;
         out.cand.end = static_cast<uint32_t>(e.cand.end);
         out.derived = e.origin == pipeline::Origin::Derived || e.cand.type == "formula";
+        if (e.origin == pipeline::Origin::Tool && !e.cand.preedit.empty()) {   // 工具要求只显示编码的后一截
+            const std::string code = code_.substr(session.start());
+            const std::string & tail = e.cand.preedit;
+            if (code.size() > tail.size() && !code.compare(code.size() - tail.size(), std::string::npos, tail))
+                out.cand.hidden = static_cast<uint32_t>(code.size() - tail.size());
+        }
         if (const Converter * t = traditional()) {
             const auto all = t->forms(e.cand.text);
             for (size_t i = all.size(); i-- > 0;) {

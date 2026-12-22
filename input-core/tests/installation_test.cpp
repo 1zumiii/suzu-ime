@@ -38,7 +38,11 @@ int main(int argc, char ** argv) {
     fs::remove_all(root, ec);
 
     // 新装
+#ifdef _WIN32
+    const fs::path a = root / fs::u8path("新装 '引号'");                  // Windows 的文件名里不能有双引号，反斜杠则每个路径都有
+#else
     const fs::path a = root / "新装 \"引号\"";
+#endif
     const std::string ua = a.u8string();
     CHECK(settings::ensure_installation(ua, "铃", "Suzu", "2.4"));
     const std::string id = sync::installation_id(ua), first = read_text(a / "installation.yaml");

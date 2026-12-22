@@ -51,7 +51,7 @@ bool decide_key(const KeyPolicy & p, int key, int mods) {
     if (p.ascii) return false;
     if (p.composing) {
         const int k = plain_key(key);
-        return mods & kModifiers ? shortcut(k, mods) : printable(k) || navigation(k) || k == kCapsLock;
+        return mods & kModifiers ? shortcut(k, mods) : printable(k) || navigation(k);
     }
     if (mods & (kModifiers | kLock)) return false;
     return (is_letter(key) && !(mods & kShift)) || (key >= 0x20 && key < 0x7f && p.keys.find(static_cast<char>(key)) != std::string::npos);
@@ -217,6 +217,7 @@ Output Session::out(bool handled) const {
     v.caret = caret_ - start();
     v.cuts = cuts();
     for (auto & c : v.cuts) c -= start();
+    if (const Candidate * c = highlighted()) v.hidden = std::min(c->hidden, v.caret);
     const size_t size = page_size(), page = hl_ / size, begin = page * size;
     for (size_t i = begin; i < cands_.size() && i < begin + size; i++) {
         v.candidates.push_back(cands_[i].text);
@@ -383,6 +384,16 @@ Output Session::key(int code, int mods) {
     }
     if (mods & kRelease) return out(false);
     shift_alone_ = false;
+    if (code == kCapsLock) {                     // 开大写：丢掉组合，进英文；关大写：回中文。键本身交还系统
+        undoable_ = 0;
+        after_digit_ = false;
+        if (switches_.ascii && !caps_) return out(false);   // 英文是用别的键切的：只管大小写
+        caps_ = !(mods & kLock);                 // kLock 是按下之前的状态
+        clear();
+        Switches s = switches_;
+        s.ascii = caps_;
+        return set_switches(s);
+    }
     const uint64_t undoable = std::exchange(undoable_, 0);
     const bool after_digit = std::exchange(after_digit_, false);
     if (!decide_key(policy(), code, mods)) {
@@ -515,7 +526,7 @@ Output Session::key(int code, int mods) {
     case kSpace:
         return cands_.empty() ? finish_raw() : pick(hl_);
     case kReturn: return finish_raw();
-    case kEscape: case kCapsLock: clear(); return out(true);
+    case kEscape: clear(); return out(true);
     case kDown: goto_candidate(hl_ + 1); return out(true);
     case kUp: if (hl_) goto_candidate(hl_ - 1); return out(true);
     case kPageDown:

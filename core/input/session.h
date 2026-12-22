@@ -51,6 +51,7 @@ struct Snapshot {
     std::string preview;                  // 现在失去焦点会上屏的文字
     uint32_t caret = 0;                   // 光标在 rest 的第几个字节后面；候选只对应光标之前的编码
     std::vector<uint32_t> cuts;           // 按高亮的候选切分，查询的编码里各音节在 rest 里的终点
+    uint32_t hidden = 0;                  // rest 开头有几个字节不显示，不会越过光标
     std::vector<std::string> candidates;  // 当前页
     std::vector<std::string> comments;    // 与 candidates 一一对应，没有注释时为空
     int highlighted = -1;                 // 页内下标；没有候选时为 -1
@@ -81,6 +82,7 @@ struct Candidate {
     bool repaired = false;                // 靠猜一处手误得来
     Typed typed = {};                     // 各音节是怎么打的，选中后用来学习拼写习惯
     std::string plain = {};               // 展示时换过写法（繁体）的，这里是原来的文字；没换过时为空
+    uint32_t hidden = 0;                  // 高亮它时，编码开头有几个字节不显示（计算器的前缀）
 };
 
 // 拼音之外的候选，以及它与覆盖整段编码的拼音候选的先后
@@ -268,6 +270,7 @@ private:
     std::vector<Picked> picked_;
     Switches switches_;
     bool shift_alone_ = false, after_digit_ = false, learning_ = true;
+    bool caps_ = false;                   // 英文是开大写时进的，关大写就回中文
     std::map<char, bool> second_;         // 成对标点下一次打后一半
     bool just_picked_ = false;            // 上一个操作是选词：退格先撤销它
     uint64_t undoable_ = 0;               // 刚上屏的提交号；按过别的键后清零

@@ -337,10 +337,10 @@ SnapshotData Session::snapshot(bool handled) {
     const int32_t picked = utf16_units(v.picked);
     int32_t units = picked, caret = picked;
     size_t cut = 0;
-    for (size_t i = 0; i < v.rest.size(); i++) {
+    for (size_t i = v.hidden; i < v.rest.size(); i++) {
         if (i == v.caret) caret = units;         // 光标贴着前一个音节，不隔着空格
         while (cut < v.cuts.size() && v.cuts[cut] < i) cut++;
-        if (i && cut < v.cuts.size() && v.cuts[cut] == i && v.rest[i] != '\'' && v.rest[i - 1] != '\'') { d.preedit += ' '; units++; }
+        if (i > v.hidden && cut < v.cuts.size() && v.cuts[cut] == i && v.rest[i] != '\'' && v.rest[i - 1] != '\'') { d.preedit += ' '; units++; }
         const unsigned char c = static_cast<unsigned char>(v.rest[i]);
         d.preedit += v.rest[i];
         if ((c & 0xC0) != 0x80) units += c >= 0xF0 ? 2 : 1;

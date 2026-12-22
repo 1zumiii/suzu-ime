@@ -52,12 +52,13 @@ menu: {page_size: 5}
 engine:
   processors: [ascii_composer, speller, punctuator, selector, navigator, express_editor]
   segmentors: [ascii_segmentor, abc_segmentor, punct_segmentor, fallback_segmentor]
-  translators: [punct_translator, script_translator]
+  translators: [punct_translator, script_translator, suzu_native_translator@calc_translator]
 speller: {alphabet: zyxwvutsrqponmlkjihgfedcba, delimiter: " '"}
 punctuator:
   half_shape: {"/": "、", ",": "，"}
   full_shape: {"/": "、", ",": "，"}
 translator: {dictionary: mini, enable_user_dict: true}
+recognizer: {patterns: {calculator: "^cC.+"}}
 llm_rerank: {enabled: false}
 )");
 }
@@ -194,6 +195,12 @@ void test_view(const fs::path & shared, const fs::path & user) {
     b.key(kEsc);
     const SuzuSnapshot * p = nullptr;
     CHECK(suzu_session_page_command(b.s, SUZU_CMD_PAGE_UP, 1, 0, &p) == SUZU_E_INVALID_ARGUMENT);
+    // 计算器：前缀不显示，光标随之前移；回车仍上屏完整的编码
+    v = b.type("cC1+2");
+    CHECK(v.preedit == "1+2" && v.raw == "cC1+2" && v.caret == 3 && v.sel_end == 3 && !v.cands.empty() && v.cands[0] == "3");
+    v = b.cmd(SUZU_CMD_SET_CARET, 1);
+    CHECK(v.preedit == "cC1+2" && v.caret == 1);
+    b.key(kEsc);
     // 按应用的选项；中英文状态跨输入框保持
     CHECK(b.activate("com.example.term").ascii);
     CHECK(!b.key('a').handled);

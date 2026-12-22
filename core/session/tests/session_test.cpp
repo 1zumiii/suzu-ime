@@ -122,6 +122,8 @@ void test_config() {
     CHECK(c.get_list("a/l") == (std::vector<std::string>{"p", "q"}) && c.get_list("a").empty() && c.get_keys("a/l").empty());
     CHECK(session::FlatConfig::parse("k/z=1\nk/b/x=1\nk/b-c=1\nk/b=2\nk/b=3\n").get_keys("k") == (std::vector<std::string>{"z", "b", "b-c"}));
     CHECK(session::FlatConfig::parse("k/b=2\nk/b=3\n").get_int("k/b") == 2);
+    const auto eq = session::FlatConfig::parse("p/+=＋\np/===\nq/==＝\nr/=/@0=a\nr/=/@1=b\n");      // 标点表里键名就是“=”
+    CHECK(eq.get_string("p/=") == "=" && eq.get_string("q/=") == "＝" && eq.get_list("r/=") == (std::vector<std::string>{"a", "b"}));
     CHECK(c.get_keys("a") == (std::vector<std::string>{"b", "c", "l", "t", "d"}));
 }
 

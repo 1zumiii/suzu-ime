@@ -17,7 +17,10 @@ FlatConfig FlatConfig::parse(std::string text) {
     for (size_t p = 0; p < t.size();) {
         const size_t e = std::min(t.find('\n', p), t.size());
         const size_t n = e > p && t[e - 1] == '\r' ? e - p - 1 : e - p;
-        const size_t eq = t.substr(p, n).find('=');
+        const std::string_view line = t.substr(p, n);
+        size_t eq = line.find('=');
+        if (eq != std::string_view::npos && eq && line[eq - 1] == '/')          // 键名本身是“=”（标点表）
+            if (const size_t next = line.find('=', eq + 1); next != std::string_view::npos) eq = next;
         if (eq != std::string_view::npos && eq > 0)
             c.lines_.push_back({static_cast<uint32_t>(p), static_cast<uint32_t>(eq), static_cast<uint32_t>(n)});
         p = e + 1;

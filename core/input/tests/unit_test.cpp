@@ -395,6 +395,21 @@ void test_shift() {
     CHECK(!s.key('c', kControl).handled && !s.key('A', kShift).handled);
 }
 
+void test_caps() {
+    Core core(lexicon(), pinyin());
+    Session s(core);
+    type(s, "nihao");
+    Output o = s.key(kCapsLock, 0);              // 组字中开大写：丢掉编码，进英文，键交还系统
+    CHECK(!o.handled && o.commit.empty() && !o.view.policy.composing && o.view.policy.ascii);
+    CHECK(!s.key('A', kLock).handled && !s.key(kBackspace, kLock).handled);
+    o = s.key(kCapsLock, kLock);
+    CHECK(!o.handled && !o.view.policy.ascii && s.key('n', 0).handled);
+    s.key(kEscape, 0);
+    s.key(kShiftL, 0);
+    s.key(kShiftL, kRelease);                    // 用 Shift 进的英文，关大写后仍是英文
+    CHECK(s.key(kCapsLock, 0).view.policy.ascii && s.key(kCapsLock, kLock).view.policy.ascii);
+}
+
 Options with_punct() {
     Options o;
     o.start_keys = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -702,6 +717,7 @@ int main(int argc, char ** argv) {
     test_promote();
     test_undo_and_receipts();
     test_shift();
+    test_caps();
     test_punct();
     test_extras();
     test_latin();
