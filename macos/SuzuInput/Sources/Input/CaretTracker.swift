@@ -33,6 +33,8 @@ protocol CaretSource: AnyObject {
     func start() -> CaretProbe<Void>
     /// 改为跟随宿主当前的焦点；.value 表示已订阅这个输入框的选区变化，.none 表示当前没有可用的输入框
     func refocus() -> CaretProbe<Void>
+    /// 宿主的辅助功能要叫醒后过一阵才可用（Firefox）：用户移动光标时若还读不到输入框，再找一次
+    var wakesSlowly: Bool { get }
     /// 光标位置（宿主文档的 UTF-16 下标）；有选区时为 .none
     func caret() -> CaretProbe<Int>
     /// 当前选区（含长度为 0 的光标）
@@ -146,14 +148,16 @@ final class CaretTracker: @unchecked Sendable {
     enum Placement: @unchecked Sendable {
         /// 光标动过、焦点换过或已作废
         case moved
-        /// 光标还在原处；矩形读不到时为 nil
-        case placed(CGRect?)
+        /// 光标还在原处；矩形读不到时为 nil。writable：能否直接写入选区（见 CaretSource.canInsert）
+        case placed(CGRect?, writable: Bool)
     }
 
     static let window = 16
     static let failureLimit = 3
     /// 选词后多久之内还可以写入宿主，超过就放弃
     static let replaceWindowMs = 250
+    /// 选词的那个键可能漏进宿主时，等宿主处理完它再动手
+    static let keySettleMs = 40
 
     /// 当前焦点的状态
     private enum Focus {
@@ -347,9 +351,10 @@ final class CaretTracker: @unchecked Sendable {
     /// 替换 range。调用时记下按键代次，并定下截止时间（withinMs 之后）。
     /// 写入前核对会话、暂停状态、焦点、按键代次、截止时间、光标和原文；两步之间再核对一次，并确认选区正是 range。
     /// 任何一项不符都不写入，已经选中时把光标放回原处。done 在执行器上调用。
-    /// 宿主不让直接写入选区时调用 commit，由它像平时上屏一样替换选区；动手前须再调一次传给它的核对
+    /// 宿主不让直接写入选区时调用 commit，由它像平时上屏一样替换选区；动手前须再调一次传给它的核对。
+    /// typed 是选词按的键，只在宿主可能把它也写进文字时传（Qt 5）：稍等宿主处理完，确实漏进去了就连它一起换掉
     func replace(epoch expected: UInt64, caret: Int, range: NSRange, original: String, with word: String,
-                 withinMs: Int = CaretTracker.replaceWindowMs,
+                 typed: String? = nil, withinMs: Int = CaretTracker.replaceWindowMs,
                  commit: (@Sendable (_ stillOwned: @escaping @Sendable () -> Bool) -> Void)? = nil,
                  done: @escaping @Sendable (ReplaceResult) -> Void = { _ in }) {
         let location = range.location, length = range.length
@@ -358,9 +363,11 @@ final class CaretTracker: @unchecked Sendable {
             s.stats.writes += 1
             return s.inputGeneration
         }
-        executor.run { [self] in
+        let work: @Sendable () -> Void = { [self] in
             let check = WriteCheck(epoch: expected, generation: generation, deadline: deadline)
-            let result = write(NSRange(location: location, length: length), caret: caret, original: original,
+            var target = (range: NSRange(location: location, length: length), caret: caret, original: original)
+            if let typed, valid(check) { target = including(typed, target) }
+            let result = write(target.range, caret: target.caret, original: target.original,
                                word: word, check: check, commit: commit)
             shared.withLock {
                 switch result {
@@ -371,6 +378,17 @@ final class CaretTracker: @unchecked Sendable {
             }
             done(result)
         }
+        if typed == nil { executor.run(work) } else { executor.run(afterMs: Self.keySettleMs, work) }
+    }
+
+    /// 按的键已写在光标处时，把它并进要替换的一段；没有漏进去则原样返回
+    private func including(_ typed: String, _ target: (range: NSRange, caret: Int, original: String))
+        -> (range: NSRange, caret: Int, original: String) {
+        let n = typed.utf16.count, offset = target.caret - target.range.location
+        guard offset >= 0, offset <= target.range.length, probe(.caret, source.caret()).value == target.caret + n,
+              probe(.text, source.text(NSRange(location: target.caret, length: n))).value == typed else { return target }
+        let original = (target.original as NSString).replacingCharacters(in: NSRange(location: offset, length: 0), with: typed)
+        return (NSRange(location: target.range.location, length: target.range.length + n), target.caret + n, original)
     }
 
     /// 光标后一个字是汉字时才值得查：核心只查从光标处开始和跨过光标的各段，句尾、标点前查不出东西
@@ -581,6 +599,8 @@ final class CaretTracker: @unchecked Sendable {
             request.done(.skipped)
             return
         }
+        if source.wakesSlowly, !suspended, focus != .pending, !focused || probe(.caret, source.caret()).value == nil,
+           case .value = probe(.refocus, source.refocus()) { focus = .ready }
         switch focus {
         case .ready:
             break
@@ -623,7 +643,7 @@ final class CaretTracker: @unchecked Sendable {
         if rect == nil, caret > 0, !expired(request.ticket) {
             rect = probe(.bounds, source.bounds(NSRange(location: caret - 1, length: 1))).value
         }
-        request.done(discardIfStopped() || expired(request.ticket) ? .moved : .placed(rect))
+        request.done(discardIfStopped() || expired(request.ticket) ? .moved : .placed(rect, writable: source.canInsert()))
     }
 
     private struct WriteCheck {

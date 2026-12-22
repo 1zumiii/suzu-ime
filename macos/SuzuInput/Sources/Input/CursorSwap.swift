@@ -50,8 +50,11 @@ final class AXCaretSource: CaretSource {
     private var observer: AXObserver?
     private var focused: AXUIElement?
 
+    let wakesSlowly: Bool
+
     init(pid: pid_t) {
         self.pid = pid
+        wakesSlowly = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier?.hasPrefix("org.mozilla.") == true
         app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, Self.timeout)
     }
@@ -68,6 +71,11 @@ final class AXCaretSource: CaretSource {
 
     func start() -> CaretProbe<Void> {
         guard AXIsProcessTrusted() else { return .none }
+        if wakesSlowly {
+            // Firefox 平时不开辅助功能，有程序查询应用的角色时才开；没开时焦点只能取到窗口
+            var role: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role)
+        }
         if observer == nil {
             var created: AXObserver?
             let callback: AXObserverCallback = { _, element, notification, refcon in
@@ -242,9 +250,9 @@ final class CaretObserver {
     }
 
     /// 选词时同步调用：按键代次和截止时间从这一刻算起。done 在辅助功能线程上调用
-    func replace(epoch: UInt64, caret: Int, range: NSRange, original: String, with word: String,
+    func replace(epoch: UInt64, caret: Int, range: NSRange, original: String, with word: String, typed: String?,
                  commit: @escaping @MainActor @Sendable () -> Void) {
-        tracker.replace(epoch: epoch, caret: caret, range: range, original: original, with: word, commit: { stillOwned in
+        tracker.replace(epoch: epoch, caret: caret, range: range, original: original, with: word, typed: typed, commit: { stillOwned in
             Task { @MainActor in if stillOwned() { commit() } }
         })
     }
@@ -269,6 +277,7 @@ final class CursorSwapper {
         let originals: [String]              // 各候选替换掉的原文
         let epoch: UInt64                    // 读取时的焦点代次，替换时核对
         let anchor: NSRect?                  // 候选窗锚点（Cocoa 坐标）
+        let writable: Bool                   // 宿主能否直接写入选区；不能时选词按的键可能漏进宿主
     }
 
     private static let readBefore = 40
@@ -347,7 +356,7 @@ final class CursorSwapper {
                     // 核对光标没动，顺便取候选窗锚点；只用整次期限的剩余时间
                     let now = Self.nowMs()
                     guard now < deadline,
-                          case .placed(let rect) = await observer.place(
+                          case .placed(let rect, let writable) = await observer.place(
                               ticket: observer.extend(ticket, ms: min(Self.placeBudgetMs, Int(deadline - now))),
                               epoch: epoch, caret: caret),
                           self.token == current else { return }
@@ -362,7 +371,8 @@ final class CursorSwapper {
                         originals.append(String(String.UnicodeScalarView(scalars[o.start..<o.end])))
                     }
                     let offer = Offer(caret: caret, options: options, ranges: ranges, originals: originals,
-                                      epoch: epoch, anchor: rect.map { CaretObserver.cocoaRect($0) })
+                                      epoch: epoch, anchor: rect.map { CaretObserver.cocoaRect($0) },
+                                      writable: writable)
                     self.offer = offer
                     show(offer)
                 }
@@ -385,13 +395,13 @@ final class CursorSwapper {
     /// 替换第 i 个候选。返回 true 只表示这次选择已处理，不表示宿主已经改动：
     /// 替换交给后台，在截止时间内核对按键代次、焦点、光标和原文后才写入，结果计入 CaretTracker 的计数
     @discardableResult
-    func choose(_ i: Int, observer: CaretObserver?, commit: @escaping @MainActor @Sendable (String) -> Void) -> Bool {
+    func choose(_ i: Int, typed: String?, observer: CaretObserver?, commit: @escaping @MainActor @Sendable (String) -> Void) -> Bool {
         guard let offer, i >= 0, i < offer.options.count else { return false }
         cancel()
         guard let observer else { return false }
         let word = offer.options[i].text
         observer.replace(epoch: offer.epoch, caret: offer.caret, range: offer.ranges[i], original: offer.originals[i],
-                         with: word) { commit(word) }
+                         with: word, typed: offer.writable ? nil : typed) { commit(word) }
         return true
     }
 

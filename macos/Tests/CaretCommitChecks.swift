@@ -40,7 +40,47 @@ enum CaretCommitChecks {
         replace { _ in source.type("错") }
         try check(source.string == "该爽玩了", "A writable host is still written directly")
         try check(results.withLock { $0 } == ["handedOver", "handedOver", "replaced"], "Results tell the two paths apart")
+        // 选词的数字漏进了宿主（Qt 5）：连它一起换掉；没漏进去、漏进去的不是它时分别照常替换和放弃
+        source.setReadOnlySelection(true)
+        func choose(caret: Int, range: NSRange, original: String, leak: String, _ want: String, _ what: String) throws {
+            source.set(text, caret: caret)
+            tracker.replace(epoch: tracker.currentEpoch, caret: caret, range: range, original: original, with: "玩", typed: "1",
+                            withinMs: 5000, commit: { owned in if owned() { source.type("玩") } }) { _ in }
+            source.type(leak)
+            usleep(120_000)
+            queue.sync {}
+            try check(source.string == want, what)
+        }
+        try choose(caret: 2, range: swap, original: "完", leak: "1", "该爽玩了", "A leaked digit is replaced with the word")
+        try choose(caret: 2, range: NSRange(location: 1, length: 2), original: "爽完", leak: "1", "该玩了", "A leaked digit inside the range")
+        try choose(caret: 2, range: swap, original: "完", leak: "", "该爽玩了", "Nothing leaked")
+        try choose(caret: 2, range: swap, original: "完", leak: "2", "该爽2完了", "Other text at the caret stops the replacement")
         tracker.stop()
+        try wake(queue)
+    }
+
+    /// Firefox：激活时辅助功能还没开好，找不到输入框；用户移动光标时再找一次就能读到
+    private static func wake(_ queue: DispatchQueue) throws {
+        for slow in [true, false] {
+            let source = FakeCaretSource(wakesSlowly: slow)
+            source.set("该爽完了", caret: 2)
+            source.answer(refocus: [.none])
+            let changes = OSAllocatedUnfairLock(initialState: 0)
+            let tracker = CaretTracker(source: source, executor: QueueExecutor(queue: queue), inputWindowMs: 0, moved: { _ in },
+                                       focusChanged: { changes.withLock { $0 += 1 } })
+            tracker.start()
+            for _ in 0..<50 where tracker.currentEpoch == 0 { usleep(10_000); queue.sync {} }
+            queue.sync {}
+            let read = OSAllocatedUnfairLock(initialState: "")
+            tracker.readContext(before: 8, after: 8) { r in
+                if case .context(let c) = r { read.withLock { $0 = c.before + "|" + c.after } }
+            }
+            for _ in 0..<3 { queue.sync {} }
+            guard read.withLock({ $0 }) == (slow ? "该爽|完了" : ""), changes.withLock({ $0 }) == 0 else {
+                throw Failure(description: "Looking for the field again, slow=\(slow): \(read.withLock { $0 })")
+            }
+            tracker.stop()
+        }
     }
 }
 
@@ -73,6 +113,9 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
     private let gate = DispatchSemaphore(value: 0)
     let entered = DispatchSemaphore(value: 0)
     var onEvent: ((CaretEvent) -> Void)?
+    let wakesSlowly: Bool
+
+    init(wakesSlowly: Bool = false) { self.wakesSlowly = wakesSlowly }
 
     func set(_ text: String, caret: Int?) {
         let units = Array(text.utf16)

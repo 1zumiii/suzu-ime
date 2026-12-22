@@ -309,7 +309,7 @@ struct FrontendChecks {
         try check(placed.withLock { $0 } == ["moved"] && source.replaced.isEmpty, "Stale results are dropped after a focus change")
         let epoch = tracker.currentEpoch
         tracker.place(epoch: epoch, caret: 6) { p in
-            placed.withLock { if case .placed(let r) = p, r != nil { $0.append("placed") } else { $0.append("moved") } }
+            placed.withLock { if case .placed(let r, _) = p, r != nil { $0.append("placed") } else { $0.append("moved") } }
         }
         tracker.replace(epoch: epoch, caret: 6, range: NSRange(location: 4, length: 2), original: "不对", with: "公园")
         drain()

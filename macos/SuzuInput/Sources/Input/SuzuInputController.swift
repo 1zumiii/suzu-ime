@@ -82,12 +82,12 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         // 光标换词的候选正列着：数字键替换，Esc 收起，其他键收起后照常处理
         if let offer = swapper.offer, event.type == .keyDown {
             if let i = CursorSwapper.digitIndex(event), i < offer.options.count {
-                chooseSwap(i)
+                keepKey(offer); chooseSwap(i, typed: event.characters)
                 SuzuApp.panel.hide()
                 return true
             }
             dismissSwap()
-            if event.keyCode == 53 { return true }
+            if event.keyCode == 53 { keepKey(offer); return true }
         } else if event.type != .flagsChanged {
             swapper.cancel()
         }

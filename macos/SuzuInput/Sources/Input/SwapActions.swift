@@ -33,14 +33,22 @@ extension SuzuInputController {
     }
 
     /// 原文已选中而宿主不让辅助功能写入时，按平时上屏的方式替换选区
-    func chooseSwap(_ index: Int) {
+    func chooseSwap(_ index: Int, typed: String? = nil) {
         let current = activation
-        swapper.choose(index, observer: caretObserver) { [weak self] word in
+        swapper.choose(index, typed: typed, observer: caretObserver) { [weak self] word in
             guard let self, SuzuApp.active === self, self.activation == current, !self.secure,
                   self.snapshot?.composing != true, let host = self.host else { return }
             host.insertText(word, replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
             self.reader?.invalidate()
         }
+    }
+
+    /// 换词面板收下了这个键。Qt 5 的应用（如微信）只看按键期间有没有上屏或组字，都没有就照样把键写进文字，
+    /// 所以当场送一次空的组字
+    func keepKey(_ offer: CursorSwapper.Offer) {
+        guard !offer.writable else { return }
+        host?.setMarkedText("", selectionRange: NSRange(location: 0, length: 0),
+                            replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
     }
 
     /// 作废换词；列着换词面板时一并收起。正在组字（有输入候选）时面板属于输入候选，不动它
