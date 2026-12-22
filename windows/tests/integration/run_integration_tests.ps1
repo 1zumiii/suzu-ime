@@ -458,11 +458,12 @@ translator:
     try {
       $logE2E = Get-Content $srvE2E.Log -Raw
       if ($logE2E -notmatch "core=ready") { throw "E2E SuzuServer core did not become ready:`n$logE2E" }
-      # 核心就绪后 Rime 还在后台部署 mini 方案。没部署完就打字，候选是空的（机器忙时必现）。
-      $prism = Join-Path $e2eRime "build\mini.prism.bin"
+      # 核心就绪后还在后台部署 mini 方案。没部署完就打字，候选是空的（机器忙时必现）。
+      # 旧引擎最后写 prism；新引擎不经 librime，只写合并后的方案。
+      $built = Join-Path $e2eRime $(if ($Engine -eq "hollow") { "build\mini.schema.yaml" } else { "build\mini.prism.bin" })
       $deadline = (Get-Date).AddSeconds(60)
-      while (-not (Test-Path $prism) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
-      if (-not (Test-Path $prism)) { throw "E2E schema 'mini' was not deployed within 60s" }
+      while (-not (Test-Path $built) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+      if (-not (Test-Path $built)) { throw "E2E schema 'mini' was not deployed within 60s" }
       Start-Sleep -Milliseconds 1500
       & $clientX64 $inPipeE2E --desktop-input
       if ($LASTEXITCODE -ne 0) { throw "x64 desktop-input E2E failed with $LASTEXITCODE" }
