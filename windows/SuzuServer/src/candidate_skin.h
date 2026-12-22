@@ -188,7 +188,7 @@ class CandidateSkin {
   std::shared_ptr<AsyncState> async_state_;
 };
 
-// 描边：外框圆角矩形减去按四边粗细内缩的圆角矩形（奇偶填充），与 Mac 的 PanelBorder 相同
+// 描边：外框圆角矩形减去按四边粗细内缩的圆角矩形（奇偶填充）。内侧圆角逐角计算，粗细为 0 的边不画
 void DrawPanelBorder(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* brush,
                      const AppearanceConfig& cfg, float w, float h, float radius, float scale);
 

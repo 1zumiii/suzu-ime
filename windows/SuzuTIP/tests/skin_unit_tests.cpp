@@ -1,7 +1,11 @@
-// 候选框外观解析、个性装饰几何与图片异步解码的单测。不绘制。
+// 候选框外观解析、个性装饰几何与图片异步解码的单测。只有描边会画到内存位图上。
 
 #include <windows.h>
+#include <d2d1.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -557,6 +561,79 @@ void TestCommentSplit() {
   EXPECT(p.marks.empty());
 }
 
+// 把描边画到 200×60 的位图上，返回每个像素的不透明度
+std::vector<uint8_t> DrawBorder(const std::string& json, float radius, float scale = 1.0f) {
+  using Microsoft::WRL::ComPtr;
+  constexpr UINT kW = 200, kH = 60;
+  std::vector<uint8_t> alpha(kW * kH);
+  ComPtr<IWICImagingFactory> wic;
+  ComPtr<ID2D1Factory> d2d;
+  ComPtr<IWICBitmap> bitmap;
+  ComPtr<ID2D1RenderTarget> rt;
+  ComPtr<ID2D1SolidColorBrush> brush;
+  EXPECT(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))));
+  EXPECT(SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf())));
+  if (!wic || !d2d) return alpha;
+  EXPECT(SUCCEEDED(wic->CreateBitmap(kW, kH, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap)));
+  const auto props = D2D1::RenderTargetProperties(
+      D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+  EXPECT(SUCCEEDED(d2d->CreateWicBitmapRenderTarget(bitmap.Get(), props, &rt)));
+  if (!rt) return alpha;
+  EXPECT(SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Black), &brush)));
+  rt->BeginDraw();
+  rt->Clear(D2D1::ColorF(0, 0, 0, 0));
+  DrawPanelBorder(d2d.Get(), rt.Get(), brush.Get(), Parse(json), kW, kH, radius, scale);
+  EXPECT(SUCCEEDED(rt->EndDraw()));
+  std::vector<uint8_t> px(kW * kH * 4);
+  EXPECT(SUCCEEDED(bitmap->CopyPixels(nullptr, kW * 4, static_cast<UINT>(px.size()), px.data())));
+  for (size_t i = 0; i < alpha.size(); ++i) alpha[i] = px[i * 4 + 3];
+  return alpha;
+}
+
+// GitHub #12：只设一条边时，另一头的圆角不应露出描边
+void TestPanelBorderPerSide() {
+  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  const auto max_in = [](const std::vector<uint8_t>& a, int x0, int y0, int x1, int y1) {
+    int m = 0;
+    for (int y = y0; y < y1; ++y) {
+      for (int x = x0; x < x1; ++x) m = std::max<int>(m, a[y * 200 + x]);
+    }
+    return m;
+  };
+  const auto side = [](int t, int r, int b, int l) {
+    return "{\"border_per_side\":true,\"border_top\":" + std::to_string(t) + ",\"border_right\":" + std::to_string(r) +
+           ",\"border_bottom\":" + std::to_string(b) + ",\"border_left\":" + std::to_string(l) + "}";
+  };
+  for (const float radius : {0.0f, 6.0f, 16.0f}) {
+    for (const float scale : {1.0f, 1.25f, 2.0f}) {
+      const float r = radius * scale;
+      const int reach = static_cast<int>(std::ceil((std::max)(r, 4 * scale)));  // 描边最多延伸到这么远
+      auto a = DrawBorder(side(0, 0, 0, 4), r, scale);
+      EXPECT(a[30 * 200 + 1] == 255);
+      EXPECT(max_in(a, reach + 1, 0, 200, 60) <= 2);
+      a = DrawBorder(side(0, 4, 0, 0), r, scale);
+      EXPECT(a[30 * 200 + 198] == 255);
+      EXPECT(max_in(a, 0, 0, 199 - reach, 60) <= 2);
+      a = DrawBorder(side(4, 0, 0, 0), r, scale);
+      EXPECT(a[1 * 200 + 100] == 255);
+      EXPECT(max_in(a, 0, reach + 1, 200, 60) <= 2);
+      a = DrawBorder(side(0, 0, 4, 0), r, scale);
+      EXPECT(a[58 * 200 + 100] == 255);
+      EXPECT(max_in(a, 0, 0, 200, 59 - reach) <= 2);
+    }
+  }
+  // 相邻两条边在拐角处相连，对角不受影响
+  auto a = DrawBorder(side(3, 0, 0, 3), 10);
+  EXPECT(a[4 * 200 + 4] > 200);
+  EXPECT(max_in(a, 180, 40, 200, 60) <= 2);
+  // 四边一样粗：分开设置与统一设置相同，中间是空的
+  a = DrawBorder(side(2, 2, 2, 2), 8);
+  EXPECT(a == DrawBorder("{\"border_width\":2}", 8));
+  EXPECT(a[1 * 200 + 100] == 255 && a[30 * 200 + 198] == 255);
+  EXPECT(max_in(a, 9, 9, 191, 51) == 0);
+  if (SUCCEEDED(com)) CoUninitialize();
+}
+
 int main() {
   TestOldFileCompat();
   TestKeyIsolation();
@@ -564,6 +641,7 @@ int main() {
   TestColors();
   TestRanges();
   TestBorderAndShadowMode();
+  TestPanelBorderPerSide();
   TestDecorationsSwitch();
   TestFrameParts();
   TestBackgroundGeometry();

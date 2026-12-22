@@ -929,6 +929,28 @@ size_t CandidateSkin::WidgetFrameIndex(double elapsed_s) const {
   return skin::AnimationFrameAt(widget_.delays, elapsed_s, next);
 }
 
+namespace {
+
+// 四个角各有横、竖两个半径的圆角矩形，角的顺序为左上、右上、右下、左下
+void AddRoundedFigure(ID2D1GeometrySink* sink, const D2D1_RECT_F& rc, const D2D1_SIZE_F (&c)[4]) {
+  const auto arc = [sink](float x, float y, const D2D1_SIZE_F& size) {
+    sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(x, y), size, 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                  D2D1_ARC_SIZE_SMALL));
+  };
+  sink->BeginFigure(D2D1::Point2F(rc.left + c[0].width, rc.top), D2D1_FIGURE_BEGIN_FILLED);
+  sink->AddLine(D2D1::Point2F(rc.right - c[1].width, rc.top));
+  arc(rc.right, rc.top + c[1].height, c[1]);
+  sink->AddLine(D2D1::Point2F(rc.right, rc.bottom - c[2].height));
+  arc(rc.right - c[2].width, rc.bottom, c[2]);
+  sink->AddLine(D2D1::Point2F(rc.left + c[3].width, rc.bottom));
+  arc(rc.left, rc.bottom - c[3].height, c[3]);
+  sink->AddLine(D2D1::Point2F(rc.left, rc.top + c[0].height));
+  arc(rc.left + c[0].width, rc.top, c[0]);
+  sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+}
+
+}  // namespace
+
 void DrawPanelBorder(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* brush,
                      const AppearanceConfig& cfg, float w, float h, float radius, float scale) {
   float t = 0, r = 0, b = 0, l = 0;
@@ -939,28 +961,37 @@ void DrawPanelBorder(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* b
   l *= scale;
   const float widest = std::max(std::max(t, r), std::max(b, l));
   if (factory == nullptr || !(widest > 0) || w <= 0 || h <= 0) return;
-  const float outer_r = std::min(radius, std::min(w, h) * 0.5f);
-  ID2D1RoundedRectangleGeometry* outer = nullptr;
-  ID2D1RoundedRectangleGeometry* inner = nullptr;
-  const D2D1_ROUNDED_RECT outer_rect =
-      D2D1::RoundedRect(D2D1::RectF(0, 0, w, h), outer_r, outer_r);
-  if (FAILED(factory->CreateRoundedRectangleGeometry(&outer_rect, &outer))) return;
+  const float outer_r = std::max(0.0f, std::min(radius, std::min(w, h) * 0.5f));
   const float iw = w - l - r;
   const float ih = h - t - b;
-  if (iw > 0 && ih > 0) {
-    const float ir = std::max(0.0f, std::min(outer_r - widest, std::min(iw, ih) * 0.5f));
-    const D2D1_ROUNDED_RECT inner_rect = D2D1::RoundedRect(D2D1::RectF(l, t, w - r, h - b), ir, ir);
-    if (FAILED(factory->CreateRoundedRectangleGeometry(&inner_rect, &inner))) inner = nullptr;
+
+  // 内侧每个角按相邻两条边各自的粗细收窄。两边都是 0 时与外框重合，不画出东西；
+  // 四边一样粗时就是普通的圆角描边
+  const auto corner = [outer_r](float side_x, float side_y) {
+    const D2D1_SIZE_F c = D2D1::SizeF(outer_r - side_x, outer_r - side_y);
+    return c.width > 0 && c.height > 0 ? c : D2D1::SizeF(0, 0);
+  };
+  D2D1_SIZE_F inner[4] = {corner(l, t), corner(r, t), corner(r, b), corner(l, b)};
+  const auto fit = [](float room, float used) { return used > room ? room / used : 1.0f; };
+  const float shrink = std::min(std::min(fit(iw, inner[0].width + inner[1].width),
+                                         fit(iw, inner[3].width + inner[2].width)),
+                                std::min(fit(ih, inner[0].height + inner[3].height),
+                                         fit(ih, inner[1].height + inner[2].height)));
+
+  ID2D1PathGeometry* path = nullptr;
+  ID2D1GeometrySink* sink = nullptr;
+  if (SUCCEEDED(factory->CreatePathGeometry(&path)) && SUCCEEDED(path->Open(&sink))) {
+    sink->SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+    const D2D1_SIZE_F o = D2D1::SizeF(outer_r, outer_r);
+    AddRoundedFigure(sink, D2D1::RectF(0, 0, w, h), {o, o, o, o});
+    if (iw > 0 && ih > 0) {
+      for (D2D1_SIZE_F& c : inner) c = D2D1::SizeF(c.width * shrink, c.height * shrink);
+      AddRoundedFigure(sink, D2D1::RectF(l, t, w - r, h - b), inner);
+    }
+    if (SUCCEEDED(sink->Close())) rt->FillGeometry(path, brush, nullptr);
   }
-  ID2D1Geometry* parts[2] = {outer, inner};
-  ID2D1GeometryGroup* group = nullptr;
-  if (SUCCEEDED(factory->CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, parts,
-                                             inner != nullptr ? 2u : 1u, &group))) {
-    rt->FillGeometry(group, brush, nullptr);
-    group->Release();
-  }
-  SafeRelease(inner);
-  SafeRelease(outer);
+  SafeRelease(sink);
+  SafeRelease(path);
 }
 
 PanelClip::PanelClip(ID2D1Factory* factory, ID2D1RenderTarget* rt, float w, float h,
