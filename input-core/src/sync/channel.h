@@ -32,6 +32,15 @@ public:
     virtual bool read_exact(void * buf, size_t n) = 0;
     virtual bool write_all(const void * buf, size_t n) = 0;
     virtual void close() = 0;
+    // 单次读写的上限（毫秒）
+    virtual void set_timeout(int ms) { (void)ms; }
+    // 说完了，体面地断开（最多等 ms 毫秒）
+    virtual void finish(int ms) {
+        (void)ms;
+        close();
+    }
+    // 对方的 IP，不是局域网连接时为空
+    virtual std::string peer_host() const { return {}; }
 };
 
 // TCP。超时为单次读写的上限（毫秒）
@@ -42,12 +51,12 @@ public:
     bool read_exact(void * buf, size_t n) override;
     bool write_all(const void * buf, size_t n) override;
     void close() override;
-    void set_timeout(int ms);
+    void set_timeout(int ms) override;
     // 体面地断开：先关掉发送方向，再把对方已发来的数据读完（最多等 ms 毫秒）才关闭。
     // 直接关闭一个还有没读完数据的连接，Windows 会发 RST，对方还没读到的最后几帧（如 'X'）就被丢掉
-    void finish(int ms);
+    void finish(int ms) override;
     // 对方的 IP（数字形式；IPv4 映射的 IPv6 地址还原成 IPv4），取不到时为空
-    std::string peer_host() const;
+    std::string peer_host() const override;
 
 private:
     intptr_t sock_;

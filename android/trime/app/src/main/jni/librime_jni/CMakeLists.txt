@@ -19,7 +19,7 @@ set(_input_core
   sync/userdb_sync.cpp dicts/install.cpp dicts/user_dicts.cpp util/json_lite.cpp
   # 设备同步（ime-201），只有安卓的 JNI 直接用
   settings/settings_sync.cpp sync/habits_sync.cpp sync/mapping_sync.cpp sync/crypto.cpp sync/store.cpp sync/channel.cpp
-  sync/pack.cpp sync/snapshot_patch.cpp sync/session.cpp sync/service.cpp)
+  sync/packet_stream.cpp sync/pack.cpp sync/snapshot_patch.cpp sync/session.cpp sync/service.cpp)
 list(TRANSFORM _input_core PREPEND "${_src}/")
 
 add_library(rime_jni SHARED

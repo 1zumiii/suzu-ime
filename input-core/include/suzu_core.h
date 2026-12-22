@@ -551,10 +551,11 @@ SUZU_CORE_API SuzuStatus suzu_core_deleted_word_restore_json(SuzuCore *core, con
 
 /* ------------------------------------------------------------------ 设备同步（ime-201，ABI v1 追加） */
 
-/* 局域网里已配对的设备之间同步：词频（Rime 用户词典）双向合并；配置从主机单向整份覆盖连接方。
+/* 已配对的设备之间经蓝牙或局域网同步：词频（Rime 用户词典）双向合并；配置从主机单向整份覆盖连接方。
  * 主机和连接方在配对时由发起方选定，之后不变（要换就重新配对）。
  * 首次配对时两端显示同一个 6 位短码，用户在两端都确认后才互相信任；之后只与信任列表里的设备同步，全程加密。
- * 发现附近设备由前端用系统的 DNS-SD（服务类型 _suzu-sync._tcp）做，这里只用给出的地址与端口。
+ * 局域网：发现附近设备由前端用系统的 DNS-SD（服务类型 _suzu-sync._tcp）做，这里只用给出的地址与端口。
+ * 蓝牙：扫描、广播、连接由前端做，每接上一台调用 suzu_sync_link_open，之后只收发包。接着时同步优先走蓝牙。
  *
  * 事件在核心的内部线程上回调，detail 为一层 JSON：
  *   "pair_code"   {"peer","name","platform","code","incoming","role"}  请用户核对短码后调用 suzu_sync_confirm
@@ -564,7 +565,9 @@ SUZU_CORE_API SuzuStatus suzu_core_deleted_word_restore_json(SuzuCore *core, con
  *   "sync_progress" {"peer","stage"}                           prepare / transfer / merge / wait
  *   "synced"      {"peer","ok","error","note","userdb_sent","userdb_received","config_sent","config_received",
  *                  "config_applied"}                             config_applied 为写入的配置项（JSON 数组的字符串），
- *                                                                非 "[]" 时前端按设置页的规则决定是否重新部署 */
+ *                                                                非 "[]" 时前端按设置页的规则决定是否重新部署
+ *   "link"        {"peer","name","platform","up"}               蓝牙接上（up 为 true）或断开了一台设备，不一定已配对。
+ *                                                                断开时只有 peer 和 up */
 typedef struct SuzuSync SuzuSync;
 typedef void (*SuzuSyncCallback)(void *user_data, const char *event, const char *detail_json);
 
@@ -583,15 +586,41 @@ SUZU_CORE_API SuzuStatus suzu_sync_identity_json(SuzuSync *sync, char **out_json
 SUZU_CORE_API SuzuStatus suzu_sync_peers_json(SuzuSync *sync, char **out_json);
 /* 向对方发起配对，后台进行，结果见事件。as_host 为真时本机做主机（本机的配置同步给对方），否则对方做主机。 */
 SUZU_CORE_API SuzuStatus suzu_sync_pair(SuzuSync *sync, const char *host, int32_t port, bool as_host);
+/* 向蓝牙已接上的设备（见 "link" 事件）发起配对，其余同 suzu_sync_pair。没接上时返回 SUZU_E_NOT_FOUND。 */
+SUZU_CORE_API SuzuStatus suzu_sync_pair_linked(SuzuSync *sync, const char *peer_id, bool as_host);
 /* 用户核对短码后确认或拒绝。没有等待确认的配对时返回 SUZU_E_NOT_FOUND。 */
 SUZU_CORE_API SuzuStatus suzu_sync_confirm(SuzuSync *sync, const char *peer_id, bool accept);
-/* 立即与已配对设备同步，结果见 "synced" 事件。依次尝试给定地址、上次连通的地址和已知的 .local 主机名。
+/* 立即与已配对设备同步，结果见 "synced" 事件。蓝牙接着就用蓝牙，否则依次尝试给定地址、上次连通的地址和已知的 .local 主机名。
  * 没有可用地址时返回 SUZU_E_NOT_FOUND。 */
 SUZU_CORE_API SuzuStatus suzu_sync_now(SuzuSync *sync, const char *peer_id, const char *host, int32_t port);
 /* 修改同步内容：{"userdb": bool, "config": bool}，只改给出的项；config 只有主机能改，连接方改返回 SUZU_E_VALIDATION。 */
 SUZU_CORE_API SuzuStatus suzu_sync_set_peer(SuzuSync *sync, const char *peer_id, const char *prefs_json);
 /* 取消配对：从信任列表删掉，之后对方连不进来。 */
 SUZU_CORE_API SuzuStatus suzu_sync_forget(SuzuSync *sync, const char *peer_id);
+
+/* 一条蓝牙连接。只在同步页打开时扫描、广播和连接，任一端离开就断开。
+ * 服务 7062DE7D-EDB9-4225-A2E3-C54371B9714C，两个特征都不要求加密，不做系统配对：
+ *   3EA2051B-9A9B-47B3-A120-DC1ED327CCB1  中心 → 外设，无响应写
+ *   FC49797B-D17A-431C-AA87-F11A28C2C029  外设 → 中心，通知
+ * 中心订阅通知后两端各开一条。包的格式见 input-core/src/sync/packet_stream.h，前端原样收发，不用解析。 */
+typedef struct SuzuSyncLink SuzuSyncLink;
+#define SUZU_SYNC_LINK_DUPLICATE 6   /* closed 的原因：两台设备之间已有另一条连接，一分钟内不要再连这个地址 */
+/* 送出一个包，不能阻塞：返回 1 已交给系统；0 系统队列已满，腾出后调用 suzu_sync_link_ready；-1 链路断了。 */
+typedef int32_t (*SuzuSyncLinkSend)(void *user_data, const uint8_t *data, int32_t size);
+/* 连接用完了，恰好回调一次，之后不再用 user_data。中心收到后立即断开；还在同步页时，可以重新连。
+ * reason 见 packet_stream.h 的 LinkClose。与 send 一样在核心的内部线程上回调，不能在里面等 suzu_sync_destroy。 */
+typedef void (*SuzuSyncLinkClosed)(void *user_data, int32_t reason);
+/* central：本机是中心。max_packet：协商后一个包最多多少字节（至少 20，Windows 为 MaxPduSize - 3，且不超过 512）。 */
+SUZU_CORE_API SuzuStatus suzu_sync_link_open(SuzuSync *sync, bool central, int32_t max_packet, SuzuSyncLinkSend send,
+                                             SuzuSyncLinkClosed closed, void *user_data, SuzuSyncLink **out);
+/* 能收发后调用，此后才会回调 send。 */
+SUZU_CORE_API void suzu_sync_link_start(SuzuSyncLink *link);
+SUZU_CORE_API void suzu_sync_link_packet(SuzuSyncLink *link, const uint8_t *data, int32_t size);
+SUZU_CORE_API void suzu_sync_link_ready(SuzuSyncLink *link);
+/* 离开同步页（link_down 为 false，会先告诉对方）或链路已断（true）。之后仍要等 closed。 */
+SUZU_CORE_API void suzu_sync_link_close(SuzuSyncLink *link, bool link_down);
+/* 释放句柄，在 closed 之后调用；suzu_sync_destroy 之后也可以。 */
+SUZU_CORE_API void suzu_sync_link_free(SuzuSyncLink *link);
 
 /* ------------------------------------------------------------------ 候选框图片（背景与挂件，ABI v1 追加，不需要核心实例） */
 

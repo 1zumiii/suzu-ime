@@ -144,6 +144,10 @@ private:
 
 }  // namespace
 
+struct SuzuSyncLink {
+    std::shared_ptr<sy::PacketStream> stream;
+};
+
 struct SuzuSync {
     std::unique_ptr<DesktopHost> host;
     std::unique_ptr<sy::Service> service;
@@ -200,6 +204,48 @@ extern "C" SuzuStatus suzu_sync_pair(SuzuSync * sync, const char * host, int32_t
     std::string err;
     return sync->service->pair(host, port, as_host, &err) ? SUZU_OK : SUZU_E_NOT_READY;
 }
+
+extern "C" SuzuStatus suzu_sync_pair_linked(SuzuSync * sync, const char * peer_id, bool as_host) {
+    if (!sync || !peer_id) return SUZU_E_INVALID_ARGUMENT;
+    std::string err;
+    return sync->service->pair_linked(peer_id, as_host, &err) ? SUZU_OK : SUZU_E_NOT_FOUND;
+}
+
+extern "C" SuzuStatus suzu_sync_link_open(SuzuSync * sync, bool central, int32_t max_packet, SuzuSyncLinkSend send,
+                                          SuzuSyncLinkClosed closed, void * user_data, SuzuSyncLink ** out) {
+    if (out) *out = nullptr;
+    if (!sync || !send || !closed || !out || max_packet < static_cast<int32_t>(sy::PacketStream::kMinPacket)) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        auto link = std::make_unique<SuzuSyncLink>();
+        link->stream = sync->service->open_link(
+            central, static_cast<size_t>(max_packet),
+            [send, user_data](const uint8_t * p, size_t n) { return send(user_data, p, static_cast<int32_t>(n)); },
+            [closed, user_data](sy::LinkClose why) { closed(user_data, static_cast<int32_t>(why)); });
+        if (!link->stream) return SUZU_E_NOT_READY;
+        *out = link.release();
+        return SUZU_OK;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" void suzu_sync_link_start(SuzuSyncLink * link) {
+    if (link) link->stream->start();
+}
+
+extern "C" void suzu_sync_link_packet(SuzuSyncLink * link, const uint8_t * data, int32_t size) {
+    if (link && data && size > 0) link->stream->on_packet(data, static_cast<size_t>(size));
+}
+
+extern "C" void suzu_sync_link_ready(SuzuSyncLink * link) {
+    if (link) link->stream->on_ready();
+}
+
+extern "C" void suzu_sync_link_close(SuzuSyncLink * link, bool link_down) {
+    if (link) link->stream->close(link_down ? sy::LinkClose::Down : sy::LinkClose::Cancelled);
+}
+
+extern "C" void suzu_sync_link_free(SuzuSyncLink * link) { delete link; }
 
 extern "C" SuzuStatus suzu_sync_confirm(SuzuSync * sync, const char * peer_id, bool accept) {
     if (!sync || !peer_id) return SUZU_E_INVALID_ARGUMENT;

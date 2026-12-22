@@ -1,4 +1,6 @@
 // 设备同步模块单元测试（ime-201）：配置同步、词典快照、加密通道、习惯合并与服务状态机。
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -278,6 +280,7 @@ public:
         *applied = "[\"llm_rerank/typo\"]";
         return true;
     }
+    void set(std::string s) { snap_ = std::move(s); }   // 调用方持 mu
     std::mutex mu;
     int exports = 0;
     std::string got_peer;
@@ -1005,6 +1008,336 @@ void test_sync_service() {
 
 
 // Store::update 在锁内读改写：已解除配对或公钥不符时不写回（防止同步收尾用旧副本撤销“解除配对”）
+namespace sync_test {
+
+// 假的蓝牙链路，一个方向一条。像系统那样一次只收一个包，送到对方后才在自己的线程上回调“可以再发”
+class Wire {
+public:
+    explicit Wire(std::function<void(const uint8_t *, size_t)> deliver, std::function<void()> ready)
+        : deliver_(std::move(deliver)), ready_(std::move(ready)), th_([this] { run(); }) {}
+    ~Wire() { stop(); }
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            quit_ = true;
+        }
+        cv_.notify_all();
+        if (th_.joinable()) th_.join();
+    }
+    int send(const uint8_t * p, size_t n) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (down) return -1;
+        if (full_) return 0;
+        packet_.assign(reinterpret_cast<const char *>(p), n);
+        largest = std::max(largest, n);
+        full_ = true;
+        count++;
+        cv_.notify_all();
+        return 1;
+    }
+    std::atomic<int> count{0}, drop_at{-1}, cut_at{-1};
+    std::function<void()> on_cut;
+    std::atomic<bool> down{false};
+    size_t largest = 0;
+
+private:
+    void run() {
+        std::unique_lock<std::mutex> lk(mu_);
+        while (true) {
+            cv_.wait(lk, [&] { return full_ || quit_; });
+            if (quit_) return;
+            const std::string p = packet_;
+            const bool lost = down || count == drop_at, cut = count == cut_at;
+            lk.unlock();
+            if (cut) on_cut();
+            if (!lost) deliver_(reinterpret_cast<const uint8_t *>(p.data()), p.size());
+            lk.lock();
+            full_ = false;
+            lk.unlock();
+            ready_();
+            lk.lock();
+        }
+    }
+    std::function<void(const uint8_t *, size_t)> deliver_;
+    std::function<void()> ready_;
+    std::mutex mu_;
+    std::condition_variable cv_;
+    std::string packet_;
+    bool full_ = false, quit_ = false;
+    std::thread th_;
+};
+
+// 两个字节流接在一对 Wire 上
+struct StreamPair {
+    std::shared_ptr<sy::PacketStream> a, b;
+    std::unique_ptr<Wire> ab, ba;
+    explicit StreamPair(size_t packet = 244) {
+        a = std::make_shared<sy::PacketStream>(packet, [this](const uint8_t * p, size_t n) { return ab->send(p, n); });
+        b = std::make_shared<sy::PacketStream>(packet, [this](const uint8_t * p, size_t n) { return ba->send(p, n); });
+        wire();
+    }
+    void wire() {
+        ab = std::make_unique<Wire>([s = b](const uint8_t * p, size_t n) { s->on_packet(p, n); }, [s = a] { s->on_ready(); });
+        ba = std::make_unique<Wire>([s = a](const uint8_t * p, size_t n) { s->on_packet(p, n); }, [s = b] { s->on_ready(); });
+    }
+    ~StreamPair() {
+        for (auto & s : {a, b}) {
+            s->close(sy::LinkClose::Normal);
+            s->join(1000);
+        }
+        ab->stop();
+        ba->stop();
+    }
+};
+
+// 两台设备接上蓝牙：central 是中心
+struct Radio {
+    std::shared_ptr<sy::PacketStream> a, b;
+    std::unique_ptr<Wire> ab, ba;
+    std::atomic<int> closed_a{-1}, closed_b{-1};
+    Radio(sy::Service & central, sy::Service & peripheral) {
+        a = central.open_link(true, 244, [this](const uint8_t * p, size_t n) { return ab->send(p, n); },
+                              [this](sy::LinkClose w) { closed_a = int(w); });
+        b = peripheral.open_link(false, 244, [this](const uint8_t * p, size_t n) { return ba->send(p, n); },
+                                 [this](sy::LinkClose w) { closed_b = int(w); });
+        if (!a || !b) return;
+        ab = std::make_unique<Wire>([s = b](const uint8_t * p, size_t n) { s->on_packet(p, n); }, [s = a] { s->on_ready(); });
+        ba = std::make_unique<Wire>([s = a](const uint8_t * p, size_t n) { s->on_packet(p, n); }, [s = b] { s->on_ready(); });
+        a->start();
+        b->start();
+    }
+    bool wait_closed(int ms = 5000) {
+        for (int i = 0; i < ms / 10 && (closed_a < 0 || closed_b < 0); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return closed_a >= 0 && closed_b >= 0;
+    }
+    void cut() {
+        ab->down = ba->down = true;
+        a->close(sy::LinkClose::Down);
+        b->close(sy::LinkClose::Down);
+    }
+    ~Radio() {
+        if (a) a->close(sy::LinkClose::Cancelled);
+        if (b) b->close(sy::LinkClose::Cancelled);
+        CHECK(wait_closed());
+    }
+};
+
+}  // namespace sync_test
+
+void test_packet_stream() {
+    g_case = "packet_stream";
+    using namespace sync_test;
+    std::mt19937 rng(7);
+    std::string data(300000, '\0');
+    for (char & c : data) c = char(rng());
+    const auto close_of = [](sy::PacketStream & s) {
+        auto why = sy::LinkClose::Normal;
+        for (int i = 0; i < 500 && !s.closed(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return s.closed(&why) ? int(why) : -1;
+    };
+    for (size_t packet : {size_t(20), size_t(244), size_t(512)}) {   // 两个方向同时传
+        StreamPair p(packet);
+        p.a->start();
+        p.b->start();
+        std::string got_a(data.size(), '\0'), got_b(data.size(), '\0');
+        bool ok[4] = {};
+        std::thread t1([&] { ok[0] = p.a->write_all(data.data(), data.size()); });
+        std::thread t2([&] { ok[1] = p.b->write_all(data.data(), data.size()); });
+        std::thread t3([&] { ok[2] = p.a->read_exact(&got_a[0], got_a.size()); });
+        ok[3] = p.b->read_exact(&got_b[0], got_b.size());
+        t1.join();
+        t2.join();
+        t3.join();
+        CHECK(ok[0] && ok[1] && ok[2] && ok[3]);
+        CHECK(got_a == data && got_b == data);
+        CHECK(p.ab->largest <= packet);
+    }
+    {   // 对方不读：最多发满一个窗口，超时后两边都关闭
+        StreamPair p;
+        p.a->start();
+        p.b->start();
+        p.a->set_timeout(300);
+        CHECK(!p.a->write_all(data.data(), data.size()));
+        CHECK_EQ(close_of(*p.a), int(sy::LinkClose::Stalled));
+        CHECK_EQ(close_of(*p.b), int(sy::LinkClose::Stalled));
+        CHECK(p.ab->count <= 1 + 64 + 1);   // HELLO、窗口、CLOSE
+    }
+    {   // 丢一个包：接收方发现序号不连续，告诉对方后关闭
+        StreamPair p;
+        p.ab->drop_at = 20;
+        p.a->start();
+        p.b->start();
+        std::string got(data.size(), '\0');
+        std::thread t([&] { CHECK(!p.a->write_all(data.data(), data.size())); });
+        CHECK(!p.b->read_exact(&got[0], got.size()));
+        t.join();
+        CHECK_EQ(close_of(*p.a), int(sy::LinkClose::Lost));
+    }
+    {   // 对方说完就关：已送到的仍读得完，之后才失败
+        StreamPair p;
+        p.a->start();
+        p.b->start();
+        CHECK(p.a->write_all("hello", 5));
+        p.a->close(sy::LinkClose::Normal);
+        CHECK_EQ(close_of(*p.b), int(sy::LinkClose::Normal));
+        char got[6] = {};
+        CHECK(p.b->read_exact(got, 5) && std::string(got) == "hello");
+        CHECK(!p.b->read_exact(got, 1));
+        CHECK(!p.a->read_exact(got, 1));
+    }
+    for (auto & bad : {std::string("\x10\x01\x00\x40", 4), std::string("\x7f", 1), std::string("\x02\x00\x00\x00\x05", 5)}) {
+        StreamPair p;   // 原型的版本、不认识的包、确认了没发过的数据
+        p.a->start();
+        p.a->on_packet(reinterpret_cast<const uint8_t *>(bad.data()), bad.size());
+        CHECK_EQ(close_of(*p.a), int(bad[0] == 0x10 ? sy::LinkClose::Version : sy::LinkClose::Protocol));
+    }
+}
+
+void test_sync_link() {
+    g_case = "sync_link";
+    using namespace sync_test;
+    // 词频大一些，让会话要传一会儿
+    std::string big = "snapshot-of-A";
+    std::mt19937 rng(3);
+    for (int i = 0; i < 40000; i++) big += char('a' + rng() % 26);
+    const fs::path da = fresh_dir("link_a"), db = fresh_dir("link_b");
+    FakeHost ha(big, R"({"llm_rerank/typo":false})"), hb("snapshot-of-B", "{}");
+    Events ea, eb;
+    sy::Service pc(da.u8string(), {"PC", "windows"}, ha, ea.emit());       // 中心，不监听局域网
+    sy::Service mac(db.u8string(), {"Mac", "macos"}, hb, eb.emit());       // 外设
+    std::string err;
+    const std::string id_a = field(pc.identity_json(), "id"), id_b = field(mac.identity_json(), "id");
+    CHECK(!pc.pair_linked(id_b, true, &err));                              // 还没接上
+    auto radio = std::make_unique<Radio>(pc, mac);
+    std::string up = ea.wait("link");
+    CHECK_EQ(field(up, "peer"), id_b);
+    CHECK_EQ(field(up, "name"), std::string("Mac"));
+    CHECK_EQ(field(up, "up"), std::string("true"));
+    CHECK_EQ(field(eb.wait("link"), "platform"), std::string("windows"));
+
+    // 1. 外设发起配对；配对后连接还在，接着由中心、外设先后发起同步
+    CHECK(!pc.sync_now("nobody", "", 0, &err));
+    CHECK(mac.pair_linked(id_a, false, &err));
+    const std::string ca = ea.wait("pair_code"), cb = eb.wait("pair_code");
+    CHECK(!ca.empty() && field(ca, "code") == field(cb, "code"));
+    CHECK_EQ(field(ca, "incoming"), std::string("true"));
+    CHECK(pc.confirm(id_b, true) && mac.confirm(id_a, true));
+    CHECK(!ea.wait("paired").empty() && !eb.wait("paired").empty());
+    CHECK(pc.peers_json().find("\"addr\":\"\"") != std::string::npos);     // 没有局域网地址，也不误记
+    CHECK(pc.sync_now(id_b, "", 0, &err));
+    CHECK_EQ(field(ea.wait("synced", 1), "ok"), std::string("true"));
+    CHECK_EQ(field(eb.wait("synced", 1), "ok"), std::string("true"));
+    CHECK(hb.got_snap == std::vector<std::string>{big});
+    CHECK(ha.got_snap == std::vector<std::string>{"snapshot-of-B"});
+    CHECK_EQ(hb.got_cfg.size(), (size_t)1);
+    CHECK(mac.sync_now(id_a, "", 0, &err));
+    CHECK_EQ(field(ea.wait("synced", 2), "ok"), std::string("true"));
+    CHECK_EQ(field(eb.wait("synced", 2), "ok"), std::string("true"));
+    CHECK(radio->closed_a < 0 && radio->closed_b < 0);
+
+    // 2. 两边同时点“立即同步”，每次都要各自有结果，连接不断
+    int n = 2;
+    for (int i = 0; i < 20; i++) {
+        const int before_a = ea.count("synced"), before_b = eb.count("synced");
+        std::thread t([&] { std::string e; mac.sync_now(id_a, "", 0, &e); });
+        pc.sync_now(id_b, "", 0, &err);
+        t.join();
+        CHECK_EQ(field(ea.wait("synced", before_a + 1), "ok"), std::string("true"));
+        CHECK_EQ(field(eb.wait("synced", before_b + 1), "ok"), std::string("true"));
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));       // 可能还有对方那一次
+        n = ea.count("synced");
+        CHECK(n == eb.count("synced") && n <= before_a + 2);
+    }
+    for (auto * ev : {&ea, &eb}) {
+        std::lock_guard<std::mutex> lk(ev->mu);
+        for (auto & e : ev->list)
+            if (e.first == "synced") CHECK_EQ(field(e.second, "ok"), std::string("true"));
+    }
+    CHECK(radio->closed_a < 0 && ea.count("link") == 1);
+
+    // 3. 传到一半断了：两边都收到失败，重新接上后能再同步
+    {
+        std::lock_guard<std::mutex> lk(ha.mu);
+        ha.set(big + "2");
+    }
+    radio->ab->on_cut = [r = radio.get()] { r->cut(); };
+    radio->ab->cut_at = radio->ab->count + 60;
+    CHECK(mac.sync_now(id_a, "", 0, &err));
+    CHECK_EQ(field(eb.wait("synced", n + 1), "ok"), std::string("false"));
+    CHECK_EQ(field(ea.wait("synced", n + 1), "ok"), std::string("false"));
+    CHECK_EQ(field(ea.wait("link", 2), "up"), std::string("false"));
+    CHECK(radio->wait_closed());
+    CHECK_EQ(int(radio->closed_a), int(sy::LinkClose::Down));
+    CHECK(!pc.sync_now(id_b, "", 0, &err));                                // 没有连接也没有地址
+    radio = std::make_unique<Radio>(pc, mac);
+    CHECK(!ea.wait("link", 3).empty() && !eb.wait("link", 3).empty());
+    CHECK(mac.sync_now(id_a, "", 0, &err));
+    CHECK_EQ(field(eb.wait("synced", n + 2), "ok"), std::string("true"));
+    CHECK_EQ(hb.got_snap.back(), big + "2");
+
+    // 4. 又来一条连接：中心是同一台时留新的，这台设备不算断开过
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));       // 等上一次同步收尾
+        const int links = ea.count("link");
+        auto second = std::make_unique<Radio>(pc, mac);
+        CHECK(radio->wait_closed());
+        CHECK_EQ(int(radio->closed_a), int(sy::LinkClose::Duplicate));
+        CHECK_EQ(int(radio->closed_b), int(sy::LinkClose::Duplicate));
+        CHECK_EQ(field(ea.wait("link", links + 1), "up"), std::string("true"));
+        CHECK_EQ(ea.count("link"), links + 1);
+        radio = std::move(second);
+        // 正在同步时又来一条：留正在用的，同步不受影响
+        ha.set(big + "3");
+        std::unique_ptr<Radio> extra;
+        radio->ab->on_cut = [&] { extra = std::make_unique<Radio>(pc, mac); };
+        radio->ab->cut_at = radio->ab->count + 20;
+        const int s0 = ea.count("synced");
+        CHECK(pc.sync_now(id_b, "", 0, &err));
+        CHECK_EQ(field(ea.wait("synced", s0 + 1), "ok"), std::string("true"));
+        CHECK_EQ(field(eb.wait("synced", s0 + 1), "ok"), std::string("true"));
+        CHECK(extra && extra->wait_closed() && extra->closed_a == int(sy::LinkClose::Duplicate));
+        CHECK(radio->closed_a < 0);
+        extra.reset();
+        // 中心换成对方：两端都留下中心 id 较小的那条
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        const bool keep_old = id_a < id_b;
+        auto crossed = std::make_unique<Radio>(mac, pc);
+        Radio & lost = keep_old ? *crossed : *radio;
+        Radio & kept = keep_old ? *radio : *crossed;
+        CHECK(lost.wait_closed());
+        CHECK(lost.closed_a == int(sy::LinkClose::Duplicate) && lost.closed_b == int(sy::LinkClose::Duplicate));
+        CHECK(kept.closed_a < 0 && kept.closed_b < 0);
+        const int s = ea.count("synced");
+        CHECK(pc.sync_now(id_b, "", 0, &err));
+        CHECK_EQ(field(ea.wait("synced", s + 1), "ok"), std::string("true"));
+        crossed.reset();
+        radio.reset();
+        radio = std::make_unique<Radio>(pc, mac);
+    }
+
+    // 5. 解除配对顺着连接告诉对方；之后还能在同一条连接上重新配对
+    for (int i = 0; i < 500 && !(field(ea.wait("link", ea.count("link")), "up") == "true"); i++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(pc.forget(id_b));
+    CHECK(!eb.wait("unpaired", 1, 5000).empty());
+    CHECK_EQ(mac.peers_json(), std::string("[]"));
+    CHECK(pc.pair_linked(id_b, true, &err));
+    CHECK(!ea.wait("pair_code", 2).empty() && !eb.wait("pair_code", 2).empty());
+    CHECK(mac.confirm(id_a, false) && pc.confirm(id_b, true));             // 这次拒绝
+    CHECK(!ea.wait("pair_failed").empty() && !eb.wait("pair_failed").empty());
+    CHECK(radio->wait_closed());
+
+    // 6. 接着的时候停掉服务：不卡住，对方也知道断了
+    radio = std::make_unique<Radio>(pc, mac);
+    const int links = eb.count("link");
+    for (int i = 0; i < 500 && eb.count("link") == links; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    pc.stop();
+    CHECK(radio->wait_closed());
+    CHECK_EQ(int(radio->closed_b), int(sy::LinkClose::Cancelled));
+    CHECK(!pc.open_link(true, 244, [](const uint8_t *, size_t) { return 1; }, [](sy::LinkClose) {}));
+    mac.stop();
+}
+
 void test_store_update() {
     using namespace sync_test;
     const fs::path d = fresh_dir("store_update");
@@ -1062,6 +1395,8 @@ int main(int argc, char ** argv) {
     test_sync_mapping();
     test_sync_interruption();
     test_sync_service();
+    test_packet_stream();
+    test_sync_link();
     test_store_update();
     test_address_rank();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
