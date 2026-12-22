@@ -6,6 +6,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "appearance_config.h"
@@ -337,7 +338,9 @@ void suzu_win_control_free_bytes(uint8_t* buf) {
 }
 
 namespace {
-thread_local std::unique_ptr<suzu::win::tip::CandidateRenderer> g_tl_preview_renderer;
+// 裸指针：线程退出时不析构。线程退出回调里释放 Direct2D 会留下一把没人解开的 dxgi 锁，
+// 之后任何线程再创建渲染器都会卡死。由 suzu_win_control_release_preview 释放。
+thread_local suzu::win::tip::CandidateRenderer* g_tl_preview_renderer = nullptr;
 thread_local std::vector<SuzuControlPreviewRegion> g_tl_preview_regions;
 thread_local std::vector<SuzuControlScenePart> g_tl_preview_parts;
 
@@ -355,7 +358,7 @@ int32_t CopyOut(const std::vector<T>& from, T* out, int32_t capacity) {
 }  // namespace
 
 void suzu_win_control_release_preview(void) {
-  g_tl_preview_renderer.reset();
+  delete std::exchange(g_tl_preview_renderer, nullptr);
   g_tl_preview_regions.clear();
   g_tl_preview_parts.clear();
 }
@@ -459,8 +462,7 @@ int32_t suzu_win_control_render_preview(
     }
 
     if (!g_tl_preview_renderer) {
-      g_tl_preview_renderer =
-          std::make_unique<suzu::win::tip::CandidateRenderer>(L"", PreviewCache());
+      g_tl_preview_renderer = new suzu::win::tip::CandidateRenderer(L"", PreviewCache());
     }
 
     suzu::win::tip::CandidateRenderer::PreviewOutput pv{};

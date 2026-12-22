@@ -94,6 +94,8 @@ typedef struct SuzuControlPreviewResult {
 
 SUZU_WIN_CONTROL_API void suzu_win_control_free_string(char* str);
 SUZU_WIN_CONTROL_API void suzu_win_control_free_bytes(uint8_t* buf);
+// Frees this thread's preview renderer. A thread that rendered previews must call it before it exits;
+// otherwise the renderer is leaked.
 SUZU_WIN_CONTROL_API void suzu_win_control_release_preview(void);
 
 // Renders a live candidate preview using the exact same Suzu Render Core + Direct2D/DirectWrite
