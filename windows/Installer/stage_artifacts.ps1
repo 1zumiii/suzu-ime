@@ -120,7 +120,7 @@ if (-not (Test-Path (Join-Path $SettingsOutDir "SuzuSettings.exe"))) {
   throw "Missing SuzuSettings.exe in $SettingsOutDir"
 }
 if (-not (Test-Path (Join-Path $SettingsOutDir "coreclr.dll"))) {
-  throw "SuzuSettings output is not self-contained (.NET 8 coreclr.dll missing in $SettingsOutDir). Use 'dotnet publish -r win-x64 --self-contained true'."
+  throw "SuzuSettings output is not self-contained (.NET coreclr.dll missing in $SettingsOutDir). Use 'dotnet publish -r win-x64 --self-contained true'."
 }
 
 Copy-Item -Path (Join-Path $SettingsOutDir "*") -Destination (Join-Path $StageDir "settings") -Recurse -Force
