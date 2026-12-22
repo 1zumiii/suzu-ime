@@ -74,6 +74,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
             try checkSettingsMenu()
             try checkPleromaChoices(in: dirURL)
             try checkDictStore(in: dirURL)
+            try SceneSelfCheck.run(in: dirURL)
         }
         // 界面文案从 zh-Hans.lproj/Localizable.strings 读取；文件没打进包时这里会拿回占位值
         let probe = Bundle.main.localizedString(forKey: "排序参数已锁定", value: "\u{0}", table: nil)

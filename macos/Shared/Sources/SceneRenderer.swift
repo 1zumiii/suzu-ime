@@ -1,0 +1,43 @@
+import AppKit
+
+/// 在后台线程画场景。同一时刻只画一帧，画的过程中又来了新的就只留最后一个，按键不用等
+final class SceneRenderer: @unchecked Sendable {
+    struct Image: @unchecked Sendable {
+        let image: CGImage
+        let origin: CGPoint      // 候选框左上角在图里的位置（像素，y 向下）
+        let clipped: Bool
+    }
+
+    /// 场景画布的像素上限。大光晕放不下时裁掉外圈，候选框本体不受影响
+    static let maxPixels = 4096 * 1024
+
+    private let queue = DispatchQueue(label: "izumiii.suzu.scene-renderer", qos: .userInteractive)
+    private var canvas: OpaquePointer?   // 只在 queue 上访问
+
+    deinit { if let canvas { suzu_render_scene_canvas_destroy(canvas) } }
+
+    func async(_ work: @escaping @Sendable () -> Void) { queue.async(execute: work) }
+
+    /// 只能在 async 的工作里调用
+    func draw(_ list: RenderList, scene: SceneTheme, scale: CGFloat, elapsed: Double) -> Image? {
+        if canvas == nil { canvas = suzu_render_scene_canvas_create() }
+        guard let canvas else { return nil }
+        var out = SuzuRenderSceneImage()
+        out.struct_size = UInt32(MemoryLayout<SuzuRenderSceneImage>.size)
+        guard suzu_render_scene_draw(canvas, list.handle, scene.handle, Float(scale), elapsed, Self.maxPixels, &out) != 0,
+              let pixels = out.pbgra, let data = CFDataCreate(nil, pixels, out.pbgra_size), let provider = CGDataProvider(data: data),
+              let image = CGImage(width: Int(out.width), height: Int(out.height), bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: Int(out.width) * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+        return Image(image: image, origin: CGPoint(x: Int(out.origin_x), y: Int(out.origin_y)), clipped: out.clipped != 0)
+    }
+
+    /// 释放几何缓存与像素缓冲
+    func trim() {
+        queue.async { [self] in
+            if let canvas { suzu_render_scene_canvas_destroy(canvas) }
+            canvas = nil
+        }
+    }
+}

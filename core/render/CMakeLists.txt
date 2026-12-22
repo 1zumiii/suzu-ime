@@ -9,6 +9,7 @@ add_library(suzu_render_core STATIC
   src/skin_geom.cpp
   src/image_ops.cpp
   src/layout.cpp
+  src/decor_ops.cpp
   src/c_api.cpp
   src/json_reader.cpp
   src/glb_loader.cpp
@@ -37,6 +38,7 @@ if(SUZU_RENDER_BUILD_TESTS)
 
   add_executable(suzu_render_tests
     tests/render_core_tests.cpp
+    tests/scene_tests.cpp
   )
   target_link_libraries(suzu_render_tests PRIVATE suzu_render_core)
   if(MSVC)

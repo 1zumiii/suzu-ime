@@ -44,7 +44,11 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/SkinImages.swift
   Shared/Sources/SkinBackground.swift
   Shared/Sources/SkinFrame.swift
-  Shared/Sources/RenderCoreBridge.swift
+  Shared/Sources/BadgeGlyph.swift
+  Shared/Sources/SceneThemes.swift
+  Shared/Sources/SceneRenderer.swift
+  Shared/Sources/CandidateLayout.swift
+  Shared/Sources/CandidateSurface.swift
   Shared/Sources/AppUpdater.swift
   Shared/Sources/ReleaseMirror.swift
   Shared/Sources/NetworkRoutes.swift
@@ -74,14 +78,14 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/Input/CaretTracker.swift
   SuzuInput/Sources/Input/CursorSwap.swift
   SuzuInput/Sources/UI/CandidatePanel.swift
-  SuzuInput/Sources/UI/PanelClickArea.swift
-  SuzuInput/Sources/UI/BadgeGlyph.swift)
+  SuzuInput/Sources/UI/PanelClickArea.swift)
 
 set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/App/SuzuSettingsApp.swift
   SuzuSettings/Sources/App/SelfCheck.swift
   SuzuSettings/Sources/App/ReleaseNotesImageCheck.swift
   SuzuSettings/Sources/App/SkinSelfCheck.swift
+  SuzuSettings/Sources/App/SceneSelfCheck.swift
   SuzuSettings/Sources/Bridge/SettingsBridge.swift
   SuzuSettings/Sources/Settings/SettingsStore.swift
   SuzuSettings/Sources/Settings/SettingsBackup.swift
@@ -92,7 +96,18 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/ReleaseNotesImages.swift
   SuzuSettings/Sources/Settings/Components.swift
   SuzuSettings/Sources/Settings/AppearanceView.swift
-  SuzuSettings/Sources/Settings/CandidatePreviewBar.swift
+  SuzuSettings/Sources/Studio/SceneJSON.swift
+  SuzuSettings/Sources/Studio/SceneDocument.swift
+  SuzuSettings/Sources/Studio/ScenePackage.swift
+  SuzuSettings/Sources/Studio/SceneStudio.swift
+  SuzuSettings/Sources/Studio/SceneStudio+Motion.swift
+  SuzuSettings/Sources/Studio/CanvasModel.swift
+  SuzuSettings/Sources/Studio/SurfacePreview.swift
+  SuzuSettings/Sources/Studio/StudioCanvas.swift
+  SuzuSettings/Sources/Studio/StudioView.swift
+  SuzuSettings/Sources/Studio/ColorSwatch.swift
+  SuzuSettings/Sources/Studio/StudioInspector.swift
+  SuzuSettings/Sources/Studio/StudioPanel.swift
   SuzuSettings/Sources/Settings/SkinImport.swift
   SuzuSettings/Sources/Settings/SkinStore.swift
   SuzuSettings/Sources/Settings/ThemeArchive.swift
@@ -172,6 +187,11 @@ add_dependencies(SuzuInput SuzuIconAssets)
 set_property(TARGET SuzuInput APPEND PROPERTY LINK_DEPENDS
   "${_icon_out}/Assets.car" "${_shared_res}/AppIcon.icns" "${_input_res}/suzu_menu.pdf")
 
+# 随包自带的场景主题，输入法和设置程序都从这里读
+file(GLOB _scene_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../core/render/themes/*.json"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../core/render/themes/*.glb")
+set_property(TARGET SuzuInput APPEND PROPERTY LINK_DEPENDS ${_scene_files})
+
 # 把动态库放进应用包
 set(_fw "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Frameworks")
 add_custom_command(TARGET SuzuInput POST_BUILD
@@ -183,7 +203,10 @@ add_custom_command(TARGET SuzuInput POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_input_res}/suzu_menu.pdf" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/SuzuMenuBarIcon.pdf"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${_input_res}/en.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/en.lproj"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${_input_res}/zh-Hans.lproj" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/zh-Hans.lproj"
-  COMMENT "复制图标与本地化资源到应用包")
+  COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/scenes"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/scenes"
+  COMMAND ${CMAKE_COMMAND} -E copy ${_scene_files} "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/scenes/"
+  COMMENT "复制图标、本地化资源与场景主题到应用包")
 
 # 独立按需启动的 SwiftUI 设置 App（打包到 Suzu.app/Contents/Helpers/SuzuSettings.app）
 add_executable(SuzuSettings MACOSX_BUNDLE ${SUZU_SETTINGS_SOURCES} ${SUZU_SHARED_SOURCES})
@@ -319,7 +342,6 @@ if(SUZU_MAC_FRONTEND_TESTS)
     SuzuInput/Sources/Input/CaretTracker.swift
     SuzuInput/Sources/UI/CandidatePanel.swift
     SuzuInput/Sources/UI/PanelClickArea.swift
-    SuzuInput/Sources/UI/BadgeGlyph.swift
     SuzuSettings/Sources/Migration/SquirrelMigrator.swift
     Tests/SkinChecks.swift
     Tests/MirrorChecks.swift

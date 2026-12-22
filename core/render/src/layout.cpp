@@ -3,141 +3,12 @@
 #include <algorithm>
 #include <cmath>
 
+#include "decor_ops.h"
+#include "layout_parts.h"
 #include "suzu/render/comment.h"
 #include "suzu/render/skin_geom.h"
 
 namespace suzu::render {
-namespace {
-
-struct EffectiveLayer {
-  bool visible = true;
-  float opacity = 1.0f;
-  BlendMode blend = BlendMode::kNormal;
-};
-
-EffectiveLayer ResolveLayer(const RenderPipelineConfig* pipeline, RenderLayer layer) noexcept {
-  EffectiveLayer eff{};
-  if (pipeline == nullptr) return eff;
-  for (const LayerState& ls : pipeline->layers) {
-    if (ls.layer == layer) {
-      eff.visible = ls.visible && ls.opacity > 0.0f;
-      eff.opacity = std::clamp(ls.opacity, 0.0f, 1.0f);
-      eff.blend = ls.blend;
-      break;
-    }
-  }
-  return eff;
-}
-
-// 计算同行文字（标签/候选/注释）的统一基线高度：
-// 当任意段有有效 baseline 时，按最大 ascent + 最大 descent 整体居中，
-// 避免标签字号大于候选字号时被基线推顶出高亮块。
-struct RowBaseline {
-  bool valid = false;
-  float baseline_y = 0.0f;
-};
-
-struct BaselineAccumulator {
-  float max_asc = 0.0f;
-  float max_desc = 0.0f;
-  void Add(const TextMetrics& m) noexcept {
-    if (m.height <= 0.0f || m.baseline <= 0.0f) return;
-    max_asc = std::max(max_asc, m.baseline);
-    max_desc = std::max(max_desc, std::max(0.0f, m.height - m.baseline));
-  }
-  float Span() const noexcept { return max_asc + max_desc; }
-  RowBaseline Resolve(float cell_top, float cell_h) const noexcept {
-    if (max_asc <= 0.0f) return RowBaseline{};
-    const float span = max_asc + max_desc;
-    return RowBaseline{true, cell_top + (cell_h - span) * 0.5f + max_asc};
-  }
-};
-
-float AlignToRow(float cell_top, float cell_h, const RowBaseline& rb,
-                 const TextMetrics& m) noexcept {
-  if (rb.valid && m.baseline > 0.0f) {
-    return std::round(rb.baseline_y - m.baseline);
-  }
-  return std::round(cell_top + (cell_h - m.height) * 0.5f);
-}
-
-struct ParsedMarker {
-  MarkerKind kind = MarkerKind::kCustom;
-  bool dim = false;
-  std::string symbol;
-};
-
-// 将注释标志段拆为独立推理标识：内置菱形/四瓣/组合标按图形排版，含其他字符时退回单条自定义标识。
-bool ParseBuiltInMarkers(std::string_view marks, std::vector<ParsedMarker>& out) {
-  out.clear();
-  constexpr std::string_view kHollow = "\xE2\x97\x87";  // ◇
-  constexpr std::string_view kNested = "\xE2\x97\x88";  // ◈
-  constexpr std::string_view kPetals = "\xE2\x9D\x96";  // ❖
-  constexpr std::string_view kFe0e = "\xEF\xB8\x8E";    // U+FE0E
-
-  auto starts_with = [](std::string_view s, size_t pos, std::string_view pat) noexcept {
-    return pos + pat.size() <= s.size() && s.compare(pos, pat.size(), pat) == 0;
-  };
-
-  size_t i = 0;
-  while (i < marks.size()) {
-    if (marks[i] == ' ' || marks[i] == '\t') {
-      ++i;
-      continue;
-    }
-    if (starts_with(marks, i, kFe0e)) {
-      i += kFe0e.size();
-      continue;
-    }
-    ParsedMarker pm{};
-    if (starts_with(marks, i, kPetals)) {
-      size_t end = i + kPetals.size();
-      size_t j = end;
-      while (j < marks.size() && (marks[j] == ' ' || marks[j] == '\t')) ++j;
-      if (starts_with(marks, j, kHollow)) {
-        pm.kind = MarkerKind::kCombo;
-        pm.symbol = std::string(kPetals) + std::string(kHollow);
-        end = j + kHollow.size();
-      } else {
-        pm.kind = MarkerKind::kPetals;
-        pm.symbol = std::string(kPetals);
-      }
-      if (starts_with(marks, end, kFe0e)) {
-        pm.dim = true;
-        end += kFe0e.size();
-      }
-      out.push_back(std::move(pm));
-      i = end;
-    } else if (starts_with(marks, i, kHollow)) {
-      size_t end = i + kHollow.size();
-      pm.kind = MarkerKind::kHollow;
-      pm.symbol = std::string(kHollow);
-      if (starts_with(marks, end, kFe0e)) {
-        pm.dim = true;
-        end += kFe0e.size();
-      }
-      out.push_back(std::move(pm));
-      i = end;
-    } else if (starts_with(marks, i, kNested)) {
-      size_t end = i + kNested.size();
-      pm.kind = MarkerKind::kNested;
-      pm.symbol = std::string(kNested);
-      if (starts_with(marks, end, kFe0e)) {
-        pm.dim = true;
-        end += kFe0e.size();
-      }
-      out.push_back(std::move(pm));
-      i = end;
-    } else {
-      out.clear();
-      return false;
-    }
-  }
-  return !out.empty();
-}
-
-}  // namespace
-
 uint32_t RenderSession::AppendText(std::string_view text) {
   const uint32_t off = static_cast<uint32_t>(list_.text_pool.size());
   list_.text_pool.append(text.data(), text.size());
@@ -188,15 +59,18 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
 
   const float font_px = std::clamp(ap.font_size, 10.0f, 32.0f) * s;
   const float label_px = std::clamp(ap.label_font_size, 8.0f, 28.0f) * s;
-  const float comment_px = font_px * 0.75f;
-  const float pad_y = std::round(ap.padding_y * s * spacing_scale);
-  const float item_gap = std::round(ap.item_gap * s * spacing_scale);
-  const float row_gap = std::round(ap.row_gap * s * spacing_scale);
-  const float label_gap = std::round(ap.label_gap * s);
-  const float comment_gap = std::round(4.0f * s);
+  const float comment_px = ap.comment_font_size > 0.0f ? ap.comment_font_size * s : font_px * 0.75f;
+  auto snap = [&ap](float v) { return ap.subpixel ? v : std::round(v); };
+  const float pad_y = snap(ap.padding_y * s * spacing_scale);
+  const float item_gap = snap(ap.item_gap * s * spacing_scale);
+  const float row_gap = snap(ap.row_gap * s * spacing_scale);
+  const float label_gap = snap(ap.label_gap * s);
+  const float label_rise = ap.label_rise * s;
+  const float comment_gap = snap(ap.comment_gap * s);
   const float badge_gap = std::round(12.0f * s);
-  const float cell_pad_x = std::round(std::max(0.0f, ap.item_padding_x) * 0.5f * s);
-  const float min_cell_h = (ap.item_height > 0.0f) ? std::round(ap.item_height * s) : 0.0f;
+  const float cell_pad_x = snap(std::max(0.0f, ap.item_padding_x) * 0.5f * s);
+  const float min_cell_h = (ap.item_height > 0.0f) ? snap(ap.item_height * s) : 0.0f;
+  const float preedit_pad_x = ap.preedit_padding_x >= 0.0f ? snap(ap.preedit_padding_x * s) : cell_pad_x;
   const float hl_pad_y = (ap.item_height > 0.0f) ? 0.0f : std::round(3.0f * s);
 
   auto measure = [&](std::string_view text, TextRole role, float px, int weight) -> TextMetrics {
@@ -230,9 +104,11 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     const CandidateItem& c = snapshot.candidates[i];
     MeasuredRow r;
     r.selected = (static_cast<int>(i) == snapshot.highlighted);
-    r.label = c.label.empty() ? (std::to_string(i + 1) + ".") : (c.label + ".");
+    r.label = c.label.empty() ? (std::to_string(i + 1) + ap.label_suffix) : (c.label + ap.label_suffix);
     r.text = c.text;
-    if (ap.show_comment && !c.comment.empty()) {
+    if (ap.show_comment && ap.comment_verbatim) {
+      r.comment_text = c.comment;
+    } else if (ap.show_comment && !c.comment.empty()) {
       const CommentParts parts = SplitCommentUtf8(
           c.comment, ap.show_comment_text, ap.show_model_badge, ap.custom_marks);
       r.comment_text = parts.text;
@@ -240,6 +116,8 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     }
     const int text_w = r.selected ? ap.highlight_weight : ap.font_weight;
     r.label_m = measure(r.label, TextRole::kLabel, label_px, ap.label_weight);
+    // 抬高序号等于它的基线上方少一截、下方多一截
+    if (r.label_m.baseline > 0.0f) r.label_m.baseline += label_rise;
     r.text_m = measure(r.text, TextRole::kCandidate, font_px, text_w);
     r.comment_m = measure(r.comment_text, TextRole::kComment, comment_px, ap.font_weight);
     BaselineAccumulator ba;
@@ -248,6 +126,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     ba.Add(r.comment_m);
     r.total_h = std::max({r.label_m.height, r.text_m.height, r.comment_m.height,
                           ba.Span(), font_px * 1.2f, min_cell_h});
+    if (ap.item_height_fixed && min_cell_h > 0.0f) r.total_h = min_cell_h;
     if (!r.marks.empty()) {
       const BadgeMetrics bm = ComputeBadgeLayout(
           font_px, 0.74f, 0.0f, r.total_h, s, ap.badge_scale,
@@ -266,7 +145,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     r.inner_w = r.label_m.width + label_gap + r.text_m.width +
                 (r.comment_text.empty() ? 0.0f : (comment_gap + r.comment_m.width)) +
                 (r.marks.empty() ? 0.0f : (comment_gap + r.mark_lead + r.mark_w));
-    r.total_w = r.inner_w + cell_pad_x * 2.0f;
+    r.total_w = (ap.subpixel ? std::ceil(r.inner_w / s - 1e-3f) * s : r.inner_w) + cell_pad_x * 2.0f;
     // 横排卡片：右侧至少空出与序号同样的宽度，字才在卡片中间；AI 标志或注释占用的就是这块位置
     if (card_grid && ap.orientation == LayoutOrientation::kHorizontal) {
       const float lead = r.label_m.width + label_gap;
@@ -286,9 +165,9 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
   if (has_ai_badge) {
     ai_badge_m = measure(snapshot.ai_badge, TextRole::kAiBadge, font_px, ap.font_weight);
   }
-  const float preedit_row_h = has_preedit
-                                  ? std::max({preedit_m.height, ai_badge_m.height, min_cell_h})
-                                  : 0.0f;
+  const float preedit_row_h = !has_preedit               ? 0.0f
+                              : ap.preedit_height > 0.0f ? snap(ap.preedit_height * s)
+                                                         : std::max({preedit_m.height, ai_badge_m.height, min_cell_h});
 
   // 翻页器（横排显示在最后一行末尾，竖排可选贴在最后一行右侧或单独底行）
   const bool has_pager = ap.show_pager && !rows.empty() && (snapshot.page_no > 0 || !snapshot.is_last_page);
@@ -297,6 +176,9 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
   const TextMetrics prev_m = has_pager ? measure(prev_sym, TextRole::kPager, label_px, ap.label_weight) : TextMetrics{};
   const TextMetrics next_m = has_pager ? measure(next_sym, TextRole::kPager, label_px, ap.label_weight) : TextMetrics{};
   const float pager_gap = std::round(6.0f * s);
+  // 固定宽度的翻页格：外侧留 2 dp，两格之间留 pager_spacing
+  const float pager_cell = has_pager && ap.pager_cell_width > 0.0f ? ap.pager_cell_width * s : 0.0f;
+  const float pager_reserve = pager_cell > 0.0f ? pager_cell * 2.0f + (4.0f + ap.pager_spacing) * s : 0.0f;
   const float pager_w = has_pager ? (prev_m.width + pager_gap + next_m.width) : 0.0f;
   const float pager_h = has_pager ? std::max(prev_m.height, next_m.height) : 0.0f;
 
@@ -311,19 +193,19 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
   };
   std::vector<HorizontalLine> h_lines;
 
-  const float base_pad_x = std::round(ap.padding_x * s * spacing_scale);
+  const float base_pad_x = snap(ap.padding_x * s * spacing_scale);
   const float max_panel_px = (ap.max_width > 0.0f) ? std::round(ap.max_width * s) : 0.0f;
   const float max_content_px =
-      (max_panel_px > base_pad_x * 2.0f) ? (max_panel_px - base_pad_x * 2.0f) : 0.0f;
+      (max_panel_px > base_pad_x * 2.0f && !ap.overflow_scroll) ? (max_panel_px - base_pad_x * 2.0f) : 0.0f;
 
   float preedit_row_w = has_preedit
-                            ? (cell_pad_x * 2.0f + preedit_m.width +
+                            ? (preedit_pad_x * 2.0f + (ap.subpixel ? std::ceil(preedit_m.width / s - 1e-3f) * s : preedit_m.width) +
                                (has_ai_badge ? (badge_gap + ai_badge_m.width) : 0.0f))
                             : 0.0f;
   float content_w = preedit_row_w;
   float content_h = has_preedit ? (preedit_row_h + (rows.empty() ? 0.0f : row_gap)) : 0.0f;
-  const float rows_top = pad_y + content_h;
-  float single_line_h = std::max(font_px * 1.2f, min_cell_h);
+  const float rows_top = pad_y + (ap.preedit_below ? 0.0f : content_h);
+  float single_line_h = ap.item_height_fixed && min_cell_h > 0.0f ? min_cell_h : std::max(font_px * 1.2f, min_cell_h);
 
   if (ap.orientation == LayoutOrientation::kHorizontal) {
     if (!rows.empty()) {
@@ -349,19 +231,20 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
         cur.baseline.Add(rows[i].comment_m);
         cur.end = i + 1;
       }
-      cur.height = std::max(cur.height, cur.baseline.Span());
+      if (!ap.item_height_fixed) cur.height = std::max(cur.height, cur.baseline.Span());
       h_lines.push_back(cur);
 
       for (size_t li = 0; li < h_lines.size(); ++li) {
         float lw = h_lines[li].width;
+        list_.rows_w = std::max(list_.rows_w, lw);
         if (has_pager && li + 1 == h_lines.size()) {
-          lw += item_gap + cell_pad_x * 2.0f + pager_w;
+          lw += pager_cell > 0.0f ? pager_reserve : item_gap + cell_pad_x * 2.0f + pager_w;
         }
         content_w = std::max(content_w, lw);
         single_line_h = std::max(single_line_h, h_lines[li].height);
       }
       const HorizontalLine& last = h_lines.back();
-      content_h = (last.y - pad_y) + last.height;
+      content_h = (ap.preedit_below ? content_h : 0.0f) + (last.y - pad_y) + last.height;
     }
   } else {
     float last_row_w = 0.0f;
@@ -386,14 +269,15 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
   const bool single_row_pill =
       pill_requested && ap.orientation == LayoutOrientation::kHorizontal && !has_preedit &&
       h_lines.size() <= 1;
-  const float pad_x = std::round(
+  const float pad_x = snap(
       (single_row_pill ? std::max(ap.padding_x, ap.font_size * 0.9f) : ap.padding_x) * s * spacing_scale);
 
   float panel_w = std::round(content_w + pad_x * 2.0f);
   if (ap.min_width > 0.0f) panel_w = std::max(panel_w, std::round(ap.min_width * s));
   if (ap.max_width > 0.0f) panel_w = std::min(panel_w, std::round(ap.max_width * s));
   content_w = std::max(0.0f, panel_w - pad_x * 2.0f);
-  const float panel_h = std::round(content_h + pad_y * 2.0f);
+  float panel_h = std::round(content_h + pad_y * 2.0f);
+  if (ap.min_height > 0.0f) panel_h = std::max(panel_h, std::round(ap.min_height * s));
   if (panel_w <= 0 || panel_h <= 0) return list_;
 
   // 2. 计算阴影、花边与挂件外扩边距
@@ -455,6 +339,13 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
 
   const float ox = static_cast<float>(margin_l);
   const float oy = static_cast<float>(margin_t);
+  const RectF panel_rect{ox, oy, ox + panel_w, oy + panel_h};
+  // 固定翻页格不随列表滚动，列表只占它左边的部分
+  list_.viewport = RectF{ox + pad_x, oy + rows_top, ox + panel_w - pad_x - pager_reserve,
+                         oy + panel_h - pad_y - (ap.preedit_below && has_preedit ? preedit_row_h + row_gap : 0.0f)};
+  const float scroll = ap.overflow_scroll
+                           ? std::clamp(ap.scroll_x * s, 0.0f, std::max(0.0f, list_.rows_w - list_.viewport.Width()))
+                           : 0.0f;
   const float half_short = std::min(panel_w, panel_h) * 0.5f;
   // 经典模板照搬 Windows 现役规则（0–16 pt，仅受面板短边一半限制）；
   // 胶囊模板在单行横排下全圆角，竖排/多行时限制为单行高度的 55% 以防跑道形裁切内容。
@@ -495,85 +386,20 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
   }
 
   // 5. 背景图与蒙版层（裁剪在面板圆角内）
-  const bool has_bg_art = (ap.decorations_enabled && l_bg_art.visible &&
-                           ap.background_asset_id != 0 && ap.background_img_w > 0 && ap.background_img_h > 0);
-  if (has_bg_art) {
-    DrawCommand clip_in{};
-    clip_in.kind = DrawOpKind::kPushRoundedClip;
-    clip_in.layer = RenderLayer::kBackgroundArt;
-    clip_in.rect = RectF{ox, oy, ox + panel_w, oy + panel_h};
-    clip_in.radius = radius;
-    list_.commands.push_back(clip_in);
-
-    if (ap.background_fit == SkinFit::kHeight) {
-      BackgroundStripLayout st{};
-      if (ComputeBackgroundStrip(panel_w, panel_h, static_cast<float>(ap.background_img_w),
-                                 static_cast<float>(ap.background_img_h), ap.background_pixelated,
-                                 ap.background_align, ap.background_repeat, ap.background_scroll, st)) {
-        float shift = ap.background_scroll
-                          ? ComputeScrollOffset(snapshot.elapsed_s, ap.background_scroll_speed * s, st.tile_w)
-                          : 0.0f;
-        if (ap.background_pixelated) shift = std::round(shift);
-        for (int i = 0; i < st.count; ++i) {
-          const float x0 = std::round(ox + st.first_x - shift + st.tile_w * static_cast<float>(i));
-          const float y0 = std::round(oy + st.y);
-          DrawCommand tile{};
-          tile.kind = DrawOpKind::kDrawBitmap;
-          tile.layer = RenderLayer::kBackgroundArt;
-          tile.blend = l_bg_art.blend;
-          tile.opacity = l_bg_art.opacity;
-          tile.rect = RectF{x0, y0, x0 + std::round(st.tile_w), y0 + std::round(st.tile_h)};
-          tile.asset_id = ap.background_asset_id;
-          tile.pixelated = ap.background_pixelated;
-          list_.commands.push_back(tile);
-        }
-      }
-    } else {
-      const RectF ar = ComputeAspectRect(panel_w, panel_h, static_cast<float>(ap.background_img_w),
-                                         static_cast<float>(ap.background_img_h),
-                                         ap.background_fit == SkinFit::kFill);
-      DrawCommand img{};
-      img.kind = DrawOpKind::kDrawBitmap;
-      img.layer = RenderLayer::kBackgroundArt;
-      img.blend = l_bg_art.blend;
-      img.opacity = l_bg_art.opacity;
-      img.rect = RectF{std::round(ox + ar.left), std::round(oy + ar.top),
-                       std::round(ox + ar.right), std::round(oy + ar.bottom)};
-      img.asset_id = ap.background_asset_id;
-      img.pixelated = ap.background_pixelated;
-      list_.commands.push_back(img);
-    }
-
-    if (ap.background_mask_color.a > 0) {
-      DrawCommand mask{};
-      mask.kind = DrawOpKind::kFillRoundedRect;
-      mask.layer = RenderLayer::kBackgroundArt;
-      mask.blend = l_bg_art.blend;
-      mask.opacity = l_bg_art.opacity;
-      mask.rect = RectF{ox, oy, ox + panel_w, oy + panel_h};
-      mask.radius = 0.0f;
-      mask.color = ap.background_mask_color;
-      list_.commands.push_back(mask);
-    }
-
-    DrawCommand clip_out{};
-    clip_out.kind = DrawOpKind::kPopClip;
-    clip_out.layer = RenderLayer::kBackgroundArt;
-    list_.commands.push_back(clip_out);
-  }
+  if (l_bg_art.visible) EmitBackground(ap, l_bg_art, panel_rect, radius, s, snapshot.elapsed_s, list_.commands);
 
   // 6. 预编辑行与候选列表
   if (has_preedit && l_content.visible) {
-    const float pre_x = ox + pad_x + cell_pad_x;
-    const float pre_y = oy + pad_y + (preedit_row_h - preedit_m.height) * 0.5f;
+    const float pre_x = ox + pad_x + preedit_pad_x;
+    const float pre_top = ap.preedit_below ? panel_h - pad_y - preedit_row_h : pad_y;
+    const float pre_y = oy + pre_top + (preedit_row_h - preedit_m.height) * 0.5f;
     DrawCommand cmd{};
     cmd.kind = DrawOpKind::kDrawText;
     cmd.layer = RenderLayer::kContent;
     cmd.blend = l_content.blend;
     cmd.opacity = l_content.opacity;
     cmd.text_role = TextRole::kPreedit;
-    cmd.rect = RectF{std::round(pre_x), std::round(pre_y),
-                     std::round(pre_x + preedit_m.width), std::round(pre_y + preedit_m.height)};
+    cmd.rect = RectF{snap(pre_x), snap(pre_y), snap(pre_x + preedit_m.width), snap(pre_y + preedit_m.height)};
     cmd.font_size_px = font_px;
     cmd.font_weight = ap.font_weight;
     cmd.color = ap.palette.preedit;
@@ -585,7 +411,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       const float min_bx = pre_x + preedit_m.width + badge_gap;
       const float right_bx = ox + panel_w - pad_x - cell_pad_x - ai_badge_m.width;
       const float bx = std::max(min_bx, right_bx);
-      const float by = oy + pad_y + (preedit_row_h - ai_badge_m.height) * 0.5f;
+      const float by = oy + pre_top + (preedit_row_h - ai_badge_m.height) * 0.5f;
       DrawCommand bcmd{};
       bcmd.kind = DrawOpKind::kDrawText;
       bcmd.layer = RenderLayer::kContent;
@@ -605,6 +431,8 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
 
   auto emit_row = [&](const MeasuredRow& r, float cell_x, float cell_y,
                       float cell_w, float cell_h, const RowBaseline& rb) {
+    list_.cells.push_back(RectF{snap(ox + cell_x), snap(oy + cell_y - hl_pad_y),
+                                snap(ox + cell_x + cell_w), snap(oy + cell_y + cell_h + hl_pad_y)});
     // CardGrid 模板：未选中候选也绘制独立卡片底板与轻描边
     if (card_grid && !r.selected && l_hl.visible) {
       const RectF card_rect{std::round(ox + cell_x), std::round(oy + cell_y - hl_pad_y),
@@ -634,8 +462,12 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     }
 
     if (r.selected && l_hl.visible) {
-      const RectF hl_rect{std::round(ox + cell_x), std::round(oy + cell_y - hl_pad_y),
-                          std::round(ox + cell_x + cell_w), std::round(oy + cell_y + cell_h + hl_pad_y)};
+      RectF hl_rect{snap(ox + cell_x), snap(oy + cell_y - hl_pad_y),
+                    snap(ox + cell_x + cell_w), snap(oy + cell_y + cell_h + hl_pad_y)};
+      if (ap.overflow_scroll) {
+        hl_rect.left = std::clamp(hl_rect.left, list_.viewport.left, list_.viewport.right);
+        hl_rect.right = std::clamp(hl_rect.right, list_.viewport.left, list_.viewport.right);
+      }
       const float hl_r = std::min(radius, hl_rect.Height() * 0.5f);
       if (ap.highlight_shadow && !minimal_inline) {
         DrawCommand hsh{};
@@ -675,10 +507,17 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     }
 
     if (!l_content.visible) return;
-    float tx = ox + cell_x + cell_pad_x;
-    const float label_y = AlignToRow(oy + cell_y, cell_h, rb, r.label_m);
-    const float text_y = AlignToRow(oy + cell_y, cell_h, rb, r.text_m);
+    // 格子宽度取整多出来的部分两侧平分，文字仍居中
+    float tx = ox + cell_x + cell_pad_x + (ap.subpixel ? (r.total_w - cell_pad_x * 2.0f - r.inner_w) * 0.5f : 0.0f);
+    auto align = [&](const TextMetrics& m) {
+      if (!ap.subpixel) return AlignToRow(oy + cell_y, cell_h, rb, m);
+      return rb.valid && m.baseline > 0.0f ? rb.baseline_y - m.baseline : oy + cell_y + (cell_h - m.height) * 0.5f;
+    };
+    const float label_y = align(r.label_m);
+    const float text_y = align(r.text_m);
     const Rgba sel_text_color = minimal_inline ? ap.palette.hl_bg : ap.palette.hl_fg;
+    Rgba sel_secondary = sel_text_color;
+    sel_secondary.a = static_cast<uint8_t>(std::lround(sel_text_color.a * std::clamp(ap.secondary_opacity, 0.0f, 1.0f)));
     {
       DrawCommand cmd{};
       cmd.kind = DrawOpKind::kDrawText;
@@ -686,11 +525,11 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       cmd.blend = l_content.blend;
       cmd.opacity = l_content.opacity;
       cmd.text_role = TextRole::kLabel;
-      cmd.rect = RectF{std::round(tx), label_y, std::round(tx + r.label_m.width), label_y + r.label_m.height};
+      cmd.rect = RectF{snap(tx), label_y, snap(tx + r.label_m.width), label_y + r.label_m.height};
       cmd.font_size_px = label_px;
       cmd.font_weight = ap.label_weight;
       cmd.selected = r.selected;
-      cmd.color = r.selected ? sel_text_color : ap.palette.label;
+      cmd.color = r.selected ? sel_secondary : ap.palette.label;
       cmd.text_offset = AppendText(r.label);
       cmd.text_length = static_cast<uint32_t>(r.label.size());
       list_.commands.push_back(cmd);
@@ -704,7 +543,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       cmd.blend = l_content.blend;
       cmd.opacity = l_content.opacity;
       cmd.text_role = TextRole::kCandidate;
-      cmd.rect = RectF{std::round(tx), text_y, std::round(tx + r.text_m.width), text_y + r.text_m.height};
+      cmd.rect = RectF{snap(tx), text_y, snap(tx + r.text_m.width), text_y + r.text_m.height};
       cmd.font_size_px = font_px;
       cmd.font_weight = r.selected ? ap.highlight_weight : ap.font_weight;
       cmd.selected = r.selected;
@@ -717,18 +556,18 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
 
     if (!r.comment_text.empty()) {
       tx += comment_gap;
-      const float cy = AlignToRow(oy + cell_y, cell_h, rb, r.comment_m);
+      const float cy = align(r.comment_m);
       DrawCommand cmd{};
       cmd.kind = DrawOpKind::kDrawText;
       cmd.layer = RenderLayer::kContent;
       cmd.blend = l_content.blend;
       cmd.opacity = l_content.opacity;
       cmd.text_role = TextRole::kComment;
-      cmd.rect = RectF{std::round(tx), cy, std::round(tx + r.comment_m.width), cy + r.comment_m.height};
+      cmd.rect = RectF{snap(tx), cy, snap(tx + r.comment_m.width), cy + r.comment_m.height};
       cmd.font_size_px = comment_px;
       cmd.font_weight = ap.font_weight;
       cmd.selected = r.selected;
-      cmd.color = r.selected ? sel_text_color : ap.palette.comment;
+      cmd.color = r.selected ? sel_secondary : ap.palette.comment;
       cmd.text_offset = AppendText(r.comment_text);
       cmd.text_length = static_cast<uint32_t>(r.comment_text.size());
       list_.commands.push_back(cmd);
@@ -786,9 +625,17 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     for (const HorizontalLine& line : h_lines) {
       // 同一横排行的所有候选共享同一条基线，避免含 Emoji 项与汉字项基线错位
       const RowBaseline line_rb = line.baseline.Resolve(oy + line.y, line.height);
-      float cur_x = pad_x;
+      float cur_x = pad_x - scroll;
       for (size_t i = line.start; i < line.end; ++i) {
-        emit_row(rows[i], cur_x, line.y, rows[i].total_w, line.height, line_rb);
+        RowBaseline rb = line_rb;
+        if (ap.subpixel) {  // Mac 每格各自居中
+          BaselineAccumulator own;
+          own.Add(rows[i].label_m);
+          own.Add(rows[i].text_m);
+          own.Add(rows[i].comment_m);
+          rb = own.Resolve(oy + line.y, line.height);
+        }
+        emit_row(rows[i], cur_x, line.y, rows[i].total_w, line.height, rb);
         cur_x += rows[i].total_w + item_gap;
       }
       last_h_end_x = cur_x;
@@ -837,8 +684,14 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       p.text_length = static_cast<uint32_t>(sym.size());
       list_.commands.push_back(p);
     };
-    push_pager(prev_sym, px0, prev_m, snapshot.page_no <= 0);
-    push_pager(next_sym, px0 + prev_m.width + pager_gap, next_m, snapshot.is_last_page);
+    float prev_x = px0, next_x = px0 + prev_m.width + pager_gap;
+    if (pager_cell > 0.0f) {
+      const float right = ox + panel_w - pad_x - 2.0f * s;
+      next_x = right - pager_cell * 0.5f - next_m.width * 0.5f;
+      prev_x = right - ap.pager_spacing * s - pager_cell * 1.5f - prev_m.width * 0.5f;
+    }
+    push_pager(prev_sym, prev_x, prev_m, snapshot.page_no <= 0);
+    push_pager(next_sym, next_x, next_m, snapshot.is_last_page);
   }
 
   // 8. 面板边框（按 stroke_width * 0.5f 内缩，2x 屏下不画到面板外）与九宫格花边
@@ -858,53 +711,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       list_.commands.push_back(bd);
     }
 
-    if (ap.decorations_enabled) {
-      // 先四边再四角，与 Mac / Windows 原版盖缝顺序一致
-      for (int pass = 0; pass < 2; ++pass) {
-        for (size_t i = 0; i < kFramePieceCount; ++i) {
-          const FramePiece piece = static_cast<FramePiece>(i);
-          const bool is_corner = (piece == FramePiece::kTopLeft || piece == FramePiece::kTopRight ||
-                                  piece == FramePiece::kBottomLeft || piece == FramePiece::kBottomRight);
-          if (is_corner != (pass == 1)) continue;
-          const FramePart& fp = ap.frame_parts[i];
-          if (fp.asset_id == 0 || fp.img_w <= 0 || fp.img_h <= 0) continue;
-          const RectF fr = OffsetRect(
-              ComputeFramePieceRect(piece, static_cast<float>(fp.img_w), static_cast<float>(fp.img_h),
-                                    fp, panel_w, panel_h, s),
-              ox, oy);
-          if (is_corner) {
-            DrawCommand fc{};
-            fc.kind = DrawOpKind::kDrawBitmap;
-            fc.layer = RenderLayer::kBorderFrame;
-            fc.blend = l_border.blend;
-            fc.opacity = l_border.opacity;
-            fc.rect = RectF{std::round(fr.left), std::round(fr.top), std::round(fr.right), std::round(fr.bottom)};
-            fc.asset_id = fp.asset_id;
-            fc.pixelated = fp.pixelated;
-            list_.commands.push_back(fc);
-          } else {
-            const bool horiz = (piece == FramePiece::kTop || piece == FramePiece::kBottom);
-            const float span = horiz ? fr.Width() : fr.Height();
-            const float seg_len = static_cast<float>(horiz ? fp.img_w : fp.img_h) * fp.scale * s;
-            for (const EdgeRun& run : ComputeFrameRuns(span, seg_len, fp.edge, fp.pixelated)) {
-              DrawCommand fe{};
-              fe.kind = DrawOpKind::kDrawBitmap;
-              fe.layer = RenderLayer::kBorderFrame;
-              fe.blend = l_border.blend;
-              fe.opacity = l_border.opacity;
-              fe.rect = horiz
-                            ? RectF{std::round(fr.left + run.start), std::round(fr.top),
-                                    std::round(fr.left + run.start + run.length), std::round(fr.bottom)}
-                            : RectF{std::round(fr.left), std::round(fr.top + run.start),
-                                    std::round(fr.right), std::round(fr.top + run.start + run.length)};
-              fe.asset_id = fp.asset_id;
-              fe.pixelated = fp.pixelated;
-              list_.commands.push_back(fe);
-            }
-          }
-        }
-      }
-    }
+    EmitFrame(ap, l_border, panel_rect, s, list_.commands);
   }
 
   // 9. 顶层挂件（严格 1:1 整数物理像素）
@@ -921,6 +728,19 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     list_.commands.push_back(wcmd);
   }
 
+  return list_;
+}
+
+const DisplayList& RenderSession::BuildNotice(int width, int height, float radius, bool as_selected) {
+  list_.Clear();
+  list_.canvas_w = list_.panel_w = std::max(0, width);
+  list_.canvas_h = list_.panel_h = std::max(0, height);
+  DrawCommand panel{};
+  panel.selected = as_selected;
+  panel.layer = as_selected ? RenderLayer::kHighlight : RenderLayer::kPanelFill;
+  panel.rect = RectF{0.0f, 0.0f, static_cast<float>(list_.panel_w), static_cast<float>(list_.panel_h)};
+  panel.radius = std::min(std::max(0.0f, radius), std::min(panel.rect.right, panel.rect.bottom) * 0.5f);
+  list_.commands.push_back(panel);
   return list_;
 }
 

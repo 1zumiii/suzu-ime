@@ -4,7 +4,7 @@ import Foundation
 /// 官方作者验真：只信 App 内置公钥对外观包指纹的签名，绝不信任包内自称的作者或认证字段。
 ///
 /// 外观包指纹（v1，三端与画廊脚本共用同一算法，不依赖任何一端的 JSON 编码）：
-///   每行“包内路径 + 空格 + 该文件 SHA-256 十六进制”，文件为 appearance.json 与它引用的 skins/ 图片，
+///   每行“包内路径 + 空格 + 该文件 SHA-256 十六进制”，文件为 appearance.json、它引用的 skins/ 图片，以及包里自带的 scenes/ 场景和模型，
 ///   按路径排序；第一行是 `suzu-theme-sig-v1`，各行以换行结尾，对整段 UTF-8 文本取 SHA-256。
 /// 签名是官方 Ed25519 私钥对指纹十六进制串 UTF-8 字节的签名，放在包内 signature.txt（Base64），不计入指纹。
 ///
@@ -92,7 +92,12 @@ enum ThemeVerification {
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard let json = try? encoder.encode(normalized) else { return nil }
+        guard var json = try? encoder.encode(normalized) else { return nil }
+        // 场景和翻页箭头的设置是后来加的：没改过的外观去掉这些键，算出的指纹与以前相同，才能认出旧外观
+        for unused in [#""sceneCustomColors":false,"sceneLight":1,"sceneShadow":1,"sceneSpeed":1,"sceneTheme":"","#,
+                       #""pagerColorHex":"\#(normalized.labelColorHex)","pagerFontSize":14,"pagerFontWeight":500,"pagerSpacing":2,"#] {
+            if let at = json.range(of: Data(unused.utf8)) { json.removeSubrange(at) }
+        }
         hasher.update(data: Data("suzu-theme-v1\n".utf8))
         hasher.update(data: json)
         for (role, hex) in fileDigests.sorted(by: { $0.role < $1.role }) {

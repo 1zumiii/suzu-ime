@@ -151,6 +151,26 @@ typedef struct SuzuRenderBuildConfig {
   const char* ai_badge_utf8;
   const char* pager_prev_utf8;
   const char* pager_next_utf8;
+
+  // ---- v1.2 平台排版口径（尾部追加）。含义见 types.h 的 Appearance，默认值保持原有排版 ----
+  const char* label_suffix_utf8;  // 为空指针时用 "."
+  float label_rise_pt;
+  float comment_font_size_pt;
+  float comment_gap_pt;
+  float secondary_opacity;
+  float preedit_height_pt;
+  float preedit_padding_x_pt;
+  float min_height_pt;
+  float pager_cell_width_pt;
+  float scroll_x_pt;
+  uint8_t preedit_below;
+  uint8_t subpixel;
+  uint8_t comment_verbatim;
+  uint8_t item_height_fixed;
+  uint8_t overflow_scroll;
+  uint8_t reserved1[3];
+  uint32_t reserved2;       // 补齐旧版结构体末尾的空隙
+  float pager_spacing_pt;
 } SuzuRenderBuildConfig;
 
 // v1 最小前向兼容结构体大小（截至 widget_y_pt）
@@ -196,6 +216,10 @@ typedef struct SuzuRenderFrameView {
   size_t command_count;
   const char* text_pool;
   size_t text_pool_len;
+  SuzuRenderRectF viewport;  // 候选列表的可见范围
+  float rows_w;              // 列表全部内容的宽度，大于 viewport 宽度时可以滚动
+  const SuzuRenderRectF* cells;  // 每个候选的格子，未按 viewport 裁剪
+  size_t cell_count;
 } SuzuRenderFrameView;
 
 uint32_t suzu_render_abi_version(void);
@@ -222,6 +246,126 @@ int suzu_render_resize_pbgra(const uint8_t* src_pbgra,
                              float sharpen_amount,
                              uint8_t* dst_pbgra,
                              size_t dst_capacity);
+
+// ---- 场景主题 ----
+//
+// 句柄之间互不引用，可以各自先销毁。SuzuRenderScene 与 SuzuRenderList 建好后不再改变，可以跨线程共用；
+// SuzuRenderSession 与 SuzuRenderSceneCanvas 同一时刻只能由一个线程使用。
+// 带 struct_size 的输出结构体由调用方先填好 struct_size，只写入它放得下的字段。
+
+typedef struct SuzuRenderScene SuzuRenderScene;              // 读好的场景主题
+typedef struct SuzuRenderList SuzuRenderList;                // 一次排版结果的副本
+typedef struct SuzuRenderSceneCanvas SuzuRenderSceneCanvas;  // 渲染器与像素缓冲，几何缓存跨帧复用
+typedef struct SuzuRenderBytes SuzuRenderBytes;
+
+// 读取主题引用的模型。name 不含路径；读到后用 suzu_render_bytes_assign 交回并返回 1，读不到返回 0
+typedef int (*SuzuRenderAssetFn)(void* user_data, const char* name, SuzuRenderBytes* out);
+void suzu_render_bytes_assign(SuzuRenderBytes* bytes, const uint8_t* data, size_t size);
+
+// 读主题 JSON。失败返回空指针，out_error 里是原因（英文，必以 NUL 结尾）
+SuzuRenderScene* suzu_render_scene_load(const char* json_utf8,
+                                        size_t json_len,
+                                        SuzuRenderAssetFn asset_fn,
+                                        void* asset_user_data,
+                                        char* out_error,
+                                        size_t error_capacity);
+void suzu_render_scene_destroy(SuzuRenderScene* scene);
+
+typedef struct SuzuRenderSceneInfo {
+  uint32_t struct_size;
+  uint8_t animated;        // 为 0 时不必开定时器
+  uint8_t has_template;    // 主题指定了排版模板，覆盖用户的设置
+  uint8_t template_kind;   // 取值同 SuzuRenderBuildConfig::template_kind
+  uint8_t user_colors;     // 颜色跟随用户：总是用当前配色调用 suzu_render_scene_adjust
+  uint8_t has_panel;       // 有整块底板
+  uint8_t reserved0[3];
+  SuzuRenderRgba panel_color;  // 主题自己的底板色与选中色
+  SuzuRenderRgba selected_color;
+  const char* name_utf8;   // 显示名，与 scene 同寿命
+} SuzuRenderSceneInfo;
+int suzu_render_scene_info(const SuzuRenderScene* scene, SuzuRenderSceneInfo* out_info);
+
+// 把主题指定的文字颜色写进配色，没有指定的不动。写入 text、hl_fg、preedit、label、comment、marker、badge
+int suzu_render_scene_text_colors(const SuzuRenderScene* scene, SuzuRenderBuildConfig* config);
+
+typedef struct SuzuRenderSceneAdjust {
+  uint32_t struct_size;
+  float light;   // 倍数，1 为主题原样
+  float shadow;
+  float speed;   // 0 为静止
+  uint8_t recolor;
+  uint8_t reserved0[3];
+  SuzuRenderRgba panel;  // recolor 时替换底板色与选中色
+  SuzuRenderRgba selected;
+} SuzuRenderSceneAdjust;
+// 返回调整过的新主题，原主题不变
+SuzuRenderScene* suzu_render_scene_adjust(const SuzuRenderScene* scene, const SuzuRenderSceneAdjust* adjust);
+
+// 复制 session 当前的排版结果，之后 session 可以继续排下一次
+SuzuRenderList* suzu_render_list_copy(const SuzuRenderSession* session);
+// 只有一块底板的提示框，见 RenderSession::BuildNotice
+SuzuRenderList* suzu_render_list_notice(int32_t width_px, int32_t height_px, float radius_px, int as_selected);
+void suzu_render_list_destroy(SuzuRenderList* list);
+
+SuzuRenderSceneCanvas* suzu_render_scene_canvas_create(void);
+void suzu_render_scene_canvas_destroy(SuzuRenderSceneCanvas* canvas);
+
+typedef struct SuzuRenderSceneImage {
+  uint32_t struct_size;
+  int32_t width;
+  int32_t height;
+  int32_t origin_x;  // 排版画布的原点在这张图里的位置
+  int32_t origin_y;
+  uint8_t clipped;   // 外圈放不下 max_pixels，被裁掉一些
+  uint8_t reserved0[3];
+  const uint8_t* pbgra;  // sRGB 预乘 BGRA，行间无空隙；下一次绘制或销毁 canvas 之前有效
+  size_t pbgra_size;
+} SuzuRenderSceneImage;
+// 画一帧。max_pixels 为 0 时不限大小
+int suzu_render_scene_draw(SuzuRenderSceneCanvas* canvas,
+                           const SuzuRenderList* list,
+                           const SuzuRenderScene* scene,
+                           float dpi_scale,
+                           double elapsed_s,
+                           size_t max_pixels,
+                           SuzuRenderSceneImage* out_image);
+
+// 这条指令已由场景画掉，平台应跳过
+int suzu_render_scene_consumes(const SuzuRenderCommand* command);
+// 文字与标记画之前要上移的像素数
+float suzu_render_scene_text_lift(const SuzuRenderScene* scene, int selected, float dpi_scale);
+
+// ---- 编辑器 ----
+
+typedef struct SuzuRenderHitRegion {
+  int32_t kind;  // suzu::render::HitKind
+  int32_t selected;
+  SuzuRenderRectF rect;  // 坐标与指令相同，未计入 text_lift
+} SuzuRenderHitRegion;
+// 按绘制顺序写出可点选的区域，返回总数；capacity 为 0 时只查数量
+size_t suzu_render_list_hit_regions(const SuzuRenderList* list, SuzuRenderHitRegion* out_regions, size_t capacity);
+
+typedef struct SuzuRenderScenePart {
+  int32_t kind;    // suzu::render::ScenePartKind
+  int32_t index;   // 在主题文件对应列表里的序号
+  int32_t behind;  // 画在底板后面
+  float x;         // 静止时的中心
+  float y;
+  float half_w;    // 灯光为 0
+  float half_h;
+  float tilt;      // 仅光环，弧度
+  float stroke;    // 仅光环
+  SuzuRenderRectF anchor;  // position 的比例相对这个矩形
+} SuzuRenderScenePart;
+// 约定同上，从下到上，不含隐藏的部件
+size_t suzu_render_scene_parts(const SuzuRenderList* list,
+                               const SuzuRenderScene* scene,
+                               float dpi_scale,
+                               SuzuRenderScenePart* out_parts,
+                               size_t capacity);
+
+// 检查 .glb 能否用作场景模型。能用返回 1，否则返回 0 并写出原因
+int suzu_render_check_model(const uint8_t* data, size_t size, char* out_error, size_t error_capacity);
 
 #ifdef __cplusplus
 }

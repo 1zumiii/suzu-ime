@@ -1,6 +1,6 @@
 import AppKit
 
-/// 候选窗的点击区：一扇看不见的窗，正好盖住候选框，把点击和滚动转给下面的候选。
+/// 候选窗的点击区：一扇看不见的窗，正好盖住候选框，把点击和滚动转给候选。
 /// 显示用的窗口要装下挂件、图片边框和阴影，比候选框大，它自己不接收鼠标，伸出去的部分点得到下面的应用
 @MainActor
 final class PanelClickWindow: NSPanel {
@@ -32,41 +32,31 @@ final class PanelClickWindow: NSPanel {
     }
 }
 
+/// 与候选框本体同样大小
 @MainActor
 final class PanelClickArea: NSView {
-    /// 候选框本体，与点击区同样大小
-    weak var panel: NSView?
-    /// 候选列表，滚动转给它
-    weak var list: NSScrollView?
-    private weak var pressed: NSButton?
+    /// 这一点落在哪个候选或翻页箭头上
+    var action: ((NSPoint) -> CandidateAction?)?
+    var perform: ((CandidateAction) -> Void)?
+    /// 列表向左滚过的距离
+    var scroll: ((CGFloat) -> Void)?
+    private var pressed: CandidateAction?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var needsPanelToBecomeKey: Bool { false }
 
     override func mouseDown(with event: NSEvent) { press(at: convert(event.locationInWindow, from: nil)) }
     override func mouseUp(with event: NSEvent) { release(at: convert(event.locationInWindow, from: nil)) }
-    override func scrollWheel(with event: NSEvent) { list?.scrollWheel(with: event) }
-
-    func press(at point: NSPoint) {
-        pressed = button(at: point)
-        pressed?.highlight(true)
+    override func scrollWheel(with event: NSEvent) {
+        scroll?(-event.scrollingDeltaX * (event.hasPreciseScrollingDeltas ? 1 : 10))
     }
 
-    /// 与普通按钮一样，在同一个按钮上松开才算点中
+    func press(at point: NSPoint) { pressed = action?(point) }
+
+    /// 与普通按钮一样，在同一个候选上松开才算点中
     func release(at point: NSPoint) {
-        guard let button = pressed else { return }
+        guard let target = pressed else { return }
         pressed = nil
-        button.highlight(false)
-        if button.isEnabled, button === self.button(at: point) { button.sendAction(button.action, to: button.target) }
-    }
-
-    private func button(at point: NSPoint) -> NSButton? {
-        guard let panel else { return nil }
-        var hit = panel.hitTest(NSPoint(x: panel.frame.minX + point.x, y: panel.frame.minY + point.y))
-        while let view = hit, view !== panel {
-            if let button = view as? NSButton { return button }
-            hit = view.superview
-        }
-        return nil
+        if action?(point) == target { perform?(target) }
     }
 }

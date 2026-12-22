@@ -1,0 +1,157 @@
+import Foundation
+
+/// 绘境“场景结构”里的一行
+struct StructureItem: Identifiable, Equatable {
+    var target: CanvasTarget
+    var name: String
+    var symbol: String
+    var isGroup = false
+    var shown: Bool?          // nil 表示不能单独隐藏
+    var detail = ""
+    var id: CanvasTarget { target }
+}
+
+/// 动画页里的一条轨道
+struct MotionTrack: Identifiable, Equatable {
+    enum Source: Hashable { case part(ScenePartID), outline(SceneSlot), background }
+    var id: Source
+    var name: String
+    var subtitle: String
+    var symbol: String
+    var target: CanvasTarget
+    var range: ClosedRange<Double>
+    var step: Double
+    var unit: String
+    var speed: Double
+    var canEdit: Bool
+    var canReverse: Bool { range.lowerBound < 0 }
+}
+
+/// 场景结构和动画两页的内容
+extension SceneStudio {
+    // MARK: 场景结构
+
+    var structure: [StructureItem] {
+        let a = store.appearance
+        var out: [StructureItem] = [
+            .init(target: .overall, name: String(localized: "候选窗"), symbol: "macwindow", isGroup: true),
+            .init(target: .panel, name: String(localized: "底板"), symbol: "rectangle"),
+            .init(target: .highlight, name: String(localized: "选中框"), symbol: "rectangle.fill"),
+            .init(target: .text, name: String(localized: "候选文字"), symbol: "character"),
+            .init(target: .highlightText, name: String(localized: "高亮文字"), symbol: "character.textbox"),
+            .init(target: .label, name: String(localized: "候选序号"), symbol: "list.number"),
+            .init(target: .comment, name: String(localized: "注释与标志"), symbol: "text.bubble", shown: a.showCommentText || a.showModelBadge),
+            .init(target: .pager, name: String(localized: "翻页箭头"), symbol: "chevron.left.chevron.right", shown: a.showPagination),
+            .init(target: .scene, name: String(localized: "场景"), symbol: "light.max", isGroup: true, detail: sceneTitle),
+        ]
+        if sceneExpanded, sceneActive, let scene {
+            out += scene.parts.map { p in
+                let name = scene.name(of: p)
+                return .init(target: .part(p), name: name, symbol: Self.symbol(p.kind), shown: !scene.isHidden(p),
+                             detail: name.hasPrefix(p.kind.title) ? "" : p.kind.title)
+            }
+        }
+        let frameSet = a.frameMode == SkinFrameMode.pieces.rawValue ? !a.framePieces.isEmpty : !a.frameImage.isEmpty
+        func state(_ set: Bool) -> String { set ? String(localized: "已设置") : String(localized: "未设置") }
+        out += [
+            .init(target: .decor, name: String(localized: "个性装饰"), symbol: "sparkles", isGroup: true, shown: a.decorationsEnabled),
+            .init(target: .background, name: String(localized: "背景图片"), symbol: "photo", detail: state(!a.backgroundImage.isEmpty)),
+            .init(target: .widget, name: String(localized: "小挂件"), symbol: "pawprint", detail: state(!a.widgetSource.isEmpty)),
+            .init(target: .frame, name: String(localized: "边缘装饰"), symbol: "square.dashed", detail: state(frameSet)),
+        ]
+        return out
+    }
+
+    var hasParts: Bool { sceneActive && scene?.parts.isEmpty == false }
+
+    static func symbol(_ k: ScenePartKind) -> String {
+        switch k { case .light: "lightbulb"; case .model: "cube"; case .ring: "circle.dashed"; case .halo: "sun.haze" }
+    }
+
+    func setShown(_ target: CanvasTarget, _ shown: Bool) {
+        switch target {
+        case .comment: store.updateAppearance { $0.showCommentText = shown; $0.showModelBadge = shown }
+        case .pager: store.updateAppearance { $0.showPagination = shown }
+        case .decor:
+            store.setDecorationsEnabled(shown)
+            syncScene()
+        case .part(let p): setShown(p, shown)
+        default: break
+        }
+    }
+
+    // MARK: 动画
+
+    var speedPercent: Double {
+        get { (store.appearance.sceneSpeed * 100).rounded() }
+        set { if newValue != speedPercent { store.updateAppearance { $0.sceneSpeed = newValue / 100 } } }
+    }
+    var playing: Bool { speedPercent > 0 }
+
+    /// 暂停时记住当前速度，再点恢复
+    func togglePlay() {
+        if playing { savedSpeed = speedPercent; speedPercent = 0 } else { speedPercent = savedSpeed }
+    }
+
+
+    var tracks: [MotionTrack] {
+        var out: [MotionTrack] = []
+        func add(_ id: MotionTrack.Source, _ name: String, _ subtitle: String, _ symbol: String, _ target: CanvasTarget, _ base: ClosedRange<Double>,
+                 _ step: Double, _ unit: String, _ speed: Double, _ canEdit: Bool) {
+            let old = reach[id] ?? base
+            let range = min(old.lowerBound, speed)...max(old.upperBound, speed)
+            reach[id] = range
+            out.append(.init(id: id, name: name, subtitle: subtitle, symbol: symbol, target: target, range: range, step: step, unit: unit,
+                             speed: speed, canEdit: canEdit))
+        }
+        if sceneActive, let scene {
+            for p in scene.parts where p.kind == .model || p.kind == .ring {
+                add(.part(p), scene.name(of: p), p.kind == .model ? String(localized: "模型自转") : String(localized: "光环旋转"),
+                    Self.symbol(p.kind), .part(p), -180...180, 1, "°/s", speed(.part(p)), editable)
+            }
+            let slots: [(SceneSlot, String, CanvasTarget)] = [
+                (.selected, String(localized: "选中框描边"), .highlight), (.panel, String(localized: "底板描边"), .panel),
+                (.item, String(localized: "候选卡片描边"), .panel), (.header, String(localized: "输入码底板描边"), .panel),
+            ]
+            for (s, name, target) in slots {
+                guard let o = scene.outlineColors(s) else { continue }
+                let v = speed(.outline(s))
+                if o.from.caseInsensitiveCompare(o.to) == .orderedSame, v == 0 { continue }
+                add(.outline(s), name, String(localized: "描边流光"), "wand.and.rays", target, -180...180, 5, "°/s", v, editable)
+            }
+        }
+        let a = store.appearance
+        if !a.backgroundImage.isEmpty, !sceneActive {
+            add(.background, String(localized: "背景图片"), String(localized: "循环滚动"), "photo", .background,
+                0...AppearanceSettings.backgroundScrollSpeedRange.upperBound, 1, "pt/s", speed(.background), a.decorationsEnabled && canChange)
+        }
+        return out
+    }
+
+    private func speed(_ source: MotionTrack.Source) -> Double {
+        let a = store.appearance
+        switch source {
+        case .part(let p):
+            return (p.kind == .model ? scene?.number(p, "spin", 0, index: 1) : scene?.number(p, "speed", 0))?.rounded() ?? 0
+        case .outline(let s): return scene?.outlineNumber(s, "speed", 0) ?? 0
+        case .background: return a.backgroundScroll && a.backgroundFit == SkinFit.height.rawValue ? a.backgroundScrollSpeed : 0
+        }
+    }
+
+    func setSpeed(_ source: MotionTrack.Source, _ v: Double) {
+        guard v.isFinite, v != speed(source) else { return }
+        switch source {
+        case .part(let p):
+            edit { if p.kind == .model { $0.set(p, "spin", index: 1, v, defaults: [0, 0, 0]) } else { $0.set(p, "speed", v) } }
+        case .outline(let s): edit { $0.setOutline(s, "speed", v) }
+        case .background:
+            store.updateAppearance {
+                $0.backgroundScroll = v > 0
+                if v > 0 {
+                    $0.backgroundFit = SkinFit.height.rawValue
+                    $0.backgroundScrollSpeed = v
+                }
+            }
+        }
+    }
+}

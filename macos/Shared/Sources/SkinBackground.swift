@@ -149,25 +149,3 @@ enum SkinBackground {
         track.add(a, forKey: "scroll")
     }
 }
-
-/// 设置页预览用的背景视图：与候选框走同一套排布
-final class SkinBackgroundView: NSView {
-    var image: CGImage? { didSet { needsLayout = true } }
-    var style: SkinBackground.Style? { didSet { needsLayout = true } }
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func layout() {
-        super.layout()
-        guard let layer, let style else { return }
-        SkinBackground.layout(image, in: layer, size: bounds.size, style: style,
-                              scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
-    }
-}

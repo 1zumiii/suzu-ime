@@ -14,18 +14,11 @@
 #include "suzu/render/image_ops.h"
 #include "suzu/render/scene_theme.h"
 #include "suzu/render/skin_geom.h"
-
-namespace {
+#include "test_util.h"
 
 int g_failed = 0;
 
-#define CHECK(cond)                                                              \
-  do {                                                                           \
-    if (!(cond)) {                                                               \
-      std::cerr << "FAIL " << __FILE__ << ":" << __LINE__ << ": " #cond << "\n"; \
-      ++g_failed;                                                                \
-    }                                                                            \
-  } while (0)
+namespace {
 
 void TestCommentSplitAndInvalidUtf8() {
   using namespace suzu::render;
@@ -285,10 +278,6 @@ void TestClassicCornerRadiusAndLargeLabelBaseline() {
   CHECK(lbl.top >= dl_big.panel_y);
 }
 
-SuzuRenderTextMetrics CMeasure(void*, const char*, size_t len, uint8_t, float px, int32_t) {
-  return SuzuRenderTextMetrics{static_cast<float>(len) * px * 0.5f, px * 1.2f, px * 0.9f};
-}
-
 SuzuRenderTextMetrics CMeasureThrow(void*, const char*, size_t, uint8_t, float, int32_t) {
   throw std::runtime_error("callback boom");
 }
@@ -520,555 +509,6 @@ void TestCardTextCentered() {
   CHECK(offsets(RenderTemplateKind::kClassicBar, LayoutOrientation::kHorizontal)[0] > 1.0f);
 }
 
-// ---- 场景渲染 ----
-
-suzu::render::Scene MakeScene() {
-  using namespace suzu::render;
-  Scene s;
-  s.width = 400;
-  s.height = 160;
-  SceneElement panel{};
-  panel.rect = RectF{20, 20, 380, 140};
-  panel.corner = 16;
-  panel.material.base = LinearColor{0.2f, 0.2f, 0.2f};
-  panel.material.roughness = 1.0f;
-  s.elements.push_back(panel);
-  SceneElement lamp{};
-  lamp.rect = RectF{40, 60, 120, 100};
-  lamp.corner = 20;
-  lamp.material.thickness = 16;
-  lamp.material.emission = LinearColor{0.0f, 0.6f, 0.8f};
-  s.elements.push_back(lamp);
-  return s;
-}
-
-int PixelAt(const suzu::render::Scene& s, const std::vector<uint8_t>& px, int x, int y, int channel) {
-  return px[(static_cast<size_t>(y) * s.width + x) * 4 + channel];
-}
-
-void TestSceneEmitterLightsSurroundings() {
-  using namespace suzu::render;
-  Scene s = MakeScene();
-  SceneRenderer r;
-  std::vector<uint8_t> px;
-  CHECK(r.Render(s, px));
-  // 光从发光形状的边缘向外单调衰减，且只有青色
-  const int near_b = PixelAt(s, px, 124, 80, 0), mid_b = PixelAt(s, px, 140, 80, 0), far_b = PixelAt(s, px, 300, 80, 0);
-  CHECK(near_b > mid_b && mid_b > far_b);
-  CHECK(PixelAt(s, px, 124, 80, 2) <= 1);
-  CHECK(PixelAt(s, px, 2, 2, 3) == 0);
-
-  // 发光体移走，光跟着走
-  s.elements[1].rect = RectF{260, 60, 340, 100};
-  CHECK(r.Render(s, px));
-  CHECK(PixelAt(s, px, 124, 80, 0) < near_b / 2 && PixelAt(s, px, 256, 80, 0) > mid_b);
-
-  // 与闭式解对照：发光面远大于高度时可视为半无限平面
-  Scene big;
-  big.width = 800;
-  big.height = 800;
-  SceneElement floor{};
-  floor.rect = RectF{0, 0, 800, 800};
-  floor.material.base = LinearColor{0.5f, 0.5f, 0.5f};
-  SceneElement half{};
-  half.rect = RectF{0, 0, 400, 800};
-  half.material.thickness = 20;
-  half.material.emission = LinearColor{0.8f, 0.8f, 0.8f};
-  big.elements = {floor, half};
-  CHECK(r.Render(big, px));
-  const float at_edge = ToLinear(Rgba{static_cast<uint8_t>(PixelAt(big, px, 402, 400, 2)), 0, 0, 255}).r;
-  // 半无限朗伯面光源、水平距离 d、高度 h：E = L/2 * (1 - d/sqrt(d²+h²))。
-  // 发光面边缘亮度约为中心的 0.72（见 RasterElement 的厚度衰减）。
-  const float edge_l = 0.8f * 0.72f;
-  const float expect = 0.5f * edge_l * 0.5f * (1.0f - 2.5f / std::sqrt(2.5f * 2.5f + 400.0f));
-  CHECK(std::fabs(at_edge - expect) < expect * 0.12f);
-  const float at_20 = ToLinear(Rgba{static_cast<uint8_t>(PixelAt(big, px, 420, 400, 2)), 0, 0, 255}).r;
-  const float expect_20 = 0.5f * edge_l * 0.5f * (1.0f - 20.5f / std::sqrt(20.5f * 20.5f + 400.0f));
-  std::cout << "area light vs closed form: " << at_edge << "/" << expect << ", " << at_20 << "/" << expect_20 << "\n";
-  CHECK(std::fabs(at_20 - expect_20) < expect_20 * 0.20f);
-}
-
-void TestSceneCacheAndShadow() {
-  using namespace suzu::render;
-  Scene s = MakeScene();
-  s.elements[0].elevation = 10;
-  SceneLight l{};
-  l.position = Vec3{100, -100, 120};
-  l.color = LinearColor{1, 1, 1};
-  s.lights.push_back(l);
-  SceneRenderer r;
-  std::vector<uint8_t> a, b, fresh;
-  CHECK(r.Render(s, a) && r.LastFrameRebaked());
-  s.lights[0].position.x = 300;  // 只动灯：不重算几何，结果与全新渲染一致
-  CHECK(r.Render(s, b) && !r.LastFrameRebaked());
-  SceneRenderer other;
-  CHECK(other.Render(s, fresh) && fresh == b && a != b);
-  // 灯在上方，投影落在下方
-  CHECK(PixelAt(s, b, 200, 143, 3) > PixelAt(s, b, 200, 16, 3));
-  s.elements[0].material.roughness = 0.2f;
-  CHECK(r.Render(s, b) && r.LastFrameRebaked());
-  s.width = 0;
-  CHECK(!r.Render(s, b));
-}
-
-// 没有灯：颜色与底色完全相同，投影向下；金属上亮下暗，换材质会重画
-void TestSceneWithoutLights() {
-  using namespace suzu::render;
-  Scene s = MakeScene();
-  s.elements.pop_back();
-  s.ambient = LinearColor{1, 1, 1};
-  SceneRenderer r;
-  std::vector<uint8_t> px;
-  for (const Rgba c : {Rgba{252, 252, 253, 255}, Rgba{30, 31, 36, 255}, Rgba{59, 76, 118, 255}}) {
-    s.elements[0].material.base = ToLinear(c);
-    CHECK(r.Render(s, px));
-    CHECK(PixelAt(s, px, 200, 80, 2) == c.r && PixelAt(s, px, 200, 80, 1) == c.g && PixelAt(s, px, 200, 80, 0) == c.b);
-    CHECK(PixelAt(s, px, 200, 145, 3) == 0);
-  }
-  s.elements[0].elevation = 8;
-  CHECK(r.Render(s, px));
-  CHECK(PixelAt(s, px, 200, 145, 3) > 20 && PixelAt(s, px, 200, 145, 3) > PixelAt(s, px, 200, 15, 3));
-  CHECK(SceneElementMargin(s.elements[0], s.lights) >= 8.0f);
-  // 留边足够：投影在算出的范围外已经消失
-  const int below = 140 + static_cast<int>(SceneElementMargin(s.elements[0], s.lights));
-  CHECK(below < s.height && PixelAt(s, px, 200, below, 3) == 0);
-
-  s.elements[0].material.metal = 1.0f;
-  CHECK(r.Render(s, px) && r.LastFrameRebaked());
-  CHECK(PixelAt(s, px, 200, 30, 0) > PixelAt(s, px, 200, 130, 0) + 25);
-}
-
-void TestSceneOverlays() {
-  using namespace suzu::render;
-  Scene s = MakeScene();
-  s.elements.resize(1);
-  SceneRenderer r;
-  std::vector<uint8_t> plain, px;
-  CHECK(r.Render(s, plain));
-
-  // 描边只在边缘，流动时不重算几何
-  SceneOutline& o = s.elements[0].outline;
-  o.width = 2;
-  o.count = 2;
-  o.colors[0] = Rgba{255, 0, 0, 255};
-  o.colors[1] = Rgba{0, 0, 255, 255};
-  CHECK(r.Render(s, px) && !r.LastFrameRebaked());
-  CHECK(PixelAt(s, px, 21, 80, 2) > 240 && PixelAt(s, px, 378, 80, 0) > 240);
-  CHECK(PixelAt(s, px, 200, 80, 0) == PixelAt(s, plain, 200, 80, 0));
-  o.angle = 3.14159265f;
-  CHECK(r.Render(s, px) && !r.LastFrameRebaked());
-  CHECK(PixelAt(s, px, 21, 80, 0) > 240 && PixelAt(s, px, 378, 80, 2) > 240);
-  o = {};
-
-  // 环：上半圈被形状挡住，下半圈压在形状上；形状之外两半圈都看得见
-  SceneRing ring{};
-  ring.x = 200, ring.y = 80, ring.rx = 190, ring.ry = 40, ring.width = 4;
-  ring.color = Rgba{0, 255, 0, 255};
-  s.rings.push_back(ring);
-  CHECK(r.Render(s, px) && !r.LastFrameRebaked());
-  CHECK(PixelAt(s, px, 200, 40, 1) == PixelAt(s, plain, 200, 40, 1));
-  CHECK(PixelAt(s, px, 200, 120, 1) > 240);
-  CHECK(PixelAt(s, px, 10, 76, 3) > 200 && PixelAt(s, px, 10, 84, 3) > 200);
-  // 刻度与拖尾
-  s.rings[0].count = 4, s.rings[0].radial = 20, s.rings[0].start = 1.5707963f;
-  CHECK(r.Render(s, px) && PixelAt(s, px, 200, 112, 1) > 240 && PixelAt(s, px, 100, 115, 1) < 100);
-  s.rings[0] = ring;
-  s.rings[0].start = 1.5707963f, s.rings[0].arc = 0.6f, s.rings[0].trail = 1.0f;
-  CHECK(r.Render(s, px));
-  CHECK(PixelAt(s, px, 202, 120, 1) > 200 && PixelAt(s, px, 195, 120, 1) < 60);  // 拖在运动方向的后面
-  s.rings.clear();
-
-  // 光斑垫在形状后面；不动的那部分缓存与重新合成一致
-  SceneHalo halo{};
-  halo.x = 380, halo.y = 80, halo.rx = halo.ry = 40;
-  halo.color = Rgba{255, 0, 0, 255};
-  s.halos.push_back(halo);
-  CHECK(r.Render(s, px));
-  CHECK(PixelAt(s, px, 382, 80, 3) > 200 && PixelAt(s, px, 370, 80, 2) == PixelAt(s, plain, 370, 80, 2));
-  std::vector<uint8_t> again;
-  CHECK(r.Render(s, again) && again == px);
-  s.halos[0].x = 384;
-  CHECK(r.Render(s, again) && again != px);
-  s.halos.clear();
-  CHECK(r.Render(s, px) && px == plain);
-
-  // 渐变与点阵
-  SurfaceMaterial& m = s.elements[0].material;
-  s.ambient = LinearColor{1, 1, 1};
-  m.gradient = true;
-  m.base = LinearColor{0.8f, 0.0f, 0.0f};
-  m.base_end = LinearColor{0.0f, 0.0f, 0.8f};
-  CHECK(r.Render(s, px));
-  CHECK(PixelAt(s, px, 30, 80, 2) > PixelAt(s, px, 30, 80, 0) + 100 && PixelAt(s, px, 370, 80, 0) > PixelAt(s, px, 370, 80, 2) + 100);
-  m.gradient = false;
-  m.base = LinearColor{0.05f, 0.05f, 0.05f};
-  m.dot_spacing = 20, m.dot_radius = 2, m.dot_strength = 0.4f;
-  CHECK(r.Render(s, px));
-  CHECK(PixelAt(s, px, 210, 90, 1) > PixelAt(s, px, 200, 80, 1) + 40);
-}
-
-void PutU32(std::string& s, uint32_t v) {
-  for (int i = 0; i < 4; ++i) s += static_cast<char>((v >> (8 * i)) & 0xFF);
-}
-
-// 一个朝向观察者的红色三角形，copies 为叠放几份
-std::string MakeGlb(uint32_t count, const std::string& material_extra = "", int copies = 1) {
-  std::string bin;
-  for (float f : {-1.0f, -1.0f, 0.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 0.0f}) {
-    uint32_t u = 0;
-    std::memcpy(&u, &f, 4);
-    PutU32(bin, u);
-  }
-  std::string prims;
-  for (int i = 0; i < copies; ++i) prims += std::string(i > 0 ? "," : "") + R"({"attributes":{"POSITION":0},"material":0})";
-  std::string js =
-      R"({"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"scale":[3,3,3]}],"meshes":[{"primitives":[)" + prims + R"(]}],)"
-      R"("materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]})" + material_extra +
-      R"(}],"accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":)" + std::to_string(count) +
-      R"(}],"bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36}]})";
-  while (js.size() % 4 != 0) js += ' ';
-  std::string out = "glTF";
-  PutU32(out, 2);
-  PutU32(out, static_cast<uint32_t>(28 + js.size() + bin.size()));
-  PutU32(out, static_cast<uint32_t>(js.size()));
-  PutU32(out, 0x4E4F534A);
-  out += js;
-  PutU32(out, static_cast<uint32_t>(bin.size()));
-  PutU32(out, 0x004E4942);
-  return out + bin;
-}
-
-bool LoadGlb(const std::string& s, suzu::render::Mesh& m, std::string& err) {
-  return suzu::render::LoadGlbMesh(reinterpret_cast<const uint8_t*>(s.data()), s.size(), m, err);
-}
-
-void TestGlbImport() {
-  using namespace suzu::render;
-  Mesh m;
-  std::string err;
-  const std::string good = MakeGlb(3);
-  CHECK(LoadGlb(good, m, err));
-  CHECK(m.positions.size() == 3 && m.parts.size() == 1);
-  float r = 0.0f;
-  for (const Vec3& v : m.positions) r = std::max(r, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z));
-  CHECK(std::fabs(r - 1.0f) < 1e-4f);
-
-  Scene s;
-  s.width = s.height = 60;
-  s.ambient = LinearColor{0.5f, 0.5f, 0.5f};
-  SceneModel model{};
-  model.mesh = std::make_shared<Mesh>(m);
-  model.x = model.y = 30;
-  model.radius = 25;
-  s.models.push_back(model);
-  SceneRenderer renderer;
-  std::vector<uint8_t> px;
-  CHECK(renderer.Render(s, px));
-  CHECK(PixelAt(s, px, 30, 35, 3) == 255 && PixelAt(s, px, 30, 35, 2) > 150 && PixelAt(s, px, 30, 35, 1) == 0);
-  CHECK(PixelAt(s, px, 12, 14, 3) == 0);  // 三角形尖端朝上，左上角为空
-
-  // 坏文件只报错，不越界
-  CHECK(!LoadGlb(MakeGlb(4), m, err) && err.find("out of bounds") != std::string::npos);
-  CHECK(!LoadGlb(MakeGlb(3, R"(,"emissiveTexture":{"index":0})"), m, err) && err.find("texture") != std::string::npos);
-  for (size_t n = 0; n < good.size(); ++n) CHECK(!LoadGlb(good.substr(0, n), m, err));
-}
-
-// 模型转动时只重画它所在的一块，结果必须与整张重算逐字节相同
-void TestSceneModelRepaint() {
-  using namespace suzu::render;
-  auto mesh = std::make_shared<Mesh>();
-  std::string err;
-  CHECK(LoadGlb(MakeGlb(3), *mesh, err));
-  auto glowing = std::make_shared<Mesh>(*mesh);
-  for (auto& p : mesh->parts) p.material.emission = LinearColor{};
-  for (auto& p : glowing->parts) p.material.emission = LinearColor{1, 1, 1};
-  Scene s = MakeScene();
-  s.glare = 0.2f;
-  s.ambient = LinearColor{0.4f, 0.4f, 0.4f};
-  SceneModel model{};
-  model.mesh = mesh;
-  model.x = 121, model.y = 60, model.radius = 30;  // 压在发光形状的边上
-  s.models.push_back(model);
-  SceneRenderer r;
-  std::vector<uint8_t> px, fresh;
-  CHECK(r.Render(s, px) && r.LastFrameRebaked());
-  auto same_as_fresh = [&] {
-    SceneRenderer other;
-    return other.Render(s, fresh) && fresh == px;
-  };
-  for (int i = 1; i < 8; ++i) {
-    s.models[0].rotation.y = i * 0.7f;
-    s.models[0].y = 60.0f + static_cast<float>(i % 3) * 2.0f;
-    CHECK(r.Render(s, px) && !r.LastFrameRebaked());
-    CHECK(same_as_fresh());
-  }
-  s.models[0].x = 250;  // 移出预留范围：整张重算
-  CHECK(r.Render(s, px) && r.LastFrameRebaked() && same_as_fresh());
-  s.models[0].mesh = glowing;  // 会照亮周围的模型不能只重画一块
-  CHECK(r.Render(s, px) && r.LastFrameRebaked());
-  s.models[0].rotation.y = 1.0f;
-  CHECK(r.Render(s, px) && r.LastFrameRebaked() && same_as_fresh());
-}
-
-// 主题可能来自别人：再极端的光环和模型，一帧也要画得完，画布也不超过平台的上限
-void TestSceneLimits() {
-  using namespace suzu::render;
-  // 叠了很多层的模型读取时就拒绝
-  Mesh m;
-  std::string err;
-  CHECK(LoadGlb(MakeGlb(3, "", 50), m, err));
-  CHECK(!LoadGlb(MakeGlb(3, "", 100), m, err) && err.find("overlapping") != std::string::npos);
-
-  // 重复键照样报错，键再多也不慢；值太多直接拒绝
-  auto wrap = [](std::string js) {
-    while (js.size() % 4 != 0) js += ' ';
-    std::string g("glTF", 4);
-    auto u32 = [&](uint32_t v) { for (int i = 0; i < 4; ++i) g += static_cast<char>(v >> (8 * i)); };
-    u32(2), u32(static_cast<uint32_t>(20 + js.size())), u32(static_cast<uint32_t>(js.size())), u32(0x4E4F534Au);
-    return g + js;
-  };
-  std::string keys;
-  for (int i = 0; i < 40; ++i) keys += "\"k" + std::to_string(i) + "\":0,";
-  CHECK(!LoadGlb(wrap("{" + keys + "\"z\":0}"), m, err) && err.find("duplicate") == std::string::npos);
-  for (const char* dup : {"k3", "k15", "k16", "k39"}) {
-    CHECK(!LoadGlb(wrap("{" + keys + "\"" + dup + "\":0}"), m, err) && err.find("duplicate") != std::string::npos);
-  }
-  std::string zeros = "[0";
-  for (int i = 0; i < 200000; ++i) zeros += ",0";
-  CHECK(!LoadGlb(wrap("{\"a\":" + zeros + "]}"), m, err) && err.find("too many values") != std::string::npos);
-
-  // 一段弧长过相邻两段的间隔时，多出来的部分被下一段盖住：画出来与刚好相接的一样
-  Scene s = MakeScene();
-  SceneRing ring{};
-  ring.x = 200, ring.y = 80, ring.rx = 150, ring.ry = 60, ring.width = 3;
-  ring.color = Rgba{255, 255, 255, 255};
-  ring.count = 4, ring.arc = 6.2831853f;
-  s.rings.push_back(ring);
-  SceneRenderer r;
-  std::vector<uint8_t> full, joined;
-  CHECK(r.Render(s, full));
-  s.rings[0].count = 1;
-  CHECK(r.Render(s, joined));
-  int off = 0;  // 前后半圈交界处，折线的分点不同会差几个像素
-  for (size_t i = 1; i < full.size(); i += 4) off += std::abs(int{full[i]} - int{joined[i]}) > 30;
-  CHECK(off < 100);
-
-  // 远超预算的光环：柔光收窄，但线本身还在
-  ring.count = 120, ring.glow = 160, ring.width = 8;
-  s.rings.assign(8, ring);
-  CHECK(r.Render(s, full));
-  CHECK(PixelAt(s, full, 200, 140, 1) > 200);
-
-  // 半透明多少都由形状决定谁在最上面，50% 前后不突变
-  int last = -1;
-  for (float opacity : {0.54f, 0.52f, 0.5f, 0.48f, 0.46f}) {
-    Scene p = MakeScene();
-    p.elements.pop_back();
-    p.elements[0].elevation = 10, p.elements[0].material.opacity = opacity;
-    p.ambient = LinearColor{0.8f, 0.8f, 0.8f};
-    p.lights.push_back(SceneLight{Vec3{200, 80, 100}, 0, 0, LinearColor{0.5f, 0.5f, 0.5f}});
-    CHECK(r.Render(p, full));
-    const int v = PixelAt(p, full, 200, 80, 1) * 255 / PixelAt(p, full, 200, 80, 3);
-    CHECK(last < 0 || std::abs(v - last) <= 4);
-    last = v;
-  }
-
-  // 模型也一样：伸出底板外、底板投影落得到的地方，变透明不会突然变暗
-  auto flat = std::make_shared<Mesh>();
-  CHECK(LoadGlb(MakeGlb(3), *flat, err));
-  last = -1;
-  for (float opacity : {0.54f, 0.52f, 0.5f, 0.48f, 0.46f}) {
-    auto m2 = std::make_shared<Mesh>(*flat);
-    for (auto& p : m2->parts) p.material.opacity = opacity;
-    Scene p = MakeScene();
-    p.elements.pop_back();
-    p.elements[0].elevation = 30;
-    p.ambient = LinearColor{0.8f, 0.8f, 0.8f};
-    p.lights.push_back(SceneLight{Vec3{200, 0, 150}, 0, 0, LinearColor{0.5f, 0.5f, 0.5f}});
-    SceneModel model{};
-    model.mesh = m2, model.x = 200, model.y = p.elements[0].rect.bottom + 4.0f, model.radius = 30;
-    p.models.push_back(model);
-    CHECK(r.Render(p, full));
-    const int at = static_cast<int>(p.elements[0].rect.bottom) + 6;
-    const int v = PixelAt(p, full, 200, at, 2) * 255 / PixelAt(p, full, 200, at, 3);
-    CHECK(last < 0 || std::abs(v - last) <= 6);
-    last = v;
-  }
-
-  CanvasMargins edge{100, 100, 300, 100};
-  CHECK(!FitMargins(400, 300, 400000, edge) && edge.right == 300);
-  CHECK(FitMargins(400, 300, 200000, edge));
-  CHECK((400 + edge.left + edge.right) * (300 + edge.top + edge.bottom) <= 200000);
-  CHECK((400 + edge.left + edge.right) * (300 + edge.top + edge.bottom) > 196000);
-  CHECK(std::abs(edge.right - edge.left * 3) <= 3);
-  edge = {5000, 0, 5000, 0};
-  CHECK(FitMargins(400, 10, 1u << 30, edge) && 400 + edge.left + edge.right <= 8192);
-}
-
-void TestSceneThemeStrictAndBinding() {
-  using namespace suzu::render;
-  const std::string head = R"({"version":1,"name":"t","materials":{"a":{"base":"#808080"},"b":{"base":"#000000","emission":{"color":"#00FFFF"}}},)";
-  const std::string slots = R"("slots":{"panel":{"material":"a","elevation":5},"selected":{"material":"b"}})";
-  const SceneAssetLoader glb = [](const std::string& name, std::vector<uint8_t>& out) {
-    const std::string g = MakeGlb(3);
-    out.assign(g.begin(), g.end());
-    return name == "tri.glb";
-  };
-  SceneTheme t;
-  std::string err;
-  auto load = [&](const std::string& js) { return LoadSceneTheme(js, glb, t, err); };
-  CHECK(load(head + slots + "}") && !t.Animated());
-  CHECK(!load(head + slots + R"(,"glow":1})") && err.find("glow") != std::string::npos);
-  CHECK(!load(head + R"("slots":{"panel":{"material":"zzz"}}})") && err.find("zzz") != std::string::npos);
-  CHECK(!load(head + slots + R"(,"glare":2})") && err.find("glare") != std::string::npos);
-  CHECK(!load(head + slots + R"(,"models":[{"file":"../tri.glb","position":[0,0]}]})"));
-  CHECK(!load(head + slots + R"(,"models":[{"file":"none.glb","position":[0,0]}]})"));
-  CHECK(!load(head + slots + "} x"));
-  CHECK(!load(std::string(200, '[')));
-  CHECK(load(head + slots +
-             R"(,"lights":[{"anchor":"selected","position":[0.5,0.5,50]}],"models":[{"file":"tri.glb","position":[0.5,0],"offset":[0,-10],"size":40,"spin":[0,90,0]}]})"));
-  CHECK(t.Animated());
-
-  // 换选中项：形状、跟随它的灯一起移动，画布外扩由投影和模型范围得出
-  CandidateSnapshot snap;
-  snap.candidates = {{"1", "aa", ""}, {"2", "bb", ""}};
-  Appearance ap;
-  ap.shadow_mode = ShadowMode::kNone;
-  TextMeasurer measure = [](std::string_view s, TextRole, float px, int) {
-    return TextMetrics{static_cast<float>(s.size()) * px * 0.5f, px * 1.2f, px};
-  };
-  RenderSession session;
-  SceneFrame first, second;
-  CHECK(BuildScene(session.Build(snap, ap, 2.0f, measure), t, 2.0f, 0.0, first));
-  snap.highlighted = 1;
-  CHECK(BuildScene(session.Build(snap, ap, 2.0f, measure), t, 2.0f, 0.0, second));
-  CHECK(first.scene.elements.size() == 2 && first.scene.lights.size() == 1 && first.scene.models.size() == 1);
-  CHECK(first.origin_y >= 60);  // 半径 40 像素，再上移 10 dp × 2
-  if (first.scene.elements.size() == 2 && second.scene.elements.size() == 2) {
-    const RectF& r = second.scene.elements[1].rect;
-    CHECK(r.left > first.scene.elements[1].rect.left);
-    CHECK(std::fabs(second.scene.lights[0].position.x - (r.left + r.right) * 0.5f) < 0.01f);
-  }
-
-  // 纯黑的底板也能换颜色；写成 0.05 的下限不会因为浮点误差被拒绝
-  {
-    SceneTheme black;
-    CHECK(LoadSceneTheme(R"({"version":1,"name":"t","materials":{"a":{"base":"#000000"},"b":{"base":"#808080"}},"slots":{"panel":{"material":"a"},"selected":{"material":"b"}},)"
-                         R"("halos":[{"size":[0.05,0.05],"color":"#FFFFFF"}]})", glb, black, err));
-    SceneAdjust red;
-    red.recolor = true;
-    red.panel = Rgba{255, 64, 64, 255};
-    red.selected = black.selected_color;
-    black.Adjust(red);
-    CHECK(std::fabs(black.panel.material.base.r - 1.0f) < 1e-3f && black.panel.material.base.g < 0.1f);
-  }
-
-  // 画布有上限时裁外扩，候选框还在原来的位置
-  SceneFrame tight;
-  const size_t room = static_cast<size_t>(first.scene.width) * first.scene.height * 3 / 4;
-  snap.highlighted = 0;
-  CHECK(BuildScene(session.Build(snap, ap, 2.0f, measure), t, 2.0f, 0.0, tight, room) && tight.clipped && !first.clipped);
-  CHECK(static_cast<size_t>(tight.scene.width) * tight.scene.height <= room && tight.scene.elements.size() == 2);
-  if (tight.scene.elements.size() == 2) {
-    CHECK(std::fabs((tight.scene.elements[0].rect.top - tight.origin_y) - (first.scene.elements[0].rect.top - first.origin_y)) < 0.01f);
-  }
-  snap.highlighted = 1;
-
-  // 用户调整：颜色没变时材质原样；换色保留发光强度；速度为 0 时不再需要动画
-  CHECK(t.selected_color.g == 255 && t.selected_color.r == 0 && t.panel_color.r == 0x80 && t.panel_color.a == 255);
-  SceneAdjust adj;
-  adj.recolor = true;
-  adj.panel = t.panel_color;
-  adj.selected = t.selected_color;
-  SceneTheme u = t;
-  u.Adjust(adj);
-  CHECK(u.selected.material.emission.b == t.selected.material.emission.b && u.panel.material.base.r == t.panel.material.base.r);
-  CHECK(u.Animated());
-  adj.selected = Rgba{255, 0, 0, 128};
-  adj.speed = 0.0f, adj.shadow = 2.0f, adj.light = 0.5f;
-  u = t;
-  u.Adjust(adj);
-  CHECK(std::fabs(u.selected.material.emission.r - t.selected.material.emission.g) < 1e-3f && u.selected.material.emission.b == 0.0f);
-  CHECK(std::fabs(u.selected.material.opacity - 0.5f) < 0.01f);
-  CHECK(!u.Animated() && u.panel.elevation == 10.0f);
-  CHECK(std::fabs(u.lights[0].color.r - t.lights[0].color.r * 0.5f) < 1e-5f);
-  CHECK(!(adj == SceneAdjust{}) && adj == adj);
-
-  // 颜色跟随用户：总是换成给定的颜色，不透明度与材质自己的相乘
-  CHECK(!t.user_colors && !load(head + slots + R"(,"colors":"mine"})") && err.find("colors") != std::string::npos);
-  CHECK(load(R"({"version":1,"name":"u","colors":"user","materials":{"p":{"base":"#FCFCFD","opacity":0.5,"metal":0.4}},"slots":{"panel":{"material":"p"}}})"));
-  CHECK(t.user_colors && t.panel_color.a == 255 && t.panel.material.metal == 0.4f);
-  SceneAdjust mine;
-  mine.recolor = true;
-  mine.panel = Rgba{30, 31, 36, 128};
-  t.Adjust(mine);
-  CHECK(std::fabs(t.panel.material.base.b - ToLinear(mine.panel).b) < 1e-5f && std::fabs(t.panel.material.opacity - 0.25f) < 0.01f);
-
-  // 写错的键与取值都指出位置
-  const std::pair<const char*, const char*> bad[] = {
-      {R"(,"template":"zzz"})", "template"},
-      {R"(,"rings":[{"size":[1,1]}]})", "color"},
-      {R"(,"rings":[{"size":[1,1],"color":"#FFFFFF","count":500}]})", "count"},
-      {R"(,"rings":[{"size":[1,1],"color":"#FFFFFF","trail":1}]})", "trail"},
-      {R"(,"halos":[{"color":"#FFFFFF","pulse":{"amount":2,"period":1}}]})", "amount"},
-      {R"(,"halos":[{"color":"#FFFFFF","blur":2}]})", "blur"},
-  };
-  for (const auto& [js, where] : bad) CHECK(!load(head + slots + js) && err.find(where) != std::string::npos);
-  CHECK(!load(head + R"("slots":{"item":{"material":"a","lift":3}}})") && err.find("lift") != std::string::npos);
-  CHECK(!load(head + R"("slots":{"item":{"material":"a","outline":{"colors":[]}}}})") && err.find("outline") != std::string::npos);
-
-  // 没有面板的主题：选中框上浮，文字跟着走；拼音行有自己的底板；画布大小不随动画变
-  CHECK(load(head + R"("template":"card_grid","slots":{"header":{"material":"a"},"item":{"material":"a"},)"
-                    R"("selected":{"material":"b","lift":4,"outline":{"colors":["#FFFFFF"],"speed":30}}},)"
-                    R"("rings":[{"size":[1.2,1.2],"tilt":-8,"color":"#FFFFFF","speed":60,"arc":30,"trail":true}],)"
-                    R"("halos":[{"diameter":80,"color":"#FFFFFF","motion":{"amplitude":[10,5],"period":3,"phase":[0,90]}}],)"
-                    R"("models":[{"file":"tri.glb","position":[0.5,0],"size":40,"motion":{"amplitude":[0,30],"period":2}}]})"));
-  CHECK(t.Animated() && t.has_layout_template && t.layout_template == RenderTemplateKind::kCardGrid);
-  snap.preedit = "ab";
-  ap.show_preedit = true;
-  RenderPipelineConfig pipe;
-  pipe.render_template.kind = t.layout_template;
-  const DisplayList& dl = session.Build(snap, ap, 2.0f, measure, &pipe);
-  CHECK(BuildScene(dl, t, 2.0f, 0.0, first) && first.scene.elements.size() == 3);
-  for (const DrawCommand& c : dl.commands) {
-    CHECK(SceneTextLift(t, c, 2.0f) == (c.selected ? 8.0f : 0.0f));
-    if (c.kind == DrawOpKind::kFillRoundedRect && c.selected) {
-      const RectF& r = first.scene.elements.back().rect;
-      CHECK(std::fabs(r.top - (c.rect.top + first.origin_y - 8.0f)) < 0.01f);
-    }
-  }
-  for (int i = 1; i < 12; ++i) {
-    CHECK(BuildScene(dl, t, 2.0f, i * 0.37, second));
-    CHECK(second.scene.width == first.scene.width && second.scene.height == first.scene.height &&
-          second.origin_x == first.origin_x && second.origin_y == first.origin_y);
-  }
-
-  // 部件的位置与画出来的一致；隐藏的不画也不列出，其余的序号不变
-  CHECK(load(head + slots +
-             R"(,"lights":[{"hidden":true,"position":[0,0,50]},{"name":"灯","anchor":"selected","position":[0.5,-1,50]}],)"
-             R"("rings":[{"size":[1.2,1.4],"tilt":10,"color":"#FFFFFF","ticks":6}],"halos":[{"diameter":80,"offset":[4,0],"color":"#FFFFFF"}],)"
-             R"("models":[{"file":"tri.glb","position":[1,0],"offset":[0,-10],"size":40},{"file":"tri.glb","position":[0,0],"layer":"back"}]})"));
-  const DisplayList& flat = session.Build(snap, ap, 2.0f, measure);
-  const std::vector<ScenePart> parts = CollectSceneParts(flat, t, 2.0f);
-  CHECK(BuildScene(flat, t, 2.0f, 0.0, first) && first.scene.lights.size() == 1);
-  CHECK(parts.size() == 5);
-  if (parts.size() == 5) {
-    const ScenePartKind order[] = {ScenePartKind::kHalo, ScenePartKind::kModel, ScenePartKind::kRing, ScenePartKind::kModel, ScenePartKind::kLight};
-    const int index[] = {0, 1, 0, 0, 1};
-    for (size_t i = 0; i < 5; ++i) CHECK(parts[i].kind == order[i] && parts[i].index == index[i] && parts[i].behind == (i < 2));
-    auto at = [&](const ScenePart& p, float x, float y) {
-      return std::fabs(p.x + first.origin_x - x) < 0.01f && std::fabs(p.y + first.origin_y - y) < 0.01f;
-    };
-    CHECK(at(parts[0], first.scene.halos[0].x, first.scene.halos[0].y) && parts[0].half_w == first.scene.halos[0].rx);
-    CHECK(at(parts[2], first.scene.rings[0].x, first.scene.rings[0].y) && parts[2].half_h == first.scene.rings[0].ry && parts[2].stroke == 12.0f);
-    CHECK(at(parts[3], first.scene.models[0].x, first.scene.models[0].y) && parts[3].half_w == 40.0f);
-    CHECK(at(parts[4], first.scene.lights[0].position.x, first.scene.lights[0].position.y) && parts[4].half_w == 0.0f);
-    CHECK(std::fabs(parts[4].y - (parts[4].anchor.top - parts[4].anchor.Height())) < 0.01f);
-  }
-  CHECK(!load(head + slots + R"(,"lights":[{"hidden":1,"position":[0,0,50]}]})") && err.find("hidden") != std::string::npos);
-  CHECK(!load(head + slots + R"(,"models":[{"hidden":true,"file":"none.glb","position":[0,0]}]})"));  // 隐藏的也要检查
-}
-
 void TestHitRegions() {
   using namespace suzu::render;
   CandidateSnapshot snap;
@@ -1104,6 +544,75 @@ void TestHitRegions() {
   CHECK(CollectHitRegions(DisplayList{}).empty());
 }
 
+// Mac 口径：半像素排版、翻页格、提示行在下、横向滚动
+void TestPlatformMetrics() {
+  using namespace suzu::render;
+  CandidateSnapshot snap;
+  snap.preedit = "hint";
+  for (const char* t : {"aaaa", "bbbb", "cccc", "dddd"}) snap.candidates.push_back({"", t, "\xE2\x97\x87"});
+  snap.is_last_page = false;
+  Appearance ap;
+  ap.shadow_mode = ShadowMode::kNone;
+  ap.border_width = 0;
+  ap.item_height = 25;
+  ap.padding_x = 5;
+  ap.padding_y = 3;
+  ap.item_gap = 3;
+  ap.row_gap = 2;
+  ap.label_gap = 0;
+  ap.label_suffix = " ";
+  ap.show_preedit = ap.preedit_below = true;
+  ap.preedit_height = 18;
+  ap.preedit_padding_x = 4;
+  ap.pager_cell_width = 20;
+  ap.secondary_opacity = 0.5f;
+  ap.subpixel = ap.comment_verbatim = ap.item_height_fixed = ap.overflow_scroll = true;
+  const auto measure = [](std::string_view t, TextRole, float px, int) {
+    return TextMetrics{static_cast<float>(t.size()) * px * 0.31f, px * 3.0f, px * 2.0f};
+  };
+  RenderSession session;
+  const DisplayList wide = session.Build(snap, ap, 2.0f, measure);
+  // 文字再高，格子也是固定的 25 dp；提示行在下面
+  CHECK(wide.panel_h == 2 * (3 + 25 + 2 + 18 + 3));
+  CHECK(std::fabs(wide.viewport.Width() - wide.rows_w) <= 1.0f);
+  CHECK(std::fabs(wide.panel_w - (wide.rows_w + 2 * (5 + 46 + 5))) <= 1.0f);
+  // 翻页格的间距只加宽右侧
+  ap.pager_spacing = 10;
+  CHECK(std::fabs(session.Build(snap, ap, 2.0f, measure).panel_w - wide.panel_w - 16) <= 1.0f);
+  ap.pager_spacing = 2;
+  int markers = 0, pagers = 0;
+  RectF highlight{};
+  for (const DrawCommand& c : wide.commands) {
+    if (c.kind == DrawOpKind::kDrawMarker) ++markers;
+    if (c.kind != DrawOpKind::kDrawText) {
+      if (c.layer == RenderLayer::kHighlight) highlight = c.rect;
+      continue;
+    }
+    if (c.text_role == TextRole::kPager) {
+      ++pagers;
+      CHECK(c.rect.left > wide.viewport.right && c.rect.right < wide.panel_w);
+    }
+    if (c.text_role == TextRole::kPreedit) CHECK(c.rect.left == 2 * (5 + 4) && c.rect.top + c.rect.bottom > wide.panel_h);
+    if (c.text_role == TextRole::kLabel) CHECK(wide.TextOf(c).back() == ' ' && c.color.a == (c.selected ? 128 : 255));
+  }
+  CHECK(markers == 0 && pagers == 2);
+  CHECK(wide.cells.size() == 4 && wide.cells[0].left == highlight.left && wide.cells[0].right == highlight.right);
+  CHECK(wide.cells[1].left == wide.cells[0].right + 6);
+  CHECK(highlight.Height() == 50.0f && std::fmod(highlight.Width(), 2.0f) == 0.0f);
+
+  // 放不下时不换行：滚到头为止，选中框不越出可见范围
+  ap.max_width = 120;
+  ap.scroll_x = 1e6f;
+  snap.highlighted = 3;
+  const DisplayList& narrow = session.Build(snap, ap, 2.0f, measure);
+  CHECK(narrow.panel_w == 240 && narrow.panel_h == wide.panel_h);
+  CHECK(narrow.rows_w == wide.rows_w && narrow.rows_w > narrow.viewport.Width());
+  for (const DrawCommand& c : narrow.commands) {
+    if (c.layer != RenderLayer::kHighlight) continue;
+    CHECK(c.rect.left >= narrow.viewport.left && std::fabs(c.rect.right - narrow.viewport.right) < 0.5f);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1117,15 +626,9 @@ int main() {
   TestHorizontalEmojiBaselineAndWrapAndMarkers();
   TestStage4TemplatesMaterialsAndPostProcess();
   TestCardTextCentered();
-  TestSceneEmitterLightsSurroundings();
-  TestSceneCacheAndShadow();
-  TestSceneWithoutLights();
-  TestSceneOverlays();
-  TestGlbImport();
-  TestSceneModelRepaint();
-  TestSceneLimits();
-  TestSceneThemeStrictAndBinding();
   TestHitRegions();
+  TestPlatformMetrics();
+  RunSceneTests();
   if (g_failed == 0) {
     std::cout << "suzu_render_tests: ALL PASSED\n";
     return 0;

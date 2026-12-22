@@ -166,6 +166,24 @@ struct Appearance {
 
   // 自定义 AI 标志（与 Rime llm_rerank/badge 对应）
   std::vector<std::string> custom_marks;
+
+  // ---- 平台排版口径。默认值即 Windows 的规则，Mac 候选窗用它们保持原来的样子 ----
+  std::string label_suffix = ".";
+  float label_rise = 0.0f;          // 序号比候选文字的基线高多少（dp）
+  float comment_font_size = 0.0f;   // <=0 时为候选字号的 0.75 倍
+  float comment_gap = 4.0f;         // 候选文字与注释的间距（dp）
+  float secondary_opacity = 1.0f;   // 选中候选的序号与注释相对高亮文字的不透明度
+  float preedit_height = 0.0f;      // 大于 0 时拼音行固定这么高（dp）
+  float preedit_padding_x = -1.0f;  // 拼音行单侧留白（dp），<0 时与候选格子相同
+  float min_height = 0.0f;          // 面板最小高（dp），<=0 不限
+  float pager_cell_width = 0.0f;    // 大于 0 时翻页符号各占固定宽度的一格（dp），靠面板右侧
+  float pager_spacing = 2.0f;       // 两个固定宽度的翻页格之间的距离（dp）
+  float scroll_x = 0.0f;            // overflow_scroll 时列表向左滚过的距离（dp）
+  bool preedit_below = false;       // 拼音行放在候选下面
+  bool subpixel = false;            // 文字与格子不对齐到整像素，每格宽度按 dp 取整
+  bool comment_verbatim = false;    // 注释原样作为一段文字，不拆出推理标识
+  bool item_height_fixed = false;   // 格子高度恒为 item_height，文字更高也不撑开
+  bool overflow_scroll = false;     // 横排放不下时不换行，由平台滚动显示
 };
 
 struct CandidateItem {

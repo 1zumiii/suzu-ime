@@ -90,6 +90,13 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var panelPaddingX: Double = 5
     var panelPaddingY: Double = 3
     var showPagination: Bool = true
+    // 翻页箭头：颜色、大小、粗细、两个箭头的间距。旧外观没有 pagerColorHex，取序号颜色，样子不变
+    var pagerColorHex: String = "#7A7A7A"
+    var pagerFontSize: Double = 14
+    var pagerFontWeight: Double = 500
+    var pagerSpacing: Double = 2
+    static let pagerSizeRange: ClosedRange<Double> = 8...28
+    static let pagerSpacingRange: ClosedRange<Double> = 0...24
     // 候选注释：拼音等文字与 AI 标志（◇、◈、❖）分开开关。属于使用习惯，不随外观包切换（见 adoptingOtherStyle）
     var showCommentText: Bool = true
     var showModelBadge: Bool = true
@@ -128,6 +135,15 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var badgeScale: Double = 1            // 相对注释字号的倍数，缩放时标志中心高度不变
     static let badgeOffsetRange: ClosedRange<Double> = -8...8
     static let badgeScaleRange: ClosedRange<Double> = 0.5...2
+
+    // 场景主题：不含扩展名的文件名，空字符串为不用场景（见 SceneThemes.swift）。启用后背景图、描边和阴影由场景决定。
+    // sceneCustomColors 打开时用上面的配色代替场景自己的颜色；其余三项是倍数，1 为主题原样。键名与 Windows 外观包一致
+    var sceneTheme: String = ""
+    var sceneCustomColors: Bool = false
+    var sceneLight: Double = 1
+    var sceneShadow: Double = 1
+    var sceneSpeed: Double = 1
+    static let sceneScaleRange: ClosedRange<Double> = 0...2
 
     /// 实际生效的四边粗细（上、右、下、左）
     var borderInsets: (top: Double, right: Double, bottom: Double, left: Double) {
@@ -206,6 +222,8 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
 
     init() {}
 
+    private enum LegacyKey: String, CodingKey { case experimentalShader }
+
     // 逐项读取，缺的键用默认值：新版本加了字段，旧的 appearance.json 照样能读，不会整份退回默认
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -222,6 +240,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.cornerRadius, &cornerRadius); read(.itemHeight, &itemHeight); read(.itemPaddingX, &itemPaddingX)
         read(.itemSpacing, &itemSpacing); read(.panelPaddingX, &panelPaddingX); read(.panelPaddingY, &panelPaddingY)
         read(.showPagination, &showPagination)
+        pagerColorHex = labelColorHex
+        read(.pagerColorHex, &pagerColorHex); read(.pagerFontSize, &pagerFontSize)
+        read(.pagerFontWeight, &pagerFontWeight); read(.pagerSpacing, &pagerSpacing)
         read(.showCommentText, &showCommentText); read(.showModelBadge, &showModelBadge)
         read(.borderColorHex, &borderColorHex); read(.borderWidth, &borderWidth); read(.borderPerSide, &borderPerSide)
         read(.borderTop, &borderTop); read(.borderRight, &borderRight)
@@ -233,6 +254,12 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.highlightShadowOffsetX, &highlightShadowOffsetX); read(.highlightShadowOffsetY, &highlightShadowOffsetY)
         read(.badgeOffsetX, &badgeOffsetX); read(.badgeOffsetY, &badgeOffsetY); read(.badgeScale, &badgeScale)
         read(.shadowSpread, &shadowSpread); read(.highlightShadowSpread, &highlightShadowSpread)
+        read(.sceneTheme, &sceneTheme); read(.sceneCustomColors, &sceneCustomColors)
+        read(.sceneLight, &sceneLight); read(.sceneShadow, &sceneShadow); read(.sceneSpeed, &sceneSpeed)
+        // Windows 早期外观包用 experimentalShader 记同名的场景
+        if sceneTheme.isEmpty, let old = try? decoder.container(keyedBy: LegacyKey.self).decodeIfPresent(String.self, forKey: .experimentalShader) {
+            sceneTheme = old
+        }
         read(.backgroundImage, &backgroundImage); read(.backgroundFit, &backgroundFit); read(.backgroundMaskHex, &backgroundMaskHex)
         read(.backgroundMaskOpacity, &backgroundMaskOpacity)
         read(.backgroundSource, &backgroundSource); read(.backgroundRestorePixels, &backgroundRestorePixels)
@@ -290,6 +317,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         s.textColorHex = "#1D1D1F"
         s.highlightTextColorHex = "#FFFFFF"
         s.labelColorHex = "#86868B"
+        s.pagerColorHex = "#86868B"
         s.commentColorHex = "#86868B"
         s.cornerRadius = 7
         return s
@@ -302,6 +330,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         s.textColorHex = "#EAECEF"
         s.highlightTextColorHex = "#FFFFFF"
         s.labelColorHex = "#9A9FA8"
+        s.pagerColorHex = "#9A9FA8"
         s.commentColorHex = "#8E949E"
         s.cornerRadius = 7
         return s
@@ -352,7 +381,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         return next
     }
 
-    static func notifyChanged() {
+    /// 让正在运行的输入法重新读取外观。改的不是本机在用的目录（自检等）时不通知
+    static func notifyChanged(in dir: URL = defaultUserDataDir) {
+        guard dir.standardizedFileURL == defaultUserDataDir.standardizedFileURL else { return }
         DistributedNotificationCenter.default().postNotificationName(
             changedNotification,
             object: nil,
@@ -368,6 +399,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         c.fontWeight = min(max(c.fontWeight, 100), 900)
         c.highlightFontWeight = c.highlightFontWeight <= 0 ? 0 : min(max(c.highlightFontWeight, 100), 900)
         c.labelFontWeight = c.labelFontWeight <= 0 ? 0 : min(max(c.labelFontWeight, 100), 900)
+        c.pagerFontSize = c.pagerFontSize.clamped(to: Self.pagerSizeRange)
+        c.pagerFontWeight = c.pagerFontWeight.clamped(to: 100...900)
+        c.pagerSpacing = c.pagerSpacing.clamped(to: Self.pagerSpacingRange)
         c.cornerRadius = min(max(c.cornerRadius, 0), 16)
         c.itemHeight = min(max(c.itemHeight, 18), 44)
         c.itemPaddingX = min(max(c.itemPaddingX, 4), 28)
@@ -389,6 +423,10 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         c.badgeScale = c.badgeScale.clamped(to: Self.badgeScaleRange)
         c.shadowSpread = c.shadowSpread.clamped(to: Self.shadowSpreadRange)
         c.highlightShadowSpread = c.highlightShadowSpread.clamped(to: Self.shadowSpreadRange)
+        if !SceneFiles.isPlainName(c.sceneTheme) { c.sceneTheme = "" }
+        for kp in [\AppearanceSettings.sceneLight, \.sceneShadow, \.sceneSpeed] {
+            c[keyPath: kp] = c[keyPath: kp].isFinite ? c[keyPath: kp].clamped(to: Self.sceneScaleRange) : 1
+        }
         c.backgroundMaskOpacity = c.backgroundMaskOpacity.clamped(to: 0...0.95)
         if SkinFit(rawValue: c.backgroundFit) == nil { c.backgroundFit = SkinFit.height.rawValue }
         c.backgroundAlign = c.backgroundAlign < 0.25 ? 0 : (c.backgroundAlign > 0.75 ? 1 : 0.5)
@@ -470,6 +508,11 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         resolvedFont(size: CGFloat(labelFontSize), weight: labelWeight)
     }
 
+    /// 翻页箭头的字体。符号固定用系统字体，换候选字体时形状不变
+    func resolvedPagerFont() -> NSFont {
+        NSFont.systemFont(ofSize: CGFloat(pagerFontSize), weight: Self.nsWeight(pagerFontWeight))
+    }
+
     /// 支持 #RRGGBB 和带透明度的 #RRGGBBAA
     static func nsColor(hex: String, fallback: NSColor) -> NSColor {
         let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -515,6 +558,10 @@ struct BasicStyle: Codable, Equatable, Sendable {
     var panelPaddingX: Double
     var panelPaddingY: Double
     var showPagination: Bool
+    var pagerColorHex: String
+    var pagerFontSize: Double
+    var pagerFontWeight: Double
+    var pagerSpacing: Double
     var borderColorHex: String
     var borderWidth: Double
     var borderPerSide: Bool
@@ -537,6 +584,11 @@ struct BasicStyle: Codable, Equatable, Sendable {
     var badgeScale: Double
     var shadowSpread: Double
     var highlightShadowSpread: Double
+    var sceneTheme: String
+    var sceneCustomColors: Bool
+    var sceneLight: Double
+    var sceneShadow: Double
+    var sceneSpeed: Double
 
     init(_ s: AppearanceSettings) {
         fontFamily = s.fontFamily; fontSize = s.fontSize; labelFontSize = s.labelFontSize; boldHighlight = s.boldHighlight
@@ -546,6 +598,8 @@ struct BasicStyle: Codable, Equatable, Sendable {
         labelColorHex = s.labelColorHex; commentColorHex = s.commentColorHex
         cornerRadius = s.cornerRadius; itemHeight = s.itemHeight; itemPaddingX = s.itemPaddingX; itemSpacing = s.itemSpacing
         panelPaddingX = s.panelPaddingX; panelPaddingY = s.panelPaddingY; showPagination = s.showPagination
+        pagerColorHex = s.pagerColorHex; pagerFontSize = s.pagerFontSize
+        pagerFontWeight = s.pagerFontWeight; pagerSpacing = s.pagerSpacing
         borderColorHex = s.borderColorHex; borderWidth = s.borderWidth; borderPerSide = s.borderPerSide
         borderTop = s.borderTop; borderRight = s.borderRight; borderBottom = s.borderBottom; borderLeft = s.borderLeft
         shadowMode = s.shadowMode; shadowColorHex = s.shadowColorHex; shadowRadius = s.shadowRadius
@@ -555,6 +609,8 @@ struct BasicStyle: Codable, Equatable, Sendable {
         highlightShadowOffsetX = s.highlightShadowOffsetX; highlightShadowOffsetY = s.highlightShadowOffsetY
         badgeOffsetX = s.badgeOffsetX; badgeOffsetY = s.badgeOffsetY; badgeScale = s.badgeScale
         shadowSpread = s.shadowSpread; highlightShadowSpread = s.highlightShadowSpread
+        sceneTheme = s.sceneTheme; sceneCustomColors = s.sceneCustomColors
+        sceneLight = s.sceneLight; sceneShadow = s.sceneShadow; sceneSpeed = s.sceneSpeed
     }
 
     // 与外观文件同名的键，缺的键取默认值
@@ -570,6 +626,8 @@ struct BasicStyle: Codable, Equatable, Sendable {
         s.labelColorHex = labelColorHex; s.commentColorHex = commentColorHex
         s.cornerRadius = cornerRadius; s.itemHeight = itemHeight; s.itemPaddingX = itemPaddingX; s.itemSpacing = itemSpacing
         s.panelPaddingX = panelPaddingX; s.panelPaddingY = panelPaddingY; s.showPagination = showPagination
+        s.pagerColorHex = pagerColorHex; s.pagerFontSize = pagerFontSize
+        s.pagerFontWeight = pagerFontWeight; s.pagerSpacing = pagerSpacing
         s.borderColorHex = borderColorHex; s.borderWidth = borderWidth; s.borderPerSide = borderPerSide
         s.borderTop = borderTop; s.borderRight = borderRight; s.borderBottom = borderBottom; s.borderLeft = borderLeft
         s.shadowMode = shadowMode; s.shadowColorHex = shadowColorHex; s.shadowRadius = shadowRadius
@@ -579,6 +637,8 @@ struct BasicStyle: Codable, Equatable, Sendable {
         s.highlightShadowOffsetX = highlightShadowOffsetX; s.highlightShadowOffsetY = highlightShadowOffsetY
         s.badgeOffsetX = badgeOffsetX; s.badgeOffsetY = badgeOffsetY; s.badgeScale = badgeScale
         s.shadowSpread = shadowSpread; s.highlightShadowSpread = highlightShadowSpread
+        s.sceneTheme = sceneTheme; s.sceneCustomColors = sceneCustomColors
+        s.sceneLight = sceneLight; s.sceneShadow = sceneShadow; s.sceneSpeed = sceneSpeed
     }
 }
 
@@ -587,22 +647,48 @@ extension Comparable {
 }
 
 enum PanelBorder {
-    /// 边框区域：外框圆角矩形减去按四边粗细内缩后的圆角矩形（奇偶填充）。四边相同时与普通描边一致。
+    /// 边框区域：外框圆角矩形减去按四边粗细内缩后的圆角矩形（奇偶填充）。内侧每个角按相邻两条边各自的粗细收窄，
+    /// 两边粗细都为 0 的角与外框重合，不画出东西；四边相同时与普通描边一致。
     /// flipped 为 true 时 y 向下（SwiftUI），否则 y 向上（AppKit 图层）。没有边框时返回 nil。
     static func path(size: CGSize, radius: CGFloat, insets s: AppearanceSettings, flipped: Bool) -> CGPath? {
         let b = s.borderInsets
         guard max(b.top, b.right, b.bottom, b.left) > 0, size.width > 0, size.height > 0 else { return nil }
-        let outer = CGRect(origin: .zero, size: size)
-        let topInset = CGFloat(flipped ? b.top : b.bottom), bottomInset = CGFloat(flipped ? b.bottom : b.top)
-        let inner = CGRect(x: CGFloat(b.left), y: topInset,
-                           width: size.width - CGFloat(b.left + b.right), height: size.height - topInset - bottomInset)
-        let r = min(radius, size.width / 2, size.height / 2)
+        // 下面按 y 向下算，low 是 y 较小的一边
+        let low = CGFloat(flipped ? b.top : b.bottom), high = CGFloat(flipped ? b.bottom : b.top)
+        let left = CGFloat(b.left), right = CGFloat(b.right)
+        let r = max(0, min(radius, size.width / 2, size.height / 2))
         let path = CGMutablePath()
-        path.addRoundedRect(in: outer, cornerWidth: r, cornerHeight: r)
-        if inner.width > 0, inner.height > 0 {
-            let ir = max(0, min(r - CGFloat(max(b.top, b.right, b.bottom, b.left)), inner.width / 2, inner.height / 2))
-            path.addRoundedRect(in: inner, cornerWidth: ir, cornerHeight: ir)
+        add(CGRect(origin: .zero, size: size), corners: Array(repeating: CGSize(width: r, height: r), count: 4), to: path)
+        let inner = CGRect(x: left, y: low, width: size.width - left - right, height: size.height - low - high)
+        guard inner.width > 0, inner.height > 0 else { return path }
+        func corner(_ dx: CGFloat, _ dy: CGFloat) -> CGSize {
+            r > dx && r > dy ? CGSize(width: r - dx, height: r - dy) : .zero
         }
+        let c = [corner(left, low), corner(right, low), corner(right, high), corner(left, high)]
+        func fit(_ room: CGFloat, _ used: CGFloat) -> CGFloat { used > room ? room / used : 1 }
+        let k = min(fit(inner.width, c[0].width + c[1].width), fit(inner.width, c[3].width + c[2].width),
+                    fit(inner.height, c[0].height + c[3].height), fit(inner.height, c[1].height + c[2].height))
+        add(inner, corners: c.map { CGSize(width: $0.width * k, height: $0.height * k) }, to: path)
         return path
+    }
+
+    /// 四个角各有横、竖两个半径的圆角矩形。角的顺序：(minX, minY)、(maxX, minY)、(maxX, maxY)、(minX, maxY)
+    private static func add(_ rc: CGRect, corners c: [CGSize], to path: CGMutablePath) {
+        let k: CGFloat = 1 - 0.5522847498   // 用三次曲线近似四分之一椭圆
+        func turn(to end: CGPoint, corner: CGPoint) {
+            let from = path.currentPoint
+            path.addCurve(to: end, control1: CGPoint(x: corner.x + (from.x - corner.x) * k, y: corner.y + (from.y - corner.y) * k),
+                          control2: CGPoint(x: corner.x + (end.x - corner.x) * k, y: corner.y + (end.y - corner.y) * k))
+        }
+        path.move(to: CGPoint(x: rc.minX + c[0].width, y: rc.minY))
+        path.addLine(to: CGPoint(x: rc.maxX - c[1].width, y: rc.minY))
+        turn(to: CGPoint(x: rc.maxX, y: rc.minY + c[1].height), corner: CGPoint(x: rc.maxX, y: rc.minY))
+        path.addLine(to: CGPoint(x: rc.maxX, y: rc.maxY - c[2].height))
+        turn(to: CGPoint(x: rc.maxX - c[2].width, y: rc.maxY), corner: CGPoint(x: rc.maxX, y: rc.maxY))
+        path.addLine(to: CGPoint(x: rc.minX + c[3].width, y: rc.maxY))
+        turn(to: CGPoint(x: rc.minX, y: rc.maxY - c[3].height), corner: CGPoint(x: rc.minX, y: rc.maxY))
+        path.addLine(to: CGPoint(x: rc.minX, y: rc.minY + c[0].height))
+        turn(to: CGPoint(x: rc.minX + c[0].width, y: rc.minY), corner: CGPoint(x: rc.minX, y: rc.minY))
+        path.closeSubpath()
     }
 }

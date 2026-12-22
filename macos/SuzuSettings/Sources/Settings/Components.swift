@@ -155,76 +155,6 @@ struct SettingsForm<Content: View>: View {
     }
 }
 
-/// 可以折叠的表单分组：收起时仍是一张卡片，只留标题行；展开后设置项接在标题行下面。
-/// 收起时标题行右侧显示当前设置的摘要。展开状态按 id 记住；locked 只锁住组内设置项，标题行仍可点击。
-struct FoldSection<Content: View, Footer: View>: View {
-    let title: LocalizedStringKey
-    let summary: String?
-    let locked: Bool
-    @AppStorage private var expanded: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let content: Content
-    private let footer: Footer
-
-    init(_ title: LocalizedStringKey, id: String, summary: String? = nil, expanded: Bool = false, locked: Bool = false,
-         @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {
-        self.title = title
-        self.summary = summary
-        self.locked = locked
-        _expanded = AppStorage(wrappedValue: expanded, "settings.fold.\(id)")
-        self.content = content()
-        self.footer = footer()
-    }
-
-    var body: some View {
-        Section {
-            Button {
-                if reduceMotion {
-                    expanded.toggle()
-                } else {
-                    withAnimation(.snappy(duration: 0.22)) { expanded.toggle() }
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    Text(title)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.primary)
-                    Spacer(minLength: 12)
-                    if !expanded, let summary, !summary.isEmpty {
-                        Text(summary)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .accessibilityHidden(true)
-                }
-                .padding(.vertical, 3)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(title))
-            .accessibilityValue(expanded ? Text("已展开") : Text("已收起"))
-            .accessibilityHint(Text("展开或收起这一组设置"))
-            if expanded { content.disabled(locked) }
-        } footer: {
-            if expanded { footer }
-        }
-    }
-}
-
-extension FoldSection where Footer == EmptyView {
-    init(_ title: LocalizedStringKey, id: String, summary: String? = nil, expanded: Bool = false, locked: Bool = false,
-         @ViewBuilder content: () -> Content) {
-        self.init(title, id: id, summary: summary, expanded: expanded, locked: locked, content: content,
-                  footer: { EmptyView() })
-    }
-}
-
 struct SettingsSymbol: View {
     let name: String
     @Environment(\.syzygyActive) private var syzygyActive
@@ -284,6 +214,8 @@ struct NumericField: View {
     }
 
     private func apply() {
+        // 只是点进来看了一眼，不能因为取整改掉原来的值
+        guard text != Self.format(value, step: step) else { return }
         let normalized = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "，", with: ".")
         guard let parsed = Double(normalized), parsed.isFinite else {
             text = Self.format(value, step: step)

@@ -1,0 +1,377 @@
+import AppKit
+import CoreText
+
+struct CandidatePage: Equatable, Sendable {
+    struct Row: Equatable, Sendable {
+        let text: String
+        let comment: String?
+        let label: String?
+    }
+
+    let rows: [Row]
+    let highlighted: Int
+    let number: Int
+    let last: Bool
+}
+
+/// 候选框里能点的东西
+enum CandidateAction: Equatable {
+    case select(Int), previous, next
+}
+
+/// 一次排版的结果。坐标为物理像素、y 向下，原点在候选框左上角
+struct CandidateLayout: @unchecked Sendable {
+    struct Text {
+        let string: NSAttributedString
+        let origin: CGPoint        // 基线起点
+        let selected: Bool
+        let clipped: Bool          // 属于候选列表，只在可见范围内画
+        let hasAttachment: Bool
+    }
+    struct Highlight { let rect: CGRect; let radius: CGFloat; let color: NSColor }
+
+    let scale: CGFloat
+    let size: CGSize               // 候选框大小
+    let texts: [Text]
+    let highlight: Highlight?
+    let viewport: CGRect
+    let rowsWidth: CGFloat
+    let cells: [CGRect]
+    let list: RenderList
+    let isNotice: Bool
+    var pager = Pager()
+    /// 翻页格的宽度和两格的间距（pt）。箭头变大时格子一起变大
+    struct Pager { var cell: CGFloat = 12; var spacing: CGFloat = 2 }
+    var pointSize: CGSize { CGSize(width: size.width / scale, height: size.height / scale) }
+}
+
+/// 核心排版结果的副本，场景渲染和点选用
+final class RenderList: @unchecked Sendable {
+    let handle: OpaquePointer
+    init(_ handle: OpaquePointer) { self.handle = handle }
+    deinit { suzu_render_list_destroy(handle) }
+}
+
+/// 由外观和场景得出的字体与配色
+struct CandidateStyle: @unchecked Sendable {
+    let settings: AppearanceSettings
+    let scene: SceneTheme?
+    let textFont: NSFont, highlightFont: NSFont, labelFont: NSFont, pagerFont: NSFont
+    let config: SuzuRenderBuildConfig
+    let marker: SuzuRenderRgba, pagerColor: SuzuRenderRgba
+    let pager: CandidateLayout.Pager
+    let pagerLift: CGFloat          // 箭头按行高居中时字号越大越往下沉，抬高这么多（pt）与默认大小持平
+
+    init(_ s: AppearanceSettings, scene: SceneTheme?) {
+        settings = s
+        self.scene = scene
+        textFont = s.resolvedTextFont()
+        highlightFont = s.resolvedTextFont(weight: s.highlightWeight)
+        labelFont = s.resolvedLabelFont()
+        pagerFont = s.resolvedPagerFont()
+        pagerLift = Self.drop(pagerFont) - Self.drop(.systemFont(ofSize: 14, weight: .medium))
+        pager = .init(cell: CGFloat(s.pagerFontSize) * 12 / 14, spacing: CGFloat(s.pagerSpacing))
+
+        func gray(_ v: UInt8) -> SuzuRenderRgba { SuzuRenderRgba(r: v, g: v, b: v, a: 255) }
+        var c = SuzuRenderBuildConfig()
+        suzu_render_default_config(&c)
+        c.show_comment = 1; c.comment_verbatim = 1
+        c.show_pager = s.showPagination ? 1 : 0
+        c.shadow_mode = 0; c.border_width_pt = 0; c.decorations_enabled = 0   // 这几样由 CandidateSurface 的图层画
+        c.font_size_pt = Float(s.fontSize)
+        c.label_font_size_pt = Float(s.labelFontSize)
+        c.comment_font_size_pt = Float(s.labelFontSize)
+        c.font_weight = 400; c.label_weight = 400
+        c.highlight_weight = 700                      // 只用来区分选中与否，字重已在字体里
+        c.corner_radius_pt = Float(s.cornerRadius)
+        c.item_height_pt = Float(s.itemHeight); c.item_height_fixed = 1
+        c.item_padding_x_pt = Float(s.itemPaddingX)
+        c.item_gap_pt = Float(s.itemSpacing)
+        c.row_gap_pt = 2
+        c.padding_x_pt = Float(s.panelPaddingX); c.padding_y_pt = Float(s.panelPaddingY)
+        c.min_width_pt = 60
+        c.min_height_pt = Float(s.itemHeight + 2 * s.panelPaddingY)
+        c.label_gap_pt = 0; c.label_rise_pt = 1; c.comment_gap_pt = 0  // 间距写在文字的空格里
+        c.secondary_opacity = 0.85
+        c.preedit_height_pt = 18; c.preedit_padding_x_pt = 4; c.preedit_below = 1
+        c.pager_cell_width_pt = Float(pager.cell); c.pager_spacing_pt = Float(pager.spacing)
+        c.subpixel = 1; c.overflow_scroll = 1
+
+        c.bg_color = SuzuRenderRgba(hex: s.panelBackgroundHex, fallback: gray(255))
+        c.hl_bg_color = SuzuRenderRgba(hex: s.highlightBackgroundHex, fallback: SuzuRenderRgba(r: 0, g: 0xB1, b: 0x75, a: 255))
+        c.text_color = SuzuRenderRgba(hex: s.textColorHex, fallback: gray(66))
+        c.hl_fg_color = SuzuRenderRgba(hex: s.highlightTextColorHex, fallback: gray(255))
+        c.label_color = SuzuRenderRgba(hex: s.labelColorHex, fallback: gray(122))
+        c.comment_color = SuzuRenderRgba(hex: s.commentColorHex, fallback: gray(153))
+        c.preedit_color = c.comment_color
+        var arrows = SuzuRenderRgba(hex: s.pagerColorHex, fallback: c.label_color)
+        c.marker_color = c.comment_color
+        if let scene {
+            let user = c
+            _ = suzu_render_scene_text_colors(scene.handle, &c)
+            if !s.sceneCustomColors {
+                // 场景没有单独的箭头颜色，用它的序号颜色；场景没指定序号颜色时仍用外观里的
+                var p = user
+                p.label_color = arrows
+                if suzu_render_scene_text_colors(scene.handle, &p) != 0 { arrows = p.label_color }
+            } else {
+                // 设置里能改的以用户的为准；提示行没有单独的设置，仍用场景的
+                if Self.differs(c.comment_color, user.comment_color) { c.marker_color = user.comment_color }
+                c.text_color = user.text_color; c.hl_fg_color = user.hl_fg_color
+                c.label_color = user.label_color; c.comment_color = user.comment_color
+            }
+            // 极简模板拿高亮底色写选中文字；普通外观的这个颜色在场景底板上不保证看得清
+            c.hl_bg_color = c.text_color
+            if let template = scene.template { c.template_kind = template }
+        }
+        config = c
+        marker = c.marker_color
+        pagerColor = arrows
+    }
+
+    /// 箭头的中心比行的中心低多少
+    private static func drop(_ font: NSFont) -> CGFloat {
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "›", attributes: [.font: font]))
+        return (font.ascender + font.descender) / 2 - CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).midY
+    }
+
+    private static func differs(_ a: SuzuRenderRgba, _ b: SuzuRenderRgba) -> Bool {
+        a.r != b.r || a.g != b.g || a.b != b.b || a.a != b.a
+    }
+}
+
+/// 用 core/render 排版，文字由 CoreText 测量。只在主线程用
+final class CandidateTypesetter {
+    private enum Role: UInt8 { case preedit = 0, label, candidate, comment, pager, badge }
+    private struct Key: Hashable { let role: UInt8; let selected: Bool; let text: String }
+    private struct Measured { let width: CGFloat; let ascent: CGFloat; let descent: CGFloat }
+
+    private let session: OpaquePointer
+    private var cache: [Key: Measured] = [:]
+    var style: CandidateStyle { didSet { cache.removeAll(keepingCapacity: true) } }
+
+    init?(style: CandidateStyle) {
+        guard let s = suzu_render_session_create() else { return nil }
+        session = s
+        self.style = style
+    }
+
+    deinit { suzu_render_session_destroy(session) }
+
+    /// 隐藏时丢掉候选文字
+    func forget() { cache.removeAll(keepingCapacity: true) }
+
+    // MARK: 候选
+
+    /// maxWidth 为候选框最宽多少（pt），放不下时按 scrollX 横向滚动
+    func layout(_ page: CandidatePage, message: String?, maxWidth: CGFloat, scrollX: CGFloat, scale: CGFloat) -> CandidateLayout? {
+        self.scale = scale
+        var c = style.config
+        c.dpi_scale = Float(scale)
+        c.page_no = Int32(page.number)
+        c.is_last_page = page.last ? 1 : 0
+        c.show_preedit = message == nil ? 0 : 1
+        c.max_width_pt = Float(maxWidth)
+        c.scroll_x_pt = Float(scrollX)
+
+        // 所有字符串放进一块缓冲，调用期间保持有效
+        var pool: [CChar] = []
+        func put(_ s: String) -> Int { let at = pool.count; pool.append(contentsOf: s.utf8CString); return at }
+        let s = style.settings
+        let rows = page.rows.enumerated().map { i, row in
+            let shown = row.comment.flatMap { BadgeGlyph.visibleComment($0, text: s.showCommentText, badge: s.showModelBadge) }
+            return (put(row.label ?? String(i + 1)), put(row.text), shown.map { put(" " + $0) })
+        }
+        let suffix = put(" "), previous = put("‹"), next = put("›"), preedit = put(message ?? "")
+        var view = SuzuRenderFrameView()
+        let ok = pool.withUnsafeBufferPointer { p -> Int32 in
+            let base = p.baseAddress!
+            c.label_suffix_utf8 = base + suffix
+            c.pager_prev_utf8 = base + previous
+            c.pager_next_utf8 = base + next
+            let candidates = rows.map { SuzuRenderCandidate(label: base + $0.0, text: base + $0.1, comment: $0.2.map { base + $0 }) }
+            return suzu_render_build(session, &c, base + preedit, candidates, candidates.count, Int32(page.highlighted),
+                                     { user, text, length, role, _, weight in
+                let me = Unmanaged<CandidateTypesetter>.fromOpaque(user!).takeUnretainedValue()
+                let string = String(decoding: UnsafeRawBufferPointer(start: text, count: length), as: UTF8.self)
+                let m = me.measure(string, role: role, selected: weight >= 700)
+                let k = CGFloat(me.scale)
+                return SuzuRenderTextMetrics(width: Float(m.width * k), height: Float((m.ascent + m.descent) * k), baseline: Float(m.ascent * k))
+            }, Unmanaged.passUnretained(self).toOpaque(), &view)
+        }
+        guard ok != 0, view.panel_w > 0, view.panel_h > 0, let list = suzu_render_list_copy(session) else { return nil }
+
+        var texts: [CandidateLayout.Text] = []
+        var highlight: CandidateLayout.Highlight?
+        let textPool = UnsafeRawBufferPointer(start: view.text_pool, count: view.text_pool_len)
+        for cmd in UnsafeBufferPointer(start: view.commands, count: view.command_count) {
+            if cmd.kind == 0, cmd.layer == 3, cmd.selected != 0 {
+                highlight = .init(rect: CGRect(cmd.rect), radius: CGFloat(cmd.radius), color: NSColor(cmd.color))
+            }
+            guard cmd.kind == 2 else { continue }
+            let string = String(decoding: textPool[Int(cmd.text_offset)..<Int(cmd.text_offset + cmd.text_length)], as: UTF8.self)
+            let selected = cmd.selected != 0
+            let m = measure(string, role: cmd.text_role, selected: selected && cmd.text_role == Role.candidate.rawValue)
+            var color = NSColor(cmd.text_role == Role.pager.rawValue ? style.pagerColor : cmd.color)
+            if cmd.dim != 0 { color = color.withAlphaComponent(color.alphaComponent * Self.disabledOpacity) }
+            let role = Role(rawValue: cmd.text_role) ?? .candidate
+            let out = attributed(string, role: role, selected: selected, color: color,
+                                 marker: selected ? color : NSColor(style.marker))
+            let isRow = role == .label || role == .candidate || role == .comment
+            // 提示行和翻页箭头沿用原来系统控件里文字的位置
+            let nudge = role == .preedit ? CGPoint(x: 2 * scale, y: 1.5 * scale) : role == .pager ? CGPoint(x: -0.25 * scale, y: style.pagerLift * scale) : .zero
+            // 基线落在整像素上，半像素时靠上
+            let y = (CGFloat(cmd.rect.top) + m.ascent * scale - nudge.y - 0.01).rounded()
+            texts.append(.init(string: out, origin: CGPoint(x: CGFloat(cmd.rect.left) + nudge.x, y: y),
+                               selected: selected, clipped: isRow, hasAttachment: Self.hasAttachment(out)))
+        }
+        return CandidateLayout(scale: scale, size: CGSize(width: Int(view.panel_w), height: Int(view.panel_h)), texts: texts,
+                               highlight: highlight, viewport: CGRect(view.viewport), rowsWidth: CGFloat(view.rows_w),
+                               cells: UnsafeBufferPointer(start: view.cells, count: view.cell_count).map { CGRect($0) },
+                               list: RenderList(list), isNotice: false, pager: style.pager)
+    }
+
+    private var scale: CGFloat = 1
+
+    // MARK: 单独的提示（中/英等）
+
+    static let noticeRadius: CGFloat = 7
+
+    func notice(_ message: String, scale: CGFloat) -> CandidateLayout? {
+        let single = message.count == 1
+        let font = single ? NSFont.systemFont(ofSize: 15, weight: .semibold) : NSFont.systemFont(ofSize: 13, weight: .medium)
+        let asSelected = style.scene?.hasPanel == false
+        let color: SuzuRenderRgba = asSelected ? style.config.hl_fg_color : style.config.text_color
+        let string = NSAttributedString(string: message, attributes: [.font: font, .foregroundColor: NSColor(color)])
+        let m = Self.bounds(string)
+        let size = CGSize(width: single ? 32 : max(32, m.width.rounded(.up) + 22), height: 32)
+        let px = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+        guard let list = suzu_render_list_notice(Int32(px.width), Int32(px.height), Float(Self.noticeRadius * scale),
+                                                 asSelected ? 1 : 0) else { return nil }
+        // 用字形实际轮廓垂直居中；无底板场景把提示当选中卡片画时，文字同步随卡片抬高
+        let glyph = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(string), .useGlyphPathBounds)
+        let baselineY = glyph.height > 0 ? size.height / 2 + glyph.midY : (size.height + m.ascent - m.descent) / 2
+        let origin = CGPoint(x: (size.width - m.width) / 2, y: baselineY)
+        return CandidateLayout(scale: scale, size: px,
+                               texts: [.init(string: string, origin: CGPoint(x: origin.x * scale, y: origin.y * scale), selected: asSelected,
+                                             clipped: false, hasAttachment: false)],
+                               highlight: nil, viewport: .zero, rowsWidth: 0, cells: [], list: RenderList(list), isNotice: true)
+    }
+
+    // MARK: 文字
+
+    static let disabledOpacity: CGFloat = 0.5
+
+    private func font(_ role: Role, selected: Bool) -> NSFont {
+        switch role {
+        case .candidate: selected ? style.highlightFont : style.textFont
+        case .pager: style.pagerFont
+        default: style.labelFont
+        }
+    }
+
+    private func attributed(_ s: String, role: Role, selected: Bool, color: NSColor, marker: NSColor) -> NSAttributedString {
+        if role == .comment {
+            let a = style.settings
+            return BadgeGlyph.attributed(s, font: style.labelFont, color: color, badgeColor: marker,
+                                         offset: CGPoint(x: a.badgeOffsetX, y: a.badgeOffsetY), scale: a.badgeScale)
+        }
+        return NSAttributedString(string: s, attributes: [.font: font(role, selected: selected), .foregroundColor: color])
+    }
+
+    private func measure(_ s: String, role: UInt8, selected: Bool) -> Measured {
+        let key = Key(role: role, selected: selected, text: s)
+        if let hit = cache[key] { return hit }
+        let m = Self.bounds(attributed(s, role: Role(rawValue: role) ?? .candidate, selected: selected, color: .black, marker: .black))
+        if cache.count > 512 { cache.removeAll(keepingCapacity: true) }
+        cache[key] = m
+        return m
+    }
+
+    private static func hasAttachment(_ s: NSAttributedString) -> Bool { s.string.contains("\u{FFFC}") }
+
+    private static func bounds(_ s: NSAttributedString) -> Measured {
+        let line = CTLineCreateWithAttributedString(s)
+        var width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        if hasAttachment(s) {
+            // CoreText 不认图片附件，附件按自己的宽度算
+            let ns = s.string as NSString
+            for i in 0..<ns.length where ns.character(at: i) == 0xFFFC {
+                guard let a = s.attribute(.attachment, at: i, effectiveRange: nil) as? NSTextAttachment else { continue }
+                let start = CTLineGetOffsetForStringIndex(line, i, nil), end = CTLineGetOffsetForStringIndex(line, i + 1, nil)
+                width += a.bounds.width - (end - start)
+            }
+        }
+        // 上下范围按 AppKit 的行高算（取整过），与系统控件里文字居中的位置一致
+        let box = s.boundingRect(with: .zero, options: [])
+        return Measured(width: width, ascent: box.maxY, descent: -box.minY)
+    }
+}
+
+extension CandidateLayout {
+    /// 把选中底色与文字画成一张图，四周多留 margin 像素（场景会把选中的文字抬高）
+    func drawContent(scene: SceneTheme?, margin: Int = 0) -> CGImage? {
+        let w = Int(size.width) + 2 * margin, h = Int(size.height) + 2 * margin
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        ctx.translateBy(x: CGFloat(margin), y: CGFloat(margin))
+        func flip(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: size.height - r.maxY, width: r.width, height: r.height) }
+        if scene == nil, let highlight, highlight.rect.width > 0 {
+            let r = min(highlight.radius, highlight.rect.width / 2, highlight.rect.height / 2)
+            ctx.saveGState()
+            ctx.clip(to: flip(viewport))
+            ctx.addPath(CGPath(roundedRect: flip(highlight.rect), cornerWidth: r, cornerHeight: r, transform: nil))
+            ctx.setFillColor(highlight.color.cgColor)
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
+        let clip = flip(viewport).insetBy(dx: 0, dy: CGFloat(-margin))
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        defer { NSGraphicsContext.current = previous }
+        for t in texts {
+            ctx.saveGState()
+            if t.clipped { ctx.clip(to: clip) }
+            let lift = scene?.lift(selected: t.selected, scale: scale) ?? 0
+            ctx.translateBy(x: t.origin.x, y: size.height - t.origin.y + lift)
+            ctx.scaleBy(x: scale, y: scale)
+            if t.hasAttachment {
+                t.string.draw(with: .zero, options: [], context: nil)
+            } else {
+                ctx.textPosition = .zero
+                CTLineDraw(CTLineCreateWithAttributedString(t.string), ctx)
+            }
+            ctx.restoreGState()
+        }
+        return ctx.makeImage()
+    }
+
+    /// 点（候选框内，pt，y 向上）落在哪
+    func action(at p: CGPoint, page: CandidatePage) -> CandidateAction? {
+        let q = CGPoint(x: p.x * scale, y: size.height - p.y * scale)
+        if viewport.contains(q), let i = cells.firstIndex(where: { $0.contains(q) }) { return .select(i) }
+        guard pagerVisible else { return nil }
+        // 两个翻页格靠右，外侧留 2，高至少 22，与文字行居中对齐
+        let w = pager.cell * scale, h = max(22, pager.cell + 2) * scale
+        let previous = CGRect(x: viewport.maxX + 2 * scale, y: viewport.midY - h / 2, width: w, height: h)
+        if previous.contains(q) { return page.number > 0 ? .previous : nil }
+        if previous.offsetBy(dx: w + pager.spacing * scale, dy: 0).contains(q) { return page.last ? nil : .next }
+        return nil
+    }
+
+    private var pagerVisible: Bool { texts.contains { $0.string.string == "‹" } }
+}
+
+extension CGRect {
+    init(_ r: SuzuRenderRectF) {
+        self.init(x: CGFloat(r.left), y: CGFloat(r.top), width: CGFloat(r.right - r.left), height: CGFloat(r.bottom - r.top))
+    }
+}
+
+extension NSColor {
+    convenience init(_ c: SuzuRenderRgba) {
+        self.init(srgbRed: CGFloat(c.r) / 255, green: CGFloat(c.g) / 255, blue: CGFloat(c.b) / 255, alpha: CGFloat(c.a) / 255)
+    }
+}

@@ -3,18 +3,65 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <new>
+#include <string>
 #include <vector>
 
 #include "suzu/render/display_list.h"
 #include "suzu/render/image_ops.h"
+#include "suzu/render/scene.h"
+#include "suzu/render/scene_theme.h"
 
 struct SuzuRenderSession {
   suzu::render::RenderSession core;
   std::vector<SuzuRenderCommand> c_commands;
+  std::vector<SuzuRenderRectF> c_cells;
+};
+
+struct SuzuRenderScene {
+  suzu::render::SceneTheme theme;
+};
+
+struct SuzuRenderList {
+  suzu::render::DisplayList list;
+};
+
+struct SuzuRenderSceneCanvas {
+  suzu::render::SceneRenderer renderer;
+  suzu::render::SceneFrame frame;
+  std::vector<uint8_t> pixels;
+};
+
+struct SuzuRenderBytes {
+  std::vector<uint8_t>* data;
 };
 
 namespace {
+
+SuzuRenderRgba FromRgba(suzu::render::Rgba c) noexcept {
+  return SuzuRenderRgba{c.r, c.g, c.b, c.a};
+}
+
+SuzuRenderRectF FromRect(const suzu::render::RectF& r) noexcept {
+  return SuzuRenderRectF{r.left, r.top, r.right, r.bottom};
+}
+
+void CopyError(const std::string& error, char* out, size_t capacity) noexcept {
+  if (out == nullptr || capacity == 0) return;
+  const size_t n = std::min(error.size(), capacity - 1);
+  std::memcpy(out, error.data(), n);
+  out[n] = '\0';
+}
+
+// 只写调用方的结构体放得下的部分，struct_size 保持调用方填的值
+template <class T>
+int WriteOut(T value, T* out) noexcept {
+  if (out == nullptr || out->struct_size < sizeof(uint32_t)) return 0;
+  value.struct_size = out->struct_size;
+  std::memcpy(out, &value, std::min<size_t>(out->struct_size, sizeof(T)));
+  return 1;
+}
 
 suzu::render::Rgba ToRgba(SuzuRenderRgba c) noexcept {
   return suzu::render::Rgba{c.r, c.g, c.b, c.a};
@@ -84,6 +131,12 @@ void suzu_render_default_config(SuzuRenderBuildConfig* out_config) {
   out_config->shadow = SuzuRenderShadowStyle{10.0f, 0.0f, 0.0f, 4.0f, SuzuRenderRgba{0, 0, 0, 48}};
   out_config->hl_shadow = SuzuRenderShadowStyle{3.0f, 0.0f, 0.0f, 1.0f, SuzuRenderRgba{0, 0, 0, 64}};
   out_config->background_align = 0.5f;
+
+  // v1.2 默认值
+  out_config->comment_gap_pt = 4.0f;
+  out_config->secondary_opacity = 1.0f;
+  out_config->preedit_padding_x_pt = -1.0f;
+  out_config->pager_spacing_pt = 2.0f;
 }
 
 SuzuRenderSession* suzu_render_session_create(void) {
@@ -224,6 +277,23 @@ int suzu_render_build(SuzuRenderSession* session,
     ap.widget_flipped = eff.widget_flipped != 0;
     ap.widget_pixelated = eff.widget_pixelated != 0;
 
+    if (eff.label_suffix_utf8) ap.label_suffix = eff.label_suffix_utf8;
+    ap.label_rise = eff.label_rise_pt;
+    ap.comment_font_size = eff.comment_font_size_pt;
+    ap.comment_gap = eff.comment_gap_pt;
+    ap.secondary_opacity = eff.secondary_opacity;
+    ap.preedit_height = eff.preedit_height_pt;
+    ap.preedit_padding_x = eff.preedit_padding_x_pt;
+    ap.min_height = eff.min_height_pt;
+    ap.pager_cell_width = eff.pager_cell_width_pt;
+    ap.pager_spacing = eff.pager_spacing_pt;
+    ap.scroll_x = eff.scroll_x_pt;
+    ap.preedit_below = eff.preedit_below != 0;
+    ap.subpixel = eff.subpixel != 0;
+    ap.comment_verbatim = eff.comment_verbatim != 0;
+    ap.item_height_fixed = eff.item_height_fixed != 0;
+    ap.overflow_scroll = eff.overflow_scroll != 0;
+
     suzu::render::RenderPipelineConfig pipe;
     pipe.render_template.kind = static_cast<suzu::render::RenderTemplateKind>(eff.template_kind);
 
@@ -284,6 +354,12 @@ int suzu_render_build(SuzuRenderSession* session,
     out_view->command_count = session->c_commands.size();
     out_view->text_pool = dl.text_pool.data();
     out_view->text_pool_len = dl.text_pool.size();
+    out_view->viewport = FromRect(dl.viewport);
+    out_view->rows_w = dl.rows_w;
+    session->c_cells.clear();
+    for (const suzu::render::RectF& r : dl.cells) session->c_cells.push_back(FromRect(r));
+    out_view->cells = session->c_cells.data();
+    out_view->cell_count = session->c_cells.size();
     return 1;
   } catch (...) {
     return 0;
@@ -314,6 +390,212 @@ int suzu_render_resize_pbgra(const uint8_t* src_pbgra,
     std::memcpy(dst_pbgra, buf.data(), needed);
     return 1;
   } catch (...) {
+    return 0;
+  }
+}
+
+void suzu_render_bytes_assign(SuzuRenderBytes* bytes, const uint8_t* data, size_t size) {
+  try {
+    if (bytes != nullptr && data != nullptr) bytes->data->assign(data, data + size);
+  } catch (...) {
+    bytes->data->clear();
+  }
+}
+
+SuzuRenderScene* suzu_render_scene_load(const char* json_utf8, size_t json_len, SuzuRenderAssetFn asset_fn,
+                                        void* asset_user_data, char* out_error, size_t error_capacity) {
+  CopyError("", out_error, error_capacity);
+  try {
+    if (json_utf8 == nullptr) return nullptr;
+    const suzu::render::SceneAssetLoader loader = [&](const std::string& name, std::vector<uint8_t>& out) {
+      SuzuRenderBytes bytes{&out};
+      return asset_fn != nullptr && asset_fn(asset_user_data, name.c_str(), &bytes) != 0 && !out.empty();
+    };
+    auto scene = std::make_unique<SuzuRenderScene>();
+    std::string error;
+    if (!suzu::render::LoadSceneTheme(std::string_view(json_utf8, json_len), loader, scene->theme, error)) {
+      CopyError(error, out_error, error_capacity);
+      return nullptr;
+    }
+    return scene.release();
+  } catch (...) {
+    CopyError("internal error", out_error, error_capacity);
+    return nullptr;
+  }
+}
+
+void suzu_render_scene_destroy(SuzuRenderScene* scene) {
+  delete scene;
+}
+
+int suzu_render_scene_info(const SuzuRenderScene* scene, SuzuRenderSceneInfo* out_info) {
+  if (scene == nullptr) return 0;
+  const suzu::render::SceneTheme& t = scene->theme;
+  SuzuRenderSceneInfo info{};
+  info.animated = t.Animated() ? 1 : 0;
+  info.has_template = t.has_layout_template ? 1 : 0;
+  info.template_kind = static_cast<uint8_t>(t.layout_template);
+  info.user_colors = t.user_colors ? 1 : 0;
+  info.has_panel = t.panel.enabled ? 1 : 0;
+  info.panel_color = FromRgba(t.panel_color);
+  info.selected_color = FromRgba(t.selected_color);
+  info.name_utf8 = t.name.c_str();
+  return WriteOut(info, out_info);
+}
+
+int suzu_render_scene_text_colors(const SuzuRenderScene* scene, SuzuRenderBuildConfig* config) {
+  if (scene == nullptr || config == nullptr || config->struct_size < sizeof(SuzuRenderBuildConfig)) return 0;
+  try {
+    suzu::render::Palette p;
+    p.text = ToRgba(config->text_color);
+    p.hl_fg = ToRgba(config->hl_fg_color);
+    p.preedit = ToRgba(config->preedit_color);
+    p.label = ToRgba(config->label_color);
+    p.comment = ToRgba(config->comment_color);
+    p.marker = ToRgba(config->marker_color);
+    p.badge = ToRgba(config->badge_color);
+    scene->theme.ApplyTextColors(p);
+    config->text_color = FromRgba(p.text);
+    config->hl_fg_color = FromRgba(p.hl_fg);
+    config->preedit_color = FromRgba(p.preedit);
+    config->label_color = FromRgba(p.label);
+    config->comment_color = FromRgba(p.comment);
+    config->marker_color = FromRgba(p.marker);
+    config->badge_color = FromRgba(p.badge);
+    return 1;
+  } catch (...) {
+    return 0;
+  }
+}
+
+SuzuRenderScene* suzu_render_scene_adjust(const SuzuRenderScene* scene, const SuzuRenderSceneAdjust* adjust) {
+  if (scene == nullptr || adjust == nullptr || adjust->struct_size < sizeof(SuzuRenderSceneAdjust)) return nullptr;
+  try {
+    auto out = std::make_unique<SuzuRenderScene>(*scene);
+    suzu::render::SceneAdjust a;
+    a.light = adjust->light;
+    a.shadow = adjust->shadow;
+    a.speed = adjust->speed;
+    a.recolor = adjust->recolor != 0;
+    a.panel = ToRgba(adjust->panel);
+    a.selected = ToRgba(adjust->selected);
+    out->theme.Adjust(a);
+    return out.release();
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+SuzuRenderList* suzu_render_list_copy(const SuzuRenderSession* session) {
+  try {
+    return session == nullptr ? nullptr : new SuzuRenderList{session->core.CurrentList()};
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+SuzuRenderList* suzu_render_list_notice(int32_t width_px, int32_t height_px, float radius_px, int as_selected) {
+  if (width_px <= 0 || height_px <= 0) return nullptr;
+  try {
+    suzu::render::RenderSession session;
+    return new SuzuRenderList{session.BuildNotice(width_px, height_px, radius_px, as_selected != 0)};
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+void suzu_render_list_destroy(SuzuRenderList* list) {
+  delete list;
+}
+
+SuzuRenderSceneCanvas* suzu_render_scene_canvas_create(void) {
+  try {
+    return new SuzuRenderSceneCanvas();
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+void suzu_render_scene_canvas_destroy(SuzuRenderSceneCanvas* canvas) {
+  delete canvas;
+}
+
+int suzu_render_scene_draw(SuzuRenderSceneCanvas* canvas, const SuzuRenderList* list, const SuzuRenderScene* scene,
+                           float dpi_scale, double elapsed_s, size_t max_pixels, SuzuRenderSceneImage* out_image) {
+  if (canvas == nullptr || list == nullptr || scene == nullptr || out_image == nullptr) return 0;
+  try {
+    if (!suzu::render::BuildScene(list->list, scene->theme, dpi_scale, elapsed_s, canvas->frame, max_pixels) ||
+        !canvas->renderer.Render(canvas->frame.scene, canvas->pixels)) {
+      return 0;
+    }
+    SuzuRenderSceneImage image{};
+    image.width = canvas->frame.scene.width;
+    image.height = canvas->frame.scene.height;
+    image.origin_x = canvas->frame.origin_x;
+    image.origin_y = canvas->frame.origin_y;
+    image.clipped = canvas->frame.clipped ? 1 : 0;
+    image.pbgra = canvas->pixels.data();
+    image.pbgra_size = canvas->pixels.size();
+    return WriteOut(image, out_image);
+  } catch (...) {
+    return 0;
+  }
+}
+
+int suzu_render_scene_consumes(const SuzuRenderCommand* command) {
+  if (command == nullptr) return 0;
+  suzu::render::DrawCommand c{};
+  c.kind = static_cast<suzu::render::DrawOpKind>(command->kind);
+  c.layer = static_cast<suzu::render::RenderLayer>(command->layer);
+  return suzu::render::SceneConsumes(c) ? 1 : 0;
+}
+
+float suzu_render_scene_text_lift(const SuzuRenderScene* scene, int selected, float dpi_scale) {
+  if (scene == nullptr) return 0.0f;
+  suzu::render::DrawCommand c{};
+  c.selected = selected != 0;
+  return suzu::render::SceneTextLift(scene->theme, c, dpi_scale);
+}
+
+size_t suzu_render_list_hit_regions(const SuzuRenderList* list, SuzuRenderHitRegion* out_regions, size_t capacity) {
+  if (list == nullptr) return 0;
+  try {
+    const auto regions = suzu::render::CollectHitRegions(list->list);
+    for (size_t i = 0; out_regions != nullptr && i < std::min(capacity, regions.size()); ++i) {
+      out_regions[i] = {static_cast<int32_t>(regions[i].kind), regions[i].selected ? 1 : 0, FromRect(regions[i].rect)};
+    }
+    return regions.size();
+  } catch (...) {
+    return 0;
+  }
+}
+
+size_t suzu_render_scene_parts(const SuzuRenderList* list, const SuzuRenderScene* scene, float dpi_scale,
+                               SuzuRenderScenePart* out_parts, size_t capacity) {
+  if (list == nullptr || scene == nullptr) return 0;
+  try {
+    const auto parts = suzu::render::CollectSceneParts(list->list, scene->theme, dpi_scale);
+    for (size_t i = 0; out_parts != nullptr && i < std::min(capacity, parts.size()); ++i) {
+      const suzu::render::ScenePart& p = parts[i];
+      out_parts[i] = {static_cast<int32_t>(p.kind), p.index, p.behind ? 1 : 0, p.x, p.y, p.half_w, p.half_h,
+                      p.tilt, p.stroke, FromRect(p.anchor)};
+    }
+    return parts.size();
+  } catch (...) {
+    return 0;
+  }
+}
+
+int suzu_render_check_model(const uint8_t* data, size_t size, char* out_error, size_t error_capacity) {
+  CopyError("", out_error, error_capacity);
+  try {
+    suzu::render::Mesh mesh;
+    std::string error = "empty file";
+    if (data != nullptr && size > 0 && suzu::render::LoadGlbMesh(data, size, mesh, error)) return 1;
+    CopyError(error, out_error, error_capacity);
+    return 0;
+  } catch (...) {
+    CopyError("internal error", out_error, error_capacity);
     return 0;
   }
 }

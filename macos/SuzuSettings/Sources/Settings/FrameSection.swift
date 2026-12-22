@@ -1,14 +1,10 @@
 import SwiftUI
 
-/// 外观页“个性装饰”里的“边缘装饰”一节
+/// 属性栏里的“边缘装饰”
 extension AppearanceForm {
     @ViewBuilder
     var frameSection: some View {
-        FoldSection("边缘装饰", id: "appearance.frame",
-                    summary: options.frameMode == SkinFrameMode.pieces.rawValue
-                        ? String(localized: "分块，已设置 \(options.framePieces.count) 个位置")
-                        : Self.setSummary(options.frameImage),
-                    locked: locked) {
+        Section {
             VStack(spacing: 12) {
                 HStack {
                     Text("导入方式")
@@ -90,7 +86,7 @@ extension AppearanceForm {
                 Text("导入一张边框图，系统会自动识别四角和四边。四角保持原样，四边可平铺或拉伸。")
             }
         }
-        .disabled(store.skinBusy)
+        .disabled(locked || store.skinBusy)
     }
 
     @ViewBuilder
