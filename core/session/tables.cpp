@@ -43,7 +43,7 @@ std::string find_file(const Tables::Sources & src, const std::string & name) {
     for (const std::string & dir : {src.user_dir, src.shared_dir}) {
         const fs::path p = fs::u8path(dir) / fs::u8path(name);
         if (dir.empty()) continue;
-        if (src.seen) src.seen->push_back(p.u8string());
+        if (src.seen) src.seen->push_back(config::stat_source(p.u8string()));
         if (fs::is_regular_file(p, ec)) return p.u8string();
     }
     return {};
@@ -296,7 +296,7 @@ std::vector<std::string> Converter::forms(const std::string & text) const {
 
 // ---------------------------------------------------------------- 加载
 
-std::vector<std::string> dictionary_files(const std::string & name, const std::string & user_dir, const std::string & shared_dir, std::vector<std::string> * seen) {
+std::vector<std::string> dictionary_files(const std::string & name, const std::string & user_dir, const std::string & shared_dir, std::vector<config::Source> * seen) {
     std::vector<std::string> files, body;
     const std::string path = find_file({user_dir, shared_dir, {}, seen}, name + ".dict.yaml");
     if (path.empty()) return files;

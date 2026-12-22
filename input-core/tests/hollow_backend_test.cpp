@@ -319,6 +319,11 @@ void test_sync(const fs::path & shared, const fs::path & user) {
     }));
     const std::string mine = read_text(own);
     CHECK(mine.find("gong shi \t攻势\tc=1 ") != std::string::npos && mine.find("ni hao \t拟好\tc=7 ") != std::string::npos);
+    for (int i = 0; i < 5; i++) {                // 同一份数据再同步几次，结果不变
+        CHECK(b.until([&] { return suzu_core_sync_user_data(b.core) == SUZU_OK; }));
+        CHECK(b.until([&] { return !suzu_core_is_maintaining(b.core); }));
+        CHECK(read_text(own) == mine);
+    }
     CHECK(mine.find("工事\tc=-2 ") != std::string::npos && mine.find("#@/db_type\tuserdb\n") != std::string::npos);
     CHECK(b.type("nihao").cands[0] == "拟好");
     b.key(kEsc);
@@ -373,7 +378,26 @@ void test_update(const fs::path & shared, const fs::path & user) {
     CHECK(b.until([&] { return g_done == 3; }));
     CHECK(b.type("nihao").cands.size() == 3);
     b.key(kEsc);
-    CHECK(suzu_core_deploy(b.core, true) == SUZU_OK && b.until([&] { return g_done == 4; }));   // 旧接口仍可用
+    // 什么都没变时连点“重新载入”：每次都有回音，但不换引擎
+    auto swaps = [&] {
+        char * d = nullptr;
+        suzu_core_diagnostics_json(b.core, &d);
+        const std::string t = d ? d : "";
+        suzu_string_free(d);
+        const size_t i = t.find("\"swaps\":");
+        return i == std::string::npos ? -1 : std::atoi(t.c_str() + i + 8);
+    };
+    const int before = swaps();
+    for (int i = 0; i < 20; i++) CHECK(suzu_core_deploy(b.core, i % 2) == SUZU_OK);
+    CHECK(b.until([&] { return g_done >= 4; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(before > 0 && swaps() == before);
+    // 连改几次，停在最后一次的值上，不必等下一次按键
+    for (int i = 1; i <= 10; i++) {
+        write_text(user / "mini.custom.yaml", "patch:\n  menu/page_size: " + std::to_string(i % 2 ? 2 : 3) + "\n  x/n: " + std::to_string(i) + "\n");
+        CHECK(suzu_core_reload_settings(b.core) == SUZU_OK);
+    }
+    CHECK(b.until([&] { return suzu_core_config_get_json(b.core, "mini.schema", "x/n", &j) == SUZU_OK && [&] { const std::string v = j; suzu_string_free(j); return v == "10"; }(); }));
     CHECK(!fs::exists(user / "build" / "mini.table.bin"));                                    // 全程没有让 librime 编译
 }
 

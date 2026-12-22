@@ -48,17 +48,18 @@ bool write_file(const std::string & path, const std::string & text) {
 std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::string & shared_dir, std::vector<config::Source> * watch,
                                     std::vector<std::string> * notes, std::string * err) {
     config::Loader loader({user_dir, shared_dir});
-    std::vector<std::string> seen;
+    std::vector<config::Source> seen;
     struct Report {                              // 中途失败也要交出看过的文件
         ~Report() {
             *watch = loader.sources();
-            std::sort(seen.begin(), seen.end());
-            seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
-            for (const auto & f : seen) watch->push_back(config::stat_source(f));
+            // 同一个文件找过几次时留最早的状态：读到一半被改了也能发现
+            std::stable_sort(seen.begin(), seen.end(), [](const auto & x, const auto & y) { return x.path < y.path; });
+            seen.erase(std::unique(seen.begin(), seen.end(), [](const auto & x, const auto & y) { return x.path == y.path; }), seen.end());
+            watch->insert(watch->end(), seen.begin(), seen.end());
             *notes = loader.problems();
         }
         config::Loader & loader;
-        std::vector<std::string> & seen;
+        std::vector<config::Source> & seen;
         std::vector<config::Source> * watch;
         std::vector<std::string> * notes;
     } report{loader, seen, watch, notes};
@@ -100,7 +101,7 @@ std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::str
         for (const std::string & dir : {user_dir, shared_dir}) {
             std::error_code ec;
             const fs::path p = fs::u8path(dir) / fs::u8path(lang + ".gram");
-            seen.push_back(p.u8string());
+            seen.push_back(config::stat_source(p.u8string()));
             if (!fs::is_regular_file(p, ec)) continue;
             std::string why;                                             // 读不了时不用语法模型，照常输入
             if (auto g = Grammar::open(p.u8string(), &why)) a->grammar = std::make_shared<GrammarScorer>(std::move(g), a->options.score);

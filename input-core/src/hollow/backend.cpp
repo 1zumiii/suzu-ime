@@ -36,10 +36,12 @@ struct Backend {
     std::shared_ptr<const Assets> ready;        // 准备好、还没换上的
     std::vector<RimeSessionState *> sessions;   // 引擎换掉时要放下的会话
     std::string error;                          // 最近一次准备失败的原因
+    bool rejected = false;                      // 磁盘上的配置有误，正在用的是之前的
     std::vector<std::string> notes;             // 正在用的配置里已知的问题
     std::vector<config::Source> watch;          // 用过与找过的文件：变了就在后台重新准备
     std::chrono::steady_clock::time_point checked;
     bool announce = false;                      // 换上后通知前端
+    int swaps = 0;                              // 换上过几次，供诊断
     std::atomic<bool> up{false}, fallback{false};   // 换上过引擎；第一次准备失败，暂由旧引擎处理
     std::condition_variable first;              // up 或 fallback 变了。配 worker_mu
 
@@ -72,6 +74,7 @@ void adopt_locked(RimeCoreState * st) {
     if (!last_dir.empty() && last_dir != st->core->user_data_dir) logic::shared().pairs.reset_all();
     last_dir = st->core->user_data_dir;
     b.engine = std::make_shared<Engine>(std::exchange(b.ready, nullptr), native::global_state(), &native::ai_backend());
+    b.swaps++;
     b.fallback = false;
     b.up = true;
     if (std::exchange(b.announce, false) && st->core->events) st->core->events->post(SUZU_EVENT_DEPLOY_SUCCEEDED, nullptr, "auto");
@@ -83,13 +86,30 @@ void prepare(RimeCoreState * st) {
     const std::string & ud = st->core->user_data_dir, & sd = st->core->shared_data_dir;
     settings::sync_grammar_patch(ud, sd);       // 没装语法模型时停用它（issue #8）
     dict_pack::reconcile(ud, sd);               // 安装包换了内置主词库后，删掉不再更新的下载版本
+    // 导入词库的安装标记：装上后就没有了，之后再出现才是新的改动
+    const std::string mark = (std::filesystem::u8path(ud) / "suzu_dicts" / "next.txt").u8string();
+    config::Source next = config::stat_source(mark);
     dicts::prepare(ud);                         // 用户导入的词库启用状态变了：装上新的一份
+    if (const auto now = config::stat_source(mark); now.size < 0) next = now;
+
+    {
+        // 什么都没变：不重读，也不换引擎，只把现在的结果再报一次。连点多少次都一样
+        std::lock_guard<std::mutex> lk(st->rime_mu);
+        dicts::Pending p;
+        if (b.up && !b.fallback && !dicts::read_pending(ud, &p) && !config::changed(b.watch)) {
+            b.checked = std::chrono::steady_clock::now();
+            if (b.ready || !st->core->events) return;       // 还没换上的那份换上时会通知
+            if (b.rejected) st->core->events->post(SUZU_EVENT_DEPLOY_FAILED, nullptr, b.error);
+            else st->core->events->post(SUZU_EVENT_DEPLOY_SUCCEEDED, nullptr, "auto");
+            return;
+        }
+    }
 
     std::vector<config::Source> watch;
     std::vector<std::string> notes;
     std::string err;
     std::shared_ptr<Assets> a = load_assets(ud, sd, &watch, &notes, &err);
-    watch.push_back(config::stat_source((std::filesystem::u8path(ud) / "suzu_dicts" / "next.txt").u8string()));
+    watch.push_back(next);
     if (dicts::Pending p; dicts::read_pending(ud, &p)) {   // 新装的词库：查得到样例词才算数，否则退回上一份
         const bool found = a && (p.pack.empty() || p.samples.empty() ||
                                  std::any_of(p.samples.begin(), p.samples.end(), [&](const auto & w) { return has_word(*a->words, w.second, w.first); }));
@@ -110,6 +130,7 @@ void prepare(RimeCoreState * st) {
         b.watch = std::move(watch);
         b.checked = std::chrono::steady_clock::now();
         b.error = a ? (notes.empty() ? "" : notes[0]) : err;
+        b.rejected = !a;
         if (a) {
             // 设置页从这里读生效值；退回旧引擎时 librime 会认出它不是自己写的，重新生成
             const std::string built = (std::filesystem::u8path(ud) / "build" / std::filesystem::u8path(a->schema_id + ".schema.yaml")).u8string();
@@ -389,8 +410,9 @@ void destroy_session(RimeCoreState * st, RimeSessionState * ss) {
 
 void settings_changed(RimeCoreState * st) {
     std::lock_guard<std::mutex> lk(st->rime_mu);
-    st->hollow->checked = {};                   // 正在组字时留到下一次按键
-    if (!composing(*st->hollow)) check_files(st);
+    if (st->hollow->busy) return rebuild(st);   // 正在准备的那份可能没赶上这次改动：做完再来一遍
+    st->hollow->checked = {};
+    check_files(st);                            // 正在组字也先准备，等打完再换上
 }
 
 SuzuStatus start_sync(RimeCoreState * st, std::shared_ptr<UserSyncResult> result) {
@@ -464,7 +486,7 @@ std::string status_fields(RimeCoreState * st) {
     const Backend & b = *st->hollow;
     const std::string down = b.fallback ? "true" : "false";
     const std::string head = b.engine ? b.engine->status_fields() : "\"input_engine\":\"hollow\",\"loading\":" + std::string(b.fallback ? "false" : "true");
-    return head + ",\"fallback\":" + down + ",\"prepare_error\":" + json::quote(b.error);
+    return head + ",\"fallback\":" + down + ",\"swaps\":" + std::to_string(b.swaps) + ",\"prepare_error\":" + json::quote(b.error);
 }
 
 }  // namespace suzu::input::hollow
