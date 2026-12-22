@@ -41,7 +41,7 @@ android {
         minSdk = 21
         targetSdk = 37
         versionCode = 20261223
-        versionName = "2.4.0"
+        versionName = "3.0.0"
 
         multiDexEnabled = true
         buildConfigField("String", "BUILDER", "\"${project.builder}\"")
