@@ -305,6 +305,66 @@ public sealed class SceneEditTests : IDisposable
     [InlineData("truncated chunk", "不是有效")]
     public void Model_errors_are_explained(string reason, string expected) => Assert.Contains(expected, SceneModels.Explain(reason));
 
+    /// <summary>天界仪轨：线、两种刻度和两颗流星在同一条轨道上，另有一条外环。</summary>
+    [Fact]
+    public async Task Coinciding_rings_are_picked_by_what_is_visible_and_resized_together()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        string root = AppContext.BaseDirectory;
+        while (!Directory.Exists(Path.Combine(root, "core", "render", "themes"))) root = Path.GetDirectoryName(root)!;
+        File.Copy(Path.Combine(root, "core", "render", "themes", "celestial_orrery.json"), Path.Combine(Scenes, "celestial_orrery.json"));
+        await vm.ActivateAsync(CancellationToken.None);
+        vm.SceneIndex = vm.SceneChoices.ToList().IndexOf("天界仪轨");
+        ScenePartId R(int i) => new(ScenePartKind.Ring, i);
+        string Name(CanvasTarget t) => vm.Structure.Single(i => i.Target == t).Name;
+
+        // 引擎给的五个环位置完全相同，点在轨道上选中的是看得见的那条线
+        var parts = Enumerable.Range(1, 5).Select(i => new CanvasPart(R(i), false, 300, 100, 280, 60) { Sparse = vm.IsSparsePart(R(i)) }).ToList();
+        List<CanvasRegion> all = CanvasHit.Compose(Array.Empty<CanvasRegion>(), new CanvasPanel(50, 70, 500, 60, 1), DecorPreview.None, parts);
+        List<CanvasTarget> hits = CanvasHit.At(all, 580, 100, 3);
+        Assert.Equal(5, hits.Count);
+        vm.Select(CanvasHit.Pick(hits, vm.Selected, again: false));
+        Assert.Equal("金色轨道", Name(vm.Selected));
+        Assert.True(vm.PartHasLinks && vm.PartLinked);
+
+        // 调宽度，重合的一起变；外环和颜色不受影响
+        vm.PartScaleX = 150;
+        vm.PartTilt = 5;
+        vm.SetPartColor("#FF0000");
+        await vm.PendingSave;
+        foreach (int i in new[] { 1, 2, 3, 4, 5 }) Assert.Equal((1.5, 5), (Saved().Number(R(i), "size", 0, 0), Saved().Number(R(i), "tilt", 0)));
+        Assert.Equal(1.2, Saved().Number(R(0), "size", 0, 0));
+        Assert.Equal("#E5C687", Saved().String(R(2), "color", ""));
+
+        // 点别处再点回来，还是这个环，值也还在；紧接着连点才往下选
+        var text = new CanvasTarget(CanvasElement.Text);
+        CanvasTarget orbit = vm.Selected;
+        Assert.Equal(orbit, CanvasHit.Pick(hits, orbit, again: false));
+        vm.Select(text);
+        vm.Select(CanvasHit.Pick(hits, vm.Selected, again: false));
+        Assert.Equal((orbit, 150, "#FF0000"), (vm.Selected, vm.PartScaleX, vm.PartColor));
+        CanvasTarget below = CanvasHit.Pick(hits, orbit, again: true);
+        Assert.NotEqual(orbit, below);
+        vm.Select(below);
+        Assert.Equal(150, vm.PartScaleX);
+        Assert.Equal(below, CanvasHit.Pick(hits, below, again: false));
+
+        // 关掉联动只动自己，动过之后就不再重合；换一个部件时联动恢复
+        vm.PartLinked = false;
+        vm.PartScaleX = 80;
+        Assert.False(vm.PartHasLinks);
+        vm.Select(orbit);
+        Assert.Equal((true, 150), (vm.PartLinked, vm.PartScaleX));
+
+        // 晶体和它身后的光晕一起移动
+        vm.Select(new(CanvasElement.ScenePart, Gem));
+        Assert.Contains("晶体光晕", vm.PartLinkSummary);
+        vm.MovePart(Gem, 320, -10, 300, 60);
+        await vm.PendingSave;
+        var gemHalo = new ScenePartId(ScenePartKind.Halo, 3);
+        Assert.Equal((1, 20, -10), (Saved().Number(gemHalo, "position", 0, 0), Saved().Number(gemHalo, "offset", 0, 0), Saved().Number(gemHalo, "offset", 0, 1)));
+    }
+
     [Fact]
     public async Task Switching_right_after_an_edit_still_saves_it()
     {

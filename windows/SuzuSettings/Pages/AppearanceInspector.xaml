@@ -67,6 +67,10 @@
                         <ui:SettingRow Title="显示">
                             <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PartShown, Mode=TwoWay}" />
                         </ui:SettingRow>
+                        <ui:SettingRow Title="和重合的部件一起调整" Description="{x:Bind ViewModel.PartLinkSummary, Mode=OneWay}"
+                                       Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartHasLinks), Mode=OneWay}">
+                            <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PartLinked, Mode=TwoWay}" />
+                        </ui:SettingRow>
                         <ui:ColorSwatchButton Title="颜色" Key="part" ColorPicked="PartColor_ColorPicked" Hex="{x:Bind ViewModel.PartColor, Mode=OneWay}"
                                               Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Light Ring Halo'), Mode=OneWay}" />
                         <StackPanel Spacing="14" Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Light'), Mode=OneWay}">

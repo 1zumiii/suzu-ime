@@ -126,16 +126,16 @@ public sealed partial class SceneDocument
     {
         ScenePartKind.Light => new JsonObject
         {
-            ["position"] = Array(0.5, -0.4, 60), ["size"] = Array(60, 0), ["color"] = "#FFE2B0", ["intensity"] = 0.8,
+            ["position"] = Numbers(0.5, -0.4, 60), ["size"] = Numbers(60, 0), ["color"] = "#FFE2B0", ["intensity"] = 0.8,
         },
         ScenePartKind.Ring => new JsonObject
         {
-            ["position"] = Array(0.5, 0.5), ["size"] = Array(1.15, 2.2), ["tilt"] = -2, ["width"] = 1.5,
-            ["color"] = "#E5C687", ["opacity"] = Array(0.5, 0.9),
+            ["position"] = Numbers(0.5, 0.5), ["size"] = Numbers(1.15, 2.2), ["tilt"] = -2, ["width"] = 1.5,
+            ["color"] = "#E5C687", ["opacity"] = Numbers(0.5, 0.9),
         },
         ScenePartKind.Halo => new JsonObject
         {
-            ["position"] = Array(0.5, 0.5), ["size"] = Array(1.3, 2.2), ["color"] = "#9D8ED1", ["opacity"] = 0.5,
+            ["position"] = Numbers(0.5, 0.5), ["size"] = Numbers(1.3, 2.2), ["color"] = "#9D8ED1", ["opacity"] = 0.5,
         },
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     });
@@ -145,8 +145,8 @@ public sealed partial class SceneDocument
     {
         var o = new JsonObject
         {
-            ["file"] = file, ["position"] = Array(0.5, 0), ["offset"] = Array(0, -12), ["size"] = 36,
-            ["rotation"] = Array(12, 0, 0), ["spin"] = Array(0, 40, 0),
+            ["file"] = file, ["position"] = Numbers(0.5, 0), ["offset"] = Numbers(0, -12), ["size"] = 36,
+            ["rotation"] = Numbers(12, 0, 0), ["spin"] = Numbers(0, 40, 0),
         };
         if (name.Length > 0) o["name"] = name;
         return Append(ScenePartKind.Model, o);
@@ -191,7 +191,7 @@ public sealed partial class SceneDocument
         Parts = ListParts();
     }
 
-    private static JsonArray Array(params double[] values) => new(values.Select(v => (JsonNode)JsonValue.Create(v)).ToArray());
+    private static JsonArray Numbers(params double[] values) => new(values.Select(v => (JsonNode)JsonValue.Create(v)).ToArray());
 
     /// <summary>主题里起的名字；没有就按种类和序号叫，例如“灯光 2”。</summary>
     public string NameOf(ScenePartId part)
@@ -237,7 +237,7 @@ public sealed partial class SceneDocument
 
     public void SetNumbers(ScenePartId part, string key, params double[] values)
     {
-        if (At(part) is { } o) Set(o, key, Array(values));
+        if (At(part) is { } o) Set(o, key, Numbers(values));
     }
 
     public void SetFlag(ScenePartId part, string key, bool on)
@@ -282,6 +282,31 @@ public sealed partial class SceneDocument
                 break;
         }
     }
+
+    /// <summary>
+    /// 和它完全重合、看起来是一体的其他部件：同一条轨道上的线、刻度和流星，或者模型和它身后的光晕。
+    /// 调整大小、位置时应当一起动。
+    /// </summary>
+    public IReadOnlyList<ScenePartId> Linked(ScenePartId part)
+    {
+        if (part.Kind is ScenePartKind.Light or ScenePartKind.None) return Array.Empty<ScenePartId>();
+        bool ring = part.Kind == ScenePartKind.Ring;
+        (string, double, double, double, double, double) Key(ScenePartId p) => ring
+            ? (String(p, "anchor", "panel"), Number(p, "position", 0.5, 0), Number(p, "position", 0.5, 1),
+               Number(p, "size", 1, 0), Number(p, "size", 1, 1), Number(p, "tilt", 0))
+            : (String(p, "anchor", "panel"), Number(p, "position", 0.5, 0), Number(p, "position", 0.5, 1),
+               Number(p, "offset", 0, 0), Number(p, "offset", 0, 1), 0);
+        var key = Key(part);
+        List<ScenePartId> same = Parts.Where(p => (ring ? p.Kind == ScenePartKind.Ring : p.Kind is ScenePartKind.Model or ScenePartKind.Halo) && Key(p) == key).ToList();
+        // 几个光晕碰巧同心不算一体，要有模型
+        if (!ring && !same.Any(p => p.Kind == ScenePartKind.Model)) return Array.Empty<ScenePartId>();
+        same.Remove(part);
+        return same;
+    }
+
+    /// <summary>光环只画出一部分：几段弧、流星或刻度。整圈的线更显眼，点选时排在前面。</summary>
+    public bool IsSparse(ScenePartId part) =>
+        part.Kind == ScenePartKind.Ring && (Number(part, "ticks", 0) > 0 || Number(part, "arc", 360) < 360 || Flag(part, "trail"));
 
     private static double Ratio(double value, double min, double max) => Math.Round(Math.Clamp(value, min, max), 4);
     private static double Distance(double value) => Math.Round(Math.Clamp(value, -200, 200), 1);

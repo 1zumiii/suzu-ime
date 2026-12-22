@@ -34,6 +34,9 @@ public readonly record struct CanvasPart(ScenePartId Id, bool Behind, double X, 
     public double Tilt { get; init; }
     public double Stroke { get; init; }
 
+    /// <summary>光环只画出一部分（弧、流星、刻度），见 SceneDocument.IsSparse。</summary>
+    public bool Sparse { get; init; }
+
     /// <summary>它所跟随的矩形，拖动时换算比例用。</summary>
     public double AnchorX { get; init; }
     public double AnchorY { get; init; }
@@ -108,7 +111,9 @@ public static class CanvasHit
         if (decor.Enabled && decor.HasBackground)
             all.Add(new(CanvasElement.Background, panel.X, panel.Y, panel.W, panel.H));
         all.AddRange(native.Where(r => r.Element == CanvasElement.Highlight));
-        all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Ring));
+        // 重合的几个环里，整圈的线排在最上面：点到的应当是看得见的那条
+        all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Ring && p.Sparse));
+        all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Ring && !p.Sparse));
         all.AddRange(native.Where(r => r.Element is not (CanvasElement.Panel or CanvasElement.Highlight)));
         all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Model && !p.Behind));
         if (decor.Enabled && panel.Scale > 0) AddDecor(all, panel, decor);
@@ -152,6 +157,18 @@ public static class CanvasHit
             if ((lights || !r.IsLight) && r.Contains(x, y, small ? slop : 0) && !hits.Contains(r.Target)) hits.Add(r.Target);
         }
         return hits;
+    }
+
+    /// <summary>
+    /// 这次点击选中谁。again 是紧接着在同一处又点了一次：往下选一层。
+    /// 否则选最上面的；但已选中的部件也在这里、又和最上面的同类时保持不变，免得调完参数点回来却换成了另一个环。
+    /// </summary>
+    public static CanvasTarget Pick(IReadOnlyList<CanvasTarget> hits, CanvasTarget current, bool again)
+    {
+        if (again) return Next(hits, current);
+        bool keep = current.Element == CanvasElement.ScenePart && hits[0].Element == CanvasElement.ScenePart &&
+                    hits[0].Part.Kind == current.Part.Kind && hits.Contains(current);
+        return keep ? current : hits[0];
     }
 
     /// <summary>在同一处再点一次时，选当前元素下面的一层；到底后回到最上面。</summary>

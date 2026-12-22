@@ -33,6 +33,7 @@ public sealed partial class AppearanceViewModel
         if (target.Element == CanvasElement.ScenePart)
         {
             SelectedPart = target.Part;
+            PartLinked = true;
             SceneExpanded = true;   // 在画布上点到收起来的部件，把它露出来
         }
         SelectedElement = target.Element;

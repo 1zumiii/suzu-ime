@@ -21,10 +21,12 @@ namespace SuzuSettings.Views;
 /// 绘境画布：中间是与候选窗同一套引擎画出的候选框，点哪个元素就选中哪个，挂件可以直接拖。
 /// 同一处再点一次选中下面一层；点空白处选中“候选窗”。场景里的灯光、模型、光环和光晕也能点选和拖动，
 /// 灯光没有形状，选中场景或它的部件时在画布上显示标记。
+/// 滚轮缩放；拖动空白处（或按住中键）平移，触控板双指滑动平移、捏合缩放。
 /// </summary>
 public sealed class PreviewCanvas : UserControl
 {
-    private const double Gap = 20;   // 候选框离画布边缘至少这么远
+    private const double DotStep = 28;
+    private const ulong AgainMicroseconds = 1_500_000;   // 隔这么久以内在同一处再点，才算往下选一层
 
     private readonly Canvas _stage = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly Image _image = new() { Stretch = Stretch.Fill };
@@ -47,7 +49,9 @@ public sealed class PreviewCanvas : UserControl
     private DispatcherQueueTimer? _timer;
     private bool _queued;
     private bool _animated;
-    private double _zoom = 1;
+    private readonly CanvasView _view = new();
+    private readonly TranslateTransform _dotsShift = new();
+    private double _shownZoom;
     private int _backdrop;
 
     // 预览图在画布上的位置：左上角，和每像素多少 DIP
@@ -55,7 +59,10 @@ public sealed class PreviewCanvas : UserControl
 
     private CanvasTarget? _hover;
     private Point _lastClick = new(-100, -100);
-    private bool _dragging;
+    private bool _dragging;      // 正在拖部件或挂件
+    private bool _panning;       // 按住了，移动就平移画布
+    private Point _panFrom;
+    private ulong _lastClickTime;
     private Point _grab;         // 按下处相对挂件左上角、部件中心（像素）
     private CanvasPanel _dragPanel;
     private Point _panelAnchor;  // 拖动期间候选框左上角钉在画布的这个位置
@@ -64,6 +71,7 @@ public sealed class PreviewCanvas : UserControl
 
     public PreviewCanvas()
     {
+        _dots.RenderTransform = _dotsShift;
         _stage.Children.Add(_dots);
         _stage.Children.Add(_image);
         _stage.Children.Add(_marks);
@@ -85,6 +93,7 @@ public sealed class PreviewCanvas : UserControl
         _stage.PointerPressed += Stage_PointerPressed;
         _stage.PointerMoved += Stage_PointerMoved;
         _stage.PointerReleased += Stage_PointerReleased;
+        _stage.PointerWheelChanged += Stage_PointerWheelChanged;
         _stage.PointerCaptureLost += (_, _) => EndDrag();
         _stage.PointerExited += (_, _) => SetHover(null);
         ActualThemeChanged += (_, _) => ApplyBackdrop();
@@ -93,16 +102,26 @@ public sealed class PreviewCanvas : UserControl
 
     public AppearanceViewModel? ViewModel { get; private set; }
 
-    /// <summary>放大倍数。引擎按这个倍数重新出图，不是拉伸；放不下时缩到刚好放下。</summary>
-    public double Zoom
+    /// <summary>缩放倍数变了，工具栏上的数字跟着更新。</summary>
+    public event Action<double>? ZoomChanged;
+
+    /// <summary>缩到刚好放下整个画面。</summary>
+    public void FitView()
     {
-        get => _zoom;
-        set
-        {
-            if (_zoom == value) return;
-            _zoom = value;
-            QueueRender();
-        }
+        _view.Fit();
+        ViewChanged();
+    }
+
+    public void SetZoom(double zoom)
+    {
+        _view.SetZoom(zoom);
+        ViewChanged();
+    }
+
+    private void ViewChanged()
+    {
+        Arrange();       // 先用手头的图拉伸，跟得上手
+        QueueRender();   // 再按新的大小重新出图
     }
 
     /// <summary>画布底色：0 跟随系统，1 浅色，2 深色。</summary>
@@ -167,11 +186,10 @@ public sealed class PreviewCanvas : UserControl
 
     private void LayDots(Size size)
     {
-        const double step = 28;
         var dots = new GeometryGroup();
-        for (double y = step / 2; y < size.Height; y += step)
+        for (double y = DotStep / 2; y < size.Height + DotStep * 2; y += DotStep)
         {
-            for (double x = step / 2; x < size.Width; x += step)
+            for (double x = DotStep / 2; x < size.Width + DotStep * 2; x += DotStep)
                 dots.Children.Add(new EllipseGeometry { Center = new Point(x, y), RadiusX = 1, RadiusY = 1 });
         }
         _dots.Data = dots;
@@ -193,7 +211,7 @@ public sealed class PreviewCanvas : UserControl
     private void Render()
     {
         if (ViewModel is not { } vm) return;
-        double scale = Math.Max(0.1, (XamlRoot?.RasterizationScale ?? 1.0) * _zoom);
+        double scale = Math.Max(0.1, (XamlRoot?.RasterizationScale ?? 1.0) * _view.RenderScale);
         uint dpi = (uint)Math.Max(96, Math.Round(96.0 * scale));
         string json = JsonSerializer.Serialize(AppearanceFormat.ToFlat(vm.ToSettings()));
         NativePreviewRenderer.SetSceneDraft(vm.SceneDraft);
@@ -220,7 +238,8 @@ public sealed class PreviewCanvas : UserControl
         _bitmap.Invalidate();
 
         var panel = new CanvasPanel(_frame.PanelX, _frame.PanelY, _frame.PanelWidth, _frame.PanelHeight, dpi / 96.0);
-        List<CanvasRegion> regions = CanvasHit.Compose(_frame.Regions, panel, vm.Decor, _frame.Parts);
+        List<CanvasRegion> regions = CanvasHit.Compose(_frame.Regions, panel, vm.Decor,
+            _frame.Parts.Select(p => p with { Sparse = vm.IsSparsePart(p.Id) }).ToList());
         // 动画逐帧重画时位置通常不变，不必重排
         if (panel != _panel || !regions.SequenceEqual(_composed) || _image.Width != _frame.FullWidth * _unit)
         {
@@ -249,45 +268,40 @@ public sealed class PreviewCanvas : UserControl
         if (!_timer.IsRunning) _timer.Start();
     }
 
-    /// <summary>候选框居中；四周的阴影、光环放不下时整体挪一点，再放不下就缩小。</summary>
     private void Arrange()
     {
         double w = _stage.ActualWidth, h = _stage.ActualHeight;
         if (_frame is not { } f || !(w > 0 && h > 0)) return;
         if (_dragging)
         {
-            // 拖动时候选框不动，免得图随外扩边距来回跳
+            // 拖动部件时候选框不动，免得图随外扩边距来回跳
             _left = _panelAnchor.X - _panel.X * _unit;
             _top = _panelAnchor.Y - _panel.Y * _unit;
         }
         else
         {
-            double native = 1 / (XamlRoot?.RasterizationScale ?? 1.0);
-            _unit = Math.Min(native, Math.Min(Math.Max(40, w - Gap * 2) / f.FullWidth, Math.Max(40, h - Gap * 2) / f.FullHeight));
-            _left = Place(w, _panel.X + _panel.W / 2, f.FullWidth);
-            _top = Place(h, _panel.Y + _panel.H / 2, f.FullHeight);
+            (_left, _top, _unit) = _view.Place(w, h, f.FullWidth, f.FullHeight, _panel, XamlRoot?.RasterizationScale ?? 1.0);
         }
         _image.Width = f.FullWidth * _unit;
         _image.Height = f.FullHeight * _unit;
         Canvas.SetLeft(_image, _left);
         Canvas.SetTop(_image, _top);
+        // 点阵跟着平移，看得出画布在动
+        _dotsShift.X = (_view.OffsetX % DotStep) - DotStep;
+        _dotsShift.Y = (_view.OffsetY % DotStep) - DotStep;
         _regions = _composed.Select(r => r.IsLight ? KeepVisible(r, w, h) : r).ToList();
         DrawMarks();
+        if (_shownZoom != _view.Zoom) ZoomChanged?.Invoke(_shownZoom = _view.Zoom);
     }
 
-    /// <summary>灯常常在画布外面，标记停在最近的边上，仍然点得到。</summary>
+    /// <summary>灯光标记的大小不随缩放变。灯常常在画布外面，标记停在最近的边上，仍然点得到。</summary>
     private CanvasRegion KeepVisible(CanvasRegion r, double w, double h)
     {
+        double size = CanvasHit.LightRadius * 2 / _unit;
+        r = r with { X = r.Part.X - size / 2, Y = r.Part.Y - size / 2, W = size, H = size };
         double Fit(double at, double size, double origin, double room) =>
             (Math.Clamp(origin + at * _unit, 4, Math.Max(4, room - 4 - size * _unit)) - origin) / _unit;
         return r with { X = Fit(r.X, r.W, _left, w), Y = Fit(r.Y, r.H, _top, h) };
-    }
-
-    private double Place(double room, double center, double length)
-    {
-        double at = Math.Clamp(room / 2 - center * _unit, Math.Min(Gap, room - Gap - length * _unit), Math.Max(Gap, room - Gap - length * _unit));
-        double px = XamlRoot?.RasterizationScale ?? 1.0;
-        return Math.Round(at * px) / px;   // 对齐物理像素，文字才不会发虚
     }
 
     // ---------------------------------------------------------------- 选中框
@@ -332,9 +346,43 @@ public sealed class PreviewCanvas : UserControl
         foreach (CanvasRegion r in _regions)
         {
             if (r.Target != target) continue;
+            if (r.Part.Id.Kind == ScenePartKind.Ring)
+            {
+                RingMark(r, accent, opacity, handles: thickness > 1);
+                continue;
+            }
             // 底下垫一圈半透明黑，浅色和同色的候选框上也看得清
             AddOutline(r, new SolidColorBrush(Color.FromArgb(0x60, 0, 0, 0)), thickness + 2, 1, opacity);
             AddOutline(r, accent, thickness, 0, opacity);
+        }
+    }
+
+    /// <summary>光环本身就是一条细线，实线框会把它盖住，看不出颜色和粗细的变化：只画稀疏的虚线和四个端点。</summary>
+    private void RingMark(CanvasRegion r, Brush accent, double opacity, bool handles)
+    {
+        double w = r.W * _unit, h = r.H * _unit, cx = _left + (r.X + r.W / 2) * _unit, cy = _top + (r.Y + r.H / 2) * _unit;
+        var path = new Ellipse
+        {
+            Width = w,
+            Height = h,
+            Stroke = accent,
+            StrokeThickness = 1,
+            StrokeDashArray = new DoubleCollection { 2, 6 },
+            Opacity = opacity,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new RotateTransform { Angle = r.Part.Tilt * 180 / Math.PI },
+        };
+        Canvas.SetLeft(path, cx - w / 2);
+        Canvas.SetTop(path, cy - h / 2);
+        _marks.Children.Add(path);
+        if (!handles) return;
+        double c = Math.Cos(r.Part.Tilt), s = Math.Sin(r.Part.Tilt);
+        foreach (var (x, y) in new[] { (w / 2, 0.0), (-w / 2, 0.0), (0.0, h / 2), (0.0, -h / 2) })
+        {
+            var dot = new Rectangle { Width = 8, Height = 8, RadiusX = 2, RadiusY = 2, Fill = accent, Stroke = new SolidColorBrush(Microsoft.UI.Colors.White), StrokeThickness = 1 };
+            Canvas.SetLeft(dot, cx + x * c - y * s - 4);
+            Canvas.SetTop(dot, cy + x * s + y * c - 4);
+            _marks.Children.Add(dot);
         }
     }
 
@@ -405,15 +453,24 @@ public sealed class PreviewCanvas : UserControl
     private void Stage_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
         PointerPoint point = e.GetCurrentPoint(_stage);
-        if (ViewModel is not { } vm || _frame is null || !point.Properties.IsLeftButtonPressed) return;
+        if (ViewModel is not { } vm || _frame is null || _dragging || _panning) return;
+        if (point.Properties.IsMiddleButtonPressed)
+        {
+            BeginPan(point.Position, e);
+            e.Handled = true;
+            return;
+        }
+        if (!point.Properties.IsLeftButtonPressed) return;
         Point p = point.Position;
         List<CanvasTarget> hits = HitsAt(p);
-        bool samePlace = Math.Abs(p.X - _lastClick.X) < 4 && Math.Abs(p.Y - _lastClick.Y) < 4;
+        bool samePlace = Math.Abs(p.X - _lastClick.X) < 4 && Math.Abs(p.Y - _lastClick.Y) < 4 &&
+                         point.Timestamp - _lastClickTime < AgainMicroseconds;
+        _lastClickTime = point.Timestamp;
         _lastClick = p;
         e.Handled = true;
         Focus(FocusState.Pointer);   // 从名称框里出来，Delete 等快捷键才会作用在选中的部件上
 
-        CanvasTarget next = samePlace ? CanvasHit.Next(hits, vm.Selected) : hits[0];
+        CanvasTarget next = CanvasHit.Pick(hits, vm.Selected, samePlace);
         _clickTarget = null;
         if (CanDrag(vm.Selected) && hits.Contains(vm.Selected))
         {
@@ -425,11 +482,48 @@ public sealed class PreviewCanvas : UserControl
         vm.Select(next);
         // 垫在后面的光晕比候选框还大，第一下只选中，免得想点空白却拖走了它
         if (!samePlace && CanDrag(next) && !_regions.Any(r => r.Target == next && r.Part.Behind)) BeginDrag(next, p, e);
+        else BeginPan(p, e);   // 拖不动的地方，拖动就是平移画布
+    }
+
+    private void BeginPan(Point p, PointerRoutedEventArgs e)
+    {
+        _panFrom = _lastClick = p;
+        _panning = _stage.CapturePointer(e.Pointer);
+    }
+
+    private void Stage_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        PointerPoint point = e.GetCurrentPoint(_stage);
+        if (_frame is null || _dragging || _panning) return;
+        int delta = point.Properties.MouseWheelDelta;
+        bool ctrl = e.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Control);
+        if (point.PointerDeviceType == PointerDeviceType.Touchpad && !ctrl)
+        {
+            if (point.Properties.IsHorizontalMouseWheel) _view.PanBy(-delta / 2.0, 0);
+            else _view.PanBy(0, delta / 2.0);
+        }
+        else
+        {
+            _view.ZoomBy(Math.Pow(1.15, delta / 120.0), point.Position.X - _stage.ActualWidth / 2, point.Position.Y - _stage.ActualHeight / 2);
+        }
+        _lastClick = new Point(-100, -100);
+        ViewChanged();
+        e.Handled = true;
     }
 
     private void Stage_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         Point p = e.GetCurrentPoint(_stage).Position;
+        if (_panning)
+        {
+            if (Math.Abs(p.X - _lastClick.X) < 4 && Math.Abs(p.Y - _lastClick.Y) < 4) return;
+            _lastClick = new Point(-100, -100);
+            _view.PanBy(p.X - _panFrom.X, p.Y - _panFrom.Y);
+            _panFrom = p;
+            Arrange();
+            e.Handled = true;
+            return;
+        }
         if (!_dragging)
         {
             SetHover(HitsAt(p)[0]);
@@ -456,6 +550,7 @@ public sealed class PreviewCanvas : UserControl
 
     private void Stage_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_panning) _stage.ReleasePointerCapture(e.Pointer);
         if (!_dragging) return;
         CanvasTarget? click = _clickTarget;
         _stage.ReleasePointerCapture(e.Pointer);
@@ -466,6 +561,7 @@ public sealed class PreviewCanvas : UserControl
 
     private void EndDrag()
     {
+        _panning = false;
         if (!_dragging) return;
         _dragging = false;
         _clickTarget = null;

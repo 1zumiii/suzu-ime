@@ -93,9 +93,20 @@ public sealed partial class AppearancePage : Page
         StudioRow.Height = new GridLength(studio, GridUnitType.Star);
     }
 
-    private void Zoom_Changed(object sender, SelectionChangedEventArgs e)
+    private void Zoom_Click(object sender, RoutedEventArgs e)
     {
-        if (Stage != null) Stage.Zoom = ZoomBox.SelectedIndex switch { 1 => 1.5, 2 => 2, _ => 1 };
+        if (sender is not FrameworkElement { Tag: string tag }) return;
+        double zoom = double.Parse(tag, System.Globalization.CultureInfo.InvariantCulture);
+        if (zoom > 0) Stage.SetZoom(zoom);
+        else Stage.FitView();
+    }
+
+    private void Stage_ZoomChanged(double zoom) => ZoomButton.Content = $"{Math.Round(zoom * 100)}%";
+
+    private void FitView_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        Stage.FitView();
+        args.Handled = true;
     }
 
     /// <summary>只影响画布底色，不改外观。</summary>

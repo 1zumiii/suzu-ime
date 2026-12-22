@@ -1,4 +1,5 @@
 using System.Text;
+using CommunityToolkit.Mvvm.ComponentModel;
 using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
@@ -187,8 +188,32 @@ public sealed partial class AppearanceViewModel
     /// <summary>拖动部件，参数见 <see cref="SceneDocument.Move"/>。</summary>
     public void MovePart(ScenePartId part, double x, double y, double w, double h)
     {
-        EditScene(s => s.Move(part, x, y, w, h));
+        EditSceneParts(part, (s, p) => s.Move(p, x, y, w, h));
         NotifyScenePart();
+    }
+
+    // ---------------------------------------------------------------- 一体的部件
+
+    /// <summary>位置、大小、倾斜和跟随，与重合的部件一起改。选中别的部件时恢复为打开。</summary>
+    [ObservableProperty]
+    private bool _partLinked = true;
+
+    private IReadOnlyList<ScenePartId> LinkedParts =>
+        PartKind != ScenePartKind.None && _scene != null ? _scene.Linked(SelectedPart) : Array.Empty<ScenePartId>();
+
+    public bool PartHasLinks => LinkedParts.Count > 0;
+    public string PartLinkSummary => "位置、大小和倾斜：" + string.Join("、", LinkedParts.Select(p => _scene!.NameOf(p)));
+
+    /// <summary>画布点选用，见 <see cref="SceneDocument.IsSparse"/>。</summary>
+    public bool IsSparsePart(ScenePartId part) => _scene?.IsSparse(part) == true;
+
+    private void EditSceneParts(ScenePartId part, Action<SceneDocument, ScenePartId> change)
+    {
+        EditScene(s =>
+        {
+            List<ScenePartId> all = PartLinked ? s.Linked(part).Prepend(part).ToList() : new() { part };
+            foreach (ScenePartId p in all) change(s, p);
+        });
     }
 
     private void SetPartShown(ScenePartId part, bool shown)
@@ -206,7 +231,7 @@ public sealed partial class AppearanceViewModel
 
     private static readonly string[] PartProperties =
     {
-        nameof(PartName), nameof(PartArc), nameof(PartHasArc), nameof(PartTrail),
+        nameof(PartHasLinks), nameof(PartLinkSummary), nameof(PartName), nameof(PartArc), nameof(PartHasArc), nameof(PartTrail),
         nameof(SceneMoves), nameof(HasMotionSettings), nameof(NoMotionSettings),
         nameof(PartKind), nameof(PartShown), nameof(PartAnchorIndex), nameof(PartColor), nameof(PartStrength), nameof(PartHeight),
         nameof(PartSize), nameof(PartTilt), nameof(PartTurn), nameof(PartLayerIndex), nameof(PartScaleX), nameof(PartScaleY),
@@ -222,19 +247,21 @@ public sealed partial class AppearanceViewModel
     private double PartNumber(string key, double fallback, int index = -1) => _scene?.Number(SelectedPart, key, fallback, index) ?? fallback;
 
     /// <summary>改选中部件的一项。控件回传同样的值时什么也不做，免得只是看一眼就另存了一份。</summary>
-    private void SetPart(bool same, Action<SceneDocument, ScenePartId> change)
+    private void SetPart(bool same, Action<SceneDocument, ScenePartId> change, bool shared = false)
     {
         if (same || PartKind == ScenePartKind.None) return;
         ScenePartId part = SelectedPart;
-        EditScene(s => change(s, part));
+        if (shared) EditSceneParts(part, change);
+        else EditScene(s => change(s, part));
         NotifyScenePart();
     }
 
-    private void SetPartNumber(double now, double value, string key, double unit = 1) =>
-        SetPart(double.IsNaN(value) || now == value, (s, p) => s.SetNumber(p, key, Math.Round(value * unit, 4)));
+    private void SetPartNumber(double now, double value, string key, double unit = 1, bool shared = false) =>
+        SetPart(double.IsNaN(value) || now == value, (s, p) => s.SetNumber(p, key, Math.Round(value * unit, 4)), shared);
 
     private void SetPartItem(double now, double value, string key, int index, double unit, params double[] defaults) =>
-        SetPart(double.IsNaN(value) || now == value, (s, p) => s.SetNumber(p, key, index, Math.Round(value * unit, 4), defaults));
+        SetPart(double.IsNaN(value) || now == value, (s, p) => s.SetNumber(p, key, index, Math.Round(value * unit, 4), defaults),
+            shared: key == "size");
 
     /// <summary>部件的名字；清空就按种类和序号叫。</summary>
     public string PartName
@@ -266,7 +293,7 @@ public sealed partial class AppearanceViewModel
     public int PartAnchorIndex
     {
         get => _scene?.String(SelectedPart, "anchor", "panel") == "selected" ? 1 : 0;
-        set => SetPart(value is not (0 or 1) || value == PartAnchorIndex, (s, p) => s.SetString(p, "anchor", value == 1 ? "selected" : "panel"));
+        set => SetPart(value is not (0 or 1) || value == PartAnchorIndex, (s, p) => s.SetString(p, "anchor", value == 1 ? "selected" : "panel"), shared: true);
     }
 
     public string PartColor => PartColorOf(SelectedPart);
@@ -306,7 +333,7 @@ public sealed partial class AppearanceViewModel
         set
         {
             if (PartKind == ScenePartKind.Model) SetPartItem(PartTilt, value, "rotation", 0, 1, 0, 0, 0);
-            else SetPartNumber(PartTilt, value, "tilt");
+            else SetPartNumber(PartTilt, value, "tilt", shared: true);
         }
     }
 
