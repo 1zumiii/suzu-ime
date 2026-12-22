@@ -42,7 +42,7 @@ public sealed class GalleryMiniPreview : Grid
     }
 
     // 场景主题由候选窗同一套引擎出图。Render() 会整页重建卡片，同一次停留期间复用；离开画廊时清掉，改过的主题文件下次重新画
-    private sealed record SceneImage(WriteableBitmap Bitmap, double Width, double Height, bool Animated);
+    private sealed record SceneImage(WriteableBitmap Bitmap, double Width, double Height);
     private static readonly Dictionary<string, SceneImage> s_scenes = new();
     private const int SceneCandidates = 3;
 
@@ -249,7 +249,7 @@ public sealed class GalleryMiniPreview : Grid
     }
 
     /// <summary>
-    /// 外观启用了场景主题时换成引擎画的图，返回底板是否会动。主题缺失或引擎不可用时保留手绘的候选框。
+    /// 外观启用了场景主题时换成引擎画的图并返回 true。主题缺失或引擎不可用时保留手绘的候选框。
     /// folder 是外观存档目录，其 skins\ 里有这套外观的图片；用户自己放的场景只在 userDir 里。
     /// </summary>
     public bool ShowScene(AppearanceSettings? settings, string folder, string? userDir, double scale)
@@ -275,7 +275,7 @@ public sealed class GalleryMiniPreview : Grid
             var bitmap = new WriteableBitmap(frame.FullWidth, frame.FullHeight);
             using (Stream stream = bitmap.PixelBuffer.AsStream()) stream.Write(frame.PbgraPixels, 0, frame.PbgraPixels.Length);
             bitmap.Invalidate();
-            image = new SceneImage(bitmap, frame.FullWidth / scale, frame.FullHeight / scale, frame.Animated);
+            image = new SceneImage(bitmap, frame.FullWidth / scale, frame.FullHeight / scale);
             s_scenes[key] = image;
         }
         _sceneImage.Source = image.Bitmap;
@@ -283,7 +283,7 @@ public sealed class GalleryMiniPreview : Grid
         _sceneImage.MaxHeight = image.Height;
         _sceneImage.Visibility = Visibility.Visible;
         _stage.Visibility = Visibility.Collapsed;
-        return image.Animated;
+        return true;
     }
 
     public static void ReleaseScenes()

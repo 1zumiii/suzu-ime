@@ -176,6 +176,24 @@ int Run(const fs::path& themes, const fs::path& temp) {
     Dump(c.scene_theme + "_vertical", got.full_w, got.full_h, got.pbgra.data());
   }
 
+  // 用户的调整：关掉自定义配色时颜色不起作用；打开后只影响改过的颜色；速度为 0 时不再出动画帧
+  {
+    AppearanceConfig c;
+    c.scene_theme = "frosted_glass";
+    Preview own, ignored, tinted, still;
+    CHECK(preview(c, own));
+    c.theme = tip::ThemeMode::kCustom;
+    c.highlight_text = 0xFF0000FF;
+    CHECK(preview(c, ignored) && ignored.pbgra == own.pbgra);
+    c.scene_custom_colors = true;
+    c.panel_bg = 0x208020FF;
+    CHECK(preview(c, tinted) && tinted.pbgra != own.pbgra && tinted.animated);
+    CHECK(Panel(tinted).g > Panel(own).g + 5 && Panel(tinted).b < Panel(own).b);
+    c.scene_speed = 0;
+    CHECK(preview(c, still) && !still.animated);
+    Dump("adjusted", tinted.full_w, tinted.full_h, tinted.pbgra.data());
+  }
+
   // 改了文件就重读；写坏时保留上一次的样子并报告；用户目录优先于安装目录
   ap.scene_theme = "live";
   const std::string body = R"({"version":1,"name":"t","materials":{"a":{"base":"#%"}},"slots":{"panel":{"material":"a"}},

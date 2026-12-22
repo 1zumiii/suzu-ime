@@ -84,13 +84,18 @@ public sealed partial class GalleryPage
         };
     }
 
-    /// <summary>“动态”：外观里有动图、滚动背景或会动的场景。浅色白底深字，深色半透明黑底白字。</summary>
-    private Border MakeMotionBadge()
+    /// <summary>“动态”：外观里有动图或滚动背景。浅色白底深字，深色半透明黑底白字。</summary>
+    private Border MakeMotionBadge() => MakeKindBadge("\uE768", "动态", "包含动图或滚动背景");
+
+    /// <summary>“实时渲染”：底板、光影和动画由渲染引擎现画。</summary>
+    private Border MakeSceneBadge() => MakeKindBadge("\uE945", "实时渲染", "光影和动画由渲染引擎实时绘制");
+
+    private Border MakeKindBadge(string glyph, string text, string tip)
     {
-        Border b = MakeBadge("\uE768", "动态",
+        Border b = MakeBadge(glyph, text,
             new SolidColorBrush(IsDark ? Windows.UI.Color.FromArgb(0x8C, 0x00, 0x00, 0x00) : Windows.UI.Color.FromArgb(0xD1, 0xFF, 0xFF, 0xFF)),
             new SolidColorBrush(IsDark ? Windows.UI.Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0xD1, 0x2E, 0x2C, 0x32)), HorizontalAlignment.Right);
-        ToolTipService.SetToolTip(b, "包含动画");
+        ToolTipService.SetToolTip(b, tip);
         return b;
     }
 }

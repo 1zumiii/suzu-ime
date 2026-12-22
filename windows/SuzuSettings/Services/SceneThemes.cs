@@ -4,7 +4,16 @@ using SuzuSettings.Models;
 namespace SuzuSettings.Services;
 
 /// <summary>一个场景主题。Id 是不含扩展名的文件名，写进 suzu_appearance.json 的 scene_theme。</summary>
-public sealed record SceneThemeInfo(string Id, string Name);
+public sealed record SceneThemeInfo(string Id, string Name)
+{
+    /// <summary>主题自己的颜色；主题没有指定的为 null。</summary>
+    public SceneColors Colors { get; init; } = new(null, null, null, null, null, null, null);
+
+    /// <summary>主题里有会动的内容，动画速度才有意义。</summary>
+    public bool HasMotion { get; init; }
+}
+
+public sealed record SceneColors(string? Panel, string? Highlight, string? Text, string? HighlightText, string? Label, string? Comment, string? Badge);
 
 /// <summary>
 /// 列出可用的场景主题：用户目录 scenes\ 和安装目录 share\scenes\ 里的 .json，同名时用户目录优先
@@ -32,7 +41,7 @@ public static class SceneThemes
                 foreach (string file in Directory.EnumerateFiles(dir, "*.json"))
                 {
                     string id = Path.GetFileNameWithoutExtension(file);
-                    if (id.Length > 0 && AppearanceSchema.IsValidFileName(id)) found.TryAdd(id, new(id, ReadName(file) ?? id));
+                    if (id.Length > 0 && AppearanceSchema.IsValidFileName(id)) found.TryAdd(id, Read(file, id));
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -42,22 +51,50 @@ public static class SceneThemes
         return found.Values.OrderBy(t => t.Name, StringComparer.CurrentCulture).ToList();
     }
 
-    /// <summary>主题的显示名称。读不出来时返回 null，仍按文件名列出，选中后预览会说明文件有误。</summary>
-    private static string? ReadName(string file)
+    /// <summary>读显示名称和颜色。读不出来时仍按文件名列出，选中后预览会说明文件有误。</summary>
+    private static SceneThemeInfo Read(string file, string id)
     {
         try
         {
-            if (new FileInfo(file).Length > MaxBytes) return null;
+            if (new FileInfo(file).Length > MaxBytes) return new(id, id);
             using JsonDocument doc = JsonDocument.Parse(File.ReadAllBytes(file));
-            return doc.RootElement.ValueKind == JsonValueKind.Object &&
-                   doc.RootElement.TryGetProperty("name", out JsonElement name) &&
-                   name.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(name.GetString())
-                ? name.GetString()
-                : null;
+            JsonElement root = doc.RootElement;
+            string? name = Text(root, "name");
+            string? Label(string key) => AppearanceHex.Normalize(Text(Get(root, "text"), key));
+            string? panel = Main(root, "panel") ?? Main(root, "item");
+            return new(id, string.IsNullOrWhiteSpace(name) ? id : name)
+            {
+                Colors = new(panel, Main(root, "selected"), Label("text"), Label("selected"), Label("label"), Label("comment"), Label("badge")),
+                HasMotion = Moves(root),
+            };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            return null;
+            return new(id, id);
         }
     }
+
+    private static JsonElement Get(JsonElement e, string key) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out JsonElement v) ? v : default;
+
+    private static string? Text(JsonElement e, string key) =>
+        Get(e, key) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
+
+    /// <summary>一个部位的主色，算法与 scene_theme.cpp 相同：自发光材质取发光的颜色，不透明度并入颜色。</summary>
+    private static string? Main(JsonElement root, string slot)
+    {
+        if (Text(Get(Get(root, "slots"), slot), "material") is not { } name) return null;
+        JsonElement material = Get(Get(root, "materials"), name);
+        string? hex = AppearanceHex.Normalize(Text(Get(material, "emission"), "color") ?? Text(material, "base"));
+        if (hex is not { Length: 7 }) return hex;
+        double opacity = Get(material, "opacity") is { ValueKind: JsonValueKind.Number } o ? Math.Clamp(o.GetDouble(), 0, 1) : 1;
+        return AppearanceHex.Normalize($"{hex}{(int)(opacity * 255 + 0.5):X2}");
+    }
+
+    private static bool Moves(JsonElement e) => e.ValueKind switch
+    {
+        JsonValueKind.Object => e.EnumerateObject().Any(p => p.Name is "motion" or "pulse" or "spin" or "speed" || Moves(p.Value)),
+        JsonValueKind.Array => e.EnumerateArray().Any(Moves),
+        _ => false,
+    };
 }

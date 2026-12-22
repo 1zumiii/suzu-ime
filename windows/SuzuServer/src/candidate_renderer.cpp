@@ -743,7 +743,7 @@ void CandidateRenderer::Render() {
   toast_colors.text = ToRgba(pal.text);
   toast_colors.preedit = ToRgba(pal.preedit);
   if (scene_ != nullptr) {
-    scene_->ApplyTextColors(toast_colors);
+    ApplySceneColors(toast_colors);
     if (!scene_->panel.enabled) toast_colors.text = toast_colors.preedit = toast_colors.hl_fg;
   }
 

@@ -163,6 +163,60 @@ public class AppearanceViewModelTests
     }
 
     [Fact]
+    public async Task Scene_colors_show_until_edited_and_can_be_restored()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-scene-color-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(dir, "scenes"));
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "scenes", "mine.json"), """
+                {"name":"自制","materials":{"p":{"base":"#102030","opacity":0.5},"s":{"base":"#000000","emission":{"color":"#35CDF7"}}},
+                 "slots":{"panel":{"material":"p"},"selected":{"material":"s"}},"text":{"text":"#AAAAAA","selected":"#041019","badge":"#123456"}}
+                """);
+            _service.Status = (ControlStatus.Ok, _service.Status.Item2! with { UserDir = dir });
+            var look = new AppearanceSettings("horizontal", 16, 5, true, "light");
+            _service.Appearance = look with { Extras = look.Extras.With("scene_theme", "mine").With("color_ai_badge", "#FF0000") };
+            AppearanceViewModel vm = Create();
+            vm.SaveDelay = TimeSpan.FromMilliseconds(20);
+            await vm.ActivateAsync(CancellationToken.None);
+
+            // 色块显示场景自己的颜色；主题没写的沿用当前配色
+            Assert.True(vm.SceneActive);
+            Assert.False(vm.SceneMoves);
+            Assert.Equal("#10203080", vm.DisplayColors.PanelBackground);
+            Assert.Equal("#35CDF7", vm.DisplayColors.HighlightBackground);
+            Assert.Equal("#041019", vm.DisplayColors.HighlightText);
+            Assert.Equal(AppearanceColors.Light.Label, vm.DisplayColors.Label);
+            Assert.Equal("#123456", vm.AiBadgeDisplayColor);
+
+            // 改一种颜色：其余保持场景的样子
+            vm.SetColor("highlight_text", "#E8EBF7");
+            await vm.PendingSave;
+            AppearanceSettings saved = _service.SavedAppearance!;
+            Assert.True(saved.Extras.Flag("scene_custom_colors"));
+            Assert.Equal("custom", saved.Theme);
+            Assert.Equal("#E8EBF7", saved.Colors.HighlightText);
+            Assert.Equal("#10203080", saved.Colors.PanelBackground);
+            Assert.Equal("#AAAAAA", saved.Colors.Text);
+            Assert.Equal("#123456", vm.AiBadgeDisplayColor);
+            Assert.True(vm.SceneRecolored);
+
+            vm.ResetSceneColors();
+            await vm.PendingSave;
+            Assert.Equal("#041019", vm.DisplayColors.HighlightText);
+            Assert.False(_service.SavedAppearance!.Extras.Flag("scene_custom_colors"));
+
+            // 场景文件有误时按普通样式显示，相应设置恢复可见
+            vm.SceneFailed = true;
+            Assert.True(vm.SceneInactive);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public async Task Scene_choice_saves_file_name_and_keeps_missing_theme()
     {
         string dir = Path.Combine(Path.GetTempPath(), "suzu-scene-vm-" + Guid.NewGuid().ToString("N"));

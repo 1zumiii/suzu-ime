@@ -127,8 +127,12 @@ struct AppearanceConfig {
   // 实际生效的每块摆法：整图模式下八块都取 frame_scale、frame_edge、frame_pixelated
   std::array<FramePart, kFramePieceCount> frame_parts;
 
-  // 场景主题的文件名（不含 .json），空为普通样式。启用后底板、描边、阴影和文字颜色由场景决定
+  // 场景主题的文件名（不含 .json），空为普通样式。启用后底板、描边和投影由场景决定
   std::string scene_theme;
+  bool scene_custom_colors = false;  // 用下面的自定义配色覆盖场景自己的颜色
+  float scene_light = 1.0f;
+  float scene_shadow = 1.0f;
+  float scene_speed = 1.0f;
 
   // Render Core 实验管线字段（向后兼容，默认关闭）
   std::string render_template;      // "", "classic", "pill", "card_grid", "minimal_inline"

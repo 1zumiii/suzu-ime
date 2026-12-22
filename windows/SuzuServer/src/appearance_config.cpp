@@ -465,6 +465,10 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
   r.Str("scene_theme", cfg.scene_theme);
   // 旧键：当年的专用效果已改成同名的场景主题
   if (cfg.scene_theme.empty()) r.Str("experimental_shader", cfg.scene_theme);
+  r.Bool("scene_custom_colors", cfg.scene_custom_colors);
+  r.Num("scene_light", 0.0f, 2.0f, cfg.scene_light);
+  r.Num("scene_shadow", 0.0f, 2.0f, cfg.scene_shadow);
+  r.Num("scene_speed", 0.0f, 2.0f, cfg.scene_speed);
   r.Str("render_template", cfg.render_template);
   if (r.Has("panel_gradient_end")) {
     uint32_t c = 0;

@@ -41,6 +41,7 @@ public sealed partial class AppearanceViewModel
         {
             foreach (string name in names) OnPropertyChanged(name);
         }
+        if (key is "scene_theme" or "scene_custom_colors") NotifyScene();
         if (key.StartsWith("frame_piece_", StringComparison.Ordinal))
         {
             NotifyPieces(cellsChanged: true);
@@ -74,6 +75,9 @@ public sealed partial class AppearanceViewModel
     private static readonly Dictionary<string, string[]> KeyProperties = new()
     {
         ["scene_theme"] = new[] { nameof(SceneIndex) },
+        ["scene_light"] = new[] { nameof(SceneLightPercent) },
+        ["scene_shadow"] = new[] { nameof(SceneShadowPercent) },
+        ["scene_speed"] = new[] { nameof(SceneSpeedPercent) },
         ["border_color"] = new[] { nameof(BorderColor) },
         ["border_width"] = new[] { nameof(BorderWidth) },
         ["border_per_side"] = new[] { nameof(BorderPerSide), nameof(BorderUniform) },

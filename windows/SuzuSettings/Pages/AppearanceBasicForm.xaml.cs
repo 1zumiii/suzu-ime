@@ -28,6 +28,9 @@ public sealed partial class AppearanceBasicForm : UserControl
         if (sender is ColorSwatchButton swatch) ViewModel?.SetColor(swatch.Key, hex);
     }
 
+    private void ResetSceneColors_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) =>
+        ViewModel?.ResetSceneColors();
+
     private void ResetAiBadgeColor_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) =>
         ViewModel?.ResetAiBadgeColor();
 }

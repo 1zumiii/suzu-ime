@@ -10,7 +10,7 @@ namespace SuzuSettings.Services;
 public enum GalleryThemeSource { Imported, Custom, Gallery }
 
 /// <summary>画廊页的筛选栏。</summary>
-public enum GalleryFilter { All, Official, Favorites, Imported, Custom }
+public enum GalleryFilter { All, Official, Scene, Favorites, Imported, Custom }
 
 /// <summary>
 /// 一项本地外观的元数据，存在外观文件夹的 meta.json 里。键名、取值和日期格式（ISO 8601，到秒，UTC）与 Mac 的 GalleryThemeMeta 相同。

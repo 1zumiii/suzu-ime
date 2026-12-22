@@ -84,6 +84,16 @@ struct SceneThemeHalo {
   ScenePulse pulse{};
 };
 
+// 用户在主题之上的调整，对任何主题含义相同
+struct SceneAdjust {
+  float light = 1.0f;   // 灯光强度的倍数，不含环境光
+  float shadow = 1.0f;  // 投影大小的倍数
+  float speed = 1.0f;   // 动画速度的倍数，0 为静止
+  bool recolor = false;
+  Rgba panel{}, selected{};  // 替换底板（没有底板的主题为候选卡片）和选中框的颜色
+  bool operator==(const SceneAdjust& o) const noexcept;
+};
+
 struct SceneTheme {
   std::string name;
   bool has_layout_template = false;  // 主题要求的排版模板，覆盖用户的设置
@@ -95,11 +105,14 @@ struct SceneTheme {
   std::vector<SceneThemeHalo> halos;
   LinearColor ambient{};
   float glare = 0.0f;
+  Rgba panel_color{}, selected_color{};  // 主题自己的底板色与选中色，不透明度在 a
   std::map<std::string, Rgba> text;  // 键同 Palette 里的文字颜色字段
 
   // 没有任何运动时，平台只需在内容变化时重画，不必开定时器
   bool Animated() const noexcept;
   void ApplyTextColors(Palette& palette) const;
+  // 颜色与主题自己的相同时保持原样；换了颜色的材质不再有渐变
+  void Adjust(const SceneAdjust& a);
 };
 
 // 读取主题引用的模型文件；只会收到不含路径的文件名

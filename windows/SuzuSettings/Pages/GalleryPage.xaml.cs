@@ -21,6 +21,7 @@ public sealed partial class GalleryPage : Page
     {
         (GalleryFilter.All, "全部"),
         (GalleryFilter.Official, "官方"),
+        (GalleryFilter.Scene, "实时渲染"),
         (GalleryFilter.Favorites, "收藏"),
         (GalleryFilter.Imported, "导入"),
         (GalleryFilter.Custom, "自制"),
@@ -286,6 +287,7 @@ public sealed partial class GalleryPage : Page
         (EmptyTitle.Text, EmptySubtitle.Text) = vm.Filter switch
         {
             GalleryFilter.Official => ("还没有已验证的官方外观", "从在线画廊下载的官方外观会显示在这里。"),
+            GalleryFilter.Scene => ("还没有实时渲染的外观", "在方寸绘境选好场景主题后，保存即可在此管理。"),
             GalleryFilter.Favorites => ("还没有收藏的外观", "点击卡片上的星标即可收藏常用外观。"),
             GalleryFilter.Imported => ("还没有导入的外观", "导入的外观包会独立保存在本地，随时切换。"),
             GalleryFilter.Custom => ("还没有自制外观", "在方寸绘境调整好样式后，保存即可在此管理。"),
@@ -304,8 +306,7 @@ public sealed partial class GalleryPage : Page
         GalleryPreviewMedia media = vm.Library?.Preview(item) ?? GalleryPreviewMedia.Empty;
         var preview = new GalleryMiniPreview();
         preview.ApplySettings(item.Settings);
-        bool isAnimated = preview.ShowScene(item.Settings, item.Folder, vm.UserDir, XamlRoot?.RasterizationScale ?? 1) ||
-                          (prepared && media.Animated);
+        bool isScene = preview.ShowScene(item.Settings, item.Folder, vm.UserDir, XamlRoot?.RasterizationScale ?? 1);
         if (prepared) preview.SetLocalImages(media.Background, media.Widget, media.FrameTop);
 
         var previewHost = new Grid();
@@ -316,10 +317,8 @@ public sealed partial class GalleryPage : Page
         {
             previewHost.Children.Add(MakeBadge("\uE73E", "当前使用", AccentBrush, WhiteBrush, HorizontalAlignment.Left));
         }
-        if (isAnimated)
-        {
-            previewHost.Children.Add(MakeMotionBadge());
-        }
+        if (isScene) previewHost.Children.Add(MakeSceneBadge());
+        else if (prepared && media.Animated) previewHost.Children.Add(MakeMotionBadge());
 
         var favBtn = new Button
         {
@@ -482,7 +481,7 @@ public sealed partial class GalleryPage : Page
         bool official = theme.ClaimsOfficial;
         var preview = new GalleryMiniPreview();
         preview.ApplySettings(theme.Appearance);
-        bool sceneAnimated = preview.ShowScene(theme.Appearance, "", vm.UserDir, XamlRoot?.RasterizationScale ?? 1);
+        bool isScene = preview.ShowScene(theme.Appearance, "", vm.UserDir, XamlRoot?.RasterizationScale ?? 1);
 
         var previewHost = new Grid();
         previewHost.Children.Add(preview);
@@ -490,10 +489,8 @@ public sealed partial class GalleryPage : Page
         Border skeleton = MakeSkeleton();
         previewHost.Children.Add(skeleton);
         LoadOnlinePreview(vm, theme, preview, skeleton);
-        if (theme.Animated || sceneAnimated)
-        {
-            previewHost.Children.Add(MakeMotionBadge());
-        }
+        if (isScene) previewHost.Children.Add(MakeSceneBadge());
+        else if (theme.Animated) previewHost.Children.Add(MakeMotionBadge());
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
 

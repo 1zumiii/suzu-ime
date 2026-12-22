@@ -63,11 +63,20 @@
         <ui:FoldCard Title="场景" FoldId="appearance.scene"
                      Summary="{x:Bind ViewModel.SceneSummary, Mode=OneWay}">
             <StackPanel Spacing="10">
-                <ui:SettingRow Title="场景主题" Description="启用后，底板、描边、阴影和文字颜色由场景决定。">
+                <ui:SettingRow Title="场景主题" Description="由渲染引擎实时绘制底板、光影和动画。">
                     <ComboBox Width="200"
                               ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
                               SelectedIndex="{x:Bind ViewModel.SceneIndex, Mode=TwoWay}" />
                 </ui:SettingRow>
+                <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneActive), Mode=OneWay}">
+                    <ui:SliderRow Title="灯光强度" Minimum="0" Maximum="200" Step="5" Unit="%"
+                                  Value="{x:Bind ViewModel.SceneLightPercent, Mode=TwoWay}" />
+                    <ui:SliderRow Title="投影大小" Minimum="0" Maximum="200" Step="5" Unit="%"
+                                  Value="{x:Bind ViewModel.SceneShadowPercent, Mode=TwoWay}" />
+                    <ui:SliderRow Title="动画速度（0 为静止）" Minimum="0" Maximum="200" Step="5" Unit="%"
+                                  Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneMoves), Mode=OneWay}"
+                                  Value="{x:Bind ViewModel.SceneSpeedPercent, Mode=TwoWay}" />
+                </StackPanel>
                 <TextBlock Text="场景文件缺失或有误，已按普通样式显示。" TextWrapping="Wrap"
                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneFailed), Mode=OneWay}" />
@@ -76,7 +85,8 @@
 
         <ui:FoldCard Title="颜色" FoldId="appearance.colors">
             <StackPanel Spacing="14">
-                <ui:SettingRow Title="配色方案" Description="改下面任一颜色会切到自定义。">
+                <ui:SettingRow Title="配色方案" Description="改下面任一颜色会切到自定义。"
+                               Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}">
                     <ComboBox Width="150" SelectedIndex="{x:Bind ViewModel.ThemeIndex, Mode=TwoWay}">
                         <ComboBoxItem Content="跟随系统" />
                         <ComboBoxItem Content="浅色" />
@@ -96,10 +106,14 @@
                     Hex="{x:Bind ViewModel.DisplayColors.Label, Mode=OneWay}" />
                 <ui:ColorSwatchButton Title="注释与 ◇ 标志" Key="comment" ColorPicked="Swatch_ColorPicked"
                     Hex="{x:Bind ViewModel.DisplayColors.Comment, Mode=OneWay}" />
+                <Button Content="恢复场景配色" Padding="10,4" FontSize="12" HorizontalAlignment="Right"
+                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneRecolored), Mode=OneWay}"
+                        Click="ResetSceneColors_Click" />
             </StackPanel>
         </ui:FoldCard>
 
-        <ui:FoldCard Title="候选框描边" FoldId="appearance.border">
+        <ui:FoldCard Title="候选框描边" FoldId="appearance.border"
+                     Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}">
             <StackPanel Spacing="14">
                 <ui:ColorSwatchButton Title="描边颜色" Key="border_color" ColorPicked="Swatch_ColorPicked"
                     Hex="{x:Bind ViewModel.BorderColor, Mode=OneWay}" />
@@ -119,6 +133,7 @@
         </ui:FoldCard>
 
         <ui:FoldCard Title="阴影" FoldId="appearance.shadow"
+                     Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}"
                      Summary="{x:Bind ViewModel.ShadowSummary, Mode=OneWay}">
             <StackPanel Spacing="14">
                 <ui:SettingRow Title="候选框阴影">

@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using SuzuSettings.Models;
 using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
@@ -45,6 +46,7 @@ public sealed partial class AppearanceViewModel
         {
             // 下拉框换列表时会短暂给 -1
             if (value < 0 || value > _scenes.Count || value == SceneIndex) return;
+            SetX("scene_custom_colors", false, save: false);   // 换了场景就先用它自己的颜色
             SetX("scene_theme", value == 0 ? "" : _scenes[value - 1].Id);
         }
     }
@@ -54,4 +56,67 @@ public sealed partial class AppearanceViewModel
     /// <summary>选了场景主题但文件缺失或内容有误，候选窗按普通样式显示。由预览的结果得知。</summary>
     [ObservableProperty]
     private bool _sceneFailed;
+
+    partial void OnSceneFailedChanged(bool value) => NotifyScene();
+
+    /// <summary>正按场景显示。此时描边和阴影由场景决定，对应的设置不显示。</summary>
+    public bool SceneActive => T("scene_theme").Length > 0 && !SceneFailed;
+    public bool SceneInactive => !SceneActive;
+    public bool SceneMoves => SceneActive && CurrentScene?.HasMotion == true;
+
+    /// <summary>用户改过场景的颜色，可以恢复。</summary>
+    public bool SceneRecolored => SceneActive && F("scene_custom_colors");
+
+    private SceneThemeInfo? CurrentScene => SceneIndex is > 0 and int i ? _scenes[i - 1] : null;
+
+    /// <summary>场景自己的颜色；主题没有指定的沿用用户的配色。没有启用场景或已自定义时为 null。</summary>
+    private AppearanceColors? OwnSceneColors()
+    {
+        if (!SceneActive || F("scene_custom_colors") || CurrentScene?.Colors is not { } c) return null;
+        AppearanceColors user = IsCustomTheme ? _customColors : BuiltinColors();
+        return new(c.Panel ?? user.PanelBackground, c.Highlight ?? user.HighlightBackground, c.Text ?? user.Text,
+            c.HighlightText ?? user.HighlightText, c.Label ?? user.Label, c.Comment ?? user.Comment);
+    }
+
+    /// <summary>第一次在场景下改颜色：先把场景的颜色整套接过来，没改的看上去不变。</summary>
+    private void AdoptSceneColors()
+    {
+        if (OwnSceneColors() is not { } own) return;
+        _customColors = own;
+        SetX("color_ai_badge", "", save: false);
+        SetX("scene_custom_colors", true, save: false);
+        Theme = "custom";
+    }
+
+    public void ResetSceneColors() => SetX("scene_custom_colors", false);
+
+    /// <summary>灯光、投影、动画速度，都以主题原样为 100%。</summary>
+    public double SceneLightPercent
+    {
+        get => Math.Round(N("scene_light") * 100);
+        set => SetNumber("scene_light", value / 100);
+    }
+
+    public double SceneShadowPercent
+    {
+        get => Math.Round(N("scene_shadow") * 100);
+        set => SetNumber("scene_shadow", value / 100);
+    }
+
+    public double SceneSpeedPercent
+    {
+        get => Math.Round(N("scene_speed") * 100);
+        set => SetNumber("scene_speed", value / 100);
+    }
+
+    private void NotifyScene()
+    {
+        OnPropertyChanged(nameof(SceneActive));
+        OnPropertyChanged(nameof(SceneInactive));
+        OnPropertyChanged(nameof(SceneMoves));
+        OnPropertyChanged(nameof(SceneRecolored));
+        OnPropertyChanged(nameof(DisplayColors));
+        OnPropertyChanged(nameof(AiBadgeDisplayColor));
+        OnPropertyChanged(nameof(HasCustomAiBadgeColor));
+    }
 }

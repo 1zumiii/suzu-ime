@@ -98,6 +98,10 @@ class CandidateRenderer {
   // 文字、边缘装饰和挂件仍由本类画。
   void SyncScene(const std::wstring& user_dir);
   void ApplyScene(suzu::render::Appearance& ap) const;
+  void ApplySceneColors(suzu::render::Palette& palette) const;
+  bool SceneUsesOwnColors() const {
+    return !(appearance_.scene_custom_colors && appearance_.theme == ThemeMode::kCustom);
+  }
   const suzu::render::DisplayList& ActiveList() const {
     return toast_mode_ ? toast_list_ : render_session_.CurrentList();
   }
@@ -182,7 +186,9 @@ class CandidateRenderer {
   ULONGLONG last_appearance_check_ms_ = 0;
   ULONGLONG last_skin_check_ms_ = 0;
   const std::shared_ptr<CandidateSkin::Cache> shared_;
-  std::shared_ptr<const suzu::render::SceneTheme> scene_;
+  std::shared_ptr<const suzu::render::SceneTheme> scene_;         // 已按用户的调整改过
+  std::shared_ptr<const suzu::render::SceneTheme> scene_source_;  // 主题文件原样
+  suzu::render::SceneAdjust scene_adjust_;
   std::unique_ptr<SceneCanvas> scene_canvas_;
   bool scene_failed_ = false;
   suzu::render::DisplayList toast_list_;  // 场景主题下的中/英提示：只有一块面板

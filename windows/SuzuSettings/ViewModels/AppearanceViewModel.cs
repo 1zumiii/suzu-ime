@@ -232,7 +232,9 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     // ---------------------------------------------------------------- 颜色
 
     /// <summary>色块显示的颜色：自定义时是自定义配色，否则是当前生效的内置配色。</summary>
-    public AppearanceColors DisplayColors => IsCustomTheme ? _customColors : BuiltinColors();
+    public AppearanceColors DisplayColors => OwnSceneColors() ?? UserColors;
+
+    private AppearanceColors UserColors => IsCustomTheme ? _customColors : BuiltinColors();
 
     private AppearanceColors BuiltinColors() => ResolvedDark() ? AppearanceColors.Dark : AppearanceColors.Light;
 
@@ -253,6 +255,11 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         if (norm == null) return;
         if (AppearanceSchema.Find(key) is { Kind: AppearanceKind.Color })
         {
+            if (key == "color_ai_badge")
+            {
+                if (norm == AiBadgeDisplayColor) return;
+                AdoptSceneColors();
+            }
             SetX(key, norm);
             return;
         }
@@ -268,6 +275,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
             _ => current,
         };
         if (next == current) return;
+        AdoptSceneColors();
         _customColors = next;
         if (!IsCustomTheme)
         {
@@ -325,6 +333,8 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         {
             _loading = wasLoading;
         }
+        SetX("scene_custom_colors", false, save: false);
+        SetX("scene_theme", "", save: false);   // 场景会盖住预设的配色
         OnColorsChanged();
         ScheduleSave();
     }

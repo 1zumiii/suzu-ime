@@ -178,6 +178,12 @@ void TestAppearanceStore(const std::filesystem::path& dir) {
   Check(saved.find("\"scene_theme\":\"frosted_glass\"") != std::string::npos &&
             saved.find("\"other_scene_theme\":\"crystal\"") != std::string::npos, "scene theme saved");
 
+  Check(WriteAppearanceJson(user, "{\"scene_theme\":\"crystal\",\"scene_custom_colors\":true,\"scene_speed\":0,\"scene_light\":1.5}",
+                            res) == 0, "scene adjustments accepted");
+  saved = ReadAppearanceJson(user);
+  Check(saved.find("\"scene_custom_colors\":true") != std::string::npos && saved.find("\"scene_speed\":0") != std::string::npos &&
+            saved.find("\"scene_light\":1.5") != std::string::npos, "scene adjustments saved");
+
   // 旧配置里的专用效果迁到同名场景主题，旧键不再写出；新键有值时以新键为准
   Check(WriteAppearanceJson(user, "{\"experimental_shader\":\"liquid_prism\",\"other_style_saved\":true,"
                                   "\"other_experimental_shader\":\"celestial_orrery\"}", res) == 0, "legacy shader accepted");

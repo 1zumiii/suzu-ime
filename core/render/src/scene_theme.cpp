@@ -262,6 +262,10 @@ class ThemeReader {
           return false;
         }
       }
+      // 自发光材质看到的主要是发光的颜色
+      if (const Value* e = v.Find("emission"); e != nullptr && !Color(*e, at + ".emission", "color", c)) return false;
+      c.a = static_cast<uint8_t>(m.opacity * 255.0f + 0.5f);
+      main_colors_[name] = c;
       materials_[name] = m;
     }
     return true;
@@ -285,6 +289,8 @@ class ThemeReader {
       const auto it = materials_.find(material);
       if (it == materials_.end()) return Fail(at + ".material", "undefined material '" + material + "'");
       slot.material = it->second;
+      if (name == "selected") t.selected_color = main_colors_[material];
+      if (name == "panel" || (name == "item" && all->Find("panel") == nullptr)) t.panel_color = main_colors_[material];
       slot.shape = chamfer ? ShapeKind::kChamferRect : ShapeKind::kRoundedRect;
       slot.enabled = true;
     }
@@ -441,10 +447,63 @@ class ThemeReader {
   const SceneAssetLoader& loader_;
   std::string& error_;
   std::map<std::string, SurfaceMaterial> materials_;
+  std::map<std::string, Rgba> main_colors_;
   std::map<std::string, std::shared_ptr<const Mesh>> meshes_;
 };
 
+bool SameColor(const Rgba& a, const Rgba& b) noexcept {
+  return a.r == b.r && a.g == b.g && a.b == b.b && std::abs(a.a - b.a) <= 1;
+}
+
+// 换成 to，明暗关系照旧：底色与发光各自相对主色的亮度不变
+void Recolor(SurfaceMaterial& m, const Rgba& from, const Rgba& to) noexcept {
+  const LinearColor a = ToLinear(from), b = ToLinear(to);
+  auto peak = [](const LinearColor& c) { return std::max({c.r, c.g, c.b}); };
+  auto scaled = [&](const LinearColor& old, float limit) {
+    const float k = std::min(limit, peak(old) / std::max(1e-3f, peak(a)));
+    return LinearColor{b.r * k, b.g * k, b.b * k};
+  };
+  m.base = scaled(m.base, 1.0f);
+  m.emission = scaled(m.emission, 8.0f);
+  m.opacity = to.a / 255.0f;
+  m.gradient = false;
+}
+
 }  // namespace
+
+bool SceneAdjust::operator==(const SceneAdjust& o) const noexcept {
+  return light == o.light && shadow == o.shadow && speed == o.speed && recolor == o.recolor &&
+         (!recolor || (SameColor(panel, o.panel) && panel.a == o.panel.a && SameColor(selected, o.selected) &&
+                       selected.a == o.selected.a));
+}
+
+void SceneTheme::Adjust(const SceneAdjust& a) {
+  for (SceneThemeLight& l : lights) {
+    l.color = LinearColor{l.color.r * a.light, l.color.g * a.light, l.color.b * a.light};
+  }
+  for (SceneSlot* s : {&panel, &header, &item, &selected}) {
+    s->elevation *= a.shadow;
+    s->outline_speed *= a.speed;
+  }
+  auto pace = [&](float& period) { period = a.speed > 0.0f ? period / a.speed : 0.0f; };
+  for (SceneThemeLight& l : lights) pace(l.motion.period_s), pace(l.pulse.period_s);
+  for (SceneThemeModel& m : models) {
+    m.spin = Vec3{m.spin.x * a.speed, m.spin.y * a.speed, m.spin.z * a.speed};
+    pace(m.motion.period_s);
+  }
+  for (SceneThemeRing& r : rings) r.speed *= a.speed;
+  for (SceneThemeHalo& h : halos) pace(h.motion.period_s), pace(h.pulse.period_s);
+  if (!a.recolor) return;
+  if (!SameColor(a.panel, panel_color)) {
+    if (panel.enabled) {
+      Recolor(panel.material, panel_color, a.panel);
+    } else {
+      Recolor(item.material, panel_color, a.panel);
+      Recolor(header.material, panel_color, a.panel);
+    }
+  }
+  if (!SameColor(a.selected, selected_color)) Recolor(selected.material, selected_color, a.selected);
+}
 
 bool SceneTheme::Animated() const noexcept {
   return std::any_of(lights.begin(), lights.end(), [](const SceneThemeLight& l) { return Moving(l.motion) || Moving(l.pulse); }) ||

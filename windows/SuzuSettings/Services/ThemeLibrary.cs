@@ -184,6 +184,7 @@ public sealed partial class ThemeLibrary
     public IReadOnlyList<GalleryThemeItem> Filtered(GalleryFilter filter) => filter switch
     {
         GalleryFilter.Official => _items.Where(i => _verified.GetValueOrDefault(i.Id)).ToList(),
+        GalleryFilter.Scene => _items.Where(i => i.Settings.Extras.Text("scene_theme").Length > 0).ToList(),
         GalleryFilter.Favorites => _items.Where(i => i.Meta.Favorite).ToList(),
         GalleryFilter.Imported => _items.Where(i => i.Meta.Source is GalleryThemeSource.Imported or GalleryThemeSource.Gallery).ToList(),
         GalleryFilter.Custom => _items.Where(i => i.Meta.Source == GalleryThemeSource.Custom).ToList(),

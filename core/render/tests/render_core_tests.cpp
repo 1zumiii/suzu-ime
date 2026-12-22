@@ -796,6 +796,26 @@ void TestSceneThemeStrictAndBinding() {
     CHECK(std::fabs(second.scene.lights[0].position.x - (r.left + r.right) * 0.5f) < 0.01f);
   }
 
+  // 用户调整：颜色没变时材质原样；换色保留发光强度；速度为 0 时不再需要动画
+  CHECK(t.selected_color.g == 255 && t.selected_color.r == 0 && t.panel_color.r == 0x80 && t.panel_color.a == 255);
+  SceneAdjust adj;
+  adj.recolor = true;
+  adj.panel = t.panel_color;
+  adj.selected = t.selected_color;
+  SceneTheme u = t;
+  u.Adjust(adj);
+  CHECK(u.selected.material.emission.b == t.selected.material.emission.b && u.panel.material.base.r == t.panel.material.base.r);
+  CHECK(u.Animated());
+  adj.selected = Rgba{255, 0, 0, 128};
+  adj.speed = 0.0f, adj.shadow = 2.0f, adj.light = 0.5f;
+  u = t;
+  u.Adjust(adj);
+  CHECK(std::fabs(u.selected.material.emission.r - t.selected.material.emission.g) < 1e-3f && u.selected.material.emission.b == 0.0f);
+  CHECK(std::fabs(u.selected.material.opacity - 0.5f) < 0.01f);
+  CHECK(!u.Animated() && u.panel.elevation == 10.0f);
+  CHECK(std::fabs(u.lights[0].color.r - t.lights[0].color.r * 0.5f) < 1e-5f);
+  CHECK(!(adj == SceneAdjust{}) && adj == adj);
+
   // 写错的键与取值都指出位置
   const std::pair<const char*, const char*> bad[] = {
       {R"(,"template":"zzz"})", "template"},

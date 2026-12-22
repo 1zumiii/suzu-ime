@@ -82,19 +82,51 @@ void CandidateRenderer::ReloadAppearanceIfNeeded() {
 
 void CandidateRenderer::SyncScene(const std::wstring& user_dir) {
   const SceneLibrary::Result r = shared_->scenes.Load(user_dir, appearance_.scene_theme);
-  scene_ = r.theme;
   scene_failed_ = r.failed;
+  suzu::render::SceneAdjust adjust;
+  adjust.light = appearance_.scene_light;
+  adjust.shadow = appearance_.scene_shadow;
+  adjust.speed = appearance_.scene_speed;
+  adjust.recolor = !SceneUsesOwnColors();
+  adjust.panel = suzu::render::Rgba::FromHexRgba(appearance_.panel_bg);
+  adjust.selected = suzu::render::Rgba::FromHexRgba(appearance_.highlight_bg);
+  if (r.theme == nullptr || adjust == suzu::render::SceneAdjust{}) {
+    scene_ = r.theme;
+  } else if (scene_ == nullptr || scene_source_ != r.theme || !(scene_adjust_ == adjust)) {
+    auto theme = std::make_shared<suzu::render::SceneTheme>(*r.theme);
+    theme->Adjust(adjust);
+    scene_ = std::move(theme);
+  }
+  scene_source_ = r.theme;
+  scene_adjust_ = adjust;
   if (scene_ != nullptr && scene_canvas_ == nullptr) scene_canvas_ = shared_->scenes.Borrow();
   if (scene_ == nullptr) scene_canvas_.reset();
 }
 
 void CandidateRenderer::ApplyScene(suzu::render::Appearance& ap) const {
   if (scene_ == nullptr) return;
-  scene_->ApplyTextColors(ap.palette);
+  ApplySceneColors(ap.palette);
   // 极简模板拿高亮底色写选中文字；普通皮肤的这个颜色在场景底板上不保证看得清
   ap.palette.hl_bg = ap.palette.text;
   ap.shadow_mode = suzu::render::ShadowMode::kNone;
   ap.highlight_shadow = false;
+}
+
+void CandidateRenderer::ApplySceneColors(suzu::render::Palette& palette) const {
+  scene_->ApplyTextColors(palette);
+  if (SceneUsesOwnColors()) return;
+  // 设置页里能改的几种以用户的为准；拼音行没有单独的设置，仍用场景的
+  const suzu::render::Rgba scene_comment = palette.comment;
+  const auto user = [](uint32_t hex) { return suzu::render::Rgba::FromHexRgba(hex); };
+  palette.text = user(appearance_.text);
+  palette.hl_fg = user(appearance_.highlight_text);
+  palette.label = user(appearance_.label);
+  palette.comment = user(appearance_.comment);
+  const suzu::render::Rgba& c = palette.comment;
+  if (c.r != scene_comment.r || c.g != scene_comment.g || c.b != scene_comment.b || c.a != scene_comment.a) {
+    palette.marker = c;
+  }
+  if (appearance_.has_ai_badge_color) palette.badge = user(appearance_.ai_badge_color);
 }
 
 void CandidateRenderer::UpdateCanvas() {
