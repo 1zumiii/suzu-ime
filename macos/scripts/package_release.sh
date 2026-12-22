@@ -80,6 +80,7 @@ if [[ -d "$STAGED_APP/Contents/Helpers/SuzuSettings.app" ]]; then
   codesign "${SIGN_FLAGS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app"
 fi
 codesign "${SIGN_FLAGS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettingsLauncher.app"
+codesign "${SIGN_FLAGS[@]}" "$STAGED_APP/Contents/Helpers/SuzuUpdater.app"
 codesign "${SIGN_FLAGS[@]}" --identifier izumiii.suzu.input-source "$STAGED_APP/Contents/Helpers/suzu-input-source"
 
 codesign "${SIGN_FLAGS[@]}" "$STAGED_APP"
@@ -91,7 +92,7 @@ team_of() {
   codesign -dv "$1" 2>&1 | awk -F= '/^TeamIdentifier=/{print $2}'
 }
 APP_TEAM="$(team_of "$STAGED_APP")"
-for bin in "${DYLIBS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app" "$STAGED_APP/Contents/Helpers/SuzuSettingsLauncher.app" "$STAGED_APP/Contents/Helpers/suzu-input-source"; do
+for bin in "${DYLIBS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app" "$STAGED_APP/Contents/Helpers/SuzuSettingsLauncher.app" "$STAGED_APP/Contents/Helpers/SuzuUpdater.app" "$STAGED_APP/Contents/Helpers/suzu-input-source"; do
   BIN_TEAM="$(team_of "$bin")"
   if [[ "$BIN_TEAM" != "$APP_TEAM" ]]; then
     echo "错误：TeamIdentifier 不一致：$bin ($BIN_TEAM) != Suzu.app ($APP_TEAM)" >&2
@@ -136,6 +137,23 @@ cat > "$OUT_DIR/components/Distribution" <<DIST
   <title>Suzu 输入法</title>
   <options customize="never" require-scripts="false" hostArchitectures="${ARCHS}"/>
   <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="true"/>
+  <installation-check script="placeHint()"/>
+  <script><![CDATA[
+    // 安装器不能按现有的位置预选，打开时先告诉用户该选哪一项；选错了由 preinstall 拦下。命令行安装不提示。
+    function placeHint() {
+      var env = system.env || {};
+      if (env.COMMAND_LINE_INSTALL) return true;
+      var name = '/Library/Input Methods/Suzu.app';
+      var place = '';
+      if (system.files.fileExistsAtPath(env.HOME + name)) place = '仅为我安装';
+      else if (system.files.fileExistsAtPath(name)) place = '为所有用户安装';
+      if (!place) return true;
+      my.result.title = '这台电脑上已经装有 Suzu';
+      my.result.message = '现有的 Suzu 是“' + place + '”的。升级时，请在“安装位置”中选择同一项。';
+      my.result.type = 'Warn';
+      return false;
+    }
+  ]]></script>
   <allowed-os-versions><os-version min="${MIN_OS}"/></allowed-os-versions>
   <choices-outline>
     <line choice="suzu"/>

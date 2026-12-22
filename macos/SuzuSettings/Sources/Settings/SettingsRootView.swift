@@ -299,6 +299,8 @@ struct SettingsRootView: View {
                 }
                 return
             }
+            // 更新程序装完后用 --updated 打开设置，停在“关于”，能看到新版本号
+            if CommandLine.arguments.contains("--updated") { selection = .about }
             // 安装包在没能自动添加输入法时用 --setup 打开设置，这时引导一定要出现。
             let fullGuide = !didDismissSetupGuide || CommandLine.arguments.contains("--setup")
             // 联合推理上线后，新老用户都看一次推理模式这一步；看过留下标记，之后的版本不再弹出

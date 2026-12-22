@@ -588,6 +588,7 @@ final class SettingsStore: ObservableObject {
                     }
                 }
                 guard !Task.isCancelled else { return }
+                if await store.handOffToUpdater(package: fileURL, version: release.version.description) { return }
                 store.updatePhase = .readyToInstall(release: release, fileURL: fileURL)
                 NSWorkspace.shared.open(fileURL)
             } catch {
@@ -596,6 +597,27 @@ final class SettingsStore: ObservableObject {
                 store.updatePhase = .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// 装在用户目录时交给独立的更新程序装回原位置，本应用退出，装完由它重新打开。
+    /// 装在 /Library（要管理员授权）、开发构建，或更新程序启动不了时返回 false，改用系统安装器。
+    private func handOffToUpdater(package: URL, version: String) async -> Bool {
+        let app = UpdateHandoff.suzuApp(containing: Bundle.main.bundleURL)
+        guard UpdateHandoff.isInstalledForCurrentUser(app) else { return false }
+        do {
+            let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            let updater = try UpdateHandoff.stageUpdater(from: app, caches: caches)
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            config.arguments = UpdateHandoff.Request(package: package, app: app, version: version).arguments
+            _ = try await NSWorkspace.shared.openApplication(at: updater, configuration: config)
+        } catch {
+            return false
+        }
+        // 更新弹窗还开着，默认会拦住退出
+        NSApp.windows.forEach { $0.preventsApplicationTerminationWhenModal = false }
+        NSApp.terminate(nil)
+        return true
     }
 
     /// 用内置的发布说明展示更新弹窗，供查看界面；不改更新状态文件

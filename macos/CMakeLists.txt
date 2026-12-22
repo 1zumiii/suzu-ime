@@ -82,6 +82,7 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/UI/PanelClickArea.swift)
 
 set(SUZU_SETTINGS_SOURCES
+  Shared/Sources/UpdateHandoff.swift
   SuzuSettings/Sources/App/SuzuSettingsApp.swift
   SuzuSettings/Sources/App/SelfCheck.swift
   SuzuSettings/Sources/App/ReleaseNotesImageCheck.swift
@@ -273,15 +274,34 @@ add_custom_command(TARGET SuzuSettingsLauncher POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_icon_out}/Assets.car" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettingsLauncher>/Resources/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_shared_res}/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettingsLauncher>/Resources/SuzuBrand.icns")
 
+# 更新程序：设置下载完安装包后启动，装回用户目录并显示进度（见 Updater/main.swift）
+add_executable(SuzuUpdater MACOSX_BUNDLE Updater/main.swift Shared/Sources/UpdateHandoff.swift)
+set_target_properties(SuzuUpdater PROPERTIES
+  OUTPUT_NAME "SuzuUpdater"
+  Swift_LANGUAGE_VERSION 6
+  MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Updater/Info.plist.in"
+  MACOSX_BUNDLE_GUI_IDENTIFIER "${SUZU_SETTINGS_BUNDLE_ID}.updater"
+  MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+  MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+target_compile_options(SuzuUpdater PRIVATE "-target" "${_swift_target}")
+target_link_libraries(SuzuUpdater PRIVATE "-framework AppKit")
+add_dependencies(SuzuUpdater SuzuIconAssets)
+add_custom_command(TARGET SuzuUpdater POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE:SuzuUpdater>.d"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuUpdater>/Resources"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_icon_out}/Assets.car" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuUpdater>/Resources/"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_shared_res}/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuUpdater>/Resources/SuzuBrand.icns")
+
 set(_helpers "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Helpers")
 add_custom_target(SuzuHelpers ALL
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_helpers}"
-  COMMAND ${CMAKE_COMMAND} -E rm -rf "${_helpers}/SuzuSettings.app" "${_helpers}/SuzuSettingsLauncher.app"
+  COMMAND ${CMAKE_COMMAND} -E rm -rf "${_helpers}/SuzuSettings.app" "${_helpers}/SuzuSettingsLauncher.app" "${_helpers}/SuzuUpdater.app"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:SuzuSettings>" "${_helpers}/SuzuSettings.app"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:SuzuSettingsLauncher>" "${_helpers}/SuzuSettingsLauncher.app"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:SuzuUpdater>" "${_helpers}/SuzuUpdater.app"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:suzu-input-source>" "${_helpers}/suzu-input-source"
-  DEPENDS SuzuInput SuzuSettings SuzuSettingsLauncher suzu-input-source
-  COMMENT "复制 SuzuSettings.app、设置启动器和 suzu-input-source 到 Suzu.app/Contents/Helpers")
+  DEPENDS SuzuInput SuzuSettings SuzuSettingsLauncher SuzuUpdater suzu-input-source
+  COMMENT "复制 SuzuSettings.app、设置启动器、更新程序和 suzu-input-source 到 Suzu.app/Contents/Helpers")
 
 # 组装内置 Suzu 简体方案（固定版本的 rime-suzu + 白霜词库，方案组件换成原生占位组件）到 Contents/SharedSupport
 set(_shared_out "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/SharedSupport")
@@ -347,6 +367,8 @@ if(SUZU_MAC_FRONTEND_TESTS)
     Tests/SkinChecks.swift
     Tests/MirrorChecks.swift
     Tests/SandboxCacheChecks.swift
+    Tests/UpdateHandoffChecks.swift
+    Shared/Sources/UpdateHandoff.swift
     InputSourceTool/SandboxInputSourceCache.swift
     ${SUZU_SHARED_SOURCES})
   set_target_properties(SuzuFrontendChecks PROPERTIES
