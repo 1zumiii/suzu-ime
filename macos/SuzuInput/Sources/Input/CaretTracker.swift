@@ -33,7 +33,7 @@ protocol CaretSource: AnyObject {
     func start() -> CaretProbe<Void>
     /// 改为跟随宿主当前的焦点；.value 表示已订阅这个输入框的选区变化，.none 表示当前没有可用的输入框
     func refocus() -> CaretProbe<Void>
-    /// 宿主的辅助功能要叫醒后过一阵才可用（Firefox）：用户移动光标时若还读不到输入框，再找一次
+    /// 宿主的辅助功能是叫醒的（Firefox）：叫醒前就在输入框里时不会再通知焦点变化，每次换词前要重新找输入框
     var wakesSlowly: Bool { get }
     /// 光标位置（宿主文档的 UTF-16 下标）；有选区时为 .none
     func caret() -> CaretProbe<Int>
@@ -599,8 +599,9 @@ final class CaretTracker: @unchecked Sendable {
             request.done(.skipped)
             return
         }
-        if source.wakesSlowly, !suspended, focus != .pending, !focused || probe(.caret, source.caret()).value == nil,
-           case .value = probe(.refocus, source.refocus()) { focus = .ready }
+        if source.wakesSlowly, !suspended, focus != .pending {
+            if case .value = probe(.refocus, source.refocus()) { focus = .ready } else { focus = .timedOut }
+        }
         switch focus {
         case .ready:
             break

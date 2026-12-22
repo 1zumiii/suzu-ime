@@ -59,12 +59,12 @@ enum CaretCommitChecks {
         try wake(queue)
     }
 
-    /// Firefox：激活时辅助功能还没开好，找不到输入框；用户移动光标时再找一次就能读到
+    /// Firefox：激活时辅助功能还没开好，只找到读不出文字的外层或什么也没找到；用户移动光标时再找一次就能读到
     private static func wake(_ queue: DispatchQueue) throws {
-        for slow in [true, false] {
+        for (slow, first) in [(true, FakeCaretSource.Answer.none), (false, .none), (true, .value)] {
             let source = FakeCaretSource(wakesSlowly: slow)
             source.set("该爽完了", caret: 2)
-            source.answer(refocus: [.none])
+            source.answer(refocus: [first])
             let changes = OSAllocatedUnfairLock(initialState: 0)
             let tracker = CaretTracker(source: source, executor: QueueExecutor(queue: queue), inputWindowMs: 0, moved: { _ in },
                                        focusChanged: { changes.withLock { $0 += 1 } })
@@ -79,6 +79,11 @@ enum CaretCommitChecks {
             guard read.withLock({ $0 }) == (slow ? "该爽|完了" : ""), changes.withLock({ $0 }) == 0 else {
                 throw Failure(description: "Looking for the field again, slow=\(slow): \(read.withLock { $0 })")
             }
+            // 能读到之后每次换词都要重新找，不能沿用上一次找到的元素
+            let before = source.refocuses
+            tracker.readContext(before: 8, after: 8) { _ in }
+            for _ in 0..<3 { queue.sync {} }
+            guard source.refocuses == before + (slow ? 1 : 0) else { throw Failure(description: "Refocus before every swap, slow=\(slow)") }
             tracker.stop()
         }
     }
@@ -107,6 +112,7 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
         /// 依次作为 start、refocus 的回答；用完后 start 回答 value，refocus 按 failing
         var startAnswers: [Answer] = []
         var refocusAnswers: [Answer] = []
+        var refocuses = 0
     }
 
     private let doc = OSAllocatedUnfairLock(initialState: Doc())
@@ -171,6 +177,7 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
     var replaced: [String] { doc.withLock { $0.replaced } }
     var string: String { doc.withLock { String(decoding: $0.text, as: UTF16.self) } }
     var currentSelection: NSRange? { doc.withLock { $0.selection } }
+    var refocuses: Int { doc.withLock { $0.refocuses } }
     var selects: Int { doc.withLock { $0.selects } }
 
     private func current() -> Doc {
@@ -200,7 +207,7 @@ final class FakeCaretSource: CaretSource, @unchecked Sendable {
     }
 
     func refocus() -> CaretProbe<Void> {
-        let scripted = doc.withLock { d -> Answer? in d.refocusAnswers.isEmpty ? nil : d.refocusAnswers.removeFirst() }
+        let scripted = doc.withLock { d -> Answer? in d.refocuses += 1; return d.refocusAnswers.isEmpty ? nil : d.refocusAnswers.removeFirst() }
         if let scripted { return Self.probe(scripted) }
         return current().failing ? .failed : .value(())
     }
