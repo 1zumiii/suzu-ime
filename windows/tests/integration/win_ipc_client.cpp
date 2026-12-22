@@ -507,7 +507,7 @@ int RunDesktopInputSuite(const std::wstring& pipe_name) {
   }
 
   std::cout << "[" << ArchName()
-            << "] Desktop input E2E suite passed (real Rime + secure_input + isolation)\n";
+            << "] Desktop input E2E suite passed (real core + secure_input + isolation)\n";
   return 0;
 }
 

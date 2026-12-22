@@ -2,7 +2,7 @@
 
 Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK、Windows 的 TSF 服务）只通过 [`include/suzu_core.h`](include/suzu_core.h) 的窄 C ABI 调用它。核心封装输入引擎、候选管线、进程内推理、AI 熔断和设置读写。
 
-输入引擎有两个。新引擎自己合并配置、读词典，不需要 librime，macOS 只用它。旧引擎基于 librime，由 `SUZU_INPUT_CORE_WITH_RIME` 控制是否编译，Windows 目前仍默认使用。
+输入引擎自己合并配置、读词典，不需要 librime，macOS 与 Windows 客户端只用它。基于 librime 的旧引擎默认不编译（`SUZU_INPUT_CORE_WITH_RIME`），只留作对照。`src/native/` 与 `src/dicts/deploy.*` 仍由 Android 编译。
 
 ## 构成
 
@@ -44,7 +44,7 @@ Suzu 独立客户端的跨平台输入核心。平台前端（macOS 的 IMK、Wi
 | librime 源码与 boost 头文件 | librime 1.18.0 源码（Android 的 librime 子模块）、boost 1.92.0 | 默认用 `android/trime/app/src/main/jni/` 下的子模块，可用 `-DSUZU_RIME_SOURCE_DIR`、`-DSUZU_BOOST_SOURCE_DIR` 指定 |
 | llama.cpp | 与 `core/` 相同 | 见 `core/cmake/deps.cmake` |
 
-依赖根目录默认取环境变量 `IME_DEPS`，其次 `~/Dev/ime-deps`。librime 用脚本下载官方发布包并校验 sha256：
+依赖根目录默认取环境变量 `IME_DEPS`，其次 `~/Dev/ime-deps`。编译旧引擎时，librime 用脚本下载官方发布包并校验 sha256：
 
 ```bash
 input-core/scripts/fetch_librime.sh
@@ -71,7 +71,7 @@ ctest --test-dir tmp/build-input-core
 | 选项 | 默认 | 说明 |
 |---|---|---|
 | `SUZU_INPUT_CORE_WITH_AI` | `ON` | 链入新引擎与推理核心 |
-| `SUZU_INPUT_CORE_WITH_RIME` | `ON` | 另外编译旧引擎并链接 librime。macOS 客户端设为 `OFF` |
+| `SUZU_INPUT_CORE_WITH_RIME` | `OFF` | 另外编译旧引擎并链接 librime，只用于对照 |
 | `SUZU_ENGINE_HOLLOW` | `OFF` | 编译了旧引擎时，默认用新引擎 |
 | `SUZU_INPUT_CORE_TESTS` | `ON` | 构建 ABI 冒烟测试、单元测试、熔断故障注入与端到端输入测试 |
 

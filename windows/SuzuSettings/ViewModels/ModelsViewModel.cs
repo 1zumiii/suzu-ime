@@ -208,7 +208,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
 
     private bool _grammarEnabled = true;
 
-    /// <summary>语法模型开关：写入或删除用户目录的 suzu_grammar.yaml 补丁，再重新部署。</summary>
+    /// <summary>语法模型开关：写入或删除用户目录的 suzu_grammar.yaml 补丁，再让输入法换上。</summary>
     public bool GrammarEnabled
     {
         get => _grammarEnabled;
@@ -403,7 +403,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             var (ok, error) = await _service.ActivateModelAsync(item.Id);
             if (ok)
             {
-                // 服务端切换模型只改配置，重新部署后才加载新模型，这里替用户做掉。
+                // 服务端切换模型只改配置，让核心现在就换上。
                 await _service.TriggerDeployAsync();
                 Feedback.Show(FeedbackSeverity.Success, $"已切换到 {item.Title}", "");
                 await ReloadAsync(_activeToken);

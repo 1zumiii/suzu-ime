@@ -13,7 +13,7 @@ add_executable(suzu_win_key_contract_test
   ${_srv}/src/core_bridge.cpp
   ${_tip}/src/key_flow.cpp
   ${_tip}/src/key_translator.cpp
-  # 进程代码页设为 UTF-8：librime 按系统代码页解释路径
+  # 进程代码页设为 UTF-8：核心与 llama.cpp 用窄字符路径
   ../../../input-core/cmake/utf8_codepage.manifest
 )
 target_compile_features(suzu_win_key_contract_test PRIVATE cxx_std_17)

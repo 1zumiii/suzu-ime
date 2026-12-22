@@ -217,17 +217,6 @@ public sealed partial class StatusViewModel : PageViewModelBase
     }
 
     [RelayCommand]
-    private Task DeployAsync() =>
-        BusyAsync(async () =>
-        {
-            var (ok, error) = await _service.TriggerDeployAsync();
-            Feedback.Show(
-                ok ? FeedbackSeverity.Success : FeedbackSeverity.Error,
-                ok ? "已开始重新部署" : "没能重新部署",
-                ok ? "" : (error ?? "未知错误"));
-        });
-
-    [RelayCommand]
     private Task SyncAsync() =>
         BusyAsync(async () =>
         {

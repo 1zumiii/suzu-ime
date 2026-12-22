@@ -246,7 +246,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     }
 
     /// <summary>
-    /// 改动即时保存：只发变了的字段，写入覆盖文件后由核心热重载，无需重新部署。
+    /// 改动即时保存：只发变了的字段，写入覆盖文件后由核心自动换上。
     /// </summary>
     private async Task SaveChangesAsync()
     {
@@ -273,11 +273,6 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
                 number.TryCollect(out var current) && Equals(current, changes[number.Path]))
             {
                 Feedback.Show(FeedbackSeverity.Success, "已保存", $"{number.Label} {current}");
-            }
-            if (ChangesFuzzyRules(changes.Keys) || ChangesShuangpinPreedit(changes.Keys))
-            {
-                var (ok, error) = await _service.TriggerDeployAsync();
-                if (!ok) Feedback.Show(FeedbackSeverity.Error, "设置已保存，请重新部署", error ?? "输入法服务没有响应。");
             }
             return;
         }
@@ -307,28 +302,8 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
             : ErrorLog.FirstLine(general ?? res.ErrorMessage ?? "输入法服务没有响应。"));
     }
 
-    private const string FuzzyPreferencePath = "llm_rerank/unified/fp";
-
-    /// <summary>
-    /// 音对只在 AI 模糊音增强打开时写入拼写规则（input-core settings），规则变了才需要重新部署。在 <see cref="_saved"/> 更新后调用。
-    /// </summary>
-    private bool ChangesFuzzyRules(IEnumerable<string> changed)
-    {
-        bool On(string path) => _saved.TryGetValue(path, out object? v) && v is true;
-        bool IsPair(string path) => path.StartsWith(InlineOptionPrefix, StringComparison.Ordinal);
-        var keys = changed.ToList();
-        return (keys.Any(IsPair) && On(FuzzyPreferencePath))
-            || (keys.Contains(FuzzyPreferencePath) && _saved.Keys.Any(k => IsPair(k) && On(k)));
-    }
-
     private const string ShuangpinSchemePath = "suzu_shuangpin/scheme";
     private const string ShuangpinRawPreeditPath = "suzu_shuangpin/raw_preedit";
-
-    /// <summary>双拼时改“显示按键字母”要换编码显示规则，重新部署才生效；全拼时只保存。</summary>
-    private bool ChangesShuangpinPreedit(IEnumerable<string> changed) =>
-        changed.Contains(ShuangpinRawPreeditPath)
-        && _saved.TryGetValue(ShuangpinSchemePath, out object? v)
-        && v is IConvertible c && c.ToDouble(System.Globalization.CultureInfo.InvariantCulture) != 0;
 
     /// <summary>本页有没有和默认值不同的字段。“恢复默认”按钮据此启用。</summary>
     public bool CanResetDefaults => Fields.Any(f => !f.IsDefault);

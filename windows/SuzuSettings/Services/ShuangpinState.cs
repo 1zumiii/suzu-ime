@@ -2,7 +2,7 @@ namespace SuzuSettings.Services;
 
 /// <summary>
 /// 双拼方案（Mac ShuangpinRow 的非界面部分）。设置值是一个字段 suzu_shuangpin/scheme：0 全拼，1 起为各双拼方案，
-/// 顺序同核心 shuangpin_schemes.h 的 kSchemes。拼写规则要重新部署才编译进方案；当前生效的方案由服务端在 status.get 里给出（active_shuangpin）。
+/// 顺序同核心 shuangpin_schemes.h 的 kSchemes。当前生效的方案由服务端在 status.get 里给出（active_shuangpin）。
 /// </summary>
 public static class ShuangpinState
 {

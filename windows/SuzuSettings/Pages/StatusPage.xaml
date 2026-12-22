@@ -130,7 +130,7 @@
                 </Grid.RowDefinitions>
                 <TextBlock Grid.Row="0" Text="输入引擎" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.CoreText, Mode=OneWay}" />
-                <TextBlock Grid.Row="1" Text="部署状态" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Row="1" Text="输入配置" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Bind ViewModel.DeployText, Mode=OneWay}" />
                 <TextBlock Grid.Row="2" Text="AI 排序" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.AiText, Mode=OneWay}" />
@@ -162,7 +162,6 @@
         <TextBlock Text="维护工具" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
         <Border Style="{StaticResource SettingsCardStyle}">
             <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Content="重新部署" Command="{x:Bind ViewModel.DeployCommand}" />
                 <Button Content="同步用户数据" Command="{x:Bind ViewModel.SyncCommand}" />
                 <Button Content="打开数据目录" Command="{x:Bind ViewModel.OpenUserDirCommand}" />
                 <Button Content="打开日志目录" Command="{x:Bind ViewModel.OpenLogsDirCommand}" />

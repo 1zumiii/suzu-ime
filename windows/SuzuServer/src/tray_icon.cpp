@@ -25,7 +25,6 @@ constexpr UINT kTrayIconId = 1;
 constexpr UINT kWmShowNotification = WM_APP + 102;
 
 constexpr UINT kCmdOpenSettings = 1001;
-constexpr UINT kCmdDeploy = 1002;
 constexpr UINT kCmdSync = 1003;
 constexpr UINT kCmdOpenUserDir = 1004;
 constexpr UINT kCmdToggleAsciiMode = 1006;
@@ -182,7 +181,6 @@ void ShowContextMenu(HWND hwnd, TrayState* st) {
 
   AppendMenuW(menu, MF_STRING, kCmdOpenSettings, L"打开 Suzu 设置…");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING, kCmdDeploy, L"重新部署配置");
   AppendMenuW(menu, MF_STRING, kCmdSync, L"同步用户词库");
   AppendMenuW(menu, MF_STRING, kCmdOpenUserDir, L"打开用户数据目录");
   // 不提供“退出服务”：TIP 下次按键会自动拉起服务，退不掉，反而让人以为输入法关了。
@@ -280,9 +278,6 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd,
           break;
         case kCmdOpenSettings:
           if (st->callbacks->on_open_settings) st->callbacks->on_open_settings();
-          break;
-        case kCmdDeploy:
-          if (st->callbacks->on_deploy) st->callbacks->on_deploy();
           break;
         case kCmdSync:
           if (st->callbacks->on_sync) st->callbacks->on_sync();

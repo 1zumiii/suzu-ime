@@ -6,7 +6,7 @@ using Xunit;
 
 namespace SuzuSettings.Tests;
 
-/// <summary>双拼方案：已部署方案的读取、两级下拉框的换算、未部署提示与立即部署。</summary>
+/// <summary>双拼方案：生效方案的读取、两级下拉框的换算、还没换上时的提示。</summary>
 public sealed class ShuangpinTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "suzu-sp-" + Guid.NewGuid().ToString("N"));
@@ -41,7 +41,7 @@ public sealed class ShuangpinTests : IDisposable
     private readonly FakeSettingsService _service = new();
     private readonly RecordingFeedback _feedback = new();
 
-    /// <summary>服务端报告的状态：当前生效的方案（-1 不知道）与部署状态（0 空闲、1 部署中、2 上次失败）。</summary>
+    /// <summary>服务端报告的状态：当前生效的方案（-1 不知道）与配置状态（0 正常、2 配置有误）。</summary>
     private void ServerReports(int scheme, int deploy = 0) =>
         _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { DeployState = deploy, ActiveShuangpin = scheme });
 
@@ -60,103 +60,41 @@ public sealed class ShuangpinTests : IDisposable
         return vm;
     }
 
-    /// <summary>切到双拼小鹤并点“立即部署”，此时服务端报告 scheme/deploy。</summary>
-    private async Task<DynamicSettingsViewModel> SwitchAndDeployAsync(int scheme, int deploy)
-    {
-        ServerReports(0);
-        var vm = await LoadAsync(0);
-        vm.SetPinyinMode(true);
-        await vm.PendingSave;
-        ServerReports(scheme, deploy);
-        await vm.DeployShuangpinAsync();
-        return vm;
-    }
-
     [Fact]
-    public async Task Changing_the_scheme_shows_a_pending_hint_until_deployed()
+    public async Task Changing_the_scheme_shows_a_hint_until_the_engine_switches()
     {
         ServerReports(0);
         var vm = await LoadAsync(0);
-        Assert.False(vm.ShuangpinPending);
+        Assert.Equal("", vm.ShuangpinHint);
         Assert.False(vm.IsShuangpin);
         Assert.Equal(new[] { "小鹤双拼", "自然码双拼", "微软双拼" }, vm.ShuangpinSchemes);
 
         vm.SetPinyinMode(true);
         Assert.Equal(1, vm.ShuangpinField!.SelectedIndex);
         Assert.True(vm.IsShuangpin);
-        Assert.True(vm.ShuangpinPending);
+        Assert.Equal("正在切换方案…", vm.ShuangpinHint);
         await vm.PendingSave;
-        Assert.DoesNotContain("deploy", _service.Calls);   // 与 Mac 相同，不自动部署
+        Assert.False(vm.ShuangpinWatch.IsCompleted);
 
-        ServerReports(-1, deploy: 1);
-        await vm.DeployShuangpinAsync();
-        Assert.Contains("deploy", _service.Calls);
-        Assert.True(vm.ShuangpinDeployRequested);
-        ServerReports(1);   // 输入法服务部署完成，生效的是小鹤
+        ServerReports(1);
         await vm.ShuangpinWatch;
-        Assert.False(vm.ShuangpinPending);
-        Assert.False(vm.ShuangpinDeployRequested);
+        Assert.Equal("", vm.ShuangpinHint);
         Assert.Empty(_feedback.Items);
     }
 
     [Fact]
-    public async Task While_deploying_the_hint_stays_even_if_the_scheme_is_unknown()
+    public async Task A_broken_config_is_reported_until_it_is_fixed()
     {
-        // 部署中服务端读不到方案（-1）：不能因为“不知道”就把提示收掉
-        var vm = await SwitchAndDeployAsync(scheme: -1, deploy: 1);
-        await Task.Delay(100);
-        Assert.False(vm.ShuangpinWatch.IsCompleted);
-        Assert.True(vm.ShuangpinPending);
-        Assert.True(vm.ShuangpinDeployRequested);
-        ServerReports(1);
-        await vm.ShuangpinWatch;
-        Assert.False(vm.ShuangpinPending);
-    }
-
-    [Fact]
-    public async Task Switching_to_full_pinyin_waits_for_the_deploy_instead_of_matching_early()
-    {
-        // 切回全拼时目标是 0：部署中不能把“不知道”当成 0，提前判定已生效
         ServerReports(1);
         var vm = await LoadAsync(1);
+        ServerReports(1, deploy: 2);
         vm.SetPinyinMode(false);
         await vm.PendingSave;
-        ServerReports(-1, deploy: 1);
-        await vm.DeployShuangpinAsync();
         await Task.Delay(100);
-        Assert.True(vm.ShuangpinPending);
-        Assert.False(vm.ShuangpinWatch.IsCompleted);
-        ServerReports(0);
+        Assert.Equal("配置有误，没有换上", vm.ShuangpinHint);
+        ServerReports(0);   // 改好后自动换上
         await vm.ShuangpinWatch;
-        Assert.False(vm.ShuangpinPending);
-    }
-
-    [Fact]
-    public async Task A_failed_deploy_is_reported_and_the_hint_stays()
-    {
-        var vm = await SwitchAndDeployAsync(scheme: -1, deploy: 1);
-        await Task.Delay(60);
-        ServerReports(0, deploy: 2);   // 部署失败，仍在用全拼
-        await vm.ShuangpinWatch;
-        Assert.True(vm.ShuangpinPending);
-        Assert.False(vm.ShuangpinDeployRequested);
-        Assert.Equal("重新部署失败", _feedback.Last.Title);
-    }
-
-    [Fact]
-    public async Task A_failure_left_by_an_earlier_deploy_is_not_taken_as_this_one()
-    {
-        // 刚点“立即部署”时请求还在排队，服务端报的“上次失败”是之前那次的
-        var vm = await SwitchAndDeployAsync(scheme: 0, deploy: 2);
-        await Task.Delay(100);
-        Assert.False(vm.ShuangpinWatch.IsCompleted);
-        Assert.True(vm.ShuangpinDeployRequested);
-        ServerReports(-1, deploy: 1);
-        await Task.Delay(60);
-        ServerReports(1);
-        await vm.ShuangpinWatch;
-        Assert.False(vm.ShuangpinPending);
-        Assert.Empty(_feedback.Items);
+        Assert.Equal("", vm.ShuangpinHint);
     }
 
     [Fact]

@@ -5,9 +5,7 @@
   [string]$TestSettingsOutDir = "",
   [string]$CoreDir = "",
   [string]$TestFlagsServerExe = "",
-  [string]$WorkDir = "",
-  # 第 9 步用哪个输入引擎：写进测试用户目录的 suzu\engine
-  [ValidateSet("rime", "hollow")][string]$Engine = "rime"
+  [string]$WorkDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -400,8 +398,7 @@ try {
     $e2eShared = Join-Path $WorkDir "e2e_shared"
     $e2eData   = Join-Path $WorkDir "e2e_data"
     $e2eRime   = Join-Path $e2eData "rime"
-    New-Item -ItemType Directory -Force -Path $e2eShared, $e2eRime, (Join-Path $e2eRime "suzu") | Out-Null
-    [System.IO.File]::WriteAllText((Join-Path $e2eRime "suzu\engine"), $Engine)
+    New-Item -ItemType Directory -Force -Path $e2eShared, $e2eRime | Out-Null
 
     if ($StageDir -and (Test-Path (Join-Path $StageDir "share\models.json"))) {
       Copy-Item -Path (Join-Path $StageDir "share\models.json") -Destination (Join-Path $e2eShared "models.json") -Force
@@ -458,12 +455,11 @@ translator:
     try {
       $logE2E = Get-Content $srvE2E.Log -Raw
       if ($logE2E -notmatch "core=ready") { throw "E2E SuzuServer core did not become ready:`n$logE2E" }
-      # 核心就绪后还在后台部署 mini 方案。没部署完就打字，候选是空的（机器忙时必现）。
-      # 旧引擎最后写 prism；新引擎不经 librime，只写合并后的方案。
-      $built = Join-Path $e2eRime $(if ($Engine -eq "hollow") { "build\mini.schema.yaml" } else { "build\mini.prism.bin" })
+      # 核心就绪后还在后台准备 mini 方案，换上后写出合并后的方案。没准备好就打字，候选是空的（机器忙时必现）。
+      $built = Join-Path $e2eRime "build\mini.schema.yaml"
       $deadline = (Get-Date).AddSeconds(60)
       while (-not (Test-Path $built) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
-      if (-not (Test-Path $built)) { throw "E2E schema 'mini' was not deployed within 60s" }
+      if (-not (Test-Path $built)) { throw "E2E schema 'mini' was not ready within 60s" }
       Start-Sleep -Milliseconds 1500
       & $clientX64 $inPipeE2E --desktop-input
       if ($LASTEXITCODE -ne 0) { throw "x64 desktop-input E2E failed with $LASTEXITCODE" }
@@ -506,10 +502,10 @@ translator:
         if ($afterHash -ne $origHash) { throw "Migration altered source Weasel file!" }
         Write-Host "   Unicode C# JSON multi-machine migration E2E passed (userdb.txt only, custom_config=0, source untouched)."
 
-        # migration.execute triggers sync_user_data, which puts Rime into maintenance (no
-        # candidates) without changing deploy_state. Wait until status.get reports
+        # migration.execute triggers sync_user_data, which puts the core into maintenance
+        # without changing deploy_state. Wait until status.get reports
         # maintenance=false, or fail.
-        function Wait-RimeMaintenanceDone([string]$Label) {
+        function Wait-MaintenanceDone([string]$Label) {
           $statusPollOut = Join-Path $WorkDir "status_poll.txt"
           $pollSw = [System.Diagnostics.Stopwatch]::StartNew()
           $sawMaintenance = $false
@@ -534,7 +530,7 @@ translator:
           }
           throw "$Label maintenance did not finish within 15s: $lastStatus"
         }
-        Wait-RimeMaintenanceDone "Post-9a"
+        Wait-MaintenanceDone "Post-9a"
 
         # 9b. Concurrency test: keystroke E2E stays responsive while large migration runs off-queue
         $bigWeasel = Join-Path $WorkDir "中文 用户\big_weasel"
@@ -565,21 +561,18 @@ translator:
         $migJob.Refresh()
         if ($migJob.ExitCode -ne 0) { throw "Concurrent migration failed: $(Get-Content $bigOut -Raw)" }
         Write-Host "   Non-blocking concurrency test passed (desktop-input E2E completed in $($sw.ElapsedMilliseconds)ms while a 512MB migration was still running)."
-        Wait-RimeMaintenanceDone "Post-9b"
+        Wait-MaintenanceDone "Post-9b"
         $status = (Get-Content (Join-Path $WorkDir "status_poll.txt") -Raw)
-        if ($status -notmatch "`"input_engine`":`"$Engine`"" -or $status -match '"fallback":true') {
-          throw "Expected input engine ${Engine}: $status"
+        if ($status -notmatch '"input_engine":"hollow"' -or $status -match '"fallback":true') {
+          throw "The input engine is not running the test schema: $status"
         }
-        Write-Host "   status.get reports input engine $Engine."
         Remove-Item -Recurse -Force $bigWeasel -ErrorAction SilentlyContinue
         Remove-Item -Force (Join-Path $e2eData "rime\sync\weasel_import_pc01\large_dict.userdb.txt") -ErrorAction SilentlyContinue
       }
-      if ($Engine -eq "hollow") {
-        & $clientX64 $inPipeE2E --page-commit
-        if ($LASTEXITCODE -ne 0) { throw "x64 page-commit E2E failed with $LASTEXITCODE" }
-        & $clientX86 $inPipeE2E --page-commit
-        if ($LASTEXITCODE -ne 0) { throw "x86 page-commit E2E failed with $LASTEXITCODE" }
-      }
+      & $clientX64 $inPipeE2E --page-commit
+      if ($LASTEXITCODE -ne 0) { throw "x64 page-commit E2E failed with $LASTEXITCODE" }
+      & $clientX86 $inPipeE2E --page-commit
+      if ($LASTEXITCODE -ne 0) { throw "x86 page-commit E2E failed with $LASTEXITCODE" }
     } finally {
       Stop-TestServer $srvE2E
     }

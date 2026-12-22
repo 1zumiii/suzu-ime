@@ -14,9 +14,7 @@ public sealed partial class DynamicSettingsPage : Page
 {
     private ComboBox? _pinyinModeBox;
     private ComboBox? _shuangpinSchemeBox;
-    private StackPanel? _pendingRow;
-    private TextBlock? _pendingText;
-    private Button? _deployButton;
+    private TextBlock? _shuangpinHint;
     private bool _syncingShuangpin;
 
     public DynamicSettingsPage()
@@ -44,9 +42,7 @@ public sealed partial class DynamicSettingsPage : Page
         Bindings.StopTracking();
         _pinyinModeBox = null;
         _shuangpinSchemeBox = null;
-        _pendingRow = null;
-        _pendingText = null;
-        _deployButton = null;
+        _shuangpinHint = null;
         base.OnNavigatedFrom(e);
     }
 
@@ -54,9 +50,7 @@ public sealed partial class DynamicSettingsPage : Page
     {
         if (e.PropertyName is nameof(DynamicSettingsViewModel.IsShuangpin)
             or nameof(DynamicSettingsViewModel.ShuangpinSchemes)
-            or nameof(DynamicSettingsViewModel.ShuangpinPending)
-            or nameof(DynamicSettingsViewModel.ShuangpinDeployRequested)
-            or nameof(DynamicSettingsViewModel.ShuangpinCompiled))
+            or nameof(DynamicSettingsViewModel.ShuangpinHint))
         {
             DispatcherQueue.TryEnqueue(SyncShuangpinUi);
         }
@@ -69,11 +63,9 @@ public sealed partial class DynamicSettingsPage : Page
             if (cb.Name == "PinyinModeBox") _pinyinModeBox = cb;
             else if (cb.Name == "ShuangpinSchemeBox") _shuangpinSchemeBox = cb;
         }
-        else if (sender is StackPanel sp && Equals(sp.Tag, "ShuangpinPendingRow"))
+        else if (sender is TextBlock hint)
         {
-            _pendingRow = sp;
-            _pendingText = sp.Children.OfType<TextBlock>().FirstOrDefault(t => Equals(t.Tag, "ShuangpinPendingText"));
-            _deployButton = sp.Children.OfType<Button>().FirstOrDefault(b => Equals(b.Tag, "ShuangpinDeployButton"));
+            _shuangpinHint = hint;
         }
         SyncShuangpinUi();
     }
@@ -101,15 +93,10 @@ public sealed partial class DynamicSettingsPage : Page
                 if (isShuangpin && idx >= 0 && idx < schemes.Count)
                     _shuangpinSchemeBox.SelectedIndex = idx;
             }
-            if (_pendingRow != null)
+            if (_shuangpinHint != null)
             {
-                bool pending = vm.ShuangpinPending;
-                bool requested = vm.ShuangpinDeployRequested;
-                _pendingRow.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
-                if (_pendingText != null)
-                    _pendingText.Text = requested ? "正在重新部署…" : "重新部署后生效";
-                if (_deployButton != null)
-                    _deployButton.Visibility = requested ? Visibility.Collapsed : Visibility.Visible;
+                _shuangpinHint.Text = vm.ShuangpinHint;
+                _shuangpinHint.Visibility = vm.ShuangpinHint.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             }
         }
         finally
@@ -129,11 +116,6 @@ public sealed partial class DynamicSettingsPage : Page
     {
         if (_syncingShuangpin || ViewModel is not { } vm || sender is not ComboBox cb) return;
         if (cb.SelectedIndex >= 0) vm.SetShuangpinScheme(cb.SelectedIndex);
-    }
-
-    private async void ShuangpinDeploy_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel is { } vm) await vm.DeployShuangpinAsync();
     }
 
     private void ResetDefaults_Click(object sender, RoutedEventArgs e)

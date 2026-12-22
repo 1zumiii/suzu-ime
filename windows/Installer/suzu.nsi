@@ -306,6 +306,8 @@ Section "Install"
   ; 整个替换这两个目录：新版删掉的文件不会残留
   RMDir /r "$INSTDIR\settings"
   RMDir /r "$INSTDIR\share"
+  ; 2.3 及以前随包的 librime，新引擎不用
+  Delete "$INSTDIR\rime.dll"
   SetOutPath "$INSTDIR"
   File "${STAGE}\*.exe"
   File "${STAGE}\*.dll"

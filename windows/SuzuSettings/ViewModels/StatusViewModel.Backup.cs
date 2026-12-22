@@ -22,9 +22,6 @@ public sealed partial class StatusViewModel
     /// <summary>用户目录；不设时取服务报告的目录。</summary>
     public Func<string>? UserDir { get; init; }
 
-    private const string FuzzyPreferencePath = "llm_rerank/unified/fp";
-    private const string FuzzyPairPrefix = "suzu_fuzzy/";
-
     private string ResolveUserDir()
     {
         if (UserDir != null) return UserDir();
@@ -134,11 +131,6 @@ public sealed partial class StatusViewModel
             if (!ok) problems.Add("外观没能写入：" + (error ?? "未知错误"));
         }
 
-        // 模糊音拼写规则只在“AI 模糊音增强”打开时生效，规则变了要重新部署
-        var after = new Dictionary<string, JsonElement>(before, StringComparer.Ordinal);
-        foreach (var (k, v) in changes) after[k] = (JsonElement)v!;
-        if (FuzzyRules(before, fields) != FuzzyRules(after, fields)) await _service.TriggerDeployAsync();
-
         var detail = new List<string>();
         if (skipped > 0) detail.Add($"{skipped} 项本版本不支持，已跳过");
         if (contents.Appearance == null && contents.Platform is { Length: > 0 } p && p != SettingsBackup.Platform)
@@ -146,16 +138,5 @@ public sealed partial class StatusViewModel
         detail.AddRange(problems);
         Feedback.Show(problems.Count > 0 ? FeedbackSeverity.Warning : FeedbackSeverity.Success,
             "已导入设置", string.Join("；", detail));
-    }
-
-    private static string FuzzyRules(IReadOnlyDictionary<string, JsonElement> values, IReadOnlyList<SettingFieldMeta> fields)
-    {
-        bool On(string key) =>
-            values.TryGetValue(key, out var v)
-                ? v.ValueKind == JsonValueKind.True || (v.ValueKind == JsonValueKind.Number && v.GetDouble() != 0)
-                : fields.FirstOrDefault(f => f.Path == key)?.Default > 0;
-        if (!On(FuzzyPreferencePath)) return "";
-        return string.Join(",", fields.Where(f => f.Path.StartsWith(FuzzyPairPrefix, StringComparison.Ordinal) && On(f.Path))
-            .Select(f => f.Path).OrderBy(k => k, StringComparer.Ordinal));
     }
 }

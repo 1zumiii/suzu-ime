@@ -49,7 +49,7 @@ public sealed partial class WorkshopRuleCardViewModel : ObservableObject
 /// <summary>
 /// 造词工坊页（ime-198），照 Mac 定稿 FormulaWorkshopView：规则以卡片列出，开关、编辑、删除后立即写入
 /// suzu_variants.yaml。写入前用核心 suzu_formula_validate_json（经 SuzuServer 的 formula.validate）校验，
-/// 校验不过不写盘，界面恢复为文件里的规则。核心约每 2 秒检查一次文件，改动无需重新部署。
+/// 校验不过不写盘，界面恢复为文件里的规则。核心约每 2 秒检查一次文件。
 /// </summary>
 public sealed partial class FormulaWorkshopViewModel : PageViewModelBase
 {

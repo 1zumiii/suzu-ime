@@ -3,11 +3,10 @@
 # 产物 suzu_input_core 是一个动态库（macOS 上为 libsuzu_input_core.dylib），里面有：
 #   - C ABI 的实现（src/）
 #   - 进程内推理核心 core/runtime（静态链入，含 llama.cpp）
-#   - 原生候选管线（src/native/，接入 core/logic、core/pipeline、core/addons），由它主导按键路由与候选排序
-# 本库直接链接 librime 与 librime-octagram，不加载 librime-lua。
+#   - 新输入引擎的接入层（src/hollow/），桌面客户端只用它
+# 旧引擎（src/native/，基于 librime）默认不编译，只留作对照，见 README。
 #
-# 依赖位置与 core/ 相同：环境变量 IME_DEPS，其次 ~/Dev/ime-deps。librime 用
-# scripts/fetch_librime.sh 取固定版本 1.18.0。
+# 依赖位置与 core/ 相同：环境变量 IME_DEPS，其次 ~/Dev/ime-deps。
 #
 # 可以单独构建，也可以被前端工程（macos/）用 add_subdirectory 引入。
 cmake_minimum_required(VERSION 3.20)
@@ -29,7 +28,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(SUZU_INPUT_CORE_WITH_AI   "链入新输入引擎（ime-136）与进程内推理核心 core/runtime" ON)
-option(SUZU_INPUT_CORE_WITH_RIME "另外编译旧引擎并链接 librime。macOS 客户端已不用，Windows 试用期间保留" ON)
+option(SUZU_INPUT_CORE_WITH_RIME "另外编译旧引擎并链接 librime，只用于对照，客户端不用" OFF)
 option(SUZU_ENGINE_HOLLOW        "编译了旧引擎时，默认用新引擎；关闭时默认用旧引擎" OFF)
 option(SUZU_INPUT_CORE_TESTS     "构建 ABI 冒烟测试、单元测试与熔断故障注入测试" ON)
 

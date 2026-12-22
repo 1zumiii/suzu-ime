@@ -76,16 +76,14 @@ foreach ($item in $required) {
   Copy-Item -Path $item.Src -Destination $item.Dst -Force
 }
 
-# Stage real input-core runtime DLLs (rime_llm.dll + rime.dll) when provided.
+# Stage the real input core when provided.
 if ($CoreDir) {
-  foreach ($dll in @("rime_llm.dll", "rime.dll")) {
-    $srcDll = Join-Path $CoreDir $dll
-    if (-not (Test-Path $srcDll)) { throw "Missing core DLL: $srcDll" }
-    Copy-Item -Path $srcDll -Destination (Join-Path $StageDir $dll) -Force
-  }
+  $srcDll = Join-Path $CoreDir "rime_llm.dll"
+  if (-not (Test-Path $srcDll)) { throw "Missing core DLL: $srcDll" }
+  Copy-Item -Path $srcDll -Destination (Join-Path $StageDir "rime_llm.dll") -Force
 }
 
-# Stage x64 VC++ CRT redistributable DLLs next to rime_llm.dll / rime.dll so the
+# Stage x64 VC++ CRT redistributable DLLs next to rime_llm.dll so the
 # server runs on clean Windows machines without preinstalled VC++ Redistributable.
 if (-not $VcRedistDir) {
   $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"

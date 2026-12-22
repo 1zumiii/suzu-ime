@@ -9,7 +9,7 @@ public sealed record CandidateMapping(string Key, string Candidates);
 /// <summary>
 /// 候选映射（用户目录下的 emoji_custom.txt），与 Mac、安卓同一格式：每行“键&lt;Tab&gt;候选”。
 /// 键全是字母时按拼音匹配输入（统一转成小写、去掉空格和隔音符），否则按词匹配候选。
-/// 输入法的 emoji_defer_filter 按文件大小与修改时间重读，保存后几秒内生效，不用重新部署。
+/// 输入法的 emoji_defer_filter 按文件大小与修改时间重读，保存后几秒内生效。
 /// </summary>
 public static class CandidateMappingStore
 {

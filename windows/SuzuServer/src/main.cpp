@@ -1052,14 +1052,6 @@ int RunServerMain(int argc, wchar_t** argv) {
       ShellExecuteW(nullptr, L"open", settings_exe.c_str(), nullptr, nullptr,
                     SW_SHOWNORMAL);
     };
-    tc.on_deploy = [&core_queue, &core_bridge]() {
-      RunOnCoreQueue(core_queue, [&]() {
-        if (const auto* api = core_bridge.management_api();
-            api && api->deploy && core_bridge.raw_core()) {
-          api->deploy(core_bridge.raw_core(), true);
-        }
-      });
-    };
     tc.on_sync = [&core_queue, &dispatcher]() {
       RunOnCoreQueue(core_queue, [&]() { dispatcher.TriggerSyncUserData(); });
     };

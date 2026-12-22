@@ -227,11 +227,11 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   }
 
   std::fprintf(stderr,
-               "[suzu_server] stage=core_ready version=%s commit=%s rime=%d "
+               "[suzu_server] stage=core_ready version=%s commit=%s "
                "ai=%d\n",
                info.core_version ? info.core_version : "-",
                info.git_commit ? info.git_commit : "-",
-               info.has_rime ? 1 : 0, info.has_ai ? 1 : 0);
+               info.has_ai ? 1 : 0);
   std::fflush(stderr);
   return true;
 }

@@ -26,7 +26,6 @@ struct TrayCallbacks {
   std::function<void()> on_toggle_ai;
   std::function<void()> on_restore_ai;
   std::function<void()> on_open_settings;
-  std::function<void()> on_deploy;
   std::function<void()> on_sync;
   std::function<void()> on_open_user_dir;
   // 系统关机或注销（WM_ENDSESSION）时在托盘线程上调用。返回后系统随时可能结束进程，
@@ -37,7 +36,7 @@ struct TrayCallbacks {
 };
 
 // Lightweight Win32 notification-area (system tray) icon running on its own
-// message thread so users can open SuzuSettings, deploy, sync, or exit cleanly.
+// message thread so users can open SuzuSettings, sync, or exit cleanly.
 class TrayIcon {
  public:
   TrayIcon() = default;

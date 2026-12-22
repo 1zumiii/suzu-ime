@@ -520,35 +520,10 @@ public class DynamicSettingsViewModelTests
         await input.ResetDefaultsCommand.ExecuteAsync(null);
         Assert.Single(_service.SavedChanges!);
         Assert.Equal(false, _service.SavedChanges![toggle]);
-        Assert.DoesNotContain("deploy", _service.Calls);
 
         var ai = Create(safeOnly: false);
         await ai.ActivateAsync(CancellationToken.None);
         Assert.Equal(0, Assert.IsType<NumberFieldViewModel>(Assert.Single(ai.Fields)).Number);
-    }
-
-    [Fact]
-    public async Task Fuzzy_preference_is_hot_and_pair_edits_share_one_deploy()
-    {
-        var paths = new[] { "llm_rerank/unified/fp", "suzu_fuzzy/nl", "suzu_fuzzy/rl" };
-        _service.Settings = (
-            paths.Select(p => new SettingFieldMeta("模糊音", p, "bool", 0, 1, 1, p, "", true)).ToList(),
-            paths.ToDictionary(p => p, p => Json("false")));
-        var vm = Create(safeOnly: true);
-        vm.SaveDelay = TimeSpan.FromMilliseconds(30);
-        await vm.ActivateAsync(CancellationToken.None);
-        var fields = vm.Fields.Cast<BoolFieldViewModel>().ToList();
-        // 增强开关关着：勾选音对只保存
-        fields[1].IsOn = true;
-        await vm.PendingSave;
-        Assert.DoesNotContain("deploy", _service.Calls);
-        // 打开开关会写入已勾的音对
-        fields[0].IsOn = true;
-        await vm.PendingSave;
-        Assert.Single(_service.Calls.Where(c => c == "deploy"));
-        fields[2].IsOn = true;
-        await vm.PendingSave;
-        Assert.Equal(2, _service.Calls.Count(c => c == "deploy"));
     }
 
     [Fact]
