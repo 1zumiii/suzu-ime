@@ -347,6 +347,7 @@ public sealed partial class MainWindow : Window
         if (args.SelectedItem is not NavigationViewItem item) return;
         // 切页后整窗点不动时，最后几行能看出切到哪页、当时有没有对话框开着
         Models.DiagnosticsLog.Write("nav", $"{item.Tag}｜{Services.PopupGuard.Describe(this)}");
+        Services.ClickWatch.Page = item.Tag?.ToString() ?? "";
         _ = ViewModel.SelectSectionAsync(item.Tag?.ToString());
     }
 

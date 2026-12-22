@@ -41,6 +41,7 @@ public partial class App : Application
         // 界面卡住 5 秒时记日志并写转储，见 HangWatchdog。
         HangWatchdog.Start(window.DispatcherQueue);
         PopupGuard.Start(window);
+        ClickWatch.Start(window, pickers.WindowHandle);
         _ = InitSyzygyThemeAsync();
         // 新用户第一次打开设置：装上默认外观（奶油画室）
         if (s_gallery != null) _ = s_gallery.InstallDefaultThemeIfPendingAsync();
