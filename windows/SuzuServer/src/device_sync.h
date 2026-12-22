@@ -7,6 +7,7 @@
 // - “发现附近的设备”开关默认关（打开后用户目录里有 suzu_sync/nearby_on）。开着时用 DNS-SD 广播
 //   _suzu-sync._tcp（TXT 带设备 id 和平台），查找附近设备每次 30 秒就停，查到的地址留着供“立即同步”用；
 //   关着时既不广播也不查找，已配对的设备用核心记下的上次连通地址同步。
+// - 蓝牙不看这个开关：同步页打开着就查找并连接（ble_central.h），接上的设备同步、配对都优先走蓝牙。
 // - 只读实例（同一账号的另一个登录会话）不启动同步。
 
 #include <windows.h>
@@ -25,6 +26,7 @@
 #include <utility>
 #include <vector>
 
+#include "ble_central.h"
 #include "core_bridge.h"
 #include "util/json_lite.h"
 
@@ -87,10 +89,12 @@ class DeviceSync {
 
   std::mutex mu_;   // 下面的状态
   SuzuSync* sync_ = nullptr;
+  std::shared_ptr<BleCentral> ble_;
   bool start_failed_ = false;
   std::string my_id_, my_name_;
   int port_ = 0;
   std::map<std::string, Nearby> nearby_;   // 按实例名
+  std::map<std::string, Nearby> linked_;   // 蓝牙接上的，按设备 id
   std::string prompt_;                     // pair_code 事件的原始 JSON，空为没有
   std::map<std::string, std::string> busy_;
   bool pairing_ = false;

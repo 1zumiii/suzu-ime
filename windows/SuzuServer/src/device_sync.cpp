@@ -150,13 +150,19 @@ bool DeviceSync::EnsureStarted() {
     }
     int32_t p = 0;
     const SuzuStatus st = api->sync_start(h, SUZU_SYNC_PORT, &p);
-    if (st != SUZU_OK || p <= 0) {
-      api->sync_destroy(h);
+    if (st != SUZU_OK || p <= 0) {   // 局域网用不了，蓝牙还能用
       Log("listen_failed", st);
-      return false;
+      p = 0;
     }
     sync_ = h;
     port_ = p;
+    if (api->sync_link_open && api->sync_link_start && api->sync_link_packet && api->sync_link_ready &&
+        api->sync_link_close && api->sync_link_free && api->sync_pair_linked) {
+      ble_ = std::make_shared<BleCentral>(*api, h, [this] {
+        std::lock_guard<std::mutex> lk(mu_);
+        return !busy_.empty();
+      });
+    }
     my_name_ = name;
     char* ident = nullptr;
     if (api->sync_identity_json && api->sync_identity_json(h, &ident) == SUZU_OK) {
@@ -171,15 +177,19 @@ bool DeviceSync::EnsureStarted() {
 
 void DeviceSync::Stop() {
   SuzuSync* h = nullptr;
+  std::shared_ptr<BleCentral> ble;
   {
     std::lock_guard<std::mutex> lk(mu_);
     h = sync_;
     sync_ = nullptr;
+    ble.swap(ble_);
     nearby_.clear();
+    linked_.clear();
     prompt_.clear();
     busy_.clear();
     pairing_ = false;
   }
+  ble.reset();   // 断开的回调里会拿 mu_，这里不能持有
   StopBrowse();
   Deregister();
   if (h) {
@@ -200,6 +210,16 @@ void DeviceSync::OnEvent(const std::string& event, const std::string& detail) {
     } else if (event == "paired") {
       prompt_.clear();
       pairing_ = false;
+    } else if (event == "link") {
+      if (JsonBool(detail, "up")) {
+        Nearby n;
+        n.id = peer;
+        n.name = JsonStr(detail, "name");
+        n.platform = JsonStr(detail, "platform");
+        linked_[peer] = n;
+      } else {
+        linked_.erase(peer);
+      }
     } else if (event == "unpaired") {
       busy_.erase(peer);
     } else if (event == "pair_failed") {
@@ -243,10 +263,13 @@ void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_
   }
   const auto* api = bridge_.management_api();
   SuzuSync* h = nullptr;
+  std::shared_ptr<BleCentral> ble;
   {
     std::lock_guard<std::mutex> lk(mu_);
     h = sync_;
+    ble = ble_;
   }
+  if (ble) ble->KeepAlive();   // 有请求来就说明同步页开着
   if (!api || !h) {
     out_status = SUZU_E_NOT_READY;
     out_json = "{\"error\":\"输入核心不支持设备同步或尚未就绪\"}";
@@ -266,9 +289,10 @@ void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_
     SetNearby(BoolField(kv, "accept", true));
   } else if (action == "sync.pair") {
     Nearby n;
-    bool found = false;
+    bool found = false, linked = false;
     {
       std::lock_guard<std::mutex> lk(mu_);
+      linked = linked_.count(peer) > 0;
       for (auto& e : nearby_) {
         if (e.second.id == peer) {
           n = e.second;
@@ -277,11 +301,21 @@ void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_
         }
       }
     }
-    if (!found) return fail("对方不在附近");
-    if (!api->sync_pair || api->sync_pair(h, n.host.c_str(), n.port, BoolField(kv, "accept", false)) != SUZU_OK)
+    if (!found && !linked) return fail("对方不在附近");
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      pairing_ = true;   // 先标上：失败的事件可能在调用返回前就到了
+    }
+    const bool as_host = BoolField(kv, "accept", false);
+    const bool ok = (linked && api->sync_pair_linked(h, peer.c_str(), as_host) == SUZU_OK) ||
+                    (found && api->sync_pair && api->sync_pair(h, n.host.c_str(), n.port, as_host) == SUZU_OK);
+    if (!ok) {
+      {
+        std::lock_guard<std::mutex> lk(mu_);
+        pairing_ = false;
+      }
       return fail("无法发起配对");
-    std::lock_guard<std::mutex> lk(mu_);
-    pairing_ = true;
+    }
   } else if (action == "sync.confirm") {
     // 已经没有等待确认的配对（超时或对方先取消）时也算处理完
     if (api->sync_confirm) (void)api->sync_confirm(h, peer.c_str(), BoolField(kv, "accept", false));
@@ -308,7 +342,7 @@ void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_
         std::lock_guard<std::mutex> lk(mu_);
         busy_.erase(peer);
       }
-      return fail("不知道对方的地址，请打开“发现附近的设备”查找一次");
+      return fail("没有连上对方，请在对方设备上打开同步页");
     }
   } else if (action == "sync.set_peer") {
     const std::string prefs = StrField(kv, "prefs");
@@ -328,10 +362,13 @@ std::string DeviceSync::StateJson() {
   const auto* api = bridge_.management_api();
   std::string peers = "[]";
   SuzuSync* h = nullptr;
+  std::shared_ptr<BleCentral> ble;
   {
     std::lock_guard<std::mutex> lk(mu_);
     h = sync_;
+    ble = ble_;
   }
+  const std::string bluetooth = ble ? ble->State() : "none";
   if (h && api && api->sync_peers_json) {
     char* raw = nullptr;
     if (api->sync_peers_json(h, &raw) == SUZU_OK) peers = TakeString(api->string_free, raw);
@@ -347,11 +384,15 @@ std::string DeviceSync::StateJson() {
   std::string o = "{\"id\":" + json::quote(my_id_) + ",\"name\":" + json::quote(my_name_) + ",\"peers\":" + peers;
   o += ",\"nearby\":[";
   bool first = true;
-  for (const auto& e : nearby_) {
+  const auto add_near = [&](const Nearby& n, bool linked) {
     if (!first) o += ",";
     first = false;
-    o += "{\"id\":" + json::quote(e.second.id) + ",\"name\":" + json::quote(e.second.name) +
-         ",\"platform\":" + json::quote(e.second.platform) + "}";
+    o += "{\"id\":" + json::quote(n.id) + ",\"name\":" + json::quote(n.name) + ",\"platform\":" + json::quote(n.platform) +
+         ",\"linked\":" + (linked ? "true" : "false") + "}";
+  };
+  for (const auto& e : linked_) add_near(e.second, true);
+  for (const auto& e : nearby_) {
+    if (!linked_.count(e.second.id)) add_near(e.second, false);
   }
   o += "],\"progress\":{";
   first = true;
@@ -368,7 +409,7 @@ std::string DeviceSync::StateJson() {
     o += json::quote(b.first);
   }
   o += std::string("],\"pairing\":") + (pairing_ ? "true" : "false") + ",\"searching\":" + (searching ? "true" : "false") +
-       ",\"nearby_on\":" + (nearby_on ? "true" : "false") + ",\"notices\":[";
+       ",\"bluetooth\":" + json::quote(bluetooth) + ",\"nearby_on\":" + (nearby_on ? "true" : "false") + ",\"notices\":[";
   for (size_t i = 0; i < notices_.size(); i++) o += (i ? "," : "") + notices_[i];
   o += "]";
   if (!prompt_.empty()) o += ",\"prompt\":" + prompt_;

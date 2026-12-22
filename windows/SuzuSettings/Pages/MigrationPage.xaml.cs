@@ -103,6 +103,13 @@ public sealed partial class MigrationPage : Page
         self.Children.Add(Row(new TextBlock { Text = "设备名称", VerticalAlignment = VerticalAlignment.Center },
             new TextBlock { Text = s.Name, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center }));
         if (s.Busy.Count == 0 && vm.Notice.Length > 0) self.Children.Add(Caption(vm.Notice));
+        if (s.BluetoothOff)
+        {
+            self.Children.Add(Divider(new Thickness(0, 8, 0, 8)));
+            var open = new Button { Content = "蓝牙设置" };
+            open.Click += (_, _) => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:bluetooth"));
+            self.Children.Add(Row(new TextBlock { Text = "蓝牙已关闭，打开后可以同步", VerticalAlignment = VerticalAlignment.Center }, open));
+        }
         SyncHost.Children.Add(Card(self));
 
         // 已配对的设备
@@ -119,12 +126,9 @@ public sealed partial class MigrationPage : Page
         // 附近的设备
         SyncHost.Children.Add(SectionTitle("附近的设备"));
         SyncHost.Children.Add(NearbyCard(vm, s));
-        if (s.NearbyOn)
-        {
-            var foot = Caption("配对时，请在两台设备上打开“同步与迁移”页面。");
-            foot.Margin = new Thickness(2, 0, 0, 0);
-            SyncHost.Children.Add(foot);
-        }
+        var foot = Caption("请在两台设备上都打开同步页面。");
+        foot.Margin = new Thickness(2, 0, 0, 0);
+        SyncHost.Children.Add(foot);
     }
 
     private UIElement PeerCard(SyncViewModel vm, SyncPeer p)
@@ -143,7 +147,7 @@ public sealed partial class MigrationPage : Page
         nameRow.Children.Add(new TextBlock { Text = p.Name.Length > 0 ? p.Name : p.Id, VerticalAlignment = VerticalAlignment.Center });
         nameRow.Children.Add(RoleBadge(p.Host));
         title.Children.Add(nameRow);
-        title.Children.Add(Caption(SyncViewModel.StatusText(p, vm.State.NearbyOn, vm.IsNear(p), DateTimeOffset.Now)));
+        title.Children.Add(Caption(SyncViewModel.StatusText(p, vm.IsNear(p), vm.IsLinked(p), DateTimeOffset.Now)));
         Grid.SetColumn(title, 1);
         head.Children.Add(title);
         UIElement action;
@@ -239,14 +243,10 @@ public sealed partial class MigrationPage : Page
     private UIElement NearbyCard(SyncViewModel vm, SyncState s)
     {
         var root = new StackPanel { Spacing = 0 };
-        root.Children.Add(ToggleRow("发现附近的设备", "关闭后不查找附近的设备，本机也不会被发现", s.NearbyOn, on => vm.SetNearbyAsync(on), padTop: false));
-        if (!s.NearbyOn) return Card(root);
-
         var paired = s.Peers.Select(p => p.Id).ToHashSet();
         var others = s.Nearby.Where(n => !paired.Contains(n.Id)).ToList();
         foreach (SyncNearby n in others)
         {
-            root.Children.Add(Divider());
             var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 8, 0, 8) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -273,22 +273,35 @@ public sealed partial class MigrationPage : Page
             Grid.SetColumn(pair, 3);
             row.Children.Add(pair);
             root.Children.Add(row);
+            root.Children.Add(Divider());
         }
 
-        root.Children.Add(Divider());
-        var foot = new Grid { Padding = new Thickness(0, 10, 0, 0) };
+        // 蓝牙一直在找，直到离开页面
+        if (others.Count == 0)
+        {
+            var hint = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(0, 4, 0, 14) };
+            bool usable = s.BluetoothOn || s.Bluetooth.Length == 0;   // 空是还没查到，马上就有
+            if (usable) hint.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
+            hint.Children.Add(Caption(usable ? "正在查找附近的设备…" : s.BluetoothOff ? "打开蓝牙后开始查找" : "这台电脑没有可用的蓝牙"));
+            root.Children.Add(hint);
+            root.Children.Add(Divider());
+        }
+
+        root.Children.Add(ToggleRow("同时在局域网查找", "蓝牙连不上时使用", s.NearbyOn, on => vm.SetNearbyAsync(on)));
+        if (!s.NearbyOn) return Card(root);
+        var foot = new Grid();
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         if (s.Searching)
         {
             var searching = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             searching.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
-            searching.Children.Add(Caption("正在查找附近的设备…"));
+            searching.Children.Add(Caption("正在局域网查找…"));
             foot.Children.Add(searching);
         }
         else
         {
-            var done = Caption(others.Count > 0 ? "查找完成" : "没有找到其他设备");
+            var done = Caption(others.Any(n => !n.Linked) ? "查找完成" : "局域网里没有找到其他设备");
             done.VerticalAlignment = VerticalAlignment.Center;
             foot.Children.Add(done);
             var again = new Button { Content = "重新查找" };

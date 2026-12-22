@@ -72,6 +72,7 @@ public sealed partial class SyncViewModel : ObservableObject
         SendAsync("sync.set_peer", peer, prefs: JsonSerializer.Serialize(new Dictionary<string, bool> { [key] = on }));
 
     public bool IsNear(SyncPeer p) => State.Nearby.Any(n => n.Id == p.Id);
+    public bool IsLinked(SyncPeer p) => State.Nearby.Any(n => n.Id == p.Id && n.Linked);
 
     private async Task SendAsync(string action, string? peer = null, bool? accept = null, string? prefs = null)
     {
@@ -159,13 +160,13 @@ public sealed partial class SyncViewModel : ObservableObject
         string.Join("|",
             s.Name,
             string.Join(";", s.Peers.Select(p => $"{p.Id},{p.Name},{p.Platform},{p.Userdb},{p.Cold},{p.Recent},{p.Mapping},{p.Host},{p.Config},{p.LastMs},{p.LastOk},{p.LastError},{p.Addr}")),
-            string.Join(";", s.Nearby.Select(n => $"{n.Id},{n.Name},{n.Platform}")),
+            string.Join(";", s.Nearby.Select(n => $"{n.Id},{n.Name},{n.Platform},{n.Linked}")),
             string.Join(";", s.Busy.OrderBy(b => b, StringComparer.Ordinal).Select(b => $"{b},{s.Progress.GetValueOrDefault(b)}")),
-            s.Pairing, s.Searching, s.NearbyOn,
+            s.Pairing, s.Searching, s.NearbyOn, s.Bluetooth,
             s.Prompt == null ? "" : $"{s.Prompt.Peer},{s.Prompt.Code},{s.Prompt.Host}");
 
     /// <summary>设备卡片下方的状态说明。</summary>
-    public static string StatusText(SyncPeer p, bool nearbyOn, bool isNear, DateTimeOffset now)
+    public static string StatusText(SyncPeer p, bool isNear, bool isLinked, DateTimeOffset now)
     {
         string s;
         if (p.LastMs <= 0)
@@ -183,7 +184,8 @@ public sealed partial class SyncViewModel : ObservableObject
             if (p.LastOk) s = $"上次同步：{rel}";
             else s = ago.TotalSeconds < 60 ? $"上次同步失败：{p.LastError}" : $"上次同步失败（{rel}）：{p.LastError}";
         }
-        if (nearbyOn && !isNear && p.Addr.Length == 0) s += " · 不在附近";
+        if (isLinked) s += " · 已连接";
+        else if (!isNear && p.Addr.Length == 0) s += " · 不在附近";
         return s;
     }
 

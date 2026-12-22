@@ -22,7 +22,8 @@ public sealed record SyncPeer(
     string LastError,
     string Addr);
 
-public sealed record SyncNearby(string Id, string Name, string Platform);
+/// <summary>附近的设备。Linked 为蓝牙已接上，否则是在局域网里查到的。</summary>
+public sealed record SyncNearby(string Id, string Name, string Platform, bool Linked = false);
 
 /// <summary>等用户核对的配对码。Host 为本机在这次配对里是主机。</summary>
 public sealed record SyncPrompt(string Peer, string Name, string Code, bool Host);
@@ -40,8 +41,13 @@ public sealed record SyncState(
     bool Searching,
     bool NearbyOn,
     IReadOnlyList<SyncNotice> Notices,
-    SyncPrompt? Prompt)
+    SyncPrompt? Prompt,
+    string Bluetooth = "")
 {
+    /// <summary>蓝牙关着，打开就能用。</summary>
+    public bool BluetoothOff => Bluetooth == "off";
+    public bool BluetoothOn => Bluetooth == "on";
+
     public static readonly SyncState Empty = new("", "", Array.Empty<SyncPeer>(), Array.Empty<SyncNearby>(),
         new HashSet<string>(), new Dictionary<string, string>(), false, false, false, Array.Empty<SyncNotice>(), null);
 }
@@ -83,7 +89,7 @@ public static class SyncJson
                 .ToList();
             var nearby = Array(o, "nearby")
                 .Where(n => n.ValueKind == JsonValueKind.Object)
-                .Select(n => new SyncNearby(Str(n, "id"), Str(n, "name"), Str(n, "platform")))
+                .Select(n => new SyncNearby(Str(n, "id"), Str(n, "name"), Str(n, "platform"), Bool(n, "linked", false)))
                 .OrderBy(n => n.Name, StringComparer.CurrentCulture)
                 .ToList();
             var busy = Array(o, "busy")
@@ -103,7 +109,7 @@ public static class SyncJson
             if (o.TryGetProperty("progress", out var stages) && stages.ValueKind == JsonValueKind.Object)
                 foreach (string id in busy) progress[id] = Str(stages, id);
             return new SyncState(Str(o, "id"), Str(o, "name"), peers, nearby, busy, progress,
-                Bool(o, "pairing", false), Bool(o, "searching", false), Bool(o, "nearby_on", false), notices, prompt);
+                Bool(o, "pairing", false), Bool(o, "searching", false), Bool(o, "nearby_on", false), notices, prompt, Str(o, "bluetooth"));
         }
         catch (JsonException)
         {
