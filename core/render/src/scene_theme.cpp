@@ -505,7 +505,8 @@ bool SameColor(const Rgba& a, const Rgba& b) noexcept {
 }
 
 // 换成 to，明暗关系照旧：底色与发光各自相对主色的亮度不变。opacity 是颜色之外另有的不透明度
-void Recolor(SurfaceMaterial& m, const Rgba& from, const Rgba& to, float opacity) noexcept {
+// keep_gradient：渐变的另一端是用户自己挑的颜色，照写的留着
+void Recolor(SurfaceMaterial& m, const Rgba& from, const Rgba& to, float opacity, bool keep_gradient) noexcept {
   const LinearColor a = ToLinear(from), b = ToLinear(to);
   auto peak = [](const LinearColor& c) { return std::max({c.r, c.g, c.b}); };
   auto scaled = [&](const LinearColor& old, float limit) {
@@ -514,9 +515,12 @@ void Recolor(SurfaceMaterial& m, const Rgba& from, const Rgba& to, float opacity
   };
   // 主色是黑的就没有比例可言，直接换成新颜色
   m.base = peak(a) > 1e-3f ? scaled(m.base, 1.0f) : b;
+  const LinearColor glow = m.emission;
   m.emission = scaled(m.emission, 8.0f);
   m.opacity = opacity * to.a / 255.0f;
-  m.gradient = false;
+  m.gradient = m.gradient && keep_gradient;
+  // 另一端没有单独写发光时，跟着这一端
+  if (m.emission_end.r == glow.r && m.emission_end.g == glow.g && m.emission_end.b == glow.b) m.emission_end = m.emission;
 }
 
 }  // namespace
@@ -545,7 +549,7 @@ void SceneTheme::Adjust(const SceneAdjust& a) {
   for (SceneThemeHalo& h : halos) pace(h.motion.period_s), pace(h.pulse.period_s);
   if (!a.recolor) return;
   auto recolor = [this](SceneSlot& slot, const Rgba& from, const Rgba& to) {
-    Recolor(slot.material, from, to, user_colors ? slot.material.opacity : 1.0f);
+    Recolor(slot.material, from, to, user_colors ? slot.material.opacity : 1.0f, user_colors);
   };
   if (!SameColor(a.panel, panel_color)) {
     if (panel.enabled) {

@@ -499,6 +499,18 @@ void TestSceneThemeStrictAndBinding() {
   mine.panel = Rgba{30, 31, 36, 128};
   t.Adjust(mine);
   CHECK(std::fabs(t.panel.material.base.b - ToLinear(mine.panel).b) < 1e-5f && std::fabs(t.panel.material.opacity - 0.25f) < 0.01f);
+  // 换颜色时：跟随用户配色的场景保留渐变的另一端，其他主题去掉渐变
+  for (const bool user : {true, false}) {
+    CHECK(load(std::string(R"({"version":1,"name":"u","colors":")") + (user ? "user" : "theme") +
+               R"(","materials":{"p":{"base":"#FCFCFD","emission":{"color":"#FFFFFF"},"gradient":{"base":"#0000FF"}}},"slots":{"panel":{"material":"p"}}})"));
+    SceneAdjust a{};
+    a.recolor = true;
+    a.panel = Rgba{255, 0, 0, 255};
+    t.Adjust(a);
+    const SurfaceMaterial& m = t.panel.material;
+    CHECK(m.gradient == user && m.base.g == 0.0f && m.base_end.b == 1.0f && m.base_end.r == 0.0f);
+    CHECK(m.emission_end.r == m.emission.r && m.emission_end.g == 0.0f);   // 另一端没写发光，跟着变
+  }
 
   // 写错的键与取值都指出位置
   const std::pair<const char*, const char*> bad[] = {

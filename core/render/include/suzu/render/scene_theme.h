@@ -118,7 +118,7 @@ struct SceneTheme {
   // 没有任何运动时，平台只需在内容变化时重画，不必开定时器
   bool Animated() const noexcept;
   void ApplyTextColors(Palette& palette) const;
-  // 颜色与主题自己的相同时保持原样；换了颜色的材质不再有渐变
+  // 颜色与主题自己的相同时保持原样；换了颜色的材质不再有渐变，颜色跟随用户的主题除外
   void Adjust(const SceneAdjust& a);
 };
 
