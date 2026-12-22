@@ -5,7 +5,9 @@
   [string]$TestSettingsOutDir = "",
   [string]$CoreDir = "",
   [string]$TestFlagsServerExe = "",
-  [string]$WorkDir = ""
+  [string]$WorkDir = "",
+  # 第 9 步用哪个输入引擎：写进测试用户目录的 suzu\engine
+  [ValidateSet("rime", "hollow")][string]$Engine = "rime"
 )
 
 $ErrorActionPreference = "Stop"
@@ -398,7 +400,8 @@ try {
     $e2eShared = Join-Path $WorkDir "e2e_shared"
     $e2eData   = Join-Path $WorkDir "e2e_data"
     $e2eRime   = Join-Path $e2eData "rime"
-    New-Item -ItemType Directory -Force -Path $e2eShared, $e2eRime | Out-Null
+    New-Item -ItemType Directory -Force -Path $e2eShared, $e2eRime, (Join-Path $e2eRime "suzu") | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $e2eRime "suzu\engine"), $Engine)
 
     if ($StageDir -and (Test-Path (Join-Path $StageDir "share\models.json"))) {
       Copy-Item -Path (Join-Path $StageDir "share\models.json") -Destination (Join-Path $e2eShared "models.json") -Force
@@ -417,9 +420,9 @@ name: mini
 version: "1.0"
 sort: by_weight
 ...
-你好	nihao	100
-拟好	nihao	50
-泥嚎	nihao	30
+你好	ni hao	100
+拟好	ni hao	50
+泥嚎	ni hao	30
 "@
     Set-Content -Path (Join-Path $e2eShared "mini.schema.yaml") -Encoding utf8 -Value @"
 schema:
@@ -562,8 +565,19 @@ translator:
         if ($migJob.ExitCode -ne 0) { throw "Concurrent migration failed: $(Get-Content $bigOut -Raw)" }
         Write-Host "   Non-blocking concurrency test passed (desktop-input E2E completed in $($sw.ElapsedMilliseconds)ms while a 512MB migration was still running)."
         Wait-RimeMaintenanceDone "Post-9b"
+        $status = (Get-Content (Join-Path $WorkDir "status_poll.txt") -Raw)
+        if ($status -notmatch "`"input_engine`":`"$Engine`"" -or $status -match '"fallback":true') {
+          throw "Expected input engine ${Engine}: $status"
+        }
+        Write-Host "   status.get reports input engine $Engine."
         Remove-Item -Recurse -Force $bigWeasel -ErrorAction SilentlyContinue
         Remove-Item -Force (Join-Path $e2eData "rime\sync\weasel_import_pc01\large_dict.userdb.txt") -ErrorAction SilentlyContinue
+      }
+      if ($Engine -eq "hollow") {
+        & $clientX64 $inPipeE2E --page-commit
+        if ($LASTEXITCODE -ne 0) { throw "x64 page-commit E2E failed with $LASTEXITCODE" }
+        & $clientX86 $inPipeE2E --page-commit
+        if ($LASTEXITCODE -ne 0) { throw "x86 page-commit E2E failed with $LASTEXITCODE" }
       }
     } finally {
       Stop-TestServer $srvE2E

@@ -13,7 +13,6 @@
 
 #include <suzu/win/transport/pipe_endpoint.h>
 
-#include "page_fields.h"
 
 namespace suzu::win::server {
 
@@ -350,7 +349,10 @@ void CoreBridge::ConvertSnapshot(const SuzuSnapshot* src,
   out.page_size = src->page_size;
   out.page_no = src->page_no;
   out.ai_state = src->ai_state;
-  CopyPageFields(*src, out);
+  if (src->struct_size >= sizeof(SuzuSnapshot)) {  // 旧核心给的结构体没有这两项
+    out.page_token = src->page_token;
+    out.commit_id = src->commit_id;
+  }
   if (src->commit_text != nullptr) out.commit_text = src->commit_text;
   if (src->preedit != nullptr) out.preedit = src->preedit;
   if (src->schema_id != nullptr) out.schema_id = src->schema_id;

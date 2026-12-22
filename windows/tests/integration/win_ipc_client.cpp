@@ -44,14 +44,15 @@ const char* ArchName() {
 int DoHello(PipeClient& client,
             ChannelKind channel,
             bool split_writes,
-            HelloResponse& out_resp) {
+            HelloResponse& out_resp,
+            uint64_t extra_caps = 0) {
   HelloRequest hello;
   hello.channel = channel;
   hello.client_arch = CurrentArch();
   hello.protocol_major = kProtocolMajorV1;
   hello.min_minor = kProtocolMinorV0;
   hello.max_minor = kProtocolMinorV1;
-  hello.capabilities = kCapPing | kCapInputSession;
+  hello.capabilities = kCapPing | kCapInputSession | extra_caps;
   hello.client_name = std::string("win_ipc_client_") + ArchName();
 
   std::vector<uint8_t> payload;
@@ -510,12 +511,89 @@ int RunDesktopInputSuite(const std::wstring& pipe_name) {
   return 0;
 }
 
+// 新输入核心（ime-136）的页令牌与上屏回报：过期的页不执行；上屏失败的词不学习，成功的才学
+int RunPageCommitSuite(const std::wstring& pipe_name) {
+  PipeClient client;
+  HelloResponse hello;
+  if (client.Connect(pipe_name, 3000) != TransportStatus::kOk ||
+      DoHello(client, ChannelKind::kInput, false, hello, kCapPageCommit) != 0 ||
+      (hello.capabilities & kCapPageCommit) == 0) {
+    return 1;
+  }
+  uint32_t req_id = 10;
+  uint32_t key_seq = 1;
+  uint64_t sid = 0;
+  std::vector<uint8_t> payload;
+  Frame reply;
+  SnapshotResponse snap;
+  auto exchange = [&](MessageType type, MessageType expect) {
+    const uint32_t id = req_id++;
+    return client.SendFrame(static_cast<uint16_t>(type), id, payload, 3000) == TransportStatus::kOk &&
+           client.RecvFrame(reply, 3000) == TransportStatus::kOk && reply.header.request_id == id &&
+           reply.header.message_type == static_cast<uint16_t>(expect);
+  };
+  auto snapshot = [&](MessageType type) {
+    return exchange(type, MessageType::kSnapshotResponse) &&
+           DecodeSnapshotResponse(reply.payload, snap) == ErrorCode::kOk;
+  };
+  auto type_keys = [&](const char* keys) {
+    for (; *keys; ++keys) {
+      EncodeProcessKeyRequest(ProcessKeyRequest{sid, 1, key_seq++, *keys, 0}, payload);
+      if (!snapshot(MessageType::kProcessKeyRequest)) return false;
+    }
+    return !snap.candidates.empty();
+  };
+  auto command = [&](int32_t cmd, int32_t arg, uint64_t token) {
+    CommandRequest req{sid, 1, key_seq++, cmd, arg};
+    req.page_token = token;
+    EncodeCommandRequest(req, payload);
+    return snapshot(MessageType::kCommandRequest);
+  };
+  constexpr int32_t kSelect = 1, kClear = 7;  // SUZU_CMD_SELECT、SUZU_CMD_CLEAR_COMPOSITION
+
+  payload.clear();
+  CreateSessionResponse created;
+  if (!exchange(MessageType::kCreateSessionRequest, MessageType::kCreateSessionResponse) ||
+      DecodeCreateSessionResponse(reply.payload, created) != ErrorCode::kOk) {
+    return 2;
+  }
+  sid = created.session_id;
+  EncodeActivateSessionRequest(ActivateSessionRequest{sid, 1, false, "notepad.exe"}, payload);
+  if (!snapshot(MessageType::kActivateSessionRequest)) return 3;
+
+  if (!type_keys("niha")) return 10;
+  const uint64_t stale = snap.page_token;
+  if (!type_keys("o") || stale == 0 || snap.page_token == 0 || snap.page_token == stale) return 11;
+  if (!command(kSelect, 0, stale) || snap.handled || !snap.commit_text.empty() || !snap.composing) return 12;
+
+  const std::string first = snap.candidates[0].text;
+  const std::string target = snap.candidates[1].text;
+  if (!command(kSelect, 1, snap.page_token) || snap.commit_text != target || snap.commit_id == 0) return 13;
+  EncodeCommitResultRequest(CommitResultRequest{sid, snap.commit_id, false}, payload);
+  if (!exchange(MessageType::kCommitResultRequest, MessageType::kAckResponse)) return 14;
+  if (!type_keys("nihao") || snap.candidates[0].text != first) return 15;
+
+  // 不回报视为成功：同一个词最终学到第一位
+  for (int i = 0; i < 5 && snap.candidates[0].text != target; ++i) {
+    int32_t at = 0;
+    while (at < static_cast<int32_t>(snap.candidates.size()) && snap.candidates[at].text != target) ++at;
+    if (!command(kSelect, at, snap.page_token) || snap.commit_text != target) return 16;
+    if (!type_keys("nihao")) return 17;
+  }
+  if (snap.candidates[0].text != target) return 18;
+  if (!command(kClear, 0, 0) || snap.composing) return 19;
+  EncodeDestroySessionRequest(DestroySessionRequest{sid}, payload);
+  if (!exchange(MessageType::kDestroySessionRequest, MessageType::kDestroySessionResponse)) return 20;
+  std::cout << "[" << ArchName() << "] page token + commit result suite passed\n";
+  return 0;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
   if (argc < 2) {
     std::cerr << "Usage: win_ipc_client <input_pipe> [--print-instance | "
-                 "--hold-idle <event> | --expect-recv-timeout | <control_pipe>]\n";
+                 "--hold-idle <event> | --expect-recv-timeout | --desktop-input | --page-commit | <control_pipe>]\n";
     return 2;
   }
   const std::wstring input_pipe = argv[1];
@@ -536,6 +614,12 @@ int wmain(int argc, wchar_t** argv) {
   }
   if (argc >= 3 && std::wstring(argv[2]) == L"--desktop-input") {
     return RunDesktopInputSuite(input_pipe);
+  }
+
+  if (argc >= 3 && std::wstring(argv[2]) == L"--page-commit") {
+    const int rc = RunPageCommitSuite(input_pipe);
+    if (rc != 0) std::cerr << "[" << ArchName() << "] page-commit failed: " << rc << "\n";
+    return rc;
   }
 
   const std::wstring control_pipe = (argc >= 3) ? argv[2] : L"";
