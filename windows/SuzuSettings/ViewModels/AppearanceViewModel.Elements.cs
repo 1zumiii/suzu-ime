@@ -3,7 +3,7 @@ using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
-public enum ElementFieldKind { Slider, Color, Font }
+public enum ElementFieldKind { Slider, Color, Font, Choice, Toggle }
 
 /// <summary>
 /// 属性栏里的一项。没有单独设时用别处的值（跟随），改了才独立，可以重置。
@@ -21,7 +21,7 @@ public sealed class ElementField
     public double Step { get; init; } = 0.5;
     public string Unit { get; init; } = "px";
 
-    /// <summary>滑块是 double，颜色和字体是 string（字体空串为跟随）。</summary>
+    /// <summary>滑块是 double，开关是 bool，其余是 string（字体空串为跟随）。</summary>
     public required Func<object> Get { get; init; }
     public required Action<object> Set { get; init; }
 
@@ -35,6 +35,12 @@ public sealed class ElementField
     /// <summary>所属分组默认收起（例如独立四边内边距）。</summary>
     public bool Collapsed { get; init; }
 
+    /// <summary>下拉的各项。</summary>
+    public IReadOnlyList<(string Name, string Value)> Choices { get; init; } = Array.Empty<(string, string)>();
+
+    /// <summary>为 false 时不显示：现在改了也看不出来。</summary>
+    public Func<bool>? Available { get; init; }
+
     /// <summary>分边字段的方位（0 上，1 右，2 下，3 左；-1 为普通字段），界面合为一条图标选择条加单滑块。</summary>
     public int Side { get; init; } = -1;
 
@@ -45,7 +51,7 @@ public sealed class ElementField
 /// <summary>每个元素的基础属性：文字都有字体、字号、字重、颜色、间距和偏移，容器都有内边距和尺寸。</summary>
 public sealed partial class AppearanceViewModel
 {
-    private const string Place = "间距与位置", LayoutGroup = "排版与间距", Padding = "内边距", FourSides = "独立四边内边距", ItemPadding = "条目内边距", ItemSides = "独立左右内边距", Size = "尺寸";
+    private const string Place = "间距与位置", LayoutGroup = "排版与间距", Padding = "内边距", FourSides = "独立四边内边距", ItemPadding = "条目内边距", ItemSides = "独立左右内边距", Size = "尺寸", Gradient = "渐变";
     private readonly Dictionary<(CanvasElement, bool, bool), IReadOnlyList<ElementField>> _elementFields = new();
 
     /// <summary>选中元素的属性，没有的为空。</summary>
@@ -59,7 +65,22 @@ public sealed partial class AppearanceViewModel
         }
     }
 
-    public bool ElementChanged => ElementFields.Any(f => f.Changed);
+    public bool ElementChanged => ElementFields.Any(CanResetField) || PageKeys().Any(IsSet);
+
+    private static bool CanResetField(ElementField f) => f.Changed && f.Available?.Invoke() != false;
+
+    /// <summary>同一页里不在属性表中的设置：描边、阴影和圆角。背景颜色没有默认值可回。使用场景时描边和阴影由场景决定。</summary>
+    private IEnumerable<string> PageKeys()
+    {
+        string[] prefixes = SelectedElement switch
+        {
+            CanvasElement.Panel when SceneInactive => new[] { "border_", "shadow_", "corner_radius" },
+            CanvasElement.Panel => new[] { "corner_radius" },
+            CanvasElement.Highlight when SceneInactive => new[] { "highlight_border_", "highlight_shadow" },
+            _ => Array.Empty<string>(),
+        };
+        return AppearanceSchema.BasicKeys.Select(k => k.Key).Where(k => prefixes.Any(p => k.StartsWith(p, StringComparison.Ordinal)));
+    }
 
     public string ElementNote => SelectedElement switch
     {
@@ -69,10 +90,11 @@ public sealed partial class AppearanceViewModel
         _ => "",
     };
 
-    /// <summary>选中的元素全部回到跟随。</summary>
+    /// <summary>选中元素这一页全部回到默认或跟随。</summary>
     public void ResetElement()
     {
-        foreach (ElementField f in ElementFields.Where(f => f.Changed).ToList()) f.Reset!();
+        foreach (ElementField f in ElementFields.Where(CanResetField).ToList()) f.Reset!();
+        foreach (string key in PageKeys().ToList()) ResetKey(key);
     }
 
     private IEnumerable<ElementField?> BuildFields(CanvasElement element)
@@ -82,6 +104,7 @@ public sealed partial class AppearanceViewModel
             case CanvasElement.Overall:
                 return new ElementField?[]
                 {
+                    LayoutTemplate(),
                     Always("行高", 18, 44, 1, "px", () => ItemHeight, v => ItemHeight = v, LayoutGroup),
                     Always("候选间距", 0, 16, 1, "px", () => ItemSpacing, v => ItemSpacing = v, LayoutGroup),
                     Number("换行间距", "line_spacing", 0, 24, 1, "px", () => 6, LayoutGroup),
@@ -164,6 +187,9 @@ public sealed partial class AppearanceViewModel
             case CanvasElement.Panel:
                 return new ElementField?[]
                 {
+                    GlassSheen(),
+                    GradientEnd("panel_gradient_end", () => DisplayColors.PanelBackground),
+                    GradientAngle("panel_gradient_angle", "panel_gradient_end"),
                     Always("水平", 0, 24, 1, "px", () => PanelPaddingX, v => PanelPaddingX = v, Padding),
                     Always("垂直", 0, 20, 1, "px", () => PanelPaddingY, v => PanelPaddingY = v, Padding),
                     Number("上", "panel_padding_top", 0, 60, 1, "px", () => PanelPaddingY, FourSides, collapsed: true, side: 0),
@@ -178,6 +204,8 @@ public sealed partial class AppearanceViewModel
                 {
                     Number("高度", "highlight_height", 8, 60, 1, "px", () => ItemHeight),
                     Number("圆角半径", "highlight_corner_radius", 0, 24, 1, "px", () => CornerRadius),
+                    GradientEnd("highlight_gradient_end", () => DisplayColors.HighlightBackground),
+                    GradientAngle("highlight_gradient_angle", "highlight_gradient_end"),
                 };
             default:
                 return Array.Empty<ElementField>();
@@ -262,6 +290,45 @@ public sealed partial class AppearanceViewModel
     private ElementField Font(string key) => new()
     {
         Title = "字体", Kind = ElementFieldKind.Font, Follows = true, Get = () => T(key), Set = v => SetX(key, (string)v),
+        IsSet = () => IsSet(key), Reset = () => ResetKey(key),
+    };
+
+    /// <summary>场景指定了版式时以场景的为准。</summary>
+    private ElementField LayoutTemplate() => new()
+    {
+        Title = "版式", Group = LayoutGroup, Kind = ElementFieldKind.Choice,
+        Choices = new[] { ("常规", "classic"), ("胶囊", "pill"), ("独立卡片", CardGrid), ("极简", "minimal_inline") },
+        Available = () => SceneInactive || _scene is { Template: "" },
+        Get = () => T("render_template"), Set = v => SetX("render_template", (string)v),
+        IsSet = () => IsSet("render_template"), Reset = () => ResetKey("render_template"),
+    };
+
+    // 渐变和高光画在普通底板上，场景的底板用自己的材质
+
+    private ElementField GlassSheen() => new()
+    {
+        Title = "玻璃高光", Kind = ElementFieldKind.Toggle, Available = () => SceneInactive,
+        Get = () => F("glass_sheen"), Set = v => SetX("glass_sheen", (bool)v),
+        IsSet = () => IsSet("glass_sheen"), Reset = () => ResetKey("glass_sheen"),
+    };
+
+    /// <summary>从背景颜色渐变到这个颜色；没设就是纯色。</summary>
+    private ElementField GradientEnd(string key, Func<string> from) => new()
+    {
+        Title = "结束颜色", Group = Gradient, Kind = ElementFieldKind.Color, Follows = true, Available = () => SceneInactive,
+        Get = () => IsSet(key) ? T(key) : from(),
+        Set = v =>
+        {
+            string? norm = AppearanceHex.Normalize((string)v);
+            if (norm != null && (IsSet(key) || norm != from())) SetX(key, norm);   // 打开取色器时会回填当前值
+        },
+        IsSet = () => IsSet(key), Reset = () => ResetKey(key),
+    };
+
+    private ElementField GradientAngle(string key, string endKey) => new()
+    {
+        Title = "渐变角度", Group = Gradient, Minimum = 0, Maximum = 360, Step = 5, Unit = "°", Available = () => SceneInactive && IsSet(endKey),
+        Get = () => N(key) is < 0 and double turn ? turn + 360 : N(key), Set = v => SetNumber(key, (double)v),
         IsSet = () => IsSet(key), Reset = () => ResetKey(key),
     };
 

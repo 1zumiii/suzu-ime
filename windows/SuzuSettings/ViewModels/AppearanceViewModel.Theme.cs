@@ -159,6 +159,9 @@ public sealed partial class AppearanceViewModel
 
     public bool CanRestorePrevious => _previous != null;
 
+    /// <summary>画布上还是刚套用的主题，没再改过：这时撤销就是回到套用之前。</summary>
+    private bool CanUndoTheme => _previous != null && ToSettings() == _applied;
+
     /// <summary>
     /// 导入外观包：图片写进 skins（换成本机新文件名），外观换成包里的，行为项和另一套基础样式保留本机的。
     /// 原来的图片不删，方便恢复上一次的外观。
@@ -308,7 +311,10 @@ public sealed partial class AppearanceViewModel
             ResetHistory();
             OnPropertyChanged(nameof(CanRestorePrevious));
             await PruneSkinsAsync();
-            Feedback.Show(FeedbackSeverity.Success, successTitle, "");
+            AppearanceSettings? applied = _applied;
+            // 提示还在时又换了主题或恢复过，这个按钮就不再起作用
+            Feedback.Show(FeedbackSeverity.Success, successTitle, "", "撤销",
+                () => ReferenceEquals(applied, _applied) ? RestorePreviousAsync() : Task.CompletedTask);
             return (AppearanceSettings?)next;
         });
     }
@@ -385,7 +391,7 @@ public sealed partial class AppearanceViewModel
                 Feedback.Show(FeedbackSeverity.Error, "恢复失败", error ?? "外观没有保存");
                 return false;
             }
-            _previous = null;
+            _previous = _applied = null;
             ApplySettings(previous);
             ResetHistory();
             OnPropertyChanged(nameof(CanRestorePrevious));

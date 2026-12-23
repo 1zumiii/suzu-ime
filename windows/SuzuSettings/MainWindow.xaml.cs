@@ -443,6 +443,11 @@ public sealed partial class MainWindow : Window
             ToastIcon.Visibility = Visibility.Collapsed;
         }
 
+        bool hasAction = ViewModel.ToastAction != null;
+        ToastButton.Content = ViewModel.ToastActionText;
+        ToastButton.Visibility = hasAction ? Visibility.Visible : Visibility.Collapsed;
+        ToastHost.IsHitTestVisible = hasAction;
+
         bool wasHidden = ToastHost.Visibility != Visibility.Visible || ToastHost.Opacity == 0;
         ToastHost.Visibility = Visibility.Visible;
         if (wasHidden) ToastHost.Translation = new System.Numerics.Vector3(0, 16, 32);
@@ -455,14 +460,34 @@ public sealed partial class MainWindow : Window
         _toastTimer ??= DispatcherQueue.CreateTimer();
         _toastTimer.Stop();
         _toastTimer.IsRepeating = false;
-        _toastTimer.Interval = TimeSpan.FromSeconds(Math.Min(6, 2.5 + text.Length / 20.0));
+        _toastTimer.Interval = TimeSpan.FromSeconds(hasAction ? 6 : Math.Min(6, 2.5 + text.Length / 20.0));
         _toastTimer.Tick -= OnToastTimeout;
         _toastTimer.Tick += OnToastTimeout;
         _toastTimer.Start();
     }
 
-    private void OnToastTimeout(DispatcherQueueTimer sender, object args)
+    private async void ToastButton_Click(object sender, RoutedEventArgs e)
     {
+        Func<Task>? action = ViewModel.ToastAction;
+        _toastTimer?.Stop();
+        HideToast();
+        if (action == null) return;
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            ViewModel.Show(FeedbackSeverity.Error, "操作未能完成", ErrorLog.FirstLine(ex.Message));
+        }
+    }
+
+    private void OnToastTimeout(DispatcherQueueTimer sender, object args) => HideToast();
+
+    private void HideToast()
+    {
+        ToastHost.IsHitTestVisible = false;
+        ToastButton.Visibility = Visibility.Collapsed;   // 淡出后不留在 Tab 顺序里
         ToastHost.Opacity = 0;
         ToastHost.Translation = new System.Numerics.Vector3(0, 10, 32);
     }

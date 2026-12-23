@@ -409,6 +409,9 @@
                     </StackPanel>
                 </ContentControl>
 
+                <!-- “全部重置” -->
+                <Border x:Name="ResetHost" Margin="0,11,0,0" />
+
                 <StackPanel Spacing="14" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Panel Highlight Text HighlightText Label Comment Marker AiBadge Pager'), Mode=OneWay}">
                     <Button Content="重置为场景配色" Padding="10,4" FontSize="12" HorizontalAlignment="Right" Margin="0,14,0,0"
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneRecolored), Mode=OneWay}" Click="ResetSceneColors_Click" />

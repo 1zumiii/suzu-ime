@@ -277,10 +277,27 @@ public class AppearanceSkinViewModelTests
             Assert.Equal("dark", Saved.Text("other_theme"));   // 本机原来的样式成了另一套
             Assert.True(vm.CanRestorePrevious);
 
-            await vm.RestorePreviousAsync();
+            // 套用后又调过：先撤销自己的改动，再撤销才回到套用之前
+            double radius = vm.CornerRadius;
+            vm.CornerRadius = radius + 1;
+            await vm.PendingSave;
+            await vm.UndoCommand.ExecuteAsync(null);
+            Assert.Equal((radius, true), (vm.CornerRadius, vm.DecorationsEnabled));
+            await vm.UndoCommand.ExecuteAsync(null);
             Assert.False(vm.DecorationsEnabled);
             Assert.Equal("dark", _service.SavedAppearance.Theme);
-            Assert.False(vm.CanRestorePrevious);
+            Assert.False(vm.CanRestorePrevious || vm.UndoCommand.CanExecute(null));
+
+            // 提示上的“撤销”；提示过期后不再起作用
+            await vm.ImportThemeAsync(preset);
+            Func<Task> undo = _feedback.Action!;
+            await undo();
+            Assert.False(vm.DecorationsEnabled);
+            await vm.ImportThemeAsync(preset);
+            await undo();
+            Assert.True(vm.DecorationsEnabled);
+            await vm.RestorePreviousAsync();
+            Assert.Equal("dark", _service.SavedAppearance.Theme);
 
             string zip = Path.Combine(dir, "out.zip");
             await vm.ImportThemeAsync(preset);
@@ -354,13 +371,15 @@ public class AppearanceSkinViewModelTests
                 {
                     ElementFieldKind.Color => new object[] { "#12345680", "#ABCDEF" },
                     ElementFieldKind.Font => new object[] { "Consolas" },
+                    ElementFieldKind.Toggle => new object[] { true },
+                    ElementFieldKind.Choice => f.Choices.Select(c => (object)c.Value).Where(c => !Equals(c, before)).ToArray(),
                     _ => new object[] { f.Minimum, f.Maximum },
                 };
                 foreach (object v in values)
                 {
                     f.Set(v);
                     Assert.Equal((e, f.Title, v), (e, f.Title, f.Get()));
-                    if (f.Reset != null && !(f.Minimum < 0 && Equals(v, 0.0))) Assert.True(f.Changed, $"{e} {f.Title}");
+                    if (f.Reset != null && !((f.Minimum < 0 || f.Title == "渐变角度") && Equals(v, 0.0))) Assert.True(f.Changed, $"{e} {f.Title}");
                 }
                 if (f.Reset != null) f.Reset();
                 else f.Set(before);
@@ -368,6 +387,48 @@ public class AppearanceSkinViewModelTests
             }
             Assert.False(vm.ElementChanged);
         }
+    }
+
+    [Fact]
+    public async Task Gradient_sheen_and_template_are_saved()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"theme":"light","highlight_gradient_end":"#112233","highlight_gradient_angle":-45}""");
+        ElementField end = Field(vm, CanvasElement.Panel, "结束颜色"), angle = Field(vm, CanvasElement.Panel, "渐变角度");
+        Assert.Equal((vm.DisplayColors.PanelBackground, true, false), (end.Get(), end.Following, angle.Available!()));
+        end.Set(vm.DisplayColors.PanelBackground);                  // 打开取色器时回填当前值
+        Assert.True(end.Following);
+        end.Set("#ABCDEF");
+        angle.Set(90.0);
+        Assert.True(angle.Available!());
+        Field(vm, CanvasElement.Panel, "玻璃高光").Set(true);
+        Field(vm, CanvasElement.Overall, "版式").Set("pill");
+        Assert.Equal(315.0, Field(vm, CanvasElement.Highlight, "渐变角度").Get());
+        await vm.PendingSave;
+        Assert.Equal(("#ABCDEF", 90.0, true, "pill"),
+            (Saved.Text("panel_gradient_end"), Saved.Number("panel_gradient_angle"), Saved.Flag("glass_sheen"), Saved.Text("render_template")));
+        end.Reset!();
+        Assert.False(angle.Available!());
+    }
+
+    [Fact]
+    public async Task Reset_covers_the_stroke_and_shadow_on_the_same_page()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"theme":"custom","color_panel_bg":"#FCF7EE","border_width":1,"shadow_mode":"custom","shadow_radius":12,"highlight_border_width":2,"highlight_shadow":true}""");
+        vm.SaveDelay = TimeSpan.FromMilliseconds(50);               // 一次重置算一步撤销
+        vm.SelectedElement = CanvasElement.Panel;
+        Assert.True(vm.ElementChanged);
+        vm.ResetElement();
+        await vm.PendingSave;
+        Assert.False(vm.ElementChanged);
+        Assert.Equal((0.0, "system", "#FCF7EE"), (vm.BorderWidth, Saved.Text("shadow_mode"), vm.DisplayColors.PanelBackground));
+        Assert.Equal((2.0, true), (vm.HighlightBorderWidth, vm.HighlightShadow));   // 选中框是另一页
+        vm.SelectedElement = CanvasElement.Highlight;
+        vm.ResetElement();
+        Assert.Equal((0.0, false, false), (vm.HighlightBorderWidth, vm.HighlightShadow, vm.ElementChanged));
+        await vm.PendingSave;
+        await vm.UndoCommand.ExecuteAsync(null);
+        await vm.UndoCommand.ExecuteAsync(null);
+        Assert.Equal((1.0, 2.0), (vm.BorderWidth, vm.HighlightBorderWidth));
     }
 
     [Fact]
@@ -544,7 +605,7 @@ public class AppearanceSkinViewModelTests
         Assert.False(vm.ElementFields.Single(f => f.Title == "行高").Collapsed);
 
         vm.SelectedElement = CanvasElement.Highlight;
-        Assert.Equal(new[] { "高度", "圆角半径" }, vm.ElementFields.Select(f => f.Title).ToArray());
+        Assert.Equal(new[] { "高度", "圆角半径", "结束颜色", "渐变角度" }, vm.ElementFields.Select(f => f.Title).ToArray());
 
         vm.SelectedElement = CanvasElement.Panel;
         foreach (string side in new[] { "左", "上", "右", "下" })

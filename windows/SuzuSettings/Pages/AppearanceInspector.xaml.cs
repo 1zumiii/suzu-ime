@@ -20,6 +20,7 @@ public sealed partial class AppearanceInspector : UserControl
     public AppearanceInspector()
     {
         InitializeComponent();
+        ResetHost.Child = Element.ResetButton;
         BorderSideBar.SetItems(BorderSideItems);
         BorderSideBar.SelectedChanged += (_, _) => SyncBorderSide();
         BorderSideSlider.RegisterPropertyChangedCallback(SliderRow.ValueProperty, (_, _) =>

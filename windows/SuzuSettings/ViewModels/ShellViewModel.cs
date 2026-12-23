@@ -129,7 +129,12 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     /// 操作结果的一次性提示（已保存、已下载、某操作失败）：窗口底部的浮动通知，几秒后自动淡出（同 Mac AppToast）。
     /// 需要一直看得到的问题（服务未运行）仍用内容区顶部的横幅，见 <see cref="ShowBanner"/>。
     /// </summary>
-    public void Show(FeedbackSeverity severity, string title, string message)
+    public void Show(FeedbackSeverity severity, string title, string message) => ShowToast(severity, title, message, null, null);
+
+    public void Show(FeedbackSeverity severity, string title, string message, string actionText, Func<Task> action) =>
+        ShowToast(severity, title, message, actionText, action);
+
+    private void ShowToast(FeedbackSeverity severity, string title, string message, string? actionText, Func<Task>? action)
     {
         string text = string.IsNullOrWhiteSpace(message) ? title.Trim()
             : string.IsNullOrWhiteSpace(title) ? message.Trim()
@@ -137,6 +142,8 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
         if (text.Length == 0) return;
         ToastSeverity = severity;
         ToastText = text;
+        ToastActionText = actionText;
+        ToastAction = action;
         ToastSerial++;
     }
 
@@ -149,6 +156,10 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
 
     [ObservableProperty]
     private int _toastSerial;
+
+    /// <summary>这条提示的按钮；没有按钮时为 null。</summary>
+    public string? ToastActionText { get; private set; }
+    public Func<Task>? ToastAction { get; private set; }
 
     private void ShowBanner(FeedbackSeverity severity, string title, string message)
     {

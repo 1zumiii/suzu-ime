@@ -6,6 +6,10 @@ namespace SuzuSettings.Services;
 public interface IFeedbackService
 {
     void Show(FeedbackSeverity severity, string title, string message);
+
+    /// <summary>带一个按钮的提示，如“撤销”。</summary>
+    void Show(FeedbackSeverity severity, string title, string message, string actionText, Func<Task> action) =>
+        Show(severity, title, message);
 }
 
 /// <summary>窗口忙碌状态。每次 <see cref="Begin"/> 计一次引用，释放返回值时减一，计数归零才算空闲。</summary>

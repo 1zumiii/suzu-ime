@@ -83,11 +83,16 @@ public sealed partial class AppearanceViewModel
     private LookState? _settled;
     private bool _editing;
 
-    private bool CanUndo => _undo.Count > 0 && !SkinBusy;
+    private bool CanUndo => (_undo.Count > 0 || CanUndoTheme) && !SkinBusy;
     private bool CanRedo => _redo.Count > 0 && !SkinBusy;
 
     [RelayCommand(CanExecute = nameof(CanUndo))]
-    private void Undo() => StepHistory(_undo, _redo);
+    private async Task UndoAsync()
+    {
+        SettleEdit();
+        if (_undo.Count == 0 && CanUndoTheme) await RestorePreviousAsync();
+        else StepHistory(_undo, _redo);
+    }
 
     [RelayCommand(CanExecute = nameof(CanRedo))]
     private void Redo() => StepHistory(_redo, _undo);

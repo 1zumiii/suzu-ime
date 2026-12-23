@@ -187,7 +187,19 @@ internal sealed class RecordingFeedback : IFeedbackService
     public List<(FeedbackSeverity Severity, string Title, string Message)> Items { get; } = new();
     public (FeedbackSeverity Severity, string Title, string Message) Last => Items[^1];
 
-    public void Show(FeedbackSeverity severity, string title, string message) => Items.Add((severity, title, message));
+    public Func<Task>? Action { get; private set; }
+
+    public void Show(FeedbackSeverity severity, string title, string message)
+    {
+        Items.Add((severity, title, message));
+        Action = null;
+    }
+
+    public void Show(FeedbackSeverity severity, string title, string message, string actionText, Func<Task> action)
+    {
+        Items.Add((severity, title, message));
+        Action = action;
+    }
 }
 
 internal sealed class CountingBusy : IBusyService

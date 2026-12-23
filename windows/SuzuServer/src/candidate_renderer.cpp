@@ -198,6 +198,9 @@ suzu::render::RenderPipelineConfig ToRenderPipeline(const AppearanceConfig& ap,
   return pipe;
 }
 
+// 底色比这亮时，玻璃高光换成浅色底的画法
+constexpr float kLightPanelLuma = 0.6f;
+
 ID2D1LinearGradientBrush* CreateLinearGradientBrush(
     ID2D1RenderTarget* rt,
     const D2D1_RECT_F& rect,
@@ -1035,6 +1038,17 @@ void CandidateRenderer::Render() {
                     rt_->FillRectangle(sheen_rc, sb);
                     sb->Release();
                   }
+                  if (Luma(pal.bg) > kLightPanelLuma) {
+                    // 浅色底上看不出白光，改为往下逐渐压暗，衬出上面的反光
+                    sheen.primary_color = suzu::render::Rgba{0, 0, 0, 0};
+                    sheen.secondary_color = suzu::render::Rgba{0, 0, 0, 36};
+                    const D2D1_RECT_F shade_rc = D2D1::RectF(0.0f, h * 0.48f, w, h);
+                    if (ID2D1LinearGradientBrush* sb =
+                            CreateLinearGradientBrush(rt_, shade_rc, sheen, 1.0f)) {
+                      rt_->FillRectangle(shade_rc, sb);
+                      sb->Release();
+                    }
+                  }
                   brush->SetColor(D2D1::ColorF(0.82f, 0.92f, 1.0f, 0.28f));
                   rt_->DrawRoundedRectangle(
                       D2D1::RoundedRect(D2D1::RectF(1.0f, 1.0f, w - 1.0f, h - 1.0f),
@@ -1057,6 +1071,22 @@ void CandidateRenderer::Render() {
                   FillSegmentedStroke(d2d_, rt_, brush, ap.highlight_border, rc_d2d, cmd.radius, s);
                 }
                 if (!ap.glass_sheen) break;
+                if (Luma(pal.bg) > kLightPanelLuma && ap.render_template != "minimal_inline") {
+                  // 与底板一样，选中框的上半截也有反光
+                  suzu::render::MaterialSpec gloss{};
+                  gloss.kind = suzu::render::MaterialKind::kLinearGradient;
+                  gloss.primary_color = suzu::render::Rgba{255, 255, 255, 110};
+                  gloss.secondary_color = suzu::render::Rgba{255, 255, 255, 0};
+                  gloss.angle_deg = 90.0f;
+                  const float mid = rc_d2d.top + (rc_d2d.bottom - rc_d2d.top) * 0.48f;
+                  const D2D1_RECT_F gloss_rc = D2D1::RectF(rc_d2d.left, rc_d2d.top, rc_d2d.right, mid);
+                  if (ID2D1LinearGradientBrush* gb = CreateLinearGradientBrush(rt_, gloss_rc, gloss, 1.0f)) {
+                    rt_->PushAxisAlignedClip(gloss_rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    rt_->FillRoundedRectangle(D2D1::RoundedRect(rc_d2d, cmd.radius, cmd.radius), gb);
+                    rt_->PopAxisAlignedClip();
+                    gb->Release();
+                  }
+                }
                 // 选中高亮胶囊顶部 1px 冰晶镜面内高光线
                 brush->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.42f));
                 rt_->DrawRoundedRectangle(

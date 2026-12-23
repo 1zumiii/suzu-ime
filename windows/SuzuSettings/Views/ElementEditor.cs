@@ -16,6 +16,9 @@ public sealed class ElementEditor : UserControl
     private readonly SettingRow _shownRow;
     private readonly TextBlock _note = new() { FontSize = 12, Opacity = 0.85, TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _body = new() { Spacing = 11 };
+    /// <summary>重置整页，由属性栏放在最下面。</summary>
+    public Button ResetButton => _reset;
+
     private readonly Button _reset = new() { Content = "全部重置", Padding = new Thickness(10, 4, 10, 4), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly List<Row> _rows = new();
     private readonly List<Action> _syncs = new();
@@ -40,7 +43,6 @@ public sealed class ElementEditor : UserControl
         all.Children.Add(_shownRow);
         all.Children.Add(_note);
         all.Children.Add(_body);
-        all.Children.Add(_reset);
         Content = all;
     }
 
@@ -88,11 +90,21 @@ public sealed class ElementEditor : UserControl
         _note.Visibility = Shown(_note.Text.Length > 0);
         _body.Visibility = Shown(shown);
         _reset.Visibility = Shown(shown && vm.ElementChanged);
-        foreach (Row r in _rows) r.Sync();
+        foreach (Row r in _rows)
+        {
+            r.View.Visibility = Shown(Available(r.Field));
+            r.Sync();
+        }
         foreach (Action sync in _syncs) sync();
-        foreach (var (view, fields) in _groups) view.Summary = fields.Any(f => f.Changed) ? "已修改" : "";
+        foreach (var (view, fields) in _groups)
+        {
+            view.Visibility = Shown(fields.Any(Available));
+            view.Summary = fields.Any(f => f.Changed) ? "已修改" : "";
+        }
         _syncing = false;
     }
+
+    private static bool Available(ElementField f) => f.Available?.Invoke() != false;
 
     private static Visibility Shown(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
 
@@ -190,7 +202,13 @@ public sealed class ElementEditor : UserControl
                     view.CanReset = f.Changed;
                 });
             }
-            case ElementFieldKind.Font:
+            case ElementFieldKind.Toggle:
+            {
+                var view = new ToggleSwitch { MinWidth = 0, OnContent = "", OffContent = "" };
+                view.Toggled += (_, _) => Push(view.IsOn);
+                return new(f, new SettingRow { Title = f.Title, Control = view }, () => view.IsOn = (bool)f.Get());
+            }
+            case ElementFieldKind.Font or ElementFieldKind.Choice:
             {
                 var box = new ComboBox();
                 IReadOnlyList<(string Name, string Value)> choices = Array.Empty<(string, string)>();
@@ -201,7 +219,7 @@ public sealed class ElementEditor : UserControl
                 return new(f, new SettingRow { Title = f.Title, Control = box }, () =>
                 {
                     string now = (string)f.Get();
-                    IReadOnlyList<(string Name, string Value)> next = _vm!.FontsFor(f);
+                    IReadOnlyList<(string Name, string Value)> next = f.Kind == ElementFieldKind.Choice ? f.Choices : _vm!.FontsFor(f);
                     if (!next.SequenceEqual(choices))
                     {
                         choices = next;
