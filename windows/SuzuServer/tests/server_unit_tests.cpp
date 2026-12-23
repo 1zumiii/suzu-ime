@@ -14,6 +14,7 @@
 #include <suzu/win/skin/skin_codec.h>
 
 #include "appearance_store.h"
+#include "chord_rule.h"
 #include "default_theme.h"
 #include "device_sync_util.h"
 #include "glyph_scan.h"
@@ -36,6 +37,27 @@ void Check(bool ok, const char* what) {
 std::string ReadAll(const std::filesystem::path& p) {
   std::ifstream in(p, std::ios::binary);
   return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+void TestRefusedChordRule() {
+  using namespace suzu::win::server;
+  using RC = RefusedChord;
+  constexpr int32_t kShift = 1, kLock = 2, kCtrl = 4, kAlt = 8, kRelease = 1 << 30;
+  for (const int32_t k : {int32_t{'a'}, int32_t{'v'}, int32_t{'x'}, int32_t{'y'}, 0xFF50, 0xFF57}) {
+    Check(RefusedChordRule(k, kCtrl) == RC::kCancelThenPass, "ctrl chord cancels then passes");
+    Check(RefusedChordRule(k, 0) == RC::kKeep, "plain key kept");
+    Check(RefusedChordRule(k, kCtrl | kAlt) == RC::kKeep, "AltGr kept");
+    Check(RefusedChordRule(k, kCtrl | kRelease) == RC::kKeep, "release kept");
+  }
+  Check(RefusedChordRule('z', kCtrl) == RC::kCancelOnly, "undo only cancels");
+  Check(RefusedChordRule('Z', kCtrl | kShift) == RC::kCancelThenPass, "redo cancels then passes");
+  // 开着大写锁定：不带 Shift 送来大写，带 Shift 送来小写
+  Check(RefusedChordRule('A', kCtrl | kLock) == RC::kCancelThenPass, "caps ctrl+a");
+  Check(RefusedChordRule('Z', kCtrl | kLock) == RC::kCancelOnly, "caps ctrl+z is undo");
+  Check(RefusedChordRule('z', kCtrl | kLock | kShift) == RC::kCancelThenPass, "caps ctrl+shift+z is redo");
+  for (const int32_t k : {int32_t{'c'}, int32_t{'s'}, int32_t{'f'}, 0xFF51}) {
+    Check(RefusedChordRule(k, kCtrl) == RC::kKeep, "other chords kept");
+  }
 }
 
 void TestReadNotifiedVersion() {
@@ -516,6 +538,7 @@ void TestSkinStore(const std::filesystem::path& dir) {
 int wmain(int argc, wchar_t** argv) {
   const std::filesystem::path scratch =
       argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::temp_directory_path() / L"suzu-server-tests";
+  TestRefusedChordRule();
   TestReadNotifiedVersion();
   TestGlyphScan(scratch / L"glyph");
   TestInstallHold(scratch / L"hold");

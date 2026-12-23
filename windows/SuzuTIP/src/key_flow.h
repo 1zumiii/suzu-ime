@@ -53,6 +53,7 @@ class KeyFlow {
 
   // 组字中 Rime 不处理的组合键。会改选区或文字的键，要先结束组字再交给应用：否则应用全选后，
   // 退格仍归 Rime，写回剩下的拼音时会把选中的已上屏文字一起替换掉。
+  // 新服务自己会做（SuzuServer 的 chord_rule.h），回复里已没有组字；这里只在连着旧服务时起作用。
   enum class RefusedChord {
     kKeep,            // 不动选区和文字（复制、保存等）：组字留着，交给应用
     kCancelThenPass,  // 取消组字，再交给应用

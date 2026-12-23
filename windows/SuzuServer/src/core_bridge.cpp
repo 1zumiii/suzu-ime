@@ -1,6 +1,7 @@
 ﻿#include "core_bridge.h"
 
 #include "appearance_store.h"
+#include "chord_rule.h"
 #include "server_log.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -497,6 +498,22 @@ protocol::ErrorCode CoreBridge::ProcessKey(
   }
   ConvertSnapshot(snap, req.session_id, req.focus_gen, req.key_seq, out_snap);
   api_->snapshot_release(snap);
+
+  // 引擎不处理、但应用会拿去改选区或文字的组合键：先结束组字（见 chord_rule.h）。
+  if (!out_snap.handled && out_snap.composing && out_snap.commit_text.empty()) {
+    const RefusedChord refused = RefusedChordRule(req.keycode, req.modifiers);
+    if (refused != RefusedChord::kKeep) {
+      const SuzuSnapshot* cleared = nullptr;
+      const SuzuStatus clear_st = api_->session_command(
+          it->second, SUZU_CMD_CLEAR_COMPOSITION, 0, &cleared);
+      // 清不掉就原样回复，由 TIP 自己的规则兜底。
+      if (clear_st == SUZU_OK && cleared != nullptr) {
+        ConvertSnapshot(cleared, req.session_id, req.focus_gen, req.key_seq, out_snap);
+        out_snap.handled = refused == RefusedChord::kCancelOnly;
+      }
+      if (cleared) api_->snapshot_release(cleared);
+    }
+  }
   return protocol::ErrorCode::kOk;
 }
 

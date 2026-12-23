@@ -61,7 +61,7 @@ const Key kKeys[] = {
     {VK_RETURN, "Enter"}, {VK_BACK, "Backspace"},
     {VK_ESCAPE, "Esc"},   {VK_TAB, "Tab"},
     {VK_LEFT, "Left"},    {VK_RIGHT, "Right"},    {VK_DOWN, "Down"},
-    {VK_PRIOR, "PgUp"},   {VK_HOME, "Home"},
+    {VK_PRIOR, "PgUp"},   {VK_HOME, "Home"},      {VK_END, "End"},
     {VK_DELETE, "Del"},   {VK_NUMPAD1, "Num1"},
     {VK_F4, "F4"},        {VK_F5, "F5"},
 };
@@ -103,6 +103,21 @@ bool IsAppShortcut(const char* key) {
     if (std::string(k) == key) return true;
   }
   return false;
+}
+
+// 组字中引擎不处理的这几个组合键，由服务结束组字（SuzuServer/src/chord_rule.h）。这是有意的状态
+// 改变，不算“拒绝但有副作用”，单独核对：组字清空、不上屏；撤销不再交给应用，其余交给应用。
+// 期望值在这里另写一份，不调用服务的规则函数，免得规则写错时测试跟着错。
+enum class ServerRule { kNone, kPass, kEat };
+ServerRule ServerRuleFor(State st, const char* mods, const char* key) {
+  if (st != State::kComposingZh && st != State::kComposingZhAsciiPunct) return ServerRule::kNone;
+  const std::string m = mods, k = key;
+  if (m != "Ctrl" && m != "Ctrl+Shift") return ServerRule::kNone;
+  if (k == "Z") return m == "Ctrl" ? ServerRule::kEat : ServerRule::kPass;
+  for (const char* p : {"A", "V", "X", "Y", "Home", "End"}) {
+    if (k == p) return ServerRule::kPass;
+  }
+  return ServerRule::kNone;
 }
 
 // 已知、暂不修的不一致：技术债务，不是已解决。每条标明影响范围与类别：
@@ -265,7 +280,7 @@ int wmain(int argc, wchar_t** argv) {
   // 设了 SUZU_KEY_CONTRACT_DUMP 就逐条打印预测与实际，供排查用。
   const bool dump = GetEnvironmentVariableW(L"SUZU_KEY_CONTRACT_DUMP", nullptr, 0) > 0;
   const bool bundled = argc <= 4;  // 没给真实用户目录：只用随包默认配置
-  int failures = 0, known = 0, healed = 0, checked = 0;
+  int failures = 0, known = 0, healed = 0, checked = 0, ruled = 0;
 
   // Caps Lock 按下本身（issue #3 追报：组字时开 Caps，字母和 Backspace 都失灵）。
   // 随包配置 good_old_caps_lock: true、Caps_Lock: clear：开 Caps 时组字被清掉且进入英文，
@@ -436,6 +451,21 @@ int wmain(int argc, wchar_t** argv) {
                       k.name, claim ? 1 : 0, ask ? "(ask)" : "", after.handled ? 1 : 0,
                       after.commit_text.c_str(), after.preedit.c_str());
         }
+        // 服务的组合键规则。引擎自己绑了这个键时（随包配置的 Ctrl+X 隐藏候选）规则不适用：
+        // 引擎处理了，且不是撤销，就按普通键核对。
+        const ServerRule rule = ServerRuleFor(st, m.name, k.name);
+        if (rule == ServerRule::kEat || (rule == ServerRule::kPass && !after.handled)) {
+          ++ruled;
+          const bool want_handled = rule == ServerRule::kEat;
+          if (after.handled != want_handled || after.composing || !after.preedit.empty() ||
+              !after.commit_text.empty() || !after.candidates.empty()) {
+            ++failures;
+            std::printf("违约    %-8s %-10s %-9s 应结束组字并%s：handled=%d composing=%d commit=\"%s\" preedit=\"%s\"\n",
+                        StateName(st), m.name, k.name, want_handled ? "吞键" : "交给应用", after.handled ? 1 : 0,
+                        after.composing ? 1 : 0, after.commit_text.c_str(), after.preedit.c_str());
+          }
+          continue;
+        }
         // Rime 拒绝了这个键，却改了状态：宿主还会再处理一次这个键。
         const bool side_effect = !after.handled &&
                                  (!after.commit_text.empty() ||
@@ -476,8 +506,12 @@ int wmain(int argc, wchar_t** argv) {
     }
   }
   h.Stop();
-  std::printf("\n检查 %d 个组合：违约 %d，已知 %d，已知清单中已一致 %d\n", checked, failures,
-              known, healed);
+  std::printf("\n检查 %d 个组合：违约 %d，已知 %d，已知清单中已一致 %d，按服务规则核对 %d\n", checked, failures,
+              known, healed, ruled);
+  if (bundled && ruled == 0) {
+    ++failures;
+    std::printf("违约    没有一个组合走到服务规则\n");
+  }
   if (known > 0) {
     std::printf("已知不一致（技术债务，未解决）：\n");
     for (const auto& g : kKnownGaps) {
