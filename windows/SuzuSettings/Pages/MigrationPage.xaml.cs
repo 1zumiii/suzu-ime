@@ -127,7 +127,7 @@ public sealed partial class MigrationPage : Page
         SyncHost.Children.Add(SectionTitle("附近的设备"));
         SyncHost.Children.Add(NearbyCard(vm, s));
         if (!s.NearbyOn) return;
-        var foot = Caption("两台设备都要打开同步页面。");
+        var foot = Caption("两台设备都要使用 3.0 或更高版本，并打开同步页面。");
         foot.Margin = new Thickness(2, 0, 0, 0);
         SyncHost.Children.Add(foot);
     }

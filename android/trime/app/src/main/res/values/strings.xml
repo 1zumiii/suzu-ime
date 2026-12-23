@@ -886,13 +886,16 @@
     <string name="suzu_sync_failed">Sync failed: %1$s</string>
     <string name="suzu_sync_permission">Suzu connects to your other devices over Bluetooth and needs the Nearby devices permission (Location on Android 11 and earlier)</string>
     <string name="suzu_sync_permission_grant">Grant permission</string>
+    <string name="suzu_sync_permission_settings">Open system settings to grant permission</string>
+    <string name="suzu_sync_location_off">Location is off. Tap to turn it on</string>
+    <string name="suzu_sync_location_off_summary">Android 11 and earlier need it to find Bluetooth devices</string>
     <string name="suzu_sync_bluetooth_off">Bluetooth is off. Tap to turn it on</string>
     <string name="suzu_sync_bluetooth_unsupported">This device does not support sync over Bluetooth</string>
     <string name="suzu_sync_device_name">Device name</string>
     <string name="suzu_sync_paired">Paired devices</string>
     <string name="suzu_sync_pair">Pair</string>
     <string name="suzu_sync_just_now">just now</string>
-    <string name="suzu_sync_footer">Keep the sync page open on both devices. Leaving it disconnects them.</string>
+    <string name="suzu_sync_footer">Both devices need Suzu 3.0 or later with the sync page open. Leaving it disconnects them.</string>
     <string name="suzu_sync_nearby_switch">Discover nearby devices</string>
     <string name="suzu_sync_nearby_switch_summary">Connects over Bluetooth, no network needed. When off, this device cannot be found</string>
     <string name="suzu_sync_pair_title">Confirm pairing code</string>
@@ -918,5 +921,5 @@
     <string name="suzu_sync_config_send_to">Send settings to the other device</string>
     <string name="suzu_sync_config_host_summary">This device is the host. Its settings replace those on %1$s</string>
     <string name="suzu_sync_config_client_summary">Decided by the host %1$s. When on, its settings replace this device\'s</string>
-    <string name="suzu_sync_not_nearby">The other device is not nearby. Open the sync page on both devices</string>
+    <string name="suzu_sync_not_nearby">The other device is not nearby. Both devices need Suzu 3.0 or later with the sync page open</string>
 </resources>

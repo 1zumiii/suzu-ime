@@ -8,9 +8,11 @@ package com.osfans.trime.suzu.sync
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.osfans.trime.TrimeApplication
 import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.data.base.DataManager
@@ -106,6 +108,11 @@ object SuzuSync {
 
     fun needsPermission(ctx: Context): Boolean =
         permissions.any { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
+
+    /** Android 11 及更早：系统定位关着时扫描不报错，也扫不到任何设备 */
+    fun needsLocation(ctx: Context): Boolean =
+        Build.VERSION.SDK_INT in 23..30 &&
+            (ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager)?.let { !LocationManagerCompat.isLocationEnabled(it) } == true
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("suzu_sync", Context.MODE_PRIVATE)
 

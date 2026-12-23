@@ -257,7 +257,7 @@ void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_
   } else if (action == "sync.pair") {
     {
       std::lock_guard<std::mutex> lk(mu_);
-      if (!nearby_.count(peer)) return fail("对方不在附近");
+      if (!nearby_.count(peer)) return fail("对方不在附近，请确认两台设备都是 3.0 或更高版本，并打开了同步页面");
       pairing_ = true;   // 先标上：失败的事件可能在调用返回前就到了
     }
     if (api->sync_pair_linked(h, peer.c_str(), BoolField(kv, "accept", false)) != SUZU_OK) {
@@ -283,7 +283,7 @@ void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_
         std::lock_guard<std::mutex> lk(mu_);
         busy_.erase(peer);
       }
-      return fail("没有连上对方，请在对方设备上打开同步页");
+      return fail("没有连上对方，请确认对方是 3.0 或更高版本，并打开了同步页面");
     }
   } else if (action == "sync.set_peer") {
     const std::string prefs = StrField(kv, "prefs");

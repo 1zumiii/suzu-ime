@@ -261,7 +261,7 @@ final class DeviceSync: @unchecked Sendable {
             lock.lock(); pairing = true; lock.unlock()
             let ok = peer.withCString { api.pointee.suzu_sync_pair_linked?(h, $0, req.accept ?? false) } == SUZU_OK
             if !ok { lock.lock(); pairing = false; lock.unlock() }
-            return done(ok, "对方不在附近，请确认两台设备都打开了同步页")
+            return done(ok, "对方不在附近，请确认两台设备都是 3.0 或更高版本，并打开了同步页面")
         case "sync.confirm":
             let ok = peer.withCString { api.pointee.suzu_sync_confirm?(h, $0, req.accept ?? false) } == SUZU_OK
             lock.lock(); prompt = nil; lock.unlock()
@@ -275,7 +275,7 @@ final class DeviceSync: @unchecked Sendable {
             lock.unlock()
             let ok = near && peer.withCString { api.pointee.suzu_sync_now?(h, $0) } == SUZU_OK
             if !ok { lock.lock(); busy[peer] = nil; lock.unlock() }
-            return done(ok, "对方不在附近，请确认两台设备都打开了同步页")
+            return done(ok, "对方不在附近，请确认两台设备都是 3.0 或更高版本，并打开了同步页面")
         case "sync.set_peer":
             let ok = peer.withCString { p in (req.prefs ?? "{}").withCString { api.pointee.suzu_sync_set_peer?(h, p, $0) } } == SUZU_OK
             return done(ok, "设置没有保存")

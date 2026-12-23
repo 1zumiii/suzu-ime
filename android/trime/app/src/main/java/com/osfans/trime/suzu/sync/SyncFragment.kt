@@ -6,9 +6,15 @@
 package com.osfans.trime.suzu.sync
 
 import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.drawable.GradientDrawable
+import android.location.LocationManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.format.DateUtils
@@ -18,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -51,6 +58,7 @@ import com.google.android.material.R as MR
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import timber.log.Timber
 
 /**
  * “同步与迁移”页：本机、已配对的设备（立即同步、同步内容、解除配对）、附近的设备（开关、点按配对）、迁移。
@@ -63,6 +71,8 @@ class SyncFragment : PaddingPreferenceFragment() {
         val nearbyOn: Boolean,
         val unpairedIds: List<String>,
         val radio: SyncBluetooth.Radio,
+        val permissionBlocked: Boolean,
+        val needsLocation: Boolean,
     )
 
     private var promptDialog: BottomSheetDialog? = null
@@ -72,13 +82,28 @@ class SyncFragment : PaddingPreferenceFragment() {
     private var lastStructure: StructureKey? = null
     private var askedPermission = false
 
+    /** 系统不再弹权限框（拒绝过两次，或选了不再询问），只能去系统设置里开 */
+    private var permissionBlocked = false
+
     private val askPermission =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            // 结果为空是这次询问被打断，不算拒绝
+            permissionBlocked = result.isNotEmpty() &&
+                result.any { !it.value } &&
+                result.none { !it.value && shouldShowRequestPermissionRationale(it.key) }
             SuzuSync.openPage(requireContext())
             render(SuzuSync.state.value)
         }
 
     private val turnOnBluetooth = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
+
+    private val locationState =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                c: Context,
+                i: Intent,
+            ) = render(SuzuSync.state.value)
+        }
 
     private val exportRimeData =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -103,6 +128,12 @@ class SyncFragment : PaddingPreferenceFragment() {
     override fun onStart() {
         super.onStart()
         val ctx = requireContext()
+        ContextCompat.registerReceiver(
+            ctx,
+            locationState,
+            IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         if (!SuzuSync.openPage(ctx)) {
             Toast.makeText(ctx, R.string.suzu_sync_not_running, Toast.LENGTH_LONG).show()
         } else if (SuzuSync.state.value.nearbyOn && !askedPermission && SuzuSync.needsPermission(ctx)) {
@@ -114,6 +145,7 @@ class SyncFragment : PaddingPreferenceFragment() {
     override fun onStop() {
         // 旋转屏幕会马上重建页面，不断开
         if (activity?.isChangingConfigurations != true) SuzuSync.closePage()
+        requireContext().unregisterReceiver(locationState)
         super.onStop()
     }
 
@@ -147,6 +179,8 @@ class SyncFragment : PaddingPreferenceFragment() {
                 nearbyOn = s.nearbyOn,
                 unpairedIds = unpaired.map { it.id },
                 radio = s.radio,
+                permissionBlocked = permissionBlocked,
+                needsLocation = s.nearbyOn && SuzuSync.needsLocation(ctx),
             )
 
         // 结构没变时只原地更新属性，不清空重建整页（避免切换开关时页面闪烁）
@@ -448,10 +482,10 @@ class SyncFragment : PaddingPreferenceFragment() {
         val pref = Preference(requireContext()).apply { isIconSpaceReserved = false }
         when {
             needsPerm -> {
-                pref.title = getString(R.string.suzu_sync_permission_grant)
+                pref.title = getString(if (permissionBlocked) R.string.suzu_sync_permission_settings else R.string.suzu_sync_permission_grant)
                 pref.summary = getString(R.string.suzu_sync_permission)
                 pref.setOnPreferenceClickListener {
-                    askPermission.launch(SuzuSync.permissions)
+                    if (permissionBlocked) openAppSettings() else askPermission.launch(SuzuSync.permissions)
                     true
                 }
             }
@@ -459,6 +493,14 @@ class SyncFragment : PaddingPreferenceFragment() {
                 pref.title = getString(R.string.suzu_sync_bluetooth_off)
                 pref.setOnPreferenceClickListener {
                     turnOnBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                    true
+                }
+            }
+            waiting && SuzuSync.needsLocation(requireContext()) -> {
+                pref.title = getString(R.string.suzu_sync_location_off)
+                pref.summary = getString(R.string.suzu_sync_location_off_summary)
+                pref.setOnPreferenceClickListener {
+                    openSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                     true
                 }
             }
@@ -474,6 +516,13 @@ class SyncFragment : PaddingPreferenceFragment() {
             else -> return null
         }
         return pref
+    }
+
+    private fun openAppSettings() =
+        openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", requireContext().packageName, null)))
+
+    private fun openSettings(intent: Intent) {
+        runCatching { startActivity(intent) }.onFailure { Timber.w(it, "sync: cannot open system settings") }
     }
 
     private fun peerOptionsSummary(p: SuzuSync.Peer): String {

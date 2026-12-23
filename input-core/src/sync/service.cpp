@@ -17,7 +17,7 @@ int64_t now_ms() {
 
 std::string b(bool v) { return v ? "true" : "false"; }
 
-constexpr char kNotReachable[] = "没有连上对方，请在对方设备上打开同步页";
+constexpr char kNotReachable[] = "没有连上对方，请确认对方是 3.0 或更高版本，并打开了同步页面";
 
 }  // namespace
 
@@ -36,6 +36,7 @@ struct Service::Link {
     std::shared_ptr<Want> want;       // 受 mu_ 保护
     std::atomic<bool> wanted{false};
     std::atomic<bool> busy{false};    // 正在办事
+    std::atomic<bool> retire{false};  // 有了更该留的连接：手头的事办完就关
 };
 
 Service::Service(std::string user_dir, HelloInfo me, Host & host, Emit emit)
@@ -437,7 +438,12 @@ bool Service::link_intro(Link & l) {
             l.s->close(LinkClose::Duplicate);
             return false;
         }
-        other->s->close(LinkClose::Duplicate);
+        if (same) {
+            other->s->close(LinkClose::Duplicate);
+        } else {   // 留哪条两端结论一样，但旧的可能正在传，空闲了再关
+            other->retire = true;
+            other->s->poke();
+        }
     }
     l.id = id;
     return true;
@@ -449,8 +455,12 @@ bool Service::link_serve(Link & l) {
     const auto respond = [&](bool * did_sync) {
         return handle(s, false, Mode::Sync, std::string(), false, nullptr, did_sync);
     };
-    const bool readable = s.wait_readable([&] { return l.wanted.load(); });
+    const bool readable = s.wait_readable([&] { return l.wanted.load() || l.retire.load(); });
     if (s.closed() && !readable) return false;
+    if (!readable && !l.wanted) {
+        s.close(LinkClose::Duplicate);
+        return false;
+    }
     l.busy = true;
     struct Idle {
         std::atomic<bool> & b;

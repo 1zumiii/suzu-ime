@@ -885,13 +885,16 @@
     <string name="suzu_sync_failed">同步失败：%1$s</string>
     <string name="suzu_sync_permission">Suzu 用蓝牙连接你的其他设备，需要“附近的设备”权限（Android 11 及更早为位置权限）</string>
     <string name="suzu_sync_permission_grant">授予权限</string>
+    <string name="suzu_sync_permission_settings">去系统设置里授予权限</string>
+    <string name="suzu_sync_location_off">定位已关闭，点按打开</string>
+    <string name="suzu_sync_location_off_summary">Android 11 及更早要打开定位才能找到蓝牙设备</string>
     <string name="suzu_sync_bluetooth_off">蓝牙已关闭，点按打开</string>
     <string name="suzu_sync_bluetooth_unsupported">这台设备不支持蓝牙同步</string>
     <string name="suzu_sync_device_name">设备名称</string>
     <string name="suzu_sync_paired">已配对的设备</string>
     <string name="suzu_sync_pair">配对</string>
     <string name="suzu_sync_just_now">刚刚</string>
-    <string name="suzu_sync_footer">两台设备都要打开同步页面，离开后会断开。</string>
+    <string name="suzu_sync_footer">两台设备都要使用 3.0 或更高版本，并打开同步页面，离开后会断开。</string>
     <string name="suzu_sync_nearby_switch">发现附近的设备</string>
     <string name="suzu_sync_nearby_switch_summary">通过蓝牙连接，不需要网络。关闭后本机不会被发现</string>
     <string name="suzu_sync_pair_title">确认配对码</string>
@@ -917,5 +920,5 @@
     <string name="suzu_sync_config_send_to">同步配置到对方</string>
     <string name="suzu_sync_config_host_summary">本机是主机，本机的配置会整份覆盖 %1$s</string>
     <string name="suzu_sync_config_client_summary">由主机 %1$s 决定，开启时它的配置会覆盖本机</string>
-    <string name="suzu_sync_not_nearby">对方不在附近，请确认两台设备都打开了同步页面</string>
+    <string name="suzu_sync_not_nearby">对方不在附近，请确认两台设备都是 3.0 或更高版本，并打开了同步页面</string>
 </resources>

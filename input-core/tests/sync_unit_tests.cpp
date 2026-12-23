@@ -1290,6 +1290,34 @@ void test_sync_link() {
         CHECK_EQ(field(ea.wait("synced", s + 1), "ok"), std::string("true"));
         crossed.reset();
         radio.reset();
+        // 中心换成对方，要留的是新的，而旧的正在传：传完才关，同步不受影响
+        {
+            sy::Service & larger = keep_old ? mac : pc;
+            sy::Service & smaller = keep_old ? pc : mac;
+            const int up = ea.count("link");
+            radio = std::make_unique<Radio>(larger, smaller);
+            CHECK_EQ(field(ea.wait("link", up + 1), "up"), std::string("true"));
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            ha.set(big + "4");
+            std::unique_ptr<Radio> fresh;
+            Wire & data = keep_old ? *radio->ba : *radio->ab;              // 从 pc 发出的方向
+            data.on_cut = [&] {
+                fresh = std::make_unique<Radio>(smaller, larger);
+                for (int i = 0; i < 500 && ea.count("link") < up + 2; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            };
+            data.cut_at = data.count + 20;
+            const int t0 = ea.count("synced"), t1 = eb.count("synced");
+            CHECK(pc.sync_now(id_b, &err));
+            CHECK_EQ(field(ea.wait("synced", t0 + 1), "ok"), std::string("true"));
+            CHECK_EQ(field(eb.wait("synced", t1 + 1), "ok"), std::string("true"));
+            CHECK_EQ(hb.got_snap.back(), big + "4");
+            CHECK(radio->wait_closed());
+            CHECK_EQ(int(radio->closed_a), int(sy::LinkClose::Duplicate));
+            CHECK(fresh && fresh->closed_a < 0 && fresh->closed_b < 0);
+            CHECK(pc.sync_now(id_b, &err));
+            CHECK_EQ(field(ea.wait("synced", t0 + 2), "ok"), std::string("true"));
+        }
+        radio.reset();
         radio = std::make_unique<Radio>(pc, mac);
     }
 

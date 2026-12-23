@@ -274,7 +274,7 @@ struct SyncView: View {
                 } header: {
                     Text("附近的设备")
                 } footer: {
-                    if store.nearbyOn { Text("两台设备都要打开同步页面，离开后会断开。") }
+                    if store.nearbyOn { Text("两台设备都要使用 3.0 或更高版本，并打开同步页面，离开后会断开。") }
                 }
             }
 
