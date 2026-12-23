@@ -512,6 +512,89 @@ void TestCardTextCentered() {
   CHECK(offsets(RenderTemplateKind::kClassicBar, LayoutOrientation::kHorizontal)[0] > 1.0f);
 }
 
+// 候选宽度从宽松到放不下一路试过去：选中框、文字和翻页箭头都不出面板，箭头也不压住候选
+void TestRowsStayInsidePanel() {
+  using namespace suzu::render;
+  for (const RenderTemplateKind kind : {RenderTemplateKind::kClassicBar, RenderTemplateKind::kFloatingPill, RenderTemplateKind::kCardGrid}) {
+    for (const bool more : {false, true}) {
+      for (const float padding : {0.0f, 8.0f}) {
+        for (const float cell : {0.0f, 14.0f}) {
+          bool one_line = false, wrapped = false;
+          for (float text_w = 40.0f; text_w <= 340.0f; text_w += 3.0f) {
+            CandidateSnapshot snap;
+            snap.is_last_page = !more;
+            snap.highlighted = 2;
+            snap.candidates = {{"", "x", ""}, {"", "x", ""}, {"", "x", ""}};
+            Appearance ap;
+            ap.show_preedit = false;
+            ap.font_size = 24.0f;
+            ap.padding_x = padding;
+            ap.max_width = 400.0f;
+            ap.pager_cell_width = cell;
+            ap.shadow_mode = ShadowMode::kNone;
+            RenderPipelineConfig pipe;
+            pipe.render_template.kind = kind;
+            RenderSession session;
+            const DisplayList& dl = session.Build(snap, ap, 1.0f, [&](std::string_view, TextRole role, float, int) {
+              return TextMetrics{role == TextRole::kCandidate ? text_w : 8.0f, 26.0f, 20.0f};
+            }, &pipe);
+            std::vector<RectF> arrows, items;
+            for (const DrawCommand& c : dl.commands) {
+              if (c.kind == DrawOpKind::kDrawText) (c.text_role == TextRole::kPager ? arrows : items).push_back(c.rect);
+              if (c.kind == DrawOpKind::kFillRoundedRect && c.layer == RenderLayer::kHighlight) items.push_back(c.rect);
+            }
+            CHECK(arrows.size() == (more ? 2u : 0u));
+            for (const RectF& i : items) {
+              CHECK(i.left >= 0.0f && i.right <= dl.panel_w && i.bottom <= dl.panel_h);
+              for (const RectF& a : arrows) CHECK(a.left >= i.right || a.top >= i.bottom || a.bottom <= i.top);
+            }
+            for (const RectF& a : arrows) CHECK(a.left >= 0.0f && a.right <= dl.panel_w && a.bottom <= dl.panel_h);
+            const bool single = dl.cells.front().top == dl.cells.back().top;
+            CHECK(!single || !wrapped);  // 变宽之后不会又挤回一行
+            (single ? one_line : wrapped) = true;
+          }
+          CHECK(one_line && wrapped);
+        }
+      }
+    }
+  }
+}
+
+// Mac 横向滚动：看不见的卡片不画，露出一部分的裁到列表范围
+void TestScrolledCardsAreClipped() {
+  using namespace suzu::render;
+  CandidateSnapshot snap;
+  snap.highlighted = 4;
+  snap.is_last_page = false;
+  for (int i = 0; i < 6; ++i) snap.candidates.push_back({"", "x", ""});
+  Appearance ap;
+  ap.show_preedit = false;
+  ap.subpixel = ap.overflow_scroll = true;
+  ap.max_width = 300.0f;
+  ap.pager_cell_width = 12.0f;
+  RenderPipelineConfig pipe;
+  pipe.render_template.kind = RenderTemplateKind::kCardGrid;
+  for (const float scroll : {0.0f, 200.0f, 9999.0f}) {
+    ap.scroll_x = scroll;
+    RenderSession session;
+    const DisplayList& dl = session.Build(snap, ap, 2.0f, [](std::string_view, TextRole role, float, int) {
+      return TextMetrics{role == TextRole::kCandidate ? 200.0f : 8.0f, 40.0f, 30.0f};
+    }, &pipe);
+    int cards = 0;
+    for (const DrawCommand& c : dl.commands) {
+      if (c.layer != RenderLayer::kHighlight || c.selected) continue;
+      ++cards;
+      CHECK(c.rect.left >= dl.viewport.left && c.rect.right <= dl.viewport.right && c.rect.Width() > 0.0f);
+    }
+    int visible = 0;
+    for (int i = 0; i < 6; ++i) {
+      if (i != snap.highlighted && dl.cells[i].right > dl.viewport.left && dl.cells[i].left < dl.viewport.right) ++visible;
+    }
+    CHECK(dl.cells.size() == 6 && visible > 0 && visible < 5);
+    CHECK(cards == visible * 2);  // 每张卡片一块底、一圈描边
+  }
+}
+
 void TestHitRegions() {
   using namespace suzu::render;
   CandidateSnapshot snap;
@@ -799,6 +882,8 @@ int main() {
   TestHorizontalEmojiBaselineAndWrapAndMarkers();
   TestStage4TemplatesMaterialsAndPostProcess();
   TestCardTextCentered();
+  TestRowsStayInsidePanel();
+  TestScrolledCardsAreClipped();
   TestHitRegions();
   TestElementStyles();
   TestPlatformMetrics();

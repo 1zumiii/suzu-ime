@@ -555,6 +555,17 @@ int main(int argc, char** argv) {
     ap.show_preedit = false;
     ap.widget_asset_id = 0;
     pipe.render_template.kind = RenderTemplateKind::kFloatingPill;
+  } else if (preset == "mac_scroll_h") {
+    // Mac 的排版：小数坐标，放不下时整行滚动，翻页格固定在右边
+    dpi_scale = 2.0f;
+    ap.orientation = LayoutOrientation::kHorizontal;
+    ap.show_preedit = false;
+    ap.widget_asset_id = 0;
+    ap.subpixel = ap.overflow_scroll = true;
+    ap.max_width = 190.0f;
+    ap.scroll_x = 50.0f;
+    ap.pager_cell_width = 12.0f;
+    snap.highlighted = 1;
   } else if (preset == "emoji_baseline_h") {
     emoji_preset = true;
     dpi_scale = 1.0f;

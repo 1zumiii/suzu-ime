@@ -212,10 +212,14 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
   };
   std::vector<HorizontalLine> h_lines;
 
-  const float base_pads = side(ap.padding_left, snap(ap.padding_x * s * spacing_scale)) + side(ap.padding_right, snap(ap.padding_x * s * spacing_scale));
+  const float base_pad_x = snap(ap.padding_x * s * spacing_scale);
+  const float pill_pad_x = snap(std::max(ap.padding_x, ap.font_size * 0.9f) * s * spacing_scale);
   const float max_panel_px = (ap.max_width > 0.0f) ? std::round(ap.max_width * s) : 0.0f;
-  const float max_content_px =
-      (max_panel_px > base_pads && !ap.overflow_scroll) ? (max_panel_px - base_pads) : 0.0f;
+  // 左右各留 pad 时，一行最多能有多宽；0 为不限
+  auto line_limit = [&](float pad) {
+    const float pads = side(ap.padding_left, pad) + side(ap.padding_right, pad);
+    return max_panel_px > pads && !ap.overflow_scroll ? max_panel_px - pads : 0.0f;
+  };
 
   float preedit_row_w = has_preedit
                             ? (preedit_pad_x * 2.0f + (ap.subpixel ? std::ceil(preedit_m.width / s - 1e-3f) * s : preedit_m.width) +
@@ -226,38 +230,62 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
   const float rows_top = pad_t + (ap.preedit_below ? 0.0f : content_h);
   float single_line_h = ap.item_height_fixed && min_cell_h > 0.0f ? min_cell_h : std::max(font_px * 1.2f, min_cell_h);
 
+  // 胶囊模板只在单行横排下全圆角；多行或竖排时限制圆角不超过单行高度一半，避免跑道形裁切内容
+  bool single_row_pill = pill_requested && ap.orientation == LayoutOrientation::kHorizontal && !has_preedit && rows.empty();
   if (ap.orientation == LayoutOrientation::kHorizontal) {
     if (!rows.empty()) {
-      HorizontalLine cur{};
-      cur.start = 0;
-      cur.y = rows_top;
-      for (size_t i = 0; i < rows.size(); ++i) {
-        const float next_w = (cur.end > cur.start) ? (cur.width + item_gap + rows[i].total_w)
-                                                   : rows[i].total_w;
-        if (cur.end > cur.start && max_content_px > 0.0f && next_w > max_content_px) {
-          cur.height = std::max(cur.height, cur.baseline.Span());
-          h_lines.push_back(cur);
-          const float next_y = cur.y + cur.height + line_gap;
-          cur = HorizontalLine{};
-          cur.start = i;
-          cur.y = next_y;
+      // 翻页箭头跟在最后一行后面占的宽度
+      const float pager_tail = !has_pager ? 0.0f : pager_cell > 0.0f ? pager_reserve : item_gap + cell_pad_l + cell_pad_r + pager_w;
+      auto wrap = [&](float limit) {
+        std::vector<HorizontalLine> lines;
+        auto add = [&](HorizontalLine& line, size_t row) {
+          if (line.end > line.start) line.width += item_gap;
+          else line.start = row;
+          line.width += rows[row].total_w;
+          line.height = std::max(line.height, rows[row].total_h);
+          line.baseline.Add(rows[row].label_m);
+          line.baseline.Add(rows[row].text_m);
+          line.baseline.Add(rows[row].comment_m);
+          line.end = row + 1;
+        };
+        HorizontalLine cur{};
+        for (size_t i = 0; i < rows.size(); ++i) {
+          // 最后一个候选要连同翻页箭头一起放得下；它单独占一行也放不下时，箭头另起一行
+          const float tail = i + 1 == rows.size() ? pager_tail : 0.0f;
+          if (cur.end > cur.start && limit > 0.0f && cur.width + item_gap + rows[i].total_w + tail > limit) {
+            lines.push_back(cur);
+            cur = HorizontalLine{};
+          }
+          add(cur, i);
         }
-        if (cur.end > cur.start) cur.width += item_gap;
-        cur.width += rows[i].total_w;
-        cur.height = std::max(cur.height, rows[i].total_h);
-        cur.baseline.Add(rows[i].label_m);
-        cur.baseline.Add(rows[i].text_m);
-        cur.baseline.Add(rows[i].comment_m);
-        cur.end = i + 1;
+        lines.push_back(cur);
+        if (limit > 0.0f && pager_tail > 0.0f && cur.width + pager_tail > limit) {
+          HorizontalLine arrows{};
+          arrows.start = arrows.end = rows.size();
+          arrows.height = cur.height;
+          lines.push_back(arrows);
+        }
+        return lines;
+      };
+      // 单行胶囊两头留得更宽：按这个宽度排得下一行才算，排不下就按普通留白换行
+      if (pill_requested && !has_preedit) {
+        h_lines = wrap(line_limit(pill_pad_x));
+        single_row_pill = h_lines.size() <= 1;
       }
-      if (!ap.item_height_fixed) cur.height = std::max(cur.height, cur.baseline.Span());
-      h_lines.push_back(cur);
+      if (!single_row_pill) h_lines = wrap(line_limit(base_pad_x));
+      float y = rows_top;
+      for (size_t li = 0; li < h_lines.size(); ++li) {
+        HorizontalLine& line = h_lines[li];
+        if (!ap.item_height_fixed || li + 1 < h_lines.size()) line.height = std::max(line.height, line.baseline.Span());
+        line.y = y;
+        y += line.height + line_gap;
+      }
 
       for (size_t li = 0; li < h_lines.size(); ++li) {
         float lw = h_lines[li].width;
         list_.rows_w = std::max(list_.rows_w, lw);
         if (has_pager && li + 1 == h_lines.size()) {
-          lw += pager_cell > 0.0f ? pager_reserve : item_gap + cell_pad_l + cell_pad_r + pager_w;
+          lw += pager_tail;
         }
         content_w = std::max(content_w, lw);
         single_line_h = std::max(single_line_h, h_lines[li].height);
@@ -284,13 +312,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     }
   }
 
-  // 胶囊模板只在单行横排下全圆角；多行或竖排时限制圆角不超过单行高度一半，避免跑道形裁切内容
-  const bool single_row_pill =
-      pill_requested && ap.orientation == LayoutOrientation::kHorizontal && !has_preedit &&
-      h_lines.size() <= 1;
-  const float pad_x = snap(
-      (single_row_pill ? std::max(ap.padding_x, ap.font_size * 0.9f) : ap.padding_x) * s * spacing_scale);
-
+  const float pad_x = single_row_pill ? pill_pad_x : base_pad_x;
   const float pad_l = side(ap.padding_left, pad_x), pad_r = side(ap.padding_right, pad_x);
 
   float panel_w = std::round(content_w + pad_l + pad_r);
@@ -456,10 +478,18 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
                       float cell_w, float cell_h, const RowBaseline& rb) {
     list_.cells.push_back(RectF{snap(ox + cell_x), snap(oy + cell_y - hl_pad_y),
                                 snap(ox + cell_x + cell_w), snap(oy + cell_y + cell_h + hl_pad_y)});
+    // 横向滚动时，底板只画看得见的部分
+    auto clip = [&](RectF rect) {
+      if (ap.overflow_scroll) {
+        rect.left = std::clamp(rect.left, list_.viewport.left, list_.viewport.right);
+        rect.right = std::clamp(rect.right, list_.viewport.left, list_.viewport.right);
+      }
+      return rect;
+    };
     // CardGrid 模板：未选中候选也绘制独立卡片底板与轻描边
-    if (card_grid && !r.selected && l_hl.visible) {
-      const RectF card_rect{std::round(ox + cell_x), std::round(oy + cell_y - hl_pad_y),
-                            std::round(ox + cell_x + cell_w), std::round(oy + cell_y + cell_h + hl_pad_y)};
+    const RectF card_rect = clip(RectF{std::round(ox + cell_x), std::round(oy + cell_y - hl_pad_y),
+                                       std::round(ox + cell_x + cell_w), std::round(oy + cell_y + cell_h + hl_pad_y)});
+    if (card_grid && !r.selected && l_hl.visible && card_rect.Width() >= 2.0f) {
       const float card_r = std::min(radius, card_rect.Height() * 0.35f);
       DrawCommand cf{};
       cf.kind = DrawOpKind::kFillRoundedRect;
@@ -485,12 +515,8 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     }
 
     if (r.selected && l_hl.visible) {
-      RectF hl_rect{snap(ox + cell_x), snap(oy + cell_y - hl_pad_y),
-                    snap(ox + cell_x + cell_w), snap(oy + cell_y + cell_h + hl_pad_y)};
-      if (ap.overflow_scroll) {
-        hl_rect.left = std::clamp(hl_rect.left, list_.viewport.left, list_.viewport.right);
-        hl_rect.right = std::clamp(hl_rect.right, list_.viewport.left, list_.viewport.right);
-      }
+      RectF hl_rect = clip(RectF{snap(ox + cell_x), snap(oy + cell_y - hl_pad_y),
+                                 snap(ox + cell_x + cell_w), snap(oy + cell_y + cell_h + hl_pad_y)});
       if (ap.hl_height > 0.0f) {
         const float inset = snap(std::max(0.0f, hl_rect.Height() - ap.hl_height * s) * 0.5f);
         hl_rect.top += inset;

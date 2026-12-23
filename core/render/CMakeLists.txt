@@ -97,4 +97,13 @@ if(SUZU_RENDER_BUILD_TESTS)
               --max-diff 3
     )
   endforeach()
+  add_test(
+    NAME suzu_render_golden_scene_mac_scroll
+    COMMAND suzu_render_headless
+            --preset mac_scroll_h
+            --theme "${CMAKE_CURRENT_SOURCE_DIR}/themes/celestial_orrery.json"
+            --out "${CMAKE_CURRENT_BINARY_DIR}/golden_scene_mac_scroll_actual.png"
+            --diff "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/scene_mac_scroll.png"
+            --max-diff 3
+  )
 endif()
