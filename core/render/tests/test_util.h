@@ -22,3 +22,5 @@ inline SuzuRenderTextMetrics CMeasure(void*, const char*, size_t len, uint8_t, f
 }
 
 void RunSceneTests();
+void RunStrokeTests();
+void RunAppearanceTests();

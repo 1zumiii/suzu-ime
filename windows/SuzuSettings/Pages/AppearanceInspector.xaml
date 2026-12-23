@@ -9,6 +9,19 @@
         <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch"
                         IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
             <StackPanel>
+                <!-- 顺带加了主灯，说一声，可以去掉 -->
+                <Border Style="{StaticResource SettingsCardStyle}" Padding="12,8" Margin="0,0,0,11"
+                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.LightAdded), Mode=OneWay}">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{x:Bind ViewModel.LightNotice, Mode=OneWay}" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Content="撤销" Padding="10,4" FontSize="12" Click="RemoveLight_Click" />
+                    </Grid>
+                </Border>
+
                 <!-- 候选窗 -->
                 <StackPanel Spacing="11" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Overall'), Mode=OneWay}">
                     <ui:SettingRow Title="配色方案" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}">
@@ -37,10 +50,23 @@
 
                 <!-- 场景 -->
                 <StackPanel Spacing="11" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Scene'), Mode=OneWay}">
-                    <ui:SettingRow Title="场景主题">
-                        <ComboBox ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
-                                  SelectedIndex="{x:Bind ViewModel.SceneIndex, Mode=TwoWay}" />
-                    </ui:SettingRow>
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ui:SettingRow Title="场景主题">
+                            <ComboBox ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
+                                      SelectedIndex="{x:Bind ViewModel.SceneIndex, Mode=TwoWay}" />
+                        </ui:SettingRow>
+                        <Button Grid.Column="1" VerticalAlignment="Bottom" Height="32" Padding="9,0" AutomationProperties.Name="场景操作" ToolTipService.ToolTip="场景操作"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneHasMenu), Mode=OneWay}">
+                            <FontIcon Glyph="&#xE712;" FontSize="13" />
+                            <Button.Flyout>
+                                <MenuFlyout Opening="SceneMenu_Opening" />
+                            </Button.Flyout>
+                        </Button>
+                    </Grid>
                     <TextBlock Text="场景文件缺失或有误，已按普通样式显示。" TextWrapping="Wrap"
                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneFailed), Mode=OneWay}" />
@@ -66,13 +92,6 @@
                                 <ui:SliderRow Title="泛光" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.SceneGlarePercent, Mode=TwoWay}" />
                             </StackPanel>
                         </ui:SettingGroup>
-                    </StackPanel>
-                    <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneIsOwn), Mode=OneWay}">
-                        <Border Height="1" Background="{ThemeResource StudioDividerBrush}" Margin="0,4,0,0" />
-                        <ui:SettingRow Title="场景名称">
-                            <TextBox MaxLength="40" Text="{x:Bind ViewModel.SceneName, Mode=OneWay}" LosingFocus="SceneName_LosingFocus" KeyDown="Name_KeyDown" />
-                        </ui:SettingRow>
-                        <Button Content="删除这个场景…" Padding="10,4" FontSize="12" HorizontalAlignment="Right" Click="DeleteScene_Click" />
                     </StackPanel>
                 </StackPanel>
 
@@ -212,9 +231,6 @@
                         <ui:SettingGroup Title="描边" Summary="{x:Bind ViewModel.BorderSummary, Mode=OneWay}">
                             <StackPanel Spacing="11">
                                 <ui:ColorSwatchButton Title="描边颜色" Key="border_color" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.BorderColor, Mode=OneWay}" />
-                                <ui:SettingRow Title="分别设置四边粗细">
-                                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.BorderPerSide, Mode=TwoWay}" />
-                                </ui:SettingRow>
                                 <ui:SliderRow Title="粗细" Minimum="0" Maximum="8" Step="0.5" Unit="px" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.BorderUniform), Mode=OneWay}" Value="{x:Bind ViewModel.BorderWidth, Mode=TwoWay}" />
                                 <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.BorderPerSide), Mode=OneWay}">
                                     <ui:SliderRow Title="上边" Minimum="0" Maximum="8" Step="0.5" Unit="px" Value="{x:Bind ViewModel.BorderTop, Mode=TwoWay}" />
@@ -222,6 +238,7 @@
                                     <ui:SliderRow Title="下边" Minimum="0" Maximum="8" Step="0.5" Unit="px" Value="{x:Bind ViewModel.BorderBottom, Mode=TwoWay}" />
                                     <ui:SliderRow Title="左边" Minimum="0" Maximum="8" Step="0.5" Unit="px" Value="{x:Bind ViewModel.BorderLeft, Mode=TwoWay}" />
                                 </StackPanel>
+                                <ui:StrokeEditor Model="{x:Bind ViewModel.PanelStroke, Mode=OneWay}" />
                             </StackPanel>
                         </ui:SettingGroup>
                         <ui:SettingGroup Title="阴影" Summary="{x:Bind ViewModel.ShadowSummary, Mode=OneWay}">
@@ -251,6 +268,13 @@
                     <ui:SliderRow Title="行高" Minimum="18" Maximum="44" Step="1" Unit="px" Value="{x:Bind ViewModel.ItemHeight, Mode=TwoWay}" />
                     <ui:SliderRow Title="左右留白" Minimum="0" Maximum="28" Step="1" Unit="px" Value="{x:Bind ViewModel.ItemPaddingX, Mode=TwoWay}" />
                     <ui:SliderRow Title="候选间距" Minimum="0" Maximum="16" Step="1" Unit="px" Value="{x:Bind ViewModel.ItemSpacing, Mode=TwoWay}" />
+                    <ui:SettingGroup Title="描边" Summary="{x:Bind ViewModel.HighlightBorderSummary, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}">
+                        <StackPanel Spacing="11">
+                            <ui:ColorSwatchButton Title="描边颜色" Key="highlight_border_color" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.HighlightBorderColor, Mode=OneWay}" />
+                            <ui:SliderRow Title="粗细" Minimum="0" Maximum="8" Step="0.5" Unit="px" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HighlightBorderUniform), Mode=OneWay}" Value="{x:Bind ViewModel.HighlightBorderWidth, Mode=TwoWay}" />
+                            <ui:StrokeEditor Model="{x:Bind ViewModel.HighlightStroke, Mode=OneWay}" />
+                        </StackPanel>
+                    </ui:SettingGroup>
                     <ui:SettingGroup Title="阴影" Summary="{x:Bind ViewModel.HighlightShadowSummary, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}">
                         <StackPanel Spacing="11">
                             <ui:SettingRow Title="阴影">
@@ -294,6 +318,14 @@
                         <ui:SettingRow Title="材质">
                             <ComboBox ItemsSource="{x:Bind ViewModel.MaterialChoices}" SelectedIndex="{x:Bind ViewModel.MaterialIndex, Mode=TwoWay}" />
                         </ui:SettingRow>
+                        <Grid ColumnSpacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MaterialNeedsLight), Mode=OneWay}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="没有灯光，看不出质感。" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Content="添加主灯" Padding="10,4" FontSize="12" Click="AddLight_Click" />
+                        </Grid>
                         <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MaterialDetails), Mode=OneWay}">
                             <ui:ColorSwatchButton Title="颜色" Key="base" ColorPicked="Material_ColorPicked" Hex="{x:Bind ViewModel.MaterialColor, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MaterialHasOwnColor), Mode=OneWay}" />
                             <ui:SliderRow Title="不透明度" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.MaterialOpacity, Mode=TwoWay}" />
@@ -338,7 +370,9 @@
                             </ui:SettingGroup>
                             <ui:SettingGroup Title="描边" Summary="{x:Bind ViewModel.OutlineSummary, Mode=OneWay}">
                                 <StackPanel Spacing="11">
-                                    <ui:SliderRow Title="粗细" Minimum="0" Maximum="8" Step="0.25" Unit="px" Value="{x:Bind ViewModel.OutlineWidth, Mode=TwoWay}" />
+                                    <ui:SliderRow Title="粗细" Minimum="0" Maximum="8" Step="0.25" Unit="px" Value="{x:Bind ViewModel.OutlineWidth, Mode=TwoWay}"
+                                                  Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.OutlineIsWhole), Mode=OneWay}" />
+                                    <ui:StrokeEditor Model="{x:Bind ViewModel.SceneStroke, Mode=OneWay}" />
                                     <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasOutline), Mode=OneWay}">
                                         <ui:ColorSwatchButton Title="颜色" Key="from" ColorPicked="Outline_ColorPicked" Hex="{x:Bind ViewModel.OutlineFrom, Mode=OneWay}" />
                                         <ui:ColorSwatchButton Title="中间色" Key="middle1" ColorPicked="OutlineMiddle_ColorPicked" Hex="{x:Bind ViewModel.OutlineMiddle1, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasOutlineMiddle), Mode=OneWay}" />

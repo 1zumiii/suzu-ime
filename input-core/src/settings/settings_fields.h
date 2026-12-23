@@ -48,6 +48,9 @@ constexpr char kShuangpinScheme[] = "suzu_shuangpin/scheme";
 constexpr char kT9Enabled[] = "suzu_t9/enabled";
 // 双拼时输入码显示实际按下的字母（如 ulp），不展开成全拼：打开时 translator/preedit_format 写成空列表
 constexpr char kShuangpinRawPreedit[] = "suzu_shuangpin/raw_preedit";
+// 每页候选数。Windows 外观页改它，由服务进程写进来；设置页、备份和同步都不列（外观是各设备自己的）
+constexpr char kPageSize[] = "menu/page_size";
+bool unlisted(const Field & f) { return f.path == kPageSize; }
 const char * yaml_path(const Field & f) {
     if (f.path == kFuzzySwitch) return kFuzzyEnabledYaml;
     if (f.path == kFuzzyPenalty) return kFuzzySwitch;
@@ -165,6 +168,7 @@ const Field kFields[] = {
      "只对当前输入框临时开关 AI 排序。", true, "Control+Shift+5"},
     {"快捷键", "key_binder/switcher", Type::Key, 0, 0, 0, 0, "方案菜单",
      "打开方案菜单，切换中英、全半角、简繁等。F4 也可打开。", true, "Control+Alt+grave"},
+    {"候选栏", kPageSize, Type::Int, 3, 9, 1, 5, "每页候选数", "", true},
 };
 
 // 只在一端有的功能：快捷键、崩溃保护、GPU 加速只在桌面端；中英混输在手机上不方便按 Shift，Android 固定关闭、不列出；

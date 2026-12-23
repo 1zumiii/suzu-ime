@@ -31,7 +31,7 @@ struct AppearanceForm: View {
     let options: AppearanceOptions
     let selected: CanvasTarget
     @State var selectedPiece: FramePiece?
-    @State private var confirmDelete = false
+    @State private var task: SceneTask?
 
     /// 个性装饰关闭时只锁住各项设置，仍可查看
     var locked: Bool { !options.decorationsEnabled }
@@ -39,6 +39,15 @@ struct AppearanceForm: View {
 
     var body: some View {
         SettingsForm {
+            if let notice = studio.lightNotice {
+                Section {
+                    HStack {
+                        Text(notice).font(.callout)
+                        Spacer()
+                        Button("撤销") { studio.removeAddedLight() }.controlSize(.small)
+                    }
+                }
+            }
             switch selected {
             case .overall: overall
             case .panel: panel
@@ -133,7 +142,10 @@ struct AppearanceForm: View {
             valueRow(String(localized: "行高"), \.itemHeight, range: 18...38)
             valueRow(String(localized: "左右留白"), \.itemPaddingX, range: 4...24)
             valueRow(String(localized: "候选间距"), \.itemSpacing, range: 0...12)
-            if sceneOff { highlightShadowGroup }
+            if sceneOff {
+                highlightBorderGroup
+                highlightShadowGroup
+            }
         }
         material
     }
@@ -201,32 +213,34 @@ struct AppearanceForm: View {
         }
     }
 
-    /// 边框：统一粗细，或打开“分别设置四边粗细”后逐边调
+    /// 描边：整圈一样粗，或者四边、四角分别设置
     private var borderGroup: some View {
         fold(String(localized: "描边"), studio.borderSummary) {
             colorRow(String(localized: "描边颜色"), hex: \.borderColorHex)
-            Toggle("分别设置四边粗细", isOn: Binding(
-                get: { options.borderPerSide },
-                set: { on in
-                    store.updateAppearance {
-                        if on {
-                            let w = $0.borderWidth
-                            ($0.borderTop, $0.borderRight, $0.borderBottom, $0.borderLeft) = (w, w, w, w)
-                        } else {
-                            $0.borderWidth = max($0.borderTop, $0.borderRight, $0.borderBottom, $0.borderLeft)
-                        }
-                        $0.borderPerSide = on
-                    }
-                }
-            ))
-            if options.borderPerSide {
+            // 旧样式只分四边粗细，这里只让已有的外观还能调
+            if options.borderPerSide, !options.borderSegmented {
                 borderRow(String(localized: "上边"), \.borderTop)
                 borderRow(String(localized: "右边"), \.borderRight)
                 borderRow(String(localized: "下边"), \.borderBottom)
                 borderRow(String(localized: "左边"), \.borderLeft)
-            } else {
+            } else if !options.borderSegmented {
                 borderRow(String(localized: "粗细"), \.borderWidth)
             }
+            strokeEditor(studio.stroke(.panel))
+        }
+    }
+
+    private var highlightBorderGroup: some View {
+        fold(String(localized: "描边"), studio.highlightBorderSummary) {
+            colorRow(String(localized: "描边颜色"), hex: \.highlightStrokeHex)
+            if !options.highlightBorderSegmented { borderRow(String(localized: "粗细"), \.highlightStrokeWidth) }
+            strokeEditor(studio.stroke(.highlight))
+        }
+    }
+
+    private func strokeEditor(_ model: StrokeModel) -> StrokeEditor {
+        StrokeEditor(model: model) { title, value, range, step, unit in
+            AnyView(sliderRow(title: title, value: value, range: range, step: step, unit: unit))
         }
     }
 
@@ -248,6 +262,13 @@ struct AppearanceForm: View {
                 }
                 MaterialPicker(studio: studio)
                 if studio.hasMaterial {
+                    if studio.needsLight {
+                        HStack {
+                            note("没有灯光，看不出质感。")
+                            Spacer()
+                            Button("添加主灯") { studio.addMainLight() }.controlSize(.small)
+                        }
+                    }
                     if studio.hasOwnColor {
                         ColorRow(title: String(localized: "颜色"), hex: studio.materialColor, opacity: false) { studio.setMaterialColor($0) }
                     }
@@ -303,7 +324,9 @@ struct AppearanceForm: View {
 
     private var outlineGroup: some View {
         fold(String(localized: "描边"), studio.outlineSummary) {
-            materialRow(String(localized: "粗细"), .outlineWidth, 0...8, step: 0.25, unit: "pt")
+            let stroke = studio.sceneStroke
+            if !stroke.parts.segmented { materialRow(String(localized: "粗细"), .outlineWidth, 0...8, step: 0.25, unit: "pt") }
+            strokeEditor(stroke)
             if let outline = studio.outline {
                 ColorRow(title: String(localized: "颜色"), hex: outline.from, opacity: false) { studio.setOutlineColor(end: false, $0) }
                 let middle = studio.outlineMiddle
@@ -338,10 +361,21 @@ struct AppearanceForm: View {
     @ViewBuilder
     private var scene: some View {
         Section {
-            Picker("场景主题", selection: Binding(get: { store.appearance.sceneTheme }, set: { studio.selectScene($0) })) {
-                Text("无").tag("")
-                ForEach(studio.themes) { Text($0.name).tag($0.id) }
+            HStack {
+                Picker("场景主题", selection: Binding(get: { studio.entry?.id ?? "" }, set: { id in
+                    if let e = studio.entries.first(where: { $0.id == id }) { studio.selectScene(e.target) }
+                })) {
+                    ForEach(studio.entries) { Text($0.title).tag($0.id) }
+                }
+                if let entry = studio.entry, !entry.target.isEmpty {
+                    Menu { SceneMenuItems(studio: studio, entry: entry, task: $task) } label: { Label("场景操作", systemImage: "ellipsis") }
+                        .labelStyle(.iconOnly)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("场景操作")
+                }
             }
+            .sceneTasks(studio, $task)
             if studio.sceneFailed, !store.appearance.sceneTheme.isEmpty {
                 Label("场景文件缺失或有误，已按普通样式显示。", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red)
@@ -351,8 +385,6 @@ struct AppearanceForm: View {
                 scaleRow(String(localized: "投影大小"), \.sceneShadow)
                 if studio.sceneMoves { scaleRow(String(localized: "动画速度"), \.sceneSpeed) }
             }
-        } footer: {
-            if studio.sceneActive, !studio.isOwn { Text("改动这个场景时会自动另存一份，原来的不变。") }
         }
         if studio.sceneActive {
             Section {
@@ -374,18 +406,6 @@ struct AppearanceForm: View {
                 }
             }
             .disabled(!studio.editable)
-        }
-        if studio.isOwn {
-            Section {
-                NameField(title: "场景名称", value: studio.sceneName) { studio.renameScene($0) }
-                Button("删除这个场景…", role: .destructive) { confirmDelete = true }
-                    .confirmationDialog("删除场景“\(studio.sceneName)”？", isPresented: $confirmDelete) {
-                        Button("删除", role: .destructive) { studio.deleteScene() }
-                        Button("取消", role: .cancel) {}
-                    } message: {
-                        Text("删除后无法撤销。")
-                    }
-            }
         }
     }
 

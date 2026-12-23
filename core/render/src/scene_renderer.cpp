@@ -809,12 +809,37 @@ void SceneRenderer::Resolve(const Scene& s, Box area) {
   }
 }
 
-// 只走边缘一圈，跳过形状内部
 void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>& out) const {
   const SceneElement& e = s.elements[static_cast<size_t>(index)];
   const SceneOutline& o = e.outline;
-  if (o.width <= 0.0f || o.count <= 0 || o.opacity <= 0.0f || e.rect.Empty()) return;
+  if (o.count <= 0 || o.opacity <= 0.0f || e.rect.Empty() || !(o.segmented ? o.stroke.Visible() : o.width > 0.0f)) return;
   const Ramp ramp(e.rect, o.angle);
+  auto paint = [&](int x, int y, float px, float py, float k, float noise) {
+    const float at = ramp.At(px, py) * static_cast<float>(o.count - 1);
+    const int i = std::min(static_cast<int>(at), std::max(0, o.count - 2)), j = std::min(i + 1, o.count - 1);
+    const float t = at - i;
+    const Rgba &a = o.colors[static_cast<size_t>(i)], &b = o.colors[static_cast<size_t>(j)];
+    auto lerp = [t](uint8_t u, uint8_t v) { return static_cast<uint8_t>(u + (v - u) * t + 0.5f); };
+    BlendOver(&out[(static_cast<size_t>(y) * s.width + x) * 4], Rgba{lerp(a.r, b.r), lerp(a.g, b.g), lerp(a.b, b.b), 255}, k,
+              noise * 0.4f + 0.5f);
+  };
+  if (o.segmented) {
+    const int left = std::max(0, static_cast<int>(std::floor(e.rect.left))), right = std::min(s.width, static_cast<int>(std::ceil(e.rect.right)));
+    const int top = std::max(0, static_cast<int>(std::floor(e.rect.top))), bottom = std::min(s.height, static_cast<int>(std::ceil(e.rect.bottom)));
+    std::vector<float> cover;
+    RasterizeLoops(BuildSegmentedStroke(e.rect, e.corner, e.shape == ShapeKind::kChamferRect, o.stroke), left, top, right - left, bottom - top, cover);
+    for (int y = top; y < bottom && right > left; ++y) {
+      const float* noise = NoiseRow(y + 41);
+      const float* row = &cover[static_cast<size_t>(y - top) * static_cast<size_t>(right - left)];
+      for (int x = left; x < right; ++x) {
+        const float k = row[x - left] * o.opacity;
+        if (k <= 0.002f || surface_.top[static_cast<size_t>(y) * stride_ + x] > index) continue;
+        paint(x, y, x + 0.5f, y + 0.5f, k, noise[x & (kNoiseSide - 1)]);
+      }
+    }
+    return;
+  }
+  // 只走边缘一圈，跳过形状内部
   const float half_short = std::min(e.rect.Width(), e.rect.Height()) * 0.5f;
   const float corner = std::clamp(e.corner, 0.0f, half_short) + o.width + 1.0f;
   const int x0 = std::max(0, static_cast<int>(e.rect.left - 1.0f)), x1 = std::min(s.width, static_cast<int>(e.rect.right) + 2);
@@ -832,13 +857,7 @@ void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>&
       const float px = x + 0.5f, d = ShapeDistance(e, px, py);
       const float k = (Sat(0.5f - d) - Sat(0.5f - d - o.width)) * o.opacity;
       if (k <= 0.0f) continue;
-      const float at = ramp.At(px, py) * static_cast<float>(o.count - 1);
-      const int i = std::min(static_cast<int>(at), std::max(0, o.count - 2)), j = std::min(i + 1, o.count - 1);
-      const float t = at - i;
-      const Rgba &a = o.colors[static_cast<size_t>(i)], &b = o.colors[static_cast<size_t>(j)];
-      auto lerp = [t](uint8_t u, uint8_t v) { return static_cast<uint8_t>(u + (v - u) * t + 0.5f); };
-      BlendOver(&out[(static_cast<size_t>(y) * s.width + x) * 4], Rgba{lerp(a.r, b.r), lerp(a.g, b.g), lerp(a.b, b.b), 255}, k,
-                noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f);
+      paint(x, y, px, py, k, noise[x & (kNoiseSide - 1)]);
     }
   }
 }

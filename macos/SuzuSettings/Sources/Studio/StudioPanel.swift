@@ -163,6 +163,7 @@ private struct LibraryView: View {
     @ObservedObject var store: SettingsStore
     let studio: SceneStudio
     var gallery: ThemeLibraryStore?
+    @State private var task: SceneTask?
 
     var body: some View {
         ScrollView {
@@ -174,9 +175,9 @@ private struct LibraryView: View {
                         .controlSize(.small)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 8)], spacing: 8) {
-                    card("", String(localized: "无"), look(nil))
-                    ForEach(studio.themes) { card($0.id, $0.name, look($0)) }
+                    ForEach(studio.entries) { card($0) }
                 }
+                .sceneTasks(studio, $task)
                 if let gallery {
                     GalleryPackagesSection(store: store, library: gallery)
                 }
@@ -206,9 +207,9 @@ private struct LibraryView: View {
         return s
     }
 
-    private func card(_ id: String, _ name: String, _ look: AppearanceSettings) -> some View {
-        let selected = store.appearance.sceneTheme == id
-        return Button { studio.selectScene(id) } label: {
+    private func card(_ entry: SceneStudio.Entry) -> some View {
+        let selected = studio.entry?.id == entry.id, look = self.look(entry.info), name = entry.title
+        return Button { studio.selectScene(entry.target) } label: {
             VStack(spacing: 5) {
                 CandidateThumbnail(settings: look, userDataDir: store.userDataDir, draft: selected ? studio.draft : nil)
                     .frame(height: 62)
@@ -225,6 +226,7 @@ private struct LibraryView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu { SceneMenuItems(studio: studio, entry: entry, task: $task) }
         .accessibilityLabel(name)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

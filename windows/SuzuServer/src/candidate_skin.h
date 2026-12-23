@@ -192,6 +192,11 @@ class CandidateSkin {
 void DrawPanelBorder(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* brush,
                      const AppearanceConfig& cfg, float w, float h, float radius, float scale);
 
+// 四边、四角分别设置的描边，贴着 rc 的内侧。stroke 按 96 DPI，rc 和 radius 是像素
+void FillSegmentedStroke(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* brush,
+                         suzu::render::SegmentedStroke stroke, const D2D1_RECT_F& rc, float radius,
+                         float scale);
+
 // 把之后的绘制裁到候选框的圆角矩形里，析构时恢复
 class PanelClip {
  public:

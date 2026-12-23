@@ -52,13 +52,19 @@ public sealed class ScenePicker : UserControl
     public void Attach(AppearanceViewModel? viewModel)
     {
         _vm = viewModel;
-        if (viewModel != null) viewModel.PropertyChanged += OnViewModelChanged;
+        if (viewModel == null) return;
+        viewModel.PropertyChanged += OnViewModelChanged;
+        viewModel.SceneWritten += OnSceneWritten;
     }
 
     public void Detach()
     {
         _generation++;
-        if (_vm != null) _vm.PropertyChanged -= OnViewModelChanged;
+        if (_vm != null)
+        {
+            _vm.PropertyChanged -= OnViewModelChanged;
+            _vm.SceneWritten -= OnSceneWritten;
+        }
         _vm = null;
     }
 
@@ -67,6 +73,16 @@ public sealed class ScenePicker : UserControl
         if (!_open) return;
         if (e.PropertyName is null or "" or nameof(AppearanceViewModel.SceneChoices)) Rebuild();
         else if (e.PropertyName == nameof(AppearanceViewModel.SceneIndex)) SyncSelection();
+    }
+
+    /// <summary>场景改过并写进文件了，重画它的缩略图。</summary>
+    private void OnSceneWritten(string id)
+    {
+        if (!_open) return;
+        for (int i = 0; i < _images.Count; i++)
+        {
+            if (_vm?.SceneAt(i)?.Target == id) RenderNext(_generation, i, only: true);
+        }
     }
 
     private void SyncSelection()
@@ -130,6 +146,14 @@ public sealed class ScenePicker : UserControl
                     Tag = name,
                 };
                 AutomationProperties.SetName(card, name);
+                int index = _images.Count;
+                var menu = new MenuFlyout();
+                menu.Opening += (_, _) =>
+                {
+                    menu.Items.Clear();
+                    foreach (MenuFlyoutItem item in _vm is { } now ? SceneMenu.Items(this, now, index) : Array.Empty<MenuFlyoutItem>()) menu.Items.Add(item);
+                };
+                card.ContextFlyout = menu;
                 _images.Add(image);
                 _list.Items.Add(card);
             }
@@ -139,13 +163,13 @@ public sealed class ScenePicker : UserControl
         RenderNext(generation, 0);
     }
 
-    private void RenderNext(int generation, int index)
+    private void RenderNext(int generation, int index, bool only = false)
     {
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             if (generation != _generation || _vm is not { } vm || index >= _images.Count) return;
             Dictionary<string, object> look = AppearanceFormat.ToFlat(vm.ToSettings());
-            look["scene_theme"] = vm.SceneIdAt(index);
+            look["scene_theme"] = vm.SceneAt(index)?.Target ?? "";
             look["scene_custom_colors"] = false;
             look["scene_speed"] = 0.0;
             look["show_preedit"] = false;
@@ -160,7 +184,7 @@ public sealed class ScenePicker : UserControl
                 _images[index].Source = bitmap;
                 _images[index].Opacity = 1;
             }
-            RenderNext(generation, index + 1);
+            if (!only) RenderNext(generation, index + 1);
         });
     }
 }

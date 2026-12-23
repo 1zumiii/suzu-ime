@@ -974,8 +974,12 @@ void CandidateRenderer::Render() {
                                         std::max(0.0f, cmd.radius - 0.5f)),
                       brush, 1.0f);
                 }
-              } else if (cmd.layer == suzu::render::RenderLayer::kHighlight &&
-                         cmd.selected && ap.glass_sheen) {
+              } else if (cmd.layer == suzu::render::RenderLayer::kHighlight && cmd.selected) {
+                if (ap.highlight_border.Visible()) {
+                  brush->SetColor(Hex(ap.highlight_border_color));
+                  FillSegmentedStroke(d2d_, rt_, brush, ap.highlight_border, rc_d2d, cmd.radius, s);
+                }
+                if (!ap.glass_sheen) break;
                 // 选中高亮胶囊顶部 1px 冰晶镜面内高光线
                 brush->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.42f));
                 rt_->DrawRoundedRectangle(
@@ -1058,7 +1062,11 @@ void CandidateRenderer::Render() {
         // 自上而下：面板描边（场景主题自带边缘）、九宫格边缘花边、顶层挂件
         if (!scene && ap.HasBorder()) {
           brush->SetColor(Hex(ap.border_color));
-          DrawPanelBorder(d2d_, rt_, brush, ap, w, h, radius, s);
+          if (ap.border_segmented) {
+            FillSegmentedStroke(d2d_, rt_, brush, ap.border_segments, D2D1::RectF(0, 0, w, h), radius, s);
+          } else {
+            DrawPanelBorder(d2d_, rt_, brush, ap, w, h, radius, s);
+          }
         }
         if (ap.decorations_enabled && skin_.HasFrame()) skin_.DrawFrame(rt_, ap, w, h, s);
         skin::RectF widget{};

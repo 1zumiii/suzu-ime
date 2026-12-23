@@ -98,6 +98,10 @@ SUZU_WIN_CONTROL_API void suzu_win_control_free_bytes(uint8_t* buf);
 // otherwise the renderer is leaked.
 SUZU_WIN_CONTROL_API void suzu_win_control_release_preview(void);
 
+// 共享外观配置：外观文件的键表、整理与转换，场景的编辑规则。method 与参数见 core/render/src/appearance/README.md，
+// 不连接服务。返回 JSON，用 suzu_win_control_free_string 释放；内存不足时返回空指针。
+SUZU_WIN_CONTROL_API char* suzu_win_control_appearance(const char* method_utf8, const char* args_json_utf8);
+
 // Renders a live candidate preview using the exact same Suzu Render Core + Direct2D/DirectWrite
 // pipeline as SuzuServer (including skins under user_dir\skins).
 SUZU_WIN_CONTROL_API int32_t suzu_win_control_render_preview(

@@ -4,7 +4,7 @@ using SuzuSettings.Services;
 namespace SuzuSettings.ViewModels;
 
 /// <summary>
-/// 底板和选中框的材质、形状、描边和投影，写进场景文件。没有选场景时换材质，会从当前的候选框起一份空白场景。
+/// 底板和选中框的材质、形状、描边和投影，写进场景文件。没有选场景时换材质，会从当前的候选框起一份场景。
 /// </summary>
 public sealed partial class AppearanceViewModel
 {
@@ -143,6 +143,7 @@ public sealed partial class AppearanceViewModel
             double before = HasMaterial ? MaterialOpacity : 100;
             double? opacity = p.Opacity < 1 ? p.Opacity * 100 : before == MaterialPresets.Min(m => m.Opacity) * 100 ? 100 : null;
             string slot = MaterialSlot;
+            double? ambient = null;
             EditScene(s =>
             {
                 s.SetMaterialNumber(slot, "roughness", p.Roughness);
@@ -150,26 +151,20 @@ public sealed partial class AppearanceViewModel
                 s.SetMaterialNumber(slot, "grain", p.Grain);
                 s.SetMaterialNumber(slot, "metal", p.Metal);
                 s.SetGlow(slot, p.Glow);
-                if (p.Roughness < 1 || p.Thickness > 0) s.EnsureLight();
+                if (p.Roughness < 1 || p.Thickness > 0) LightUp(s, ref ambient);
             });
             if (opacity is { } o) MaterialOpacity = o;
             RebuildStructure();
             NotifyMaterial();
+            NoteLight(ambient);
         }
     }
 
     private double Raw(string key) => HasMaterial ? _scene!.MaterialNumber(MaterialSlot, key) : 0;
 
-    /// <summary>改材质的一项。没有灯时看不出变化，一并补上主灯。</summary>
-    private void SetRaw(double now, double value, string key, double unit)
-    {
-        SetShape(double.IsNaN(value) || now == value, (s, slot) =>
-        {
-            s.SetMaterialNumber(slot, key, Math.Round(value * unit, 4));
-            s.EnsureLight();
-        });
-        RebuildStructure();
-    }
+    /// <summary>改材质的一项。没有灯时看不出变化，界面上会提示（<see cref="MaterialNeedsLight"/>），不自动补。</summary>
+    private void SetRaw(double now, double value, string key, double unit) =>
+        SetShape(double.IsNaN(value) || now == value, (s, slot) => s.SetMaterialNumber(slot, key, Math.Round(value * unit, 4)));
 
     private void SetShape(bool same, Action<SceneDocument, string> change)
     {
@@ -277,7 +272,7 @@ public sealed partial class AppearanceViewModel
     private double Dots(string key) => HasMaterial ? _scene!.DotsNumber(MaterialSlot, key) : 0;
 
     public string TextureSummary => Listed((MaterialHasGradient, "渐变"), (MaterialHasDots, "点阵"));
-    public string OutlineSummary => Pixels(OutlineWidth);
+    public string OutlineSummary => HasOutline ? StrokeSummary(_scene!.OutlineParts(MaterialSlot), OutlineWidth) : Off;
 
     /// <summary>发光的颜色。颜色跟随用户配色或已改过配色时，光就是背景颜色，不单独列出。</summary>
     public bool MaterialGlows => HasMaterial && !MaterialHasOwnColor && SceneOwnsColors && RecoloredKey == null && _scene!.GlowColor(MaterialSlot) != null;
@@ -343,6 +338,21 @@ public sealed partial class AppearanceViewModel
     private (string From, string To)? Outline => HasMaterial ? _scene!.OutlineColors(MaterialSlot) : null;
 
     public bool HasOutline => Outline != null;
+
+    /// <summary>描边的边和角。</summary>
+    public StrokeModel SceneStroke => _sceneStroke ??= new(
+        () => HasOutline ? _scene!.OutlineParts(MaterialSlot) : StrokeModel.Empty,
+        on => SetShape(false, (s, slot) => s.SetOutlineSegmented(slot, on)),
+        (parts, value) => SetShape(false, (s, slot) =>
+        {
+            foreach (var (group, index) in parts) s.SetOutlineSegment(slot, group, index, value);
+        }),
+        on => SetShape(false, (s, slot) => s.SetOutlineRound(slot, on)),
+        () => SetShape(false, (s, slot) => s.SetOutlineLeftBar(slot)));
+    private StrokeModel? _sceneStroke;
+
+    /// <summary>整圈一样粗时才有一个总的粗细。</summary>
+    public bool OutlineIsWhole => !SceneStroke.Segmented;
 
     public double OutlineWidth
     {
@@ -414,12 +424,13 @@ public sealed partial class AppearanceViewModel
         nameof(BoardsEditable), nameof(HasPanelBoard), nameof(HasItemBoard), nameof(HasHeaderBoard), nameof(MaterialHasOwnColor), nameof(MaterialColor),
         nameof(MaterialHasDots), nameof(DotSpacing), nameof(DotRadius), nameof(DotStrength), nameof(OutlineAngle), nameof(HasOutlineMiddle),
         nameof(HasOutlineMiddle2), nameof(CanAddOutlineMiddle), nameof(OutlineMiddle1), nameof(OutlineMiddle2),
-        nameof(HasOutline), nameof(OutlineWidth), nameof(OutlineOpacity), nameof(OutlineFrom), nameof(OutlineTo), nameof(OutlineCanFlow),
+        nameof(HasOutline), nameof(OutlineIsWhole), nameof(MaterialNeedsLight), nameof(LightAdded), nameof(LightNotice), nameof(OutlineWidth), nameof(OutlineOpacity), nameof(OutlineFrom), nameof(OutlineTo), nameof(OutlineCanFlow),
         nameof(OutlineSpeed), nameof(DisplayColors), nameof(SceneMoves), nameof(HasMotionSettings), nameof(NoMotionSettings), nameof(SceneDraft),
     };
 
     private void NotifyMaterial()
     {
         foreach (string name in MaterialProperties) OnPropertyChanged(name);
+        _sceneStroke?.Refresh();
     }
 }

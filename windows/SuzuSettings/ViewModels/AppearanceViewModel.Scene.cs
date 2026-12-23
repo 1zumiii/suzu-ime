@@ -4,37 +4,51 @@ using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
+/// <summary>资源库和下拉框里的一个场景。改过的只读场景仍是一项，DraftId 是那份修改的编号。</summary>
+public sealed record SceneEntry(string Id, string Name, string? DraftId, bool CanDelete)
+{
+    public string Label => DraftId == null ? Name : Name + " · 已修改";
+
+    /// <summary>选中这一项时用哪个场景：有修改就用修改过的。“无”是空串。</summary>
+    public string Target => DraftId ?? Id;
+}
+
 /// <summary>外观页的场景主题：底板、投影和文字颜色由数据文件决定，见 core/render/themes/README.md。</summary>
 public sealed partial class AppearanceViewModel
 {
     private const string NoScene = "无";
 
-    private IReadOnlyList<SceneThemeInfo> _scenes = Array.Empty<SceneThemeInfo>();
+    private IReadOnlyList<SceneEntry> _scenes = new[] { new SceneEntry("", NoScene, null, false) };
 
+    /// <summary>每一项的显示名称，第一项是“无”。</summary>
     [ObservableProperty]
     private IReadOnlyList<string> _sceneChoices = new[] { NoScene };
 
-    /// <summary>重建下拉项。当前主题的文件不在了也保留一项，免得悄悄改掉用户的选择。</summary>
+    /// <summary>重建列表。当前主题的文件不在了也保留一项，免得悄悄改掉用户的选择。</summary>
     private void RebuildSceneChoices()
     {
         string current = T("scene_theme");
-        var list = SceneThemes.List(UserDir).Where(t => !_droppedScenes.Contains(t.Id) && !_unsavedScenes.ContainsKey(t.Id)).ToList();
-        if (_unsavedScenes.Count > 0)
-        {
-            list.AddRange(_unsavedScenes.Select(s => SceneThemes.Read(s.Value, s.Key)));
-            list = list.OrderBy(t => t.Name, StringComparer.CurrentCulture).ToList();
-        }
-        if (current.Length > 0 && !list.Any(t => t.Id.Equals(current, StringComparison.OrdinalIgnoreCase)))
-        {
-            list.Add(new(current, current));
-        }
+        List<SceneThemeInfo> all = SceneThemes.List(UserDir).Where(t => !_droppedScenes.Contains(t.Id) && !_unsavedScenes.ContainsKey(t.Id))
+            .Concat(_unsavedScenes.Select(s => SceneThemes.Read(s.Value, s.Key))).OrderBy(t => t.Name, StringComparer.CurrentCulture).ToList();
+        ILookup<bool, SceneThemeInfo> kinds = all.ToLookup(t => SceneDocument.Identify(t.Id).Owner == SceneOwner.Draft);
+        var drafts = kinds[true].ToDictionary(t => SceneDocument.Identify(t.Id).BaseId, StringComparer.OrdinalIgnoreCase);
+        string? DraftOf(string id) => drafts.Remove(id, out SceneThemeInfo? d) ? d.Id : null;
+
+        var list = new List<SceneEntry> { new("", NoScene, DraftOf(SceneDocument.BlankId), false) };
+        list.AddRange(kinds[false].Select(t => new SceneEntry(t.Id, t.Name, DraftOf(t.Id), SceneDocument.Identify(t.Id).Owner == SceneOwner.Own)));
+        list.AddRange(drafts.Values.Select(t => new SceneEntry(t.Id, t.Name, null, true)));   // 原来的场景已经不在了
+        if (current.Length > 0 && !list.Any(e => Uses(e, current))) list.Add(new(current, current, null, false));
         if (!list.SequenceEqual(_scenes))
         {
             _scenes = list;
-            SceneChoices = list.Select(t => t.Name).Prepend(NoScene).ToList();
+            SceneChoices = list.Select(t => t.Label).ToList();
         }
         OnPropertyChanged(nameof(SceneIndex));
+        NotifySceneActions();
     }
+
+    private static bool Uses(SceneEntry e, string id) =>
+        e.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || e.DraftId?.Equals(id, StringComparison.OrdinalIgnoreCase) == true;
 
     public int SceneIndex
     {
@@ -43,21 +57,21 @@ public sealed partial class AppearanceViewModel
             string current = T("scene_theme");
             for (int i = 0; i < _scenes.Count; ++i)
             {
-                if (_scenes[i].Id.Equals(current, StringComparison.OrdinalIgnoreCase)) return i + 1;
+                if (Uses(_scenes[i], current)) return i;
             }
             return 0;
         }
         set
         {
             // 下拉框换列表时会短暂给 -1
-            if (value < 0 || value > _scenes.Count || value == SceneIndex) return;
+            if (value < 0 || value >= _scenes.Count || value == SceneIndex) return;
             SetX("scene_custom_colors", false, save: false);   // 换了场景就先用它自己的颜色
-            SetX("scene_theme", value == 0 ? "" : _scenes[value - 1].Id);
+            SetX("scene_theme", _scenes[value].Target);
         }
     }
 
-    /// <summary>下拉框和资源库里第 index 项对应的主题，第一项“无”是空串。</summary>
-    public string SceneIdAt(int index) => index > 0 && index <= _scenes.Count ? _scenes[index - 1].Id : "";
+    /// <summary>第 index 项。</summary>
+    public SceneEntry? SceneAt(int index) => index >= 0 && index < _scenes.Count ? _scenes[index] : null;
 
     public string SceneSummary => SceneChoices[SceneIndex];
 
@@ -88,7 +102,7 @@ public sealed partial class AppearanceViewModel
     {
         get
         {
-            if (_scene is not { } s) return SceneIndex is > 0 and int i ? _scenes[i - 1] : null;
+            if (_scene is not { } s) return T("scene_theme") is { Length: > 0 } id ? new(id, id) : null;
             if (_sceneInfo is not { } known || !ReferenceEquals(known.Text, s.Text)) _sceneInfo = known = (s.Text, SceneThemes.Read(s.Text, s.Id));
             return known.Info;
         }
@@ -223,7 +237,7 @@ public sealed partial class AppearanceViewModel
         SyncScene();
         NotifyWhole();
         OnPropertyChanged(nameof(SceneEditable));
-        OnPropertyChanged(nameof(SceneIsOwn));
+        NotifySceneActions();
         RebuildStructure();
         OnPropertyChanged(nameof(SceneActive));
         OnPropertyChanged(nameof(SceneInactive));

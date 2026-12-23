@@ -1,6 +1,6 @@
 import Foundation
 
-/// 场景文件用的 JSON：键的顺序和数字的写法照原样保留，只有改过的地方会变
+/// 场景文件和共享外观配置用的 JSON：键的顺序和数字的写法照原样保留
 enum SceneJSON: Equatable, Sendable {
     case null
     case bool(Bool)

@@ -994,6 +994,29 @@ void DrawPanelBorder(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* b
   SafeRelease(path);
 }
 
+void FillSegmentedStroke(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* brush,
+                         suzu::render::SegmentedStroke stroke, const D2D1_RECT_F& rc, float radius,
+                         float scale) {
+  for (float& w : stroke.sides) w *= scale;
+  for (float& w : stroke.corners) w *= scale;
+  const auto loops = suzu::render::BuildSegmentedStroke(
+      suzu::render::RectF{rc.left, rc.top, rc.right, rc.bottom}, radius, false, stroke);
+  if (factory == nullptr || loops.empty()) return;
+  ID2D1PathGeometry* path = nullptr;
+  ID2D1GeometrySink* sink = nullptr;
+  if (SUCCEEDED(factory->CreatePathGeometry(&path)) && SUCCEEDED(path->Open(&sink))) {
+    sink->SetFillMode(D2D1_FILL_MODE_WINDING);
+    for (const auto& loop : loops) {
+      sink->BeginFigure(D2D1::Point2F(loop[0].x, loop[0].y), D2D1_FIGURE_BEGIN_FILLED);
+      for (size_t i = 1; i < loop.size(); ++i) sink->AddLine(D2D1::Point2F(loop[i].x, loop[i].y));
+      sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    }
+    if (SUCCEEDED(sink->Close())) rt->FillGeometry(path, brush, nullptr);
+  }
+  SafeRelease(sink);
+  SafeRelease(path);
+}
+
 PanelClip::PanelClip(ID2D1Factory* factory, ID2D1RenderTarget* rt, float w, float h,
                      float radius)
     : rt_(rt) {

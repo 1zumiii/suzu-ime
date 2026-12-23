@@ -81,11 +81,6 @@ public sealed partial class AppearanceInspector : UserControl
         if (ViewModel is { } vm && sender is TextBox box) vm.PartName = box.Text;
     }
 
-    private void SceneName_LosingFocus(UIElement sender, Microsoft.UI.Xaml.Input.LosingFocusEventArgs args)
-    {
-        if (ViewModel is { } vm && sender is TextBox box) vm.SceneName = box.Text;
-    }
-
     /// <summary>按回车即提交：把焦点移出输入框。</summary>
     private void Name_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
@@ -99,15 +94,17 @@ public sealed partial class AppearanceInspector : UserControl
 
     private void DeletePart_Click(object sender, RoutedEventArgs e) => ViewModel?.DeletePart();
 
-    private async void DeleteScene_Click(object sender, RoutedEventArgs e)
+    private void SceneMenu_Opening(object sender, object e)
     {
+        var menu = (MenuFlyout)sender;
+        menu.Items.Clear();
         if (ViewModel is not { } vm) return;
-        if (await AppDialog.ConfirmAsync(this, "删除场景",
-                $"将删除“{vm.SceneName}”，无法撤销。已存进画廊的外观不受影响。", "删除", danger: true))
-        {
-            await vm.DeleteSceneAsync();
-        }
+        foreach (MenuFlyoutItem item in SceneMenu.Items(this, vm, vm.SceneIndex)) menu.Items.Add(item);
     }
+
+    private void AddLight_Click(object sender, RoutedEventArgs e) => ViewModel?.AddMainLight();
+
+    private void RemoveLight_Click(object sender, RoutedEventArgs e) => ViewModel?.RemoveAddedLight();
 
     private void ResetSceneColors_Click(object sender, RoutedEventArgs e) => ViewModel?.ResetSceneColors();
 

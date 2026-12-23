@@ -15,6 +15,10 @@ add_library(suzu_render_core STATIC
   src/glb_loader.cpp
   src/scene_theme.cpp
   src/scene_renderer.cpp
+  src/stroke.cpp
+  src/appearance/json_edit.cpp
+  src/appearance/schema.cpp
+  src/appearance/scene_editor.cpp
 )
 
 target_include_directories(suzu_render_core PUBLIC
@@ -39,6 +43,8 @@ if(SUZU_RENDER_BUILD_TESTS)
   add_executable(suzu_render_tests
     tests/render_core_tests.cpp
     tests/scene_tests.cpp
+    tests/stroke_tests.cpp
+    tests/appearance_tests.cpp
   )
   target_link_libraries(suzu_render_tests PRIVATE suzu_render_core)
   if(MSVC)

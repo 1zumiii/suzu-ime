@@ -95,6 +95,11 @@ public static class AppearanceArchive
         }
 
         JsonObject mac = AppearanceFormat.ToMac(s, colors, names);
+        if (scene != null)
+        {
+            mac["sceneTheme"] = scene.Id;   // 草稿打包后换了编号
+            if (SceneDocument.Parse(scene.Id, scene.Text)?.MinAppVersion is { Length: > 0 } needs) mac["minAppVersion"] = needs;
+        }
         string cleanAuthor = ThemeVerification.SanitizedAuthor(author);
         if (cleanAuthor.Length > 0) mac["author"] = cleanAuthor;
         files["appearance.json"] = new UTF8Encoding(false).GetBytes(Sorted(mac).ToJsonString(new JsonSerializerOptions

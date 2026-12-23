@@ -31,6 +31,12 @@ public static class ScenePackage
             if (AppearanceSchema.IsValidFileName(name) && File.Exists(path)) models[name] = File.ReadAllBytes(path);
             else if (SceneThemes.FindAsset(userDir, name) == null) throw new AppearanceArchive.InvalidArchiveException("找不到场景所需的模型：" + name);
         }
+        // 草稿的编号只在本机有意义：按内容起一个自己场景的编号，同样的内容每次打出的包相同
+        if (scene.Owner == SceneOwner.Draft)
+        {
+            string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..6].ToLowerInvariant();
+            id = $"my-{scene.BaseId}-{hash}";
+        }
         return new(id, text, models);
     }
 
@@ -53,17 +59,17 @@ public static class ScenePackage
 
         string content = scene.TextWithoutName();
         Directory.CreateDirectory(dir);
-        foreach (string file in Directory.EnumerateFiles(dir, $"my-{scene.BaseId}-*.json"))
+        foreach (string file in Directory.EnumerateFiles(dir, $"my-{scene.BaseId}-*.json").Append(Path.Combine(dir, $"draft-{scene.BaseId}.json")).Where(File.Exists))
         {
             string id = Path.GetFileNameWithoutExtension(file);
-            if (new FileInfo(file).Length <= MaxSceneBytes && SceneDocument.Parse(id, File.ReadAllText(file)) is { IsOwn: true } have &&
-                have.TextWithoutName() == content)
+            if (new FileInfo(file).Length <= MaxSceneBytes && SceneDocument.Parse(id, File.ReadAllText(file)) is { } have &&
+                have.Owner != SceneOwner.Original && have.TextWithoutName() == content)
             {
                 return id;
             }
         }
 
-        SceneDocument own = scene.Copy(SceneThemes.List(userDir).Select(s => s.Name).ToList());
+        SceneDocument own = scene.SaveAs(SceneDocument.UniqueName(scene.Name, SceneThemes.List(userDir).Select(s => s.Name).ToList()));
         created = Path.Combine(dir, own.Id + ".json");
         File.WriteAllText(created + ".tmp", own.Text);
         File.Move(created + ".tmp", created, overwrite: true);

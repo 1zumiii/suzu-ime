@@ -241,12 +241,15 @@ enum ThemeArchive {
             guard var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? [String: Any]
             else { throw Failure.invalid }
             json["suzuThemeVersion"] = 1
+            let scene = try PackagedScene.collect(id: result.sceneTheme, in: dir)?.exported
+            if let scene { json["sceneTheme"] = scene.id }
+            if let needs = AppearanceCore.minAppVersion(result, scene: scene) { json["minAppVersion"] = needs }
             let cleanAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines)
             if !cleanAuthor.isEmpty { json["author"] = String(cleanAuthor.prefix(40)) }
             try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys])
                 .write(to: root.appendingPathComponent("appearance.json"))
             var members = ["appearance.json", "skins"]
-            if let scene = try PackagedScene.collect(id: result.sceneTheme, in: dir) {
+            if let scene {
                 try write(scene, in: root)
                 members.append(SceneFiles.directoryName)
             }

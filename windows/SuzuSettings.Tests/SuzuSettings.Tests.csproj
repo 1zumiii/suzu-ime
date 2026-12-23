@@ -17,6 +17,14 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
   </ItemGroup>
 
+  <!-- 外观的键表和编辑规则在 SuzuControl.dll 里，测试要用真的那一份：-p:SuzuControlDll=<构建目录>\SuzuControl\SuzuControl.dll -->
+  <ItemGroup>
+    <None Include="$(SuzuControlDll)" Link="SuzuControl.dll" CopyToOutputDirectory="PreserveNewest" Condition="'$(SuzuControlDll)' != ''" />
+  </ItemGroup>
+  <Target Name="RequireSuzuControl" BeforeTargets="BeforeBuild" Condition="'$(SuzuControlDll)' == '' Or !Exists('$(SuzuControlDll)')">
+    <Error Text="请用 -p:SuzuControlDll=… 指定构建好的 SuzuControl.dll（x64）" />
+  </Target>
+
   <ItemGroup>
     <Compile Include="..\SuzuSettings\ControlClient.cs" Link="Linked\ControlClient.cs" />
     <Compile Include="..\SuzuSettings\Models\**\*.cs" Link="Linked\Models\%(Filename)%(Extension)" />
@@ -24,6 +32,8 @@
     <Compile Include="..\SuzuSettings\Services\ISettingsService.cs" Link="Linked\Services\ISettingsService.cs" />
     <Compile Include="..\SuzuSettings\Services\ShellServices.cs" Link="Linked\Services\ShellServices.cs" />
     <Compile Include="..\SuzuSettings\Services\SettingsService.cs" Link="Linked\Services\SettingsService.cs" />
+    <Compile Include="..\SuzuSettings\Services\AppearanceCore.cs" Link="Linked\Services\AppearanceCore.cs" />
+    <Compile Include="..\SuzuSettings\Services\DiagnosticsBundle.cs" Link="Linked\Services\DiagnosticsBundle.cs" />
     <Compile Include="..\SuzuSettings\Services\AppearanceFormat.cs" Link="Linked\Services\AppearanceFormat.cs" />
     <Compile Include="..\SuzuSettings\Services\AppearanceArchive.cs" Link="Linked\Services\AppearanceArchive.cs" />
     <Compile Include="..\SuzuSettings\Services\RimeKeyNames.cs" Link="Linked\Services\RimeKeyNames.cs" />

@@ -128,28 +128,9 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
     }
     // 外观单独一把锁，不和导入词库、安装模型这类长操作共用 write_io_mu_
     std::lock_guard<std::mutex> write_lock(appearance_mu_);
-    const std::string prev_json = ReadAppearanceJson(ctx_.user_dir_utf8);
     out_status = WriteAppearanceJson(ctx_.user_dir_utf8, payload_json, out_result_json);
-    if (out_status == SUZU_OK) {
-      JsonKV prev_kv, next_kv;
-      std::string err1, err2;
-      int prev_ps = 5, next_ps = 5;
-      if (suzu::input::json::parse_flat_object(prev_json, &prev_kv, &err1)) {
-        if (const auto* v = FindField(prev_kv, "page_size");
-            v && v->kind == suzu::input::json::Value::Number) {
-          prev_ps = static_cast<int>(v->num);
-        }
-      }
-      const std::string next_json = ReadAppearanceJson(ctx_.user_dir_utf8);
-      if (suzu::input::json::parse_flat_object(next_json, &next_kv, &err2)) {
-        if (const auto* v = FindField(next_kv, "page_size");
-            v && v->kind == suzu::input::json::Value::Number) {
-          next_ps = static_cast<int>(v->num);
-        }
-      }
-      if (next_ps != prev_ps) {
-        out_request_deploy = true;
-      }
+    if (const auto* api = bridge_.management_api(); out_status == SUZU_OK && api != nullptr) {
+      out_request_deploy = ApplyPageSize(ctx_.user_dir_utf8, api->settings_write_json, api->string_free);
     }
     return;
   }
@@ -628,49 +609,6 @@ void ControlDispatcher::DispatchOnQueue(const std::string& action,
         << ",\"diagnostics\":" << (diag_json.empty() ? "{}" : diag_json)
         << "}";
     out_result_json = oss.str();
-    return;
-  }
-
-  if (action == "appearance.read") {
-    out_result_json = ReadAppearanceJson(ctx_.user_dir_utf8);
-    return;
-  }
-
-  if (action == "appearance.write") {
-    if (!ctx_.is_writer) {
-      out_status = SUZU_E_VALIDATION;
-      out_result_json = "{\"error\":\"当前会话为只读实例，无法写入外观设置\"}";
-      return;
-    }
-    const std::string prev_json = ReadAppearanceJson(ctx_.user_dir_utf8);
-    out_status = WriteAppearanceJson(ctx_.user_dir_utf8, payload_json, out_result_json);
-    if (out_status == SUZU_OK && core != nullptr && api != nullptr &&
-        api->deploy != nullptr) {
-      JsonKV prev_kv, next_kv;
-      std::string err1, err2;
-      int prev_ps = 5, next_ps = 5;
-      if (suzu::input::json::parse_flat_object(prev_json, &prev_kv, &err1)) {
-        if (const auto* v = FindField(prev_kv, "page_size");
-            v && v->kind == suzu::input::json::Value::Number) {
-          prev_ps = static_cast<int>(v->num);
-        }
-      }
-      const std::string next_json = ReadAppearanceJson(ctx_.user_dir_utf8);
-      if (suzu::input::json::parse_flat_object(next_json, &next_kv, &err2)) {
-        if (const auto* v = FindField(next_kv, "page_size");
-            v && v->kind == suzu::input::json::Value::Number) {
-          next_ps = static_cast<int>(v->num);
-        }
-      }
-      if (next_ps != prev_ps) {
-        (void)api->deploy(core, false);
-      }
-    }
-    return;
-  }
-
-  if (action.rfind("skin.", 0) == 0) {
-    DispatchSkin(action, payload_json, out_status, out_result_json);
     return;
   }
 

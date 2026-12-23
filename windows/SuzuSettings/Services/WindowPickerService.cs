@@ -29,6 +29,9 @@ public sealed class WindowPickerService : IPickerService
     public Task<string?> PickBackupSaveFileAsync(string suggestedName) =>
         SaveAsync("导出设置备份", "backup", Path.GetFileNameWithoutExtension(suggestedName), "Suzu 设置备份", ".json");
 
+    public Task<string?> PickDiagnosticsSaveFileAsync(string suggestedName) =>
+        SaveAsync("导出诊断日志", "diagnostics", suggestedName, "ZIP 压缩包", ".zip");
+
     public Task<string?> PickBackupOpenFileAsync() =>
         OpenAsync("导入设置备份", "backup", ("Suzu 设置备份", new[] { ".json" }));
 

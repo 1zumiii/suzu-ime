@@ -552,7 +552,7 @@ std::string describe_json(const DeviceAvailability & av, const Profile & p) {
     std::string o = "[";
     bool first = true;
     for (const Field & f : kFields) {
-        if (!on_platform(f, p)) continue;
+        if (unlisted(f) || !on_platform(f, p)) continue;
         if (std::find(av.hidden.begin(), av.hidden.end(), f.path) != av.hidden.end()) continue;
         const char * help = f.help;
         bool available = true;
@@ -618,6 +618,7 @@ SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json, 
     std::string o = "{";
     bool first = true;
     for (const Field & f : kFields) {
+        if (unlisted(f)) continue;
         SettingVal v = default_val(f, p);
         if (auto it = over.find(f.path); it != over.end()) v = it->second;
         else if (auto it2 = eff.find(f.path); it2 != eff.end()) v = it2->second;

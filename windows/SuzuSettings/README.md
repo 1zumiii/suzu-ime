@@ -23,4 +23,4 @@ SuzuSettings.exe --probe-control \\.\pipe\<pipe_name>
 - `ViewModels/`：`ShellViewModel`（忙碌、反馈条、服务状态、导航）及各页面视图模型，不引用任何 WinUI 类型。
 - `Pages/`、`Views/`：XAML 页面用 `x:Bind` 绑定到视图模型；`Views/` 放 x:Bind 函数与模板选择器。
 - 组合根在 `App.xaml.cs`，没有 DI 容器。
-- 单元测试在 `windows/SuzuSettings.Tests`（`dotnet test`），直接链接上述无界面源文件，使用假的 `ISettingsService`。
+- 单元测试在 `windows/SuzuSettings.Tests`（`dotnet test -p:SuzuControlDll=<构建目录>\SuzuControl\SuzuControl.dll`），直接链接上述无界面源文件，使用假的 `ISettingsService`。

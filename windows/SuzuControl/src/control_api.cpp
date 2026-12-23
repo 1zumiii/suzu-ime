@@ -19,6 +19,8 @@
 #include <suzu/win/transport/pipe_client.h>
 #include <suzu/win/transport/pipe_endpoint.h>
 
+#include "suzu/appearance/appearance.h"
+
 namespace {
 
 using namespace suzu::win::protocol;
@@ -394,6 +396,15 @@ int32_t suzu_win_control_check_model(const uint8_t* data, int32_t size, char* ou
     return SUZU_CONTROL_INVALID_ARGUMENT;
   } catch (...) {
     return SUZU_CONTROL_INTERNAL_ERROR;
+  }
+}
+
+char* suzu_win_control_appearance(const char* method_utf8, const char* args_json_utf8) {
+  try {
+    return DupString(suzu::appearance::Call(method_utf8 != nullptr ? method_utf8 : "",
+                                            args_json_utf8 != nullptr ? args_json_utf8 : "{}"));
+  } catch (...) {
+    return nullptr;
   }
 }
 

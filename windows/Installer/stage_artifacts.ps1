@@ -220,7 +220,7 @@ if ($RimeConfigDir) {
   if (Test-Path $customYaml) {
     Copy-Item -Path $customYaml -Destination (Join-Path $shareDir "suzu_rime_ice.yaml") -Force
   }
-  # Wire suzu_rime_ice -> suzu_pack -> rime_ice.custom -> suzu_settings -> suzu_appearance -> suzu_dicts -> suzu_grammar
+  # Wire suzu_rime_ice -> suzu_pack -> rime_ice.custom -> suzu_settings -> suzu_dicts -> suzu_grammar
   # into rime_ice.schema.yaml. suzu_dicts holds translator/packs for user-imported dictionaries (written by the input core, ime-151).
   $schemaPath = Join-Path $shareDir "rime_ice.schema.yaml"
   if (Test-Path $schemaPath) {
@@ -235,7 +235,6 @@ if ($RimeConfigDir) {
         $outLines.Add('  - suzu_pack:/patch?')
         $outLines.Add('  - rime_ice.custom:/patch?')
         $outLines.Add('  - suzu_settings:/patch?')
-        $outLines.Add('  - suzu_appearance:/patch?')
         $outLines.Add('  - suzu_dicts:/patch?')
         $outLines.Add('  - suzu_grammar:/patch?')
         $inPatch = $true
@@ -255,7 +254,6 @@ if ($RimeConfigDir) {
       $outLines.Add('  - suzu_pack:/patch?')
       $outLines.Add('  - rime_ice.custom:/patch?')
       $outLines.Add('  - suzu_settings:/patch?')
-      $outLines.Add('  - suzu_appearance:/patch?')
       $outLines.Add('  - suzu_dicts:/patch?')
       $outLines.Add('  - suzu_grammar:/patch?')
     }

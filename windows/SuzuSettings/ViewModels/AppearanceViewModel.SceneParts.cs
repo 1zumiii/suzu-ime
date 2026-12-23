@@ -6,7 +6,7 @@ using SuzuSettings.Services;
 namespace SuzuSettings.ViewModels;
 
 /// <summary>
-/// 场景里的灯光、模型、光环和光晕。改动写进场景文件；内置场景第一次改动时自动另存一份自己的，之后都改这一份。
+/// 场景里的灯光、模型、光环和光晕。自己保存的场景直接改；内置的和别人的只读，改动存成一份草稿（见 AppearanceViewModel.SceneDrafts.cs）。
 /// </summary>
 public sealed partial class AppearanceViewModel
 {
@@ -16,7 +16,7 @@ public sealed partial class AppearanceViewModel
     /// <summary>改过、还没写进文件的场景：编号到内容。随外观一起保存。</summary>
     private readonly Dictionary<string, string> _unsavedScenes = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>这次打开后另存出来的。撤销到另存之前时一并删掉，不在资源库里留下没用过的场景。</summary>
+    /// <summary>这次打开后新建、另存出来的。撤销到那之前时一并删掉，不在资源库里留下没用过的场景。</summary>
     private readonly HashSet<string> _createdScenes = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _droppedScenes = new(StringComparer.OrdinalIgnoreCase);
 
@@ -25,11 +25,8 @@ public sealed partial class AppearanceViewModel
     /// <summary>可以改场景里的部件。</summary>
     public bool SceneEditable => SceneActive && CanChangeTheme && _scene != null && ScenesDir != null;
 
-    /// <summary>当前是自己的场景，可以改名和删除。</summary>
-    public bool SceneIsOwn => SceneActive && _scene?.IsOwn == true;
-
-    /// <summary>给预览用的场景内容，让还没保存的改动立即显示。不是自己的场景时为空。</summary>
-    public (string Id, string Text) SceneDraft => _scene is { IsOwn: true } s ? (s.Id, s.Text) : ("", "");
+    /// <summary>给预览用的场景内容，让还没保存的改动立即显示。没有改过的只读场景为空。</summary>
+    public (string Id, string Text) SceneDraft => _scene is { } s && s.Owner != SceneOwner.Original ? (s.Id, s.Text) : ("", "");
 
     public string SceneName
     {
@@ -80,67 +77,6 @@ public sealed partial class AppearanceViewModel
         }
     }
 
-    /// <summary>改当前场景。不是自己的先另存一份并换上；配色等其他设置不变。</summary>
-    private void EditScene(Action<SceneDocument> change)
-    {
-        if (!_loaded) return;
-        if (SceneStartable)
-        {
-            StartScene(change);
-            return;
-        }
-        if (!SceneEditable) return;
-        if (!_scene!.IsOwn)
-        {
-            AdoptScene(_scene.Fork(SceneNames()), change);
-        }
-        else
-        {
-            change(_scene);
-            _unsavedScenes[_scene.Id] = _scene.Text;
-        }
-        ScheduleSave();
-    }
-
-    private List<string> SceneNames() => _scenes.Select(s => s.Name).ToList();
-
-    /// <summary>换上一份刚另存出来的场景。</summary>
-    private void AdoptScene(SceneDocument own, Action<SceneDocument> change)
-    {
-        _scene = own;
-        _createdScenes.Add(own.Id);
-        change(own);
-        _unsavedScenes[own.Id] = own.Text;
-        SetX("scene_theme", own.Id, save: false);
-        RebuildSceneChoices();
-        NotifyScene();
-        OnPropertyChanged(nameof(SceneSummary));
-        OnPropertyChanged(nameof(SceneName));
-    }
-
-    /// <summary>没有选场景，但可以从当前的候选框起一份。</summary>
-    private bool SceneStartable => _loaded && CanChangeTheme && ScenesDir != null && T("scene_theme").Length == 0;
-
-    /// <summary>新建一份空白场景：只有原版候选框，颜色跟随当前配色，样子和普通样式一样。</summary>
-    public void NewScene()
-    {
-        if (!_loaded || !CanChangeTheme || ScenesDir == null) return;
-        StartScene(_ => { });
-        Select(new(CanvasElement.Scene));
-    }
-
-    private void StartScene(Action<SceneDocument> change)
-    {
-        double border = BorderPerSide ? BorderSides.Max(N) : BorderWidth;
-        var look = new BlankLook(border, BorderColor, T("shadow_mode") != "none", HighlightShadow);
-        SetX("scene_custom_colors", false, save: false);
-        AdoptScene(SceneDocument.Blank(look, SceneNames()), change);
-        NotifyScenePart();
-        ScheduleSave();
-        if (HasBackground && DecorationsEnabled)
-            Feedback.Show(FeedbackSeverity.Informational, "已新建场景", "背景图片在场景里不显示。撤销即可回到原来的样子。");
-    }
-
     /// <summary>保存外观，先写它引用的场景文件：反过来的话，候选窗会短暂找不到场景。</summary>
     private async Task<(bool Ok, string? Error)> SaveLookAsync(Models.AppearanceSettings settings)
     {
@@ -168,6 +104,7 @@ public sealed partial class AppearanceViewModel
             if (ScenesDir is not { } dir) break;
             await Task.Run(() => WriteScene(dir, id, text));
             if (_unsavedScenes.TryGetValue(id, out string? now) && ReferenceEquals(now, text)) _unsavedScenes.Remove(id);
+            SceneWritten?.Invoke(id);
         }
     }
 
@@ -197,20 +134,6 @@ public sealed partial class AppearanceViewModel
         {
             // 删不掉只是资源库里多一项，用户可以再删
         }
-    }
-
-    /// <summary>删掉当前这份自己的场景，换回它原来的场景。</summary>
-    public async Task DeleteSceneAsync()
-    {
-        if (!SceneIsOwn || !SceneEditable) return;
-        string id = _scene!.Id, back = _scene.BaseId;
-        SetX("scene_theme", _scenes.Any(s => s.Id.Equals(back, StringComparison.OrdinalIgnoreCase)) ? back : "", save: false);
-        _unsavedScenes.Remove(id);
-        if (!await SaveNowAsync()) return;
-        DeleteSceneFile(id);
-        ResetHistory();   // 撤销记录里还引用着删掉的场景
-        PruneModels();
-        RebuildSceneChoices();
     }
 
     // ---------------------------------------------------------------- 选中的部件

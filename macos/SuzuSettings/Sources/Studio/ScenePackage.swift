@@ -120,6 +120,16 @@ struct PackagedScene: Sendable {
         return scene
     }
 
+    /// 打进外观包时用的编号。草稿的编号只在本机有意义，按内容起一个自己场景的编号，同样的内容每次打出的包相同
+    var exported: PackagedScene {
+        let identity = SceneIdentity(id)
+        guard identity.owner == .draft else { return self }
+        let hash = SHA256.hash(data: raw).prefix(3).map { String(format: "%02x", $0) }.joined()
+        return PackagedScene(id: "my-\(identity.baseID)-\(hash)", raw: raw, models: models)
+    }
+
+    private init(id: String, raw: Data, models: [String: Data]) { (self.id, self.raw, self.models) = (id, raw, models) }
+
     /// 装进用户目录，返回编号。总是存成自己的一份，不会盖掉内置的或已有的场景；已经有内容相同的（只是改过名也算）就直接用，
     /// 反复应用同一个外观不会越存越多。created 是这次新写的场景文件，供后续步骤失败时清理
     func install(in userDataDir: URL) throws -> (id: String, created: URL?) {
@@ -134,16 +144,16 @@ struct PackagedScene: Sendable {
             }
         }
         let content = scene.textWithoutName
-        let prefix = "my-\(scene.baseID)-"
+        let prefix = "my-\(scene.baseID)-", draft = "draft-\(scene.baseID).json"
         for file in ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).sorted()
-        where file.hasPrefix(prefix) && file.hasSuffix(".json") {
+        where file == draft || (file.hasPrefix(prefix) && file.hasSuffix(".json")) {
             let id = String(file.dropLast(5))
             if let raw = SceneFiles.read(dir.appendingPathComponent(file), limit: SceneFiles.maxThemeBytes),
-               let have = SceneDocument(id: id, text: String(decoding: raw, as: UTF8.self)), have.isOwn, have.textWithoutName == content {
+               let have = SceneDocument(id: id, text: String(decoding: raw, as: UTF8.self)), have.owner != .original, have.textWithoutName == content {
                 return (id, nil)
             }
         }
-        let own = scene.duplicate(taken: SceneThemeInfo.list(userDataDir: userDataDir).map(\.name))
+        let own = scene.saved(as: SceneDocument.uniqueName(scene.name, taken: SceneThemeInfo.list(userDataDir: userDataDir).map(\.name)))
         return (own.id, try own.write(in: dir))
     }
 }

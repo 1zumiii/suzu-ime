@@ -200,6 +200,22 @@ class ThemeReader {
     return Keys(*p, at, {"amount", "period", "phase"}) && Num(*p, at, "amount", 0, 1, out.amount, true) &&
            Num(*p, at, "period", 0.5f, 600, out.period_s, true) && Deg(*p, at, "phase", out.phase);
   }
+  // 四边和四角分别设置
+  bool Segments(const Value& o, const std::string& where, SceneOutline& line) {
+    const Value* v = o.Find("segments");
+    if (v == nullptr) return true;
+    const std::string at = where + ".segments";
+    auto four = [&](const char* key, float hi, std::array<float, 4>& out) {
+      const std::array<float, 2> range{0.0f, hi};
+      return Nums<4>(*v, at, key, {{range, range, range, range}}, {&out[0], &out[1], &out[2], &out[3]});
+    };
+    line.segmented = true;
+    line.stroke.sides.fill(line.width);
+    line.stroke.corners.fill(line.width);
+    return Keys(*v, at, {"sides", "corners", "spans", "caps"}) && four("sides", 8, line.stroke.sides) &&
+           four("corners", 8, line.stroke.corners) && four("spans", 1, line.stroke.spans) &&
+           Choice(*v, at, "caps", "flat", "round", line.stroke.round);
+  }
   bool Outline(const Value& o, const std::string& where, SceneSlot& slot) {
     const Value* v = o.Find("outline");
     if (v == nullptr) return true;
@@ -207,9 +223,9 @@ class ThemeReader {
     SceneOutline& line = slot.outline;
     line.width = 1.0f;
     const Value* colors = v->Find("colors");
-    if (!Keys(*v, at, {"width", "opacity", "colors", "angle", "speed"}) || !Num(*v, at, "width", 0, 8, line.width) ||
+    if (!Keys(*v, at, {"width", "opacity", "colors", "angle", "speed", "segments"}) || !Num(*v, at, "width", 0, 8, line.width) ||
         !Num(*v, at, "opacity", 0, 1, line.opacity) || !Deg(*v, at, "angle", line.angle) ||
-        !Deg(*v, at, "speed", slot.outline_speed)) {
+        !Deg(*v, at, "speed", slot.outline_speed) || !Segments(*v, at, line)) {
       return false;
     }
     if (colors == nullptr || !colors->Is(Value::Kind::kArray) || colors->array.empty() ||
@@ -689,6 +705,8 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     e.material.dot_radius *= s;
     e.outline = slot.outline;
     e.outline.width *= s;
+    for (float& w : e.outline.stroke.sides) w *= s;
+    for (float& w : e.outline.stroke.corners) w *= s;
     e.outline.angle = Turned(slot.outline.angle, slot.outline_speed, elapsed_s);
     sc.elements.push_back(e);
   };

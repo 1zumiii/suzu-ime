@@ -29,6 +29,7 @@ public sealed partial class AppearanceViewModel
     public void Select(CanvasTarget target)
     {
         if (target == Selected) return;
+        NoteLight(null);
         bool samePage = target.Element == SelectedElement;
         if (target.Element == CanvasElement.ScenePart)
         {
@@ -65,13 +66,16 @@ public sealed partial class AppearanceViewModel
 
     private const int MaxHistory = 100;
 
-    /// <summary>某一时刻的外观，连同自己改出来的场景的内容；用的不是自己的场景时 Scene 为空。</summary>
-    private sealed record LookState(AppearanceSettings Settings, string Scene)
+    /// <summary>
+    /// 某一时刻的外观，连同自己改出来的场景的内容；用的是没改过的只读场景时 Scene 为空。
+    /// Drafted：当时这个场景（或它的来源）有没有草稿。
+    /// </summary>
+    private sealed record LookState(AppearanceSettings Settings, string Scene, bool Drafted)
     {
         public string SceneId => Settings.Extras.Text("scene_theme");
     }
 
-    private LookState CurrentLook() => new(ToSettings(), SceneDraft.Text);
+    private LookState CurrentLook() => new(ToSettings(), SceneDraft.Text, DraftExists(DraftIdFor(T("scene_theme"))));
 
     private readonly List<LookState> _undo = new();
     private readonly List<LookState> _redo = new();
@@ -96,7 +100,7 @@ public sealed partial class AppearanceViewModel
         LookState target = from[^1], now = CurrentLook();
         from.RemoveAt(from.Count - 1);
         to.Add(now);
-        // 退到另存之前：那份场景没人用了，保存时删掉；重做时再写回来
+        // 退到新建、另存之前：那份场景没人用了，保存时删掉；重做时再写回来
         if (_createdScenes.Contains(now.SceneId) && target.SceneId != now.SceneId && _undo.All(l => l.SceneId != now.SceneId))
         {
             _droppedScenes.Add(now.SceneId);
@@ -107,6 +111,7 @@ public sealed partial class AppearanceViewModel
             _droppedScenes.Remove(target.SceneId);
             _unsavedScenes[target.SceneId] = target.Scene;
         }
+        if (!target.Drafted) DropScene(DraftIdFor(target.SceneId));
         ApplySettings(target.Settings);
         _settled = CurrentLook();
         NotifyHistory();

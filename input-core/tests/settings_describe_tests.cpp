@@ -40,6 +40,19 @@ void test_settings_describe_and_read() {
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
     CHECK_EQ(n, (size_t)46);
+    // 每页候选数由 Windows 外观页改，能写、不列出
+    CHECK(d.find("menu/page_size") == std::string::npos);
+    {
+        const fs::path user = fs::temp_directory_path() / "suzu_page_size";
+        fs::remove_all(user);
+        fs::create_directories(user);
+        std::string err;
+        CHECK_EQ(settings::write_json(user.u8string(), R"({"menu/page_size":7})", &err), SUZU_OK);
+        std::ifstream f(user / "suzu_settings.yaml", std::ios::binary);
+        const std::string yaml((std::istreambuf_iterator<char>(f)), {});
+        CHECK(yaml.find("\"menu/page_size\": 7\n") != std::string::npos);   // Windows 服务端按这一行判断有没有变
+        CHECK_EQ(settings::write_json(user.u8string(), R"({"menu/page_size":12})", &err), SUZU_E_VALIDATION);
+    }
     // 只在一端有的字段：快捷键、崩溃保护、中英混输只在桌面端，选错修正提示与九键拼音只在 Android；其余三端共用
     {
         const std::string a = settings::describe_json({}, settings::kAndroid);

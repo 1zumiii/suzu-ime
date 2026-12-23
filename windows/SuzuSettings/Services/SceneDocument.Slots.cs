@@ -1,351 +1,155 @@
 using System.Text.Json.Nodes;
+using SuzuSettings.Models;
 
 namespace SuzuSettings.Services;
 
-/// <summary>空白场景从普通样式接过来的描边和阴影，让它和原来的候选框看上去一样。</summary>
-public sealed record BlankLook(double Border = 0, string BorderColor = "", bool Shadow = true, bool HighlightShadow = false);
+/// <summary>描边的四边（上、右、下、左）和四角（左上、右上、右下、左下）各画多粗，每条边占多长。单位 dp。</summary>
+public sealed record StrokeParts(bool Segmented, IReadOnlyList<double> Sides, IReadOnlyList<double> Corners, IReadOnlyList<double> Spans, bool Round);
 
 /// <summary>场景里的底板、选中框等形状：材质、形状、投影和描边。slot 是 slots 里的键。</summary>
 public sealed partial class SceneDocument
 {
     public const string Panel = "panel", Item = "item", Header = "header", Selected = "selected";
-    private const string BlankId = "blank";
+
+    /// <summary>空白场景的编号。它没有文件，草稿从普通样式（“无”）起。</summary>
+    public const string BlankId = "blank";
 
     /// <summary>
-    /// 一份只有原版候选框的场景：颜色跟随用户的配色和深浅色，没有灯光，没有装饰。
+    /// 一份看上去和当前普通样式一样的场景：颜色跟随用户的配色和深浅色，描边和阴影照搬，没有灯光，没有装饰。
     /// </summary>
-    public static SceneDocument Blank(BlankLook look, IReadOnlyCollection<string> takenNames)
+    public static SceneDocument Blank(AppearanceSettings look, string name)
     {
-        var root = (JsonObject)JsonNode.Parse("""
-            {
-              "version": 1, "name": "我的场景", "colors": "user",
-              "materials": {
-                "panel": { "base": "#FCFCFD", "roughness": 1 },
-                "selected": { "base": "#E0EEFF", "roughness": 1 }
-              },
-              "slots": { "panel": { "material": "panel" }, "selected": { "material": "selected" } },
-              "ambient": { "color": "#FFFFFF", "intensity": 1 }
-            }
-            """)!;
-        var blank = new SceneDocument(BlankId, root);
-        if (look.Shadow) blank.SetSlotNumber(Panel, "elevation", 5);
-        if (look.HighlightShadow) blank.SetSlotNumber(Selected, "elevation", 2);
-        if (look.Border > 0) blank.SetOutline(Panel, look.Border, look.BorderColor.Length >= 7 ? look.BorderColor[..7] : "#808894", 1);
-        else if (look.Shadow) blank.SetOutline(Panel, 1, "#808894", 0.33);   // 普通样式边上的那条细线
-        return blank.CopyAs(blank.Name, " ", takenNames);
+        JsonObject reply = AppearanceCore.Call("scene.blank", new() { ["name"] = name, ["style"] = AppearanceCore.ToObject(AppearanceFormat.ToFlat(look)!) });
+        return new(BlankId, reply["scene"]!.GetValue<string>(), (JsonObject)reply["view"]!);
     }
 
     /// <summary>颜色跟随用户的配色，而不是场景自己的。</summary>
-    public bool FollowsUserColors => _root["colors"] is JsonValue v && v.TryGetValue(out string? s) && s == "user";
+    public bool FollowsUserColors => _view["follows_user"]!.GetValue<bool>();
 
     public bool HasSlot(string slot) => Slot(slot) != null;
 
-    /// <summary>
-    /// 加上或去掉一块底板。候选卡片和输入码底板先用半透明的中性灰，深浅配色下都看得出来；
-    /// 没有整块底板时它们就是底板，改成不透明。
-    /// </summary>
-    public void SetSlot(string slot, bool on)
-    {
-        if (on == HasSlot(slot) || _root["slots"] is not JsonObject slots) return;
-        if (!on)
-        {
-            slots.Remove(slot);
-            _text = null;
-        }
-        else
-        {
-            if (_root["materials"] is not JsonObject materials) _root["materials"] = materials = new JsonObject();
-            string name = slot;
-            for (int n = 2; materials.ContainsKey(name); n++) name = slot + n;
-            Set(materials, name, slot == Panel
-                ? new JsonObject { ["base"] = "#FCFCFD", ["roughness"] = 1 }
-                : new JsonObject { ["base"] = "#808894", ["opacity"] = 0.16, ["roughness"] = 1 });
-            Set(slots, slot, new JsonObject { ["material"] = name });
-            if (slot != Panel) SetOutline(slot, 0.75, "#808894", 0.35);
-        }
-        if (HasSlot(Panel)) return;
-        foreach (string s in new[] { Item, Header })
-        {
-            if (HasSlot(s) && MaterialNumber(s, "opacity") < 0.5) SetMaterialNumber(s, "opacity", 1);
-        }
-    }
+    /// <summary>加上或去掉一块底板。</summary>
+    public void SetSlot(string slot, bool on) => Apply("slot.enable", ("slot", slot), ("on", on));
 
     // ---------------------------------------------------------------- 形状
 
-    public double SlotNumber(string slot, string key) => Read(Slot(slot), key, 0);
+    public double SlotNumber(string slot, string key) => Real(Slot(slot)?[key], -1) ?? 0;
+    public void SetSlotNumber(string slot, string key, double value) => Apply("slot.number", ("slot", slot), ("key", key), ("value", value));
 
-    public void SetSlotNumber(string slot, string key, double value)
-    {
-        if (Slot(slot) is { } o) Set(o, key, value == 0 ? null : value);
-    }
-
-    public bool IsChamfer(string slot) => Slot(slot)?["shape"] is JsonValue v && v.TryGetValue(out string? s) && s == "chamfer";
-
-    public void SetChamfer(string slot, bool on)
-    {
-        if (Slot(slot) is { } o) Set(o, "shape", on ? "chamfer" : null);
-    }
+    public bool IsChamfer(string slot) => Slot(slot)?["chamfer"]?.GetValue<bool>() == true;
+    public void SetChamfer(string slot, bool on) => Apply("slot.chamfer", ("slot", slot), ("on", on));
 
     // ---------------------------------------------------------------- 描边
 
-    public double OutlineNumber(string slot, string key, double fallback) => Read(Slot(slot)?["outline"] as JsonObject, key, fallback);
+    public double OutlineNumber(string slot, string key, double fallback) => Real(Outline(slot)?[key], -1) ?? fallback;
 
     /// <summary>描边渐变的起点和终点；只有一种颜色时相同，没有描边时为 null。</summary>
-    public (string From, string To)? OutlineColors(string slot) =>
-        Colors(slot) is { Count: > 0 } c && c[0] is JsonValue a && c[^1] is JsonValue b && a.TryGetValue(out string? from) && b.TryGetValue(out string? to)
-            ? (from, to) : null;
-
-    public void SetOutline(string slot, double width, string color, double opacity)
-    {
-        if (Slot(slot) is not { } o) return;
-        Set(o, "outline", new JsonObject { ["width"] = width, ["opacity"] = opacity, ["colors"] = new JsonArray(color) });
-    }
+    public (string From, string To)? OutlineColors(string slot) => Colors(slot) is { Count: > 0 } c ? (c[0], c[^1]) : null;
 
     /// <summary>粗细为 0 即去掉描边；原来没有时补一条浅色的。</summary>
-    public void SetOutlineWidth(string slot, double width)
-    {
-        if (Slot(slot) is not { } o) return;
-        if (width <= 0) Set(o, "outline", null);
-        else if (o["outline"] is JsonObject line) Set(line, "width", width);
-        else SetOutline(slot, width, "#A9B4C8", 0.8);
-    }
+    public void SetOutlineWidth(string slot, double width) => Apply("outline.width", ("slot", slot), ("value", width));
 
-    public void SetOutlineNumber(string slot, string key, double value)
-    {
-        if (Slot(slot)?["outline"] is JsonObject o) Set(o, key, value);
-    }
+    public void SetOutlineNumber(string slot, string key, double value) => Apply("outline.number", ("slot", slot), ("key", key), ("value", value));
 
     /// <summary>改渐变的一端，中间的颜色不动；两端相同且中间没有别的颜色时并成一种。</summary>
-    public void SetOutlineColor(string slot, bool end, string hex)
-    {
-        if (Colors(slot) is not { Count: > 0 } old || Slot(slot)?["outline"] is not JsonObject o) return;
-        List<string> all = old.Select(c => c?.GetValue<string>() ?? hex).ToList();
-        if (all.Count == 1) all.Add(all[0]);
-        all[end ? all.Count - 1 : 0] = hex;
-        if (all.Count == 2 && all[0].Equals(all[1], StringComparison.OrdinalIgnoreCase)) all.RemoveAt(1);
-        Set(o, "colors", new JsonArray(all.Select(c => (JsonNode)c).ToArray()));
-    }
+    public void SetOutlineColor(string slot, bool end, string hex) => Apply("outline.color", ("slot", slot), ("end", end), ("color", hex));
 
     /// <summary>描边是渐变：几个颜色里有不同的。</summary>
-    public bool OutlineIsGradient(string slot) =>
-        Colors(slot) is { Count: > 1 } c && c.Select(x => x?.ToString().ToUpperInvariant()).Distinct().Count() > 1;
+    public bool OutlineIsGradient(string slot) => Outline(slot)?["gradient"]?.GetValue<bool>() == true;
 
     /// <summary>描边两端之间的颜色，最多两个。</summary>
-    public IReadOnlyList<string> OutlineMiddle(string slot) =>
-        Colors(slot) is { Count: > 2 } c ? c.Skip(1).Take(c.Count - 2).Select(x => x?.ToString() ?? "#FFFFFF").ToList() : Array.Empty<string>();
+    public IReadOnlyList<string> OutlineMiddle(string slot) => Colors(slot) is { Count: > 2 } c ? c.Skip(1).SkipLast(1).ToList() : Array.Empty<string>();
 
-    public void SetOutlineMiddle(string slot, IReadOnlyList<string> middle)
+    public void SetOutlineMiddle(string slot, IReadOnlyList<string> middle) =>
+        Apply("outline.middle", ("slot", slot), ("colors", new JsonArray(middle.Select(c => (JsonNode)c).ToArray())));
+
+    private List<string>? Colors(string slot) => (Outline(slot)?["colors"] as JsonArray)?.Select(c => c!.GetValue<string>()).ToList();
+
+    /// <summary>描边的边和角；没有描边时都是 0。</summary>
+    public StrokeParts OutlineParts(string slot)
     {
-        if (OutlineColors(slot) is not { } ends || Slot(slot)?["outline"] is not JsonObject o) return;
-        Set(o, "colors", new JsonArray(middle.Take(2).Prepend(ends.From).Append(ends.To).Select(c => (JsonNode)c).ToArray()));
+        JsonObject? line = Outline(slot);
+        IReadOnlyList<double> Four(string key, double none) => Enumerable.Range(0, 4).Select(i => Real(line?[key], i) ?? none).ToList();
+        return new(line?["segmented"]?.GetValue<bool>() == true, Four("sides", 0), Four("corners", 0), Four("spans", 0.8), line?["round"]?.GetValue<bool>() == true);
     }
 
-    private JsonArray? Colors(string slot) => (Slot(slot)?["outline"] as JsonObject)?["colors"] as JsonArray;
+    public void SetOutlineSegmented(string slot, bool on) => Apply("outline.segmented", ("slot", slot), ("on", on));
+    public void SetOutlineSegment(string slot, string group, int index, double value) =>
+        Apply("outline.segment", ("slot", slot), ("group", group), ("index", index), ("value", value));
+    public void SetOutlineRound(string slot, bool on) => Apply("outline.round", ("slot", slot), ("on", on));
+    public void SetOutlineLeftBar(string slot) => Apply("outline.left_bar", ("slot", slot));
 
     // ---------------------------------------------------------------- 材质
 
-    /// <summary>没写时的取值与引擎相同。</summary>
-    public double MaterialNumber(string slot, string key) =>
-        Read(Material(slot), key, key switch { "opacity" => 1, "roughness" => 0.5, _ => 0 });
-
-    public void SetMaterialNumber(string slot, string key, double value)
-    {
-        if (OwnMaterial(slot) is { } m) Set(m, key, value);
-    }
+    public double MaterialNumber(string slot, string key) => Real(Material(slot)?[key], -1) ?? (key == "opacity" ? 1 : 0);
+    public void SetMaterialNumber(string slot, string key, double value) => Apply("material.number", ("slot", slot), ("key", key), ("value", value));
 
     /// <summary>自发光的强度，0 为不发光。</summary>
-    public double Glow(string slot) =>
-        Material(slot)?["emission"] is JsonObject e ? Read(e, "intensity", 1) : 0;
+    public double Glow(string slot) => Real(Material(slot)?["glow"], -1) ?? 0;
 
-    /// <summary>
-    /// 开始发光时把底色变成光的颜色、底色压暗；关掉时换回来。看上去的主色不变。
-    /// </summary>
-    public void SetGlow(string slot, double intensity)
-    {
-        if (OwnMaterial(slot) is not { } m) return;
-        var all = m["gradient"] is JsonObject g ? new[] { m, g } : new[] { m };
-        foreach (JsonObject o in all)
-        {
-            if (o["emission"] is JsonObject e)
-            {
-                if (intensity > 0) Set(e, "intensity", intensity);
-                else
-                {
-                    if (e["color"] is { } color) Set(o, "base", color.DeepClone());
-                    Set(o, "emission", null);
-                }
-            }
-            else if (intensity > 0 && o["base"] is JsonValue v && v.TryGetValue(out string? hex) && hex.Length == 7)
-            {
-                Set(o, "emission", new JsonObject { ["color"] = hex, ["intensity"] = intensity });
-                Set(o, "base", Darker(hex));
-            }
-        }
-    }
+    /// <summary>开始发光时把底色变成光的颜色、底色压暗；关掉时换回来。看上去的主色不变。</summary>
+    public void SetGlow(string slot, double intensity) => Apply("material.glow", ("slot", slot), ("value", intensity));
 
-    /// <summary>改看上去的主色：发光的材质改光的颜色，底色压暗跟着。</summary>
-    public void SetMainColor(string slot, string hex)
-    {
-        if (OwnMaterial(slot) is not { } m) return;
-        if (m["emission"] is JsonObject e) Set(e, "color", hex);
-        Set(m, "base", m["emission"] is JsonObject ? Darker(hex) : hex);
-    }
+    /// <summary>看上去的主色：发光的材质取光的颜色。</summary>
+    public string MainColor(string slot) => Material(slot)?["color"]?.GetValue<string>() ?? "#FFFFFF";
+    public void SetMainColor(string slot, string hex) => Apply("material.color", ("slot", slot), ("color", hex));
+
+    /// <summary>自发光的颜色，不发光时为 null。</summary>
+    public string? GlowColor(string slot) => Material(slot)?["glow_color"]?.GetValue<string>();
+    public void SetGlowColor(string slot, string hex) => Apply("material.glow_color", ("slot", slot), ("color", hex));
 
     /// <summary>点阵：spacing、radius、strength。</summary>
     public bool HasDots(string slot) => Material(slot)?["dots"] is JsonObject;
-    public double DotsNumber(string slot, string key) =>
-        Read(Material(slot)?["dots"] as JsonObject, key, key switch { "spacing" => 12, "radius" => 0.75, _ => 0.05 });
+    public double DotsNumber(string slot, string key) => Real((Material(slot)?["dots"] as JsonObject)?[key], -1) ?? key switch { "spacing" => 12, "radius" => 0.75, _ => 0.05 };
+    public void SetDots(string slot, bool on) => Apply("material.dots", ("slot", slot), ("on", on));
+    public void SetDotsNumber(string slot, string key, double value) => Apply("material.dots_number", ("slot", slot), ("key", key), ("value", value));
 
-    public void SetDots(string slot, bool on)
-    {
-        if (on != HasDots(slot) && OwnMaterial(slot) is { } m)
-            Set(m, "dots", on ? new JsonObject { ["spacing"] = 12, ["radius"] = 1.0, ["strength"] = 0.15 } : null);
-    }
-
-    public void SetDotsNumber(string slot, string key, double value)
-    {
-        if (HasDots(slot) && OwnMaterial(slot)?["dots"] is JsonObject d) Set(d, key, value);
-    }
-
-    /// <summary>看上去的主色：发光的材质取光的颜色。</summary>
-    public string MainColor(string slot) => GlowColor(slot) ?? Hex(Material(slot), "base") ?? "#FFFFFF";
-
-    /// <summary>自发光的颜色，不发光时为 null。</summary>
-    public string? GlowColor(string slot) => Hex(Material(slot)?["emission"] as JsonObject, "color");
-
-    public void SetGlowColor(string slot, string hex)
-    {
-        if (GlowColor(slot) != null && OwnMaterial(slot)?["emission"] is JsonObject e) Set(e, "color", hex);
-    }
-
-    /// <summary>渐变的另一端看上去的颜色和方向；没有渐变时为 null。发光的材质看到的是光的颜色。</summary>
+    /// <summary>渐变的另一端看上去的颜色和方向；没有渐变时为 null。</summary>
     public (string Color, double Angle)? Gradient(string slot) =>
-        Material(slot)?["gradient"] is JsonObject g
-            ? (Hex(g["emission"] as JsonObject, "color") ?? Hex(g, "base") ?? GlowColor(slot) ?? Hex(Material(slot), "base") ?? "#FFFFFF", Read(g, "angle", 0))
-            : null;
+        Material(slot)?["gradient"] is JsonObject g ? (g["color"]!.GetValue<string>(), g["angle"]!.GetValue<double>()) : null;
 
     /// <summary>打开渐变：另一端先用 color 压暗的颜色。</summary>
-    public void SetGradient(string slot, bool on, string color)
-    {
-        if (on == (Gradient(slot) != null) || OwnMaterial(slot) is not { } m) return;
-        Set(m, "gradient", on ? new JsonObject { ["base"] = Darker(color), ["angle"] = 90 } : null);
-        if (on) SetGradientColor(slot, Darker(color));
-    }
-
-    public void SetGradientColor(string slot, string hex)
-    {
-        if (Gradient(slot) == null || OwnMaterial(slot) is not { } m || m["gradient"] is not JsonObject g) return;
-        if (m["emission"] is JsonObject glow)
-        {
-            Set(g, "emission", new JsonObject { ["color"] = hex, ["intensity"] = Read(g["emission"] as JsonObject ?? glow, "intensity", 1) });
-            Set(g, "base", Darker(hex));
-        }
-        else
-        {
-            Set(g, "base", hex);
-        }
-    }
-
-    public void SetGradientAngle(string slot, double angle)
-    {
-        if (Gradient(slot) != null && OwnMaterial(slot)?["gradient"] is JsonObject g) Set(g, "angle", angle);
-    }
+    public void SetGradient(string slot, bool on, string color) => Apply("material.gradient", ("slot", slot), ("on", on), ("color", color));
+    public void SetGradientColor(string slot, string hex) => Apply("material.gradient_color", ("slot", slot), ("color", hex));
+    public void SetGradientAngle(string slot, double angle) => Apply("material.gradient_angle", ("slot", slot), ("value", angle));
 
     // ---------------------------------------------------------------- 整个场景
 
     /// <summary>场景要求的排版模板，空为用户的设置。</summary>
     public string Template
     {
-        get => _root["template"] is JsonValue v && v.TryGetValue(out string? s) ? s : "";
-        set => Set(_root, "template", value.Length == 0 ? null : value);
+        get => _view["template"]!.GetValue<string>();
+        set => Apply("template", ("template", value));
     }
 
     /// <summary>环境光。没写时引擎按没有环境光处理。</summary>
     public string AmbientColor
     {
-        get => Hex(_root["ambient"] as JsonObject, "color") ?? "#FFFFFF";
-        set => SetAmbient("color", value);
+        get => _view["ambient_color"]!.GetValue<string>();
+        set => Apply("ambient_color", ("color", value));
     }
 
     public double AmbientIntensity
     {
-        get => _root["ambient"] is JsonObject a ? Read(a, "intensity", 1) : 0;
-        set => SetAmbient("intensity", value);
-    }
-
-    private void SetAmbient(string key, JsonNode value)
-    {
-        if (_root["ambient"] is not JsonObject a) _root["ambient"] = a = new JsonObject { ["color"] = "#FFFFFF", ["intensity"] = 0 };
-        Set(a, key, value);
-    }
-
-    /// <summary>场景指定的文字颜色，没有指定时为 null。key 是 text 里的键。</summary>
-    public string? TextColor(string key) => Hex(_root["text"] as JsonObject, key);
-
-    public void SetTextColor(string key, string? hex)
-    {
-        if (_root["text"] is not JsonObject t)
-        {
-            if (hex == null) return;
-            _root["text"] = t = new JsonObject();
-        }
-        Set(t, key, hex);
-        if (t.Count == 0) Set(_root, "text", null);
+        get => _view["ambient"]!.GetValue<double>();
+        set => Apply("ambient", ("value", value));
     }
 
     /// <summary>泛光，0～1。</summary>
     public double Glare
     {
-        get => Read(_root, "glare", 0);
-        set => Set(_root, "glare", value > 0 ? value : null);
+        get => _view["glare"]!.GetValue<double>();
+        set => Apply("glare", ("value", value));
     }
 
-    // ---------------------------------------------------------------- 灯光
-
-    /// <summary>
-    /// 没有灯时材质看不出质感、模型没有明暗：在斜上方补一盏主灯，高光落在边缘，不盖住文字；
-    /// 环境光相应调低，总的亮度差不多。已经有灯（隐藏的也算）时不动，返回空。
-    /// </summary>
-    public ScenePartId EnsureLight()
-    {
-        if (Parts.Any(p => p.Kind == ScenePartKind.Light)) return default;
-        if (_root["ambient"] is JsonObject a && Read(a, "intensity", 1) > 0.85) Set(a, "intensity", 0.85);
-        return Append(ScenePartKind.Light, new JsonObject
-        {
-            ["name"] = "主灯", ["position"] = Numbers(0.35, -2.5, 90), ["size"] = Numbers(320, 0), ["color"] = "#FFFFFF", ["intensity"] = 1,
-        });
-    }
+    /// <summary>场景指定的文字颜色，没有指定时为 null。key 是 text 里的键。</summary>
+    public string? TextColor(string key) =>
+        (_root["text"] as JsonObject)?[key] is JsonValue v && v.TryGetValue(out string? s) && s.Length >= 7 ? s[..7] : null;
+    public void SetTextColor(string key, string? hex) => Apply("text_color", ("key", key), ("color", hex ?? ""));
 
     // ----------------------------------------------------------------
 
-    private JsonObject? Slot(string slot) => (_root["slots"] as JsonObject)?[slot] as JsonObject;
-
-    private string? MaterialName(string slot) => Slot(slot)?["material"] is JsonValue v && v.TryGetValue(out string? s) ? s : null;
-
-    private JsonObject? Material(string slot) =>
-        MaterialName(slot) is { } name ? (_root["materials"] as JsonObject)?[name] as JsonObject : null;
-
-    /// <summary>要改的材质；和别的部位共用时先分出一份，只影响这一处。</summary>
-    private JsonObject? OwnMaterial(string slot)
-    {
-        if (Material(slot) is not { } shared || _root["slots"] is not JsonObject slots) return null;
-        string name = MaterialName(slot)!;
-        if (!slots.Any(s => s.Key != slot && MaterialName(s.Key) == name)) return shared;
-        var materials = (JsonObject)_root["materials"]!;
-        string own = slot;
-        for (int n = 2; materials.ContainsKey(own); n++) own = slot + n;
-        var copy = (JsonObject)shared.DeepClone();
-        materials[own] = copy;
-        Set(Slot(slot)!, "material", own);
-        return copy;
-    }
-
-    private static double Read(JsonObject? o, string key, double fallback) =>
-        Real(o?[key]) ?? fallback;
-
-    private static string? Hex(JsonObject? o, string key) =>
-        o?[key] is JsonValue v && v.TryGetValue(out string? s) && s.Length >= 7 ? s[..7] : null;
-
-    private static string Darker(string hex) =>
-        "#" + string.Concat(Enumerable.Range(0, 3).Select(i => ((int)(Convert.ToInt32(hex.Substring(1 + i * 2, 2), 16) * 0.35)).ToString("X2")));
+    private JsonObject? Slot(string slot) => _view["slots"]![slot] as JsonObject;
+    private JsonObject? Outline(string slot) => Slot(slot)?["outline"] as JsonObject;
+    private JsonObject? Material(string slot) => Slot(slot)?["material"] as JsonObject;
 }

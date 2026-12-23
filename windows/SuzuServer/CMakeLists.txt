@@ -92,7 +92,7 @@ target_include_directories(suzu_win_server_unit_tests
     "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/src"
 )
-target_link_libraries(suzu_win_server_unit_tests PRIVATE dwrite suzu_win_pipe suzu_win_skin)
+target_link_libraries(suzu_win_server_unit_tests PRIVATE dwrite suzu_win_pipe suzu_win_skin suzu_render_core)
 if(MSVC)
   target_compile_options(suzu_win_server_unit_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()

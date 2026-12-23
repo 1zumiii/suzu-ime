@@ -268,6 +268,10 @@ enum SkinChecks {
             ?? { throw Failure(detail: "per-side border missing") }()
         try check(path.contains(CGPoint(x: 50, y: 1), using: .evenOdd) && !path.contains(CGPoint(x: 50, y: 39), using: .evenOdd)
                   && !path.contains(CGPoint(x: 50, y: 20), using: .evenOdd), "bottom border only (AppKit y up)")
+        var bar = AppearanceSettings()
+        (bar.borderSegmented, bar.borderLeft, bar.borderSpanLeft) = (true, 3, 0.6)
+        let left = PanelBorder.path(size: CGSize(width: 100, height: 40), radius: 0, insets: bar, flipped: false)!.boundingBox
+        try check(abs(left.minX) < 0.01 && abs(left.width - 3) < 0.05 && abs(left.height - 24) < 0.5 && abs(left.midY - 20) < 0.05, "left bar")
         let flipped = PanelBorder.path(size: CGSize(width: 100, height: 40), radius: 0, insets: b, flipped: true)!
         try check(flipped.contains(CGPoint(x: 50, y: 39), using: .evenOdd), "bottom border in flipped coordinates")
 

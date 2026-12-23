@@ -7,16 +7,26 @@ namespace SuzuSettings.ViewModels;
 public sealed partial class AppearanceViewModel
 {
     /// <summary>新增一个灯光、光环或光晕，放在看得见的默认位置并选中它。</summary>
-    public void AddPart(ScenePartKind kind) => AddPart(kind, s =>
-        // 空白场景的第一盏灯：连环境光一起配好，否则浅色底板上看不出变化
-        kind == ScenePartKind.Light && s.FollowsUserColors && s.EnsureLight() is { Kind: ScenePartKind.Light } first ? first : s.Add(kind));
+    public void AddPart(ScenePartKind kind)
+    {
+        double? ambient = null;
+        AddPart(kind, s =>
+            // 空白场景的第一盏灯：连环境光一起配好，否则浅色底板上看不出变化
+            kind == ScenePartKind.Light && s.FollowsUserColors && LightUp(s, ref ambient) is { Kind: ScenePartKind.Light } first ? first : s.Add(kind));
+        NoteLight(ambient);
+    }
 
     /// <summary>新增一个模型。file 是场景目录或安装目录里的 .glb 文件名。</summary>
-    public void AddModel(string file, string name) => AddPart(ScenePartKind.Model, s =>
+    public void AddModel(string file, string name)
     {
-        s.EnsureLight();
-        return s.AddModel(file, name);
-    });
+        double? ambient = null;
+        AddPart(ScenePartKind.Model, s =>
+        {
+            LightUp(s, ref ambient);
+            return s.AddModel(file, name);
+        });
+        NoteLight(ambient);
+    }
 
     /// <summary>导入一个 .glb 并放进场景。check 由引擎检查内容，返回 null 表示可用，否则是原因。</summary>
     public async Task ImportModelAsync(string path, Func<byte[], string?> check)

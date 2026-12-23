@@ -362,7 +362,9 @@ public sealed class GalleryMiniPreview : Grid
         var wLabel = new Windows.UI.Text.FontWeight { Weight = (ushort)(ownLabel > 0 ? ownLabel : textWeight) };
 
         bool borderPerSide = flat.GetValueOrDefault("border_per_side") is true;
-        bool hasBorder = borderPerSide
+        bool hasBorder = flat.GetValueOrDefault("border_segmented") is true
+            ? flat.Any(kv => kv.Value is double and > 0 && (kv.Key.StartsWith("border_corner_") || kv.Key is "border_top" or "border_right" or "border_bottom" or "border_left"))
+            : borderPerSide
             ? Num(flat, "border_top", 0) > 0 || Num(flat, "border_right", 0) > 0
               || Num(flat, "border_bottom", 0) > 0 || Num(flat, "border_left", 0) > 0
             : Num(flat, "border_width", 0) > 0;

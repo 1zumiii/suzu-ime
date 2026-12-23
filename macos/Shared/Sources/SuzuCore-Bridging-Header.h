@@ -4,3 +4,5 @@
 #include "SuzuCoreApi.h"
 // Suzu Render Core 跨端共享渲染核心 C ABI
 #include "suzu/render/c_api.h"
+// 共享外观配置：设置界面的编辑规则
+#include "suzu/appearance/c_api.h"

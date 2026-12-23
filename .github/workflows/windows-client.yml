@@ -223,7 +223,7 @@ jobs:
       - name: 运行设置程序 ViewModel 单元测试
         shell: pwsh
         run: |
-          dotnet test windows/SuzuSettings.Tests/SuzuSettings.Tests.csproj -c Release
+          dotnet test windows/SuzuSettings.Tests/SuzuSettings.Tests.csproj -c Release "-p:SuzuControlDll=$PWD/tmp/build-win-x64/SuzuControl/SuzuControl.dll"
 
       - name: 发布正式自包含 WinUI 3 设置应用（无测试 CLI 开关）与测试版设置应用
         shell: pwsh

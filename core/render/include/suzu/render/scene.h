@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "suzu/render/stroke.h"
 #include "suzu/render/types.h"
 
 namespace suzu::render {
@@ -48,6 +49,8 @@ struct SceneOutline {
   float angle = 0.0f;
   int count = 0;
   std::array<Rgba, 4> colors{};
+  bool segmented = false;    // 边和角分别设置，粗细取 stroke，不看 width
+  SegmentedStroke stroke{};
 };
 
 enum class ShapeKind : uint8_t {

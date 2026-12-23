@@ -1,7 +1,7 @@
 import AppKit
 
 /// 方寸绘境的编辑状态：选中的元素、正在编辑的场景、撤销和重做。规则与 Windows 的 AppearanceViewModel 相同。
-/// 不是自己做的场景第一次改动时自动另存一份自己的，之后都改这一份
+/// 自己保存的场景直接改；内置的和别人的只读，改动存成一份草稿，见 SceneStudio+Drafts
 @MainActor
 @Observable
 final class SceneStudio {
@@ -9,15 +9,15 @@ final class SceneStudio {
 
     init(store: SettingsStore) {
         self.store = store
-        settled = Look(settings: store.appearance, scene: "")
-        themes = SceneThemeInfo.list(userDataDir: store.userDataDir)
+        settled = Look(settings: store.appearance, scene: "", drafted: false)
         syncScene(reload: true)
+        rebuildThemes()
         settled = currentLook
         SceneModels.prune(in: scenesDir, unsaved: [])
     }
 
-    private var scenesDir: URL { SceneFiles.directory(in: store.userDataDir) }
-    private var sceneID: String { store.appearance.sceneTheme }
+    var scenesDir: URL { SceneFiles.directory(in: store.userDataDir) }
+    var sceneID: String { store.appearance.sceneTheme }
     var canChange: Bool { !store.skinBusy && !store.themeBusy }
 
     // 动画页用，见 SceneStudio+Motion
@@ -27,20 +27,48 @@ final class SceneStudio {
 
     // MARK: 可用的场景
 
-    /// 磁盘上的场景加上还没写进文件的
-    private(set) var themes: [SceneThemeInfo] = []
+    /// 资源库和下拉框里的一项。改过的只读场景仍是一项，draftID 是那份修改的编号
+    struct Entry: Identifiable, Equatable {
+        var id: String           // “无”是空串
+        var name: String
+        var draftID: String?
+        var canDelete = false
+        var info: SceneThemeInfo?    // 选中这一项时用的场景
 
-    private func rebuildThemes() {
+        var title: String { draftID == nil ? name : String(localized: "\(name) · 已修改") }
+        /// 选中这一项时用哪个场景：有修改就用修改过的
+        var target: String { draftID ?? id }
+        func uses(_ scene: String) -> Bool { scene == id || scene == draftID }
+    }
+
+    /// 第一项是“无”
+    private(set) var entries = [Entry(id: "", name: String(localized: "无"))]
+    var entry: Entry? { entries.first { $0.uses(sceneID) } }
+
+    /// 磁盘上的场景加上还没写进文件的
+    func rebuildThemes() {
         var list = SceneThemeInfo.list(userDataDir: store.userDataDir).filter { !dropped.contains($0.id) && unsaved[$0.id] == nil }
         list += unsaved.map { SceneThemeInfo(id: $0.key, text: $0.value) }
+        var drafts: [String: SceneThemeInfo] = [:], next = [Entry(id: "", name: String(localized: "无"))]
+        let known = SceneThemeInfo.sorted(list).map { ($0, SceneIdentity($0.id)) }
+        for (info, identity) in known where identity.owner == .draft { drafts[identity.baseID] = info }
+        if let d = drafts.removeValue(forKey: SceneDocument.blankID) {
+            next[0].draftID = d.id
+            next[0].info = d
+        }
+        for (info, identity) in known where identity.owner != .draft {
+            let d = drafts.removeValue(forKey: info.id)
+            next.append(Entry(id: info.id, name: info.name, draftID: d?.id, canDelete: identity.owner == .own, info: d ?? info))
+        }
+        // 原来的场景已经不在了
+        next += SceneThemeInfo.sorted(Array(drafts.values)).map { Entry(id: $0.id, name: $0.name, canDelete: true, info: $0) }
         // 当前主题的文件不在了也保留一项，免得悄悄改掉用户的选择
-        if !sceneID.isEmpty, !list.contains(where: { $0.id == sceneID }) { list.append(SceneThemeInfo(id: sceneID, name: sceneID)) }
-        list = SceneThemeInfo.sorted(list)
-        if list != themes { themes = list }
+        if !next.contains(where: { $0.uses(sceneID) }) { next.append(Entry(id: sceneID, name: sceneID, info: SceneThemeInfo(id: sceneID, name: sceneID))) }
+        if next != entries { entries = next }
     }
 
     var sceneTitle: String {
-        sceneID.isEmpty ? String(localized: "无") : scene?.name ?? themes.first { $0.id == sceneID }?.name ?? sceneID
+        entry?.title ?? sceneID
     }
 
     /// 选了场景但文件缺失或内容有误，候选框按普通样式显示。由画布的结果得知
@@ -51,7 +79,7 @@ final class SceneStudio {
 
     /// 当前场景的颜色等信息，含还没保存的改动
     private var info: SceneThemeInfo? {
-        guard let scene else { return themes.first { $0.id == sceneID } }
+        guard let scene else { return entry?.info }
         let text = scene.text
         if infoCache.text != text { infoCache = (text, SceneThemeInfo(id: scene.id, text: text)) }
         return infoCache.info
@@ -119,20 +147,22 @@ final class SceneStudio {
     // MARK: 正在编辑的场景
 
     /// 当前场景的内容；没有选场景或文件读不出来时为 nil
-    private(set) var scene: SceneDocument?
+    var scene: SceneDocument?
     /// 改过、还没写进文件的场景：编号到内容。随外观一起保存
-    @ObservationIgnored private var unsaved: [String: String] = [:]
-    /// 这次打开后另存出来的。撤销到另存之前时一并删掉，不在资源库里留下没用过的场景
-    @ObservationIgnored private var created: Set<String> = []
-    @ObservationIgnored private var dropped: Set<String> = []
+    @ObservationIgnored var unsaved: [String: String] = [:]
+    /// 这次打开后新建、另存出来的。撤销到那之前时一并删掉，不在资源库里留下没用过的场景
+    @ObservationIgnored var created: Set<String> = []
+    /// 不再要的场景：下次保存时删掉文件，在那之前撤销还能找回
+    @ObservationIgnored var dropped: Set<String> = []
 
     var editable: Bool { sceneActive && canChange && scene != nil }
     /// 没有选场景，但可以从当前的候选框起一份
     var startable: Bool { canChange && sceneID.isEmpty }
-    var isOwn: Bool { sceneActive && scene?.isOwn == true }
+    /// 当前是自己保存的场景，可以改名
+    var isOwn: Bool { sceneActive && scene?.owner == .own }
 
-    /// 给画布用的场景内容，让还没保存的改动立即显示。不是自己的场景时为 nil
-    var draft: Data? { scene.flatMap { $0.isOwn ? $0.data : nil } }
+    /// 给画布用的场景内容，让还没保存的改动立即显示。没有改过的只读场景为 nil
+    var draft: Data? { scene.flatMap { $0.owner != .original ? $0.data : nil } }
 
     /// 让 scene 跟上当前选的场景。reload 时重读文件（没保存的改动优先）
     func syncScene(reload: Bool = false) {
@@ -146,80 +176,11 @@ final class SceneStudio {
         if scene?.baseID != before?.baseID { reach = [:] }
     }
 
-    private func read(_ id: String) -> SceneDocument? {
+    func read(_ id: String) -> SceneDocument? {
         if let text = unsaved[id] { return SceneDocument(id: id, text: text) }
         return SceneFiles.find(id + ".json", in: SceneFiles.directories(store.userDataDir))
             .flatMap { SceneFiles.read($0, limit: SceneFiles.maxThemeBytes) }
             .flatMap { SceneDocument(id: id, text: String(decoding: $0, as: UTF8.self)) }
-    }
-
-    /// 改当前场景。不是自己的先另存一份并换上；配色等其他设置不变
-    func edit(_ change: (inout SceneDocument) -> Void) {
-        if startable { return start(change) }
-        guard editable, var doc = scene else { return }
-        guard doc.isOwn else { return adopt(doc.fork(taken: themes.map(\.name)), change) }
-        change(&doc)
-        guard doc.root != scene?.root else { return }
-        doc.seal()
-        scene = doc
-        unsaved[doc.id] = doc.text
-        noteEdit()
-        store.scheduleAppearanceSave()
-    }
-
-    /// 换上一份刚另存出来的场景
-    private func adopt(_ own: SceneDocument, resetColors: Bool = false, _ change: (inout SceneDocument) -> Void) {
-        var doc = own
-        change(&doc)
-        doc.seal()
-        created.insert(doc.id)
-        unsaved[doc.id] = doc.text
-        scene = doc
-        sceneFailed = false
-        store.updateAppearance {
-            $0.sceneTheme = doc.id
-            if resetColors { $0.sceneCustomColors = false }
-        }
-        rebuildThemes()
-    }
-
-    /// 新建一份空白场景：只有原版候选框，颜色跟随当前配色，样子和普通样式一样
-    func newScene() {
-        guard canChange else { return }
-        start { _ in }
-        select(.scene)
-    }
-
-    private func start(_ change: (inout SceneDocument) -> Void) {
-        let a = store.appearance, b = a.borderInsets
-        let look = BlankLook(border: max(b.top, b.right, b.bottom, b.left), borderColor: a.borderColorHex,
-                             shadow: a.shadowMode != PanelShadowMode.none.rawValue, highlightShadow: a.highlightShadow)
-        adopt(SceneDocument.blank(look, taken: themes.map(\.name)), resetColors: true, change)
-        if a.decorationsEnabled, !a.backgroundImage.isEmpty {
-            store.notice(String(localized: "已新建场景。背景图片在场景里不显示，撤销即可回到原来的样子"), .success)
-        }
-    }
-
-    var sceneName: String { scene?.name ?? "" }
-    func renameScene(_ raw: String) {
-        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isOwn, (1...40).contains(name.count), name != sceneName else { return }
-        edit { $0.name = name }
-        rebuildThemes()
-    }
-
-    /// 删掉当前这份自己的场景，换回它原来的场景
-    func deleteScene() {
-        guard isOwn, editable, let doc = scene else { return }
-        let back = themes.contains { $0.id == doc.baseID } ? doc.baseID : ""
-        store.updateAppearance { $0.sceneTheme = back }
-        unsaved[doc.id] = nil
-        guard store.saveAppearanceImmediately() else { return }
-        remove(doc.id)
-        syncScene()
-        resetHistory()   // 撤销记录里还引用着删掉的场景
-        SceneModels.prune(in: scenesDir, unsaved: Array(unsaved.values))
-        rebuildThemes()
     }
 
     // MARK: 保存
@@ -233,13 +194,13 @@ final class SceneStudio {
         }
     }
 
-    /// 外观写成功后，删掉撤销时放弃的场景
+    /// 外观写成功后，删掉放弃的场景
     func finishSave() {
         dropped.forEach(remove)
         dropped = []
     }
 
-    private func remove(_ id: String) {
+    func remove(_ id: String) {
         unsaved[id] = nil
         try? FileManager.default.removeItem(at: scenesDir.appendingPathComponent(id + ".json"))
     }
@@ -255,11 +216,15 @@ final class SceneStudio {
     func select(_ target: CanvasTarget) {
         guard target != selected else { return }
         selected = target
+        addedLight = nil
         if target.part != nil {
             linked = true
             if !sceneExpanded { sceneExpanded = true }   // 在画布上点到收起来的部件，把它露出来
         }
     }
+
+    /// 选材质、加模型时顺带放的主灯：在哪个场景里，原来的环境光。说明一直显示到选中别的元素
+    var addedLight: (scene: String, ambient: Double)?
 
     // MARK: 折叠的分组
 
@@ -270,12 +235,16 @@ final class SceneStudio {
     // 收起时标题右边写的现状
     var boardsSummary: String { Self.listed(Self.panelSlots.map { (hasBoard($0), Self.title($0)) }) }
     var textureSummary: String { Self.listed([(gradientEnabled, String(localized: "渐变")), (hasDots, String(localized: "点阵"))]) }
-    var outlineSummary: String { Self.points(value(.outlineWidth)) }
+    var outlineSummary: String { outline == nil ? Self.none : Self.summary(scene!.stroke(slot), value(.outlineWidth)) }
     var motionSummary: String { Self.listed([(pulseEnabled, String(localized: "呼吸")), (motionEnabled, String(localized: "摆动"))]) }
     var borderSummary: String {
         let a = store.appearance
-        guard a.borderPerSide else { return Self.points(a.borderWidth) }
+        guard a.borderPerSide, a.borderSegmented != true else { return Self.summary(a.stroke(.panel), a.borderWidth) }
         return max(a.borderTop, a.borderRight, a.borderBottom, a.borderLeft) > 0 ? String(localized: "四边不同") : Self.none
+    }
+    var highlightBorderSummary: String { Self.summary(store.appearance.stroke(.highlight), store.appearance.highlightStrokeWidth) }
+    private static func summary(_ p: StrokeParts, _ width: Double) -> String {
+        !p.segmented ? points(width) : p.widest > 0 ? String(localized: "边角不同") : none
     }
     var shadowSummary: String {
         switch PanelShadowMode(rawValue: store.appearance.shadowMode) ?? .system {
@@ -295,14 +264,17 @@ final class SceneStudio {
 
     // MARK: 撤销和重做
 
-    /// 某一时刻的外观，连同自己改出来的场景的内容；用的不是自己的场景时 scene 为空
-    private struct Look: Equatable { var settings: AppearanceSettings; var scene: String }
-    private var currentLook: Look { Look(settings: store.appearance, scene: scene.flatMap { $0.isOwn ? $0.text : nil } ?? "") }
+    /// 某一时刻的外观，连同自己改出来的场景的内容；用的是没改过的只读场景时 scene 为空。
+    /// drafted：当时这个场景（或它的来源）有没有草稿
+    struct Look: Equatable { var settings: AppearanceSettings; var scene: String; var drafted: Bool }
+    private var currentLook: Look {
+        Look(settings: store.appearance, scene: scene.flatMap { $0.owner != .original ? $0.text : nil } ?? "", drafted: draftExists(draftID(for: sceneID)))
+    }
 
     private var undoStack: [Look] = []
     private var redoStack: [Look] = []
     /// 最近一次停手时的外观。连续改动（拖一次滑块）只算一步，撤销回到这里
-    @ObservationIgnored private var settled: Look
+    @ObservationIgnored var settled: Look
     @ObservationIgnored private var editing = false
     @ObservationIgnored private var settleItem: DispatchWorkItem?
     private static let maxHistory = 100
@@ -319,11 +291,12 @@ final class SceneStudio {
         guard let target = self[keyPath: from].popLast() else { return }
         let now = currentLook, nowID = now.settings.sceneTheme, nextID = target.settings.sceneTheme
         self[keyPath: to].append(now)
-        // 退到另存之前：那份场景没人用了，保存时删掉；重做时再写回来
+        // 退到新建、另存之前：那份场景没人用了，保存时删掉；重做时再写回来
         if created.contains(nowID), nextID != nowID, !undoStack.contains(where: { $0.settings.sceneTheme == nowID }) {
             dropped.insert(nowID)
             unsaved[nowID] = nil
         }
+        if !target.drafted { drop(draftID(for: nextID)) }
         if !target.scene.isEmpty {
             dropped.remove(nextID)
             unsaved[nextID] = target.scene
@@ -366,7 +339,7 @@ final class SceneStudio {
         resetHistory()
     }
 
-    private func resetHistory() {
+    func resetHistory() {
         settleItem?.cancel()
         editing = false
         undoStack = []
@@ -602,19 +575,23 @@ final class SceneStudio {
 
     /// 新增一个灯光、光环或光晕，放在看得见的默认位置并选中它
     func addPart(_ kind: ScenePartKind) {
+        var ambient: Double?
         add(kind) { s in
             // 空白场景的第一盏灯：连环境光一起配好，否则浅色底板上看不出变化
-            if kind == .light, s.followsUserColors, let first = s.ensureLight() { return first }
+            if kind == .light, s.followsUserColors, let first = Self.lightUp(&s, &ambient) { return first }
             return s.add(kind)
         }
+        noteLight(ambient)
     }
 
     /// 新增一个模型。file 是场景目录或应用包里的 .glb 文件名
     func addModel(file: String, name: String) {
+        var ambient: Double?
         add(.model) { s in
-            s.ensureLight()
+            _ = Self.lightUp(&s, &ambient)
             return s.addModel(file: file, name: name)
         }
+        noteLight(ambient)
     }
 
     /// 导入一个 .glb 并放进场景。check 由引擎检查内容，返回 nil 表示可用，否则是原因

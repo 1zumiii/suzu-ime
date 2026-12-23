@@ -68,7 +68,7 @@ public sealed class ScenePackageTests : IDisposable
         Machine b = await StartAsync("friend");
         await b.Vm.ImportThemeAsync(zip);
         Assert.True(b.Vm.SceneIsOwn);
-        Assert.Equal("夜航（我的）", b.Vm.SceneSummary);
+        Assert.Equal("夜航", b.Vm.SceneSummary);
         Assert.Equal(a.Current().TextWithoutName(), b.Current().TextWithoutName());
         Assert.Equal(a.Files("*.glb"), b.Files("*.glb"));
         Assert.Equal(b.Vm.SceneDraft.Id, b.Service.SavedAppearance!.Extras.Text("scene_theme"));
@@ -82,15 +82,16 @@ public sealed class ScenePackageTests : IDisposable
 
         // 改过内容再导入：改过的那份保留，另存一份原样的
         b.Vm.AddPart(ScenePartKind.Ring);
-        b.Vm.SceneName = "夜航（我的）";
+        b.Vm.SceneName = "夜航";
         await b.Vm.ImportThemeAsync(zip);
         Assert.Equal(2, b.Files("my-*.json").Length);
-        Assert.Equal("夜航（我的） 2", b.Vm.SceneSummary);
+        Assert.Equal("夜航 2", b.Vm.SceneSummary);
         Assert.DoesNotContain(b.Current().Parts, p => p.Kind == ScenePartKind.Ring);
 
         // 作者自己导回去，用的还是原来那份
         await a.Vm.ImportThemeAsync(zip);
-        Assert.Single(a.Files("my-*.json"));
+        Assert.Equal("draft-night", a.Vm.SceneDraft.Id);
+        Assert.Empty(a.Files("my-*.json"));
     }
 
     [Fact]
@@ -103,6 +104,7 @@ public sealed class ScenePackageTests : IDisposable
         string id = item.Settings.Extras.Text("scene_theme");
         Assert.True(File.Exists(Path.Combine(item.Folder, "scenes", id + ".json")));
 
+        a.Vm.SaveSceneAs("夜灯");
         await a.Vm.DeleteSceneAsync();
         Assert.Empty(a.Files("my-*.json"));
         Assert.Empty(a.Files("model-*.glb"));
@@ -154,7 +156,8 @@ public sealed class ScenePackageTests : IDisposable
         Machine a = await AuthorAsync();
         string zip = Path.Combine(_root, "look.zip");
         await a.Vm.ExportThemeAsync(zip);
-        string sceneEntry = $"scenes/{a.Vm.SceneDraft.Id}.json";
+        string sceneId = AppearanceArchive.Read(zip).Scene!.Id, sceneEntry = $"scenes/{sceneId}.json";
+        Assert.StartsWith("my-night-", sceneId);   // 草稿的编号不出本机
 
         async Task<Machine> Refused(string name, Action<ZipArchive> damage)
         {
@@ -188,7 +191,7 @@ public sealed class ScenePackageTests : IDisposable
         Machine plain = await StartAsync("plain");
         await plain.Vm.ImportThemeAsync(old);
         Assert.Equal(FeedbackSeverity.Success, plain.Feedback.Last.Severity);
-        Assert.Equal(a.Vm.SceneDraft.Id, plain.Service.SavedAppearance!.Extras.Text("scene_theme"));
+        Assert.Equal(sceneId, plain.Service.SavedAppearance!.Extras.Text("scene_theme"));
     }
 
     [Fact]

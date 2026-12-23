@@ -45,7 +45,7 @@ public sealed class SceneMaterialTests : IDisposable
 
     private static SceneDocument Doc(AppearanceViewModel vm) => SceneDocument.Parse(vm.SceneDraft.Id, vm.SceneDraft.Text)!;
     private static int Preset(AppearanceViewModel vm, string name) => vm.MaterialChoices.ToList().IndexOf(name);
-    private string[] OwnFiles() => Directory.GetFiles(Scenes, "my-*.json");
+    private string[] OwnFiles() => Directory.GetFiles(Scenes, "my-*.json").Concat(Directory.GetFiles(Scenes, "draft-*.json")).ToArray();
 
     [Fact]
     public async Task Blank_scene_keeps_the_users_look_and_colours()
@@ -92,7 +92,7 @@ public sealed class SceneMaterialTests : IDisposable
         Assert.True(vm.SceneInactive);
 
         vm.MaterialIndex = Preset(vm, "金属");
-        Assert.True(vm.SceneIsOwn && vm.MaterialDetails);
+        Assert.True(!vm.SceneIsOwn && vm.MaterialDetails && vm.LightAdded);
         Assert.Equal((Preset(vm, "金属"), 75, 4, 100), (vm.MaterialIndex, vm.MaterialSmooth, vm.MaterialThickness, vm.MaterialMetal));
         Assert.Equal(CanvasElement.Highlight, vm.SelectedElement);
         SceneDocument s = Doc(vm);
@@ -109,13 +109,15 @@ public sealed class SceneMaterialTests : IDisposable
         vm.RedoCommand.Execute(null);
         await vm.PendingSave;
         Assert.Equal(Preset(vm, "金属"), vm.MaterialIndex);
-        vm.SceneIndex = 0;
+        vm.RestoreScene();
+        Assert.True(vm.SceneInactive);
 
         // 直接加模型：连灯一起；第一盏灯就是主灯，不会加出两盏
         vm.AddModel("crystal.glb", "晶体");
         Assert.Equal(new[] { "主灯", "晶体" }, Doc(vm).Parts.Select(Doc(vm).NameOf));
+        Assert.True(vm.LightAdded);
         Assert.Equal(ScenePartKind.Model, vm.PartKind);
-        vm.SceneIndex = 0;
+        vm.RestoreScene();
         vm.AddPart(ScenePartKind.Light);
         Assert.Single(Doc(vm).Parts);
         vm.AddPart(ScenePartKind.Light);
@@ -201,12 +203,12 @@ public sealed class SceneMaterialTests : IDisposable
         vm.MaterialOpacity = vm.MaterialOpacity;
         vm.MaterialIndex = vm.MaterialIndex;
         vm.OutlineSpeed = vm.OutlineSpeed;
-        Assert.False(vm.SceneIsOwn);
+        Assert.False(vm.SceneCanRestore);
 
         // 两块共用一种材质，改一块不影响另一块
         IReadOnlyList<string> names = vm.MaterialSlotNames;
         vm.MaterialThickness = 3;
-        Assert.True(vm.SceneIsOwn);
+        Assert.True(vm.SceneCanRestore);
         Assert.Same(names, vm.MaterialSlotNames);
         Assert.Equal((3, 0), (Doc(vm).MaterialNumber("item", "thickness"), Doc(vm).MaterialNumber("header", "thickness")));
         Assert.Single(Doc(vm).Parts);            // 已经有灯，不再补
@@ -315,9 +317,11 @@ public sealed class SceneMaterialTests : IDisposable
         var changed = new HashSet<string?>();
         vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
         Assert.Equal(("1.5 px", "无", "无"), (vm.BorderSummary, vm.ShadowSummary, vm.HighlightShadowSummary));
-        vm.BorderPerSide = true;
-        Assert.Equal("四边不同", vm.BorderSummary);
-        vm.BorderPerSide = false;
+        vm.PanelStroke.Segmented = true;
+        Assert.Equal(("边角不同", 1.5, false), (vm.BorderSummary, vm.PanelStroke.Width, vm.BorderUniform));
+        vm.PanelStroke.LeftBar();
+        Assert.Equal((3.0, 0.0, 0.0), (vm.PanelStroke.WidthOf(3), vm.PanelStroke.WidthOf(1), vm.PanelStroke.WidthOf(0)));
+        vm.PanelStroke.Segmented = false;
         vm.BorderWidth = 0;
         vm.ShadowModeIndex = 1;
         vm.HighlightShadow = true;
@@ -354,5 +358,20 @@ public sealed class SceneMaterialTests : IDisposable
         await vm.ImportThemeAsync(zip);
         Assert.Equal((id, true), (vm.SceneDraft.Id, vm.SceneFollowsColors));
         Assert.Single(OwnFiles());
+
+        // 用到旧版画不出的描边时标出最低版本，没用到时不写
+        string Manifest()
+        {
+            using var z = System.IO.Compression.ZipFile.OpenRead(zip);
+            using var r = new StreamReader(z.GetEntry("appearance.json")!.Open());
+            return r.ReadToEnd();
+        }
+        Assert.DoesNotContain("minAppVersion", Manifest());
+        vm.Select(new(CanvasElement.Panel));
+        vm.SceneStroke.LeftBar();
+        await vm.ExportThemeAsync(zip);
+        Assert.Contains("\"minAppVersion\": \"3.1.0\"", Manifest());
+        await vm.ImportThemeAsync(zip);
+        Assert.Equal((3.0, 0.0), (vm.SceneStroke.WidthOf(3), vm.SceneStroke.WidthOf(1)));
     }
 }

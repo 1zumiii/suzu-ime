@@ -42,6 +42,16 @@ public sealed partial class AppearanceViewModel
             foreach (string name in names) OnPropertyChanged(name);
         }
         if (key is "scene_theme" or "scene_custom_colors") NotifyScene();
+        if (key.StartsWith("border_", StringComparison.Ordinal))
+        {
+            _panelStroke?.Refresh();
+            OnPropertyChanged(nameof(BorderSummary));
+        }
+        else if (key.StartsWith("highlight_border_", StringComparison.Ordinal))
+        {
+            _highlightStroke?.Refresh();
+            OnPropertyChanged(nameof(HighlightBorderSummary));
+        }
         if (key.StartsWith("frame_piece_", StringComparison.Ordinal))
         {
             NotifyPieces(cellsChanged: true);
@@ -61,6 +71,9 @@ public sealed partial class AppearanceViewModel
     {
         if (_selectedPiece == null || !HasPieceImage(_selectedPiece)) _selectedPiece = FirstPieceWithImage();
         OnPropertyChanged(string.Empty);
+        _panelStroke?.Refresh();
+        _highlightStroke?.Refresh();
+        _sceneStroke?.Refresh();
         RebuildPreview();
     }
 
@@ -82,6 +95,10 @@ public sealed partial class AppearanceViewModel
         ["border_color"] = new[] { nameof(BorderColor) },
         ["border_width"] = new[] { nameof(BorderWidth), nameof(BorderSummary) },
         ["border_per_side"] = new[] { nameof(BorderPerSide), nameof(BorderUniform), nameof(BorderSummary) },
+        ["border_segmented"] = new[] { nameof(BorderPerSide), nameof(BorderUniform), nameof(BorderSummary) },
+        ["highlight_border_color"] = new[] { nameof(HighlightBorderColor) },
+        ["highlight_border_width"] = new[] { nameof(HighlightBorderWidth) },
+        ["highlight_border_segmented"] = new[] { nameof(HighlightBorderUniform) },
         ["border_top"] = new[] { nameof(BorderTop), nameof(BorderSummary) },
         ["border_right"] = new[] { nameof(BorderRight), nameof(BorderSummary) },
         ["border_bottom"] = new[] { nameof(BorderBottom), nameof(BorderSummary) },

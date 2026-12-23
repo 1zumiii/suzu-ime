@@ -64,6 +64,7 @@ final class CandidateSurface: NSView {
     private let art = CALayer()
     private let highlightShadow = CALayer()
     private let content = CALayer()
+    private let highlightBorder = CAShapeLayer()
     private let border = CAShapeLayer()
     private let frameView = SkinFrameView()  // 图片边框，盖在候选框上，不裁圆角
     private let widgetView = NSView()
@@ -75,7 +76,7 @@ final class CandidateSurface: NSView {
         layerContentsRedrawPolicy = .never
         guard let layer else { return }
         for l in [sceneLayer, shadowLayer, body] { layer.addSublayer(l) }
-        for l in [base, art, highlightShadow, content, border] { body.addSublayer(l) }
+        for l in [base, art, highlightShadow, content, highlightBorder, border] { body.addSublayer(l) }
         sceneLayer.magnificationFilter = .nearest
         content.magnificationFilter = .nearest
         border.fillRule = .evenOdd
@@ -131,6 +132,7 @@ final class CandidateSurface: NSView {
         withoutActions {
             base.backgroundColor = AppearanceSettings.nsColor(hex: settings.panelBackgroundHex, fallback: .white).cgColor
             border.fillColor = AppearanceSettings.nsColor(hex: settings.borderColorHex, fallback: .lightGray).cgColor
+            highlightBorder.fillColor = AppearanceSettings.nsColor(hex: settings.highlightStrokeHex, fallback: .controlAccentColor).cgColor
             frameView.pieces = decorations.frame
             frameView.style = SkinFrame.Style(settings)
             if let layer = widgetView.layer, shownWidget != widgetKey {
@@ -360,13 +362,23 @@ final class CandidateSurface: NSView {
             }
 
             highlightShadow.isHidden = true
-            if !usesScene, settings.highlightShadow, let h = layout.highlight, h.rect.width > 0 {
+            highlightBorder.isHidden = true
+            if !usesScene, let h = layout.highlight, h.rect.width > 0 {
                 let rect = CGRect(x: h.rect.minX / s, y: size.height - h.rect.maxY / s, width: h.rect.width / s, height: h.rect.height / s)
-                highlightShadow.frame = rect
-                PanelShadow(hex: settings.highlightShadowColorHex, radius: settings.highlightShadowRadius, spread: settings.highlightShadowSpread,
-                            x: settings.highlightShadowOffsetX, y: settings.highlightShadowOffsetY)
-                    .apply(to: highlightShadow, size: rect.size, cornerRadius: CGFloat(settings.cornerRadius))
-                highlightShadow.isHidden = false
+                if settings.highlightShadow {
+                    highlightShadow.frame = rect
+                    PanelShadow(hex: settings.highlightShadowColorHex, radius: settings.highlightShadowRadius, spread: settings.highlightShadowSpread,
+                                x: settings.highlightShadowOffsetX, y: settings.highlightShadowOffsetY)
+                        .apply(to: highlightShadow, size: rect.size, cornerRadius: CGFloat(settings.cornerRadius))
+                    highlightShadow.isHidden = false
+                }
+                // 选中框自己的圆角（h.radius 是像素），描边贴着它的内侧
+                if let path = settings.stroke(.highlight).path(size: rect.size, radius: h.radius / s, flipped: false) {
+                    highlightBorder.frame = rect
+                    highlightBorder.contentsScale = s
+                    highlightBorder.path = path
+                    highlightBorder.isHidden = false
+                }
             }
 
             content.contents = image

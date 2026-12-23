@@ -335,6 +335,28 @@ int suzu_render_scene_consumes(const SuzuRenderCommand* command);
 // 文字与标记画之前要上移的像素数
 float suzu_render_scene_text_lift(const SuzuRenderScene* scene, int selected, float dpi_scale);
 
+// ---- 分段描边 ----
+
+typedef struct SuzuRenderSegmentedStroke {
+  uint32_t struct_size;
+  SuzuRenderRectF rect;  // 描边贴着它的内侧
+  float corner;
+  uint8_t chamfer;
+  uint8_t round_caps;
+  uint8_t reserved0[2];
+  float sides[4];    // 上、右、下、左的粗细，与 rect 同一单位
+  float corners[4];  // 左上、右上、右下、左下
+  float spans[4];    // 每条边占多长，0 到 1
+} SuzuRenderSegmentedStroke;
+
+typedef struct SuzuRenderPathPoint {
+  float x;
+  float y;
+  int32_t start;  // 非 0：另起一条折线。每条都要闭合
+} SuzuRenderPathPoint;
+// 写出描边的轮廓，填充后就是描边。返回点数；capacity 为 0 时只查数量
+size_t suzu_render_segmented_stroke(const SuzuRenderSegmentedStroke* stroke, SuzuRenderPathPoint* out_points, size_t capacity);
+
 // ---- 编辑器 ----
 
 typedef struct SuzuRenderHitRegion {

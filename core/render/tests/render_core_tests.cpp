@@ -667,6 +667,8 @@ int main() {
   TestHitRegions();
   TestPlatformMetrics();
   RunSceneTests();
+  RunStrokeTests();
+  RunAppearanceTests();
   if (g_failed == 0) {
     std::cout << "suzu_render_tests: ALL PASSED\n";
     return 0;

@@ -70,7 +70,8 @@ enum SceneSelfCheck {
         func files(_ suffix: String, _ prefix: String = "") -> [String] {
             ((try? FileManager.default.contentsOfDirectory(atPath: scenes.path)) ?? []).filter { $0.hasSuffix(suffix) && $0.hasPrefix(prefix) }.sorted()
         }
-        var own: [String] { files(".json", "my-") }
+        /// 改出来的场景文件：草稿和自己保存的
+        var own: [String] { files(".json", "draft-") + files(".json", "my-") }
         func saved(line: Int = #line) throws -> SceneDocument {
             guard own.count == 1, let text = try? String(contentsOf: scenes.appendingPathComponent(own[0]), encoding: .utf8),
                   let doc = SceneDocument(id: String(own[0].dropLast(5)), text: text) else { throw Failure(detail: "另存的场景有 \(own.count) 个", line: line) }
@@ -135,10 +136,11 @@ enum SceneSelfCheck {
         var s = SceneDocument(id: "orbit", text: orbit)!
         try equal(orbit, s.text)     // 没改过时原样写回
         try equal(["主灯", "灯光 2", "模型", "光环"], s.parts.map(s.name(of:)))
-        let own = s.fork(taken: ["轨道（我的）"])
-        try check(own.isOwn && !s.isOwn && SceneFiles.isPlainName(own.id), "另存的编号不对")
-        try equal(["orbit", "轨道（我的）2", "轨道"], [own.baseID, own.name, s.name])
-        try equal("orbit", own.fork(taken: []).baseID)
+        let draft = s.draft, own = draft.saved(as: SceneDocument.uniqueName("轨道", taken: ["轨道", "轨道 2"]))
+        try equal([.original, .draft, .own], [s.owner, draft.owner, own.owner])
+        try equal(["draft-orbit", "orbit", "轨道"], [draft.id, draft.baseID, draft.name])
+        try equal(["orbit", "轨道 3", "轨道"], [own.baseID, own.name, s.name])
+        try check(own.saved(as: "x").baseID == "orbit" && SceneFiles.isPlainName(own.id), "另存的编号不对")
         try equal(s.textWithoutName, own.textWithoutName)
 
         func at(_ p: ScenePartID, _ key: String, _ i: Int) -> Double { s.number(p, key, 0, index: i) }
@@ -191,10 +193,10 @@ enum SceneSelfCheck {
         vm.setPartColor("#ffeedd")
         vm.setShown(main, true)
         vm.partName = vm.partName
-        try check(!vm.isOwn && !vm.canUndo, "只看一眼却另存了")
+        try check(!vm.canRestore && !vm.canUndo, "只看一眼却起了草稿")
 
         vm.set(.strength, 150)
-        try check(vm.isOwn && vm.selected == .part(main) && vm.sceneTitle == "轨道（我的）", "第一次改动没有另存")
+        try check(vm.canRestore && vm.selected == .part(main) && vm.sceneTitle == "轨道 · 已修改" && vm.entries.count == 2, "第一次改动没有起草稿")
         m.save()
         try equal(1.5, m.saved().number(main, "intensity", 1))
         try equal(orbit, String(contentsOf: m.scenes.appendingPathComponent("orbit.json"), encoding: .utf8))
@@ -204,16 +206,16 @@ enum SceneSelfCheck {
         try equal("#112233", m.saved().string(main, "color"))
 
         vm.undo()
-        try check(vm.isOwn && vm.partColor(main) == "#FFEEDD" && vm.value(.strength as SceneStudio.PartField) == 150, "撤销第一步")
+        try check(vm.canRestore && vm.partColor(main) == "#FFEEDD" && vm.value(.strength as SceneStudio.PartField) == 150, "撤销第一步")
         m.save()
         try equal("#FFEEDD", m.saved().string(main, "color"))
         vm.undo()
-        try check(!vm.isOwn && vm.value(.strength as SceneStudio.PartField) == 100 && vm.sceneTitle == "轨道", "撤销到另存之前")
+        try check(!vm.canRestore && vm.value(.strength as SceneStudio.PartField) == 100 && vm.sceneTitle == "轨道", "撤销到原样")
         m.save()
-        try check(m.own.isEmpty && !vm.themes.contains { $0.id.hasPrefix("my-") }, "撤销后留下了没用的场景")
+        try check(m.own.isEmpty && vm.entry?.draftID == nil, "撤销后留下了没用的草稿")
         vm.redo(); vm.redo()
         m.save()
-        try check(m.saved().string(main, "color") == "#112233" && vm.isOwn && !vm.canRedo, "重做")
+        try check(m.saved().string(main, "color") == "#112233" && vm.canRestore && !vm.canRedo, "重做")
 
         // 拖一次滑块只算一步；改来改去又回到原样的不算
         for v in stride(from: 100.0, through: 200, by: 10) { vm.set(.strength, v) }
@@ -224,10 +226,22 @@ enum SceneSelfCheck {
         vm.settle()
         try check(!vm.canRedo && vm.canUndo, "撤销记录")
 
+        // 恢复默认可以撤销；另存为之后原来的场景恢复原样
+        vm.settle()
+        vm.restoreScene()
+        m.save()
+        try check(m.own.isEmpty && vm.sceneTitle == "轨道", "恢复默认")
+        vm.undo()
+        m.save()
+        try check(m.saved().id == "draft-orbit" && vm.canRestore, "撤销恢复默认")
+        vm.saveScene(as: "夜灯")
+        m.save()
+        try check(m.saved().id.hasPrefix("my-orbit-") && vm.isOwn && vm.entries.map(\.title).sorted() == ["夜灯", "无", "轨道"].sorted(), "另存为")
+
         vm.renameScene("  夜航 ")
         vm.renameScene("")
         m.save()
-        try check(vm.sceneName == "夜航" && m.saved().name == "夜航" && vm.themes.contains { $0.name == "夜航" }, "改名")
+        try check(vm.sceneName == "夜航" && m.saved().name == "夜航" && vm.entries.contains { $0.name == "夜航" }, "改名")
         vm.deleteScene()
         try check(m.own.isEmpty && m.onDisk.sceneTheme == "orbit" && !vm.canUndo && vm.sceneTitle == "轨道", "删除场景")
 
@@ -236,7 +250,7 @@ enum SceneSelfCheck {
         vm.set(.size, 50)
         vm.selectScene("")
         m.save()
-        try check(m.saved().number(gem, "size", 0) == 50 && vm.themes.contains { $0.name == "轨道（我的）" }, "换走时丢了改动")
+        try check(m.saved().number(gem, "size", 0) == 50 && vm.entries.contains { $0.title == "轨道 · 已修改" }, "换走时丢了改动")
     }
 
     private static func parts(_ root: URL) throws {
@@ -289,7 +303,7 @@ enum SceneSelfCheck {
         vm.selectScene("orbit")
         vm.sceneFailed = true     // 场景文件有误时不动它
         vm.addPart(.ring)
-        try check(!vm.isOwn && m.own.count == 1, "打不开的场景不能改")
+        try check(!vm.canRestore && m.own.count == 1, "打不开的场景不能改")
     }
 
     /// 天界仪轨：线、两种刻度和两颗流星在同一条轨道上，另有一条外环
@@ -337,7 +351,7 @@ enum SceneSelfCheck {
         func track(_ p: ScenePartID) -> MotionTrack { vm.tracks.first { $0.target == .part(p) }! }
         try check(track(gem).range == -180...720 && track(gem).speed == 720 && track(ring).range == -300...180, "滑块范围要容得下现有的转速")
         for t in vm.tracks { vm.setSpeed(t.id, t.speed.clamped(to: t.range)) }
-        try check(!vm.isOwn, "回传原值不算改动")
+        try check(!vm.canRestore, "回传原值不算改动")
         vm.setSpeed(.part(ring), -100)
         try check(track(ring).range == -300...180 && track(ring).speed == -100, "拖慢后范围不缩")
         vm.setSpeed(.part(ring), 0)
@@ -358,9 +372,9 @@ enum SceneSelfCheck {
         try Data([1, 2, 3]).write(to: file)
         try Data("user file".utf8).write(to: m.scenes.appendingPathComponent("mine.glb"))
         m.importModel(file) { _ in "textures are not supported" }
-        try check(!vm.isOwn && m.files(".glb") == ["mine.glb"] && m.store.appearanceToast?.contains("贴图") == true, "带贴图的模型")
+        try check(!vm.canRestore && m.files(".glb") == ["mine.glb"] && m.store.appearanceToast?.contains("贴图") == true, "带贴图的模型")
         m.importModel(file) { SceneModels.check($0) }
-        try check(!vm.isOwn, "引擎应拒绝无效的模型")
+        try check(!vm.canRestore, "引擎应拒绝无效的模型")
         m.importModel(file) { _ in nil }
         try equal("小猫", vm.partName)
         m.importModel(file) { _ in nil }
@@ -371,6 +385,7 @@ enum SceneSelfCheck {
 
         // 有场景文件读不出来时什么也不删
         try Data([0xFF, 0xFE, 0x80]).write(to: m.scenes.appendingPathComponent("broken.json"))
+        vm.saveScene(as: "猫")
         vm.deleteScene()
         try equal(2, m.files(".glb").count)
         try FileManager.default.removeItem(at: m.scenes.appendingPathComponent("broken.json"))
@@ -420,7 +435,7 @@ enum SceneSelfCheck {
         w.set(.smooth as Material, 0)
         try check(!w.sceneActive, "本来就是平光，不新建")
         w.setMaterial(preset("金属"))
-        try check(w.isOwn && w.materialIndex == preset("金属") && w.value(.smooth as Material) == 75 && w.value(.metal as Material) == 100, "金属")
+        try check(w.canRestore && w.sceneTitle == "无 · 已修改" && w.lightNotice != nil && w.materialIndex == preset("金属") && w.value(.smooth as Material) == 75 && w.value(.metal as Material) == 100, "金属")
         try equal(["主灯"], w.scene!.parts.map(w.scene!.name(of:)))
         try check(w.scene!.materialNumber(.panel, "metal") == 0 && w.scene!.slotNumber(.panel, "elevation") == 0, "只改选中框")
         n.save()
@@ -429,10 +444,14 @@ enum SceneSelfCheck {
         try check(!w.sceneActive && n.own.isEmpty, "一步撤销")
         w.redo()
         try equal(preset("金属"), w.materialIndex)
-        w.selectScene("")
+        w.restoreScene()
+        try check(!w.sceneActive, "“无”恢复默认")
         w.addModel(file: "crystal.glb", name: "晶体")
         try equal(["主灯", "晶体"], w.scene!.parts.map(w.scene!.name(of:)))
-        w.selectScene("")
+        try check(w.lightNotice != nil, "顺带加了灯要说明")
+        w.removeAddedLight()
+        try equal(["晶体"], w.scene!.parts.map(w.scene!.name(of:)))
+        w.restoreScene()
         w.addPart(.light)
         try equal(1, w.scene!.parts.count)
         w.addPart(.light)
@@ -475,7 +494,7 @@ enum SceneSelfCheck {
         vm.set(.opacity as Material, vm.value(.opacity as Material))
         vm.setMaterial(vm.materialIndex ?? -1)
         vm.set(.outlineSpeed, vm.value(.outlineSpeed))
-        try check(!vm.isOwn, "看一眼不另存")
+        try check(!vm.canRestore, "看一眼不起草稿")
         vm.set(.thickness, 3)
         try equal([3, 0], [vm.scene!.materialNumber(.item, "thickness"), vm.scene!.materialNumber(.header, "thickness")])
         try equal(1, vm.scene!.parts.count)
@@ -503,7 +522,21 @@ enum SceneSelfCheck {
     /// 增删底板、点阵、描边中间色，以及折叠分组的现状
     private static func boardsAndTexture(_ root: URL) throws {
         let m = try Machine(root) { $0.borderWidth = 1.5; $0.shadowMode = PanelShadowMode.none.rawValue }, vm = m.studio
-        try equal(["1.5 pt", "无", "无"], [vm.borderSummary, vm.shadowSummary, vm.highlightShadowSummary])
+        try equal(["1.5 pt", "无", "无", "无"], [vm.borderSummary, vm.shadowSummary, vm.highlightShadowSummary, vm.highlightBorderSummary])
+        // 分别设置从现在的粗细起；左侧短竖条只画左边。改回来以后文件里不留多余的键
+        vm.stroke(.panel).segment(true)
+        try check(vm.borderSummary == "边角不同" && vm.stroke(.panel).width(.topLeft) == 1.5, "分别设置边和角")
+        vm.stroke(.highlight).leftBar()
+        try equal([3, 0, 0, 60], [vm.stroke(.highlight).width(.left), vm.stroke(.highlight).width(.top), vm.stroke(.highlight).width(.topLeft),
+                                  vm.stroke(.highlight).span(.left)])
+        m.save()
+        try check(m.onDisk.stroke(.highlight) == m.store.appearance.stroke(.highlight), "描边没有存下来")
+        vm.stroke(.panel).segment(false)
+        vm.stroke(.highlight).segment(false)
+        m.store.updateAppearance { $0.highlightStrokeWidth = 0 }
+        m.save()
+        try check(m.onDisk.borderWidth == 1.5 && !String(decoding: try Data(contentsOf: AppearanceSettings.fileURL(in: m.dir)), as: UTF8.self)
+            .contains("Segmented"), "改回统一粗细")
         vm.select(.panel)
         try check(!vm.boardsEditable, "还没有场景，不能增删底板")
         vm.newScene()
@@ -569,7 +602,7 @@ enum SceneSelfCheck {
         vm.setMarkerColor(vm.markerColor)
         vm.setAmbientColor(vm.ambientColor)
         vm.ambientIntensity = vm.ambientIntensity
-        try check(!vm.isOwn && vm.ambientIntensity == 0, "原值不另存；没写环境光就是没有")
+        try check(!vm.canRestore && vm.ambientIntensity == 0, "原值不起草稿；没写环境光就是没有")
         let comment = vm.color(\.commentColorHex)
         vm.setMarkerColor("#654321FF")
         try check(vm.markerColor == "#654321" && vm.color(\.commentColorHex) == comment, "标识颜色独立于注释")
@@ -687,7 +720,7 @@ enum SceneSelfCheck {
         try a.export(to: zip)
         let b = try Machine(root)
         try b.use(zip)
-        try check(b.studio.isOwn && b.studio.sceneTitle == "夜航（我的）" && b.files(".glb") == a.files(".glb")
+        try check(b.studio.isOwn && b.studio.sceneTitle == "夜航" && b.files(".glb") == a.files(".glb")
                   && b.studio.scene?.textWithoutName == a.studio.scene?.textWithoutName && b.onDisk.sceneTheme == b.studio.scene?.id, "导入带场景的外观")
         // 再导入一次、改了名字再导入，都还是这一份
         try b.use(zip)
@@ -696,9 +729,9 @@ enum SceneSelfCheck {
         try check(b.own.count == 1 && b.studio.sceneTitle == "朋友的夜航", "反复导入越存越多")
         // 改过内容再导入：改过的那份保留，另存一份原样的
         b.studio.addPart(.ring)
-        b.studio.renameScene("夜航（我的）")
+        b.studio.renameScene("夜航")
         try b.use(zip)
-        try check(b.own.count == 2 && b.studio.sceneTitle == "夜航（我的） 2" && !b.studio.scene!.parts.contains { $0.kind == .ring }, "改过的场景被覆盖")
+        try check(b.own.count == 2 && b.studio.sceneTitle == "夜航 2" && !b.studio.scene!.parts.contains { $0.kind == .ring }, "改过的场景被覆盖")
         try a.use(zip)
         try equal(1, a.own.count)
 
@@ -716,6 +749,7 @@ enum SceneSelfCheck {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try read.install(in: folder)
         try read.writePackageRecord(in: folder)
+        a.studio.saveScene(as: "夜灯")
         a.studio.deleteScene()
         try check(a.own.isEmpty && a.files(".glb").isEmpty, "删除场景应连带清理模型")
         a.store.appearance = try ThemeArchive.apply(AppearanceSettings.load(from: folder), from: folder, into: a.dir, keepingOtherStyleOf: a.store.appearance)
@@ -735,7 +769,9 @@ enum SceneSelfCheck {
     private static func badPackages(_ root: URL) throws {
         let a = try author(root), zip = root.appendingPathComponent("good.zip")
         try a.export(to: zip)
-        let scene = "scenes/\(a.studio.scene!.id).json", model = "scenes/\(a.files(".glb")[0])"
+        let sceneID = try ThemeArchive.read(zip).scene!.id
+        try check(sceneID.hasPrefix("my-night-"), "草稿的编号不出本机")
+        let scene = "scenes/\(sceneID).json", model = "scenes/\(a.files(".glb")[0])"
         let work = root.appendingPathComponent("work")
         func damaged(_ name: String, remove: [String], write: [String: String] = [:]) throws -> URL {
             let bad = root.appendingPathComponent(name + ".zip")
@@ -770,6 +806,6 @@ enum SceneSelfCheck {
         // 没带场景的旧包照常导入，场景编号原样保留
         let plain = try Machine(root)
         try plain.use(damaged("old", remove: [scene, model]))
-        try check(plain.onDisk.sceneTheme == a.studio.scene!.id && plain.files(".json").isEmpty, "旧包应照常导入")
+        try check(plain.onDisk.sceneTheme == sceneID && plain.files(".json").isEmpty, "旧包应照常导入")
     }
 }

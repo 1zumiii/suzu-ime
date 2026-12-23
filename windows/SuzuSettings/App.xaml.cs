@@ -213,6 +213,7 @@ public partial class App : Application
                 {
                     PickBackupSaveFile = pickers.PickBackupSaveFileAsync,
                     PickBackupOpenFile = pickers.PickBackupOpenFileAsync,
+                    PickDiagnosticsSaveFile = pickers.PickDiagnosticsSaveFileAsync,
                 }),
             new NavSection(
                 "about",

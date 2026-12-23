@@ -20,15 +20,22 @@ extension SceneStudio {
         // 从玻璃换走时恢复不透明；自己调过的不动
         let before = hasMaterial ? value(.opacity as MaterialField) : 100
         let glass = Self.materials.map(\.opacity).min()! * 100
+        var ambient: Double?
         edit { d in
             d.setMaterial(s, "roughness", p.roughness)
             d.setMaterial(s, "thickness", p.thickness)
             d.setMaterial(s, "grain", p.grain)
             d.setMaterial(s, "metal", p.metal)
             d.setGlow(s, p.glow)
-            if p.roughness < 1 || p.thickness > 0 { d.ensureLight() }
+            if p.roughness < 1 || p.thickness > 0 { _ = Self.lightUp(&d, &ambient) }
         }
         if p.opacity < 1 { set(.opacity as MaterialField, p.opacity * 100) } else if before == glass { set(.opacity as MaterialField, 100) }
+        noteLight(ambient)
+    }
+
+    /// 当前材质要有灯才看得出来，而场景里没有
+    var needsLight: Bool {
+        hasMaterial && editable && scene!.unlit && (raw("roughness") < 1 || raw("thickness") > 0 || raw("grain") > 0 || raw("metal") > 0)
     }
 
     enum MaterialField: CaseIterable {
@@ -63,8 +70,8 @@ extension SceneStudio {
     func set(_ f: MaterialField, _ v: Double) {
         guard v.isFinite, v != value(f), hasMaterial, editable else { return }
         let s = slot, ratio = (v * 100).rounded() / 10000
-        // 没有灯时看不出质感的变化，一并补上主灯
-        func surface(_ key: String, _ x: Double) { edit { $0.setMaterial(s, key, x); $0.ensureLight() } }
+        // 没有灯时看不出质感的变化，界面上会提示（needsLight），不自动补
+        func surface(_ key: String, _ x: Double) { edit { $0.setMaterial(s, key, x) } }
         switch f {
         case .smooth: surface("roughness", ((100 - v) * 100).rounded() / 10000)
         case .thickness: surface("thickness", v)

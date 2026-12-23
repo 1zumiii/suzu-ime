@@ -43,7 +43,8 @@ public sealed class SceneEditTests : IDisposable
         return vm;
     }
 
-    private string[] OwnFiles() => Directory.GetFiles(Scenes, "my-*.json");
+    /// <summary>改出来的场景文件：草稿和自己保存的。</summary>
+    private string[] OwnFiles() => Directory.GetFiles(Scenes, "my-*.json").Concat(Directory.GetFiles(Scenes, "draft-*.json")).ToArray();
     private SceneDocument Saved() => SceneDocument.Parse(Path.GetFileNameWithoutExtension(OwnFiles().Single()), File.ReadAllText(OwnFiles().Single()))!;
 
     [Fact]
@@ -76,11 +77,12 @@ public sealed class SceneEditTests : IDisposable
         SceneDocument s = SceneDocument.Parse("orbit", Orbit)!;
         Assert.Equal(new[] { "主灯", "灯光 2", "模型", "光环" }, s.Parts.Select(s.NameOf));
 
-        SceneDocument own = s.Fork(new[] { "轨道（我的）" });
-        Assert.True(own.IsOwn && !s.IsOwn);
-        Assert.Equal(("orbit", "轨道（我的）2", "轨道"), (own.BaseId, own.Name, s.Name));
-        Assert.Equal("orbit", own.Fork(Array.Empty<string>()).BaseId);
-        Assert.True(AppearanceSchema.IsValidFileName(own.Id));
+        SceneDocument draft = s.Draft(), own = draft.SaveAs(SceneDocument.UniqueName("轨道", new[] { "轨道", "轨道 2" }));
+        Assert.Equal((SceneOwner.Original, SceneOwner.Draft, SceneOwner.Own), (s.Owner, draft.Owner, own.Owner));
+        Assert.Equal(("draft-orbit", "orbit", "轨道"), (draft.Id, draft.BaseId, draft.Name));
+        Assert.Equal(("orbit", "轨道 3", "轨道"), (own.BaseId, own.Name, s.Name));
+        Assert.Equal("orbit", own.SaveAs("x").BaseId);
+        Assert.True(AppearanceSchema.IsValidFileName(own.Id) && AppearanceSchema.IsValidFileName(draft.Id));
     }
 
     [Fact]
@@ -106,7 +108,7 @@ public sealed class SceneEditTests : IDisposable
     }
 
     [Fact]
-    public async Task First_edit_saves_a_copy_and_undo_removes_it()
+    public async Task First_edit_starts_a_draft_and_undo_removes_it()
     {
         AppearanceViewModel vm = await LoadAsync();
         vm.Select(new(CanvasElement.ScenePart, Main));
@@ -115,12 +117,13 @@ public sealed class SceneEditTests : IDisposable
         vm.PartAnchorIndex = vm.PartAnchorIndex;
         vm.SetPartColor("#ffeedd");
         vm.PartShown = true;
-        Assert.False(vm.SceneIsOwn);
+        Assert.False(vm.SceneCanRestore);
 
         vm.PartStrength = 150;
-        Assert.True(vm.SceneIsOwn);
+        Assert.True(vm.SceneCanRestore);
         Assert.Equal(new CanvasTarget(CanvasElement.ScenePart, Main), vm.Selected);
-        Assert.Equal("轨道（我的）", vm.SceneSummary);
+        Assert.Equal(("轨道 · 已修改", "draft-orbit"), (vm.SceneSummary, vm.SceneDraft.Id));
+        Assert.Equal(new[] { "无", "轨道 · 已修改" }, vm.SceneChoices);
         Assert.Contains("1.5", vm.SceneDraft.Text);
         await vm.PendingSave;
         Assert.Equal(1.5, Saved().Number(Main, "intensity", 1));
@@ -132,11 +135,11 @@ public sealed class SceneEditTests : IDisposable
         Assert.Equal("#112233", Saved().String(Main, "color", ""));
 
         vm.UndoCommand.Execute(null);
-        Assert.Equal((true, "#FFEEDD", 150), (vm.SceneIsOwn, vm.PartColor, vm.PartStrength));
+        Assert.Equal((true, "#FFEEDD", 150), (vm.SceneCanRestore, vm.PartColor, vm.PartStrength));
         await vm.PendingSave;
         Assert.Equal("#FFEEDD", Saved().String(Main, "color", ""));
         vm.UndoCommand.Execute(null);
-        Assert.Equal((false, 100, "轨道"), (vm.SceneIsOwn, vm.PartStrength, vm.SceneSummary));
+        Assert.Equal((false, 100, "轨道"), (vm.SceneCanRestore, vm.PartStrength, vm.SceneSummary));
         await vm.PendingSave;
         Assert.Empty(OwnFiles());
         Assert.Equal(new[] { "无", "轨道" }, vm.SceneChoices);
@@ -145,7 +148,7 @@ public sealed class SceneEditTests : IDisposable
         vm.RedoCommand.Execute(null);
         await vm.PendingSave;
         Assert.Equal("#112233", Saved().String(Main, "color", ""));
-        Assert.True(vm.SceneIsOwn);
+        Assert.True(vm.SceneCanRestore);
     }
 
     [Fact]
@@ -165,6 +168,8 @@ public sealed class SceneEditTests : IDisposable
         await vm.PendingSave;
         Assert.False(Saved().Has(Gem, "hidden"));
 
+        vm.SaveSceneAs("夜灯");
+        Assert.True(vm.SceneIsOwn);
         vm.SceneName = "  夜航 ";
         Assert.Equal("夜航", vm.SceneSummary);
         vm.SceneName = "";
@@ -191,7 +196,7 @@ public sealed class SceneEditTests : IDisposable
         vm.Select(new(CanvasElement.ScenePart, Main));
         Assert.False(vm.PartPulses || vm.PartSways);
         vm.PartPulses = false;
-        Assert.False(vm.SceneIsOwn);
+        Assert.False(vm.SceneCanRestore);
 
         vm.PartPulses = true;
         Assert.Equal((35, 3), (vm.PartPulseAmount, vm.PartPulsePeriod));
@@ -239,7 +244,7 @@ public sealed class SceneEditTests : IDisposable
         vm.SceneGlarePercent = vm.SceneGlarePercent;
         vm.SceneAmbientPercent = vm.SceneAmbientPercent;
         vm.SetSceneAmbientColor(vm.SceneAmbientColor);
-        Assert.False(vm.SceneIsOwn);
+        Assert.False(vm.SceneCanRestore);
 
         vm.PartCount = 12;
         vm.PartStart = -90;
@@ -356,7 +361,7 @@ public sealed class SceneEditTests : IDisposable
 
         vm.SceneIndex = 0;
         vm.AddPart(ScenePartKind.Ring);
-        Assert.Equal(("我的场景", ScenePartKind.Ring), (vm.SceneSummary, vm.PartKind));   // 没有场景时从原版候选框起一份
+        Assert.Equal(("无 · 已修改", ScenePartKind.Ring), (vm.SceneSummary, vm.PartKind));   // 没有场景时从原版候选框起一份
         await vm.PendingSave;
 
         vm.SceneIndex = 1;
@@ -399,7 +404,7 @@ public sealed class SceneEditTests : IDisposable
 
         await vm.ImportModelAsync(file, _ => "textures are not supported");
         Assert.Contains("贴图", _feedback.Last.Message);
-        Assert.False(vm.SceneIsOwn);
+        Assert.False(vm.SceneCanRestore);
         Assert.Single(Models());
 
         await vm.ImportModelAsync(file, _ => null);
@@ -412,6 +417,7 @@ public sealed class SceneEditTests : IDisposable
         Assert.True(AppearanceSchema.IsValidFileName(stored));
 
         // 还能撤销时不清理；重新打开设置后，没有场景引用的才删，用户自己放的不动
+        vm.SaveSceneAs("猫");
         await vm.DeleteSceneAsync();
         Assert.Equal(new[] { "mine.glb" }, Models().Select(Path.GetFileName));
 
@@ -498,7 +504,81 @@ public sealed class SceneEditTests : IDisposable
         vm.SceneIndex = 0;
         await vm.PendingSave;
         Assert.Equal(50, Saved().Number(Gem, "size", 0));
-        Assert.Contains("轨道（我的）", vm.SceneChoices);
+        Assert.Equal(new[] { "无", "轨道 · 已修改" }, vm.SceneChoices);
+        Assert.Equal(0, vm.SceneIndex);
+        vm.SceneIndex = 1;   // 切回来还是改过的样子
+        vm.Select(new(CanvasElement.ScenePart, Gem));
+        Assert.Equal(50, vm.PartSize);
+    }
+
+    [Fact]
+    public async Task Save_as_resets_the_original_and_restore_can_be_undone()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.Select(new(CanvasElement.ScenePart, Main));
+        vm.PartStrength = 150;
+        await vm.PendingSave;
+        Assert.Equal("轨道 2", vm.SuggestedSceneName);
+
+        vm.RestoreScene();
+        Assert.Equal(("轨道", false, 100.0), (vm.SceneSummary, vm.SceneCanRestore, vm.PartStrength));
+        await vm.PendingSave;
+        Assert.Empty(OwnFiles());
+        vm.UndoCommand.Execute(null);
+        Assert.Equal(("轨道 · 已修改", 150.0), (vm.SceneSummary, vm.PartStrength));
+        await vm.PendingSave;
+        Assert.Equal("draft-orbit", Saved().Id);
+
+        vm.SaveSceneAs("夜灯");
+        Assert.Equal(("夜灯", true, 150.0), (vm.SceneSummary, vm.SceneIsOwn, vm.PartStrength));
+        Assert.Equal(new[] { "无", "夜灯", "轨道" }.Order(), vm.SceneChoices.Order());
+        await vm.PendingSave;
+        Assert.StartsWith("my-orbit-", Saved().Id);   // 草稿没有了，只剩另存的
+
+        vm.UndoCommand.Execute(null);
+        await vm.PendingSave;
+        Assert.Equal(("draft-orbit", "轨道 · 已修改"), (Saved().Id, vm.SceneSummary));
+
+        // 重新打开设置，修改还在
+        _service.Appearance = _service.SavedAppearance;
+        var again = new AppearanceViewModel(_service, _feedback, new CountingBusy());
+        await again.ActivateAsync(CancellationToken.None);
+        Assert.Equal(("轨道 · 已修改", true), (again.SceneSummary, again.SceneCanRestore));
+    }
+
+    /// <summary>用回原样（例如应用外观包）后又改：之前的草稿不能悄悄盖掉。</summary>
+    [Fact]
+    public async Task An_older_draft_is_kept_when_the_original_is_edited_again()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        SceneDocument old = SceneDocument.Parse("orbit", Orbit)!.Draft();
+        old.SetNumber(Main, "intensity", 3);
+        File.WriteAllText(Path.Combine(Scenes, "draft-orbit.json"), old.Text);
+        await vm.ActivateAsync(CancellationToken.None);
+        Assert.False(vm.SceneCanRestore);
+        vm.Select(new(CanvasElement.ScenePart, Main));
+        vm.PartStrength = 150;
+        await vm.PendingSave;
+        Assert.Equal("之前的修改已另存", _feedback.Last.Title);
+        double[] kept = OwnFiles().Select(f => SceneDocument.Parse(Path.GetFileNameWithoutExtension(f), File.ReadAllText(f))!)
+            .OrderBy(d => d.Owner).Select(d => d.Number(Main, "intensity", 1)).ToArray();
+        Assert.Equal(new[] { 3, 1.5 }, kept);
+    }
+
+    [Fact]
+    public async Task A_light_added_along_the_way_is_announced_and_can_be_taken_back()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.NewScene();
+        vm.Select(new(CanvasElement.Panel));
+        double ambient = vm.SceneAmbientPercent;
+        vm.MaterialSmooth = 70;   // 只改一项不加灯，只提示
+        Assert.Equal((true, false, ambient), (vm.MaterialNeedsLight, vm.LightAdded, vm.SceneAmbientPercent));
+        vm.AddMainLight();
+        Assert.Equal((false, true), (vm.MaterialNeedsLight, vm.LightAdded));
+        Assert.StartsWith("已添加主灯", vm.LightNotice);
+        vm.RemoveAddedLight();
+        Assert.Equal((true, false, ambient), (vm.MaterialNeedsLight, vm.LightAdded, vm.SceneAmbientPercent));
     }
 
     [Fact]

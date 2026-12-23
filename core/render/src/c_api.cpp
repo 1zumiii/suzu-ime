@@ -557,6 +557,27 @@ float suzu_render_scene_text_lift(const SuzuRenderScene* scene, int selected, fl
   return suzu::render::SceneTextLift(scene->theme, c, dpi_scale);
 }
 
+size_t suzu_render_segmented_stroke(const SuzuRenderSegmentedStroke* stroke, SuzuRenderPathPoint* out_points, size_t capacity) {
+  if (stroke == nullptr || stroke->struct_size < sizeof(SuzuRenderSegmentedStroke)) return 0;
+  try {
+    suzu::render::SegmentedStroke s;
+    std::copy_n(stroke->sides, 4, s.sides.begin());
+    std::copy_n(stroke->corners, 4, s.corners.begin());
+    std::copy_n(stroke->spans, 4, s.spans.begin());
+    s.round = stroke->round_caps != 0;
+    const suzu::render::RectF rect{stroke->rect.left, stroke->rect.top, stroke->rect.right, stroke->rect.bottom};
+    size_t n = 0;
+    for (const auto& loop : suzu::render::BuildSegmentedStroke(rect, stroke->corner, stroke->chamfer != 0, s)) {
+      for (size_t i = 0; i < loop.size(); ++i, ++n) {
+        if (out_points != nullptr && n < capacity) out_points[n] = {loop[i].x, loop[i].y, i == 0 ? 1 : 0};
+      }
+    }
+    return n;
+  } catch (...) {
+    return 0;
+  }
+}
+
 size_t suzu_render_list_hit_regions(const SuzuRenderList* list, SuzuRenderHitRegion* out_regions, size_t capacity) {
   if (list == nullptr) return 0;
   try {

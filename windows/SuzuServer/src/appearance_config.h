@@ -8,6 +8,8 @@
 #include <string>
 #include <string_view>
 
+#include "suzu/render/stroke.h"
+
 namespace suzu::win::tip {
 
 enum class ThemeMode { kSystem, kLight, kDark, kCustom };
@@ -92,6 +94,12 @@ struct AppearanceConfig {
   float border_right = 0.0f;
   float border_bottom = 0.0f;
   float border_left = 0.0f;
+  // 四边、四角各画各的。关着时只有四边粗细，角上逐渐收细（旧样式）
+  bool border_segmented = false;
+  suzu::render::SegmentedStroke border_segments{};
+  // 选中框的描边
+  uint32_t highlight_border_color = 0x0F6CBDFF;
+  suzu::render::SegmentedStroke highlight_border{};
 
   ShadowMode shadow_mode = ShadowMode::kSystem;
   ShadowStyle shadow{};
@@ -162,7 +170,7 @@ struct AppearanceConfig {
 // "#RRGGBB"（不透明）或 "#RRGGBBAA" → 0xRRGGBBAA
 bool ParseHexColor(std::string_view s, uint32_t& out) noexcept;
 
-// 逐项读取，缺的键和格式不对的键保留 cfg 里的值（默认值），越界的数收进范围。
+// 读一整份外观：缺的键和格式不对的键取默认值，越界的数收进范围，规则在共享外观配置里（core/render/include/suzu/appearance）。
 // other_* 键（另一套基础样式）只供设置程序互换，这里不读。
 // 文件不是一个完整的 JSON 对象时返回 false（例如正被改写），调用方保留上一次的外观。
 bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg);

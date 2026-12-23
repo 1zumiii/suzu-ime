@@ -13,7 +13,7 @@ constexpr size_t kMaxValues = 200000;  // 每个值占的内存远大于文本�
 
 class Reader {
  public:
-  Reader(std::string_view text, std::string& error) : s_(text), error_(error) {}
+  Reader(std::string_view text, std::string& error, bool null_out_of_range) : s_(text), error_(error), null_out_of_range_(null_out_of_range) {}
 
   bool Document(Value& out) {
     if (!ReadValue(out, 0)) return false;
@@ -116,7 +116,10 @@ class Reader {
     }
     out.kind = Value::Kind::kNumber;
     out.number = std::strtod(std::string(s_.substr(start, i_ - start)).c_str(), nullptr);
-    return std::isfinite(out.number) || Fail("number out of range");
+    if (std::isfinite(out.number)) return true;
+    if (!null_out_of_range_) return Fail("number out of range");
+    out = Value{};
+    return true;
   }
 
   bool Hex4(uint32_t& out) {
@@ -195,15 +198,16 @@ class Reader {
 
   std::string_view s_;
   std::string& error_;
+  const bool null_out_of_range_;
   size_t i_ = 0, values_ = 0;
 };
 
 }  // namespace
 
-bool Parse(std::string_view text, Value& out, std::string& error) {
+bool Parse(std::string_view text, Value& out, std::string& error, bool null_out_of_range) {
   out = Value{};
   error.clear();
-  return Reader(text, error).Document(out);
+  return Reader(text, error, null_out_of_range).Document(out);
 }
 
 }  // namespace suzu::render::json

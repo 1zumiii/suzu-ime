@@ -27,6 +27,7 @@ struct Value {
   }
 };
 
-bool Parse(std::string_view text, Value& out, std::string& error);
+// null_out_of_range：超出 double 范围的数读成 null，而不是整份拒绝（外观文件里一个坏值只影响它自己）
+bool Parse(std::string_view text, Value& out, std::string& error, bool null_out_of_range = false);
 
 }  // namespace suzu::render::json

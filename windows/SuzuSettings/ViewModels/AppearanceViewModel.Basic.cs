@@ -11,30 +11,56 @@ public sealed partial class AppearanceViewModel
 
     public string BorderColor => T("border_color");
 
-    /// <summary>四边分别设置。打开时四边都取当前粗细，关闭时统一粗细取四边最大值（与 Mac 相同）。</summary>
-    public bool BorderPerSide
+    /// <summary>旧样式：只分四边粗细，角上逐渐收细。改成边角分别设置后就不再用它，这里只让已有的外观还能调。</summary>
+    public bool BorderPerSide => F("border_per_side") && !F("border_segmented");
+    public bool BorderUniform => !F("border_per_side") && !F("border_segmented");
+
+    /// <summary>候选框和选中框描边的边和角。</summary>
+    public StrokeModel PanelStroke => _panelStroke ??= PlainStroke("border");
+    public StrokeModel HighlightStroke => _highlightStroke ??= PlainStroke("highlight_border");
+    private StrokeModel? _panelStroke, _highlightStroke;
+
+    private static readonly string[] Edges = { "top", "right", "bottom", "left" };
+    private static readonly string[] CornerNames = { "top_left", "top_right", "bottom_right", "bottom_left" };
+
+    private static string StrokeKey(string name, string group, int index) =>
+        group switch { "sides" => $"{name}_{Edges[index]}", "corners" => $"{name}_corner_{CornerNames[index]}", _ => $"{name}_span_{Edges[index]}" };
+
+    private StrokeParts PlainParts(string name)
     {
-        get => F("border_per_side");
-        set
-        {
-            if (value == BorderPerSide) return;
-            if (value)
-            {
-                double w = N("border_width");
-                foreach (string side in BorderSides) SetX(side, w, save: false);
-            }
-            else
-            {
-                SetX("border_width", BorderSides.Max(N), save: false);
-            }
-            SetX("border_per_side", value);
-        }
+        IReadOnlyList<double> Four(string group) => Enumerable.Range(0, 4).Select(i => N(StrokeKey(name, group, i))).ToList();
+        return new(F(name + "_segmented"), Four("sides"), Four("corners"), Four("spans"), F(name + "_round_caps"));
     }
 
-    public bool BorderUniform => !BorderPerSide;
+    private StrokeModel PlainStroke(string name) => new(
+        () => PlainParts(name),
+        on => SetAll(AppearanceFormat.BorderMode(ToSettings(), name, on ? "segments" : "whole")),
+        (parts, value) => SetAll(parts.Select(p => new KeyValuePair<string, object>(StrokeKey(name, p.Group, p.Index), value))),
+        on => SetX(name + "_round_caps", on),
+        () => SetAll(AppearanceFormat.BorderMode(ToSettings(), name, "left_bar")));
+
+    /// <summary>一起改几项，只保存一次。</summary>
+    private void SetAll(IEnumerable<KeyValuePair<string, object>> values)
+    {
+        bool changed = false;
+        foreach (var (key, value) in values.ToList()) changed |= SetX(key, value, save: false);
+        if (changed) Changed();
+    }
+
+    public string HighlightBorderColor => T("highlight_border_color");
+    public bool HighlightBorderUniform => !HighlightStroke.Segmented;
+    public double HighlightBorderWidth
+    {
+        get => N("highlight_border_width");
+        set => SetNumber("highlight_border_width", value);
+    }
 
     /// <summary>折叠起来的一组设置，标题右边写的现状。</summary>
-    public string BorderSummary => BorderPerSide ? BorderSides.Any(s => N(s) > 0) ? "四边不同" : Off : Pixels(BorderWidth);
+    public string BorderSummary => BorderPerSide ? BorderSides.Any(s => N(s) > 0) ? "四边不同" : Off : StrokeSummary(PlainParts("border"), BorderWidth);
+    public string HighlightBorderSummary => StrokeSummary(PlainParts("highlight_border"), HighlightBorderWidth);
+
+    private static string StrokeSummary(StrokeParts p, double width) =>
+        !p.Segmented ? Pixels(width) : p.Sides.Concat(p.Corners).Any(w => w > 0) ? "边角不同" : Off;
     public string ShadowSummary => ShadowModeIndex switch { 0 => "系统默认", 1 => "自定义", _ => Off };
     public string HighlightShadowSummary => HighlightShadow ? "有" : Off;
 

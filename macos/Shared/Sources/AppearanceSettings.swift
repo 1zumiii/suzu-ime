@@ -110,6 +110,33 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var borderBottom: Double = 0
     var borderLeft: Double = 0
     static let borderRange: ClosedRange<Double> = 0...8
+    // 四边、四角分别设置的描边，以及选中框的描边，见 PanelBorder.swift。没用到时为 nil，不写进文件：旧外观的内容和指纹都不变
+    var borderSegmented: Bool?
+    var borderRoundCaps: Bool?
+    var borderCornerTopLeft: Double?
+    var borderCornerTopRight: Double?
+    var borderCornerBottomRight: Double?
+    var borderCornerBottomLeft: Double?
+    var borderSpanTop: Double?
+    var borderSpanRight: Double?
+    var borderSpanBottom: Double?
+    var borderSpanLeft: Double?
+    var highlightBorderColorHex: String?
+    var highlightBorderWidth: Double?
+    var highlightBorderTop: Double?
+    var highlightBorderRight: Double?
+    var highlightBorderBottom: Double?
+    var highlightBorderLeft: Double?
+    var highlightBorderSegmented: Bool?
+    var highlightBorderRoundCaps: Bool?
+    var highlightBorderCornerTopLeft: Double?
+    var highlightBorderCornerTopRight: Double?
+    var highlightBorderCornerBottomRight: Double?
+    var highlightBorderCornerBottomLeft: Double?
+    var highlightBorderSpanTop: Double?
+    var highlightBorderSpanRight: Double?
+    var highlightBorderSpanBottom: Double?
+    var highlightBorderSpanLeft: Double?
 
     // 阴影：system 用系统窗口阴影，custom 按下面的颜色、模糊和偏移自己画，none 不画。偏移的 y 为正时向下
     var shadowMode: String = PanelShadowMode.system.rawValue
@@ -247,6 +274,19 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.borderColorHex, &borderColorHex); read(.borderWidth, &borderWidth); read(.borderPerSide, &borderPerSide)
         read(.borderTop, &borderTop); read(.borderRight, &borderRight)
         read(.borderBottom, &borderBottom); read(.borderLeft, &borderLeft)
+        read(.borderSegmented, &borderSegmented); read(.borderRoundCaps, &borderRoundCaps)
+        read(.borderCornerTopLeft, &borderCornerTopLeft); read(.borderCornerTopRight, &borderCornerTopRight)
+        read(.borderCornerBottomRight, &borderCornerBottomRight); read(.borderCornerBottomLeft, &borderCornerBottomLeft)
+        read(.borderSpanTop, &borderSpanTop); read(.borderSpanRight, &borderSpanRight)
+        read(.borderSpanBottom, &borderSpanBottom); read(.borderSpanLeft, &borderSpanLeft)
+        read(.highlightBorderColorHex, &highlightBorderColorHex); read(.highlightBorderWidth, &highlightBorderWidth)
+        read(.highlightBorderTop, &highlightBorderTop); read(.highlightBorderRight, &highlightBorderRight)
+        read(.highlightBorderBottom, &highlightBorderBottom); read(.highlightBorderLeft, &highlightBorderLeft)
+        read(.highlightBorderSegmented, &highlightBorderSegmented); read(.highlightBorderRoundCaps, &highlightBorderRoundCaps)
+        read(.highlightBorderCornerTopLeft, &highlightBorderCornerTopLeft); read(.highlightBorderCornerTopRight, &highlightBorderCornerTopRight)
+        read(.highlightBorderCornerBottomRight, &highlightBorderCornerBottomRight); read(.highlightBorderCornerBottomLeft, &highlightBorderCornerBottomLeft)
+        read(.highlightBorderSpanTop, &highlightBorderSpanTop); read(.highlightBorderSpanRight, &highlightBorderSpanRight)
+        read(.highlightBorderSpanBottom, &highlightBorderSpanBottom); read(.highlightBorderSpanLeft, &highlightBorderSpanLeft)
         read(.shadowMode, &shadowMode); read(.shadowColorHex, &shadowColorHex); read(.shadowRadius, &shadowRadius)
         read(.shadowOffsetX, &shadowOffsetX); read(.shadowOffsetY, &shadowOffsetY)
         read(.highlightShadow, &highlightShadow); read(.highlightShadowColorHex, &highlightShadowColorHex)
@@ -411,6 +451,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         for kp in [\AppearanceSettings.borderWidth, \.borderTop, \.borderRight, \.borderBottom, \.borderLeft] {
             c[keyPath: kp] = c[keyPath: kp].clamped(to: Self.borderRange)
         }
+        c.clampStrokes()
         if PanelShadowMode(rawValue: c.shadowMode) == nil { c.shadowMode = PanelShadowMode.system.rawValue }
         for kp in [\AppearanceSettings.shadowRadius, \.highlightShadowRadius] {
             c[keyPath: kp] = c[keyPath: kp].clamped(to: Self.shadowRadiusRange)
@@ -569,6 +610,32 @@ struct BasicStyle: Codable, Equatable, Sendable {
     var borderRight: Double
     var borderBottom: Double
     var borderLeft: Double
+    var borderSegmented: Bool?
+    var borderRoundCaps: Bool?
+    var borderCornerTopLeft: Double?
+    var borderCornerTopRight: Double?
+    var borderCornerBottomRight: Double?
+    var borderCornerBottomLeft: Double?
+    var borderSpanTop: Double?
+    var borderSpanRight: Double?
+    var borderSpanBottom: Double?
+    var borderSpanLeft: Double?
+    var highlightBorderColorHex: String?
+    var highlightBorderWidth: Double?
+    var highlightBorderTop: Double?
+    var highlightBorderRight: Double?
+    var highlightBorderBottom: Double?
+    var highlightBorderLeft: Double?
+    var highlightBorderSegmented: Bool?
+    var highlightBorderRoundCaps: Bool?
+    var highlightBorderCornerTopLeft: Double?
+    var highlightBorderCornerTopRight: Double?
+    var highlightBorderCornerBottomRight: Double?
+    var highlightBorderCornerBottomLeft: Double?
+    var highlightBorderSpanTop: Double?
+    var highlightBorderSpanRight: Double?
+    var highlightBorderSpanBottom: Double?
+    var highlightBorderSpanLeft: Double?
     var shadowMode: String
     var shadowColorHex: String
     var shadowRadius: Double
@@ -602,6 +669,19 @@ struct BasicStyle: Codable, Equatable, Sendable {
         pagerFontWeight = s.pagerFontWeight; pagerSpacing = s.pagerSpacing
         borderColorHex = s.borderColorHex; borderWidth = s.borderWidth; borderPerSide = s.borderPerSide
         borderTop = s.borderTop; borderRight = s.borderRight; borderBottom = s.borderBottom; borderLeft = s.borderLeft
+        borderSegmented = s.borderSegmented; borderRoundCaps = s.borderRoundCaps
+        borderCornerTopLeft = s.borderCornerTopLeft; borderCornerTopRight = s.borderCornerTopRight
+        borderCornerBottomRight = s.borderCornerBottomRight; borderCornerBottomLeft = s.borderCornerBottomLeft
+        borderSpanTop = s.borderSpanTop; borderSpanRight = s.borderSpanRight
+        borderSpanBottom = s.borderSpanBottom; borderSpanLeft = s.borderSpanLeft
+        highlightBorderColorHex = s.highlightBorderColorHex; highlightBorderWidth = s.highlightBorderWidth
+        highlightBorderTop = s.highlightBorderTop; highlightBorderRight = s.highlightBorderRight
+        highlightBorderBottom = s.highlightBorderBottom; highlightBorderLeft = s.highlightBorderLeft
+        highlightBorderSegmented = s.highlightBorderSegmented; highlightBorderRoundCaps = s.highlightBorderRoundCaps
+        highlightBorderCornerTopLeft = s.highlightBorderCornerTopLeft; highlightBorderCornerTopRight = s.highlightBorderCornerTopRight
+        highlightBorderCornerBottomRight = s.highlightBorderCornerBottomRight; highlightBorderCornerBottomLeft = s.highlightBorderCornerBottomLeft
+        highlightBorderSpanTop = s.highlightBorderSpanTop; highlightBorderSpanRight = s.highlightBorderSpanRight
+        highlightBorderSpanBottom = s.highlightBorderSpanBottom; highlightBorderSpanLeft = s.highlightBorderSpanLeft
         shadowMode = s.shadowMode; shadowColorHex = s.shadowColorHex; shadowRadius = s.shadowRadius
         shadowOffsetX = s.shadowOffsetX; shadowOffsetY = s.shadowOffsetY
         highlightShadow = s.highlightShadow; highlightShadowColorHex = s.highlightShadowColorHex
@@ -630,6 +710,19 @@ struct BasicStyle: Codable, Equatable, Sendable {
         s.pagerFontWeight = pagerFontWeight; s.pagerSpacing = pagerSpacing
         s.borderColorHex = borderColorHex; s.borderWidth = borderWidth; s.borderPerSide = borderPerSide
         s.borderTop = borderTop; s.borderRight = borderRight; s.borderBottom = borderBottom; s.borderLeft = borderLeft
+        s.borderSegmented = borderSegmented; s.borderRoundCaps = borderRoundCaps
+        s.borderCornerTopLeft = borderCornerTopLeft; s.borderCornerTopRight = borderCornerTopRight
+        s.borderCornerBottomRight = borderCornerBottomRight; s.borderCornerBottomLeft = borderCornerBottomLeft
+        s.borderSpanTop = borderSpanTop; s.borderSpanRight = borderSpanRight
+        s.borderSpanBottom = borderSpanBottom; s.borderSpanLeft = borderSpanLeft
+        s.highlightBorderColorHex = highlightBorderColorHex; s.highlightBorderWidth = highlightBorderWidth
+        s.highlightBorderTop = highlightBorderTop; s.highlightBorderRight = highlightBorderRight
+        s.highlightBorderBottom = highlightBorderBottom; s.highlightBorderLeft = highlightBorderLeft
+        s.highlightBorderSegmented = highlightBorderSegmented; s.highlightBorderRoundCaps = highlightBorderRoundCaps
+        s.highlightBorderCornerTopLeft = highlightBorderCornerTopLeft; s.highlightBorderCornerTopRight = highlightBorderCornerTopRight
+        s.highlightBorderCornerBottomRight = highlightBorderCornerBottomRight; s.highlightBorderCornerBottomLeft = highlightBorderCornerBottomLeft
+        s.highlightBorderSpanTop = highlightBorderSpanTop; s.highlightBorderSpanRight = highlightBorderSpanRight
+        s.highlightBorderSpanBottom = highlightBorderSpanBottom; s.highlightBorderSpanLeft = highlightBorderSpanLeft
         s.shadowMode = shadowMode; s.shadowColorHex = shadowColorHex; s.shadowRadius = shadowRadius
         s.shadowOffsetX = shadowOffsetX; s.shadowOffsetY = shadowOffsetY
         s.highlightShadow = highlightShadow; s.highlightShadowColorHex = highlightShadowColorHex
@@ -644,51 +737,4 @@ struct BasicStyle: Codable, Equatable, Sendable {
 
 extension Comparable {
     func clamped(to range: ClosedRange<Self>) -> Self { min(max(self, range.lowerBound), range.upperBound) }
-}
-
-enum PanelBorder {
-    /// 边框区域：外框圆角矩形减去按四边粗细内缩后的圆角矩形（奇偶填充）。内侧每个角按相邻两条边各自的粗细收窄，
-    /// 两边粗细都为 0 的角与外框重合，不画出东西；四边相同时与普通描边一致。
-    /// flipped 为 true 时 y 向下（SwiftUI），否则 y 向上（AppKit 图层）。没有边框时返回 nil。
-    static func path(size: CGSize, radius: CGFloat, insets s: AppearanceSettings, flipped: Bool) -> CGPath? {
-        let b = s.borderInsets
-        guard max(b.top, b.right, b.bottom, b.left) > 0, size.width > 0, size.height > 0 else { return nil }
-        // 下面按 y 向下算，low 是 y 较小的一边
-        let low = CGFloat(flipped ? b.top : b.bottom), high = CGFloat(flipped ? b.bottom : b.top)
-        let left = CGFloat(b.left), right = CGFloat(b.right)
-        let r = max(0, min(radius, size.width / 2, size.height / 2))
-        let path = CGMutablePath()
-        add(CGRect(origin: .zero, size: size), corners: Array(repeating: CGSize(width: r, height: r), count: 4), to: path)
-        let inner = CGRect(x: left, y: low, width: size.width - left - right, height: size.height - low - high)
-        guard inner.width > 0, inner.height > 0 else { return path }
-        func corner(_ dx: CGFloat, _ dy: CGFloat) -> CGSize {
-            r > dx && r > dy ? CGSize(width: r - dx, height: r - dy) : .zero
-        }
-        let c = [corner(left, low), corner(right, low), corner(right, high), corner(left, high)]
-        func fit(_ room: CGFloat, _ used: CGFloat) -> CGFloat { used > room ? room / used : 1 }
-        let k = min(fit(inner.width, c[0].width + c[1].width), fit(inner.width, c[3].width + c[2].width),
-                    fit(inner.height, c[0].height + c[3].height), fit(inner.height, c[1].height + c[2].height))
-        add(inner, corners: c.map { CGSize(width: $0.width * k, height: $0.height * k) }, to: path)
-        return path
-    }
-
-    /// 四个角各有横、竖两个半径的圆角矩形。角的顺序：(minX, minY)、(maxX, minY)、(maxX, maxY)、(minX, maxY)
-    private static func add(_ rc: CGRect, corners c: [CGSize], to path: CGMutablePath) {
-        let k: CGFloat = 1 - 0.5522847498   // 用三次曲线近似四分之一椭圆
-        func turn(to end: CGPoint, corner: CGPoint) {
-            let from = path.currentPoint
-            path.addCurve(to: end, control1: CGPoint(x: corner.x + (from.x - corner.x) * k, y: corner.y + (from.y - corner.y) * k),
-                          control2: CGPoint(x: corner.x + (end.x - corner.x) * k, y: corner.y + (end.y - corner.y) * k))
-        }
-        path.move(to: CGPoint(x: rc.minX + c[0].width, y: rc.minY))
-        path.addLine(to: CGPoint(x: rc.maxX - c[1].width, y: rc.minY))
-        turn(to: CGPoint(x: rc.maxX, y: rc.minY + c[1].height), corner: CGPoint(x: rc.maxX, y: rc.minY))
-        path.addLine(to: CGPoint(x: rc.maxX, y: rc.maxY - c[2].height))
-        turn(to: CGPoint(x: rc.maxX - c[2].width, y: rc.maxY), corner: CGPoint(x: rc.maxX, y: rc.maxY))
-        path.addLine(to: CGPoint(x: rc.minX + c[3].width, y: rc.maxY))
-        turn(to: CGPoint(x: rc.minX, y: rc.maxY - c[3].height), corner: CGPoint(x: rc.minX, y: rc.maxY))
-        path.addLine(to: CGPoint(x: rc.minX, y: rc.minY + c[0].height))
-        turn(to: CGPoint(x: rc.minX + c[0].width, y: rc.minY), corner: CGPoint(x: rc.minX, y: rc.minY))
-        path.closeSubpath()
-    }
 }

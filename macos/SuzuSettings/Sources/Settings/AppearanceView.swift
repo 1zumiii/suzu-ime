@@ -105,6 +105,8 @@ struct AppearanceOptions: Equatable {
     let widgetImage: String
     let boldHighlight: Bool
     let borderPerSide: Bool
+    let borderSegmented: Bool
+    let highlightBorderSegmented: Bool
     let showPagination: Bool
     let showCommentText: Bool
     let showModelBadge: Bool
@@ -140,6 +142,8 @@ struct AppearanceOptions: Equatable {
         widgetImage = a.widgetImage
         boldHighlight = a.boldHighlight
         borderPerSide = a.borderPerSide
+        borderSegmented = a.borderSegmented == true
+        highlightBorderSegmented = a.highlightBorderSegmented == true
         showPagination = a.showPagination
         showCommentText = a.showCommentText
         showModelBadge = a.showModelBadge
