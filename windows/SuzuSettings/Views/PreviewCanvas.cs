@@ -515,10 +515,7 @@ public sealed class PreviewCanvas : UserControl
             CanvasElement.Highlight => 4,
             _ => 2.5,   // 文字之间挨得近
         };
-        // 倾斜的光环按转过之后占的范围画
-        double c = Math.Cos(r.Part.Tilt), s = Math.Sin(r.Part.Tilt);
-        double w = Math.Sqrt(r.W * c * r.W * c + r.H * s * r.H * s) * _unit + pad * 2;
-        double h = Math.Sqrt(r.W * s * r.W * s + r.H * c * r.H * c) * _unit + pad * 2;
+        double w = r.W * _unit + pad * 2, h = r.H * _unit + pad * 2;
         double shortSide = Math.Min(w, h);
         double arm = Math.Min(Math.Clamp(shortSide * 0.22, 6, 11), shortSide * 0.35);   // 很小的元素也留出缺口
         var geo = new PathGeometry();
@@ -545,9 +542,12 @@ public sealed class PreviewCanvas : UserControl
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,
             Opacity = opacity,
+            // 光环的四角跟着它倾斜
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = new RotateTransform { Angle = r.Part.Tilt * 180 / Math.PI },
         };
-        Canvas.SetLeft(path, _left + (r.X + r.W / 2) * _unit - w / 2);
-        Canvas.SetTop(path, _top + (r.Y + r.H / 2) * _unit - h / 2);
+        Canvas.SetLeft(path, _left + r.X * _unit - pad);
+        Canvas.SetTop(path, _top + r.Y * _unit - pad);
         _marks.Children.Add(path);
     }
 
