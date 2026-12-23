@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
@@ -11,20 +12,22 @@ using ShapePath = Microsoft.UI.Xaml.Shapes.Path;
 
 namespace SuzuSettings.Views;
 
-/// <summary>分别设置描边的边和角：开关、一行快捷预设、可视化框图选择器、选中位置的粗细和长度。内容见 <see cref="StrokeModel"/>。</summary>
+/// <summary>分别设置描边的边和角：开关、一行快捷预设、Word 风格紧凑图标工具条、选中位置的粗细和长度。内容见 <see cref="StrokeModel"/>。</summary>
 public sealed class StrokeEditor : UserControl
 {
     public static readonly DependencyProperty ModelProperty = DependencyProperty.Register(
         nameof(Model), typeof(StrokeModel), typeof(StrokeEditor), new PropertyMetadata(null, (d, e) => ((StrokeEditor)d).Attach((StrokeModel?)e.OldValue)));
 
+    /// <summary>图标条的顺序：全部 | 上 右 下 左 | 左上 右上 右下 左下。值对应 <see cref="StrokeModel.Cells"/> 下标。</summary>
+    private static readonly int[] BarOrder = { 4, 1, 5, 7, 3, 0, 2, 8, 6 };
+
     private readonly ToggleSwitch _segmented = new() { MinWidth = 0, OnContent = "", OffContent = "" };
     private readonly ToggleSwitch _round = new() { MinWidth = 0, OnContent = "", OffContent = "" };
     private readonly Button[] _cells = new Button[StrokeModel.Cells.Count];
-    private readonly ShapePath?[] _corners = new ShapePath?[StrokeModel.Cells.Count];
-    private readonly Border?[] _edges = new Border?[StrokeModel.Cells.Count];
-    private readonly Border _allPill;
-    private readonly TextBlock _allText;
-    private readonly Border _stage;
+    private readonly Shape[] _glyphs = new Shape[StrokeModel.Cells.Count];
+    private readonly Border[] _frames = new Border[StrokeModel.Cells.Count];
+    private readonly Ellipse[] _dots = new Ellipse[StrokeModel.Cells.Count];
+    private readonly Border _barTrack;
     private readonly SliderRow _width = new() { Minimum = 0, Maximum = 8, Step = 0.25, Unit = "px" };
     private readonly SliderRow _span = new() { Title = "长度", Minimum = 0, Maximum = 100, Step = 5, Unit = "%" };
     private readonly StackPanel _details = new() { Spacing = 11 };
@@ -63,63 +66,53 @@ public sealed class StrokeEditor : UserControl
             presets.Children.Add(btn);
         }
 
-        // 可视化框图：3x3 拼接，放大每段线段和圆角的点击热区，保留键盘聚焦与读屏
-        var boxGrid = new Grid { Width = 196, Height = 96 };
-        boxGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
-        boxGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        boxGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
-        boxGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(30) });
-        boxGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        boxGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(30) });
-
-        _allText = new TextBlock { Text = "全部", FontSize = 11.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        _allPill = new Border
+        // Word 风格紧凑单行边框图标条：全部 | 上 右 下 左 | 四角
+        var bar = new Grid { ColumnSpacing = 2 };
+        int col = 0;
+        for (int idx = 0; idx < BarOrder.Length; idx++)
         {
-            Child = _allText,
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(12, 4, 12, 4),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
+            if (idx is 1 or 5)
+            {
+                bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var sep = new Border { Width = 1, Height = 16, Margin = new Thickness(2, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center, Opacity = 0.6 };
+                Grid.SetColumn(sep, col++);
+                bar.Children.Add(sep);
+            }
 
-        for (int i = 0; i < _cells.Length; i++)
-        {
-            int cell = i;
+            int cell = BarOrder[idx];
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var button = new Button
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                VerticalContentAlignment = VerticalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Height = 30,
                 Padding = new Thickness(0),
                 MinWidth = 0,
                 MinHeight = 0,
-                CornerRadius = new CornerRadius(6),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(1.5),
-                BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                Content = BuildCellVisual(i),
+                CornerRadius = new CornerRadius(5),
+                BorderThickness = new Thickness(1),
+                Content = BuildIcon(cell),
             };
             button.Click += (_, _) =>
             {
                 if (Model is { } m) m.Selected = cell;
             };
-            Grid.SetRow(button, i / 3);
-            Grid.SetColumn(button, i % 3);
-            boxGrid.Children.Add(button);
-            _cells[i] = button;
+            Grid.SetColumn(button, col++);
+            bar.Children.Add(button);
+            _cells[cell] = button;
         }
 
-        _stage = new Border
+        _barTrack = new Border
         {
-            Child = boxGrid,
-            CornerRadius = new CornerRadius(10),
+            Child = bar,
+            CornerRadius = new CornerRadius(7),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(8, 6, 8, 6),
-            HorizontalAlignment = HorizontalAlignment.Center,
+            Padding = new Thickness(3),
         };
 
-        _details.Children.Add(_stage);
+        _details.Children.Add(_barTrack);
         _details.Children.Add(_width);
         _details.Children.Add(_span);
         _details.Children.Add(new SettingRow { Title = "圆头端点", Control = _round });
@@ -138,79 +131,99 @@ public sealed class StrokeEditor : UserControl
         ActualThemeChanged += (_, _) => Sync();
     }
 
-    private UIElement BuildCellVisual(int cell)
+    private UIElement BuildIcon(int cell)
     {
-        if (cell == StrokeModel.All) return _allPill;
-
-        var (_, side, corner) = StrokeModel.Cells[cell];
-        if (corner >= 0)
+        // 14x14 极简边框图标：底层浅色参考框 + 对应边/角高亮线条 + 底部状态小圆点
+        var frame = new Border
         {
-            // 四个圆角弧段，贴合框图四周
-            var path = new ShapePath
-            {
-                Width = 26,
-                Height = 18,
-                Data = BuildCornerGeometry(corner),
-                HorizontalAlignment = corner is 0 or 3 ? HorizontalAlignment.Left : HorizontalAlignment.Right,
-                VerticalAlignment = corner is 0 or 1 ? VerticalAlignment.Top : VerticalAlignment.Bottom,
-                Margin = new Thickness(
-                    corner is 0 or 3 ? 6 : 0,
-                    corner is 0 or 1 ? 5 : 0,
-                    corner is 1 or 2 ? 6 : 0,
-                    corner is 2 or 3 ? 5 : 0),
-            };
-            _corners[cell] = path;
-            return path;
-        }
-
-        // 四条边线段，热区填满整个格子，线条贴近对应边缘
-        bool horizontal = side is 0 or 2;
-        var bar = new Border
-        {
-            HorizontalAlignment = horizontal ? HorizontalAlignment.Center : side == 3 ? HorizontalAlignment.Left : HorizontalAlignment.Right,
-            VerticalAlignment = !horizontal ? VerticalAlignment.Center : side == 0 ? VerticalAlignment.Top : VerticalAlignment.Bottom,
-            Margin = new Thickness(
-                side == 3 ? 6 : 0,
-                side == 0 ? 5 : 0,
-                side == 1 ? 6 : 0,
-                side == 2 ? 5 : 0),
+            Width = 14,
+            Height = 14,
+            CornerRadius = new CornerRadius(2.5),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Opacity = 0.35,
         };
-        _edges[cell] = bar;
-        return bar;
+        _frames[cell] = frame;
+
+        Shape glyph = BuildGlyph(cell);
+        _glyphs[cell] = glyph;
+
+        var iconBox = new Grid { Width = 14, Height = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        iconBox.Children.Add(frame);
+        iconBox.Children.Add(glyph);
+
+        var dot = new Ellipse
+        {
+            Width = 3.5,
+            Height = 3.5,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 1.5),
+        };
+        _dots[cell] = dot;
+
+        var root = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+        root.Children.Add(iconBox);
+        root.Children.Add(dot);
+        return root;
     }
 
-    private static Geometry BuildCornerGeometry(int corner)
+    private static Shape BuildGlyph(int cell)
     {
-        // 在 26x18 盒子内画带 8px 圆角的拐角：0 左上，1 右上，2 右下，3 左下
-        const double w = 24, h = 16, r = 8;
-        Point start, mid1, mid2, end;
-        SweepDirection sweep;
-        switch (corner)
+        if (cell == StrokeModel.All)
         {
-            case 0: // 左上
-                start = new Point(1, h); mid1 = new Point(1, 1 + r); mid2 = new Point(1 + r, 1); end = new Point(w, 1);
-                sweep = SweepDirection.Clockwise;
-                break;
-            case 1: // 右上
-                start = new Point(2, 1); mid1 = new Point(w + 1 - r, 1); mid2 = new Point(w + 1, 1 + r); end = new Point(w + 1, h);
-                sweep = SweepDirection.Clockwise;
-                break;
-            case 2: // 右下
-                start = new Point(w + 1, 2); mid1 = new Point(w + 1, h + 1 - r); mid2 = new Point(w + 1 - r, h + 1); end = new Point(2, h + 1);
-                sweep = SweepDirection.Clockwise;
-                break;
-            default: // 左下
-                start = new Point(w, h + 1); mid1 = new Point(1 + r, h + 1); mid2 = new Point(1, h + 1 - r); end = new Point(1, 2);
-                sweep = SweepDirection.Clockwise;
-                break;
+            return new Rectangle
+            {
+                Width = 14,
+                Height = 14,
+                RadiusX = 2.5,
+                RadiusY = 2.5,
+                StrokeThickness = 2,
+            };
         }
-        var fig = new PathFigure { StartPoint = start, IsClosed = false };
-        fig.Segments.Add(new LineSegment { Point = mid1 });
-        fig.Segments.Add(new ArcSegment { Point = mid2, Size = new Size(r, r), SweepDirection = sweep });
-        fig.Segments.Add(new LineSegment { Point = end });
+
+        var (_, side, corner) = StrokeModel.Cells[cell];
         var geo = new PathGeometry();
+        var fig = new PathFigure { IsClosed = false };
+        if (side >= 0)
+        {
+            // 四条边：0 上，1 右，2 下，3 左
+            (Point a, Point b) = side switch
+            {
+                0 => (new Point(2, 1), new Point(12, 1)),
+                1 => (new Point(13, 2), new Point(13, 12)),
+                2 => (new Point(2, 13), new Point(12, 13)),
+                _ => (new Point(1, 2), new Point(1, 12)),
+            };
+            fig.StartPoint = a;
+            fig.Segments.Add(new LineSegment { Point = b });
+        }
+        else
+        {
+            // 四个角：0 左上，1 右上，2 右下，3 左下
+            (Point a, Point m, Point b) = corner switch
+            {
+                0 => (new Point(1, 7), new Point(1, 1), new Point(7, 1)),
+                1 => (new Point(7, 1), new Point(13, 1), new Point(13, 7)),
+                2 => (new Point(13, 7), new Point(13, 13), new Point(7, 13)),
+                _ => (new Point(7, 13), new Point(1, 13), new Point(1, 7)),
+            };
+            fig.StartPoint = a;
+            fig.Segments.Add(new LineSegment { Point = m });
+            fig.Segments.Add(new LineSegment { Point = b });
+        }
         geo.Figures.Add(fig);
-        return geo;
+        return new ShapePath
+        {
+            Width = 14,
+            Height = 14,
+            Data = geo,
+            StrokeThickness = 2.2,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+        };
     }
 
     public StrokeModel? Model
@@ -248,50 +261,38 @@ public sealed class StrokeEditor : UserControl
         ElementTheme theme = ThemeBrushes.ThemeOf(this);
         Brush accent = ThemeBrushes.Get("AccentFillColorDefaultBrush", theme);
         Brush active = ThemeBrushes.Get("TextFillColorPrimaryBrush", theme);
+        Brush secondary = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
         Brush divider = ThemeBrushes.Get("StudioDividerBrush", theme);
-        Brush stageBg = ThemeBrushes.Get("StudioHeaderBrush", theme);
+        Brush trackBg = ThemeBrushes.Get("StudioHeaderBrush", theme);
         Brush subtle = ThemeBrushes.Get("SubtleFillColorSecondaryBrush", theme);
         Brush transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
-        _stage.Background = stageBg;
-        _stage.BorderBrush = divider;
+        _barTrack.Background = trackBg;
+        _barTrack.BorderBrush = divider;
+        if (_barTrack.Child is Grid bar)
+        {
+            foreach (UIElement child in bar.Children)
+            {
+                if (child is Border sep) sep.Background = divider;
+            }
+        }
 
         for (int i = 0; i < _cells.Length; i++)
         {
-            var (name, side, corner) = StrokeModel.Cells[i];
+            var (name, side, _) = StrokeModel.Cells[i];
             double w = m.WidthOf(i);
             bool on = w > 0, selected = i == m.Selected;
-            double thickness = on ? Math.Clamp(1.8 + w * 0.5, 2.0, 5.5) : 1.5;
 
             _cells[i].Background = selected ? subtle : transparent;
             _cells[i].BorderBrush = selected ? accent : transparent;
+            _frames[i].BorderBrush = selected ? accent : secondary;
+            _frames[i].Opacity = i == StrokeModel.All ? 0 : selected ? 0.35 : 0.3;
 
-            if (i == StrokeModel.All)
-            {
-                _allPill.Background = selected ? transparent : stageBg;
-                _allPill.BorderThickness = new Thickness(1);
-                _allPill.BorderBrush = selected ? transparent : divider;
-                _allText.Foreground = selected ? accent : on ? active : ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
-            }
-            else if (corner >= 0 && _corners[i] is { } path)
-            {
-                path.Stroke = selected ? accent : on ? active : divider;
-                path.StrokeThickness = thickness;
-                path.Opacity = selected || on ? 1 : 0.45;
-                PenLineCap cap = m.Round ? PenLineCap.Round : PenLineCap.Flat;
-                path.StrokeStartLineCap = cap;
-                path.StrokeEndLineCap = cap;
-            }
-            else if (side >= 0 && _edges[i] is { } bar)
-            {
-                bool horizontal = side is 0 or 2;
-                double ratio = on ? Math.Clamp(m.SpanOf(i), 0.2, 1.0) : 0.72;
-                bar.Width = horizontal ? Math.Round(90 * ratio) : thickness;
-                bar.Height = horizontal ? thickness : Math.Round(28 * ratio);
-                bar.CornerRadius = new CornerRadius(m.Round ? thickness / 2 : 0.5);
-                bar.Background = selected ? accent : on ? active : divider;
-                bar.Opacity = selected || on ? 1 : 0.45;
-            }
+            _glyphs[i].Stroke = selected ? accent : on ? active : secondary;
+            _glyphs[i].Opacity = selected || on ? 1 : 0.45;
+
+            _dots[i].Fill = accent;
+            _dots[i].Visibility = i != StrokeModel.All && on ? Visibility.Visible : Visibility.Collapsed;
 
             string widthText = on ? $"{SliderValueFormat.FormatNumber(w, 0.25)} px" : "不画";
             string tip = side >= 0 && on ? $"{name} · {widthText} · {Math.Round(m.SpanOf(i) * 100):0}%" : $"{name} · {widthText}";
