@@ -410,13 +410,22 @@ final class CandidateSurface: NSView {
         var out = [SuzuRenderHitRegion](repeating: SuzuRenderHitRegion(), count: suzu_render_list_hit_regions(list, nil, 0))
         _ = suzu_render_list_hit_regions(list, &out, out.count)
         let row = layoutResult.viewport.applying(CGAffineTransform(scaleX: 1 / layoutResult.scale, y: 1 / layoutResult.scale))
-        return out.map {
+        let k = CGAffineTransform(scaleX: 1 / layoutResult.scale, y: 1 / layoutResult.scale)
+        // 核心把注释和标记算成一份，这里换成分开的两份
+        var comments: [(kind: Int32, rect: CGRect)] = []
+        for t in layoutResult.texts {
+            guard let part = t.part else { continue }
+            let r = t.rect.intersection(layoutResult.viewport)
+            if !r.isEmpty { comments.append((part == .marker ? 10 : 6, r.applying(k))) }
+        }
+        let others: [(kind: Int32, rect: CGRect)] = out.filter { $0.kind != 6 && $0.kind != 10 }.map {
             let r = scaled($0.rect)
             guard $0.kind == 9 else { return ($0.kind, r) }
             // 翻页箭头的字号可以比行还高，选中框不超出这一行
             let top = max(r.minY, row.minY), bottom = min(r.maxY, row.maxY)
             return ($0.kind, CGRect(x: r.minX, y: top, width: r.width, height: max(0, bottom - top)))
         }
+        return others + comments
     }
 
     /// 场景里没有隐藏的部件，坐标为像素

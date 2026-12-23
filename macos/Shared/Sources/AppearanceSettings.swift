@@ -162,14 +162,53 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var badgeScale: Double = 1            // 相对注释字号的倍数，缩放时标志中心高度不变
     static let badgeOffsetRange: ClosedRange<Double> = -8...8
     static let badgeScaleRange: ClosedRange<Double> = 0.5...2
-    // 序号、候选文字、注释（连同标记）的平移，x 向右、y 向上为正，不影响候选框大小。没动过时为 nil，不写进文件
+    // 序号、候选文字、注释的平移，x 向右、y 向上为正，不影响候选框大小。没动过时为 nil，不写进文件
     var labelOffsetX: Double?
     var labelOffsetY: Double?
     var textOffsetX: Double?
     var textOffsetY: Double?
     var commentOffsetX: Double?
     var commentOffsetY: Double?
+    // 其余的基础属性，与外观文件里的同名键一致。没动过时为 nil（跟随别处的值），不写进文件
+    var highlightFontSize: Double?
+    var commentFontSize: Double?
+    var commentFontWeight: Double?
+    var badgeStroke: Double?
+    var badgeShiftX: Double?
+    var pagerOffsetX: Double?
+    var pagerOffsetY: Double?
+    var labelSpacing: Double?
+    var commentSpacing: Double?
+    var panelPaddingTop: Double?
+    var panelPaddingRight: Double?
+    var panelPaddingBottom: Double?
+    var panelPaddingLeft: Double?
+    var itemPaddingLeft: Double?
+    var itemPaddingRight: Double?
+    var highlightCornerRadius: Double?
+    var highlightHeight: Double?
+    var panelMinWidth: Double?
+    var panelMaxWidth: Double?
+    var labelFontFamily: String?
+    var commentFontFamily: String?
+    var pagerFontFamily: String?
+    var markerColorHex: String?
+    var highlightLabelColorHex: String?
+    var highlightCommentColorHex: String?
+    var highlightMarkerColorHex: String?
+    /// 标记的上下平移，写法与其他文字的偏移一致
+    var badgeShiftY: Double? {
+        get { badgeOffsetY == 0 ? nil : badgeOffsetY }
+        set { badgeOffsetY = (newValue ?? 0).clamped(to: Self.badgeOffsetRange) }
+    }
     static let textOffsetRange: ClosedRange<Double> = -20...20
+    static let ownSizeRange: ClosedRange<Double> = 8...28
+    static let ownSpacingRange: ClosedRange<Double> = 0...24
+    static let ownPaddingRange: ClosedRange<Double> = 0...60
+    static let highlightHeightRange: ClosedRange<Double> = 8...60
+    static let panelMinWidthRange: ClosedRange<Double> = 40...800
+    static let panelMaxWidthRange: ClosedRange<Double> = 200...1600
+    static let badgeStrokeRange: ClosedRange<Double> = 0.5...3
 
     // 场景主题：不含扩展名的文件名，空字符串为不用场景（见 SceneThemes.swift）。启用后背景图、描边和阴影由场景决定。
     // sceneCustomColors 打开时用上面的配色代替场景自己的颜色；其余三项是倍数，1 为主题原样。键名与 Windows 外观包一致
@@ -303,6 +342,15 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.labelOffsetX, &labelOffsetX); read(.labelOffsetY, &labelOffsetY)
         read(.textOffsetX, &textOffsetX); read(.textOffsetY, &textOffsetY)
         read(.commentOffsetX, &commentOffsetX); read(.commentOffsetY, &commentOffsetY)
+        read(.highlightFontSize, &highlightFontSize); read(.commentFontSize, &commentFontSize); read(.commentFontWeight, &commentFontWeight)
+        read(.badgeStroke, &badgeStroke); read(.badgeShiftX, &badgeShiftX); read(.pagerOffsetX, &pagerOffsetX)
+        read(.pagerOffsetY, &pagerOffsetY); read(.labelSpacing, &labelSpacing); read(.commentSpacing, &commentSpacing)
+        read(.panelPaddingTop, &panelPaddingTop); read(.panelPaddingRight, &panelPaddingRight); read(.panelPaddingBottom, &panelPaddingBottom)
+        read(.panelPaddingLeft, &panelPaddingLeft); read(.itemPaddingLeft, &itemPaddingLeft); read(.itemPaddingRight, &itemPaddingRight)
+        read(.highlightCornerRadius, &highlightCornerRadius); read(.highlightHeight, &highlightHeight); read(.panelMinWidth, &panelMinWidth)
+        read(.panelMaxWidth, &panelMaxWidth); read(.labelFontFamily, &labelFontFamily); read(.commentFontFamily, &commentFontFamily)
+        read(.pagerFontFamily, &pagerFontFamily); read(.markerColorHex, &markerColorHex); read(.highlightLabelColorHex, &highlightLabelColorHex)
+        read(.highlightCommentColorHex, &highlightCommentColorHex); read(.highlightMarkerColorHex, &highlightMarkerColorHex)
         read(.badgeOffsetX, &badgeOffsetX); read(.badgeOffsetY, &badgeOffsetY); read(.badgeScale, &badgeScale)
         read(.shadowSpread, &shadowSpread); read(.highlightShadowSpread, &highlightShadowSpread)
         read(.sceneTheme, &sceneTheme); read(.sceneCustomColors, &sceneCustomColors)
@@ -470,9 +518,31 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         for kp in [\AppearanceSettings.shadowOffsetX, \.shadowOffsetY, \.highlightShadowOffsetX, \.highlightShadowOffsetY] {
             c[keyPath: kp] = c[keyPath: kp].clamped(to: Self.shadowOffsetRange)
         }
-        for kp in [\AppearanceSettings.labelOffsetX, \.labelOffsetY, \.textOffsetX, \.textOffsetY, \.commentOffsetX, \.commentOffsetY] {
+        for kp in [\AppearanceSettings.labelOffsetX, \.labelOffsetY, \.textOffsetX, \.textOffsetY, \.commentOffsetX, \.commentOffsetY,
+                   \.badgeShiftX, \.pagerOffsetX, \.pagerOffsetY] {
             let v = (c[keyPath: kp] ?? 0).clamped(to: Self.textOffsetRange)
             c[keyPath: kp] = v == 0 ? nil : v
+        }
+        // 0 或负数表示跟随，其余收进范围
+        func own(_ keys: [WritableKeyPath<AppearanceSettings, Double?>], _ range: ClosedRange<Double>, follows: (Double) -> Bool) {
+            for kp in keys {
+                guard let v = c[keyPath: kp] else { continue }
+                c[keyPath: kp] = !v.isFinite || follows(v) ? nil : v.clamped(to: range)
+            }
+        }
+        own([\.highlightFontSize, \.commentFontSize], Self.ownSizeRange) { $0 <= 0 }
+        own([\.commentFontWeight], 100...900) { $0 <= 0 }
+        own([\.highlightHeight], Self.highlightHeightRange) { $0 <= 0 }
+        own([\.panelMinWidth], Self.panelMinWidthRange) { $0 <= 0 }
+        own([\.panelMaxWidth], Self.panelMaxWidthRange) { $0 <= 0 }
+        own([\.badgeStroke], Self.badgeStrokeRange) { $0 == 1 }
+        own([\.labelSpacing, \.commentSpacing], Self.ownSpacingRange) { $0 < 0 }
+        own([\.highlightCornerRadius], Self.ownSpacingRange) { $0 < 0 }
+        own([\.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom, \.panelPaddingLeft, \.itemPaddingLeft, \.itemPaddingRight],
+            Self.ownPaddingRange) { $0 < 0 }
+        for kp in [\AppearanceSettings.labelFontFamily, \.commentFontFamily, \.pagerFontFamily, \.markerColorHex,
+                   \.highlightLabelColorHex, \.highlightCommentColorHex, \.highlightMarkerColorHex] where c[keyPath: kp]?.isEmpty == true {
+            c[keyPath: kp] = nil
         }
         c.badgeOffsetX = c.badgeOffsetX.clamped(to: Self.badgeOffsetRange)
         c.badgeOffsetY = c.badgeOffsetY.clamped(to: Self.badgeOffsetRange)
@@ -537,9 +607,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     }
 
     /// 按字体名（或字族名）取指定字重的字体：字族里没有这一档时取最近的一档
-    private func resolvedFont(size: CGFloat, weight css: Double) -> NSFont {
+    private func resolvedFont(size: CGFloat, weight css: Double, family own: String? = nil) -> NSFont {
         let weight = Self.nsWeight(css)
-        let trimmed = fontFamily.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = (own ?? fontFamily).trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             return NSFont.systemFont(ofSize: size, weight: weight)
         }
@@ -559,14 +629,25 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         resolvedFont(size: CGFloat(fontSize), weight: weight ?? fontWeight)
     }
 
-    /// 序号与标志字体，字重为 labelWeight
-    func resolvedLabelFont() -> NSFont {
-        resolvedFont(size: CGFloat(labelFontSize), weight: labelWeight)
+    /// 选中文字的字体
+    func resolvedHighlightFont() -> NSFont {
+        resolvedFont(size: CGFloat(highlightFontSize ?? fontSize), weight: highlightWeight)
     }
 
-    /// 翻页箭头的字体。符号固定用系统字体，换候选字体时形状不变
+    /// 注释和标记的字体，没有单独设的与序号相同
+    func resolvedCommentFont() -> NSFont {
+        resolvedFont(size: CGFloat(commentFontSize ?? labelFontSize), weight: commentFontWeight ?? labelWeight, family: commentFontFamily)
+    }
+
+    /// 序号字体，字重为 labelWeight
+    func resolvedLabelFont() -> NSFont {
+        resolvedFont(size: CGFloat(labelFontSize), weight: labelWeight, family: labelFontFamily)
+    }
+
+    /// 翻页箭头的字体。没有单独选时用系统字体，换候选字体时形状不变
     func resolvedPagerFont() -> NSFont {
-        NSFont.systemFont(ofSize: CGFloat(pagerFontSize), weight: Self.nsWeight(pagerFontWeight))
+        if let pagerFontFamily { return resolvedFont(size: CGFloat(pagerFontSize), weight: pagerFontWeight, family: pagerFontFamily) }
+        return NSFont.systemFont(ofSize: CGFloat(pagerFontSize), weight: Self.nsWeight(pagerFontWeight))
     }
 
     /// 支持 #RRGGBB 和带透明度的 #RRGGBBAA
@@ -667,6 +748,32 @@ struct BasicStyle: Codable, Equatable, Sendable {
     var textOffsetY: Double?
     var commentOffsetX: Double?
     var commentOffsetY: Double?
+    var highlightFontSize: Double?
+    var commentFontSize: Double?
+    var commentFontWeight: Double?
+    var badgeStroke: Double?
+    var badgeShiftX: Double?
+    var pagerOffsetX: Double?
+    var pagerOffsetY: Double?
+    var labelSpacing: Double?
+    var commentSpacing: Double?
+    var panelPaddingTop: Double?
+    var panelPaddingRight: Double?
+    var panelPaddingBottom: Double?
+    var panelPaddingLeft: Double?
+    var itemPaddingLeft: Double?
+    var itemPaddingRight: Double?
+    var highlightCornerRadius: Double?
+    var highlightHeight: Double?
+    var panelMinWidth: Double?
+    var panelMaxWidth: Double?
+    var labelFontFamily: String?
+    var commentFontFamily: String?
+    var pagerFontFamily: String?
+    var markerColorHex: String?
+    var highlightLabelColorHex: String?
+    var highlightCommentColorHex: String?
+    var highlightMarkerColorHex: String?
     var badgeOffsetX: Double
     var badgeOffsetY: Double
     var badgeScale: Double
@@ -711,6 +818,15 @@ struct BasicStyle: Codable, Equatable, Sendable {
         labelOffsetX = s.labelOffsetX; labelOffsetY = s.labelOffsetY
         textOffsetX = s.textOffsetX; textOffsetY = s.textOffsetY
         commentOffsetX = s.commentOffsetX; commentOffsetY = s.commentOffsetY
+        highlightFontSize = s.highlightFontSize; commentFontSize = s.commentFontSize; commentFontWeight = s.commentFontWeight
+        badgeStroke = s.badgeStroke; badgeShiftX = s.badgeShiftX; pagerOffsetX = s.pagerOffsetX
+        pagerOffsetY = s.pagerOffsetY; labelSpacing = s.labelSpacing; commentSpacing = s.commentSpacing
+        panelPaddingTop = s.panelPaddingTop; panelPaddingRight = s.panelPaddingRight; panelPaddingBottom = s.panelPaddingBottom
+        panelPaddingLeft = s.panelPaddingLeft; itemPaddingLeft = s.itemPaddingLeft; itemPaddingRight = s.itemPaddingRight
+        highlightCornerRadius = s.highlightCornerRadius; highlightHeight = s.highlightHeight; panelMinWidth = s.panelMinWidth
+        panelMaxWidth = s.panelMaxWidth; labelFontFamily = s.labelFontFamily; commentFontFamily = s.commentFontFamily
+        pagerFontFamily = s.pagerFontFamily; markerColorHex = s.markerColorHex; highlightLabelColorHex = s.highlightLabelColorHex
+        highlightCommentColorHex = s.highlightCommentColorHex; highlightMarkerColorHex = s.highlightMarkerColorHex
         badgeOffsetX = s.badgeOffsetX; badgeOffsetY = s.badgeOffsetY; badgeScale = s.badgeScale
         shadowSpread = s.shadowSpread; highlightShadowSpread = s.highlightShadowSpread
         sceneTheme = s.sceneTheme; sceneCustomColors = s.sceneCustomColors
@@ -755,6 +871,15 @@ struct BasicStyle: Codable, Equatable, Sendable {
         s.labelOffsetX = labelOffsetX; s.labelOffsetY = labelOffsetY
         s.textOffsetX = textOffsetX; s.textOffsetY = textOffsetY
         s.commentOffsetX = commentOffsetX; s.commentOffsetY = commentOffsetY
+        s.highlightFontSize = highlightFontSize; s.commentFontSize = commentFontSize; s.commentFontWeight = commentFontWeight
+        s.badgeStroke = badgeStroke; s.badgeShiftX = badgeShiftX; s.pagerOffsetX = pagerOffsetX
+        s.pagerOffsetY = pagerOffsetY; s.labelSpacing = labelSpacing; s.commentSpacing = commentSpacing
+        s.panelPaddingTop = panelPaddingTop; s.panelPaddingRight = panelPaddingRight; s.panelPaddingBottom = panelPaddingBottom
+        s.panelPaddingLeft = panelPaddingLeft; s.itemPaddingLeft = itemPaddingLeft; s.itemPaddingRight = itemPaddingRight
+        s.highlightCornerRadius = highlightCornerRadius; s.highlightHeight = highlightHeight; s.panelMinWidth = panelMinWidth
+        s.panelMaxWidth = panelMaxWidth; s.labelFontFamily = labelFontFamily; s.commentFontFamily = commentFontFamily
+        s.pagerFontFamily = pagerFontFamily; s.markerColorHex = markerColorHex; s.highlightLabelColorHex = highlightLabelColorHex
+        s.highlightCommentColorHex = highlightCommentColorHex; s.highlightMarkerColorHex = highlightMarkerColorHex
         s.badgeOffsetX = badgeOffsetX; s.badgeOffsetY = badgeOffsetY; s.badgeScale = badgeScale
         s.shadowSpread = shadowSpread; s.highlightShadowSpread = highlightShadowSpread
         s.sceneTheme = sceneTheme; s.sceneCustomColors = sceneCustomColors

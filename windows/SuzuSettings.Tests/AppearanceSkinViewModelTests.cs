@@ -295,33 +295,115 @@ public class AppearanceSkinViewModelTests
         }
     }
 
+    private static ElementField Field(AppearanceViewModel vm, CanvasElement element, string title)
+    {
+        vm.SelectedElement = element;
+        return vm.ElementFields.Single(f => f.Title == title);
+    }
+
     [Fact]
-    public async Task Label_text_and_comment_move_separately()
+    public async Task Every_text_moves_on_its_own()
     {
         AppearanceViewModel vm = await LoadAsync("""{"theme":"dark","label_offset_x":2}""");
-        Assert.Equal((0, false), (vm.OffsetX, vm.OffsetChanged));   // 没有选中文字
-        var seen = new List<string?>();
-        vm.PropertyChanged += (_, e) => seen.Add(e.PropertyName);
+        Assert.Equal((0, 0), vm.Offset);                            // 没有选中文字
         vm.SelectedElement = CanvasElement.Label;
-        Assert.Contains(nameof(vm.OffsetX), seen);
-        Assert.Equal((2, 0, true), (vm.OffsetX, vm.OffsetY, vm.OffsetChanged));
-
+        Assert.Equal((2, 0), vm.Offset);
         vm.SelectedElement = CanvasElement.Text;
-        Assert.Equal(0, vm.OffsetX);
+        Assert.Equal((0, 0), vm.Offset);
         vm.MoveOffset(-3.3, 99);                                    // 半格一档，收进范围
         vm.SelectedElement = CanvasElement.HighlightText;           // 两种候选文字一起动
-        Assert.Equal((-3.5, 20), (vm.OffsetX, vm.OffsetY));
-        vm.SelectedElement = CanvasElement.Comment;
-        vm.OffsetY = -1;
+        Assert.Equal((-3.5, 20), vm.Offset);
+        foreach (CanvasElement e in new[] { CanvasElement.Comment, CanvasElement.Marker, CanvasElement.Preedit, CanvasElement.AiBadge, CanvasElement.Pager })
+        {
+            vm.SelectedElement = e;
+            Assert.Equal((0, 0), vm.Offset);
+            vm.MoveOffset(4, -5);
+            Assert.Equal((4, -5), vm.Offset);
+            Assert.Equal(4.0, Field(vm, e, "X 偏移").Get());
+        }
         vm.SelectedElement = CanvasElement.Label;
-        vm.ResetOffset();
-        Assert.False(vm.OffsetChanged);
-        vm.SelectedElement = CanvasElement.Comment;
-        Assert.Equal(-1, vm.OffsetY);
-
+        vm.ResetElement();
+        Assert.Equal((0, 0), vm.Offset);
         vm.SelectedElement = CanvasElement.Panel;
         vm.MoveOffset(5, 5);                                        // 不是文字，不动任何东西
-        Assert.False(vm.OffsetChanged);
+        Assert.Equal((0, 0), vm.Offset);
+    }
+
+    /// <summary>每一项都能改、能读回、能重置，且字段范围不比外观文件的宽。</summary>
+    [Theory]
+    [InlineData("""{"theme":"light"}""")]
+    [InlineData("""{"theme":"custom","layout":"vertical"}""")]
+    public async Task Every_element_field_can_be_set_and_reset(string json)
+    {
+        AppearanceViewModel vm = await LoadAsync(json);
+        foreach (CanvasElement e in Enum.GetValues<CanvasElement>())
+        {
+            vm.SelectedElement = e;
+            Assert.Equal(vm.ElementFields.Count, vm.ElementFields.Select(f => (f.Group, f.Title)).Distinct().Count());
+            if (AppearanceViewModel.CanOffset(e))
+            {
+                foreach (string t in new[] { "颜色", "X 偏移", "Y 偏移" }) Assert.Contains(vm.ElementFields, f => f.Title == t);
+                Assert.Contains(vm.ElementFields, f => f.Title is "字号" or "大小");
+                Assert.Contains(vm.ElementFields, f => f.Title is "字重" or "线宽");
+            }
+            foreach (ElementField f in vm.ElementFields)
+            {
+                object before = f.Get();
+                Assert.False(f.Changed, $"{e} {f.Title}");
+                IEnumerable<object> values = f.Kind switch
+                {
+                    ElementFieldKind.Color => new object[] { "#12345680", "#ABCDEF" },
+                    ElementFieldKind.Font => new object[] { "Consolas" },
+                    _ => new object[] { f.Minimum, f.Maximum },
+                };
+                foreach (object v in values)
+                {
+                    f.Set(v);
+                    Assert.Equal((e, f.Title, v), (e, f.Title, f.Get()));
+                    if (f.Reset != null && !(f.Minimum < 0 && Equals(v, 0.0))) Assert.True(f.Changed, $"{e} {f.Title}");
+                }
+                if (f.Reset != null) f.Reset();
+                else f.Set(before);
+                Assert.Equal((e, f.Title, before), (e, f.Title, f.Get()));
+            }
+            Assert.False(vm.ElementChanged);
+        }
+    }
+
+    [Fact]
+    public async Task Unset_fields_follow_their_source()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"theme":"light","font_size":20,"panel_padding_x":9}""");
+        ElementField comment = Field(vm, CanvasElement.Comment, "字号"), left = Field(vm, CanvasElement.Panel, "左");
+        Assert.Equal((15.0, true, 9.0, true), (comment.Get(), comment.Following, left.Get(), left.Following));
+        vm.FontSize = 16;
+        vm.PanelPaddingX = 4;
+        Assert.Equal((12.0, 4.0), (comment.Get(), left.Get()));
+        left.Set(0.0);                                              // 0 也是单独设的值
+        vm.PanelPaddingX = 11;
+        Assert.Equal((0.0, false), (left.Get(), left.Following));
+        // 选中颜色跟随选中文字
+        ElementField picked = Field(vm, CanvasElement.Label, "选中颜色");
+        vm.SetColor("highlight_text", "#ABCDEF");
+        Assert.Equal("#ABCDEF", picked.Get());
+        picked.Set("#ABCDEF");                                      // 打开取色器时回填当前值
+        Assert.True(picked.Following);
+    }
+
+    [Fact]
+    public async Task Comment_and_marker_hide_separately()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"theme":"dark"}""");
+        vm.SelectedElement = CanvasElement.Marker;
+        vm.SelectedShown = false;
+        Assert.Equal((true, false), (vm.CommentShown, vm.MarkerShown));
+        vm.CommentShown = false;
+        Assert.Equal((false, false), (vm.CommentShown, vm.MarkerShown));
+        vm.MarkerShown = true;
+        Assert.Equal((false, true), (vm.CommentShown, vm.SelectedShown));
+        vm.ShowComment = false;                                     // 旧外观的总开关关着
+        vm.CommentShown = true;
+        Assert.Equal((true, false), (vm.CommentShown, vm.MarkerShown));
     }
 
     [Fact]

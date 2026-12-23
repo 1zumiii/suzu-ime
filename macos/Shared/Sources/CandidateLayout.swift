@@ -27,7 +27,10 @@ struct CandidateLayout: @unchecked Sendable {
         let selected: Bool
         let clipped: Bool          // 属于候选列表，只在可见范围内画
         let hasAttachment: Bool
+        var part: Part?            // 注释和标记分成两份，各自平移
+        var rect = CGRect.zero     // 分成两份的各占哪里，点选用
     }
+    enum Part { case comment, marker }
     struct Highlight { let rect: CGRect; let radius: CGFloat; let color: NSColor }
 
     let scale: CGFloat
@@ -56,9 +59,10 @@ final class RenderList: @unchecked Sendable {
 struct CandidateStyle: @unchecked Sendable {
     let settings: AppearanceSettings
     let scene: SceneTheme?
-    let textFont: NSFont, highlightFont: NSFont, labelFont: NSFont, pagerFont: NSFont
+    let textFont: NSFont, highlightFont: NSFont, labelFont: NSFont, commentFont: NSFont, pagerFont: NSFont
     let config: SuzuRenderBuildConfig
     let marker: SuzuRenderRgba, pagerColor: SuzuRenderRgba
+    let selectedMarker: SuzuRenderRgba?   // 没有单独设时同选中的注释
     let pager: CandidateLayout.Pager
     let pagerLift: CGFloat          // 箭头按行高居中时字号越大越往下沉，抬高这么多（pt）与默认大小持平
 
@@ -66,8 +70,9 @@ struct CandidateStyle: @unchecked Sendable {
         settings = s
         self.scene = scene
         textFont = s.resolvedTextFont()
-        highlightFont = s.resolvedTextFont(weight: s.highlightWeight)
+        highlightFont = s.resolvedHighlightFont()
         labelFont = s.resolvedLabelFont()
+        commentFont = s.resolvedCommentFont()
         pagerFont = s.resolvedPagerFont()
         pagerLift = Self.drop(pagerFont) - Self.drop(.systemFont(ofSize: 14, weight: .medium))
         pager = .init(cell: CGFloat(s.pagerFontSize) * 12 / 14, spacing: CGFloat(s.pagerSpacing))
@@ -80,7 +85,8 @@ struct CandidateStyle: @unchecked Sendable {
         c.shadow_mode = 0; c.border_width_pt = 0; c.decorations_enabled = 0   // 这几样由 CandidateSurface 的图层画
         c.font_size_pt = Float(s.fontSize)
         c.label_font_size_pt = Float(s.labelFontSize)
-        c.comment_font_size_pt = Float(s.labelFontSize)
+        c.comment_font_size_pt = Float(s.commentFontSize ?? s.labelFontSize)
+        c.highlight_font_size_pt = Float(s.highlightFontSize ?? 0)
         c.font_weight = 400; c.label_weight = 400
         c.highlight_weight = 700                      // 只用来区分选中与否，字重已在字体里
         c.corner_radius_pt = Float(s.cornerRadius)
@@ -89,9 +95,19 @@ struct CandidateStyle: @unchecked Sendable {
         c.item_gap_pt = Float(s.itemSpacing)
         c.row_gap_pt = 2
         c.padding_x_pt = Float(s.panelPaddingX); c.padding_y_pt = Float(s.panelPaddingY)
-        c.min_width_pt = 60
-        c.min_height_pt = Float(s.itemHeight + 2 * s.panelPaddingY)
-        c.label_gap_pt = 0; c.label_rise_pt = 1; c.comment_gap_pt = 0  // 间距写在文字的空格里
+        c.padding_left_pt = Float(s.panelPaddingLeft ?? -1); c.padding_right_pt = Float(s.panelPaddingRight ?? -1)
+        c.padding_top_pt = Float(s.panelPaddingTop ?? -1); c.padding_bottom_pt = Float(s.panelPaddingBottom ?? -1)
+        c.item_padding_left_pt = Float(s.itemPaddingLeft ?? -1); c.item_padding_right_pt = Float(s.itemPaddingRight ?? -1)
+        c.hl_corner_radius_pt = Float(s.highlightCornerRadius ?? -1)
+        c.hl_height_pt = Float(s.highlightHeight ?? 0)
+        c.min_width_pt = Float(s.panelMinWidth ?? 60)
+        c.min_height_pt = Float(s.itemHeight + (s.panelPaddingTop ?? s.panelPaddingY) + (s.panelPaddingBottom ?? s.panelPaddingY))
+        c.label_rise_pt = 1
+        // 间距写在文字的空格里，单独设了就在空格上加减
+        c.label_gap_pt = 0; c.comment_gap_pt = 0
+        if let own = s.labelSpacing { c.label_gap_pt = Float(own - Self.space(labelFont)) }
+        if let own = s.commentSpacing { c.comment_gap_pt = Float(own - Self.space(commentFont)) }
+        c.pager_offset_x_pt = Float(s.pagerOffsetX ?? 0); c.pager_offset_y_pt = Float(s.pagerOffsetY ?? 0)
         c.label_offset_x_pt = Float(s.labelOffsetX ?? 0); c.label_offset_y_pt = Float(s.labelOffsetY ?? 0)
         c.text_offset_x_pt = Float(s.textOffsetX ?? 0); c.text_offset_y_pt = Float(s.textOffsetY ?? 0)
         c.comment_offset_x_pt = Float(s.commentOffsetX ?? 0); c.comment_offset_y_pt = Float(s.commentOffsetY ?? 0)
@@ -109,6 +125,7 @@ struct CandidateStyle: @unchecked Sendable {
         c.preedit_color = c.comment_color
         var arrows = SuzuRenderRgba(hex: s.pagerColorHex, fallback: c.label_color)
         c.marker_color = c.comment_color
+        if scene == nil, let own = s.markerColorHex { c.marker_color = SuzuRenderRgba(hex: own, fallback: c.comment_color) }
         if let scene {
             let user = c
             _ = suzu_render_scene_text_colors(scene.handle, &c)
@@ -127,10 +144,28 @@ struct CandidateStyle: @unchecked Sendable {
             c.hl_bg_color = c.text_color
             if let template = scene.template { c.template_kind = template }
         }
+        // 用场景自己的配色时，选中的几种颜色也按场景的
+        var selected: SuzuRenderRgba?
+        if scene == nil || s.sceneCustomColors {
+            if let own = s.highlightLabelColorHex { c.hl_label_color = SuzuRenderRgba(hex: own, fallback: c.hl_fg_color); c.has_hl_label_color = 1 }
+            if let own = s.highlightMarkerColorHex { selected = SuzuRenderRgba(hex: own, fallback: c.hl_fg_color) }
+            if let own = s.highlightCommentColorHex {
+                c.hl_comment_color = SuzuRenderRgba(hex: own, fallback: c.hl_fg_color); c.has_hl_comment_color = 1
+                if selected == nil {
+                    var same = c.hl_fg_color
+                    same.a = UInt8((Float(same.a) * c.secondary_opacity).rounded())
+                    selected = same
+                }
+            }
+        }
+        selectedMarker = selected
         config = c
         marker = c.marker_color
         pagerColor = arrows
     }
+
+    /// 序号后面、注释前面的空格有多宽，也就是没有单独设时的间距
+    static func space(_ font: NSFont) -> Double { Double((" " as NSString).size(withAttributes: [.font: font]).width) }
 
     /// 箭头的中心比行的中心低多少
     private static func drop(_ font: NSFont) -> CGFloat {
@@ -174,7 +209,7 @@ final class CandidateTypesetter {
         c.page_no = Int32(page.number)
         c.is_last_page = page.last ? 1 : 0
         c.show_preedit = message == nil ? 0 : 1
-        c.max_width_pt = Float(maxWidth)
+        c.max_width_pt = Float(min(maxWidth, CGFloat(style.settings.panelMaxWidth ?? .infinity)))
         c.scroll_x_pt = Float(scrollX)
 
         // 所有字符串放进一块缓冲，调用期间保持有效
@@ -219,14 +254,29 @@ final class CandidateTypesetter {
             if cmd.dim != 0 { color = color.withAlphaComponent(color.alphaComponent * Self.disabledOpacity) }
             let role = Role(rawValue: cmd.text_role) ?? .candidate
             let out = attributed(string, role: role, selected: selected, color: color,
-                                 marker: selected ? color : NSColor(style.marker))
+                                 marker: selected ? (style.selectedMarker.map { NSColor($0) } ?? color) : NSColor(style.marker))
             let isRow = role == .label || role == .candidate || role == .comment
             // 提示行和翻页箭头沿用原来系统控件里文字的位置
             let nudge = role == .preedit ? CGPoint(x: 2 * scale, y: 1.5 * scale) : role == .pager ? CGPoint(x: -0.25 * scale, y: style.pagerLift * scale) : .zero
             // 基线落在整像素上，半像素时靠上
             let y = (CGFloat(cmd.rect.top) + m.ascent * scale - nudge.y - 0.01).rounded()
-            texts.append(.init(string: out, origin: CGPoint(x: CGFloat(cmd.rect.left) + nudge.x, y: y),
-                               selected: selected, clipped: isRow, hasAttachment: Self.hasAttachment(out)))
+            let origin = CGPoint(x: CGFloat(cmd.rect.left) + nudge.x, y: y)
+            func add(_ s: NSAttributedString, _ at: CGPoint, _ part: CandidateLayout.Part?, _ rect: CGRect) {
+                texts.append(.init(string: s, origin: at, selected: selected, clipped: isRow, hasAttachment: Self.hasAttachment(s), part: part, rect: rect))
+            }
+            let rect = CGRect(cmd.rect)
+            guard role == .comment, let start = BadgeGlyph.markStart(string: out.string) else {
+                add(out, origin, role == .comment ? .comment : nil, rect)
+                continue
+            }
+            // 标记不跟着注释平移，用自己的偏移
+            let cut = CGFloat(CTLineGetOffsetForStringIndex(CTLineCreateWithAttributedString(out), start, nil)) * scale
+            let words = out.attributedSubstring(from: NSRange(location: 0, length: start))
+            if !words.string.allSatisfy(\.isWhitespace) { add(words, origin, .comment, CGRect(x: rect.minX, y: rect.minY, width: cut, height: rect.height)) }
+            let own = style.settings
+            let dx = CGFloat((own.badgeShiftX ?? 0) - (own.commentOffsetX ?? 0)) * scale, dy = CGFloat(own.commentOffsetY ?? 0) * scale
+            add(out.attributedSubstring(from: NSRange(location: start, length: out.length - start)), CGPoint(x: origin.x + cut + dx, y: (y + dy).rounded()),
+                .marker, CGRect(x: rect.minX + cut + dx, y: rect.minY + dy - CGFloat(own.badgeOffsetY) * scale, width: rect.width - cut, height: rect.height))
         }
         return CandidateLayout(scale: scale, size: CGSize(width: Int(view.panel_w), height: Int(view.panel_h)), texts: texts,
                                highlight: highlight, viewport: CGRect(view.viewport), rowsWidth: CGFloat(view.rows_w),
@@ -269,6 +319,7 @@ final class CandidateTypesetter {
         switch role {
         case .candidate: selected ? style.highlightFont : style.textFont
         case .pager: style.pagerFont
+        case .comment: style.commentFont
         default: style.labelFont
         }
     }
@@ -276,8 +327,9 @@ final class CandidateTypesetter {
     private func attributed(_ s: String, role: Role, selected: Bool, color: NSColor, marker: NSColor) -> NSAttributedString {
         if role == .comment {
             let a = style.settings
-            return BadgeGlyph.attributed(s, font: style.labelFont, color: color, badgeColor: marker,
-                                         offset: CGPoint(x: a.badgeOffsetX, y: a.badgeOffsetY), scale: a.badgeScale)
+            return BadgeGlyph.attributed(s, font: style.commentFont, color: color, badgeColor: marker,
+                                         offset: CGPoint(x: a.badgeOffsetX, y: a.badgeOffsetY), scale: a.badgeScale,
+                                         stroke: CGFloat(a.badgeStroke ?? 1))
         }
         return NSAttributedString(string: s, attributes: [.font: font(role, selected: selected), .foregroundColor: color])
     }

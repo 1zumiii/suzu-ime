@@ -40,7 +40,8 @@ extension SceneStudio {
             .init(target: .text, name: String(localized: "候选文字"), symbol: "character"),
             .init(target: .highlightText, name: String(localized: "选中文字"), symbol: "character.textbox"),
             .init(target: .label, name: String(localized: "序号"), symbol: "list.number"),
-            .init(target: .comment, name: String(localized: "注释与标记"), symbol: "text.bubble", shown: a.showCommentText || a.showModelBadge),
+            .init(target: .comment, name: String(localized: "注释"), symbol: "text.bubble", shown: a.showCommentText),
+            .init(target: .marker, name: String(localized: "AI 标记"), symbol: "diamond", shown: a.showModelBadge),
             .init(target: .pager, name: String(localized: "翻页箭头"), symbol: "chevron.left.chevron.right", shown: a.showPagination),
             .init(target: .scene, name: String(localized: "场景"), symbol: "light.max", isGroup: true, detail: sceneTitle),
         ]
@@ -70,7 +71,8 @@ extension SceneStudio {
 
     func setShown(_ target: CanvasTarget, _ shown: Bool) {
         switch target {
-        case .comment: store.updateAppearance { $0.showCommentText = shown; $0.showModelBadge = shown }
+        case .comment: store.updateAppearance { $0.showCommentText = shown }
+        case .marker: store.updateAppearance { $0.showModelBadge = shown }
         case .pager: store.updateAppearance { $0.showPagination = shown }
         case .decor:
             store.setDecorationsEnabled(shown)

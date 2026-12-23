@@ -711,12 +711,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     sc.elements.push_back(e);
   };
   // 拼音行：左右与面板留边，上下包住文字
-  RectF header{0.0f, 1e9f, 0.0f, -1e9f};
-  for (const DrawCommand& c : list.commands) {
-    if (c.kind != DrawOpKind::kDrawText || (c.text_role != TextRole::kPreedit && c.text_role != TextRole::kAiBadge)) continue;
-    header.top = std::min(header.top, c.rect.top);
-    header.bottom = std::max(header.bottom, c.rect.bottom);
-  }
+  const RectF& header = list.header;
   for (const DrawCommand& c : list.commands) {
     if (c.kind != DrawOpKind::kFillRoundedRect) continue;
     const bool panel = c.layer == RenderLayer::kPanelFill;

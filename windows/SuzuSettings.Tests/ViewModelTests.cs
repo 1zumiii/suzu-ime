@@ -316,26 +316,29 @@ public class AppearanceViewModelTests
         vm.SaveDelay = TimeSpan.FromMilliseconds(20);
         await vm.ActivateAsync(CancellationToken.None);
         string label = vm.DisplayColors.Label;
-        Assert.Equal((label, 12.0, 400.0, 0.0), (vm.PagerDisplayColor, vm.PagerFontSize, vm.PagerWeight, vm.PagerSpacing));
+        vm.SelectedElement = CanvasElement.Pager;
+        ElementField Field(string title) => vm.ElementFields.Single(f => f.Title == title);
+        (object, object, object, object) Look() => (Field("颜色").Get(), Field("字号").Get(), Field("字重").Get(), Field("箭头间距").Get());
+        Assert.Equal((label, 12.0, 400.0, 0.0), Look());
 
         vm.LabelWeight = 600;
         Assert.Equal(600, vm.PagerWeight);
-        vm.SetColor("color_pager", label);   // 打开取色器时回填当前值
-        Assert.False(vm.HasCustomPager);
+        Field("颜色").Set(label);   // 打开取色器时回填当前值
+        Assert.False(vm.ElementChanged);
 
-        vm.SetColor("color_pager", "#FF8800");
-        vm.PagerFontSize = 20;
-        vm.PagerWeight = 300;
-        vm.PagerSpacing = 6;
+        Field("颜色").Set("#FF8800");
+        Field("字号").Set(20.0);
+        Field("字重").Set(300.0);
+        Field("箭头间距").Set(6.0);
         await vm.PendingSave;
         Assert.Equal(label, vm.DisplayColors.Label);
         Assert.Equal("#FF8800", vm.PagerDisplayColor);
         Assert.Equal(6, _service.SavedAppearance!.Extras.Number("pager_spacing"));
 
-        vm.ResetPager();
+        vm.ResetElement();
         await vm.PendingSave;
-        Assert.False(vm.HasCustomPager);
-        Assert.Equal((label, 12.0, 600.0), (vm.PagerDisplayColor, vm.PagerFontSize, vm.PagerWeight));
+        Assert.False(vm.ElementChanged);
+        Assert.Equal((label, 12.0, 600.0, 0.0), Look());
         Assert.Equal(-1, _service.SavedAppearance!.Extras.Number("pager_spacing"));
     }
 

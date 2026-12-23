@@ -87,6 +87,7 @@ struct DisplayList {
   bool allow_cleartype = true;  // 面板底色不透明时才允许 LCD 子像素抗锯齿
   // 候选列表的可见范围与全部内容的宽度（物理像素）。内容更宽时，候选的指令要裁在可见范围内
   RectF viewport{};
+  RectF header{};        // 拼音行文字（连同 AI 状态）排在哪里，不含平移；没有拼音行时为空
   float rows_w = 0.0f;
   std::vector<RectF> cells;  // 每个候选的格子，未按可见范围裁剪；平台用来判断点中了哪个
 
@@ -100,6 +101,7 @@ struct DisplayList {
     canvas_w = canvas_h = panel_x = panel_y = panel_w = panel_h = 0;
     allow_cleartype = true;
     viewport = RectF{};
+    header = {};
     rows_w = 0.0f;
     cells.clear();
     active_template = RenderTemplateKind::kClassicBar;
@@ -125,10 +127,11 @@ enum class HitKind : uint8_t {
   kText = 3,
   kHighlightText = 4,
   kLabel = 5,
-  kComment = 6,  // 注释文字与推理标识
+  kComment = 6,
   kPreedit = 7,
   kAiBadge = 8,
   kPager = 9,
+  kMarker = 10,  // AI 标记（方案自定义的字符也算）
 };
 
 struct HitRegion {

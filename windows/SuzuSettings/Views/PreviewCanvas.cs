@@ -595,7 +595,7 @@ public sealed class PreviewCanvas : UserControl
         if (AppearanceViewModel.CanOffset(target.Element))
         {
             double s = _panel.Scale;
-            _grab = new Point(px.X - _panel.X - ViewModel!.OffsetX * s, px.Y - _panel.Y + ViewModel.OffsetY * s);
+            _grab = new Point(px.X - _panel.X - ViewModel!.Offset.X * s, px.Y - _panel.Y + ViewModel.Offset.Y * s);
         }
         _panelAnchor = new Point(_left + _panel.X * _unit, _top + _panel.Y * _unit);
         _dragPanel = _panel;

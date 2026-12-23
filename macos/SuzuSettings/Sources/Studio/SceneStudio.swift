@@ -122,10 +122,37 @@ final class SceneStudio {
     func setColor(_ key: ColorKey, _ hex: String) {
         guard SceneHex.normalize(hex) != SceneHex.normalize(color(key)) else { return }
         let sceneColor = Self.sceneColors.contains { $0.0 == key }
-        let adopted = sceneColor && ownsColors && !store.appearance.sceneCustomColors ? Self.sceneColors.map { ($0.0, color($0.0)) } : []
+        let adopted = sceneColor ? sceneOwnColors : []
         store.updateAppearance { a in
-            for (k, v) in adopted { a[keyPath: k] = v }
-            if !adopted.isEmpty { a.sceneCustomColors = true }
+            Self.adopt(adopted, in: &a)
+            a[keyPath: key] = hex
+        }
+    }
+
+    /// 正在用场景自己的配色时，它的整套颜色
+    private var sceneOwnColors: [(ColorKey, String)] {
+        ownsColors && !store.appearance.sceneCustomColors ? Self.sceneColors.map { ($0.0, color($0.0)) } : []
+    }
+
+    private static func adopt(_ colors: [(ColorKey, String)], in a: inout AppearanceSettings) {
+        guard !colors.isEmpty else { return }
+        for (k, v) in colors { a[keyPath: k] = v }
+        a.sceneCustomColors = true
+        a.highlightLabelColorHex = nil; a.highlightCommentColorHex = nil; a.highlightMarkerColorHex = nil
+    }
+
+    typealias OwnColorKey = WritableKeyPath<AppearanceSettings, String?>
+
+    /// 可以不设的颜色。用场景自己的配色时它不起作用
+    func ownColor(_ key: OwnColorKey) -> String? {
+        ownsColors && !store.appearance.sceneCustomColors ? nil : store.appearance[keyPath: key]
+    }
+
+    func setOwnColor(_ key: OwnColorKey, _ hex: String, shown: String) {
+        guard SceneHex.normalize(hex) != SceneHex.normalize(shown) else { return }
+        let adopted = sceneOwnColors
+        store.updateAppearance { a in
+            Self.adopt(adopted, in: &a)
             a[keyPath: key] = hex
         }
     }

@@ -166,12 +166,61 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
   cfg.badge_scale = num("badge_scale");
   cfg.badge_offset_x = num("badge_offset_x");
   cfg.badge_offset_y = num("badge_offset_y");
-  cfg.label_offset_x = num("label_offset_x");
-  cfg.label_offset_y = num("label_offset_y");
-  cfg.text_offset_x = num("text_offset_x");
-  cfg.text_offset_y = num("text_offset_y");
-  cfg.comment_offset_x = num("comment_offset_x");
-  cfg.comment_offset_y = num("comment_offset_y");
+  cfg.badge_stroke = num("badge_stroke");
+
+  suzu::render::Appearance& own = cfg.own;
+  own.label_offset_x = num("label_offset_x");
+  own.label_offset_y = num("label_offset_y");
+  own.text_offset_x = num("text_offset_x");
+  own.text_offset_y = num("text_offset_y");
+  own.comment_offset_x = num("comment_offset_x");
+  own.comment_offset_y = num("comment_offset_y");
+  own.badge_shift_x = num("badge_shift_x");
+  own.preedit_offset_x = num("preedit_offset_x");
+  own.preedit_offset_y = num("preedit_offset_y");
+  own.ai_badge_offset_x = num("ai_badge_offset_x");
+  own.ai_badge_offset_y = num("ai_badge_offset_y");
+  own.pager_offset_x = num("pager_offset_x");
+  own.pager_offset_y = num("pager_offset_y");
+  own.highlight_font_size = num("highlight_font_size");
+  own.comment_font_size = num("comment_font_size");
+  own.preedit_font_size = num("preedit_font_size");
+  own.ai_badge_font_size = num("ai_badge_font_size");
+  own.item_padding_left = num("item_padding_left");
+  own.item_padding_right = num("item_padding_right");
+  own.preedit_height = num("preedit_height");
+  own.preedit_padding_x = num("preedit_padding_x");
+  own.padding_left = num("panel_padding_left");
+  own.padding_top = num("panel_padding_top");
+  own.padding_right = num("panel_padding_right");
+  own.padding_bottom = num("panel_padding_bottom");
+  own.preedit_gap = num("preedit_spacing");
+  own.line_gap = num("line_spacing");
+  own.ai_badge_gap = num("ai_badge_spacing");
+  own.hl_corner_radius = num("highlight_corner_radius");
+  own.hl_height = num("highlight_height");
+  own.min_width = num("panel_min_width");
+  own.max_width = num("panel_max_width");
+  own.comment_weight = whole("comment_font_weight");
+  own.preedit_weight = whole("preedit_font_weight");
+  own.ai_badge_weight = whole("ai_badge_font_weight");
+  if (num("label_spacing") >= 0.0f) own.label_gap = num("label_spacing");
+  if (num("comment_spacing") >= 0.0f) own.comment_gap = num("comment_spacing");
+  const auto own_color = [&](const std::string& key, std::optional<suzu::render::Rgba>& dst) {
+    if (uint32_t c = 0; color(key, c)) dst = suzu::render::Rgba::FromHexRgba(c);
+  };
+  own_color("color_highlight_label", own.palette.hl_label);
+  own_color("color_highlight_comment", own.palette.hl_comment);
+  own_color("color_highlight_marker", own.palette.hl_marker);
+  cfg.has_marker_color = color("color_marker", cfg.marker_color);
+  cfg.has_preedit_color = color("color_preedit", cfg.preedit_color);
+  using suzu::render::TextRole;
+  for (const auto& [role, key] : {std::pair{TextRole::kLabel, "label_font_family"}, {TextRole::kComment, "comment_font_family"},
+                                  {TextRole::kPreedit, "preedit_font_family"}, {TextRole::kAiBadge, "ai_badge_font_family"},
+                                  {TextRole::kPager, "pager_font_family"}}) {
+    std::wstring w;
+    if (transport::Utf8ToWide(f.Text(key), w)) cfg.role_fonts[static_cast<size_t>(role)] = w;
+  }
 
   cfg.decorations_enabled = f.Flag("decorations_enabled");
   cfg.background_image = f.Text("background_image");

@@ -20,6 +20,9 @@ public sealed partial class AppearanceInspector : UserControl
     public static Visibility Show(CanvasElement selected, string names) =>
         Array.IndexOf(names.Split(' '), selected.ToString()) >= 0 ? Visibility.Visible : Visibility.Collapsed;
 
+    /// <summary>底板和选中框的背景颜色排在基础属性前面，隔开一点。</summary>
+    public static Thickness EditorMargin(CanvasElement selected) => new(0, selected is CanvasElement.Panel or CanvasElement.Highlight ? 11 : 0, 0, 0);
+
     /// <summary>选中的场景部件属于 names 里的种类时显示。</summary>
     public static Visibility ShowPart(ScenePartKind kind, string names) =>
         Array.IndexOf(names.Split(' '), kind.ToString()) >= 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -30,12 +33,14 @@ public sealed partial class AppearanceInspector : UserControl
         ViewModel = viewModel;
         Bindings.Update();
         DecorForm.Attach(viewModel);
+        Element.Attach(viewModel);
     }
 
     public void Detach()
     {
         Bindings.StopTracking();
         DecorForm.Detach();
+        Element.Detach();
     }
 
     private void Swatch_ColorPicked(object? sender, string hex)
@@ -58,11 +63,6 @@ public sealed partial class AppearanceInspector : UserControl
     private void AddOutlineMiddle_Click(object sender, RoutedEventArgs e) => ViewModel?.AddOutlineMiddle();
 
     private void RemoveOutlineMiddle_Click(object sender, RoutedEventArgs e) => ViewModel?.RemoveOutlineMiddle();
-
-    private void SceneText_ColorPicked(object? sender, string hex)
-    {
-        if (sender is ColorSwatchButton swatch) ViewModel?.SetSceneTextColor(swatch.Key, hex);
-    }
 
     private void CenterX_Click(object sender, RoutedEventArgs e) => ViewModel?.CenterPart(0);
 
@@ -107,10 +107,4 @@ public sealed partial class AppearanceInspector : UserControl
     private void RemoveLight_Click(object sender, RoutedEventArgs e) => ViewModel?.RemoveAddedLight();
 
     private void ResetSceneColors_Click(object sender, RoutedEventArgs e) => ViewModel?.ResetSceneColors();
-
-    private void ResetAiBadgeColor_Click(object sender, RoutedEventArgs e) => ViewModel?.ResetAiBadgeColor();
-
-    private void ResetOffset_Click(object sender, RoutedEventArgs e) => ViewModel?.ResetOffset();
-
-    private void ResetPager_Click(object sender, RoutedEventArgs e) => ViewModel?.ResetPager();
 }

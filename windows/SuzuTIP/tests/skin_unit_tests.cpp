@@ -106,6 +106,15 @@ void TestFontWeights() {
 
   // 翻页箭头：没写时跟随序号，写了就用自己的
   cfg = Parse("{}");
+  // 每种文字、容器的基础属性：没写时跟随，越界的收进范围
+  EXPECT(cfg.own.padding_left == -1 && cfg.own.comment_font_size == 0 && cfg.own.label_gap == 4 && !cfg.own.palette.hl_label && cfg.badge_stroke == 1);
+  {
+    const AppearanceConfig own = Parse("{\"panel_padding_left\":0,\"comment_font_size\":3,\"label_spacing\":0,\"color_highlight_label\":\"#11223344\","
+                                       "\"badge_stroke\":9,\"pager_offset_y\":-50,\"label_font_family\":\"Segoe UI\",\"panel_max_width\":10}");
+    EXPECT(own.own.padding_left == 0 && own.own.comment_font_size == 8 && own.own.label_gap == 0 && own.own.palette.hl_label->a == 0x44);
+    EXPECT(own.badge_stroke == 3 && own.own.pager_offset_y == -20 && own.own.max_width == 200);
+    EXPECT(own.role_fonts[static_cast<size_t>(suzu::render::TextRole::kLabel)] == L"Segoe UI" && own.role_fonts[0].empty());
+  }
   EXPECT(cfg.pager_font_size == 0 && cfg.pager_font_weight == 0 && cfg.pager_spacing == -1 && !cfg.has_pager_color);
   cfg = Parse("{\"pager_font_size\":3,\"pager_font_weight\":40,\"pager_spacing\":99,\"color_pager\":\"#112233\"}");
   EXPECT(cfg.pager_font_size == 8 && cfg.pager_font_weight == 100 && cfg.pager_spacing == 24);

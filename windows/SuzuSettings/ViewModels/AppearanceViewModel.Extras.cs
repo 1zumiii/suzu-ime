@@ -41,6 +41,7 @@ public sealed partial class AppearanceViewModel
         {
             foreach (string name in names) OnPropertyChanged(name);
         }
+        OnPropertyChanged(nameof(ElementChanged));   // 属性栏按它刷新
         if (key is "scene_theme" or "scene_custom_colors") NotifyScene();
         if (key.StartsWith("border_", StringComparison.Ordinal))
         {
@@ -119,23 +120,12 @@ public sealed partial class AppearanceViewModel
         ["show_preedit"] = new[] { nameof(ShowPreedit) },
         ["show_comment_text"] = new[] { nameof(ShowCommentText) },
         ["show_model_badge"] = new[] { nameof(ShowModelBadge) },
-        ["color_ai_badge"] = new[] { nameof(AiBadgeDisplayColor), nameof(HasCustomAiBadgeColor) },
-        ["badge_scale"] = new[] { nameof(BadgeScalePercent) },
+        ["color_ai_badge"] = new[] { nameof(AiBadgeDisplayColor) },
         ["font_weight"] = new[] { nameof(TextWeight), nameof(HighlightWeight), nameof(LabelWeight), nameof(PagerWeight) },
         ["highlight_font_weight"] = new[] { nameof(HighlightWeight) },
         ["label_font_weight"] = new[] { nameof(LabelWeight), nameof(PagerWeight) },
-        ["color_pager"] = new[] { nameof(PagerDisplayColor), nameof(HasCustomPager) },
-        ["pager_font_size"] = new[] { nameof(PagerFontSize), nameof(HasCustomPager) },
-        ["pager_font_weight"] = new[] { nameof(PagerWeight), nameof(HasCustomPager) },
-        ["pager_spacing"] = new[] { nameof(PagerSpacing), nameof(HasCustomPager) },
-        ["badge_offset_x"] = new[] { nameof(BadgeOffsetX) },
-        ["badge_offset_y"] = new[] { nameof(BadgeOffsetY) },
-        ["label_offset_x"] = new[] { nameof(OffsetX), nameof(OffsetChanged) },
-        ["label_offset_y"] = new[] { nameof(OffsetY), nameof(OffsetChanged) },
-        ["text_offset_x"] = new[] { nameof(OffsetX), nameof(OffsetChanged) },
-        ["text_offset_y"] = new[] { nameof(OffsetY), nameof(OffsetChanged) },
-        ["comment_offset_x"] = new[] { nameof(OffsetX), nameof(OffsetChanged) },
-        ["comment_offset_y"] = new[] { nameof(OffsetY), nameof(OffsetChanged) },
+        ["color_pager"] = new[] { nameof(PagerDisplayColor) },
+        ["pager_font_weight"] = new[] { nameof(PagerWeight) },
         ["decorations_enabled"] = new[] { nameof(DecorationsEnabled), nameof(DecorationLocked), nameof(DecorationEditable) },
         ["background_image"] = new[] { nameof(HasBackground), nameof(BackgroundInfo) },
         ["background_source"] = new[] { nameof(HasBackgroundSource) },

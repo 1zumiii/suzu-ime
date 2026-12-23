@@ -28,9 +28,15 @@ enum SkinChecks {
         let shifted = try JSONDecoder().decode(AppearanceSettings.self, from: Data(#"{"labelOffsetX":3,"textOffsetY":99,"commentOffsetX":0}"#.utf8)).clamped()
         try check(shifted.labelOffsetX == 3 && shifted.textOffsetY == 20 && shifted.commentOffsetX == nil && shifted.labelOffsetY == nil,
                   "text offsets are clamped and sparse")
+        let own = try JSONDecoder().decode(AppearanceSettings.self, from: Data(#"{"commentFontSize":3,"labelSpacing":-1,"panelPaddingLeft":0,"badgeStroke":1,"highlightHeight":0,"panelMaxWidth":10,"markerColorHex":"","highlightLabelColorHex":"#112233"}"#.utf8)).clamped()
+        try check(own.commentFontSize == 8 && own.labelSpacing == nil && own.panelPaddingLeft == 0 && own.badgeStroke == nil && own.highlightHeight == nil
+                  && own.panelMaxWidth == 200 && own.markerColorHex == nil && own.highlightLabelColorHex == "#112233", "element styles follow until set")
+        var swapped = AppearanceSettings()
+        BasicStyle(own).apply(to: &swapped)
+        try check(swapped.commentFontSize == 8 && swapped.panelPaddingLeft == 0 && swapped.highlightLabelColorHex == "#112233", "element styles belong to the basic style")
         let moved = BadgeGlyph.attributed(" 注 ◇", font: font, color: .black, offset: CGPoint(x: 3, y: -2))
         let ns = moved.string as NSString
-        let at = ns.range(of: "◇").location
+        let at = ns.range(of: "\u{FFFC}").location
         try check(moved.attribute(.kern, at: at - 1, effectiveRange: nil) as? CGFloat == 3
                   && moved.attribute(.kern, at: 1, effectiveRange: nil) == nil, "Badge gap moves only before the badge")
         try check(moved.attribute(.baselineOffset, at: at, effectiveRange: nil) as? CGFloat == -2

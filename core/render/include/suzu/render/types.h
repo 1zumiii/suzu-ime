@@ -101,6 +101,7 @@ struct Palette {
   Rgba marker{110, 128, 172, 255};
   Rgba badge{110, 128, 172, 255};
   std::optional<Rgba> pager;   // 翻页箭头，没有值时同 label
+  std::optional<Rgba> hl_label, hl_comment, hl_marker;   // 选中候选的序号、注释、标记，没有值时按 hl_fg
 };
 
 struct Appearance {
@@ -132,13 +133,39 @@ struct Appearance {
   float badge_scale = 1.0f;
   float badge_offset_x = 0.0f;
   float badge_offset_y = 0.0f;
-  // 序号、候选文字、注释（连同标记）画出来时的平移（dp），x 向右、y 向上为正。不影响格子和候选框的大小
+  // 各种文字画出来时的平移（dp），x 向右、y 向上为正。不影响格子和候选框的大小
   float label_offset_x = 0.0f;
   float label_offset_y = 0.0f;
   float text_offset_x = 0.0f;
   float text_offset_y = 0.0f;
   float comment_offset_x = 0.0f;
   float comment_offset_y = 0.0f;
+  float badge_shift_x = 0.0f;       // AI 标记的平移；badge_offset_x 是它与前一项的间距，badge_offset_y 是上下平移
+  float preedit_offset_x = 0.0f;
+  float preedit_offset_y = 0.0f;
+  float ai_badge_offset_x = 0.0f;
+  float ai_badge_offset_y = 0.0f;
+  float pager_offset_x = 0.0f;
+  float pager_offset_y = 0.0f;
+  // 字号、字重不大于 0 时跟随：选中文字、拼音行、AI 状态同候选文字，注释字重同候选文字
+  float highlight_font_size = 0.0f;
+  int comment_weight = 0;
+  float preedit_font_size = 0.0f;
+  int preedit_weight = 0;
+  float ai_badge_font_size = 0.0f;
+  int ai_badge_weight = 0;
+  // 小于 0 时跟随：候选框四边的留白按 padding_x、padding_y，格子两侧按 item_padding_x 的一半，拼音行和换行的间距按 row_gap
+  float padding_left = -1.0f;
+  float padding_top = -1.0f;
+  float padding_right = -1.0f;
+  float padding_bottom = -1.0f;
+  float item_padding_left = -1.0f;
+  float item_padding_right = -1.0f;
+  float preedit_gap = -1.0f;
+  float line_gap = -1.0f;
+  float ai_badge_gap = -1.0f;       // AI 状态与拼音行文字至少隔多少，跟随时 12 dp
+  float hl_corner_radius = -1.0f;   // 选中项的圆角，跟随时同候选框
+  float hl_height = 0.0f;           // 选中项画多高，在格子里居中，不大于 0 时与格子同高
   ShadowMode shadow_mode = ShadowMode::kSystem;
   ShadowStyle shadow{};
   bool highlight_shadow = false;

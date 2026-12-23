@@ -77,6 +77,10 @@ void TestStyles() {
   CHECK(StringOf(&shifted, "minAppVersion") == "3.1.0");
   const Value moved = Ask("from_package", Object({{"package", shifted}}));
   CHECK(NumberOf(&moved, "label_offset_x", 0) == -3 && NumberOf(&moved, "text_offset_y", 0) == 20);
+  const Value styled = Ask("to_package", Object({{"flat", Json(R"({"comment_font_size":3,"panel_padding_left":0,"color_highlight_label":"#112233","label_font_family":"A","preedit_height":0})")}}));
+  CHECK(NumberOf(&styled, "commentFontSize", 0) == 8 && NumberOf(&styled, "panelPaddingLeft", -1) == 0 && StringOf(&styled, "highlightLabelColorHex") == "#112233");
+  CHECK(StringOf(&styled, "labelFontFamily") == "A" && styled.Find("preeditHeight") == nullptr && StringOf(&styled, "minAppVersion") == "3.1.0");
+  CHECK(Ask("to_package", Object({{"flat", Json("{}")}})).Find("minAppVersion") == nullptr);
 }
 
 class Doc {

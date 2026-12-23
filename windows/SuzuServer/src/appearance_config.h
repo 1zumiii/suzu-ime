@@ -5,10 +5,13 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
+#include "suzu/render/display_list.h"
 #include "suzu/render/stroke.h"
+#include "suzu/render/types.h"
 
 namespace suzu::win::tip {
 
@@ -110,12 +113,15 @@ struct AppearanceConfig {
   float badge_scale = 1.0f;
   float badge_offset_x = 0.0f;
   float badge_offset_y = 0.0f;
-  float label_offset_x = 0.0f;
-  float label_offset_y = 0.0f;
-  float text_offset_x = 0.0f;
-  float text_offset_y = 0.0f;
-  float comment_offset_x = 0.0f;
-  float comment_offset_y = 0.0f;
+  float badge_stroke = 1.0f;   // 线宽，相对默认的倍数
+
+  // 每种文字和容器单独设的基础属性，直接用排版的字段，默认都是跟随。只看 ParseAppearanceJson 里填的那些
+  suzu::render::Appearance own{};
+  std::array<std::wstring, 6> role_fonts;   // 按 TextRole，空为跟随 font_family
+  bool has_marker_color = false;
+  uint32_t marker_color = 0;
+  bool has_preedit_color = false;
+  uint32_t preedit_color = 0;
 
   // 个性装饰，关闭时不画也不读图片
   bool decorations_enabled = false;

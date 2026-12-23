@@ -284,7 +284,7 @@ final class StudioCanvasView: NSView {
         if let part = d.region.part {
             studio.movePart(part.id, to: CGPoint(x: x - part.anchor.minX, y: y - part.anchor.minY), in: part.anchor.size)
         } else if let k = d.target.offsetKeys {
-            let range = AppearanceSettings.textOffsetRange
+            let range = AppearanceSettings.textOffsetRange   // 标记的上下平移范围小一些，由 badgeShiftY 收好
             store.updateAppearance {
                 $0[keyPath: k.x] = ((x * 2).rounded() / 2).clamped(to: range)
                 $0[keyPath: k.y] = ((-y * 2).rounded() / 2).clamped(to: range)

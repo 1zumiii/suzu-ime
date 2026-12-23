@@ -137,10 +137,12 @@ public sealed class SliderRow : UserControl
         Padding = new Thickness(6, 1, 6, 1),
         VerticalAlignment = VerticalAlignment.Center,
     };
+    private readonly Button _reset;
     private bool _syncing;
 
     public SliderRow()
     {
+        _reset = ResetGlyph.Create(() => ResetClick?.Invoke(this, EventArgs.Empty));
         _slider.ValueChanged += (_, e) =>
         {
             if (_syncing) return;
@@ -153,8 +155,11 @@ public sealed class SliderRow : UserControl
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.Children.Add(_title);
-        Grid.SetColumn(_valuePill, 1);
-        grid.Children.Add(_valuePill);
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        right.Children.Add(_reset);
+        right.Children.Add(_valuePill);
+        Grid.SetColumn(right, 1);
+        grid.Children.Add(right);
         Grid.SetRow(_slider, 1);
         Grid.SetColumnSpan(_slider, 2);
         grid.Children.Add(_slider);
@@ -202,6 +207,26 @@ public sealed class SliderRow : UserControl
         set => SetValue(StepProperty, value);
     }
 
+    /// <summary>没有单独设，用的是别处的值。</summary>
+    public bool Following
+    {
+        get => _following;
+        set
+        {
+            if (_following == value) return;
+            _following = value;
+            Refresh();
+        }
+    }
+    private bool _following;
+
+    public bool CanReset
+    {
+        set => _reset.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public event EventHandler? ResetClick;
+
     /// <summary>单位，例如 px、%、×。</summary>
     public string Unit
     {
@@ -220,7 +245,25 @@ public sealed class SliderRow : UserControl
         _syncing = false;
         _title.Text = Title;
         string number = Value.ToString(Step < 1 ? "0.#" : "0", System.Globalization.CultureInfo.InvariantCulture);
-        _value.Text = Unit.Length == 0 ? number : Unit is "%" or "×" ? number + Unit : number + " " + Unit;
+        _value.Text = (Following ? "跟随 " : "") + (Unit.Length == 0 ? number : Unit is "%" or "×" ? number + Unit : number + " " + Unit);
         AutomationProperties.SetName(_slider, Title);
+    }
+}
+
+/// <summary>属性名后面的小重置按钮，只在单独设过时出现。</summary>
+internal static class ResetGlyph
+{
+    public static Button Create(Action click)
+    {
+        var b = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE7A7", FontSize = 10 }, Padding = new Thickness(5, 3, 5, 3), MinWidth = 0, MinHeight = 0,
+            BorderThickness = new Thickness(0), Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed,
+        };
+        b.Click += (_, _) => click();
+        ToolTipService.SetToolTip(b, "重置");
+        AutomationProperties.SetName(b, "重置");
+        return b;
     }
 }

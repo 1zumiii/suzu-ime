@@ -137,6 +137,14 @@ void suzu_render_default_config(SuzuRenderBuildConfig* out_config) {
   out_config->secondary_opacity = 1.0f;
   out_config->preedit_padding_x_pt = -1.0f;
   out_config->pager_spacing_pt = 2.0f;
+  out_config->padding_left_pt = -1.0f;
+  out_config->padding_top_pt = -1.0f;
+  out_config->padding_right_pt = -1.0f;
+  out_config->padding_bottom_pt = -1.0f;
+  out_config->item_padding_left_pt = -1.0f;
+  out_config->item_padding_right_pt = -1.0f;
+  out_config->line_gap_pt = -1.0f;
+  out_config->hl_corner_radius_pt = -1.0f;
 }
 
 SuzuRenderSession* suzu_render_session_create(void) {
@@ -293,6 +301,20 @@ int suzu_render_build(SuzuRenderSession* session,
     ap.text_offset_y = eff.text_offset_y_pt;
     ap.comment_offset_x = eff.comment_offset_x_pt;
     ap.comment_offset_y = eff.comment_offset_y_pt;
+    ap.highlight_font_size = eff.highlight_font_size_pt;
+    ap.padding_left = eff.padding_left_pt;
+    ap.padding_top = eff.padding_top_pt;
+    ap.padding_right = eff.padding_right_pt;
+    ap.padding_bottom = eff.padding_bottom_pt;
+    ap.item_padding_left = eff.item_padding_left_pt;
+    ap.item_padding_right = eff.item_padding_right_pt;
+    ap.line_gap = eff.line_gap_pt;
+    ap.hl_corner_radius = eff.hl_corner_radius_pt;
+    ap.hl_height = eff.hl_height_pt;
+    ap.pager_offset_x = eff.pager_offset_x_pt;
+    ap.pager_offset_y = eff.pager_offset_y_pt;
+    if (eff.has_hl_label_color) ap.palette.hl_label = ToRgba(eff.hl_label_color);
+    if (eff.has_hl_comment_color) ap.palette.hl_comment = ToRgba(eff.hl_comment_color);
     ap.scroll_x = eff.scroll_x_pt;
     ap.preedit_below = eff.preedit_below != 0;
     ap.subpixel = eff.subpixel != 0;

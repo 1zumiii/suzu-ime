@@ -89,7 +89,7 @@ public class CanvasTests
         Assert.False(Row(CanvasElement.Panel).CanHide);
         Assert.Equal("未设置", Row(CanvasElement.Widget).Detail);
 
-        foreach (CanvasElement e in new[] { CanvasElement.Comment, CanvasElement.Preedit, CanvasElement.AiBadge, CanvasElement.Pager, CanvasElement.Decor })
+        foreach (CanvasElement e in new[] { CanvasElement.Comment, CanvasElement.Marker, CanvasElement.Preedit, CanvasElement.AiBadge, CanvasElement.Pager, CanvasElement.Decor })
         {
             bool shown = Row(e).Shown;
             Row(e).Toggle();

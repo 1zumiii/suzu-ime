@@ -70,7 +70,7 @@ public sealed partial class AppearanceViewModel
             RefreshStructure();
             PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName is null or "" or nameof(ShowComment) or nameof(ShowPreedit) or nameof(ShowAiBadge)
+                if (e.PropertyName is null or "" or nameof(ShowComment) or nameof(ShowCommentText) or nameof(ShowModelBadge) or nameof(ShowPreedit) or nameof(ShowAiBadge)
                     or nameof(ShowPagination) or nameof(DecorationsEnabled) or nameof(SceneSummary) or nameof(FrameSummary)
                     or nameof(PartShown))
                 {
@@ -119,7 +119,8 @@ public sealed partial class AppearanceViewModel
             new(CanvasElement.Text, "候选文字", "\uE8D2"),
             new(CanvasElement.HighlightText, "选中文字", "\uE8D3"),
             new(CanvasElement.Label, "序号", "\uE8FD"),
-            new(CanvasElement.Comment, "注释与标记", "\uE90A", setShown: v => ShowComment = v),
+            new(CanvasElement.Comment, "注释", "\uE90A", setShown: v => CommentShown = v),
+            new(CanvasElement.Marker, "AI 标记", "\uE734", setShown: v => MarkerShown = v),
             new(CanvasElement.Preedit, "拼音串", "\uE765", setShown: v => ShowPreedit = v),
             new(CanvasElement.AiBadge, "AI 状态", "\uE945", setShown: v => ShowAiBadge = v),
             new(CanvasElement.Pager, "翻页箭头", "\uE8AB", setShown: v => ShowPagination = v),
@@ -154,7 +155,8 @@ public sealed partial class AppearanceViewModel
         {
             i.Shown = i.Element switch
             {
-                CanvasElement.Comment => ShowComment,
+                CanvasElement.Comment => CommentShown,
+                CanvasElement.Marker => MarkerShown,
                 CanvasElement.Preedit => ShowPreedit,
                 CanvasElement.AiBadge => ShowAiBadge,
                 CanvasElement.Pager => ShowPagination,

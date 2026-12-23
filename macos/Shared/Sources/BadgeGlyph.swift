@@ -1,22 +1,25 @@
 import AppKit
 import CoreText
 
-/// 组合标记：Suzu 模型（◇）和万象语法模型（❖）都参与了同一个候选时，画成 ◇ 里套一个 ❖，只占一个标记的位置。
+/// AI 标记：◇、❖ 自己画，线宽可调。Suzu 模型（◇）和万象语法模型（❖）都参与了同一个候选时，画成 ◇ 里套一个 ❖，只占一个标记的位置。
 /// Rime 侧仍输出“❖ ◇”两个字符，鼠须管、小狼毫照常显示两个字符，只有 Suzu 的候选窗换成组合标记。
 enum BadgeGlyph {
-    /// 注释里相邻的 ❖ 与 ◇（中间可有空格，◇ 后可跟表示“暗标记”的 U+FE0E）
-    private static let pattern = try! NSRegularExpression(pattern: "❖\\s*◇\u{FE0E}?")
+    /// 注释里相邻的 ❖ 与 ◇（中间可有空格，◇ 后可跟表示“暗标记”的 U+FE0E），或单独的一个
+    private static let pattern = try! NSRegularExpression(pattern: "❖\\s*◇\u{FE0E}?|◇\u{FE0E}?|❖")
+
+    enum Mark { case hollow, petals, combo }
 
     /// 把注释转成带组合标记的富文本，并按外观设置移动标记：offset.x 加大标记前的间距，offset.y 为正时上移
-    /// scale 放大或缩小标记，标记的中心高度保持不变；badgeColor 为空时标记与文字同色
+    /// scale 放大或缩小标记，标记的中心高度保持不变；stroke 是线宽相对默认的倍数；badgeColor 为空时标记与文字同色
     static func attributed(_ comment: String, font: NSFont, color: NSColor, badgeColor: NSColor? = nil,
-                           offset: CGPoint = .zero, scale: CGFloat = 1) -> NSAttributedString {
+                           offset: CGPoint = .zero, scale: CGFloat = 1, stroke: CGFloat = 1) -> NSAttributedString {
         let badgeFont = scale == 1 ? font : font.withSize(font.pointSize * scale)
-        var base = combined(comment, font: font, badgeFont: badgeFont, color: color, badgeColor: badgeColor ?? color)
+        var base = combined(comment, font: font, badgeFont: badgeFont, color: color, badgeColor: badgeColor ?? color, stroke: stroke)
         if let badgeColor, badgeColor != color {
             let tinted = NSMutableAttributedString(attributedString: base)
             let text = tinted.string as NSString
-            for i in 0..<text.length where isBadge(text.character(at: i)) {
+            let marks = markStart(string: tinted.string) ?? text.length   // 方案自定义的标记是普通文字，也用标记的颜色
+            for i in 0..<text.length where isBadge(text.character(at: i)) || i >= marks {
                 tinted.addAttribute(.foregroundColor, value: badgeColor, range: NSRange(location: i, length: 1))
             }
             base = tinted
@@ -93,9 +96,9 @@ enum BadgeGlyph {
         c == 0x25C7 || c == 0x2756 || c == 0xFE0E || c == 0xFFFC
     }
 
-    /// 没有组合时原样返回
+    /// 标记换成画好的图片，没有标记时原样返回
     private static func combined(_ comment: String, font: NSFont, badgeFont: NSFont, color: NSColor,
-                                 badgeColor: NSColor) -> NSAttributedString {
+                                 badgeColor: NSColor, stroke: CGFloat) -> NSAttributedString {
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         let ns = comment as NSString
         let matches = pattern.matches(in: comment, range: NSRange(location: 0, length: ns.length))
@@ -107,7 +110,9 @@ enum BadgeGlyph {
                 let head = ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
                 out.append(NSAttributedString(string: head, attributes: attrs))
             }
-            out.append(attachment(font: badgeFont, color: badgeColor))
+            let text = ns.substring(with: m.range)
+            let mark: Mark = !text.contains("❖") ? .hollow : text.contains("◇") ? .combo : .petals
+            out.append(attachment(mark, font: badgeFont, color: badgeColor, stroke: stroke))
             cursor = m.range.location + m.range.length
         }
         if cursor < ns.length {
@@ -116,11 +121,34 @@ enum BadgeGlyph {
         return out
     }
 
-    /// 与字体里的 ◇ 同大小、同位置的组合标记
-    static func attachment(font: NSFont, color: NSColor) -> NSAttributedString {
+    /// 注释从第几个字符起全是标记。没有标记，或者标记后面还有文字时为 nil
+    static func markStart(string: String, custom: [String] = customMarks) -> Int? {
+        let ns = string as NSString
+        var i = 0
+        var start: Int?
+        while i < ns.length {
+            let c = ns.character(at: i)
+            if c == 0x25C8 || (isBadge(c) && (c != 0xFE0E || start != nil)) {
+                start = start ?? i
+                i += 1
+            } else if let m = custom.first(where: {
+                !$0.isEmpty && ns.range(of: $0, options: .anchored, range: NSRange(location: i, length: ns.length - i)).location != NSNotFound
+            }) {
+                start = start ?? i
+                i += (m as NSString).length
+            } else {
+                if c != 0x20, start != nil { return nil }
+                i += 1
+            }
+        }
+        return start
+    }
+
+    /// 与字体里的 ◇ 同大小、同位置的标记
+    static func attachment(_ mark: Mark, font: NSFont, color: NSColor, stroke: CGFloat) -> NSAttributedString {
         let box = diamondBox(font: font)
         let att = NSTextAttachment()
-        att.image = image(size: box.size, color: color, lineWidth: max(1, font.pointSize * 0.055))
+        att.image = image(mark, size: box.size, color: color, thin: max(1, font.pointSize * 0.055), stroke: stroke)
         att.bounds = box
         let s = NSMutableAttributedString(attachment: att)
         s.addAttributes([.font: font, .foregroundColor: color], range: NSRange(location: 0, length: s.length))
@@ -146,24 +174,29 @@ enum BadgeGlyph {
         return NSRect(x: 0, y: 0, width: h * 1.1, height: h)
     }
 
-    /// 外框是空心菱形，里面是四瓣的 ❖（实心菱形去掉一个 X）
-    static func image(size: NSSize, color: NSColor, lineWidth: CGFloat) -> NSImage {
+    /// ◇ 是空心菱形，❖ 是四瓣（实心菱形去掉一个 X），组合标记是 ◇ 里套一个 ❖。thin 是默认的线宽。
+    /// 四瓣没有线，越粗瓣间的缝越窄。与 Windows 的 DrawMarker 相同
+    static func image(_ mark: Mark, size: NSSize, color: NSColor, thin: CGFloat, stroke: CGFloat) -> NSImage {
         NSImage(size: size, flipped: false) { _ in
             let side = min(size.width, size.height)
             let c = NSPoint(x: size.width / 2, y: size.height / 2)
+            let lineWidth = min(thin * stroke, side * 0.3)
             let r = side / 2 - lineWidth / 2
             color.set()
-            let outer = diamond(center: c, radius: r)
-            outer.lineWidth = lineWidth
-            outer.lineJoinStyle = .miter
-            outer.stroke()
-            // 里面的 ❖：半径约为外框的一半，四瓣各是一个小菱形，瓣间留缝
-            let ri = r * 0.5
-            let petal = ri / 2
-            let gap = max(0.5, lineWidth * 0.45)
-            for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-                let pc = NSPoint(x: c.x + CGFloat(dx) * petal, y: c.y + CGFloat(dy) * petal)
-                diamond(center: pc, radius: max(0.5, petal - gap / 2)).fill()
+            if mark != .petals {
+                let outer = diamond(center: c, radius: r)
+                outer.lineWidth = lineWidth
+                outer.lineJoinStyle = .miter
+                outer.stroke()
+            }
+            if mark != .hollow {
+                // 组合标记里 ❖ 的半径约为外框的一半；每瓣是一个小菱形
+                let petal = mark == .petals ? side / 4 : r / 4
+                let gap = max(0.5, thin * 0.45) / stroke
+                for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                    let pc = NSPoint(x: c.x + CGFloat(dx) * petal, y: c.y + CGFloat(dy) * petal)
+                    diamond(center: pc, radius: max(0.5, petal - gap / 2)).fill()
+                }
             }
             return true
         }

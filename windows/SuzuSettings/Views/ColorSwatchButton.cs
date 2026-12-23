@@ -43,10 +43,12 @@ public sealed class ColorSwatchButton : UserControl
         IsColorSliderVisible = true,
         IsHexInputVisible = true,
     };
+    private readonly Button _reset;
     private bool _syncing;
 
     public ColorSwatchButton()
     {
+        _reset = ResetGlyph.Create(() => ResetClick?.Invoke(this, EventArgs.Empty));
         _swatch.BorderBrush = SuzuSettings.Services.ThemeBrushes.Get("CardStrokeColorDefaultBrush");
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         content.Children.Add(_swatch);
@@ -77,8 +79,11 @@ public sealed class ColorSwatchButton : UserControl
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.Children.Add(_title);
-        Grid.SetColumn(button, 1);
-        row.Children.Add(button);
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        right.Children.Add(_reset);
+        right.Children.Add(button);
+        Grid.SetColumn(right, 1);
+        row.Children.Add(right);
         Content = row;
         ApplyBrushes();
         ActualThemeChanged += (_, _) => ApplyBrushes();
@@ -111,13 +116,33 @@ public sealed class ColorSwatchButton : UserControl
         set => SetValue(HexProperty, value);
     }
 
+    /// <summary>没有单独设，用的是别处的值。</summary>
+    public bool Following
+    {
+        get => _following;
+        set
+        {
+            if (_following == value) return;
+            _following = value;
+            Refresh();
+        }
+    }
+    private bool _following;
+
+    public bool CanReset
+    {
+        set => _reset.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public event EventHandler? ResetClick;
+
     public event EventHandler<string>? ColorPicked;
 
     private void Refresh()
     {
         _title.Text = Title;
         _swatch.Background = UiConverters.HexBrush(Hex);
-        _hexText.Text = Hex;
+        _hexText.Text = Following ? "跟随" : Hex;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, Title);
     }
 }

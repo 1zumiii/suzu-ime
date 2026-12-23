@@ -72,6 +72,12 @@ public sealed class SettingGroup : UserControl
         set => SetValue(BodyProperty, value);
     }
 
+    public bool IsExpanded
+    {
+        get => _expander.IsExpanded;
+        set => _expander.IsExpanded = value;
+    }
+
     private void ApplyBrushes()
     {
         ElementTheme theme = ThemeBrushes.ThemeOf(this);

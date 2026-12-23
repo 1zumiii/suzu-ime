@@ -94,8 +94,10 @@ Palette ResolvePalette(const AppearanceConfig& ap, bool dark) noexcept {
 suzu::render::Appearance ToRenderAppearance(const AppearanceConfig& ap,
                                             const Palette& pal,
                                             float scale,
-                                            UINT work_width) {
-  suzu::render::Appearance out{};
+                                            UINT work_width,
+                                            bool in_scene,
+                                            bool scene_colors) {
+  suzu::render::Appearance out = ap.own;
   out.orientation = ap.vertical ? suzu::render::LayoutOrientation::kVertical
                                 : suzu::render::LayoutOrientation::kHorizontal;
   out.font_size = std::clamp(ap.font_size, 12.0f, 24.0f);
@@ -110,11 +112,9 @@ suzu::render::Appearance ToRenderAppearance(const AppearanceConfig& ap,
   out.row_gap = ap.vertical ? ap.item_spacing : kRowGap;
   out.item_padding_x = ap.item_padding_x;
   out.item_height = ap.item_height;
-  out.label_gap = 4.0f;
-  out.min_width = kMinWidth;
-  out.max_width = work_width
-                      ? std::min(kMaxWidth, static_cast<float>(work_width) * 0.9f / scale)
-                      : kMaxWidth;
+  const float max_width = out.max_width > 0.0f ? out.max_width : kMaxWidth;
+  out.max_width = work_width ? std::min(max_width, static_cast<float>(work_width) * 0.9f / scale) : max_width;
+  out.min_width = std::min(out.min_width > 0.0f ? out.min_width : kMinWidth, out.max_width);
   out.show_preedit = ap.show_preedit;
   out.show_comment = ap.show_comment;
   out.show_comment_text = ap.show_comment_text;
@@ -135,12 +135,6 @@ suzu::render::Appearance ToRenderAppearance(const AppearanceConfig& ap,
   out.badge_scale = ap.badge_scale;
   out.badge_offset_x = ap.badge_offset_x;
   out.badge_offset_y = ap.badge_offset_y;
-  out.label_offset_x = ap.label_offset_x;
-  out.label_offset_y = ap.label_offset_y;
-  out.text_offset_x = ap.text_offset_x;
-  out.text_offset_y = ap.text_offset_y;
-  out.comment_offset_x = ap.comment_offset_x;
-  out.comment_offset_y = ap.comment_offset_y;
   out.shadow_mode = (ap.shadow_mode == ShadowMode::kNone)
                         ? suzu::render::ShadowMode::kNone
                         : (ap.shadow_mode == ShadowMode::kCustom
@@ -166,6 +160,10 @@ suzu::render::Appearance ToRenderAppearance(const AppearanceConfig& ap,
   out.palette.marker = ToRgba(pal.marker);
   out.palette.badge = ToRgba(pal.badge);
   if (ap.has_pager_color) out.palette.pager = HexToRgba(ap.pager_color);
+  // 场景有自己的拼音行和标记颜色；用场景配色时，选中时的几种颜色也按场景的
+  if (!in_scene && ap.has_preedit_color) out.palette.preedit = HexToRgba(ap.preedit_color);
+  if (!in_scene && ap.has_marker_color) out.palette.marker = HexToRgba(ap.marker_color);
+  if (in_scene && scene_colors) out.palette.hl_label = out.palette.hl_comment = out.palette.hl_marker = std::nullopt;
   return out;
 }
 
@@ -351,8 +349,19 @@ IDWriteTextLayout* CandidateRenderer::BuildDWriteLayout(
       layout == nullptr) {
     return nullptr;
   }
-  ApplyEmojiFont(layout, wide, format_bundled_ ? system_fonts_ : nullptr);
   const DWRITE_TEXT_RANGE all{0, static_cast<UINT32>(wide.size())};
+  // 这种文字单独选了字体
+  bool bundled = format_bundled_;
+  if (const std::wstring& own = appearance_.role_fonts[static_cast<size_t>(role)]; !own.empty() && own != format_family_) {
+    const bool want_bundled = own == kBundledFamily && bundled_fonts_ != nullptr;
+    IDWriteFontCollection* fonts = want_bundled ? bundled_fonts_ : system_fonts_;
+    if (want_bundled != bundled && fonts != nullptr) {
+      layout->SetFontCollection(fonts, all);
+      bundled = want_bundled;
+    }
+    layout->SetFontFamilyName(own.c_str(), all);
+  }
+  ApplyEmojiFont(layout, wide, bundled ? system_fonts_ : nullptr);
   if (font_size_px > 0.0f && std::fabs(font_size_px - format_->GetFontSize()) > 0.05f) {
     layout->SetFontSize(font_size_px, all);
   }
@@ -370,9 +379,12 @@ IDWriteTextLayout* CandidateRenderer::BuildDWriteLayout(
   // 再把真实基线交回 core/render 做整行统一基线对齐。
   if (role == suzu::render::TextRole::kCandidate) {
     EnsureRefLineMetrics();
-    if (ref_line_valid_ && out_metrics.height > ref_line_height_ + 0.5f &&
+    // 选中文字可以单独设字号，参考行高按比例换算
+    const float base = format_->GetFontSize();
+    const float k = font_size_px > 0.0f && std::fabs(font_size_px - base) > 0.05f ? font_size_px / base : 1.0f;
+    if (ref_line_valid_ && out_metrics.height > ref_line_height_ * k + 0.5f &&
         SUCCEEDED(layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,
-                                         ref_line_height_, ref_line_baseline_)) &&
+                                         ref_line_height_ * k, ref_line_baseline_ * k)) &&
         SUCCEEDED(layout->GetMetrics(&m))) {
       out_metrics.width = m.widthIncludingTrailingWhitespace;
       out_metrics.height = m.height;
@@ -480,7 +492,7 @@ void CandidateRenderer::Update(const protocol::SnapshotResponse& snapshot) {
 
   const Palette pal = ResolvePalette(appearance_, dark_);
   suzu::render::Appearance render_ap =
-      ToRenderAppearance(appearance_, pal, scale_, work_width_);
+      ToRenderAppearance(appearance_, pal, scale_, work_width_, scene_ != nullptr, SceneUsesOwnColors());
   ApplyScene(render_ap);
   LiftPager(render_ap);
 
@@ -621,7 +633,8 @@ void CandidateRenderer::DrawMarker(const suzu::render::DrawCommand& cmd,
   const float side = std::min(cmd.rect.Width(), cmd.rect.Height());
   if (side <= 0.0f) return;
   const float em = side / kMarkerSide;
-  const float stroke = std::max(1.0f * scale_, em * 0.075f);
+  const float thin = std::max(1.0f * scale_, em * 0.075f);   // 默认的线宽
+  const float stroke = std::min(thin * appearance_.badge_stroke, side * 0.3f);
   const float cx = (cmd.rect.left + ox) + side * 0.5f;
   const float cy = (cmd.rect.top + oy) + side * 0.5f;
   const float outer = side * 0.5f - stroke * 0.5f;
@@ -657,7 +670,8 @@ void CandidateRenderer::DrawMarker(const suzu::render::DrawCommand& cmd,
     diamond(cx, cy + off, rad, true);
     diamond(cx, cy - off, rad, true);
   };
-  const float gap = std::max(0.5f * scale_, stroke * 0.45f);
+  // 实心的四瓣没有线，越粗瓣间的缝越窄
+  const float gap = std::max(0.5f * scale_, thin * 0.45f) / appearance_.badge_stroke;
   switch (cmd.marker_kind) {
     case suzu::render::MarkerKind::kHollow:
       diamond(cx, cy, outer, false);
@@ -1047,8 +1061,7 @@ void CandidateRenderer::Render() {
               } else {
                 const std::string_view text = dl.TextOf(cmd);
                 const CachedLayout* cl = FindOrCreateLayout(
-                    text, suzu::render::TextRole::kComment, cmd.font_size_px,
-                    appearance_.font_weight);
+                    text, suzu::render::TextRole::kComment, cmd.font_size_px, cmd.font_weight);
                 if (cl != nullptr && cl->layout != nullptr) {
                   brush->SetOpacity(cmd.opacity);
                   rt_->DrawTextLayout(
@@ -1127,7 +1140,7 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
 
   const Palette pal = ResolvePalette(appearance_, dark_);
   suzu::render::Appearance render_ap =
-      ToRenderAppearance(appearance_, pal, scale_, 0);
+      ToRenderAppearance(appearance_, pal, scale_, 0, scene_ != nullptr, SceneUsesOwnColors());
   ApplyScene(render_ap);
   LiftPager(render_ap);
 

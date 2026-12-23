@@ -178,6 +178,24 @@ typedef struct SuzuRenderBuildConfig {
   float text_offset_y_pt;
   float comment_offset_x_pt;
   float comment_offset_y_pt;
+  // 含义与默认值见 types.h 的同名字段，小于 0 或为 0 时跟随
+  float highlight_font_size_pt;
+  float padding_left_pt;
+  float padding_top_pt;
+  float padding_right_pt;
+  float padding_bottom_pt;
+  float item_padding_left_pt;
+  float item_padding_right_pt;
+  float line_gap_pt;
+  float hl_corner_radius_pt;
+  float hl_height_pt;
+  float pager_offset_x_pt;
+  float pager_offset_y_pt;
+  SuzuRenderRgba hl_label_color;    // 对应的 has_ 为 0 时按 hl_fg_color
+  SuzuRenderRgba hl_comment_color;
+  uint8_t has_hl_label_color;
+  uint8_t has_hl_comment_color;
+  uint8_t reserved4[6];
 } SuzuRenderBuildConfig;
 
 // v1 最小前向兼容结构体大小（截至 widget_y_pt）

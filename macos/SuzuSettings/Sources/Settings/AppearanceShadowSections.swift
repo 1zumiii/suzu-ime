@@ -2,27 +2,6 @@ import SwiftUI
 
 /// 属性栏里的阴影和“AI 标志”
 extension AppearanceForm {
-    /// AI 标志（◇、❖）的颜色和位置
-    var badgeGroup: some View {
-        fold(String(localized: "AI 标记")) {
-            Group {
-                if studio.editable {
-                    ColorRow(title: String(localized: "颜色"), hex: studio.markerColor, opacity: false) { studio.setMarkerColor($0) }
-                }
-                sliderRow(title: String(localized: "大小"),
-                          value: Binding(get: { (store.appearance.badgeScale * 100).rounded() },
-                                         set: { v in store.updateAppearance { $0.badgeScale = v / 100 } }),
-                          range: 50...200, step: 5, unit: "%")
-                valueRow(String(localized: "X 偏移"), \.badgeOffsetX, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
-                valueRow(String(localized: "Y 偏移"), \.badgeOffsetY, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
-            }
-            .disabled(!options.showModelBadge)
-            Text("◇ 表示 AI 模型参与，❖ 表示语法模型参与。")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        }
-    }
-
     /// 候选框的阴影
     var panelShadowGroup: some View {
         fold(String(localized: "阴影"), studio.shadowSummary) {

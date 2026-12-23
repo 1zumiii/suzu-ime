@@ -2,20 +2,46 @@ import AppKit
 
 /// 绘境画布上可以单独设置的元素；part 是场景里的部件，可以有多个
 enum CanvasTarget: Hashable, Sendable {
-    case overall, panel, highlight, text, highlightText, label, comment, pager
+    case overall, panel, highlight, text, highlightText, label, comment, marker, pager
     case scene, part(ScenePartID)
     case decor, background, widget, frame
 
     var part: ScenePartID? { if case .part(let p) = self { p } else { nil } }
     var isLight: Bool { part?.kind == .light }
 
-    /// 可以平移的文字用哪一组偏移。两种候选文字共用一组，注释带着标记一起动
+    /// 可以平移的文字用哪一组偏移。两种候选文字共用一组
     var offsetKeys: (x: WritableKeyPath<AppearanceSettings, Double?>, y: WritableKeyPath<AppearanceSettings, Double?>)? {
         switch self {
         case .label: (\.labelOffsetX, \.labelOffsetY)
         case .text, .highlightText: (\.textOffsetX, \.textOffsetY)
         case .comment: (\.commentOffsetX, \.commentOffsetY)
+        case .marker: (\.badgeShiftX, \.badgeShiftY)
+        case .pager: (\.pagerOffsetX, \.pagerOffsetY)
         default: nil
+        }
+    }
+
+    /// 没有单独设时跟随别处的几项，“重置”清掉它们
+    var ownNumbers: [WritableKeyPath<AppearanceSettings, Double?>] {
+        let own: [WritableKeyPath<AppearanceSettings, Double?>] = switch self {
+        case .panel: [\.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom, \.panelPaddingLeft, \.panelMinWidth, \.panelMaxWidth]
+        case .highlight: [\.highlightHeight, \.highlightCornerRadius, \.itemPaddingLeft, \.itemPaddingRight]
+        case .highlightText: [\.highlightFontSize]
+        case .label: [\.labelSpacing]
+        case .comment: [\.commentFontSize, \.commentFontWeight, \.commentSpacing]
+        case .marker: [\.badgeStroke]
+        default: []
+        }
+        return own + (offsetKeys.map { [$0.x, $0.y] } ?? [])
+    }
+
+    var ownStrings: [WritableKeyPath<AppearanceSettings, String?>] {
+        switch self {
+        case .label: [\.labelFontFamily, \.highlightLabelColorHex]
+        case .comment: [\.commentFontFamily, \.highlightCommentColorHex]
+        case .marker: [\.markerColorHex, \.highlightMarkerColorHex]
+        case .pager: [\.pagerFontFamily]
+        default: []
         }
     }
 
@@ -29,6 +55,7 @@ enum CanvasTarget: Hashable, Sendable {
         case 5: self = .label
         case 6: self = .comment
         case 9: self = .pager
+        case 10: self = .marker
         default: return nil
         }
     }

@@ -531,7 +531,7 @@ void TestHitRegions() {
   const DisplayList& dl = session.Build(snap, ap, 1.5f, measure);
   const std::vector<HitRegion> hits = CollectHitRegions(dl);
   CHECK(!hits.empty() && hits.front().kind == HitKind::kPanel);
-  int n[10] = {};
+  int n[11] = {};
   RectF highlight{};
   for (const HitRegion& h : hits) {
     ++n[static_cast<int>(h.kind)];
@@ -542,9 +542,115 @@ void TestHitRegions() {
       CHECK(!highlight.Empty() && h.rect.left >= highlight.left && h.rect.right <= highlight.right);
     }
   }
-  CHECK(n[0] == 0 && n[1] == 1 && n[2] == 1 && n[3] == 2 && n[4] == 1 && n[5] == 3 && n[6] == 1);
+  CHECK(n[0] == 0 && n[1] == 1 && n[2] == 1 && n[3] == 2 && n[4] == 1 && n[5] == 3 && n[6] + n[10] == 1);
   CHECK(n[7] == 1 && n[8] == 1 && n[9] == 2);
   CHECK(CollectHitRegions(DisplayList{}).empty());
+}
+
+// 每种文字、每个容器的基础属性：单独设的生效，没设的跟随
+void TestElementStyles() {
+  using namespace suzu::render;
+  CandidateSnapshot snap;
+  snap.preedit = "pin yin";
+  snap.ai_badge = "AI";
+  for (const char* t : {"aaaa", "bbbb", "cccc", "dddd"}) snap.candidates.push_back({"", t, "zhu \xE2\x97\x87"});
+  snap.is_last_page = false;
+  Appearance ap;
+  ap.shadow_mode = ShadowMode::kNone;
+  ap.show_preedit = true;
+  ap.item_height = 30;
+  ap.vertical_pager_inline = true;
+  const auto measure = [](std::string_view t, TextRole, float px, int) {
+    return TextMetrics{static_cast<float>(t.size()) * px * 0.5f, px * 1.25f, px};
+  };
+  RenderSession session;
+  const auto build = [&](const Appearance& a) { return session.Build(snap, a, 1.0f, measure); };
+  const auto text = [](const DisplayList& l, TextRole role, bool selected = false) {
+    for (const DrawCommand& c : l.commands) if (c.kind == DrawOpKind::kDrawText && c.text_role == role && c.selected == selected) return c;
+    return DrawCommand{};
+  };
+  const auto marker = [](const DisplayList& l, bool selected) {
+    for (const DrawCommand& c : l.commands) if (c.kind == DrawOpKind::kDrawMarker && c.selected == selected) return c;
+    return DrawCommand{};
+  };
+  const auto highlight = [](const DisplayList& l) {
+    for (const DrawCommand& c : l.commands) if (c.kind == DrawOpKind::kFillRoundedRect && c.layer == RenderLayer::kHighlight && c.selected) return c;
+    return DrawCommand{};
+  };
+  for (const LayoutOrientation dir : {LayoutOrientation::kHorizontal, LayoutOrientation::kVertical}) {
+    ap.orientation = dir;
+    const DisplayList base = build(ap);
+    // 写出跟随的值，结果一样
+    Appearance same = ap;
+    same.padding_left = same.padding_right = ap.padding_x, same.padding_top = same.padding_bottom = ap.padding_y;
+    same.item_padding_left = same.item_padding_right = ap.item_padding_x * 0.5f;
+    same.preedit_gap = same.line_gap = ap.row_gap, same.ai_badge_gap = 12;
+    same.highlight_font_size = same.preedit_font_size = same.ai_badge_font_size = ap.font_size;
+    same.comment_weight = same.preedit_weight = same.ai_badge_weight = ap.font_weight;
+    same.hl_corner_radius = ap.corner_radius, same.hl_height = 30;
+    const DisplayList again = build(same);
+    CHECK(again.panel_w == base.panel_w && again.panel_h == base.panel_h && again.commands.size() == base.commands.size());
+    for (size_t i = 0; i < base.commands.size(); ++i) {
+      const DrawCommand &a = base.commands[i], &b = again.commands[i];
+      CHECK(a.rect.left == b.rect.left && a.rect.top == b.rect.top && a.rect.right == b.rect.right && a.rect.bottom == b.rect.bottom);
+      CHECK(a.radius == b.radius && a.font_size_px == b.font_size_px && a.font_weight == b.font_weight);
+    }
+
+    // 四边的留白各管各的
+    Appearance pads = ap;
+    pads.padding_left = 30, pads.padding_bottom = 20;
+    const DisplayList p = build(pads);
+    CHECK(p.panel_w == base.panel_w + 18 && p.panel_h == base.panel_h + 12);
+    CHECK(text(p, TextRole::kPreedit).rect.left == text(base, TextRole::kPreedit).rect.left + 18);
+    CHECK(text(p, TextRole::kLabel).rect.top == text(base, TextRole::kLabel).rect.top);
+    CHECK(text(p, TextRole::kAiBadge).rect.right == text(base, TextRole::kAiBadge).rect.right + 18);
+
+    // 选中项：左边单独留白，高度和圆角各用各的，仍在格子里居中
+    Appearance hl = ap;
+    hl.item_padding_left = 16, hl.hl_height = 20, hl.hl_corner_radius = 3;
+    const DisplayList h = build(hl);
+    CHECK(highlight(h).rect.Height() == 20 && highlight(h).radius == 3);
+    CHECK(highlight(h).rect.top + highlight(h).rect.bottom == highlight(base).rect.top + highlight(base).rect.bottom);
+    CHECK(text(h, TextRole::kLabel, true).rect.left - highlight(h).rect.left == 16 && h.cells[0].Height() == base.cells[0].Height());
+
+    // 拼音行与候选的间距只推开候选
+    Appearance gap = ap;
+    gap.preedit_gap = 16;
+    const DisplayList g = build(gap);
+    CHECK(g.panel_h == base.panel_h + 10 && text(g, TextRole::kPreedit).rect.top == text(base, TextRole::kPreedit).rect.top);
+    CHECK(text(g, TextRole::kLabel).rect.top == text(base, TextRole::kLabel).rect.top + 10);
+
+    // 拼音行、AI 状态、翻页箭头的平移和字号、字重
+    Appearance own = ap;
+    own.preedit_font_size = 12, own.preedit_weight = 700, own.preedit_offset_x = 4;
+    own.ai_badge_font_size = 10, own.ai_badge_weight = 300, own.ai_badge_offset_y = 3;
+    own.pager_offset_x = -2, own.pager_offset_y = 5;
+    own.comment_weight = 800, own.highlight_font_size = 20;
+    own.palette.hl_label = Rgba{1, 0, 0, 255}, own.palette.hl_comment = Rgba{2, 0, 0, 255}, own.palette.hl_marker = Rgba{3, 0, 0, 255};
+    const DisplayList o = build(own);
+    CHECK(text(o, TextRole::kPreedit).font_size_px == 12 && text(o, TextRole::kPreedit).font_weight == 700);
+    CHECK(text(o, TextRole::kPreedit).rect.left == text(base, TextRole::kPreedit).rect.left + 4);
+    CHECK(text(o, TextRole::kAiBadge).font_size_px == 10 && text(o, TextRole::kAiBadge).font_weight == 300);
+    CHECK(text(o, TextRole::kComment).font_weight == 800 && marker(o, false).font_weight == 800);
+    CHECK(text(o, TextRole::kCandidate, true).font_size_px == 20 && text(o, TextRole::kCandidate).font_size_px == ap.font_size);
+    CHECK(text(o, TextRole::kLabel, true).color.r == 1 && text(o, TextRole::kComment, true).color.r == 2 && marker(o, true).color.r == 3);
+    CHECK(text(o, TextRole::kLabel).color.r == text(base, TextRole::kLabel).color.r && marker(o, false).color.r == marker(base, false).color.r);
+    own.pager_offset_x = own.pager_offset_y = own.ai_badge_offset_y = 0;
+    const DisplayList q = build(own);
+    CHECK(text(o, TextRole::kPager).rect.left == text(q, TextRole::kPager).rect.left - 2 && text(o, TextRole::kPager).rect.top == text(q, TextRole::kPager).rect.top - 5);
+    CHECK(text(o, TextRole::kAiBadge).rect.top == text(q, TextRole::kAiBadge).rect.top - 3);
+  }
+  // 换行的行距
+  ap.orientation = LayoutOrientation::kHorizontal;
+  ap.max_width = 200;
+  const int before = build(ap).panel_h;
+  ap.line_gap = ap.row_gap + 7;
+  const int lines = static_cast<int>(build(ap).panel_h - before) / 7;
+  CHECK(lines >= 1 && build(ap).panel_h == before + lines * 7);
+  // AI 标记单独算一个元素
+  int markers = 0;
+  for (const HitRegion& r : CollectHitRegions(build(ap))) markers += r.kind == HitKind::kMarker;
+  CHECK(markers == 4);
 }
 
 // Mac 口径：半像素排版、翻页格、提示行在下、横向滚动
@@ -618,7 +724,7 @@ void TestPlatformMetrics() {
     }
     CHECK(text_right > 0 && text_right < arrow_left);
   }
-  // 序号、文字、注释各移各的，别的都不动；注释带着标记一起走
+  // 序号、文字、注释、标记各移各的，别的都不动
   for (const bool subpixel : {true, false}) {
     Appearance still = ap;
     still.subpixel = subpixel;
@@ -630,6 +736,7 @@ void TestPlatformMetrics() {
     moved.label_offset_x = 3, moved.label_offset_y = 2;
     moved.text_offset_x = -4;
     moved.comment_offset_y = -5;
+    moved.badge_shift_x = 1, moved.badge_offset_y = 1;
     const DisplayList after = session.Build(marked, moved, 2.0f, measure);
     CHECK(before.panel_w == after.panel_w && before.panel_h == after.panel_h && before.commands.size() == after.commands.size());
     int labels = 0, words = 0, notes = 0;
@@ -639,7 +746,8 @@ void TestPlatformMetrics() {
       const bool text = a.kind == DrawOpKind::kDrawText;
       if (text && a.text_role == TextRole::kLabel) dx = 6, dy = -4, ++labels;
       if (text && a.text_role == TextRole::kCandidate) dx = -8, ++words;
-      if ((text && a.text_role == TextRole::kComment) || a.kind == DrawOpKind::kDrawMarker) dy = 10, ++notes;
+      if (text && a.text_role == TextRole::kComment) dy = 10, ++notes;
+      if (a.kind == DrawOpKind::kDrawMarker) dx = 2, dy = -2, ++notes;
       CHECK(std::fabs(b.rect.left - a.rect.left - dx) < 0.01f && std::fabs(b.rect.right - a.rect.right - dx) < 0.01f);
       CHECK(std::fabs(b.rect.top - a.rect.top - dy) < 0.01f && std::fabs(b.rect.bottom - a.rect.bottom - dy) < 0.01f);
     }
@@ -692,6 +800,7 @@ int main() {
   TestStage4TemplatesMaterialsAndPostProcess();
   TestCardTextCentered();
   TestHitRegions();
+  TestElementStyles();
   TestPlatformMetrics();
   RunSceneTests();
   RunStrokeTests();

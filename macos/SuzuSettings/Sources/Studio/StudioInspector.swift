@@ -56,6 +56,7 @@ struct AppearanceForm: View {
             case .highlightText: text(\.highlightTextColorHex, highlighted: true)
             case .label: label
             case .comment: comment
+            case .marker: marker
             case .pager: pager
             case .scene: scene
             case .part: part.disabled(!studio.editable)
@@ -67,28 +68,50 @@ struct AppearanceForm: View {
             case .widget: decorSwitch; widgetSection
             case .frame: decorSwitch; frameSection
             }
-            if let k = selected.offsetKeys { offset(k.x, k.y) }
-            if studio.recolored, [.panel, .highlight, .text, .highlightText, .label, .comment].contains(selected) {
+            if let k = selected.offsetKeys { placement(k.x, k.y) }
+            if !selected.ownNumbers.isEmpty { OwnReset(store: store, target: selected) }
+            if studio.recolored, [.panel, .highlight, .text, .highlightText, .label, .comment, .marker, .pager].contains(selected) {
                 Section { Button("重置为场景配色") { studio.resetColors() } }
             }
         }
     }
 
-    /// 序号、候选文字、注释的位置
-    private func offset(_ x: WritableKeyPath<AppearanceSettings, Double?>, _ y: WritableKeyPath<AppearanceSettings, Double?>) -> some View {
-        Section("位置") {
-            offsetRow(String(localized: "X 偏移"), x)
-            offsetRow(String(localized: "Y 偏移"), y)
-            if options[keyPath: x] != nil || options[keyPath: y] != nil {
-                Button("重置") { store.updateAppearance { $0[keyPath: x] = nil; $0[keyPath: y] = nil } }
+    /// 各种文字与前一项的间距和平移
+    private func placement(_ x: WritableKeyPath<AppearanceSettings, Double?>, _ y: WritableKeyPath<AppearanceSettings, Double?>) -> some View {
+        Section("间距与位置") {
+            switch selected {
+            case .label:
+                ownRow(String(localized: "与候选文字间距"), \.labelSpacing, AppearanceSettings.ownSpacingRange, step: 0.5) { Self.space($0.resolvedLabelFont()) }
+            case .comment:
+                ownRow(String(localized: "与候选文字间距"), \.commentSpacing, AppearanceSettings.ownSpacingRange, step: 0.5) { Self.space($0.resolvedCommentFont()) }
+            case .marker: valueRow(String(localized: "间距微调"), \.badgeOffsetX, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
+            case .pager: valueRow(String(localized: "箭头间距"), \.pagerSpacing, range: AppearanceSettings.pagerSpacingRange)
+            default: EmptyView()
             }
+            ownRow(String(localized: "X 偏移"), x, AppearanceSettings.textOffsetRange, step: 0.5) { _ in 0 }
+            ownRow(String(localized: "Y 偏移"), y, selected == .marker ? AppearanceSettings.badgeOffsetRange : AppearanceSettings.textOffsetRange, step: 0.5) { _ in 0 }
         }
     }
 
-    private func offsetRow(_ title: String, _ kp: WritableKeyPath<AppearanceSettings, Double?>) -> some View {
+    /// 没有单独设时的间距，取到半格
+    private static func space(_ font: NSFont) -> Double { (CandidateStyle.space(font) * 2).rounded() / 2 }
+
+    /// 可以不设的一项：没设时显示跟随的值，一拖就成了单独的值
+    private func ownRow(_ title: String, _ kp: WritableKeyPath<AppearanceSettings, Double?>, _ range: ClosedRange<Double>, step: Double = 1,
+                        unit: String = "pt", follow: @escaping (AppearanceSettings) -> Double) -> some View {
         sliderRow(title: title,
-                  value: Binding(get: { store.appearance[keyPath: kp] ?? 0 }, set: { v in store.updateAppearance { $0[keyPath: kp] = v == 0 ? nil : v } }),
-                  range: AppearanceSettings.textOffsetRange, step: 0.5, unit: "pt")
+                  value: Binding(get: { store.appearance[keyPath: kp] ?? follow(store.appearance) },
+                                 set: { v in store.updateAppearance { $0[keyPath: kp] = v } }),
+                  range: range, step: step, unit: unit)
+    }
+
+    private func ownColor(_ title: String, _ kp: SceneStudio.OwnColorKey, follow: @escaping () -> String) -> some View {
+        OwnColorRow(studio: studio, title: title, keyPath: kp, follow: follow)
+    }
+
+    /// 选中颜色没设时同选中文字
+    private func selectedColor(_ kp: SceneStudio.OwnColorKey) -> some View {
+        ownColor(String(localized: "选中颜色"), kp) { studio.color(\.highlightTextColorHex) }
     }
 
     private func note(_ text: LocalizedStringKey) -> some View {
@@ -127,6 +150,14 @@ struct AppearanceForm: View {
             fold(String(localized: "内边距")) {
                 valueRow(String(localized: "水平内边距"), \.panelPaddingX, range: 0...24)
                 valueRow(String(localized: "垂直内边距"), \.panelPaddingY, range: 0...20)
+                ownRow(String(localized: "左"), \.panelPaddingLeft, AppearanceSettings.ownPaddingRange) { $0.panelPaddingX }
+                ownRow(String(localized: "上"), \.panelPaddingTop, AppearanceSettings.ownPaddingRange) { $0.panelPaddingY }
+                ownRow(String(localized: "右"), \.panelPaddingRight, AppearanceSettings.ownPaddingRange) { $0.panelPaddingX }
+                ownRow(String(localized: "下"), \.panelPaddingBottom, AppearanceSettings.ownPaddingRange) { $0.panelPaddingY }
+            }
+            fold(String(localized: "尺寸")) {
+                ownRow(String(localized: "最小宽度"), \.panelMinWidth, AppearanceSettings.panelMinWidthRange, step: 10) { _ in 60 }
+                ownRow(String(localized: "最大宽度"), \.panelMaxWidth, AppearanceSettings.panelMaxWidthRange, step: 10) { _ in AppearanceSettings.panelMaxWidthRange.upperBound }
             }
             if sceneOff {
                 borderGroup
@@ -158,8 +189,14 @@ struct AppearanceForm: View {
         Section {
             colorRow(String(localized: "背景颜色"), hex: \.highlightBackgroundHex)
             valueRow(String(localized: "行高"), \.itemHeight, range: 18...38)
-            valueRow(String(localized: "水平内边距"), \.itemPaddingX, range: 4...24)
+            ownRow(String(localized: "高度"), \.highlightHeight, AppearanceSettings.highlightHeightRange) { $0.itemHeight }
+            ownRow(String(localized: "圆角半径"), \.highlightCornerRadius, AppearanceSettings.ownSpacingRange) { $0.cornerRadius }
             valueRow(String(localized: "候选间距"), \.itemSpacing, range: 0...12)
+            fold(String(localized: "内边距")) {
+                valueRow(String(localized: "水平内边距"), \.itemPaddingX, range: 4...24)
+                ownRow(String(localized: "左"), \.itemPaddingLeft, AppearanceSettings.ownPaddingRange) { $0.itemPaddingX / 2 }
+                ownRow(String(localized: "右"), \.itemPaddingRight, AppearanceSettings.ownPaddingRange) { $0.itemPaddingX / 2 }
+            }
             if sceneOff {
                 highlightBorderGroup
                 highlightShadowGroup
@@ -173,6 +210,7 @@ struct AppearanceForm: View {
             Section {
                 colorRow(String(localized: "颜色"), hex: color)
                 if highlighted {
+                    ownRow(String(localized: "字号"), \.highlightFontSize, AppearanceSettings.ownSizeRange, step: 0.5) { $0.fontSize }
                     // 显示实际用的字重（跟随时按“加粗”展开），一拖就成了单独的值；旧开关同步为“是否 ≥ 600”
                     weightRow(\.highlightWeight) { $0.highlightFontWeight = $1; $0.boldHighlight = $1 >= 600 }
                 } else {
@@ -181,7 +219,7 @@ struct AppearanceForm: View {
             }
             Section("全部候选") {
                 fontPicker
-                valueRow(String(localized: "字号"), \.fontSize, range: 12...24, step: 0.5)
+                valueRow(String(localized: "候选字号"), \.fontSize, range: 12...24, step: 0.5)
             }
         }
     }
@@ -195,25 +233,53 @@ struct AppearanceForm: View {
 
     private var label: some View {
         Section {
-            colorRow(String(localized: "颜色"), hex: \.labelColorHex)
-            colorRow(String(localized: "选中颜色（同选中文字）"), hex: \.highlightTextColorHex)
+            OwnFont(store: store, keyPath: \.labelFontFamily, follow: "跟随候选文字")
             valueRow(String(localized: "字号"), \.labelFontSize, range: 9...18, step: 0.5)
             weightRow(\.labelWeight) { $0.labelFontWeight = $1 }
-        } footer: {
-            Text("注释和 AI 标记的字号、字重与序号相同。")
+            colorRow(String(localized: "颜色"), hex: \.labelColorHex)
+            selectedColor(\.highlightLabelColorHex)
         }
     }
 
-    @ViewBuilder
     private var comment: some View {
         Section {
-            Toggle("注释文字", isOn: Binding(get: { options.showCommentText },
-                                               set: { v in store.updateAppearance { $0.showCommentText = v } }))
-            Toggle("AI 标记 ◇ ❖", isOn: Binding(get: { options.showModelBadge },
-                                                set: { v in store.updateAppearance { $0.showModelBadge = v } }))
-            colorRow(String(localized: "颜色"), hex: \.commentColorHex)
-            colorRow(String(localized: "选中颜色（同选中文字）"), hex: \.highlightTextColorHex)
-            badgeGroup
+            Toggle("显示", isOn: Binding(get: { options.showCommentText },
+                                         set: { v in store.updateAppearance { $0.showCommentText = v } }))
+            Group {
+                OwnFont(store: store, keyPath: \.commentFontFamily, follow: "跟随候选文字")
+                ownRow(String(localized: "字号"), \.commentFontSize, AppearanceSettings.ownSizeRange, step: 0.5) { $0.labelFontSize }
+                ownRow(String(localized: "字重"), \.commentFontWeight, 100...900, step: 50, unit: "") { $0.labelWeight }
+                colorRow(String(localized: "颜色"), hex: \.commentColorHex)
+                selectedColor(\.highlightCommentColorHex)
+            }
+            .disabled(!options.showCommentText)
+        }
+    }
+
+    /// AI 标记（◇、❖）
+    private var marker: some View {
+        Section {
+            Toggle("显示", isOn: Binding(get: { options.showModelBadge },
+                                         set: { v in store.updateAppearance { $0.showModelBadge = v } }))
+            Group {
+                sliderRow(title: String(localized: "大小"),
+                          value: Binding(get: { (store.appearance.badgeScale * 100).rounded() },
+                                         set: { v in store.updateAppearance { $0.badgeScale = v / 100 } }),
+                          range: 50...200, step: 5, unit: "%")
+                sliderRow(title: String(localized: "线宽"),
+                          value: Binding(get: { ((store.appearance.badgeStroke ?? 1) * 100).rounded() },
+                                         set: { v in store.updateAppearance { $0.badgeStroke = v == 100 ? nil : v / 100 } }),
+                          range: 50...300, step: 5, unit: "%")
+                if sceneOff {
+                    ownColor(String(localized: "颜色"), \.markerColorHex) { studio.color(\.commentColorHex) }
+                } else if studio.editable {
+                    ColorRow(title: String(localized: "颜色"), hex: studio.markerColor, opacity: false) { studio.setMarkerColor($0) }
+                }
+                selectedColor(\.highlightMarkerColorHex)
+            }
+            .disabled(!options.showModelBadge)
+        } footer: {
+            Text("◇ 表示 AI 模型参与，❖ 表示语法模型参与。")
         }
     }
 
@@ -222,10 +288,10 @@ struct AppearanceForm: View {
             Toggle("显示翻页箭头", isOn: Binding(get: { options.showPagination },
                                                  set: { v in store.updateAppearance { $0.showPagination = v } }))
             Group {
-                colorRow(String(localized: "颜色"), hex: \.pagerColorHex)
-                valueRow(String(localized: "大小"), \.pagerFontSize, range: AppearanceSettings.pagerSizeRange, step: 0.5)
+                OwnFont(store: store, keyPath: \.pagerFontFamily, follow: "系统默认")
+                valueRow(String(localized: "字号"), \.pagerFontSize, range: AppearanceSettings.pagerSizeRange, step: 0.5)
                 weightRow(\.pagerFontWeight) { $0.pagerFontWeight = $1 }
-                valueRow(String(localized: "间距"), \.pagerSpacing, range: AppearanceSettings.pagerSpacingRange)
+                colorRow(String(localized: "颜色"), hex: \.pagerColorHex)
             }
             .disabled(!options.showPagination)
         }
@@ -708,6 +774,54 @@ private struct AppearanceColor: View {
 
     var body: some View {
         ColorRow(title: title, hex: studio.color(keyPath), opacity: true) { studio.setColor(keyPath, $0) }
+    }
+}
+
+private struct OwnColorRow: View {
+    let studio: SceneStudio
+    let title: String
+    let keyPath: SceneStudio.OwnColorKey
+    let follow: () -> String
+
+    var body: some View {
+        let hex = studio.ownColor(keyPath) ?? follow()
+        ColorRow(title: title, hex: hex, opacity: true) { studio.setOwnColor(keyPath, $0, shown: hex) }
+    }
+}
+
+/// 可以单独选的字体，第一项是不单独选
+private struct OwnFont: View {
+    @ObservedObject var store: SettingsStore
+    let keyPath: WritableKeyPath<AppearanceSettings, String?>
+    let follow: LocalizedStringKey
+
+    var body: some View {
+        let now = store.appearance[keyPath: keyPath] ?? ""
+        Picker("字体", selection: Binding(get: { now }, set: { v in store.updateAppearance { $0[keyPath: keyPath] = v.isEmpty ? nil : v } })) {
+            Text(follow).tag("")
+            ForEach(store.availableFonts, id: \.self) { Text($0).tag($0) }
+            if !now.isEmpty, !store.availableFonts.contains(now) { Text(now).tag(now) }
+        }
+    }
+}
+
+/// 选中元素里单独设过的几项全部回到跟随
+private struct OwnReset: View {
+    @ObservedObject var store: SettingsStore
+    let target: CanvasTarget
+
+    var body: some View {
+        let a = store.appearance
+        if target.ownNumbers.contains(where: { a[keyPath: $0] != nil }) || target.ownStrings.contains(where: { a[keyPath: $0] != nil }) {
+            Section {
+                Button("全部重置") {
+                    store.updateAppearance { s in
+                        for k in target.ownNumbers { s[keyPath: k] = nil }
+                        for k in target.ownStrings { s[keyPath: k] = nil }
+                    }
+                }
+            }
+        }
     }
 }
 

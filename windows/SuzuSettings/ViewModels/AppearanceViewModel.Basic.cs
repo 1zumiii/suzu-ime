@@ -209,7 +209,7 @@ public sealed partial class AppearanceViewModel
     }
 
     /// <summary>是否自定义了右上角 AI 状态标识颜色（空字符串表示跟随配色自动选择）。</summary>
-    public bool HasCustomAiBadgeColor => T("color_ai_badge").Length > 0 && !(SceneOwnsColors && !F("scene_custom_colors"));
+    private bool HasCustomAiBadgeColor => OwnColorSet("color_ai_badge");
 
     /// <summary>右上角 AI 状态标识当前实际显示的颜色。</summary>
     public string AiBadgeDisplayColor
@@ -220,9 +220,6 @@ public sealed partial class AppearanceViewModel
             return (SceneActive ? CurrentScene?.Colors.Badge : null) ?? Palette.Badge;
         }
     }
-
-    /// <summary>清除自定义的 AI 状态标识颜色，恢复跟随当前配色自动计算。</summary>
-    public void ResetAiBadgeColor() => SetX("color_ai_badge", "");
 
     // ---------------------------------------------------------------- 翻页箭头
 
@@ -237,34 +234,10 @@ public sealed partial class AppearanceViewModel
         }
     }
 
-    /// <summary>箭头大小，没设过时等于序号字号。</summary>
-    public double PagerFontSize
-    {
-        get => N("pager_font_size") is > 0 and double own ? own : LabelFontSize;
-        set => SetNumber("pager_font_size", Math.Clamp(value, 8, 28));
-    }
-
     /// <summary>箭头粗细，没设过时等于序号字重。</summary>
     public double PagerWeight
     {
         get => N("pager_font_weight") is > 0 and double own ? own : LabelWeight;
-        set => SetNumber("pager_font_weight", Math.Clamp(Math.Round(value / 50) * 50, 100, 900));
-    }
-
-    /// <summary>两个箭头的间距。没设过时排得比 0 还紧一点，显示为 0。</summary>
-    public double PagerSpacing
-    {
-        get => Math.Max(0, N("pager_spacing"));
-        set => SetNumber("pager_spacing", Math.Clamp(value, 0, 24));
-    }
-
-    public bool HasCustomPager => AppearanceFormat.PagerKeys.Any(k => !Equals(X(k), AppearanceExtras.DefaultOf(k)));
-
-    public void ResetPager()
-    {
-        bool changed = false;
-        foreach (string k in AppearanceFormat.PagerKeys) changed |= SetX(k, AppearanceExtras.DefaultOf(k), save: false);
-        if (changed) Changed();
     }
 
     // ---------------------------------------------------------------- 字重
@@ -314,62 +287,4 @@ public sealed partial class AppearanceViewModel
         set => SetNumber("label_font_weight", Math.Clamp(Math.Round(value / 50) * 50, 100, 900));
     }
 
-    /// <summary>标志大小，50%～200%，以注释字号为 100%。</summary>
-    public double BadgeScalePercent
-    {
-        get => Math.Round(N("badge_scale") * 100);
-        set => SetNumber("badge_scale", value / 100);
-    }
-
-    /// <summary>水平偏移，正值离候选词更远。</summary>
-    public double BadgeOffsetX
-    {
-        get => N("badge_offset_x");
-        set => SetNumber("badge_offset_x", value);
-    }
-
-    /// <summary>垂直偏移，正值向上。</summary>
-    public double BadgeOffsetY
-    {
-        get => N("badge_offset_y");
-        set => SetNumber("badge_offset_y", value);
-    }
-
-    /// <summary>选中的这部分文字用哪一组偏移；不是文字时为 null。两种候选文字共用一组，注释带着标记一起动。</summary>
-    private static string? OffsetKey(CanvasElement element) => element switch
-    {
-        CanvasElement.Label => "label_offset",
-        CanvasElement.Text or CanvasElement.HighlightText => "text_offset",
-        CanvasElement.Comment => "comment_offset",
-        _ => null,
-    };
-
-    public static bool CanOffset(CanvasElement element) => OffsetKey(element) != null;
-
-    /// <summary>选中部分的平移，向右为正。只动文字，不改变候选框的大小。</summary>
-    public double OffsetX
-    {
-        get => OffsetKey(SelectedElement) is { } k ? N(k + "_x") : 0;
-        set { if (OffsetKey(SelectedElement) is { } k) SetNumber(k + "_x", value); }
-    }
-
-    /// <summary>向上为正。</summary>
-    public double OffsetY
-    {
-        get => OffsetKey(SelectedElement) is { } k ? N(k + "_y") : 0;
-        set { if (OffsetKey(SelectedElement) is { } k) SetNumber(k + "_y", value); }
-    }
-
-    public bool OffsetChanged => OffsetX != 0 || OffsetY != 0;
-
-    /// <summary>在画布上拖动：两个方向一起改，只存一次。</summary>
-    public void MoveOffset(double x, double y)
-    {
-        if (!CanChangeTheme || double.IsNaN(x) || double.IsNaN(y) || OffsetKey(SelectedElement) is not { } k) return;
-        bool changed = SetNumber(k + "_x", Math.Round(x * 2) / 2, save: false);
-        changed |= SetNumber(k + "_y", Math.Round(y * 2) / 2, save: false);
-        if (changed) ScheduleSave();
-    }
-
-    public void ResetOffset() => MoveOffset(0, 0);
 }

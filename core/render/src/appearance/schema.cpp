@@ -31,6 +31,7 @@ struct Key {
   std::string mac;         // Mac 外观文件与外观包里的键名，空为不写
   double least = 0;        // 大于 0：取 0 表示跟随，其余不小于它
   bool sparse = false;     // 外观包里等于默认值时不写，旧版读到的和以前一样
+  bool recent = false;     // kStrokesSince 才有的：外观包用到时标上最低版本
 };
 
 constexpr std::array<std::pair<const char*, const char*>, 8> kPieces{{{"top_left", "topLeft"}, {"top", "top"}, {"top_right", "topRight"}, {"left", "left"},
@@ -151,10 +152,37 @@ const std::vector<Key>& Keys() {
     num(S, "badge_scale", 1, 0.5, 2);
     num(S, "badge_offset_x", 0, -8, 8);
     num(S, "badge_offset_y", 0, -8, 8);
-    // 序号、候选文字、注释的平移
-    for (const char* k : {"label_offset_x", "label_offset_y", "text_offset_x", "text_offset_y", "comment_offset_x", "comment_offset_y"}) {
-      num(S, k, 0, -20, 20).sparse = true;
+
+    // 每种文字和容器的基础属性。默认都是跟随（字号、字重、宽高 0，间距、内边距、圆角 -1，颜色、字体为空），画出来与没有这些键时一样
+    const auto recent = [](Key& k) -> Key& { k.sparse = k.recent = true; return k; };
+    const auto follow = [&](Key& k, double least) { recent(k).least = least; };
+    for (const char* k : {"label_font_family", "comment_font_family", "preedit_font_family", "ai_badge_font_family", "pager_font_family"}) {
+      name(Kind::kText, S, k);
+      recent(t->back());
     }
+    for (const char* k : {"highlight_font_size", "comment_font_size", "preedit_font_size", "ai_badge_font_size"}) follow(num(S, k, 0, 0, 28), 8);
+    for (const char* k : {"comment_font_weight", "preedit_font_weight", "ai_badge_font_weight"}) follow(whole(S, k, 0, 0, 900), 100);
+    recent(color(S, "color_marker", "", "markerColorHex"));
+    recent(color(S, "color_preedit", "", "preeditColorHex"));
+    recent(color(S, "color_highlight_label", "", "highlightLabelColorHex"));
+    recent(color(S, "color_highlight_comment", "", "highlightCommentColorHex"));
+    recent(color(S, "color_highlight_marker", "", "highlightMarkerColorHex"));
+    recent(num(S, "badge_stroke", 1, 0.5, 3));   // AI 标记的线宽，相对默认的倍数
+    for (const char* k : {"label_offset_x", "label_offset_y", "text_offset_x", "text_offset_y", "comment_offset_x", "comment_offset_y", "badge_shift_x",
+                          "preedit_offset_x", "preedit_offset_y", "ai_badge_offset_x", "ai_badge_offset_y", "pager_offset_x", "pager_offset_y"}) {
+      recent(num(S, k, 0, -20, 20));
+    }
+    for (const char* k : {"label_spacing", "comment_spacing", "preedit_spacing", "line_spacing"}) recent(num(S, k, -1, -1, 24));
+    recent(num(S, "ai_badge_spacing", -1, -1, 60));
+    for (const char* k : {"panel_padding_top", "panel_padding_right", "panel_padding_bottom", "panel_padding_left", "item_padding_left", "item_padding_right",
+                          "preedit_padding_x"}) {
+      recent(num(S, k, -1, -1, 60));
+    }
+    recent(num(S, "highlight_corner_radius", -1, -1, 24));
+    follow(num(S, "highlight_height", 0, 0, 60), 8);
+    follow(num(S, "preedit_height", 0, 0, 60), 16);
+    follow(num(S, "panel_min_width", 0, 0, 800), 40);
+    follow(num(S, "panel_max_width", 0, 0, 1600), 200);
     pick(S, "render_template", {"classic", "pill", "card_grid", "minimal_inline"});
     color(S, "panel_gradient_end", "", "panelGradientEndHex");
     num(S, "panel_gradient_angle", 135, -360, 360);
@@ -466,12 +494,10 @@ Value ToPackage(const Value& args) {
   Set(mac, "framePieceSources", std::move(sources));
   Set(mac, "frameParts", std::move(parts));
   Set(mac, "suzuThemeVersion", Number(1));
-  // 旧版不认识这些描边和偏移，画出来会不一样。画廊据此标最低版本
-  bool moved = false;
-  for (const char* k : {"label_offset_x", "label_offset_y", "text_offset_x", "text_offset_y", "comment_offset_x", "comment_offset_y"}) {
-    moved |= NumberOf(&flat, k, 0) != 0;
-  }
-  if (moved || FlagOf(&flat, "border_segmented") || FlagOf(&flat, "highlight_border_segmented") || NumberOf(&flat, "highlight_border_width", 0) > 0) {
+  // 旧版不认识这些，画出来会不一样。画廊据此标最低版本
+  bool newer = false;
+  for (const Key& k : Keys()) newer |= k.recent && !Same(*flat.Find(k.key), k.def);
+  if (newer || FlagOf(&flat, "border_segmented") || FlagOf(&flat, "highlight_border_segmented") || NumberOf(&flat, "highlight_border_width", 0) > 0) {
     Set(mac, "minAppVersion", String(kStrokesSince));
   }
   return mac;

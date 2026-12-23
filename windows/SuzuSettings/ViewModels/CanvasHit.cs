@@ -13,6 +13,7 @@ public enum CanvasElement
     HighlightText,
     Label,
     Comment,
+    Marker,
     Preedit,
     AiBadge,
     Pager,
@@ -86,6 +87,7 @@ public static class CanvasHit
         7 => CanvasElement.Preedit,
         8 => CanvasElement.AiBadge,
         9 => CanvasElement.Pager,
+        10 => CanvasElement.Marker,
         _ => null,
     };
 

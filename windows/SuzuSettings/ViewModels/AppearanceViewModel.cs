@@ -14,6 +14,9 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     /// <summary>字体下拉框里代表“不指定字体”的一项。</summary>
     public const string DefaultFontChoice = "默认（霞鹜新晰黑）";
 
+    /// <summary>内置字体的字族名，与候选窗的 kBundledFamily 相同。</summary>
+    private const string BundledFont = "LXGW Neo XiHei";
+
     private readonly ISettingsService _service;
     private bool _loading;
     private bool _loaded;
@@ -163,6 +166,17 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         OnPropertyChanged(nameof(SelectedFontChoice));
     }
 
+    /// <summary>一项字体可以选哪些。候选文字的第一项是默认字体，其余的第一项是跟随，内置字体另列一项。</summary>
+    public IReadOnlyList<(string Name, string Value)> FontsFor(ElementField field)
+    {
+        var list = new List<(string, string)> { field.Follows ? ("跟随候选文字", "") : (DefaultFontChoice, "") };
+        if (field.Follows) list.Add(("霞鹜新晰黑（内置）", BundledFont));
+        string now = (string)field.Get();
+        if (now.Length > 0 && now != BundledFont && !_installedFonts.Contains(now, StringComparer.OrdinalIgnoreCase)) list.Add((now, now));
+        list.AddRange(_installedFonts.Where(f => !field.Follows || f != BundledFont).Select(f => (f, f)));
+        return list;
+    }
+
     public string SelectedFontChoice
     {
         get => FontFamily.Length == 0 ? DefaultFontChoice : FontFamily;
@@ -207,6 +221,10 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
             else if (key == "color_pager")
             {
                 if (norm == PagerDisplayColor) return;
+                AdoptSceneColors();
+            }
+            else if (key.StartsWith("color_", StringComparison.Ordinal))
+            {
                 AdoptSceneColors();
             }
             SetX(key, norm);
@@ -333,7 +351,6 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     partial void OnLabelFontSizeChanged(double value)
     {
         OnPropertyChanged(nameof(LabelFontSizeText));
-        OnPropertyChanged(nameof(PagerFontSize));
         Changed();
     }
 
