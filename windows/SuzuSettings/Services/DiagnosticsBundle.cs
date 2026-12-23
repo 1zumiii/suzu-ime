@@ -12,9 +12,8 @@ public static class DiagnosticsBundle
 {
     /// <summary>每个日志最多收最后这么多。</summary>
     public const int MaxLogBytes = 2 * 1024 * 1024;
-    private static readonly TimeSpan Recent = TimeSpan.FromDays(7);
 
-    private static readonly string[] Logs = { "suzu_server.log", "tip_diag.log", "settings-diagnostics.log", "settings-diagnostics.log.old", "settings-errors.log" };
+    private static readonly string[] Logs = { "suzu_server.log", "suzu_server.log.old", "tip_diag.log", "settings-diagnostics.log", "settings-diagnostics.log.old", "settings-errors.log" };
     private static readonly string[] UserFiles = { "suzu_appearance.json", "suzu_settings.yaml", "rime_llm_log.txt" };
 
     public static string SuggestedFileName => $"Suzu 诊断日志 {DateTime.Now:yyyyMMdd-HHmm}";
@@ -51,14 +50,9 @@ public static class DiagnosticsBundle
         }
     }
 
-    private static IEnumerable<string> Files(string logsDir, string userDir)
-    {
-        IEnumerable<string> core = Directory.Exists(logsDir)
-            ? Directory.EnumerateFiles(logsDir, "rime.suzu.windows.*.log")
-                .Where(f => new FileInfo(f) is { Length: > 0 } i && i.LastWriteTimeUtc > DateTime.UtcNow - Recent && !f.EndsWith(".INFO.log", StringComparison.Ordinal))
-            : Array.Empty<string>();
-        return Logs.Select(n => Path.Combine(logsDir, n)).Concat(UserFiles.Select(n => Path.Combine(userDir, n))).Where(File.Exists).Concat(core);
-    }
+    private static IEnumerable<string> Files(string logsDir, string userDir) =>
+        Logs.Select(n => Path.Combine(logsDir, n)).Where(f => File.GetLastWriteTimeUtc(f) > DateTime.UtcNow.AddDays(-7))   // 早就不写的旧日志不收
+            .Concat(UserFiles.Select(n => Path.Combine(userDir, n))).Where(File.Exists);
 
     /// <summary>文件末尾的一段，从完整的一行开始。日志正开着写，要允许别人写。</summary>
     private static string Tail(string path)

@@ -1,4 +1,5 @@
 #include "glyph_scan.h"
+#include "server_log.h"
 
 #include <windows.h>
 #include <dwrite_2.h>
@@ -209,9 +210,8 @@ void Scan(const std::filesystem::path& path, const std::string& tag) {
   }
   const double sec =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-  std::fprintf(stderr, "[suzu_server] stage=glyph_scan missing=%zu ranges=%zu seconds=%.1f\n",
+  ServerLog("stage=glyph_scan missing=%zu ranges=%zu seconds=%.1f",
                total, lines.size(), sec);
-  std::fflush(stderr);
 }
 
 }  // namespace

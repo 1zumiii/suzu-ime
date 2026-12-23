@@ -1,6 +1,7 @@
 ﻿#include "core_bridge.h"
 
 #include "appearance_store.h"
+#include "server_log.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -78,9 +79,7 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
       dll_path.c_str(), nullptr,
       LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
   if (mod == nullptr) {
-    std::fprintf(stderr,
-                 "[suzu_server] stage=core_load status=missing_dll\n");
-    std::fflush(stderr);
+    ServerLog("stage=core_load status=missing_dll");
     return false;
   }
 
@@ -102,9 +101,7 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   if (!loaded) {
     delete api;
     FreeLibrary(mod);
-    std::fprintf(stderr,
-                 "[suzu_server] stage=core_load status=missing_symbols\n");
-    std::fflush(stderr);
+    ServerLog("stage=core_load status=missing_symbols");
     return false;
   }
 
@@ -181,9 +178,7 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   if (api->handshake(SUZU_CORE_ABI_VERSION, &info) != SUZU_OK) {
     delete api;
     FreeLibrary(mod);
-    std::fprintf(stderr,
-                 "[suzu_server] stage=core_load status=abi_mismatch\n");
-    std::fflush(stderr);
+    ServerLog("stage=core_load status=abi_mismatch");
     return false;
   }
 
@@ -218,10 +213,8 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   if (st != SUZU_OK || core == nullptr) {
     delete api;
     FreeLibrary(mod);
-    std::fprintf(stderr,
-                 "[suzu_server] stage=core_create status=failed code=%d\n",
+    ServerLog("stage=core_create status=failed code=%d",
                  static_cast<int>(st));
-    std::fflush(stderr);
     return false;
   }
 
@@ -240,13 +233,11 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
     core_ = core;
   }
 
-  std::fprintf(stderr,
-               "[suzu_server] stage=core_ready version=%s commit=%s "
-               "ai=%d\n",
+  ServerLog("stage=core_ready version=%s commit=%s "
+               "ai=%d",
                info.core_version ? info.core_version : "-",
                info.git_commit ? info.git_commit : "-",
                info.has_ai ? 1 : 0);
-  std::fflush(stderr);
   return true;
 }
 

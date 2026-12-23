@@ -8,11 +8,12 @@ public static class DiagnosticsLog
 {
     private const long MaxBytes = 512 * 1024;
     private static readonly object Gate = new();
+    internal static LogRepeat Repeat { get; set; } = new();
 
-    public static string LogDirectory { get; } = System.IO.Path.Combine(
+    public static string LogDirectory { get; internal set; } = System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Suzu", "logs");
 
-    public static string PathOnDisk { get; } = System.IO.Path.Combine(LogDirectory, "settings-diagnostics.log");
+    public static string PathOnDisk => System.IO.Path.Combine(LogDirectory, "settings-diagnostics.log");
 
     /// <summary>测试时改到临时目录；为空时用 PathOnDisk。</summary>
     internal static string? PathOverride { get; set; }
@@ -24,6 +25,11 @@ public static class DiagnosticsLog
         {
             lock (Gate)
             {
+                if (kind == "fail")
+                {
+                    if (!Repeat.Allow(message, Environment.TickCount64, out string more)) return;
+                    message += more;
+                }
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
                 var info = new FileInfo(path);
                 if (info.Exists && info.Length > MaxBytes)

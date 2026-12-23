@@ -19,9 +19,10 @@ public sealed class DiagnosticsBundleTests : IDisposable
         File.WriteAllText(Path.Combine(user, "input_log.jsonl"), "secret");
         File.WriteAllText(Path.Combine(user, "custom_phrase.txt"), "secret");
         File.WriteAllText(Path.Combine(logs, "settings-hang", "a.dmp"), "secret");
-        File.WriteAllText(Path.Combine(logs, "rime.suzu.windows.1.INFO.log"), "");
-        File.WriteAllText(Path.Combine(logs, "rime.suzu.windows.1.WARNING.log"), "careful");
+        File.WriteAllText(Path.Combine(logs, "rime.suzu.windows.1.WARNING.log"), "2.3 及以前的引擎留下的");
         File.WriteAllText(Path.Combine(user, "suzu_appearance.json"), "{}");
+        File.WriteAllText(Path.Combine(logs, "settings-diagnostics.log.old"), "很久以前的");
+        File.SetLastWriteTimeUtc(Path.Combine(logs, "settings-diagnostics.log.old"), DateTime.UtcNow.AddDays(-30));
         File.WriteAllText(Path.Combine(logs, "tip_diag.log"), "first line\n" + string.Concat(Enumerable.Repeat("0123456789\n", DiagnosticsBundle.MaxLogBytes / 11 + 10)));
 
         // 服务正开着写自己的日志
@@ -38,7 +39,7 @@ public sealed class DiagnosticsBundleTests : IDisposable
             using var r = new StreamReader(z.GetEntry(name)!.Open());
             return r.ReadToEnd();
         }
-        Assert.Equal(new[] { "rime.suzu.windows.1.WARNING.log", "suzu_appearance.json", "suzu_server.log", "tip_diag.log", "说明.txt" },
+        Assert.Equal(new[] { "suzu_appearance.json", "suzu_server.log", "tip_diag.log", "说明.txt" },
             z.Entries.Select(e => e.FullName).Where(n => n != "crashes.txt").Order(StringComparer.Ordinal));
         Assert.Equal("dir=%USERPROFILE%\\AppData json=%USERPROFILE%", Text("suzu_server.log"));
         Assert.StartsWith("版本 1", Text("说明.txt"));

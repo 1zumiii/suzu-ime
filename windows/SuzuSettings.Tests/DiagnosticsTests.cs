@@ -58,6 +58,7 @@ public class RequestLogTests : IDisposable
     public RequestLogTests()
     {
         DiagnosticsLog.PathOverride = Path.Combine(_dir, "settings-diagnostics.log");
+        DiagnosticsLog.Repeat = new LogRepeat();
         RequestLog.ResetForTests();
     }
 
@@ -101,6 +102,19 @@ public class RequestLogTests : IDisposable
         string log = File.ReadAllText(DiagnosticsLog.PathOverride!);
         Assert.Contains("fail settings.read", log);
         Assert.DoesNotContain("models.list", log);
+    }
+
+    [Fact]
+    public void RepeatedFailuresAreCountedNotRepeated()
+    {
+        var r = new LogRepeat();
+        Assert.True(r.Allow("status.get 3 ms status=Disconnected", 0, out string more));
+        Assert.Equal("", more);
+        for (int i = 1; i <= 60; i++) Assert.False(r.Allow($"status.get {i} ms status=Disconnected", i * 1000, out _));
+        Assert.True(r.Allow("status.get 3 ms status=Ok action_status=6", 5000, out _));   // 结果不同要另记
+        Assert.True(r.Allow("status.get 3 ms status=Ok action_status=3", 5000, out _));
+        Assert.True(r.Allow("status.get 9 ms status=Disconnected", 600_000, out more));
+        Assert.Contains("60", more);
     }
 
     [Fact]

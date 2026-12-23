@@ -1,4 +1,5 @@
 #include "device_sync.h"
+#include "server_log.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -76,8 +77,7 @@ bool JsonBool(const std::string& obj, const char* key) {
 }
 
 void Log(const char* what, long code = 0) {
-  std::fprintf(stderr, "[suzu_server] stage=sync %s code=%ld\n", what, code);
-  std::fflush(stderr);
+  ServerLog("stage=sync %s code=%ld", what, code);
 }
 
 }  // namespace

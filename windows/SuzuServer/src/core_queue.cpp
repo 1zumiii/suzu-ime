@@ -1,4 +1,5 @@
 #include "core_queue.h"
+#include "server_log.h"
 
 #include <cstdio>
 
@@ -94,8 +95,7 @@ void CoreQueue::WorkerLoop() {
     }
     // 所有程序的按键都在这里排队：一个任务久了，到处都打不了字
     if (ms >= kSlowTaskMs) {
-      std::fprintf(stderr, "[suzu_server] stage=queue slow_task=%s ms=%lld\n", task.name.c_str(), ms);
-      std::fflush(stderr);
+      ServerLog("stage=queue slow_task=%s ms=%lld", task.name.c_str(), ms);
     }
   }
 }

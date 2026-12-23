@@ -1,4 +1,5 @@
 #include "update_check.h"
+#include "server_log.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -98,8 +99,7 @@ void UpdateCheckTimer::RunOnce() {
     TerminateProcess(pi.hProcess, 1);
   }
   CloseHandle(pi.hProcess);
-  std::fprintf(stderr, "[suzu_server] stage=update_check exit=%lu\n", code);
-  std::fflush(stderr);
+  ServerLog("stage=update_check exit=%lu", code);
   if (code != kExitNotify || !on_notify_) return;
   std::ifstream in(state_file_, std::ios::binary);
   const std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

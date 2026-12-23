@@ -26,6 +26,7 @@
 #include <suzu/win/transport/pipe_server.h>
 
 #include "control_dispatcher.h"
+#include "server_log.h"
 #include "render_service.h"
 #include "core_bridge.h"
 #include "core_queue.h"
@@ -191,7 +192,6 @@ void HandleConnection(PipeConnection& conn,
       return;
     }
 
-    const auto start = std::chrono::steady_clock::now();
     const uint16_t msg_type = frame.header.message_type;
     const uint32_t req_id = frame.header.request_id;
 
@@ -237,16 +237,6 @@ void HandleConnection(PipeConnection& conn,
 
       handshake_done = true;
       client_caps = hello_resp.capabilities;
-      const auto elapsed_us =
-          std::chrono::duration_cast<std::chrono::microseconds>(
-              std::chrono::steady_clock::now() - start)
-              .count();
-      std::fprintf(stderr,
-                   "[suzu_server] stage=hello proto=%u.%u req=%u channel=%u "
-                   "status=ok elapsed_us=%lld\n",
-                   hello_resp.protocol_major, hello_resp.negotiated_minor,
-                   req_id, static_cast<unsigned>(allowed_channel),
-                   static_cast<long long>(elapsed_us));
       continue;
     }
 
@@ -323,17 +313,15 @@ void HandleConnection(PipeConnection& conn,
         }
         if (request_deploy) {
           if (!core_queue.Enqueue([&]() { dispatcher.TriggerDeployAsync(); }, "deploy")) {
-            std::fprintf(stderr, "[suzu_server] stage=control deploy_enqueue_failed action=%s\n",
+            ServerLog("stage=control deploy_enqueue_failed action=%s",
                          ctrl_req.action.c_str());
-            std::fflush(stderr);
           }
         }
       } else {
         if (g_inflight_controls.fetch_add(1) >= kMaxInflightControls) {
           g_inflight_controls.fetch_sub(1);
-          std::fprintf(stderr, "[suzu_server] stage=control inflight_limit action=%s\n",
+          ServerLog("stage=control inflight_limit action=%s",
                        ctrl_req.action.c_str());
-          std::fflush(stderr);
           SendError(conn, req_id, ErrorCode::kServerNotReady,
                     "输入法正忙（正在部署或同步），请稍后重试");
           continue;
@@ -359,8 +347,7 @@ void HandleConnection(PipeConnection& conn,
         }
         if (fut.wait_for(kControlQueueWait) != std::future_status::ready) {
           job->abandoned.store(true);
-          std::fprintf(stderr, "[suzu_server] stage=control queue_busy action=%s\n", job->action.c_str());
-          std::fflush(stderr);
+          ServerLog("stage=control queue_busy action=%s", job->action.c_str());
           SendError(conn, req_id, ErrorCode::kServerNotReady,
                     "输入法正忙（正在部署或同步），请稍后重试");
           continue;
@@ -752,10 +739,8 @@ int RunServerMain(int argc, wchar_t** argv) {
     } else {
       std::string utf8_arg;
       WideToUtf8(arg, utf8_arg);
-      std::fprintf(stderr,
-                   "[suzu_server] stage=startup status=invalid_arg arg=%s\n",
+      ServerLog("stage=startup status=invalid_arg arg=%s",
                    utf8_arg.c_str());
-      std::fflush(stderr);
       return 2;
     }
   }
@@ -776,16 +761,14 @@ int RunServerMain(int argc, wchar_t** argv) {
   if (mutex_name.empty()) {
     // 默认身份（由输入法或开机自启拉起）在安装期间不启动，见 InstallHoldActive
     if (suzu::win::server::InstallHoldActive()) {
-      std::fprintf(stderr, "[suzu_server] stage=startup status=install_hold_exit\n");
-      std::fflush(stderr);
+      ServerLog("stage=startup status=install_hold_exit");
       return 0;
     }
     mutex_name = BuildDefaultServerMutexName();
   }
   if (input_pipe_name.empty() || control_pipe_name.empty() ||
       mutex_name.empty()) {
-    std::fprintf(stderr, "[suzu_server] stage=startup status=endpoint_failed\n");
-    std::fflush(stderr);
+    ServerLog("stage=startup status=endpoint_failed");
     return 1;
   }
 
@@ -793,20 +776,16 @@ int RunServerMain(int argc, wchar_t** argv) {
   bool already_exists = false;
   if (!session_mutex.Acquire(mutex_name, already_exists)) {
     if (already_exists) {
-      std::fprintf(stderr,
-                   "[suzu_server] stage=startup status=duplicate_exit\n");
-      std::fflush(stderr);
+      ServerLog("stage=startup status=duplicate_exit");
       return 0;
     }
-    std::fprintf(stderr, "[suzu_server] stage=startup status=mutex_failed\n");
-    std::fflush(stderr);
+    ServerLog("stage=startup status=mutex_failed");
     return 1;
   }
 
   DataDirs dirs;
   if (!EnsureDataDirs(data_dir_override, dirs)) {
-    std::fprintf(stderr, "[suzu_server] stage=startup status=datadir_failed\n");
-    std::fflush(stderr);
+    ServerLog("stage=startup status=datadir_failed");
     return 1;
   }
 
@@ -819,6 +798,12 @@ int RunServerMain(int argc, wchar_t** argv) {
                                : FILE_TYPE_UNKNOWN;
     if (err_type != FILE_TYPE_DISK && err_type != FILE_TYPE_PIPE) {
       const std::wstring log_file = dirs.logs + L"\\suzu_server.log";
+      // 太大时换一份新的，只留上一份
+      WIN32_FILE_ATTRIBUTE_DATA info{};
+      if (GetFileAttributesExW(log_file.c_str(), GetFileExInfoStandard, &info) &&
+          (info.nFileSizeHigh != 0 || info.nFileSizeLow > 1024 * 1024)) {
+        MoveFileExW(log_file.c_str(), (log_file + L".old").c_str(), MOVEFILE_REPLACE_EXISTING);
+      }
       // 运行时别的程序也要能打开它：反馈问题时要附上。_wfreopen_s 写文件时不许别人同时打开，所以不用
 #pragma warning(suppress : 4996)
       (void)_wfreopen(log_file.c_str(), L"a", stderr);
@@ -921,9 +906,7 @@ int RunServerMain(int argc, wchar_t** argv) {
   // <install>\SuzuSettings.exe).
   const std::wstring server_dir = GetServerExeDir();
   if (server_dir.empty()) {
-    std::fprintf(stderr,
-                 "[suzu_server] stage=startup status=server_dir_failed\n");
-    std::fflush(stderr);
+    ServerLog("stage=startup status=server_dir_failed");
     return 1;
   }
   control_server.SetAllowedClientImages({
@@ -975,9 +958,8 @@ int RunServerMain(int argc, wchar_t** argv) {
         next_ms = 0;
       }
       if (task.ms >= 2000 && task.ms >= next_ms) {
-        std::fprintf(stderr, "[suzu_server] stage=queue stalled task=%s ms=%lld waiting=%zu\n",
+        ServerLog("stage=queue stalled task=%s ms=%lld waiting=%zu",
                      task.name.c_str(), task.ms, task.waiting);
-        std::fflush(stderr);
         next_ms = task.ms * 2;
       }
       wchar_t mapped[MAX_PATH * 2]{};
@@ -986,9 +968,7 @@ int RunServerMain(int argc, wchar_t** argv) {
           mapped, static_cast<DWORD>(std::size(mapped)));
       if (n > 0 && std::wstring_view(mapped, n).find(L"\\Config.Msi\\") !=
                        std::wstring_view::npos) {
-        std::fprintf(stderr,
-                     "[suzu_server] stage=exit reason=image_replaced_by_installer\n");
-        std::fflush(stderr);
+        ServerLog("stage=exit reason=image_replaced_by_installer");
         RequestStopAll();
         return;
       }
@@ -998,13 +978,11 @@ int RunServerMain(int argc, wchar_t** argv) {
   std::atomic<int> ready_count{0};
   auto on_endpoint_ready = [&]() {
     if (ready_count.fetch_add(1, std::memory_order_acq_rel) + 1 == 2) {
-      std::fprintf(stderr,
-                   "[suzu_server] stage=ready instance=%s role=%s userdb=%s "
-                   "core=%s\n",
+      ServerLog("stage=ready instance=%s role=%s userdb=%s "
+                   "core=%s",
                    instance_id.c_str(), is_writer ? "writer" : "readonly",
                    is_writer ? "shared" : "isolated",
                    core_bridge.IsReady() ? "ready" : "unavailable");
-      std::fflush(stderr);
       if (stop_event_name.empty()) suzu::win::server::SignalInstallReady();
       if (!ready_event_name.empty()) {
         HANDLE ev =
@@ -1032,8 +1010,7 @@ int RunServerMain(int argc, wchar_t** argv) {
     tray_icon.Start(BuildTrayCallbacks(
         core_queue, core_bridge, dispatcher, settings_exe, core_user_dir,
         [&core_bridge]() {
-          std::fprintf(stderr, "[suzu_server] stage=exit reason=session_end\n");
-          std::fflush(stderr);
+          ServerLog("stage=exit reason=session_end");
           core_bridge.MarkPlannedExit();
           RequestStopAll();
           if (g_shutdown_done != nullptr) {
@@ -1132,15 +1109,13 @@ int RunServerMain(int argc, wchar_t** argv) {
 
   const bool ok = (input_status == TransportStatus::kOk &&
                    control_status == TransportStatus::kOk);
-  std::fprintf(stderr,
-               "[suzu_server] stage=shutdown instance=%s status=%s input=%.*s "
-               "control=%.*s\n",
+  ServerLog("stage=shutdown instance=%s status=%s input=%.*s "
+               "control=%.*s",
                instance_id.c_str(), ok ? "ok" : "failed",
                static_cast<int>(TransportStatusName(input_status).size()),
                TransportStatusName(input_status).data(),
                static_cast<int>(TransportStatusName(control_status).size()),
                TransportStatusName(control_status).data());
-  std::fflush(stderr);
   return ok ? 0 : 1;
 }
 

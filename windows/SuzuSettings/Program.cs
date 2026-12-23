@@ -87,6 +87,8 @@ public static class Program
         if (PreviewUpdate || ShowUpdate) StartPage = "about";
 
 #if SUZU_SETTINGS_TEST_CLI
+        // 测试故意发坏请求，失败记录不写进本机正在使用的 Suzu 日志
+        Models.DiagnosticsLog.LogDirectory = Path.Combine(Path.GetTempPath(), "suzu-settings-tests", "logs");
         // Headless control-channel probe for CI & integration tests ONLY.
         if (args.Length >= 2 && args[0] == "--probe-control")
         {

@@ -8,10 +8,9 @@ public static class ErrorLog
 {
     private const long MaxBytes = 512 * 1024;
     private static readonly object Gate = new();
+    private static readonly LogRepeat Repeat = new();
 
-    public static string PathOnDisk { get; } = System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Suzu", "logs", "settings-errors.log");
+    public static string PathOnDisk => System.IO.Path.Combine(DiagnosticsLog.LogDirectory, "settings-errors.log");
 
     public static void Write(string source, Exception ex)
     {
@@ -19,6 +18,7 @@ public static class ErrorLog
         {
             lock (Gate)
             {
+                if (!Repeat.Allow($"{source} {ex.HResult:X8} {ex.GetType()} {FirstLine(ex.Message)}", Environment.TickCount64, out string more)) return;
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(PathOnDisk)!);
                 var info = new FileInfo(PathOnDisk);
                 if (info.Exists && info.Length > MaxBytes)
@@ -26,7 +26,7 @@ public static class ErrorLog
                     File.Delete(PathOnDisk);
                 }
                 File.AppendAllText(PathOnDisk,
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {source} HRESULT=0x{ex.HResult:X8}{Environment.NewLine}{ex}{Environment.NewLine}{Environment.NewLine}");
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {source} HRESULT=0x{ex.HResult:X8}{more}{Environment.NewLine}{ex}{Environment.NewLine}{Environment.NewLine}");
             }
         }
         catch
