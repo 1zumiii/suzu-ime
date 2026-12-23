@@ -142,6 +142,9 @@ public sealed partial class AppearanceViewModel
     /// <summary>导入外观包前的外观，可以从菜单恢复。只在本次打开设置期间有效（与 Mac 相同）。</summary>
     private AppearanceSettings? _previous;
 
+    /// <summary>画廊视图模型，供绘境资源库列出并直接套用已安装的外观包。</summary>
+    public GalleryViewModel? Gallery { get; set; }
+
     /// <summary>外观页右上角“保存到方寸画廊”由组合根注入到画廊视图模型。</summary>
     public Func<string, string, Task>? SaveToGallery { get; set; }
 

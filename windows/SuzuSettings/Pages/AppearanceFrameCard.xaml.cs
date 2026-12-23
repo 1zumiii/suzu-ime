@@ -4,7 +4,9 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using SuzuSettings.Models;
 using SuzuSettings.ViewModels;
+using SuzuSettings.Views;
 
 namespace SuzuSettings.Pages;
 
@@ -16,10 +18,29 @@ public sealed partial class AppearanceFrameCard : UserControl
         { (0, 0), (0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1), (2, 2) };
 
     private readonly List<Button> _pieceButtons = new();
+    private bool _syncingSlice;
+
+    private static readonly SideSelectorBar.Item[] SliceItems =
+    {
+        new(0, "距顶部"), new(1, "距右侧"), new(2, "距底部"), new(3, "距左侧"),
+    };
 
     public AppearanceFrameCard()
     {
         InitializeComponent();
+        SliceBar.SetItems(SliceItems);
+        SliceBar.SelectedChanged += (_, _) => SyncSlice();
+        SliceSlider.RegisterPropertyChangedCallback(SliderRow.ValueProperty, (_, _) =>
+        {
+            if (_syncingSlice || ViewModel is not { } vm) return;
+            switch (SliceBar.SelectedIndex)
+            {
+                case 0: vm.FrameSliceTop = SliceSlider.Value; break;
+                case 1: vm.FrameSliceRight = SliceSlider.Value; break;
+                case 2: vm.FrameSliceBottom = SliceSlider.Value; break;
+                default: vm.FrameSliceLeft = SliceSlider.Value; break;
+            }
+        });
     }
 
     public AppearanceViewModel? ViewModel { get; private set; }
@@ -31,6 +52,7 @@ public sealed partial class AppearanceFrameCard : UserControl
         if (ViewModel != null) ViewModel.PropertyChanged += OnViewModelChanged;
         Bindings.Update();
         RebuildPieces();
+        SyncSlice();
     }
 
     public void Detach()
@@ -43,6 +65,23 @@ public sealed partial class AppearanceFrameCard : UserControl
     {
         if (e.PropertyName is nameof(AppearanceViewModel.PieceCells) or null or "")
             RebuildPieces();
+        if (e.PropertyName is nameof(AppearanceViewModel.FrameSliceTop) or nameof(AppearanceViewModel.FrameSliceRight)
+            or nameof(AppearanceViewModel.FrameSliceBottom) or nameof(AppearanceViewModel.FrameSliceLeft) or null or "")
+            SyncSlice();
+    }
+
+    private void SyncSlice()
+    {
+        if (ViewModel is not { } vm) return;
+        double[] values = { vm.FrameSliceTop, vm.FrameSliceRight, vm.FrameSliceBottom, vm.FrameSliceLeft };
+        _syncingSlice = true;
+        int idx = SliceBar.SelectedIndex;
+        SliceSlider.Title = SliceItems[idx].Name;
+        SliceSlider.Value = values[idx];
+        SliceBar.SyncStates(
+            i => values[i] > 0,
+            i => SliderValueFormat.Format(values[i], 1, "px", false));
+        _syncingSlice = false;
     }
 
     public string PieceStatus(bool selected, bool exists) => !selected ? "" : exists ? "已设置" : "未设置";

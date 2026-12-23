@@ -116,6 +116,7 @@
                         </Button>
                     </Grid>
                     <ui:ScenePicker x:Name="Scenes" />
+                    <ui:PackagePicker x:Name="Packages" />
                     <Border Height="1" Background="{ThemeResource StudioDividerBrush}" Margin="0,4,0,2" />
                     <TextBlock Text="{x:Bind ViewModel.PresetHint, Mode=OneWay}" Style="{StaticResource InspectorSectionTitleStyle}" Margin="0" />
                     <ItemsRepeater ItemsSource="{x:Bind ViewModel.Presets, Mode=OneWay}">

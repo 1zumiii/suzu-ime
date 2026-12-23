@@ -28,6 +28,7 @@ public sealed partial class AppearanceStudioPanel : UserControl
         ViewModel = viewModel;
         Bindings.Update();
         Scenes.Attach(viewModel);
+        Packages.Attach(viewModel);
         if (viewModel != null) viewModel.PropertyChanged += OnViewModelChanged;
     }
 
@@ -35,6 +36,7 @@ public sealed partial class AppearanceStudioPanel : UserControl
     {
         if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelChanged;
         Scenes.Detach();
+        Packages.Detach();
         Bindings.StopTracking();
     }
 
@@ -51,7 +53,9 @@ public sealed partial class AppearanceStudioPanel : UserControl
         StructureView.Visibility = sender == StructureTab ? Visibility.Visible : Visibility.Collapsed;
         LibraryView.Visibility = sender == LibraryTab ? Visibility.Visible : Visibility.Collapsed;
         MotionView.Visibility = sender == MotionTab ? Visibility.Visible : Visibility.Collapsed;
-        Scenes.IsOpen = sender == LibraryTab;
+        bool libraryOpen = sender == LibraryTab;
+        Scenes.IsOpen = libraryOpen;
+        Packages.IsOpen = libraryOpen;
     }
 
     private void Eye_Click(object sender, RoutedEventArgs e)

@@ -35,6 +35,9 @@ public sealed class ElementField
     /// <summary>所属分组默认收起（例如独立四边内边距）。</summary>
     public bool Collapsed { get; init; }
 
+    /// <summary>分边字段的方位（0 上，1 右，2 下，3 左；-1 为普通字段），界面合为一条图标选择条加单滑块。</summary>
+    public int Side { get; init; } = -1;
+
     public bool Changed => IsSet?.Invoke() == true;
     public bool Following => Follows && !Changed;
 }
@@ -83,8 +86,8 @@ public sealed partial class AppearanceViewModel
                     Always("候选间距", 0, 16, 1, "px", () => ItemSpacing, v => ItemSpacing = v, LayoutGroup),
                     Number("换行间距", "line_spacing", 0, 24, 1, "px", () => 6, LayoutGroup),
                     Always("水平（两侧之和）", 0, 28, 1, "px", () => ItemPaddingX, v => ItemPaddingX = v, ItemPadding),
-                    Number("左", "item_padding_left", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, collapsed: true),
-                    Number("右", "item_padding_right", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, collapsed: true),
+                    Number("左", "item_padding_left", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, collapsed: true, side: 3),
+                    Number("右", "item_padding_right", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, collapsed: true, side: 1),
                 };
             case CanvasElement.Text:
                 return new ElementField?[]
@@ -163,10 +166,10 @@ public sealed partial class AppearanceViewModel
                 {
                     Always("水平", 0, 24, 1, "px", () => PanelPaddingX, v => PanelPaddingX = v, Padding),
                     Always("垂直", 0, 20, 1, "px", () => PanelPaddingY, v => PanelPaddingY = v, Padding),
-                    Number("左", "panel_padding_left", 0, 60, 1, "px", () => PanelPaddingX, FourSides, collapsed: true),
-                    Number("上", "panel_padding_top", 0, 60, 1, "px", () => PanelPaddingY, FourSides, collapsed: true),
-                    Number("右", "panel_padding_right", 0, 60, 1, "px", () => PanelPaddingX, FourSides, collapsed: true),
-                    Number("下", "panel_padding_bottom", 0, 60, 1, "px", () => PanelPaddingY, FourSides, collapsed: true),
+                    Number("上", "panel_padding_top", 0, 60, 1, "px", () => PanelPaddingY, FourSides, collapsed: true, side: 0),
+                    Number("右", "panel_padding_right", 0, 60, 1, "px", () => PanelPaddingX, FourSides, collapsed: true, side: 1),
+                    Number("下", "panel_padding_bottom", 0, 60, 1, "px", () => PanelPaddingY, FourSides, collapsed: true, side: 2),
+                    Number("左", "panel_padding_left", 0, 60, 1, "px", () => PanelPaddingX, FourSides, collapsed: true, side: 3),
                     Number("最小宽度", "panel_min_width", 40, 800, 10, "px", () => 140, Size),
                     Number("最大宽度", "panel_max_width", 200, 1600, 10, "px", () => 960, Size),
                 };
@@ -195,9 +198,9 @@ public sealed partial class AppearanceViewModel
     };
 
     /// <summary>外观文件里的一个数；follow 是没设时实际用的值，null 表示默认值本身就有意义（偏移）。</summary>
-    private ElementField Number(string title, string key, double min, double max, double step, string unit, Func<double>? follow, string group = "", bool collapsed = false) => new()
+    private ElementField Number(string title, string key, double min, double max, double step, string unit, Func<double>? follow, string group = "", bool collapsed = false, int side = -1) => new()
     {
-        Title = title, Group = group, Minimum = min, Maximum = max, Step = step, Unit = unit, Follows = follow != null, Collapsed = collapsed,
+        Title = title, Group = group, Minimum = min, Maximum = max, Step = step, Unit = unit, Follows = follow != null, Collapsed = collapsed, Side = side,
         Get = () => follow == null || IsSet(key) ? N(key) : follow(),
         Set = v => SetNumber(key, (double)v),
         IsSet = () => IsSet(key), Reset = () => ResetKey(key),

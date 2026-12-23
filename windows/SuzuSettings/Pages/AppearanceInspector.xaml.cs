@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using SuzuSettings.Models;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
 using SuzuSettings.Views;
@@ -9,9 +11,28 @@ namespace SuzuSettings.Pages;
 /// <summary>绘境右侧的属性栏，由 <see cref="AppearancePage"/> 放在画布旁边。</summary>
 public sealed partial class AppearanceInspector : UserControl
 {
+    private static readonly SideSelectorBar.Item[] BorderSideItems =
+    {
+        new(0, "上边"), new(1, "右边"), new(2, "下边"), new(3, "左边"),
+    };
+    private bool _syncingBorderSide;
+
     public AppearanceInspector()
     {
         InitializeComponent();
+        BorderSideBar.SetItems(BorderSideItems);
+        BorderSideBar.SelectedChanged += (_, _) => SyncBorderSide();
+        BorderSideSlider.RegisterPropertyChangedCallback(SliderRow.ValueProperty, (_, _) =>
+        {
+            if (_syncingBorderSide || ViewModel is not { } vm) return;
+            switch (BorderSideBar.SelectedIndex)
+            {
+                case 0: vm.BorderTop = BorderSideSlider.Value; break;
+                case 1: vm.BorderRight = BorderSideSlider.Value; break;
+                case 2: vm.BorderBottom = BorderSideSlider.Value; break;
+                default: vm.BorderLeft = BorderSideSlider.Value; break;
+            }
+        });
     }
 
     public AppearanceViewModel? ViewModel { get; private set; }
@@ -30,17 +51,45 @@ public sealed partial class AppearanceInspector : UserControl
     /// <summary>页面导航进来时接上视图模型，离开时停掉 x:Bind 的监听（见 AppearancePage.OnNavigatedFrom）。</summary>
     public void Attach(AppearanceViewModel? viewModel)
     {
+        if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelChanged;
         ViewModel = viewModel;
+        if (ViewModel != null) ViewModel.PropertyChanged += OnViewModelChanged;
         Bindings.Update();
         DecorForm.Attach(viewModel);
         Element.Attach(viewModel);
+        SyncBorderSide();
     }
 
     public void Detach()
     {
+        if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelChanged;
         Bindings.StopTracking();
         DecorForm.Detach();
         Element.Detach();
+    }
+
+    private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AppearanceViewModel.BorderTop) or nameof(AppearanceViewModel.BorderRight)
+            or nameof(AppearanceViewModel.BorderBottom) or nameof(AppearanceViewModel.BorderLeft)
+            or nameof(AppearanceViewModel.BorderPerSide) or null or "")
+        {
+            SyncBorderSide();
+        }
+    }
+
+    private void SyncBorderSide()
+    {
+        if (ViewModel is not { } vm) return;
+        double[] values = { vm.BorderTop, vm.BorderRight, vm.BorderBottom, vm.BorderLeft };
+        _syncingBorderSide = true;
+        int idx = BorderSideBar.SelectedIndex;
+        BorderSideSlider.Title = BorderSideItems[idx].Name;
+        BorderSideSlider.Value = values[idx];
+        BorderSideBar.SyncStates(
+            i => values[i] > 0,
+            i => values[i] > 0 ? SliderValueFormat.Format(values[i], 0.5, "px", false) : "不画");
+        _syncingBorderSide = false;
     }
 
     private void Swatch_ColorPicked(object? sender, string hex)

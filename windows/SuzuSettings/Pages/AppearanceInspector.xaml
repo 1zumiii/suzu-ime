@@ -236,10 +236,8 @@
                                 <ui:ColorSwatchButton Title="描边颜色" Key="border_color" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.BorderColor, Mode=OneWay}" />
                                 <ui:SliderRow Title="粗细" Minimum="0" Maximum="8" Step="0.5" Unit="px" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.BorderUniform), Mode=OneWay}" Value="{x:Bind ViewModel.BorderWidth, Mode=TwoWay}" />
                                 <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.BorderPerSide), Mode=OneWay}">
-                                    <ui:SliderRow Title="上边" Minimum="0" Maximum="8" Step="0.5" Unit="px" Value="{x:Bind ViewModel.BorderTop, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="右边" Minimum="0" Maximum="8" Step="0.5" Unit="px" Value="{x:Bind ViewModel.BorderRight, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="下边" Minimum="0" Maximum="8" Step="0.5" Unit="px" Value="{x:Bind ViewModel.BorderBottom, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="左边" Minimum="0" Maximum="8" Step="0.5" Unit="px" Value="{x:Bind ViewModel.BorderLeft, Mode=TwoWay}" />
+                                    <ui:SideSelectorBar x:Name="BorderSideBar" />
+                                    <ui:SliderRow x:Name="BorderSideSlider" Minimum="0" Maximum="8" Step="0.5" Unit="px" />
                                 </StackPanel>
                                 <ui:StrokeEditor Model="{x:Bind ViewModel.PanelStroke, Mode=OneWay}" />
                             </StackPanel>

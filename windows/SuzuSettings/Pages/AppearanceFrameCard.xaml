@@ -38,10 +38,8 @@
                     <ui:SettingRow Title="切片位置">
                         <Button Content="自动识别" Click="AutoSlices_Click" />
                     </ui:SettingRow>
-                    <ui:SliderRow Title="距顶部" Minimum="0" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.FrameSliceTop, Mode=TwoWay}" />
-                    <ui:SliderRow Title="距右侧" Minimum="0" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.FrameSliceRight, Mode=TwoWay}" />
-                    <ui:SliderRow Title="距底部" Minimum="0" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.FrameSliceBottom, Mode=TwoWay}" />
-                    <ui:SliderRow Title="距左侧" Minimum="0" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.FrameSliceLeft, Mode=TwoWay}" />
+                    <ui:SideSelectorBar x:Name="SliceBar" />
+                    <ui:SliderRow x:Name="SliceSlider" Minimum="0" Maximum="128" Step="1" Unit="px" />
                     <ui:SettingRow Title="边缘填充">
                         <ComboBox SelectedIndex="{x:Bind ViewModel.FrameEdgeIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="平铺" />

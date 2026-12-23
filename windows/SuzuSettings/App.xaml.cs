@@ -133,6 +133,7 @@ public partial class App : Application
             new OnlineGallery(OnlineGallery.CreateClient(UpdateService.InstalledVersion()), UpdateService.InstalledVersion()),
             shell,
             shell);
+        appearance.Gallery = gallery;
         appearance.SaveToGallery = gallery.SaveCurrentToGalleryFromEditorAsync;
         appearance.DefaultGallerySaveName = () => gallery.DefaultSaveName;
         s_gallery = gallery;
