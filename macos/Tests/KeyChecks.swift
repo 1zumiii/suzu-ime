@@ -56,4 +56,46 @@ extension FrontendChecks {
         try check(lag.measure(pressed: 0, now: 10.305) == 50, "Without a usable timestamp, back-to-back delivery counts as late")
         try check(lag.measure(pressed: 0, now: 10.5) == 0, "Without a usable timestamp, a pause does not")
     }
+
+    /// 组字中核心不处理的组合键：会改选区或文字的先结束拼音，其余的留着拼音
+    static func refusedKeys() throws {
+        func of(_ code: Int, _ flags: NSEvent.ModifierFlags, _ key: String = "") -> RefusedKey {
+            .of(UInt16(code), flags: flags, unmodified: key)
+        }
+        for (code, key) in [(kVK_ANSI_A, "a"), (kVK_ANSI_X, "x"), (kVK_ANSI_V, "v"), (kVK_ANSI_Y, "y"), (kVK_LeftArrow, "\u{f702}"),
+                            (kVK_UpArrow, "\u{f700}"), (kVK_End, "\u{f72b}"), (kVK_ForwardDelete, "\u{f728}")] {
+            try check(of(code, .command, key) == .cancelThenPass, "Command+\(key) ends the composition first")
+            try check(of(code, [], key) == .keep, "Plain keys belong to the core")
+        }
+        try check(of(kVK_ANSI_Z, .command, "z") == .cancelOnly && of(kVK_ANSI_Z, [.command, .shift], "Z") == .cancelThenPass, "Undo and redo")
+        try check(of(kVK_ANSI_V, [.command, .option, .shift], "V") == .cancelThenPass, "Paste and match style")
+        for key in ["c", "s", "f", "w"] { try check(of(kVK_ANSI_C, .command, key) == .keep, "Command+\(key) keeps the composition") }
+        try check(of(kVK_ANSI_A, [.command, .control], "a") == .keep, "Command+Control+A keeps the composition")
+        // 往回删只去掉拼音，不动已上屏的字
+        try check(of(kVK_Delete, .command, "\u{7f}") == .cancelOnly && of(kVK_Delete, .option, "\u{7f}") == .cancelOnly
+                  && of(kVK_ANSI_H, .control, "h") == .cancelOnly, "Deleting backward only drops the composition")
+        try check(of(kVK_ANSI_A, .control, "a") == .cancelThenPass && of(kVK_ANSI_K, .control, "k") == .cancelThenPass
+                  && of(kVK_ANSI_C, .control, "c") == .keep && of(kVK_Tab, .control, "\t") == .keep, "Control editing keys")
+        try check(of(kVK_ANSI_A, .option, "a") == .cancelThenPass && of(kVK_Return, .option, "\r") == .keep
+                  && of(kVK_Space, .option, " ") == .keep, "Option characters replace the composition")
+
+        // 与文本框连起来：取消拼音后全选，已上屏的字还在，也没有拼音残留
+        try MainActor.assumeIsolated {
+            _ = NSApplication.shared
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 80), styleMask: .borderless, backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 80)), inline = InlinePresenter()
+            window.contentView = text
+            text.insertText("今天开会", replacementRange: NSRange(location: NSNotFound, length: 0))
+            let mark: InlinePresenter.Mark = { text.setMarkedText($0, selectedRange: $1, replacementRange: $2) }
+            @MainActor func show(_ s: String) {
+                inline.apply(commit: nil, composition: .init(text: s, caret: s.count, selectedStart: 0, selectedEnd: s.count), insert: { _, _ in }, mark: mark)
+            }
+            show("ni hao")
+            try check(text.string == "今天开会ni hao" && text.hasMarkedText(), "The composition is shown inline")
+            show("")
+            text.selectAll(nil)
+            try check(text.string == "今天开会" && !text.hasMarkedText() && text.selectedRange().length == 4, "Select all after the composition ends")
+        }
+    }
 }

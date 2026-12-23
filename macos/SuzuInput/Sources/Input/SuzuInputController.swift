@@ -102,6 +102,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         let rimeKeys = keys.translate(event)
         guard !rimeKeys.isEmpty else {
             if event.type == .keyDown {
+                if endComposition(before: event) { return true }
                 reader?.invalidate()
                 // Command 快捷键不经过核心：全选、粘贴、撤销、按行删除都可能改动光标前的文字。拷贝不改
                 if !(event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "c") {
@@ -134,7 +135,10 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
             statusUntil = 0
             updatePanel(for: client)
         }
-        if event.type == .keyDown, !anyHandled { noteUnhandled(event) }
+        if event.type == .keyDown, !anyHandled {
+            if endComposition(before: event) { return true }
+            noteUnhandled(event)
+        }
         if !anyHandled, CursorSwapper.movesCaret(event), snapshot?.composing != true { scheduleSwap() }
         return anyHandled
     }
@@ -532,7 +536,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         if updatePanel, SuzuApp.active === self { self.updatePanel(for: client) }
     }
 
-    private func run(_ command: SuzuCommand, _ arg: Int32 = 0, page: Snapshot? = nil) {
+    func run(_ command: SuzuCommand, _ arg: Int32 = 0, page: Snapshot? = nil) {
         guard !applying, SuzuApp.active === self, !updatePrivacy(), let host,
               let next = page.map({ session?.select(arg, on: $0) }) ?? session?.command(command, arg) else { return }
         apply(next, to: host)
