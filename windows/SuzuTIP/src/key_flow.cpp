@@ -136,7 +136,8 @@ KeyFlow::ChordDown KeyFlow::OnChordDown(const KeyStateInput& ks,
 
 KeyFlow::ShiftUp KeyFlow::OnKeyUp(const KeyStateInput& ks,
                                   uint32_t event_time,
-                                  uint64_t now_ms) noexcept {
+                                  uint64_t now_ms,
+                                  bool mouse_used) noexcept {
   if (!IsShiftKey(ks.vk)) {
     return ShiftUp::kPass;
   }
@@ -144,8 +145,10 @@ KeyFlow::ShiftUp KeyFlow::OnKeyUp(const KeyStateInput& ks,
       event_time == shift_up_time_ && now_ms - shift_up_at_ms_ < 1000) {
     return ShiftUp::kDone;
   }
-  const bool tap = !shift_chord_ && !ks.ctrl && !ks.alt && !ks.win;
+  const bool held = shift_press_seen() && (mouse_used || now_ms - shift_down_at_ms_ > kShiftTapMs);
+  const bool tap = !shift_chord_ && !held && !ks.ctrl && !ks.alt && !ks.win;
   shift_down_vk_ = 0;
+  shift_down_at_ms_ = 0;
   shift_chord_ = false;
   shift_up_handled_ = true;
   shift_up_vk_ = ks.vk;
@@ -212,6 +215,7 @@ void KeyFlow::Reset(bool shift_held) noexcept {
   composing_ = false;
   clear_pending_ = false;
   shift_down_vk_ = 0;
+  shift_down_at_ms_ = 0;
   shift_chord_ = shift_held;
   shift_up_handled_ = false;
   caps_down_handled_ = false;

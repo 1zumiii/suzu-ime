@@ -278,6 +278,21 @@ void TestKeyFlowShiftTap() {
   flow.Reset(/*shift_held=*/false);
   EXPECT(flow.OnKeyUp(shift_up, ++t, ++now) == SU::kToggle);
 
+  // 按着 Shift 用过鼠标，或按得太久，松开都不切换；下一次单按照常。
+  const auto press = [&] {
+    flow.TestKeyDown(shift_down, TranslateVirtualKey(shift_down));
+    flow.OnShiftPressed(now);
+  };
+  press();
+  EXPECT(flow.OnKeyUp(shift_up, ++t, now += 100, /*mouse_used=*/true) == SU::kDone);
+  press();
+  EXPECT(flow.OnKeyUp(shift_up, ++t, now += 100) == SU::kToggle);
+  press();
+  EXPECT(flow.OnKeyUp(shift_up, ++t, now += KeyFlow::kShiftTapMs + 1) == SU::kDone);
+  // 没看到按下（控制台）时不看鼠标：那可能是很早以前的点击。
+  EXPECT(!flow.shift_press_seen());
+  EXPECT(flow.OnKeyUp(shift_up, ++t, ++now, /*mouse_used=*/true) == SU::kToggle);
+
   // Non-Shift key ups always pass.
   KeyStateInput a_up = Key('A');
   a_up.key_up = true;

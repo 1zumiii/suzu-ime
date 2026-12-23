@@ -156,6 +156,7 @@ class TextService final : public ITfTextInputProcessorEx,
   bool IsComposingForSwap() const noexcept;
   // 记下打字类按键的时间：之后片刻内的光标移动是打字带来的，不触发换词
   void NoteTypingKey(UINT vk) noexcept;
+  void NoteShiftPress(UINT vk, LPARAM lparam) noexcept;
   // 交给应用的按键（没在组字）：记下它对宿主文字的影响，让核心在用上文之前先作废或推算。
   void NotePassthroughKey(const KeyStateInput& ks, LPARAM lparam);
   // 编辑通知里（只读、不做 IPC）：读光标前文字与选区，记下宿主自己或点击带来的变化。

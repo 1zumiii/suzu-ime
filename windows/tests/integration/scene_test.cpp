@@ -365,6 +365,24 @@ int Run(const fs::path& themes, const fs::path& temp) {
     CHECK(r.Draw(*surface, 9, {144, 1, 3840}, {}) && read(9, px, l));
     Dump(std::string("toast_") + id, l.width, l.height, px.data());
   }
+  // 浅色字配浅色底：候选字照背景图配的颜色搬到提示框上会看不见，这里要换成深色
+  for (const char* scene_id : {"", "paper_light"}) {
+    WriteText(temp / "suzu_appearance.json", std::string(R"({"theme":"custom","scene_theme":")") + scene_id +
+              R"(","color_panel_bg":"#FFFFFF","color_text":"#FAFAFA","color_highlight_text":"#FFFFFF","color_preedit":"#FFFFFF"})");
+    CandidateRenderer r(user, cache);
+    for (UINT mode : {1u, 2u}) {
+      CHECK(r.Draw(*surface, 20 + mode, {144, mode, 3840}, {}) && read(20 + mode, px, l));
+      int dark = 0;
+      for (UINT y = l.top + 4; y < l.height - l.bottom - 4; ++y) {
+        for (UINT x = l.left + 4; x < l.width - l.right - 4; ++x) {
+          const uint8_t* p = &px[(static_cast<size_t>(y) * l.width + x) * 4];
+          dark += p[3] > 200 && p[0] < 110 && p[1] < 110 && p[2] < 110;
+        }
+      }
+      std::printf("toast contrast [%s] mode %u: %d dark px\n", scene_id, mode, dark);
+      CHECK(dark > 20);
+    }
+  }
   // 中英提示的字在面板正中：两次绘制只有字不同，不同的像素就是笔画。
   // 没有整块底板的主题把提示画成选中卡片，字要随卡片一起抬起
   WriteText(scenes / "lifted.json", R"({"version":1,"name":"lifted","materials":{"a":{"base":"#305080"}},

@@ -648,6 +648,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
       CancelSwap();
     }
     NoteTypingKey(ks.vk);
+    NoteShiftPress(ks.vk, lparam);
     // Caps Lock：和 Shift 松开一样，在先到的回调里发给 Rime（见 KeyFlow::OnCapsDown）。
     if (ks.vk == VK_CAPITAL) {
       *eaten = HandleCapsDown(context, ks, lparam) ? TRUE : FALSE;
@@ -727,6 +728,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
       CancelSwap();
     }
     NoteTypingKey(ks.vk);
+    NoteShiftPress(ks.vk, lparam);
     if (ks.vk == VK_CAPITAL) {
       *eaten = HandleCapsDown(context, ks, lparam) ? TRUE : FALSE;
       return S_OK;
@@ -908,6 +910,15 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext* context,
   }
 }
 
+// 鼠标键正按着，或上次查过之后按过（GetAsyncKeyState 的最低位，查一次就清掉）。
+static bool MouseUsedSinceLastCheck() noexcept {
+  bool used = false;
+  for (const int vk : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2}) {
+    used |= (GetAsyncKeyState(vk) & 0x8001) != 0;
+  }
+  return used;
+}
+
 // A lone Shift tap (press and release with nothing in between) is sent to
 // Rime as press + release so its ascii_composer can switch input mode.
 //
@@ -932,7 +943,8 @@ bool TextService::HandleKeyUp(ITfContext* context, WPARAM wparam,
     return key_flow_.OnCapsUp(GetTickCount64());
   }
   const KeyFlow::ShiftUp action = key_flow_.OnKeyUp(
-      ks, static_cast<uint32_t>(GetMessageTime()), GetTickCount64());
+      ks, static_cast<uint32_t>(GetMessageTime()), GetTickCount64(),
+      key_flow_.shift_press_seen() && MouseUsedSinceLastCheck());
 #ifdef SUZU_TIP_DIAG
   if (action != KeyFlow::ShiftUp::kPass) {
     SUZU_DIAG("shift-up cb=%s action=%s eaten_before=%d openclose=%ld conv=%ld", is_test ? "test" : "real",
@@ -1625,6 +1637,13 @@ void TextService::BeginSwap(ITfContext* context, TfEditCookie ec) {
 
 bool TextService::IsComposingForSwap() const noexcept {
   return composition_ != nullptr || key_flow_.composing();
+}
+
+void TextService::NoteShiftPress(UINT vk, LPARAM lparam) noexcept {
+  const bool repeat = ((static_cast<ULONG_PTR>(lparam) >> 30) & 1) != 0;
+  if (repeat || (vk != VK_SHIFT && vk != VK_LSHIFT && vk != VK_RSHIFT)) return;
+  MouseUsedSinceLastCheck();  // 清掉按 Shift 之前的点击；还按着的键松开 Shift 时会再查到
+  key_flow_.OnShiftPressed(GetTickCount64());
 }
 
 void TextService::NoteTypingKey(UINT vk) noexcept {

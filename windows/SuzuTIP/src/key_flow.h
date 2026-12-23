@@ -51,6 +51,13 @@ class KeyFlow {
   void SetChordEaten(bool eaten) noexcept { chord_eaten_ = eaten; }
   bool chord_eaten() const noexcept { return chord_eaten_; }
 
+  // Shift 按下（自动重复不算）。按住超过 kShiftTapMs，或期间用过鼠标（Shift+点击、拖选），
+  // 松开时都不切换，与 Mac 端一致。鼠标不经过按键回调，由调用方查了告诉 OnKeyUp。
+  static constexpr uint64_t kShiftTapMs = 350;
+  void OnShiftPressed(uint64_t now_ms) noexcept { shift_down_at_ms_ = now_ms; }
+  // 看到过这次 Shift 的按下；控制台里可能没有，那时不知道从何时算起，不看时长和鼠标。
+  bool shift_press_seen() const noexcept { return shift_down_at_ms_ != 0; }
+
   enum class ShiftUp {
     kPass,    // 不是单按 Shift 的松开：交给应用
     kToggle,  // 单按 Shift：调用方把 Shift 按下+松开发给 Rime，再 SetShiftUpEaten
@@ -59,7 +66,7 @@ class KeyFlow {
   // OnTestKeyUp 与 OnKeyUp 都调用。event_time 区分同一次松开的两个回调与下一次松开
   // （取 GetMessageTime），now_ms 是单调时钟，用来让判重最多持续 1 秒。
   ShiftUp OnKeyUp(const KeyStateInput& ks, uint32_t event_time,
-                  uint64_t now_ms) noexcept;
+                  uint64_t now_ms, bool mouse_used = false) noexcept;
   void SetShiftUpEaten(bool eaten) noexcept { shift_up_eaten_ = eaten; }
   bool shift_up_eaten() const noexcept { return shift_up_eaten_; }
 
@@ -122,6 +129,7 @@ class KeyFlow {
   bool clear_pending_ = false;
   // 看到了还没松开的 Shift 按下（控制台里可能看不到，判定不依赖它）。
   uint32_t shift_down_vk_ = 0;
+  uint64_t shift_down_at_ms_ = 0;
   // Shift 按着期间有别的键或修饰键按下：这次松开不是单按。
   bool shift_chord_ = false;
   // 最近一次已处理的 Shift 松开，用于让同一次松开的第二个回调不再切换。

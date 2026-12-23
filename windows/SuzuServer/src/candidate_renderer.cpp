@@ -769,6 +769,43 @@ bool CandidateRenderer::DrawScene(double elapsed) {
   return true;
 }
 
+namespace {
+
+// 中英提示只有一个字，和底色太接近就换成黑或白。候选字是照用户的背景图、挂件配的，
+// 提示框没有这些底图，照搬会出现白底白字。
+suzu::render::Rgba ReadableOn(const suzu::render::Rgba& text, const suzu::render::Rgba& bg) {
+  if (bg.a < 128) return text;  // 底色主要取决于后面的窗口，判断不了
+  const auto luminance = [](const suzu::render::Rgba& c) {
+    const auto linear = [](uint8_t v) {
+      const float f = v / 255.0f;
+      return f <= 0.04045f ? f / 12.92f : std::pow((f + 0.055f) / 1.055f, 2.4f);
+    };
+    return 0.2126f * linear(c.r) + 0.7152f * linear(c.g) + 0.0722f * linear(c.b);
+  };
+  const float a = text.a / 255.0f;
+  const auto over = [a](uint8_t t, uint8_t b) { return static_cast<uint8_t>(t * a + b * (1.0f - a)); };
+  const float lt = luminance({over(text.r, bg.r), over(text.g, bg.g), over(text.b, bg.b)});
+  const float lb = luminance(bg);
+  if ((std::max(lt, lb) + 0.05f) / (std::min(lt, lb) + 0.05f) >= 2.0f) return text;
+  return lb > 0.18f ? suzu::render::Rgba{0x1F, 0x1F, 0x1F} : suzu::render::Rgba{0xFF, 0xFF, 0xFF};
+}
+
+// 预乘 BGRA 画面里一块区域的平均颜色
+suzu::render::Rgba AverageColor(const uint8_t* px, int w, int h, int left, int top, int right, int bottom) {
+  uint64_t b = 0, g = 0, r = 0, a = 0, n = 0;
+  for (int y = std::max(top, 0); y < std::min(bottom, h); ++y) {
+    for (int x = std::max(left, 0); x < std::min(right, w); ++x, ++n) {
+      const uint8_t* p = px + (static_cast<size_t>(y) * w + x) * 4;
+      b += p[0]; g += p[1]; r += p[2]; a += p[3];
+    }
+  }
+  if (n == 0 || a == 0) return {0, 0, 0, 0};
+  const auto c = [a](uint64_t v) { return static_cast<uint8_t>(std::min<uint64_t>(v * 255 / a, 255)); };
+  return {c(r), c(g), c(b), static_cast<uint8_t>(a / n)};
+}
+
+}  // namespace
+
 void CandidateRenderer::Render() {
   if (hwnd_ == nullptr || d2d_ == nullptr || width_ <= 0 || height_ <= 0) {
     return;
@@ -899,10 +936,18 @@ void CandidateRenderer::Render() {
               brush, 1.0f);
         }
         if (toast_layout_ != nullptr) {
-          brush->SetColor(ToD2D(toast_chinese_ ? toast_colors.preedit : toast_colors.text));
           // 当作选中卡片画时，字随卡片一起抬起
           const float lift = scene && !toast_list_.commands.empty()
                                  ? suzu::render::SceneTextLift(*scene_, toast_list_.commands.front(), s) : 0.0f;
+          suzu::render::Rgba under = ToRgba(pal.bg);
+          if (scene) {
+            const SceneCanvas& c = *scene_canvas_;
+            const int x0 = static_cast<int>(c.frame.origin_x) + width_ / 4;
+            const int y0 = static_cast<int>(c.frame.origin_y - lift) + height_ / 4;
+            under = AverageColor(reinterpret_cast<const uint8_t*>(c.pixels.data()), c.frame.scene.width,
+                                 c.frame.scene.height, x0, y0, x0 + width_ / 2, y0 + height_ / 2);
+          }
+          brush->SetColor(ToD2D(ReadableOn(toast_chinese_ ? toast_colors.preedit : toast_colors.text, under)));
           rt_->DrawTextLayout(D2D1::Point2F(std::round(toast_x_), std::round(toast_y_ - lift)),
                               toast_layout_, brush,
                               D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
