@@ -105,7 +105,10 @@ final class CandidatePanel: NSPanel {
             return
         }
         let screen = screens[index]
-        if placement == nil { surface.reloadScene() }
+        if placement == nil {
+            surface.holdsStill = CalmMotion.holdsStill()
+            surface.reloadScene()
+        }
         placement = (anchor, hostLevel, screen)
         self.onAction = onAction
         surface.show(page: page, message: message, maxWidth: PanelPlacement.usable(screen.visibleFrame).width,

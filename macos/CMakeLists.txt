@@ -51,6 +51,7 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/SceneRenderer.swift
   Shared/Sources/CandidateLayout.swift
   Shared/Sources/CandidateSurface.swift
+  Shared/Sources/CalmMotion.swift
   Shared/Sources/AppUpdater.swift
   Shared/Sources/ReleaseMirror.swift
   Shared/Sources/NetworkRoutes.swift
@@ -390,6 +391,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
     InputSourceTool/SandboxInputSourceCache.swift
     InputSourceTool/IndexPrebuilder.swift
     Tests/IndexChecks.swift
+    Tests/MotionChecks.swift
     ${SUZU_SHARED_SOURCES})
   set_target_properties(SuzuFrontendChecks PROPERTIES
     Swift_LANGUAGE_VERSION 6

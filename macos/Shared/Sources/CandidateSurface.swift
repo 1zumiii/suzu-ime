@@ -30,6 +30,16 @@ final class CandidateSurface: NSView {
     var onSceneChange: ((SceneSource.Result) -> Void)?
     /// 场景会动时是否持续重画。不重画的用完就释放场景画布，画廊里同时有很多张
     var animates = true { didSet { updateTimer() } }
+    /// 停下所有动画，只显示静止画面（见 CalmMotion）
+    var holdsStill = false {
+        didSet {
+            guard holdsStill != oldValue else { return }
+            applyChrome()
+            updateTimer()
+            if page != nil || message != nil { refresh() }
+        }
+    }
+    var isAnimating: Bool { timer != nil }
     /// 设置里的预览会缩放显示，放大时平滑过渡
     var smoothScaling = false {
         didSet { for l in [sceneLayer, content] { l.magnificationFilter = smoothScaling ? .linear : .nearest } }
@@ -146,16 +156,17 @@ final class CandidateSurface: NSView {
             if let layer = widgetView.layer, shownWidget != widgetKey {
                 shownWidget = widgetKey
                 SkinImages.apply(decorations.widget, to: layer, pixelated: settings.widgetPixelated, flipped: settings.widgetFlipped)
+                if holdsStill { layer.removeAnimation(forKey: "skin") }
             }
         }
     }
 
     /// 挂件动图换了才重新装，免得改别的设置时从头播放
-    private struct WidgetKey: Equatable { var frame: ObjectIdentifier?; var count = 0; var pixelated = false; var flipped = false }
+    private struct WidgetKey: Equatable { var frame: ObjectIdentifier?; var count = 0; var pixelated = false; var flipped = false; var still = false }
     private var shownWidget: WidgetKey?
     private var widgetKey: WidgetKey {
         WidgetKey(frame: decorations.widget.map { ObjectIdentifier($0.frames[0]) }, count: decorations.widget?.frames.count ?? 0,
-                  pixelated: settings.widgetPixelated, flipped: settings.widgetFlipped)
+                  pixelated: settings.widgetPixelated, flipped: settings.widgetFlipped, still: holdsStill)
     }
 
     // MARK: 内容
@@ -247,7 +258,7 @@ final class CandidateSurface: NSView {
     private func submit(_ job: Job) {
         guard !busy else { pending = job; return }
         busy = true
-        let elapsed = CACurrentMediaTime() - epoch
+        let elapsed = holdsStill ? 0 : CACurrentMediaTime() - epoch     // 静止时每次都画同一刻，打字时不会跳
         let margin = Int(Self.sceneMargin * job.layout.scale)
         renderer.async { [renderer, weak self] in
             let begin = CACurrentMediaTime()
@@ -287,7 +298,7 @@ final class CandidateSurface: NSView {
     }
 
     private func updateTimer() {
-        let wanted = animates && scene?.animated == true && page != nil && window != nil
+        let wanted = animates && !holdsStill && scene?.animated == true && page != nil && window != nil
         if !wanted {
             timer?.invalidate()
             timer = nil
@@ -401,7 +412,9 @@ final class CandidateSurface: NSView {
             art.isHidden = usesScene || decorations.background == nil
             art.frame = box
             if !art.isHidden {
-                SkinBackground.layout(decorations.background, in: art, size: size, style: SkinBackground.Style(settings), scale: s)
+                var style = SkinBackground.Style(settings)
+                if holdsStill { style.speed = 0 }
+                SkinBackground.layout(decorations.background, in: art, size: size, style: style, scale: s)
             }
 
             sheen.isHidden = usesScene || !hasRows || settings.glassSheen != true

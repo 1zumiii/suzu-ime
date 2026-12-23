@@ -14,7 +14,7 @@ struct FrontendChecks {
         try check(arguments.count == 2, "Expected a scratch directory")
         let root = URL(fileURLWithPath: arguments[1]).appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        try keys(); try keyLag(); try geometry(); try MirrorChecks.run(); try CaretCommitChecks.run(); try PanelClickChecks.run()
+        try keys(); try keyLag(); try geometry(); try MirrorChecks.run(); try CaretCommitChecks.run(); try PanelClickChecks.run(); try calmMotion(in: root)
         try SkinChecks.run(in: root.appendingPathComponent("skin"))
         try SandboxCacheChecks.run(in: root.appendingPathComponent("sandbox-cache")); try UpdateHandoffChecks.run(in: root.appendingPathComponent("update-handoff")); try composition()
         try hostEstimate()
