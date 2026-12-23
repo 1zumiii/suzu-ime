@@ -28,7 +28,7 @@ enum SkinChecks {
         let shifted = try JSONDecoder().decode(AppearanceSettings.self, from: Data(#"{"labelOffsetX":3,"textOffsetY":99,"commentOffsetX":0}"#.utf8)).clamped()
         try check(shifted.labelOffsetX == 3 && shifted.textOffsetY == 20 && shifted.commentOffsetX == nil && shifted.labelOffsetY == nil,
                   "text offsets are clamped and sparse")
-        let own = try JSONDecoder().decode(AppearanceSettings.self, from: Data(#"{"commentFontSize":3,"labelSpacing":-1,"panelPaddingLeft":0,"badgeStroke":1,"highlightHeight":0,"panelMaxWidth":10,"markerColorHex":"","highlightLabelColorHex":"#112233"}"#.utf8)).clamped()
+        let own = try JSONDecoder().decode(AppearanceSettings.self, from: Data(##"{"commentFontSize":3,"labelSpacing":-1,"panelPaddingLeft":0,"badgeStroke":1,"highlightHeight":0,"panelMaxWidth":10,"markerColorHex":"","highlightLabelColorHex":"#112233"}"##.utf8)).clamped()
         try check(own.commentFontSize == 8 && own.labelSpacing == nil && own.panelPaddingLeft == 0 && own.badgeStroke == nil && own.highlightHeight == nil
                   && own.panelMaxWidth == 200 && own.markerColorHex == nil && own.highlightLabelColorHex == "#112233", "element styles follow until set")
         var swapped = AppearanceSettings()

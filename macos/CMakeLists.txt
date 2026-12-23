@@ -92,6 +92,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/App/ReleaseNotesImageCheck.swift
   SuzuSettings/Sources/App/SkinSelfCheck.swift
   SuzuSettings/Sources/App/SceneSelfCheck.swift
+  SuzuSettings/Sources/App/SceneSelfCheck+Boards.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Rebuild.swift
   SuzuSettings/Sources/Bridge/SettingsBridge.swift
   SuzuSettings/Sources/Settings/SettingsStore.swift
