@@ -115,6 +115,18 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         if (!_onlineLoaded) await LoadOnlineAsync(cancellationToken);
     }
 
+    /// <summary>只读本机已安装的外观，不联网。绘境的资源库用。</summary>
+    public Task LoadLocalAsync() => GuardedAsync(async () =>
+    {
+        if (await EnsureLibraryAsync(CancellationToken.None) is not ThemeLibrary lib) return;
+        lib.Refresh();
+        SyncActive();
+        Rebuild();
+    });
+
+    /// <summary>外观套用后又改过，就不再算“当前使用”。</summary>
+    public void SyncActive() => Library?.AppearanceChanged(_appearance.ToSettings());
+
     /// <summary>外观库在后台准备好一批卡片（任意线程）。</summary>
     public event Action? CardsPrepared;
 

@@ -26,6 +26,8 @@ public sealed class SideSelectorBar : UserControl
     private readonly Border _track;
     private readonly Grid _bar = new() { ColumnSpacing = 2 };
     private int _selected;
+    private Func<int, bool> _isActive = _ => false;
+    private Func<int, string> _valueText = _ => "";
 
     public SideSelectorBar()
     {
@@ -64,6 +66,8 @@ public sealed class SideSelectorBar : UserControl
         _bar.Children.Clear();
         _bar.ColumnDefinitions.Clear();
         _selected = Math.Clamp(_selected, 0, Math.Max(0, _items.Count - 1));
+        _isActive = _ => false;
+        _valueText = _ => "";
 
         for (int i = 0; i < _items.Count; i++)
         {
@@ -97,6 +101,13 @@ public sealed class SideSelectorBar : UserControl
     /// <summary>同步每条边的状态（是否已单独修改、悬停提示文本）。</summary>
     public void SyncStates(Func<int, bool> isActive, Func<int, string> valueText)
     {
+        _isActive = isActive;
+        _valueText = valueText;
+        RefreshVisuals();
+    }
+
+    private void RefreshVisuals()
+    {
         ElementTheme theme = ThemeBrushes.ThemeOf(this);
         Brush accent = ThemeBrushes.Get("AccentFillColorDefaultBrush", theme);
         Brush active = ThemeBrushes.Get("TextFillColorPrimaryBrush", theme);
@@ -111,7 +122,7 @@ public sealed class SideSelectorBar : UserControl
 
         for (int i = 0; i < _items.Count; i++)
         {
-            bool on = isActive(i), selected = i == _selected;
+            bool on = _isActive(i), selected = i == _selected;
             _buttons[i].Background = selected ? subtle : transparent;
             _buttons[i].BorderBrush = selected ? accent : transparent;
             _frames[i].BorderBrush = selected ? accent : secondary;
@@ -123,14 +134,12 @@ public sealed class SideSelectorBar : UserControl
             _dots[i].Fill = accent;
             _dots[i].Visibility = on ? Visibility.Visible : Visibility.Collapsed;
 
-            string text = valueText(i);
-            string tip = $"{_items[i].Name} · {text}";
+            string text = _valueText(i);
+            string tip = text.Length > 0 ? $"{_items[i].Name} · {text}" : _items[i].Name;
             ToolTipService.SetToolTip(_buttons[i], tip);
             AutomationProperties.SetName(_buttons[i], $"{_items[i].Name}，{text}{(selected ? "，已选中" : "")}");
         }
     }
-
-    private void RefreshVisuals() => SyncStates(_ => false, _ => "");
 
     private static UIElement BuildIcon(int side, out Border frame, out Shape glyph, out Ellipse dot)
     {

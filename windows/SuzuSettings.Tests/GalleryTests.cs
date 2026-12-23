@@ -682,6 +682,36 @@ public sealed class GalleryViewModelTests : IDisposable
         Assert.Equal(2, vm.Entries.Count);
     }
 
+    [Fact]
+    public async Task Studio_library_loads_offline_and_an_edited_theme_can_be_applied_again()
+    {
+        string user = Path.Combine(_dir, "user");
+        _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { UserDir = user });
+        using (JsonDocument doc = JsonDocument.Parse("{}")) _service.Appearance = AppearanceFormat.Parse(doc.RootElement);
+        var appearance = new AppearanceViewModel(_service, _feedback, new CountingBusy()) { SaveDelay = TimeSpan.Zero };
+        var online = new OnlineGallery(new HttpClient(new NoNetwork()), null, Path.Combine(_dir, "state"));
+        var vm = new GalleryViewModel(appearance, online, _feedback, new CountingBusy());
+
+        await vm.LoadLocalAsync();
+        Assert.NotNull(vm.Library);
+        Assert.Equal("", vm.OnlineError);   // 没碰网络
+
+        await vm.ImportAsync(new[] { Path.Combine(AppContext.BaseDirectory, "Resources", "SakuraNap.zip") }, applySingle: false);
+        GalleryThemeItem item = Assert.Single(vm.Library!.Items);
+        await vm.ApplyAsync(item);
+        vm.SyncActive();
+        Assert.True(vm.IsActive(item));
+
+        double original = appearance.BorderWidth;
+        appearance.BorderWidth = original + 2;
+        vm.SyncActive();
+        Assert.False(vm.IsActive(item));
+
+        await vm.ApplyAsync(item);
+        Assert.True(vm.IsActive(item));
+        Assert.Equal(original, appearance.BorderWidth);
+    }
+
     // ---------------------------------------------------------------- 新用户的默认外观
 
     private static string Res(string name) => Path.Combine(AppContext.BaseDirectory, "Resources", name);
