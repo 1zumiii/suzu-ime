@@ -18,7 +18,7 @@ public sealed class ThemePicker : UserControl
 {
     private sealed record Card(GalleryThemeItem Item, GalleryMiniPreview Preview, UIElement View);
 
-    private const double MinCardWidth = 160;
+    private const double CardWidth = 220;
 
     /// <summary>一组卡片，空着时显示一句说明。</summary>
     private sealed class Section
@@ -33,12 +33,14 @@ public sealed class ThemePicker : UserControl
             Empty.Text = empty;
             AutomationProperties.SetName(List, title);
             List.ContainerContentChanging += (_, e) => e.ItemContainer.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            // 每行放得下几张就放几张，平分整行，右边不留空
+            // 卡片随面板拉宽、平分整行，宽到离理想宽度太远才增减列数
             List.SizeChanged += (_, e) =>
             {
                 if (List.ItemsPanelRoot is not ItemsWrapGrid grid || e.NewSize.Width <= 0) return;
-                double columns = Math.Max(1, Math.Floor(e.NewSize.Width / MinCardWidth));
-                grid.ItemWidth = Math.Floor(e.NewSize.Width / columns);
+                double columns = Math.Max(1, Math.Round(e.NewSize.Width / CardWidth));
+                // 按屏幕像素取整再留 3 像素：实测只剩 1 像素时，最后一张仍会被挤到下一行
+                double scale = List.XamlRoot?.RasterizationScale ?? 1;
+                grid.ItemWidth = Math.Floor((e.NewSize.Width * scale - 3) / columns) / scale;
             };
         }
     }
