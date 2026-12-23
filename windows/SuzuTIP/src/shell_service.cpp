@@ -7,8 +7,6 @@ namespace {
 
 constexpr wchar_t kWndClass[] = L"SuzuTipShellMessage";
 constexpr UINT kMsgSwitch = WM_APP + 1;
-// 一直不失去焦点的软件收不到焦点通知：打字时每隔这么久顺便看一次 current.txt。
-constexpr ULONGLONG kCheckIntervalMs = 5000;
 
 // 外壳加载过内核、登记过窗口类之后不能再被卸载。
 bool PinShell() noexcept {
@@ -197,7 +195,6 @@ bool ShellService::Start(const std::wstring& name, Core& out) {
 
 void ShellService::StartFirst() {
   seen_ = CoreStore::Stamp();
-  checked_ms_ = GetTickCount64();
   const CoreConfig cfg = CoreStore::ReadConfig();
   // 不热切换时，同一进程里后激活的线程也用已经在用的内核，不新旧混用。
   const std::wstring in_use = cfg.hot_switch ? std::wstring() : CoreStore::InUse();
@@ -209,7 +206,6 @@ void ShellService::StartFirst() {
 // ---- 切换 ----
 
 void ShellService::CheckForUpdate() noexcept {
-  checked_ms_ = GetTickCount64();
   const ConfigStamp now = CoreStore::Stamp();
   if (!(now == seen_)) {
     seen_ = now;
@@ -334,8 +330,7 @@ STDMETHODIMP ShellService::OnKeyDown(ITfContext* context, WPARAM wparam, LPARAM 
 STDMETHODIMP ShellService::OnTestKeyUp(ITfContext* context, WPARAM wparam, LPARAM lparam, BOOL* eaten) {
   const HRESULT hr = Forward(eaten, [&](ITfKeyEventSink* k) { return k->OnTestKeyUp(context, wparam, lparam, eaten); });
   claimed_ = false;
-  if (GetTickCount64() - checked_ms_ >= kCheckIntervalMs) CheckForUpdate();
-  else RequestSwitch();
+  RequestSwitch();
   return hr;
 }
 

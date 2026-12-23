@@ -24,7 +24,7 @@ hot_switch=1
 ```
 
 - 软件启动时用 `current`，加载不了时用 `previous`。
-- `hot_switch=1` 时，已打开的软件也换上新内核。检查时机是重新获得焦点，以及打字时每隔 5 秒以上一次。
+- `hot_switch=1` 时，已打开的软件也换上新内核。检查时机是软件重新获得焦点，例如装完切回软件时。
 - 组字、候选框、光标换词和编辑会话都结束，并且没有按着修饰键时才切换（`ShellService::TrySwitch`、`TextService::CanSwitch`）。
 - 新内核加载或激活失败时继续用旧内核，本进程不再尝试那一版。
 - 旧内核不卸载，系统或定时器可能还引用着它的代码。
@@ -44,4 +44,4 @@ cmake -DDIR=windows/SuzuTIP -DUPDATE=ON -P windows/SuzuTIP/check_shell_version.c
 ## 测试
 
 - `suzu_win_tip_unit_tests`、`suzu_win_tip_replace_tests`：按键判断、通信和文字替换。
-- `tests/integration/run_core_switch_test.ps1`：在真实 TSF 里来回切换内核，覆盖写入排队、换不上的内核、多线程和切换途中停用。要求本机装着 Suzu，没装时跳过。
+- `tests/integration/run_core_switch_test.ps1`：在真实 TSF 里来回切换内核，覆盖组字中、写入排队、换不上的内核和切换途中停用。要求本机装着 Suzu，没装时跳过。

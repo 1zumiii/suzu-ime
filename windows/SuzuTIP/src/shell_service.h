@@ -91,7 +91,6 @@ class ShellService final : public ITfTextInputProcessorEx,
   bool pending_ = false;   // 有新内核等着换
   bool posted_ = false;
   ConfigStamp seen_{};
-  ULONGLONG checked_ms_ = 0;
 };
 
 }  // namespace suzu::win::tip
