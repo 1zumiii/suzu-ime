@@ -138,6 +138,12 @@ class TextService final : public ITfTextInputProcessorEx,
   // 服务掉线后重新连上（或被重新拉起）时：按服务端当前状态校正中英文镜像，
   // 重发光标前文，并在需要时放掉已经失效的组合。连接正常时只做一次不收发数据的存活检测。
   void RestoreServerSession(ITfContext* context, bool may_edit);
+  // 服务卡住或重启，组字接不下去了：把已打的拼音留成普通文字，不清掉。
+  void KeepUnfinishedInput(ITfContext* context);
+  // 测试阶段已声明吞掉的字符键，服务却没接住：自己把字符写进文档。只认测试结果的宿主
+  // （微信、WPS 等）此时不会再输入这个键，退回去就丢了。返回是否已写入。
+  bool InsertClaimedChar(ITfContext* context, const KeyStateInput& ks,
+                         const TranslatedKey& tk, LPARAM lparam);
   void ResetInputState();
 
   // ---- 光标换词（见 cursor_swap.h）----
@@ -175,7 +181,7 @@ class TextService final : public ITfTextInputProcessorEx,
   // 把一个按下的键发给服务，并把结果（组字、候选、上屏、中英状态）落到宿主。返回 Rime 是否
   // 处理了这个键；服务不可用时返回 false，仍显示的组字收掉。OnKeyDown 与空闲组合键共用。
   bool SendKeyToServer(ITfContext* context, const KeyStateInput& ks,
-                       const TranslatedKey& tk);
+                       const TranslatedKey& tk, bool* delivered = nullptr);
   // OnTestKeyUp 与 OnKeyUp 共用：单按 Shift 在先到的回调里切换中英文，返回是否吞掉。
   bool HandleKeyUp(ITfContext* context, WPARAM wparam, LPARAM lparam,
                    bool is_test);
@@ -242,6 +248,12 @@ class TextService final : public ITfTextInputProcessorEx,
   ULONGLONG last_own_edit_ms_ = 0;  // 输入法自己上屏或替换文字的时间
   UINT_PTR ctx_timer_ = 0;
   // 同一条按键消息 TSF 可能多次调用 OnTestKeyDown：按消息去重
+  std::string shown_preedit_;         // 组合里正显示的预编辑
+  bool composition_orphaned_ = false;  // 组合属于已经没了的旧会话，下一次按键先收尾
+  // 最近一次在测试阶段声明吞掉的按键消息（见 InsertClaimedChar）
+  UINT claimed_vk_ = 0;
+  LPARAM claimed_lparam_ = 0;
+  LONG claimed_time_ = 0;
   UINT noted_vk_ = 0;
   LPARAM noted_lparam_ = 0;
   LONG noted_time_ = 0;

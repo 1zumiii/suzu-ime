@@ -21,6 +21,7 @@
 #include "util/json_lite.h"
 #include "logic/formula_variants.h"
 #include "backend/core_backend.h"
+#include "hollow/engine.h"
 #include "settings/migration/migration_manager.h"
 #include "settings/models/model_manager.h"
 #include "settings/pleroma.h"
@@ -182,6 +183,15 @@ extern "C" SuzuStatus suzu_core_deploy(SuzuCore * core, bool full_check) {
 extern "C" SuzuStatus suzu_core_rebuild_index(SuzuCore * core) {
     if (!core) return SUZU_E_INVALID_ARGUMENT;
     return suzu::input::rime_core_rebuild_index(core->rime.get());
+}
+
+extern "C" SuzuStatus suzu_prebuild_index(const char * user_dir, const char * shared_dir, const char * installed_dir) {
+    if (!user_dir || !shared_dir || !installed_dir) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        return suzu::input::hollow::prebuild_index(user_dir, shared_dir, installed_dir) ? SUZU_OK : SUZU_E_INTERNAL;
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
 }
 
 extern "C" SuzuDeployState suzu_core_deploy_state(SuzuCore * core) {

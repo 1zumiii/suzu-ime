@@ -6,5 +6,6 @@ namespace suzu::input::hollow {
 void platform_start(const std::string &) {}
 void platform_prepare(const std::string &, const std::string &) {}
 void platform_lexicon_changed() {}
+void platform_slow_swap(int, int) {}
 
 }  // namespace suzu::input::hollow

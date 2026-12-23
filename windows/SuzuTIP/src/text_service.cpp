@@ -679,8 +679,17 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
       case KeyFlow::ChordDown::kNone:
         break;
     }
-    *eaten = key_flow_.TestKeyDown(ks, tk) ? TRUE : FALSE;
-    if (!*eaten) {
+    // 服务没连上又没在组字：不声明吞掉，这个键由应用照常输入。
+    *eaten = key_flow_.TestKeyDown(ks, tk) &&
+                     (ipc_client_.IsConnected() || key_flow_.composing() ||
+                      composition_ != nullptr)
+                 ? TRUE
+                 : FALSE;
+    if (*eaten) {
+      claimed_vk_ = ks.vk;
+      claimed_lparam_ = lparam;
+      claimed_time_ = GetMessageTime();
+    } else {
       NotePassthroughKey(ks, lparam);
     }
     return S_OK;
@@ -750,20 +759,73 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
       NotePassthroughKey(ks, lparam);  // 与测试阶段是同一条消息时不会重复记
       return S_OK;
     }
-    *eaten = SendKeyToServer(context, ks, tk) ? TRUE : FALSE;
+    bool delivered = true;
+    *eaten = SendKeyToServer(context, ks, tk, &delivered) ? TRUE : FALSE;
+    if (!delivered && InsertClaimedChar(context, ks, tk, lparam)) {
+      *eaten = TRUE;
+    }
     return S_OK;
   } catch (...) {
     return E_FAIL;
   }
 }
 
+bool TextService::InsertClaimedChar(ITfContext* context, const KeyStateInput& ks,
+                                    const TranslatedKey& tk, LPARAM lparam) {
+  if (context == nullptr || ks.vk != claimed_vk_ || lparam != claimed_lparam_ ||
+      GetMessageTime() != claimed_time_ || ks.ctrl || ks.alt || ks.win ||
+      !KeyFlow::IsPrintableKeysym(tk.keycode)) {
+    return false;
+  }
+  claimed_vk_ = 0;
+  // 只同步写：排队的写入可能落在后面的键之后，顺序会乱。
+  auto done = std::make_shared<bool>(false);
+  const wchar_t ch = static_cast<wchar_t>(tk.keycode);
+  auto* session = new (std::nothrow) LambdaEditSession(
+      [self = ComRef<TextService>(this), ctx = ComRef<ITfContext>(context), ch,
+       done](TfEditCookie ec) {
+        ITfInsertAtSelection* insert = nullptr;
+        if (FAILED(ctx.get()->QueryInterface(IID_ITfInsertAtSelection,
+                                             reinterpret_cast<void**>(&insert))) ||
+            insert == nullptr) {
+          return;
+        }
+        self.get()->last_own_edit_ms_ = GetTickCount64();
+        ITfRange* range = nullptr;
+        if (SUCCEEDED(insert->InsertTextAtSelection(ec, 0, &ch, 1, &range))) {
+          *done = true;
+          if (range != nullptr) {
+            range->Collapse(ec, TF_ANCHOR_END);
+            TF_SELECTION sel{};
+            sel.range = range;
+            sel.style.ase = TF_AE_NONE;
+            sel.style.fInterimChar = FALSE;
+            ctx.get()->SetSelection(ec, 1, &sel);
+            range->Release();
+          }
+        }
+        insert->Release();
+      });
+  if (session == nullptr) return false;
+  HRESULT hr_session = S_OK;
+  context->RequestEditSession(client_id_, session, TF_ES_SYNC | TF_ES_READWRITE,
+                              &hr_session);
+  session->Release();
+  return *done;
+}
+
 bool TextService::SendKeyToServer(ITfContext* context, const KeyStateInput& ks,
-                                  const TranslatedKey& tk) {
+                                  const TranslatedKey& tk, bool* delivered) {
   // The host ended our composition earlier: clear Rime's input first so
   // this key does not continue the old pinyin.
   if (key_flow_.TakeClearPending()) {
     protocol::SnapshotResponse cleared;
     ipc_client_.SendCommand(kCmdClearComposition, 0, cleared);
+  }
+
+  // 测试阶段发现服务重启过，那里不能改文档：先把旧拼音收尾，免得被这个键的组字盖掉。
+  if (composition_orphaned_ && composition_ != nullptr) {
+    KeepUnfinishedInput(context);
   }
 
   protocol::SnapshotResponse snap;
@@ -787,11 +849,20 @@ bool TextService::SendKeyToServer(ITfContext* context, const KeyStateInput& ks,
     }
   }
 #endif
+  if (delivered != nullptr) *delivered = key_ok;
   if (!key_ok) {
     // Server unavailable, too slow or rejected the key: the key goes to the
-    // application, and any composition we still show is dropped.
+    // application, and the pinyin typed so far stays as plain text.
     if (key_flow_.composing() || composition_ != nullptr) {
-      ApplySnapshot(context, protocol::SnapshotResponse{});
+      if (ks.vk == VK_ESCAPE) {
+        ApplySnapshot(context, protocol::SnapshotResponse{});  // 本来就是要取消
+      } else {
+        KeepUnfinishedInput(context);
+      }
+    }
+    // 服务只是拒绝了这个键、连接还在：它那边的输入串也要清掉，否则下个键会接着旧拼音。
+    if (ipc_client_.IsConnected()) {
+      key_flow_.OnCompositionTerminated();
     }
     key_flow_.OnSnapshot(false, key_flow_.ascii_mode());
     return false;
@@ -914,9 +985,13 @@ bool TextService::SendCapsLock(ITfContext* context, int32_t modifiers) {
   RestoreServerSession(context, /*may_edit=*/true);
   protocol::SnapshotResponse snap;
   if (!ipc_client_.ProcessKey(kXkCapsLock, modifiers, snap)) {
-    // 服务不可用：不吞键，仍显示的组字收掉，与 OnKeyDown 的失败处理一致。
+    // 服务不可用：不吞键，已打的拼音留成文字，与 OnKeyDown 的失败处理一致。
     if (key_flow_.composing() || composition_ != nullptr) {
-      ApplySnapshot(context, protocol::SnapshotResponse{});
+      KeepUnfinishedInput(context);
+    }
+    // 服务只是拒绝了这个键、连接还在：它那边的输入串也要清掉，否则下个键会接着旧拼音。
+    if (ipc_client_.IsConnected()) {
+      key_flow_.OnCompositionTerminated();
     }
     key_flow_.OnSnapshot(false, key_flow_.ascii_mode());
     return false;
@@ -1188,6 +1263,7 @@ void TextService::ApplySnapshotInEditSession(
       }
     }
     if (composition_ != nullptr) {
+      shown_preedit_ = snap.preedit;
       ITfRange* range = nullptr;
       if (SUCCEEDED(composition_->GetRange(&range)) && range != nullptr) {
         range->SetText(ec, 0, preedit_w.c_str(),
@@ -1338,6 +1414,17 @@ void TextService::PushHostContext(ITfContext* context) {
                              secure ? std::string() : before);
 }
 
+void TextService::KeepUnfinishedInput(ITfContext* context) {
+  protocol::SnapshotResponse keep;
+  if (composition_ != nullptr) {
+    // 音节之间的空格是显示用的，不是用户打的
+    for (const char c : shown_preedit_) {
+      if (c != ' ') keep.commit_text.push_back(c);
+    }
+  }
+  ApplySnapshot(context, keep);
+}
+
 void TextService::RestoreServerSession(ITfContext* context, bool may_edit) {
   if (!ipc_client_.RestoreIfLost()) {
     return;
@@ -1350,8 +1437,12 @@ void TextService::RestoreServerSession(ITfContext* context, bool may_edit) {
   if (has_snap) {
     key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
     // 新会话没有输入串：我们仍显示的旧组合已经对不上了。
-    if (may_edit && !snap.composing && composition_ != nullptr) {
-      ApplySnapshot(context, protocol::SnapshotResponse{});
+    if (!snap.composing && composition_ != nullptr) {
+      if (may_edit) {
+        KeepUnfinishedInput(context);
+      } else {
+        composition_orphaned_ = true;
+      }
     }
   }
   if (!focus_secure_) {
@@ -2192,6 +2283,8 @@ void TextService::UpdateCandidateWindow(const protocol::SnapshotResponse& snap,
 void TextService::DropCompositionRef() noexcept {
   composition_caret_offset_ = 0;
   measured_caret_ = false;
+  composition_orphaned_ = false;
+  shown_preedit_.clear();
   if (composition_ != nullptr) {
     composition_->Release();
     composition_ = nullptr;

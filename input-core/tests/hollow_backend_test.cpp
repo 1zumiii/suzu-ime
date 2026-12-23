@@ -1,4 +1,5 @@
 // 新引擎接在 suzu_core.h 后面的行为（ime-136）。只写参数给出的临时目录，不需要模型。
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -322,7 +323,7 @@ void test_legacy_busy(const fs::path & shared, const fs::path & user) {
     write_text(user / "sync" / "me" / "mini.userdb.txt", "# Rime user dictionary\n#@/db_name\tmini\n#@/db_type\tuserdb\n#@/tick\t1\nni hao \t你号\tc=1 d=1 t=1\n");
     fs::permissions(held[0], fs::perms::none);
     if (std::ifstream(held[0])) { fs::permissions(held[0], fs::perms::owner_all); return; }     // Windows 与 root 下不生效
-    { Box b(shared, user); CHECK(b.diag().find("\"error\":\"\"") == std::string::npos && b.type("nihao").has("你号")); }
+    { Box b(shared, user); CHECK(b.diag().find("\"error\":\"\"") == std::string::npos && b.until([&] { const bool found = b.type("nihao").has("你号"); b.key(kEsc); return found; })); }
     { Box b(shared, user); CHECK(b.diag().find("\"imported\":0") != std::string::npos); }
     fs::permissions(held[0], fs::perms::owner_all);
     { Box b(shared, user); CHECK(b.diag().find("\"imported\":2") != std::string::npos && b.diag().find("\"error\":\"\"") != std::string::npos); }
@@ -341,6 +342,7 @@ void test_own_snapshot(const fs::path & shared, const fs::path & user) {
     };
     {
         Box b(shared, user);
+        CHECK(b.until([&] { return b.diag().find("\"imported\":1") != std::string::npos; }));    // 在后台补
         CHECK(b.type("nihao").cands[0] == "拟好");
         b.key(kEsc);
         b.pick("gongshi", "攻势");
@@ -349,7 +351,7 @@ void test_own_snapshot(const fs::path & shared, const fs::path & user) {
     CHECK(read_text(own).find("拟好\tc=7 ") != std::string::npos && read_text(own).find("攻势\tc=1 ") != std::string::npos);
     { Box b(shared, user); CHECK(b.diag().find("\"imported\":0") != std::string::npos); }     // 没丢过就不再并入
     write_text(words, "");                                                                     // 断电后只剩空文件
-    { Box b(shared, user); CHECK(b.diag().find("\"imported\":2") != std::string::npos && b.type("gongshi").cands[0] == "攻势"); }
+    { Box b(shared, user); CHECK(b.until([&] { return b.diag().find("\"imported\":2") != std::string::npos; }) && b.type("gongshi").cands[0] == "攻势"); }
     const std::string kept = read_text(own);
     write_text(words, "# suzu-user-words 9\n");                                                // 用不了的文件：不同步，快照不动
     { Box b(shared, user); b.pick("nihao", "你好"); sync(b); }
@@ -362,7 +364,7 @@ void test_sync(const fs::path & shared, const fs::path & user) {
     write_text(user / "sync" / "peer-1" / "mini.userdb.txt",
                "# Rime user dictionary\n#@/db_name\tmini\n#@/db_type\tuserdb\n#@/rime_version\t1.18.0\n#@/tick\t40\n#@/user_id\tpeer-1\n"
                "ni hao \t拟好\tc=7 d=3 t=40\ngong shi \t工事\tc=-2 d=0.1 t=12\n");
-    CHECK(suzu_core_sync_user_data(b.core) == SUZU_OK);
+    CHECK(b.until([&] { return suzu_core_sync_user_data(b.core) == SUZU_OK; }));
     fs::path own;
     CHECK(b.until([&] {
         if (suzu_core_is_maintaining(b.core)) return false;
@@ -629,6 +631,28 @@ void test_startup(const fs::path & shared, const fs::path & user) {
 
 }  // namespace
 
+// 安装前预建：词库还在暂存目录，建好的索引在换到正式目录后直接用，不再重建
+void test_prebuild(const fs::path & shared, const fs::path & user) {
+    const fs::path staged = shared.parent_path() / "staged";
+    fs::rename(shared, staged);
+    CHECK(suzu_prebuild_index(user.u8string().c_str(), staged.u8string().c_str(), shared.u8string().c_str()) == SUZU_OK);
+    const auto list = [&] {
+        std::vector<std::pair<std::string, fs::file_time_type>> v;
+        std::error_code ec;
+        for (const auto & e : fs::directory_iterator(user / "suzu" / "index", ec)) v.push_back({e.path().filename().u8string(), e.last_write_time()});
+        std::sort(v.begin(), v.end());
+        return v;
+    };
+    const auto before = list();
+    CHECK(!before.empty());
+    fs::rename(staged, shared);
+    {
+        Box c(shared, user);
+        CHECK(c.type("nihao").has("你好"));
+    }
+    CHECK(list() == before);
+}
+
 int main(int argc, char ** argv) {
     if (argc < 3) { std::fprintf(stderr, "用法：%s <临时目录> <样本目录>\n", argv[0]); return 2; }
     const fs::path root = fs::u8path(argv[1]);
@@ -639,7 +663,7 @@ int main(int argc, char ** argv) {
     const std::vector<Case> cases = {
         {"view", test_view}, {"traditional", test_traditional}, {"learning", test_learning}, {"deleted", test_deleted}, {"legacy", test_legacy}, {"legacy_late", test_legacy_late}, {"legacy_busy", test_legacy_busy},
         {"own_snapshot", test_own_snapshot}, {"sync", test_sync}, {"sync_reset", test_sync_after_reset},
-        {"update", test_update}, {"packs", test_packs}, {"kept", test_kept}, {"startup", test_startup},
+        {"update", test_update}, {"packs", test_packs}, {"kept", test_kept}, {"startup", test_startup}, {"prebuild", test_prebuild},
     };
     for (const Case & c : cases) {
         const int before = g_failures;

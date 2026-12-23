@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <sddl.h>
 
 #include <cstdlib>
 #include <string>
@@ -14,6 +15,7 @@ namespace suzu::win::server {
 
 namespace {
 
+constexpr wchar_t kInstallReadyEvent[] = L"Local\\SuzuInstallReady";
 constexpr ULONGLONG kInstallHoldTicks = 3ULL * 60 * 10'000'000;   // 3 分钟，FILETIME 单位 100 ns
 
 std::wstring InstallHoldPath() {
@@ -30,6 +32,25 @@ ULONGLONG NowTicks() {
 }
 
 }  // namespace
+
+void* CreateInstallReadyEvent() {
+  // 提权进程建的对象默认不给普通权限的服务打开：只放行本机登录用户等待和点亮它。
+  SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, FALSE};
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x100002;;;IU)", SDDL_REVISION_1, &sa.lpSecurityDescriptor, nullptr)) {
+    return nullptr;
+  }
+  HANDLE h = CreateEventW(&sa, TRUE, FALSE, kInstallReadyEvent);
+  LocalFree(sa.lpSecurityDescriptor);
+  return h;
+}
+
+void SignalInstallReady() {
+  HANDLE h = OpenEventW(EVENT_MODIFY_STATE, FALSE, kInstallReadyEvent);
+  if (h == nullptr) return;
+  SetEvent(h);
+  CloseHandle(h);
+}
 
 void SetInstallHold() {
   const std::wstring path = InstallHoldPath();

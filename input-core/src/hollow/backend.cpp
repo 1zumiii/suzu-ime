@@ -10,6 +10,7 @@
 #include <iterator>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -48,6 +49,9 @@ struct Backend {
     std::mutex worker_mu;
     std::thread worker;
     std::thread sync_worker;
+    std::thread recover_worker;                 // 看一眼同步目录里自己的快照，丢过词就补回来
+    std::set<std::string> recovered;            // 看过快照的词典
+    bool recovering = false;                    // 由 rime_mu 保护
     std::atomic<bool> force_index{false};
     std::atomic<bool> again{false}, busy{false}, stopping{false}, syncing{false};
 };
@@ -58,10 +62,32 @@ bool composing(const Backend & b) {
     return std::any_of(b.sessions.begin(), b.sessions.end(), [](const RimeSessionState * s) { return s->hollow && s->hollow->composing(); });
 }
 
+// 换上引擎后，在后台从自己的快照补回丢过的词。同步目录可能很慢，读的时候不持锁，也不耽误先打字。持有 rime_mu
+void recover_later_locked(RimeCoreState * st) {
+    Backend & b = *st->hollow;
+    if (b.stopping || b.recovering) return;     // 正在看的那个看完会接着看新的
+    Recovery plan = b.engine->plan_recovery(b.recovered);
+    if (plan.dicts.empty()) return;
+    if (b.recover_worker.joinable()) b.recover_worker.join();   // 上一个已经做完，不会再要锁
+    b.recovering = true;
+    b.recover_worker = std::thread([st, &b, plan = std::move(plan)]() mutable {
+        for (;;) {
+            read_snapshots(plan);
+            std::lock_guard<std::mutex> lk(st->rime_mu);
+            if (b.engine && !b.stopping) {
+                b.engine->recover(plan);
+                plan = b.engine->plan_recovery(b.recovered);
+            }
+            if (!b.engine || b.stopping || plan.dicts.empty()) { b.recovering = false; return; }
+        }
+    });
+}
+
 // 有准备好的新资源、又没有会话在组字：换上。原来的先整个放下，用户词文件不会同时有两个写入者
 void adopt_locked(RimeCoreState * st) {
     Backend & b = *st->hollow;
     if (!b.ready || composing(b)) return;
+    const auto t0 = std::chrono::steady_clock::now();
     for (RimeSessionState * s : b.sessions) {   // 各输入框切换过的开关带到新引擎
         if (!s->hollow) continue;
         s->hollow_options.clear();
@@ -70,6 +96,7 @@ void adopt_locked(RimeCoreState * st) {
         s->hollow.reset();
     }
     b.engine.reset();
+    const auto t1 = std::chrono::steady_clock::now();
     native::native_global_init(st->core->user_data_dir);
     static std::string last_dir;                // 词对记录在进程内只有一份：换了用户目录要重新读
     if (!last_dir.empty() && last_dir != st->core->user_data_dir) logic::shared().pairs.reset_all();
@@ -77,6 +104,10 @@ void adopt_locked(RimeCoreState * st) {
     b.engine = std::make_shared<Engine>(std::exchange(b.ready, nullptr), native::global_state(), &native::ai_backend());
     b.swaps++;
     b.up = true;
+    recover_later_locked(st);
+    // 换引擎时所有程序都打不了字，平时几毫秒
+    const auto ms = [](auto a, auto z) { return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(z - a).count()); };
+    if (const auto t2 = std::chrono::steady_clock::now(); ms(t0, t2) >= 200) platform_slow_swap(ms(t0, t1), ms(t1, t2));
     // 换上的这一份之后又有改动、还要再准备一遍：等那一遍的结果
     if (std::exchange(b.announce, false) && !b.again && st->core->events) st->core->events->post(SUZU_EVENT_DEPLOY_SUCCEEDED, nullptr, "auto");
 }
@@ -308,6 +339,11 @@ void shutdown(RimeCoreState * st) {
     }
     if (t.joinable()) t.join();
     if (b.sync_worker.joinable()) b.sync_worker.join();
+    {
+        std::lock_guard<std::mutex> lk(st->rime_mu);
+        t = std::move(b.recover_worker);        // stopping 之后不会再起新的
+    }
+    if (t.joinable()) t.join();
     std::lock_guard<std::mutex> lk(st->rime_mu);
     for (RimeSessionState * s : b.sessions) s->hollow.reset();
     b.sessions.clear();
@@ -448,7 +484,7 @@ void settings_changed(RimeCoreState * st) {
 SuzuStatus start_sync(RimeCoreState * st, std::shared_ptr<UserSyncResult> result) {
     Backend & b = *st->hollow;
     std::lock_guard<std::mutex> lk(st->rime_mu);
-    if (!b.engine || b.stopping || b.syncing) return SUZU_E_NOT_READY;
+    if (!b.engine || b.stopping || b.syncing || b.recovering) return SUZU_E_NOT_READY;   // 自己的快照还没看过，不能先盖掉
     if (b.sync_worker.joinable()) b.sync_worker.join();
     if (!result) {
         result = std::make_shared<UserSyncResult>();
@@ -458,11 +494,22 @@ SuzuStatus start_sync(RimeCoreState * st, std::shared_ptr<UserSyncResult> result
     b.sync_worker = std::thread([st, &b, result] {
         const std::string & ud = st->core->user_data_dir;
         settings::backup_config_files(ud);
-        bool ok = false;
+        // 读写同步目录时不持锁，免得网盘慢时打不了字
+        std::optional<SyncJob> job;
         {
             std::lock_guard<std::mutex> hold(st->rime_mu);
-            for (RimeSessionState * s : b.sessions) if (s->hollow) s->hollow->settle();   // 刚上屏的词也要带上
-            ok = b.engine && b.engine->sync(sync::sync_dir(ud), sync::installation_id(ud));
+            if (b.engine) job = b.engine->begin_sync(sync::sync_dir(ud), sync::installation_id(ud));
+        }
+        bool ok = false;
+        if (job) {
+            read_peers(*job);
+            {
+                std::lock_guard<std::mutex> hold(st->rime_mu);
+                for (RimeSessionState * s : b.sessions) if (s->hollow) s->hollow->settle();   // 刚上屏的词也要带上
+                if (b.engine) b.engine->merge_peers(*job);
+                else job->ok = false;
+            }
+            ok = write_own(*job);
         }
         b.syncing = false;
         result->status.store(ok ? SUZU_OK : SUZU_E_IO);

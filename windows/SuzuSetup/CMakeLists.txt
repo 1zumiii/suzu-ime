@@ -2,6 +2,7 @@
 add_executable(SuzuSetup WIN32
   src/main.cpp
   src/tip_install.cpp
+  src/swap_dir.cpp
   ../SuzuServer/src/server_lifecycle.cpp
   src/SuzuSetup.manifest
 )
@@ -17,6 +18,7 @@ endif()
 add_executable(suzu_win_setup_unit_tests
   tests/setup_unit_tests.cpp
   src/tip_install.cpp
+  src/swap_dir.cpp
 )
 target_compile_features(suzu_win_setup_unit_tests PRIVATE cxx_std_17)
 target_include_directories(suzu_win_setup_unit_tests PRIVATE src)

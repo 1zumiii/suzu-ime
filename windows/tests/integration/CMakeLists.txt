@@ -12,6 +12,22 @@ target_link_libraries(win_ipc_client
 if(MSVC)
   target_compile_options(win_ipc_client PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()
+# 首键测试：服务从零启动时按键的去向，由 run_integration_tests.ps1 调用
+add_executable(win_first_key_test first_key_test.cpp ../../SuzuTIP/src/ipc_session_client.cpp)
+target_compile_features(win_first_key_test PRIVATE cxx_std_17)
+target_include_directories(win_first_key_test PRIVATE ../../SuzuTIP/src)
+target_link_libraries(win_first_key_test PRIVATE suzu_win_pipe suzu_win_protocol advapi32 user32)
+if(MSVC)
+  target_compile_options(win_first_key_test PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
+endif()
+# 不丢字测试：真实 TIP 加会丢键的宿主，由 run_integration_tests.ps1 调用
+add_executable(win_strict_host_test strict_host_test.cpp)
+target_compile_features(win_strict_host_test PRIVATE cxx_std_17)
+target_include_directories(win_strict_host_test PRIVATE ../../SuzuTIP/src)
+target_link_libraries(win_strict_host_test PRIVATE user32 ole32 uuid advapi32)
+if(MSVC)
+  target_compile_options(win_strict_host_test PRIVATE /utf-8 /EHsc /W3)
+endif()
 add_executable(win_render_test
   render_test.cpp
   ../../SuzuTIP/src/candidate_window.cpp

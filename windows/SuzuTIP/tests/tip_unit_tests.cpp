@@ -652,6 +652,28 @@ void TestCursorSwapHelpers() {
   EXPECT(suzu::win::tip::IsHan(0x4F60) && !suzu::win::tip::IsHan('a') && !suzu::win::tip::IsHan(0x3042));
 }
 
+// 服务没起来时一直在打字（装机、重启服务），服务一起来就要能接上，不能等拉长了的重试间隔。
+void TestClientReconnectsSoonAfterServerStarts() {
+  const std::wstring pipe =
+      L"\\\\.\\pipe\\Suzu.TipUnitTest." + std::to_wstring(GetCurrentProcessId()) + L".late";
+  IpcSessionClient client(pipe);
+  suzu::win::protocol::SnapshotResponse snap;
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+  while (std::chrono::steady_clock::now() < until) {
+    EXPECT(!client.ProcessKey('a', 0, snap));
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  FakeServer fake(pipe);
+  const auto t0 = std::chrono::steady_clock::now();
+  long long ms = 0;
+  while (!client.ProcessKey('a', 0, snap) && ms < 5000) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+  }
+  std::cout << "reconnected " << ms << " ms after the server started\n";
+  EXPECT(ms < 600);
+}
+
 void TestClientBackoffAndFocusGeneration() {
   IpcSessionClient client(L"\\\\.\\pipe\\Suzu.NonExistent.TipUnitTest.9999");
   EXPECT(!client.IsConnected());
@@ -850,6 +872,7 @@ int main() {
   TestPreeditCaretIsUtf16();
   TestKeyFlowCompositionTerminated();
   TestLayoutTranslationFallback();
+  TestClientReconnectsSoonAfterServerStarts();
   TestClientBackoffAndFocusGeneration();
   TestClientRestoreWithoutKey();
   TestClientDetectsDeadServerWithoutKey();

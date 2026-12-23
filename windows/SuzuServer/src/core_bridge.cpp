@@ -1,5 +1,7 @@
 ﻿#include "core_bridge.h"
 
+#include "appearance_store.h"
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -208,6 +210,9 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   cfg.distribution_code_name = "SuzuWindows";
   cfg.distribution_version = info.core_version ? info.core_version : "0.1.0";
 
+  // 旧版单独存的每页候选数先并进核心的设置，核心启动时就读到
+  (void)server::ApplyPageSize(user_utf8, mgmt_api_.settings_write_json, mgmt_api_.string_free);
+
   SuzuCore* core = nullptr;
   const SuzuStatus st = api->create(&cfg, &core);
   if (st != SUZU_OK || core == nullptr) {
@@ -220,8 +225,8 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
     return false;
   }
 
-  // Wait briefly for initial deploy to finish so immediate keystrokes work.
-  for (int i = 0; i < 200; ++i) {
+  // 等第一份词库索引建好再开放按键管道，慢机器上要几秒。提前开放只会让每个键都等到超时。
+  for (int i = 0; i < 1000; ++i) {
     if (api->deploy_state(core) != SUZU_DEPLOY_RUNNING) {
       break;
     }

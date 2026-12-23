@@ -90,6 +90,7 @@ target_link_libraries(suzu_win_tip_skin_tests
   PRIVATE
     suzu_win_pipe
     suzu_win_skin
+    suzu_render_core
     ole32
     user32
     d2d1

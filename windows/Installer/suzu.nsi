@@ -295,36 +295,42 @@ Section "Install"
   SetOutPath "$PLUGINSDIR"
   File "${STAGE}\SuzuSetup.exe"
 
-  DetailPrint "正在停止 Suzu 服务…"
-  !insertmacro SetupStep 'stop "$INSTDIR"' "无法停止正在运行的 Suzu 服务。"
-  DetailPrint "正在清理旧版本…"
-  !insertmacro SetupStep 'migrate "$INSTDIR"' "无法卸载旧版 Suzu（MSI 安装包）。"
-
-  DetailPrint "正在安装文件…"
+  ; 旧服务照常打字：先把新文件解压到 next，建好词库索引，最后停一下服务、改名换上
+  ExecWait '"$PLUGINSDIR\SuzuSetup.exe" clean "$INSTDIR"'
+  DetailPrint "正在解压文件…"
   SetDetailsPrint none
   SetOverwrite on
-  ; 整个替换这两个目录：新版删掉的文件不会残留
-  RMDir /r "$INSTDIR\settings"
-  RMDir /r "$INSTDIR\share"
-  ; 2.3 及以前随包的 librime，新引擎不用
-  Delete "$INSTDIR\rime.dll"
-  SetOutPath "$INSTDIR"
+  SetOutPath "$INSTDIR\next"
   File "${STAGE}\*.exe"
   File "${STAGE}\*.dll"
-  SetOutPath "$INSTDIR\settings"
+  SetOutPath "$INSTDIR\next\settings"
   File /r "${STAGE}\settings\*"
-  SetOutPath "$INSTDIR\share"
+  SetOutPath "$INSTDIR\next\share"
   File /r "${STAGE}\share\*"
   ; TIP 只放副本，宿主实际加载的 tip\<arch>\SuzuTIP.dll 由 SuzuSetup 替换（可能正被占用）
-  SetOutPath "$INSTDIR\payload\x64"
+  SetOutPath "$INSTDIR\next\payload\x64"
   File "${STAGE}\x64\SuzuTIP.dll"
-  SetOutPath "$INSTDIR\payload\x86"
+  SetOutPath "$INSTDIR\next\payload\x86"
   File "${STAGE}\x86\SuzuTIP.dll"
-  SetOutPath "$INSTDIR"
+  SetOutPath "$PLUGINSDIR"   ; 当前目录在 next 里时改不了名
   SetDetailsPrint both
 
-  DetailPrint "正在注册输入法…"
+  DetailPrint "正在准备词库…"
+  ExecWait '"$PLUGINSDIR\SuzuSetup.exe" prepare "$INSTDIR"'
+
+  DetailPrint "正在换上新版…"
+  !insertmacro SetupStep 'stop "$INSTDIR"' "无法停止正在运行的 Suzu 服务。"
+  !insertmacro SetupStep 'migrate "$INSTDIR"' "无法卸载旧版 Suzu（MSI 安装包）。"
+  !insertmacro SetupStep 'swap "$INSTDIR"' "有文件正被占用，没有换上新版，原来的版本未改动。"
   !insertmacro SetupStep 'install "$INSTDIR"' "无法注册 Suzu 输入法。"
+  !insertmacro SetupStep 'finish' "无法完成安装。"
+  ExecWait '"$PLUGINSDIR\SuzuSetup.exe" start "$INSTDIR"'
+  SetOutPath "$INSTDIR"
+
+  DetailPrint "正在完成安装…"
+  ExecWait '"$PLUGINSDIR\SuzuSetup.exe" clean "$INSTDIR"'
+  ; 2.3 及以前随包的 librime，新引擎不用
+  Delete "$INSTDIR\rime.dll"
 
   ; 旧版的同步走局域网，留了一条防火墙规则，现在用不到了
   nsExec::Exec 'netsh advfirewall firewall delete rule name="${FW_RULE}"'
@@ -349,9 +355,6 @@ Section "Install"
   IntFmt $1 "0x%08X" $1
   WriteRegDWORD HKLM "${UNINST_KEY}" "EstimatedSize" $1
 
-  DetailPrint "正在启动 Suzu…"
-  !insertmacro SetupStep 'finish' "无法完成安装。"
-  Exec '"$WINDIR\explorer.exe" "$INSTDIR\SuzuServer.exe"'
   Call DownloadModels
   SetRebootFlag false
 SectionEnd

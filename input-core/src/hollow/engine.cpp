@@ -146,6 +146,14 @@ std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::str
     return a;
 }
 
+bool prebuild_index(const std::string & user_dir, const std::string & shared_dir, const std::string & installed_dir) {
+    set_source_alias(shared_dir, installed_dir);
+    std::vector<config::Source> watch;
+    std::vector<std::string> notes;
+    std::string err;
+    return load_assets(user_dir, shared_dir, Overrides::All, &watch, &notes, &err) != nullptr;
+}
+
 namespace {
 
 bool find_word(const WordIndex & w, WordIndex::Range r, std::string_view rest, const std::string & text) {
@@ -230,7 +238,6 @@ void Engine::import_legacy() {
     const std::string mark = file("legacy_import.tsv");
     auto done = read_marks(mark);
     bool changed = false;
-    std::vector<std::string> lost;
     for (const auto & [name, prefix] : dicts()) {
         const std::string sig = legacy_signature(assets_->user_dir, name);
         if (sig.empty() || done[name] == sig) continue;
@@ -240,7 +247,7 @@ void Engine::import_legacy() {
         // 有文件正被占用：先用读得出的，另记一笔，下次启动再读。没读全之前不反复并入，免得每次启动都把冷下来的词抬热
         const std::string now = old->unreadable ? sig + ":partial" : sig;
         if (done[name] == now) continue;
-        if (old->damaged) lost.push_back(name);
+        if (old->damaged) lost_.push_back(name);
         core_.words().merge(old->entries, old->tick);
         if (!core_.words().saved()) continue;
         imported_ += old->entries.size();
@@ -249,61 +256,106 @@ void Engine::import_legacy() {
         changed = true;
     }
     if (changed) write_marks(mark, done);
-    recover(lost);
 }
 
 // 同步目录里有本机自己的快照（Rime 的同步与备份、本引擎的同步都写在那里）。刚导入的旧词库不全、用户词是空的，
-// 或者快照比用户词还新，说明丢过数据：从快照补回来。平时只看一眼文件头
-void Engine::recover(const std::vector<std::string> & lost) {
-    const std::string id = sync::installation_id(assets_->user_dir);
-    if (id.empty()) return;
-    const uint64_t tick = core_.words().tick();
+// 或者快照比用户词还新，说明丢过数据：从快照补回来。平时只看一眼文件头。
+// 丢数据只会发生在引擎没开着的时候，每个词典看过一次就够，换引擎时不再看
+Recovery Engine::plan_recovery(std::set<std::string> & seen) {
+    Recovery r{assets_->user_dir, core_.words().tick(), {}};
+    if (!core_.words().persistent()) return r;
     for (const auto & [name, prefix] : dicts()) {
-        const fs::path path = fs::u8path(sync::sync_dir(assets_->user_dir)) / fs::u8path(id) / fs::u8path(name + ".userdb.txt");
-        std::error_code ec;
-        if (!fs::is_regular_file(path, ec)) continue;
-        bool empty = true;
-        const bool english = !prefix.empty();
-        core_.words().each([&](const WordKey & k, const UserWords::Record &) { if ((k.code[0] == '/') == english) empty = false; });
-        if (!empty && snapshot_tick(path.u8string()) <= tick && std::find(lost.begin(), lost.end(), name) == lost.end()) continue;
-        const LegacyWords w = parse_snapshot(read_file(path), prefix);
-        if (w.damaged || w.entries.empty()) continue;
-        core_.words().merge(w.entries, w.tick);
-        imported_ += w.entries.size();
+        bool wanted = std::find(lost_.begin(), lost_.end(), name) != lost_.end();
+        if (!seen.insert(name).second && !wanted) continue;
+        if (!wanted) {
+            wanted = true;
+            const bool english = !prefix.empty();
+            core_.words().each([&](const WordKey & k, const UserWords::Record &) { if ((k.code[0] == '/') == english) wanted = false; });
+        }
+        r.dicts.push_back({name, prefix, wanted, {}});
+    }
+    lost_.clear();
+    return r;
+}
+
+void read_snapshots(Recovery & r) {
+    const std::string id = sync::installation_id(r.user_dir);
+    if (id.empty()) return;
+    const fs::path dir = fs::u8path(sync::sync_dir(r.user_dir)) / fs::u8path(id);
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) return;      // 连不上时只等这一次
+    for (auto & d : r.dicts) {
+        const fs::path path = dir / fs::u8path(d.name + ".userdb.txt");
+        if (!fs::is_regular_file(path, ec) || (!d.wanted && snapshot_tick(path.u8string()) <= r.tick)) continue;
+        d.found = parse_snapshot(read_file(path), d.prefix);
     }
 }
 
-bool Engine::sync(const std::string & sync_dir, const std::string & own_id) {
+void Engine::recover(const Recovery & r) {
+    for (const auto & d : r.dicts) {
+        if (d.found.damaged || d.found.entries.empty()) continue;
+        core_.words().merge(d.found.entries, d.found.tick);
+        imported_ += d.found.entries.size();
+    }
+}
+
+std::optional<SyncJob> Engine::begin_sync(const std::string & sync_dir, const std::string & own_id) {
     // 用户词文件用不了时，内存里的不全：不能拿它覆盖本机的快照
-    if (own_id.empty() || !core_.words().persistent()) return false;
+    if (own_id.empty() || !core_.words().persistent()) return std::nullopt;
+    SyncJob job;
+    job.sync_dir = sync_dir;
+    job.own_id = own_id;
+    job.marks_file = file("sync_merged.tsv");
+    job.marks = read_marks(job.marks_file);
+    job.tick = core_.words().tick();
+    for (const auto & [name, prefix] : dicts()) job.dicts.push_back({name, prefix, {}, {}});
+    return job;
+}
+
+// 别的设备的快照留在同步目录里，每份只并入一次：再并一次会把已经冷下来的词又抬高。
+// 特征是内容的哈希与并入后的时刻。用户词的时刻比它还早，说明词库被清空或换回了旧的，要重新并入
+void read_peers(SyncJob & job) {
     std::error_code ec;
-    const fs::path root = fs::u8path(sync_dir);
-    // 别的设备的快照留在同步目录里，每份只并入一次：再并一次会把已经冷下来的词又抬高。
-    // 特征是内容的哈希与并入后的时刻。用户词的时刻比它还早，说明词库被清空或换回了旧的，要重新并入
-    const std::string mark = file("sync_merged.tsv");
-    auto done = read_marks(mark);
-    bool ok = true, changed = false;
-    for (const auto & [name, prefix] : dicts()) {
-        const std::string leaf = name + ".userdb.txt";
-        for (const auto & d : fs::directory_iterator(root, ec)) {
-            if (d.path().filename().u8string() == own_id) continue;
+    for (auto & dict : job.dicts) {
+        const std::string leaf = dict.name + ".userdb.txt";
+        for (const auto & d : fs::directory_iterator(fs::u8path(job.sync_dir), ec)) {
+            const std::string peer = d.path().filename().u8string();
+            if (peer == job.own_id) continue;
             const fs::path f = d.path() / fs::u8path(leaf);
             if (!fs::is_regular_file(f, ec)) continue;
             const std::string text = read_file(f), hash = std::to_string(hash64(text.data(), text.size())) + ":";
-            std::string & seen = done[d.path().filename().u8string() + "/" + leaf];
-            if (seen.compare(0, hash.size(), hash) == 0 &&
-                std::strtoull(seen.c_str() + hash.size(), nullptr, 10) <= core_.words().tick()) continue;
-            const LegacyWords w = parse_snapshot(text, prefix);
-            if (w.damaged) { ok = false; continue; }   // 别的设备照常并入，但要让用户知道没有同步完整
-            core_.words().merge(w.entries, w.tick);
-            if (!core_.words().saved()) continue;
-            seen = hash + std::to_string(core_.words().tick());
-            changed = true;
+            const std::string mark = peer + "/" + leaf;
+            const auto seen = job.marks.find(mark);
+            if (seen != job.marks.end() && seen->second.compare(0, hash.size(), hash) == 0 &&
+                std::strtoull(seen->second.c_str() + hash.size(), nullptr, 10) <= job.tick) continue;
+            LegacyWords w = parse_snapshot(text, dict.prefix);
+            if (w.damaged) { job.ok = false; continue; }   // 别的设备照常并入，但要让用户知道没有同步完整
+            dict.peers.push_back({mark, hash, std::move(w)});
         }
-        ok = write_file((root / fs::u8path(own_id) / fs::u8path(leaf)).u8string(), write_snapshot(core_.words(), name, own_id, prefix)) && ok;
     }
-    if (changed) write_marks(mark, done);
-    return ok && core_.words().saved();
+}
+
+void Engine::merge_peers(SyncJob & job) {
+    // 等着读快照时换过引擎，用户词文件可能用不了了：不能写出不全的
+    if (!core_.words().persistent()) { job.ok = false; return; }
+    for (auto & dict : job.dicts) {
+        for (const auto & p : dict.peers) {
+            core_.words().merge(p.words.entries, p.words.tick);
+            if (!core_.words().saved()) continue;
+            job.marks[p.mark] = p.hash + std::to_string(core_.words().tick());
+            job.changed = true;
+        }
+        dict.own = write_snapshot(core_.words(), dict.name, job.own_id, dict.prefix);
+    }
+    job.ok = job.ok && core_.words().saved();
+}
+
+bool write_own(SyncJob & job) {
+    const fs::path dir = fs::u8path(job.sync_dir) / fs::u8path(job.own_id);
+    for (const auto & d : job.dicts)
+        if (!d.own.empty()) job.ok = write_file((dir / fs::u8path(d.name + ".userdb.txt")).u8string(), d.own) && job.ok;
+    if (job.changed) write_marks(job.marks_file, job.marks);
+    return job.ok;
 }
 
 namespace {

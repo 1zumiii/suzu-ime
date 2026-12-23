@@ -47,6 +47,9 @@ struct CacheName {
 };
 CacheName cache_name(const std::string & dir, const std::string & what, const SectionFile::Format & f,
                      const std::vector<std::string> & sources, uint64_t salt = 0);
+// 安装前预建索引用：词库还在暂存目录 from 里，编号按装好后的目录 to 算，装好后就能直接用。
+// 只在专门预建的进程里、开始读词库之前设一次
+void set_source_alias(const std::string & from, const std::string & to);
 bool make_cache_dir(const CacheName & c);
 void drop_stale(const CacheName & c);       // 删同一组来源的旧文件；还被占用的下次再删
 

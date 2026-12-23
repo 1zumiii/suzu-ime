@@ -11,7 +11,7 @@
 //   suzu_win_key_contract_test <rime_llm.dll 所在目录> <共享数据目录> <工作目录>
 // 工作目录里放用户目录与部署结果，首次运行要编译词库，较慢；之后复用。
 // 可选第 4 个参数：真实用户目录（如 %LOCALAPPDATA%\Suzu\rime）。从中复制设置页与手写的配置补丁
-// （suzu_settings.yaml、suzu_appearance.yaml、*.custom.yaml）到工作目录再部署，用来核对用户改过的
+// （suzu_settings.yaml、*.custom.yaml）到工作目录再部署，用来核对用户改过的
 // 快捷键；只读取真实目录，不写入。随包默认配置与用户配置请用不同的工作目录。
 
 #include <windows.h>
@@ -153,7 +153,7 @@ class Harness {
     const std::wstring logs = work + L"\\log";
     for (const auto& d : {work, user, state, logs}) CreateDirectoryW(d.c_str(), nullptr);
     if (!real_user.empty()) {
-      for (const wchar_t* pattern : {L"suzu_settings.yaml", L"suzu_appearance.yaml", L"*.custom.yaml"}) {
+      for (const wchar_t* pattern : {L"suzu_settings.yaml", L"*.custom.yaml"}) {
         WIN32_FIND_DATAW fd;
         HANDLE h = FindFirstFileW((real_user + L"\\" + pattern).c_str(), &fd);
         if (h == INVALID_HANDLE_VALUE) continue;

@@ -4,11 +4,14 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "input/session.h"
+#include "hollow/legacy_words.h"
 #include "config/loader.h"
 #include "logic/ai_backend.h"
 #include "logic/shared.h"
@@ -46,10 +49,41 @@ enum class Overrides {
 // notes 收到不影响使用、但该让用户知道的问题（例如某个补丁文件写错了）
 std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::string & shared_dir, Overrides how,
                                     std::vector<config::Source> * watch, std::vector<std::string> * notes, std::string * err);
+// 见 suzu_prebuild_index
+bool prebuild_index(const std::string & user_dir, const std::string & shared_dir, const std::string & installed_dir);
 // 先写临时文件再换上
 bool write_file(const std::string & path, const std::string & text);
 // 词典里有没有这个词。code 是不带空格的全拼
 bool has_word(const WordIndex & words, const std::string & code, const std::string & text);
+
+// 同步目录可能在网盘或已经断开的网络位置上，看一眼就要等几十秒。所以碰它的都分成几步：
+// Engine 的方法持有 rime_mu 时调用，只读写内存和用户目录；其余几个函数碰同步目录，不能持锁调用。
+
+// 从本机自己的快照补回丢失的用户词
+struct Recovery {
+    struct Dict {
+        std::string name, prefix;
+        bool wanted;             // 用户词是空的，或刚导入的旧词库不全：不管快照新不新都要
+        LegacyWords found;
+    };
+    std::string user_dir;
+    uint64_t tick = 0;
+    std::vector<Dict> dicts;
+};
+void read_snapshots(Recovery & r);
+
+// 与别的设备的快照同步：并入它们的，再写出自己的
+struct SyncJob {
+    struct Peer { std::string mark, hash; LegacyWords words; };
+    struct Dict { std::string name, prefix; std::vector<Peer> peers; std::string own; };
+    std::string sync_dir, own_id, marks_file;
+    std::map<std::string, std::string> marks;
+    uint64_t tick = 0;
+    std::vector<Dict> dicts;
+    bool ok = true, changed = false;
+};
+void read_peers(SyncJob & job);
+bool write_own(SyncJob & job);
 
 class Engine {
 public:
@@ -65,8 +99,12 @@ public:
     void keep(const std::string & option, bool value);
     // 旧用户词库自上次导入后有变化时并入
     void import_legacy();
-    // 设备同步：并入别的设备的快照，再写出自己的
-    bool sync(const std::string & sync_dir, const std::string & own_id);
+    // 还没看过快照的词典，看过的记进 seen；都看过了时 dicts 为空
+    Recovery plan_recovery(std::set<std::string> & seen);
+    void recover(const Recovery & r);
+    // 依次是 begin_sync、read_peers、merge_peers、write_own。不能同步时为空
+    std::optional<SyncJob> begin_sync(const std::string & sync_dir, const std::string & own_id);
+    void merge_peers(SyncJob & job);
     // 手机端的用户词典管理页。name 见 dicts()，拼音词典之外的名字都不认；返回词条数，失败为 -1
     std::vector<std::pair<std::string, std::string>> dicts() const;   // 词典名与它的词在读音前的标记
     bool backup(const std::string & name, const std::string & path, const std::string & own_id) const;   // 写一份快照
@@ -78,13 +116,13 @@ public:
 
 private:
     std::string file(const std::string & name) const;
-    void recover(const std::vector<std::string> & lost);      // lost：这次导入的旧词库不全的词典
     std::shared_ptr<const Assets> assets_;
     logic::SessionState & state_;
     logic::AiBackend * ai_;
     Core core_;
     std::map<std::string, bool> kept_;
     size_t imported_ = 0, skipped_ = 0;
+    std::vector<std::string> lost_;                            // 这次导入的旧词库不全的词典
     std::string error_;
 };
 

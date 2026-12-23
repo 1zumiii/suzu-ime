@@ -46,6 +46,8 @@ constexpr uint32_t kHandshakeTimeoutMs = 500;
 constexpr uint32_t kKeyTimeoutMs = 200;
 constexpr uint32_t kMinBackoffMs = 100;
 constexpr uint32_t kMaxBackoffMs = 5000;
+// 服务还没起来（管道不存在）时试一次很便宜，不拉长间隔：装机、重启服务后按键要马上能用。
+constexpr uint32_t kNoServerRetryMs = 250;
 constexpr uint64_t kAutoLaunchCooldownMs = 5000;
 
 bool IsCurrentProcessElevated() noexcept {
@@ -305,6 +307,10 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
       return false;
     }
     HandleTransportFailure(now_ms);
+    if (conn_st == TransportStatus::kConnectFailed) {
+      next_retry_ms_ = now_ms + kNoServerRetryMs;
+      backoff_ms_ = kMinBackoffMs;
+    }
     return false;
   }
 

@@ -145,6 +145,10 @@ typedef enum SuzuDeployState {
 SUZU_CORE_API SuzuStatus suzu_core_deploy(SuzuCore *core, bool full_check);
 /* 显式重建词库索引。日常配置更新仍用 suzu_core_deploy，结果沿用部署事件。 */
 SUZU_CORE_API SuzuStatus suzu_core_rebuild_index(SuzuCore *core);
+/* 预建词库索引：安装程序换上新版之前，在单独的进程里调用，不需要 SuzuCore。
+ * shared_dir 是新版现在所在的共享目录，installed_dir 是它装好后的位置。只写索引文件，不动用户的设置与词库；
+ * 与正在运行的旧版互不影响。失败时照常安装，首次启动再建。 */
+SUZU_CORE_API SuzuStatus suzu_prebuild_index(const char *user_dir, const char *shared_dir, const char *installed_dir);
 SUZU_CORE_API SuzuDeployState suzu_core_deploy_state(SuzuCore *core);
 
 /* 同步用户词库与用户数据（对应“同步”菜单）。SUZU_OK 只表示已启动，

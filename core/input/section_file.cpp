@@ -119,6 +119,15 @@ bool SectionFile::write(const std::string & path) const {
 
 std::string CacheName::path() const { return (fs::u8path(dir) / name).u8string(); }
 
+namespace {
+std::string alias_from, alias_to;
+}
+
+void set_source_alias(const std::string & from, const std::string & to) {
+    alias_from = from;
+    alias_to = to;
+}
+
 CacheName cache_name(const std::string & dir, const std::string & what, const SectionFile::Format & f,
                      const std::vector<std::string> & sources, uint64_t salt) {
     uint64_t which = hash64(&salt, sizeof salt), state = hash64(&f.version, sizeof f.version);
@@ -132,7 +141,9 @@ CacheName cache_name(const std::string & dir, const std::string & what, const Se
         const uint64_t size = fs::file_size(p, e1);
         const auto time = fs::last_write_time(p, e2).time_since_epoch().count();
         const uint64_t stat[2] = {e1 ? ~uint64_t{0} : size, e2 ? 0 : static_cast<uint64_t>(time)};
-        which = hash64(s.c_str(), s.size() + 1, which);
+        const bool aliased = !alias_from.empty() && s.compare(0, alias_from.size(), alias_from) == 0;
+        const std::string at = aliased ? alias_to + s.substr(alias_from.size()) : s;
+        which = hash64(at.c_str(), at.size() + 1, which);
         state = hash64(stat, sizeof stat, state);
     }
     const std::string prefix = what + "-" + hex(which) + "-";

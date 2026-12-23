@@ -107,6 +107,40 @@ void TestInstallHold(const std::filesystem::path& dir) {
   fs::remove_all(dir);
 }}  // namespace
 
+int g_page_size_writes = 0;
+std::string g_page_size_change;
+SuzuStatus FakeSettingsWrite(const char* user_dir, const char* changes, char**) {
+  ++g_page_size_writes;
+  g_page_size_change = changes;
+  std::ofstream(std::filesystem::u8path(user_dir) / "suzu_settings.yaml", std::ios::binary) << "patch:\n  \"menu/page_size\": 7\n";
+  return SUZU_OK;
+}
+
+// 每页候选数归输入核心：变了才写它的设置（核心才需要重新加载），旧版单独放它的文件删掉
+void TestPageSize(const std::filesystem::path& dir) {
+  using suzu::win::server::ApplyPageSize;
+  const std::string user = dir.u8string();
+  { std::ofstream(dir / "suzu_appearance.yaml") << "patch:\n  menu/page_size: 7\n"; }
+  Check(ApplyPageSize(user, FakeSettingsWrite, nullptr), "page size change is applied");
+  Check(g_page_size_change == "{\"menu/page_size\":7}", "page size goes to the core settings");
+  Check(!std::filesystem::exists(dir / "suzu_appearance.yaml"), "old page size file is removed");
+  Check(!ApplyPageSize(user, FakeSettingsWrite, nullptr) && g_page_size_writes == 1, "same page size is not written again");
+}
+
+// 旧版外观第一次被改写前留一份原样的
+void TestAppearanceBackup(const std::filesystem::path& dir) {
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  std::filesystem::create_directories(dir);
+  const std::string user = dir.u8string(), old = "{\"font_size\":20,\"border_width\":2}";
+  { std::ofstream(dir / "suzu_appearance.json", std::ios::binary) << old; }
+  std::string res;
+  Check(suzu::win::server::WriteAppearanceJson(user, "{\"font_size\":18}", res) == 0, "old appearance rewritten");
+  Check(ReadAll(dir / "suzu_appearance.v1.json") == old, "old appearance backed up");
+  Check(suzu::win::server::WriteAppearanceJson(user, "{\"font_size\":14}", res) == 0, "new appearance rewritten");
+  Check(ReadAll(dir / "suzu_appearance.v1.json") == old, "backup is written once");
+}
+
 void TestAppearanceStore(const std::filesystem::path& dir) {
   using suzu::win::server::ReadAppearanceJson;
   using suzu::win::server::WriteAppearanceJson;
@@ -127,8 +161,7 @@ void TestAppearanceStore(const std::filesystem::path& dir) {
   std::string saved = ReadAppearanceJson(user);
   Check(saved.find("\"layout\":\"vertical\"") != std::string::npos, "layout saved");
   Check(saved.find("\"item_height\":24") != std::string::npos, "missing keys get defaults");
-  Check(ReadAll(dir / "suzu_appearance.yaml").find("menu/page_size: 7") != std::string::npos,
-        "page size yaml");
+  TestPageSize(dir);
 
   Check(WriteAppearanceJson(user, "{\"theme\":\"custom\",\"color_text\":\"#a1b2c3\","
                                   "\"font_family\":\"\u9739\u96f3\u5b8b\",\"corner_radius\":0,"
@@ -488,6 +521,7 @@ int wmain(int argc, wchar_t** argv) {
   TestInstallHold(scratch / L"hold");
   TestDefaultThemeMark(scratch / L"default-theme");
   TestAppearanceStore(scratch / L"appearance");
+  TestAppearanceBackup(scratch / L"appearance");
   TestDeviceSyncUtil();
   TestSkinCodec(scratch / L"skin-codec");
   TestSkinStore(scratch / L"skin-store");

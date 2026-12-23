@@ -2,6 +2,7 @@
 
 #include "dicts/dict_pack.h"
 #include "runtime/engine.h"
+#include "runtime/log.h"
 #include "settings/grammar.h"
 #include "settings/settings.h"
 
@@ -17,5 +18,8 @@ void platform_prepare(const std::string & user_dir, const std::string & shared_d
 }
 
 void platform_lexicon_changed() { suzu::shared_engine().refresh_lexicon(); }   // AI 候选生成用的那份一起换
+void platform_slow_swap(int release_ms, int open_ms) {
+    suzu::log_event("engine swap slow: release=%d ms open=%d ms", release_ms, open_ms);
+}
 
 }  // namespace suzu::input::hollow

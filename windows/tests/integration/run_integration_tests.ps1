@@ -186,6 +186,40 @@ try {
   & $clientX86 $inPipe1 $ctlPipe1
   if ($LASTEXITCODE -ne 0) { throw "x86 IPC client failed with $LASTEXITCODE" }
 
+  Write-Host "3b. First key: typing while a brand-new server starts with no index..."
+  $fkTest = Join-Path $X64BuildDir "tests\integration\win_first_key_test.exe"
+  $fkPipe = "\\.\pipe\Suzu.Test.$tag.InFirst"
+  $fkOut = Join-Path $WorkDir "first_key.txt"
+  $fk = Start-Process -FilePath $fkTest -ArgumentList @($fkPipe, "6000", "600") -PassThru -NoNewWindow -RedirectStandardOutput $fkOut
+  $null = $fk.Handle
+  $srvFk = Start-TestServer -InputPipe $fkPipe -ControlPipe "\\.\pipe\Suzu.Test.$tag.CtlFirst" -MutexName "Local\SuzuTestMutex.$tag.First" `
+    -DataDir (Join-Path $WorkDir "data_first") -ReadyEventName "Local\SuzuReady.$tag.F" -StopEventName "Local\SuzuStop.$tag.F" `
+    -SharedDataDir $(if ($StageDir) { Join-Path $StageDir "share" } else { "" }) -LogFile (Join-Path $WorkDir "srv_first.log")
+  if (-not $fk.WaitForExit(12000)) { try { $fk.Kill() } catch {}; throw "first key test timed out" }
+  $fk.Refresh()
+  Write-Host "   $((Get-Content $fkOut -Raw).Trim())"
+  Stop-TestServer $srvFk
+  if ($fk.ExitCode -ne 0) { throw "first key test failed with $($fk.ExitCode)" }
+
+  Write-Host "3c. No lost keys: strict host while the server stalls or restarts mid-word..."
+  if ($StageDir) {
+    $stTip = (Resolve-Path (Join-Path $X64BuildDir "SuzuTIP\SuzuTIP.dll")).ProviderPath
+    $stExe = Join-Path $X64BuildDir "tests\integration\win_strict_host_test.exe"
+    $stSrv = @()
+    foreach ($n in 1, 2) {
+      $stSrv += Start-TestServer -InputPipe "\\.\pipe\Suzu.Test.$tag.Strict$n" -ControlPipe "\\.\pipe\Suzu.Test.$tag.StrictCtl$n" `
+        -MutexName "Local\SuzuTestMutex.$tag.Strict$n" -DataDir (Join-Path $WorkDir "data_strict$n") `
+        -ReadyEventName "Local\SuzuReady.$tag.S$n" -StopEventName "Local\SuzuStop.$tag.S$n" `
+        -SharedDataDir (Join-Path $StageDir "share") -LogFile (Join-Path $WorkDir "srv_strict$n.log")
+    }
+    try {
+      & $stExe $stTip $stSrv[0].Proc.Id "\\.\pipe\Suzu.Test.$tag.Strict1" "\\.\pipe\Suzu.Test.$tag.Strict2"
+      if ($LASTEXITCODE -ne 0) { throw "strict host test failed with $LASTEXITCODE" }
+    } finally {
+      foreach ($s in $stSrv) { if (-not $s.Proc.HasExited) { $s.Stop.Set() | Out-Null; if (-not $s.Proc.WaitForExit(3000)) { $s.Proc.Kill() } } }
+    }
+  }
+
   $inst1 = (& $clientX64 $inPipe1 --print-instance).Trim()
   if (-not $inst1) { throw "Failed to query primary server instance ID" }
 

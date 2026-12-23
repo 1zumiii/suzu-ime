@@ -7,5 +7,6 @@ namespace suzu::input::hollow {
 void platform_start(const std::string & user_dir);                                      // 启动时，建 installation.yaml 之前
 void platform_prepare(const std::string & user_dir, const std::string & shared_dir);    // 每次合并配置之前
 void platform_lexicon_changed();                                                        // 换上了另一份合并词库
+void platform_slow_swap(int release_ms, int open_ms);                                    // 换引擎用了很久：记一笔
 
 }  // namespace suzu::input::hollow
