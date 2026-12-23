@@ -181,7 +181,7 @@ class TextService final : public ITfTextInputProcessorEx,
   // 当前焦点是否密码框。获得焦点时没读到字段类型的，在这里补读一次。
   bool IsSecureFocus(ITfContext* context);
   // 把一个按下的键发给服务，并把结果（组字、候选、上屏、中英状态）落到宿主。返回 Rime 是否
-  // 处理了这个键；服务不可用时返回 false，仍显示的组字收掉。OnKeyDown 与空闲组合键共用。
+  // 处理了这个键；服务不可用时返回 false，仍显示的组字收掉。OnKeyDown 与组合键共用。
   bool SendKeyToServer(ITfContext* context, const KeyStateInput& ks,
                        const TranslatedKey& tk, bool* delivered = nullptr);
   // OnTestKeyUp 与 OnKeyUp 共用：单按 Shift 在先到的回调里切换中英文，返回是否吞掉。

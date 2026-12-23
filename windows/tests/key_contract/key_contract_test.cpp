@@ -94,7 +94,7 @@ const char* StateName(State s) {
   return "?";
 }
 
-// 空闲时的 Ctrl/Alt 组合键（KeyFlow::IsIdleChord）不靠预测：TIP 在先到的回调里把键发给 Rime，
+// Ctrl/Alt 组合键（KeyFlow::IsChord）不靠预测：TIP 在先到的回调里把键发给 Rime，
 // 按 Rime 的结果吞或放行，所以“吞不吞”天然一致，只检查 Rime 拒绝时有没有副作用。
 // 为防 Rime 把应用的常用快捷键也吃掉，随包配置下另外核对这几个键在空闲时必须被 Rime 拒绝。
 const char* const kAppShortcuts[] = {"A", "C", "V", "X", "Z", "Y", "S"};
@@ -119,16 +119,6 @@ struct KnownGap {
   const char* why;
 };
 const KnownGap kKnownGaps[] = {
-    // 组字中 Ctrl / Alt / Ctrl+Shift 组合键。Rime 只处理少数键（删词 Ctrl+D、隐藏 Ctrl+X、降频
-    // Ctrl+J、Ctrl+数字、Ctrl+Enter/Backspace/Left/Right/Del、Alt+Left/Right、Ctrl+Shift+3/4/Enter），
-    // 其余（Ctrl+A/C/V/Z 等）拒绝。TIP 组字时一律声明吞掉。删词等快捷键可在设置页改绑，
-    // 所以不能在 TIP 里写死一张表，需要按实际生效的配置得出（待定）。
-    {State::kComposingZh, "Ctrl", nullptr, "严格宿主", "故障", "组字中常用快捷键被吞（Ctrl+A/C/V 等）"},
-    {State::kComposingZh, "Alt", nullptr, "严格宿主", "故障", "同上，Alt 组合键"},
-    {State::kComposingZh, "Ctrl+Shift", nullptr, "严格宿主", "故障", "同上，Ctrl+Shift 组合键"},
-    {State::kComposingZhAsciiPunct, "Ctrl", nullptr, "严格宿主", "故障", "同上（英文标点状态）"},
-    {State::kComposingZhAsciiPunct, "Alt", nullptr, "严格宿主", "故障", "同上（英文标点状态）"},
-    {State::kComposingZhAsciiPunct, "Ctrl+Shift", nullptr, "严格宿主", "故障", "同上（英文标点状态）"},
     // 英文标点状态下组字时按标点：Rime 先上屏候选，再把标点交给应用（拒绝但有副作用）。
     // 普通宿主里得到“候选+标点”，严格宿主里标点丢失。
     {State::kComposingZhAsciiPunct, "-", nullptr, "严格宿主", "故障", "英文标点状态组字后按标点，标点丢失"},
@@ -419,8 +409,8 @@ int wmain(int argc, wchar_t** argv) {
           }
         }
         const protocol::SnapshotResponse before = h.last();
-        // 空闲组合键：TIP 发给 Rime 后按结果吞键，声明结果就是 after.handled，下面再补上。
-        const bool ask = flow.IsIdleChord(ks, tk);
+        // 组合键：TIP 发给 Rime 后按结果吞键，声明结果就是 after.handled，下面再补上。
+        const bool ask = flow.IsChord(ks, tk);
         bool claim = ask ? false : flow.TestKeyDown(ks, tk);
 
         protocol::SnapshotResponse after;

@@ -302,9 +302,24 @@ void TestKeyFlowShiftTap() {
   EXPECT(flow.OnKeyUp(a_up, ++t, ++now) == SU::kPass);
 }
 
-// 空闲时的 Ctrl/Alt 组合键（issue #8）：不在 TIP 里猜 key_binder 绑了什么，先到的回调发给
+// Ctrl/Alt 组合键（issue #8）：不在 TIP 里猜 key_binder 绑了什么，先到的回调发给
 // Rime，按结果吞或放行；同一次按下的后一个回调只报告结果，不再发。
-void TestKeyFlowIdleChord() {
+void TestKeyFlowRefusedChord() {
+  using RC = KeyFlow::RefusedChord;
+  for (const uint32_t vk : {uint32_t{'A'}, uint32_t{'V'}, uint32_t{'X'}, uint32_t{'Y'}, uint32_t{VK_HOME}, uint32_t{VK_END}}) {
+    EXPECT(KeyFlow::OnRefusedChord(Key(vk, false, true)) == RC::kCancelThenPass);
+    EXPECT(KeyFlow::OnRefusedChord(Key(vk)) == RC::kKeep);
+  }
+  EXPECT(KeyFlow::OnRefusedChord(Key('Z', false, true)) == RC::kCancelOnly);
+  EXPECT(KeyFlow::OnRefusedChord(Key('Z', true, true)) == RC::kCancelThenPass);  // 重做
+  EXPECT(KeyFlow::OnRefusedChord(Key('C', false, true)) == RC::kKeep);
+  EXPECT(KeyFlow::OnRefusedChord(Key('S', false, true)) == RC::kKeep);
+  KeyStateInput altgr_a = Key('A', false, true);
+  altgr_a.alt = true;
+  EXPECT(KeyFlow::OnRefusedChord(altgr_a) == RC::kKeep);
+}
+
+void TestKeyFlowChord() {
   using CD = KeyFlow::ChordDown;
   // Ctrl+Shift+3 在美式布局下是 '#' 加 Shift|Control，对应 key_binder 的 Control+Shift+numbersign。
   const KeyStateInput ctrl_shift_3 = Key('3', true, true);
@@ -322,10 +337,10 @@ void TestKeyFlowIdleChord() {
     flow.OnSnapshot(false, ascii);
     // 纯预测仍不声明吞掉：是否吞由 Rime 的实际结果决定。
     EXPECT(!flow.TestKeyDown(ctrl_shift_3, t3));
-    EXPECT(flow.IsIdleChord(ctrl_shift_3, t3));
-    EXPECT(flow.IsIdleChord(ctrl_grave, tg));
+    EXPECT(flow.IsChord(ctrl_shift_3, t3));
+    EXPECT(flow.IsChord(ctrl_grave, tg));
     const KeyStateInput ctrl_c = Key('C', false, true);
-    EXPECT(flow.IsIdleChord(ctrl_c, TranslateVirtualKey(ctrl_c)));
+    EXPECT(flow.IsChord(ctrl_c, TranslateVirtualKey(ctrl_c)));
 
     // OnTestKeyDown 先到：发给 Rime；Rime 处理了（切换中英标点）。
     EXPECT(flow.OnChordDown(ctrl_shift_3, t3, 100, 10000) == CD::kSend);
@@ -339,9 +354,8 @@ void TestKeyFlowIdleChord() {
     flow.OnSnapshot(true, ascii);
     EXPECT(flow.OnChordDown(ctrl_grave, tg, 200, 10201) == CD::kDone);
     EXPECT(flow.chord_eaten());
-    // 组字中不走这条路，由 TestKeyDown 照旧声明吞掉。
-    EXPECT(!flow.IsIdleChord(ctrl_grave, tg));
-    EXPECT(flow.OnChordDown(ctrl_grave, tg, 300, 10300) == CD::kNone);
+    // 组字中同样先问 Rime，不预先声明吞掉。
+    EXPECT(flow.OnChordDown(ctrl_grave, tg, 300, 10300) == CD::kSend);
     flow.OnSnapshot(false, ascii);
 
     // Ctrl+C：Rime 拒绝，交给应用；后一个回调也不吞。
@@ -370,7 +384,7 @@ void TestKeyFlowIdleChord() {
     const KeyStateInput f4 = Key(VK_F4);
     const TranslatedKey tf4 = TranslateVirtualKey(f4);
     EXPECT(tf4.valid && tf4.keycode == 0xFFC1 && tf4.modifiers == 0);
-    EXPECT(flow.IsIdleChord(f4, tf4));
+    EXPECT(flow.IsChord(f4, tf4));
     EXPECT(flow.OnChordDown(f4, tf4, 504, 10504) == CD::kSend);
     KeyStateInput ctrl_f5 = Key(VK_F5, false, true);
     EXPECT(TranslateVirtualKey(ctrl_f5).keycode == 0xFFC2);
@@ -883,7 +897,8 @@ int main() {
   TestKeyFlowCapsDown();
   TestKeyFlowCapsResync();
   TestKeyFlowShiftTap();
-  TestKeyFlowIdleChord();
+  TestKeyFlowRefusedChord();
+  TestKeyFlowChord();
   TestHostCapabilitiesByToken();
   TestToastAnchor();
   TestCursorSwapHelpers();

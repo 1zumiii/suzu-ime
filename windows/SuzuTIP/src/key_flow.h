@@ -15,7 +15,7 @@ namespace suzu::win::tip {
 // 程序不同，OnTestKeyUp 之后不一定有 OnKeyUp，Shift 按下也不一定送到。所以单按
 // Shift 的判定不依赖看到 Shift 按下，切换在 OnTestKeyUp 与 OnKeyUp 中先到的那个里
 // 做，同一次松开的后一个回调只报告同样的结果（与小狼毫 WeaselTSF 的做法一致）。
-// Caps Lock 按下、空闲时的 Ctrl/Alt 组合键同理（见 OnCapsDown、OnChordDown）。
+// Caps Lock 按下、Ctrl/Alt 组合键同理（见 OnCapsDown、OnChordDown）。
 class KeyFlow {
  public:
   // True for Shift/Ctrl/Alt/Win/CapsLock and similar keys that are never
@@ -30,7 +30,7 @@ class KeyFlow {
   // chord, so a later Shift release knows whether it was a lone tap.
   bool TestKeyDown(const KeyStateInput& ks, const TranslatedKey& tk) noexcept;
 
-  // 空闲（不在组字，中文、英文都算）时带 Ctrl 或 Alt 的键，以及任何时候的 F1～F12。随包 default.yaml 的 key_binder 有
+  // 带 Ctrl 或 Alt 的键（组字中也算），以及 F1～F12。随包 default.yaml 的 key_binder 有
   // when: always 的开关（Ctrl+Shift+3 中英标点、Ctrl+Shift+4 简繁），switcher 有 Ctrl+` 方案选单，
   // 用户还能在设置页或 *.custom.yaml 里改绑。TIP 不知道生效的配置绑了哪些键，不能写死一张表，
   // 而 TestKeyDown 只看本地状态答不出来。所以和 Caps 按下一样：在 OnTestKeyDown 与 OnKeyDown 中
@@ -38,7 +38,7 @@ class KeyFlow {
   // 同样的结果。测试结果就是 Rime 的实际结果，不会先声明吞掉再回“未处理”（issue #3），
   // Ctrl+C/V/A/Z 等 Rime 不处理的键照旧交给应用。
   enum class ChordDown {
-    kNone,  // 不是空闲组合键：按 TestKeyDown 的结果处理
+    kNone,  // 不是组合键：按 TestKeyDown 的结果处理
     kSend,  // 调用方把键发给 Rime，再 SetChordEaten(Rime 是否处理了)
     kDone,  // 这次按下已发过：回报 chord_eaten()
   };
@@ -46,10 +46,19 @@ class KeyFlow {
   // now_ms 是单调时钟，让判重最多持续 1 秒。
   ChordDown OnChordDown(const KeyStateInput& ks, const TranslatedKey& tk,
                         uint32_t event_time, uint64_t now_ms) noexcept;
-  // 只判断这个键是否属于空闲组合键（无副作用，供按键契约测试用）。
-  bool IsIdleChord(const KeyStateInput& ks, const TranslatedKey& tk) const noexcept;
+  // 只判断这个键是否属于组合键（无副作用，供按键契约测试用）。
+  bool IsChord(const KeyStateInput& ks, const TranslatedKey& tk) const noexcept;
   void SetChordEaten(bool eaten) noexcept { chord_eaten_ = eaten; }
   bool chord_eaten() const noexcept { return chord_eaten_; }
+
+  // 组字中 Rime 不处理的组合键。会改选区或文字的键，要先结束组字再交给应用：否则应用全选后，
+  // 退格仍归 Rime，写回剩下的拼音时会把选中的已上屏文字一起替换掉。
+  enum class RefusedChord {
+    kKeep,            // 不动选区和文字（复制、保存等）：组字留着，交给应用
+    kCancelThenPass,  // 取消组字，再交给应用
+    kCancelOnly,      // 撤销：正在打的拼音就是最近一步，取消它就够了，不交给应用
+  };
+  static RefusedChord OnRefusedChord(const KeyStateInput& ks) noexcept;
 
   // Shift 按下（自动重复不算）。按住超过 kShiftTapMs，或期间用过鼠标（Shift+点击、拖选），
   // 松开时都不切换，与 Mac 端一致。鼠标不经过按键回调，由调用方查了告诉 OnKeyUp。
@@ -149,7 +158,7 @@ class KeyFlow {
   bool caps_eaten_ = false;
   uint64_t caps_ignore_until_ms_ = 0;
   bool caps_resynced_ = false;
-  // 最近一次发给 Rime 的空闲组合键按下（判重）与 Rime 对它的处理结果。
+  // 最近一次发给 Rime 的组合键按下（判重）与 Rime 对它的处理结果。
   bool chord_handled_ = false;
   uint32_t chord_vk_ = 0;
   uint32_t chord_time_ = 0;

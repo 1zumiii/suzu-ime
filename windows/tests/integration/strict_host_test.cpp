@@ -52,15 +52,28 @@ static void Key(char c, bool strict) {
   BOOL t = FALSE, d = FALSE; ULONGLONG a = GetTickCount64();
   g_sink->OnTestKeyDown(g_ctx, vk, lp, &t); if (t) g_sink->OnKeyDown(g_ctx, vk, lp, &d);
   if (t) g_claimed = true;
-  if (!t || (!strict && !d)) SendMessageW(g_edit, WM_CHAR, c, lp);
+  if (!t || (!strict && !d)) SendMessageW(g_edit, c == '\b' ? WM_KEYDOWN : WM_CHAR, c, lp);  // 富文本框在 WM_KEYDOWN 里处理退格
   (void)a;
   BOOL u; g_sink->OnTestKeyUp(g_ctx, vk, lp | 0xC0000000, &u); if (u) g_sink->OnKeyUp(g_ctx, vk, lp | 0xC0000000, &u); Pump(30);
 }
 static void Esc() { BOOL t = 0, d; LPARAM lp = 1 | (1 << 16); g_sink->OnTestKeyDown(g_ctx, VK_ESCAPE, lp, &t); if (t) g_sink->OnKeyDown(g_ctx, VK_ESCAPE, lp, &d); Pump(50); }
+// Ctrl+字母。输入法放行后由宿主执行：全选、粘贴一个“贴”、撤销（这里当作清空）
+static void Ctrl(char c, bool strict) {
+  BYTE old[256], ks[256]; GetKeyboardState(old); memcpy(ks, old, 256); ks[VK_CONTROL] = ks[VK_LCONTROL] = 0x80; SetKeyboardState(ks);
+  const LPARAM lp = 1 | (MapVirtualKeyW(c, 0) << 16); BOOL t = FALSE, d = FALSE;
+  g_sink->OnTestKeyDown(g_ctx, c, lp, &t); if (t) g_sink->OnKeyDown(g_ctx, c, lp, &d);
+  SetKeyboardState(old);
+  if (!t || (!strict && !d)) {
+    if (c == 'A') SendMessageW(g_edit, EM_SETSEL, 0, -1);
+    if (c == 'V') SendMessageW(g_edit, EM_REPLACESEL, TRUE, (LPARAM)L"贴");
+    if (c == 'Z') SetWindowTextW(g_edit, L"");
+  }
+  Pump(30);
+}
 static int g_bad; static std::wstring g_want;
 static void Case(const char* name, const wchar_t* want) { Pump(600); SetWindowTextW(g_edit, L""); Pump(50); printf("  %s：", name); g_want = want; }
 // 组字里的空格只是显示用
-static void Done() { std::wstring s; for (wchar_t c : Text()) if (c != L' ' && c != L'\r') s += c; const bool ok = s == g_want; if (!ok) g_bad++; printf("[%ls]%s\n", s.c_str(), ok ? "" : "  失败"); }
+static void Done() { std::wstring s; for (wchar_t c : Text()) if (c != L' ' && c != L'\r') s += c; const bool ok = s == g_want; if (!ok) g_bad++; char u[1024]{}; WideCharToMultiByte(CP_UTF8, 0, s.c_str(), -1, u, 1023, 0, 0); printf("[%s]%s\n", u, ok ? "" : "  失败"); }
 int wmain(int argc, wchar_t** argv) {
   setvbuf(stdout, 0, _IONBF, 0);
   if (argc < 5) return 87;
@@ -68,7 +81,7 @@ int wmain(int argc, wchar_t** argv) {
   const DWORD pid = _wtoi(argv[2]); g_pipe = argv[3];
   g_srv = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
   g_sus = (NtFn)GetProcAddress(GetModuleHandleW(L"ntdll"), "NtSuspendProcess"); g_res = (NtFn)GetProcAddress(GetModuleHandleW(L"ntdll"), "NtResumeProcess");
-  CreateThread(0, 0, [](LPVOID) -> DWORD { Sleep(25000); g_res(g_srv); g_res(g_srv); puts("看门狗：超时退出"); ExitProcess(9); }, 0, 0, 0);
+  CreateThread(0, 0, [](LPVOID) -> DWORD { Sleep(35000); g_res(g_srv); g_res(g_srv); puts("看门狗：超时退出"); ExitProcess(9); }, 0, 0, 0);
   HMODULE m = LoadLibraryW(argv[1]); IUnknown* f = 0; DWORD ck;   // 只在本进程内用指定的输入法 DLL，不动系统注册
   auto gco = (HRESULT(STDAPICALLTYPE*)(REFCLSID, REFIID, void**))GetProcAddress(m, "DllGetClassObject");
   gco(kTip, IID_IUnknown, (void**)&f); CoRegisterClassObject(kTip, f, CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE, &ck);
@@ -99,6 +112,14 @@ int wmain(int argc, wchar_t** argv) {
     g_sus(g_srv); Key('m', strict); Key('a', strict); g_res(g_srv); Done();
     Case("卡住时按 Esc 仍是取消", L"");
     Key('n', strict); Key('i', strict); g_sus(g_srv); Esc(); g_res(g_srv); Done();
+  }
+  for (const bool strict : {true, false}) {
+    printf(strict ? "  会丢键的宿主，打字中按快捷键\n" : "  普通宿主，打字中按快捷键\n");
+    auto typed = [&](const char* name, const wchar_t* want) { Case(name, want); SetWindowTextW(g_edit, L"已上屏"); SendMessageW(g_edit, EM_SETSEL, 3, 3); Key('n', strict); Key('i', strict); };
+    typed("全选后退格，全部删掉", L""); Ctrl('A', strict); CHARRANGE sel{}; SendMessageW(g_edit, EM_EXGETSEL, 0, (LPARAM)&sel); printf("选中 %ld～%ld，", sel.cpMin, sel.cpMax); Key('\b', strict); Done(); Esc();
+    typed("粘贴，拼音取消", L"已上屏贴"); Ctrl('V', strict); Done(); Esc();
+    typed("撤销，只取消拼音", L"已上屏"); Ctrl('Z', strict); Done(); Esc();
+    typed("复制，拼音还在", L"已上屏ni"); Ctrl('C', strict); Done(); Esc();
   }
   Case("打到一半时服务重启，接着打", L"nihao");
   Key('n', true); Key('i', true);

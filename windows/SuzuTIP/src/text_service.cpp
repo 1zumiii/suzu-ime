@@ -619,7 +619,7 @@ STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
 }
 
 // OnTestKeyDown only decides; TSF may call it several times for one key, or not
-// follow it with OnKeyDown. 例外是 Caps Lock 按下与空闲时的 Ctrl/Alt 组合键：
+// follow it with OnKeyDown. 例外是 Caps Lock 按下与 Ctrl/Alt 组合键：
 // 它们在 OnTestKeyDown 与 OnKeyDown 中先到的那个里发给服务，后到的只报告结果。
 STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
                                         WPARAM wparam,
@@ -668,7 +668,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
       key_flow_.MarkCapsResynced();
       SendCapsLock(context, 0);
     }
-    // 空闲时的 Ctrl/Alt 组合键：先到的回调发给 Rime，Rime 处理了才吞（见 KeyFlow::OnChordDown）。
+    // Ctrl/Alt 组合键：先到的回调发给 Rime，Rime 处理了才吞（见 KeyFlow::OnChordDown）。
     switch (key_flow_.OnChordDown(ks, tk, static_cast<uint32_t>(GetMessageTime()), GetTickCount64())) {
       case KeyFlow::ChordDown::kSend:
         key_flow_.SetChordEaten(SendKeyToServer(context, ks, tk));
@@ -744,7 +744,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
       key_flow_.MarkCapsResynced();
       SendCapsLock(context, 0);
     }
-    // 空闲时的 Ctrl/Alt 组合键：先到的回调发给 Rime，Rime 处理了才吞（见 KeyFlow::OnChordDown）。
+    // Ctrl/Alt 组合键：先到的回调发给 Rime，Rime 处理了才吞（见 KeyFlow::OnChordDown）。
     switch (key_flow_.OnChordDown(ks, tk, static_cast<uint32_t>(GetMessageTime()), GetTickCount64())) {
       case KeyFlow::ChordDown::kSend:
         key_flow_.SetChordEaten(SendKeyToServer(context, ks, tk));
@@ -870,6 +870,22 @@ bool TextService::SendKeyToServer(ITfContext* context, const KeyStateInput& ks,
     }
     key_flow_.OnSnapshot(false, key_flow_.ascii_mode());
     return false;
+  }
+
+  // 应用要拿这个组合键去改选区或文字：先结束组字（见 KeyFlow::OnRefusedChord）。
+  if (!snap.handled && snap.composing && snap.commit_text.empty()) {
+    const KeyFlow::RefusedChord refused = KeyFlow::OnRefusedChord(ks);
+    if (refused != KeyFlow::RefusedChord::kKeep) {
+      key_flow_.OnSnapshot(true, snap.ascii_mode);
+      protocol::SnapshotResponse cleared;
+      if (ipc_client_.SendCommand(kCmdClearComposition, 0, cleared)) {
+        key_flow_.OnSnapshot(false, cleared.ascii_mode);
+      } else {
+        key_flow_.OnCompositionTerminated();  // 下一个键之前再清
+      }
+      ApplySnapshot(context, protocol::SnapshotResponse{});
+      return refused == KeyFlow::RefusedChord::kCancelOnly;
+    }
   }
 
   key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
