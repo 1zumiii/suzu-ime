@@ -383,6 +383,37 @@ int Run(const fs::path& themes, const fs::path& temp) {
       CHECK(dark > 20);
     }
   }
+  // 用背景图的皮肤：提示框也画背景图，浅色字留在深色图上，不会变成白板
+  {
+    static const unsigned char kNavy[] = {  // 8×8 的 #101850
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x08, 0x08, 0x02, 0x00, 0x00, 0x00, 0x4b, 0x6d, 0x29,
+        0xdc, 0x00, 0x00, 0x00, 0x11, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x10, 0x90, 0x08, 0xc0,
+        0x8a, 0x18, 0x86, 0x96, 0x04, 0x00, 0xa9, 0x6d, 0x1e, 0x01, 0xa2, 0xf6, 0xff, 0x6e, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+    fs::create_directories(temp / "skins");
+    std::ofstream(temp / "skins" / "navy.png", std::ios::binary)
+        .write(reinterpret_cast<const char*>(kNavy), sizeof(kNavy));
+    WriteText(temp / "suzu_appearance.json", R"({"theme":"custom","color_panel_bg":"#FFFFFF","color_text":"#FAFAFA",
+      "background_image":"navy.png","background_fit":"fill"})");
+    CandidateRenderer r(user, cache);
+    int navy = 0, light = 0;
+    for (int tries = 0; tries < 100 && navy == 0; ++tries) {  // 图片在后台解码
+      CHECK(r.Draw(*surface, 30 + tries, {144, 2, 3840}, {}) && read(30 + tries, px, l));
+      navy = light = 0;
+      for (size_t i = 0; i < px.size(); i += 4) {
+        navy += px[i + 3] == 255 && px[i] == 0x50 && px[i + 1] == 0x18 && px[i + 2] == 0x10;
+        light += px[i + 3] == 255 && px[i] > 200 && px[i + 1] > 200 && px[i + 2] > 200;
+      }
+      MSG msg;
+      while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+      if (navy == 0) Sleep(10);
+    }
+    Dump("toast_image", l.width, l.height, px.data());
+    const int area = static_cast<int>((l.width - l.left - l.right) * (l.height - l.top - l.bottom));
+    std::printf("toast image: navy %d light %d of %d\n", navy, light, area);
+    CHECK(navy > area / 2 && light > 20 && light < area / 4);
+  }
   // 中英提示的字在面板正中：两次绘制只有字不同，不同的像素就是笔画。
   // 没有整块底板的主题把提示画成选中卡片，字要随卡片一起抬起
   WriteText(scenes / "lifted.json", R"({"version":1,"name":"lifted","materials":{"a":{"base":"#305080"}},

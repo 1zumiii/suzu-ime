@@ -771,8 +771,7 @@ bool CandidateRenderer::DrawScene(double elapsed) {
 
 namespace {
 
-// 中英提示只有一个字，和底色太接近就换成黑或白。候选字是照用户的背景图、挂件配的，
-// 提示框没有这些底图，照搬会出现白底白字。
+// 中英提示的字和底色太接近就换成黑或白：看不见提示，用户会以为输入法失效了。
 suzu::render::Rgba ReadableOn(const suzu::render::Rgba& text, const suzu::render::Rgba& bg) {
   if (bg.a < 128) return text;  // 底色主要取决于后面的窗口，判断不了
   const auto luminance = [](const suzu::render::Rgba& c) {
@@ -928,25 +927,35 @@ void CandidateRenderer::Render() {
           brush->SetColor(pal.bg);
           rt_->FillRoundedRectangle(
               D2D1::RoundedRect(D2D1::RectF(0, 0, w, h), radius, radius), brush);
-          brush->SetColor(pal.border);
-          rt_->DrawRoundedRectangle(
-              D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f),
-                                std::max(0.0f, radius - 0.5f),
-                                std::max(0.0f, radius - 0.5f)),
-              brush, 1.0f);
+          // 背景图和蒙版与候选框一样画：配色是照着它们选的，只画底色会出现白底白字
+          const bool image = ap.decorations_enabled && skin_.HasBackground();
+          if (image) {
+            PanelClip clip(d2d_, rt_, w, h, radius);
+            skin_.DrawBackground(rt_, ap, w, h, elapsed, s);
+          }
+          if (!image || ap.HasBorder() || ap.shadow_mode == ShadowMode::kSystem) {
+            brush->SetColor(pal.border);
+            rt_->DrawRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f),
+                                  std::max(0.0f, radius - 0.5f),
+                                  std::max(0.0f, radius - 0.5f)),
+                brush, 1.0f);
+          }
         }
         if (toast_layout_ != nullptr) {
           // 当作选中卡片画时，字随卡片一起抬起
           const float lift = scene && !toast_list_.commands.empty()
                                  ? suzu::render::SceneTextLift(*scene_, toast_list_.commands.front(), s) : 0.0f;
-          suzu::render::Rgba under = ToRgba(pal.bg);
-          if (scene) {
-            const SceneCanvas& c = *scene_canvas_;
-            const int x0 = static_cast<int>(c.frame.origin_x) + width_ / 4;
-            const int y0 = static_cast<int>(c.frame.origin_y - lift) + height_ / 4;
-            under = AverageColor(reinterpret_cast<const uint8_t*>(c.pixels.data()), c.frame.scene.width,
-                                 c.frame.scene.height, x0, y0, x0 + width_ / 2, y0 + height_ / 2);
+          // 底画完先落到位图上，按实际画出来的颜色判断字看不看得清
+          suzu::render::Rgba under{0, 0, 0, 0};
+          if (SUCCEEDED(rt_->EndDraw())) {
+            GdiFlush();
+            const int x0 = margin_left_ + width_ / 4;
+            const int y0 = margin_top_ + height_ / 4 - static_cast<int>(lift);
+            under = AverageColor(static_cast<const uint8_t*>(bits_), full_w, full_h, x0, y0,
+                                 x0 + width_ / 2, y0 + height_ / 2);
           }
+          rt_->BeginDraw();
           brush->SetColor(ToD2D(ReadableOn(toast_chinese_ ? toast_colors.preedit : toast_colors.text, under)));
           rt_->DrawTextLayout(D2D1::Point2F(std::round(toast_x_), std::round(toast_y_ - lift)),
                               toast_layout_, brush,
