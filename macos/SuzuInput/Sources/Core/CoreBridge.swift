@@ -260,9 +260,8 @@ final class CoreHandle: @unchecked Sendable {
     }
     nonisolated(unsafe) private static var signalTarget = SignalTarget()
     private static let signalLock = NSLock()
-    nonisolated(unsafe) private static var signalSource: (any DispatchSourceSignal)?
 
-    /// 把本核心设为 SIGTERM 时要标记的核心。
+    /// 把本核心设为 SIGTERM 时要标记的核心
     func becomeSignalTarget() {
         CoreHandle.signalLock.withLock {
             CoreHandle.signalTarget = SignalTarget(raw: raw, api: api)
@@ -275,23 +274,10 @@ final class CoreHandle: @unchecked Sendable {
         }
     }
 
-    /// 安装 SIGTERM 处理（进程内只装一次），并把本核心设为要标记的核心。
-    @discardableResult
-    func handleSIGTERM() -> any DispatchSourceSignal {
-        becomeSignalTarget()
-        return CoreHandle.signalLock.withLock {
-            if let source = CoreHandle.signalSource { return source }
-            let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
-            signal(SIGTERM, SIG_IGN)
-            source.setEventHandler {
-                let target = CoreHandle.signalLock.withLock { CoreHandle.signalTarget }
-                if let raw = target.raw, let api = target.api { api.pointee.suzu_core_mark_planned_exit(raw) }
-                _exit(EXIT_SUCCESS)
-            }
-            source.activate()
-            CoreHandle.signalSource = source
-            return source
-        }
+    /// 进程即将退出（收到 SIGTERM）：标记当前核心是按计划退出，不算崩溃。可在任何线程调用
+    static func markPlannedExit() {
+        let target = signalLock.withLock { signalTarget }
+        if let raw = target.raw, let api = target.api { api.pointee.suzu_core_mark_planned_exit(raw) }
     }
 }
 

@@ -2,7 +2,7 @@
 # Suzu macOS 客户端开发期安装脚本：
 # 1. 优先使用固定本地开发证书签名（避免 ad-hoc 重签改变 cdhash 导致辅助功能 AX 授权失效）；
 # 2. 同目录原子换包（ditto -> .Suzu.app.new -> 签名校验 -> mv 换入 Suzu.app）；
-# 3. 与正式版 postinstall 共用 stop_or_swap.sh：进程能在进程内换核心就不结束；否则结束进程，由系统按需拉起。
+# 3. 与正式版 postinstall 共用 stop_or_swap.sh：进程能在进程内换新就不结束；否则结束进程，由系统按需拉起。
 #    不切换输入源：跨进程 TISSelectInputSource 从键盘布局切入输入法会让 IMK 停止送键（rime/squirrel#1162）。
 #
 # 用法：
@@ -93,10 +93,10 @@ if ! mv "$STAGE_APP" "$DST_APP"; then
 fi
 rm -rf "$BACKUP_APP"
 
-echo "[4/4] 换核心或结束旧进程（不切换输入源，不手动 open）..."
+echo "[4/4] 在进程内换新或结束旧进程（不切换输入源，不手动 open）..."
 killall SuzuSettings 2>/dev/null || true
 "$DST_APP/Contents/Helpers/suzu-input-source" prebuild-index || true
-# 与正式版 postinstall 相同：能换核心就不结束进程；前端有改动时有序重启；读不到构建身份时不动进程
+# 与正式版 postinstall 相同：能在进程内换新就不结束进程；外壳有改动时有序重启；读不到构建身份时不动进程
 "$SCRIPT_DIR/stop_or_swap.sh"
 # 与正式版 postinstall 相同：把设置启动器放进“应用程序”
 "$DST_APP/Contents/Helpers/suzu-input-source" install-launcher || true

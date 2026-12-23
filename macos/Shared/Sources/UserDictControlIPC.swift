@@ -120,7 +120,8 @@ final class UserDictControlServer: @unchecked Sendable {
     static let shared = UserDictControlServer()
 
     private let queue = DispatchQueue(label: "izumiii.suzu.control.ipc", qos: .userInitiated)
-    private var listenFD: Int32 = -1
+    private let lock = NSLock()
+    private var listenFD: Int32 = -1   // 用 lock 保护
     private var started = false
     private var handler: (@Sendable (UserDictControlIPC.Request) -> UserDictControlIPC.Response)?
 
@@ -164,15 +165,28 @@ final class UserDictControlServer: @unchecked Sendable {
                 return
             }
 
-            self.listenFD = fd
+            self.lock.withLock { self.listenFD = fd }
             self.started = true
             self.acceptLoop()
         }
     }
 
+    /// 关掉套接字让阻塞的 accept 返回，等监听循环退出。换前端时先停旧的，新版才能在同一路径上监听
+    func stop() {
+        let fd = lock.withLock { let fd = listenFD; listenFD = -1; return fd }
+        if fd >= 0 {
+            shutdown(fd, SHUT_RDWR)
+            close(fd)
+        }
+        queue.sync {
+            started = false
+            handler = nil
+        }
+    }
+
     private func acceptLoop() {
-        while listenFD >= 0 {
-            let clientFD = accept(listenFD, nil, nil)
+        while case let fd = lock.withLock({ listenFD }), fd >= 0 {
+            let clientFD = accept(fd, nil, nil)
             if clientFD < 0 {
                 if errno == EINTR { continue }
                 break

@@ -3,14 +3,16 @@ import Carbon
 import InputMethodKit
 import os
 
-@objc(SuzuInputController)
+/// 一个输入会话。系统的 IMK 控制器在外壳里（macos/Shell/SuzuInputController.m），回调和菜单动作都转到这里。
+/// 不能用 @objc(...) 写死类名：升级时新旧两版在同一进程里，靠模块名区分
 @MainActor
-final class SuzuInputController: IMKInputController, @unchecked Sendable {
+final class SuzuInputController: NSObject, SuzuFrontendController {
     private nonisolated static let busyMessage = "AI 重排已暂停"
     private nonisolated static let signposter = OSSignposter(
         subsystem: "izumiii.suzu.inputmethod.Suzu",
         category: "performance"
     )
+    private let markStyle: SuzuMarkStyle
     weak var host: IMKTextInput?
     var appID: String?
     private var session: SessionHandle?
@@ -30,45 +32,35 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     let swapper = CursorSwapper()
     var caretObserver: CaretObserver?
 
-    override func activateServer(_ sender: Any!) {
-        super.activateServer(sender)
-        // IMK delivers these Objective-C callbacks on the input server's main run loop.
-        nonisolated(unsafe) let client = sender as? IMKTextInput
-        MainActor.assumeIsolated {
-            if let client { start(client) }
-        }
+    init(markStyle: @escaping SuzuMarkStyle) {
+        self.markStyle = markStyle
+        super.init()
     }
 
-    override func deactivateServer(_ sender: Any!) {
-        MainActor.assumeIsolated {
-            finish(commit: !secure && !IsSecureEventInputEnabled() && reader?.fieldIsSecure != true)
-        }
-        super.deactivateServer(sender)
+    func activate(withClient client: Any) {
+        if let client = client as? IMKTextInput { start(client) }
     }
 
-    override func inputControllerWillClose() {
-        MainActor.assumeIsolated { finish(commit: false) }
-        super.inputControllerWillClose()
+    func deactivate() {
+        finish(commit: !secure && !IsSecureEventInputEnabled() && reader?.fieldIsSecure != true)
     }
 
-    override func hidePalettes() {
-        MainActor.assumeIsolated {
-            if SuzuApp.active === self { SuzuApp.panel.hide() }
-            anchor = nil
-            statusMessage = nil
-            statusUntil = 0
-        }
+    func close() { finish(commit: false) }
+
+    func hidePalettes() {
+        if SuzuApp.active === self { SuzuApp.panel.hide() }
+        anchor = nil
+        statusMessage = nil
+        statusUntil = 0
     }
 
-    override func recognizedEvents(_ sender: Any!) -> Int {
-        Int(NSEvent.EventTypeMask([.keyDown, .flagsChanged, .leftMouseDown]).rawValue)
+    func recognizedEvents() -> UInt {
+        UInt(NSEvent.EventTypeMask([.keyDown, .flagsChanged, .leftMouseDown]).rawValue)
     }
 
-    override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
-        guard let event, let client = sender as? IMKTextInput else { return false }
-        nonisolated(unsafe) let callbackClient = client
-        nonisolated(unsafe) let callbackEvent = event
-        return MainActor.assumeIsolated { handleEvent(callbackEvent, in: callbackClient) }
+    func processEvent(_ event: NSEvent, client: Any) -> Bool {
+        guard let client = client as? IMKTextInput else { return false }
+        return handleEvent(event, in: client)
     }
 
     private func handleEvent(_ event: NSEvent, in client: IMKTextInput) -> Bool {
@@ -143,17 +135,9 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         return anyHandled
     }
 
-    override func commitComposition(_ sender: Any!) {
-        MainActor.assumeIsolated { run(SUZU_CMD_COMMIT_COMPOSITION) }
-    }
+    func commitComposition() { run(SUZU_CMD_COMMIT_COMPOSITION) }
 
-    override func menu() -> NSMenu! {
-        nonisolated(unsafe) var built: NSMenu?
-        MainActor.assumeIsolated { built = buildMenu() }
-        return built
-    }
-
-    private func buildMenu() -> NSMenu? {
+    func menu() -> NSMenu? {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
@@ -528,7 +512,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         inline.apply(commit: next.commitText, composition: composition,
                      insert: InlineDiag.insert(client, appID: appID, frontMarked: inline.marked?.text.utf16.count ?? 0, next: next),
                      mark: client.setMarkedText(_:selectionRange:replacementRange:)) { [weak self] style, range in
-            self?.mark(forStyle: style, at: range) as? [NSAttributedString.Key: Any]
+            self?.markStyle(style, range) as? [NSAttributedString.Key: Any]
         }
         Self.signposter.endInterval("inline_apply", inlineInterval)
         // 上屏：从冻结的基准在内存里接上，紧接着开始组字时上文也不会落空
@@ -675,10 +659,18 @@ enum SuzuApp {
     static var userDataURL: URL?
     /// 核心运行所在的版本目录；为 nil 时直接用应用包里的文件，不能在进程内换核心。
     static var runtime: CoreRuntime?
-    /// 当前核心的版本。换核心后与前端（Info.plist）的版本不同。
-    static var runningVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
     static weak var active: SuzuInputController?
-    static let panel = CandidatePanel()
+    private static var openPanel: CandidatePanel?
+    static var panel: CandidatePanel {
+        if let openPanel { return openPanel }
+        let made = CandidatePanel()
+        openPanel = made
+        return made
+    }
+    static func closePanel() {
+        openPanel?.shutdown()
+        openPanel = nil
+    }
     /// 功能开放时读取方案设置。关闭期间忽略已有的开启配置。
     static var cursorSwapEnabled: Bool {
         guard MacInputFeatures.cursorSwapAvailable else { return false }
@@ -743,13 +735,13 @@ enum SuzuApp {
     }
 
     static func observeHostChanges() {
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+        Subscriptions.add(NSWorkspace.shared.notificationCenter, forName: NSWorkspace.didActivateApplicationNotification,
                                                           object: nil, queue: .main) { _ in
             Task { @MainActor in
                 active?.endIfFrontmostChanged(to: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
             }
         }
-        DistributedNotificationCenter.default().addObserver(
+        Subscriptions.add(DistributedNotificationCenter.default(),
             forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
             object: nil, queue: .main
         ) { _ in
@@ -763,7 +755,7 @@ enum SuzuApp {
                 }
             }
         }
-        DistributedNotificationCenter.default().addObserver(
+        Subscriptions.add(DistributedNotificationCenter.default(),
             forName: SuzuNotifications.deploy,
             object: nil, queue: .main
         ) { note in
@@ -776,19 +768,19 @@ enum SuzuApp {
                 else { requestDeploy(fullCheck: true) }
             }
         }
-        DistributedNotificationCenter.default().addObserver(
+        Subscriptions.add(DistributedNotificationCenter.default(),
             forName: SuzuNotifications.sync,
             object: nil, queue: .main
         ) { _ in
             Task { @MainActor in requestSync() }
         }
-        DistributedNotificationCenter.default().addObserver(
+        Subscriptions.add(DistributedNotificationCenter.default(),
             forName: SuzuNotifications.settingsChanged,
             object: nil, queue: .main
         ) { _ in
             Task { @MainActor in reloadSettings() }
         }
-        DistributedNotificationCenter.default().addObserver(
+        Subscriptions.add(DistributedNotificationCenter.default(),
             forName: AppearanceSettings.changedNotification,
             object: nil, queue: .main
         ) { _ in

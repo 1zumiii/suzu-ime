@@ -132,6 +132,13 @@ final class CandidatePanel: NSPanel {
         if shadow, reshaped || frame.canvas != CGRect(origin: .zero, size: frame.box) { invalidateShadow() }
     }
 
+    /// 停用前端时调用，之后不再使用
+    func shutdown() {
+        hide()
+        clicks.close()
+        close()
+    }
+
     func hide() {
         orderOut(nil)
         clicks.orderOut(nil)

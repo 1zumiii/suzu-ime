@@ -20,8 +20,13 @@ struct CoreRuntime: Sendable, Equatable {
         let version: String
         let token: String
         let frontendABI: Int
-        /// 前端主程序的内容摘要（SuzuFrontendHash）。读不到时为 nil，按未知处理
+        /// 前端的标识（SuzuFrontendHash）。读不到时为 nil，按未知处理
         var frontendHash: String? = nil
+        /// 外壳的标识（SuzuShellHash）。没有外壳的旧版为 nil
+        var shellHash: String? = nil
+
+        /// 核心与前端都相同才算同一版
+        var buildKey: String { "\(token)/\(frontendHash ?? "")" }
     }
 
     static func bundleInfo(at bundleURL: URL) -> BundleInfo? {
@@ -36,8 +41,9 @@ struct CoreRuntime: Sendable, Equatable {
         guard let token = dict["SuzuCoreToken"] as? String, isValidToken(token),
               let version = dict["CFBundleShortVersionString"] as? String else { return nil }
         let abi = (dict["SuzuFrontendABI"] as? Int) ?? Int(dict["SuzuFrontendABI"] as? String ?? "") ?? 0
-        let frontend = (dict["SuzuFrontendHash"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        return BundleInfo(version: version, token: token, frontendABI: abi, frontendHash: frontend)
+        func hash(_ key: String) -> String? { (dict[key] as? String).flatMap { isValidToken($0) ? $0 : nil } }
+        return BundleInfo(version: version, token: token, frontendABI: abi,
+                          frontendHash: hash("SuzuFrontendHash"), shellHash: hash("SuzuShellHash"))
     }
 
     static func isValidToken(_ token: String) -> Bool {
@@ -58,13 +64,12 @@ struct CoreRuntime: Sendable, Equatable {
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         do {
             let contents = bundleURL.appendingPathComponent("Contents", isDirectory: true)
-            try clone(contents.appendingPathComponent("Frameworks"), to: staging.appendingPathComponent("Frameworks"))
+            let core = "Frameworks/libsuzu_input_core.dylib"
+            try fm.createDirectory(at: staging.appendingPathComponent("Frameworks"), withIntermediateDirectories: true)
+            try clone(contents.appendingPathComponent(core), to: staging.appendingPathComponent(core))
             let shared = contents.appendingPathComponent("SharedSupport")
             if fm.fileExists(atPath: shared.path) {
                 try clone(shared, to: staging.appendingPathComponent("SharedSupport"))
-            }
-            guard fm.fileExists(atPath: staging.appendingPathComponent("Frameworks/libsuzu_input_core.dylib").path) else {
-                throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: contents.path])
             }
             try Data().write(to: staging.appendingPathComponent(completeMarker))
             try? fm.removeItem(at: dest)
@@ -91,22 +96,26 @@ struct CoreRuntime: Sendable, Equatable {
         case restart(String)
         /// 读不到某一方的构建身份，不自动替换
         case unknown(String)
+        /// 前端没变，由前端自己换核心
         case swap(BundleInfo)
+        /// 前端变了，由外壳换上新前端，核心随之换新
+        case replaceFrontend(BundleInfo)
     }
 
     /// 升级请求到来时，判断能否在进程内换核心。只看版本信息。
     static func swapDecision(running: BundleInfo?, installed: BundleInfo?, swapCount: Int, swapLimit: Int,
-                             pending: Bool, failedTokens: Set<String>) -> SwapDecision {
+                             pending: Bool, failedBuilds: Set<String>) -> SwapDecision {
         guard let running, let installed else { return .restart("missing version info") }
         guard let runningFrontend = running.frontendHash, let installedFrontend = installed.frontendHash else {
             return .unknown("frontend hash unavailable")
         }
-        if installedFrontend != runningFrontend { return .restart("frontend changed") }
-        if installed.token == running.token { return .current }
+        if installed.shellHash != running.shellHash { return .restart("shell changed") }
+        if installed.buildKey == running.buildKey { return .current }
         if pending { return .restart("a swap is already pending") }
-        if installed.frontendABI != running.frontendABI { return .restart("frontend ABI changed") }
         if swapCount >= swapLimit { return .restart("swap limit reached") }
-        if failedTokens.contains(installed.token) { return .restart("this version failed to load before") }
+        if failedBuilds.contains(installed.buildKey) { return .restart("this version failed to load before") }
+        if installedFrontend != runningFrontend { return .replaceFrontend(installed) }
+        if installed.frontendABI != running.frontendABI { return .restart("frontend ABI changed") }
         return .swap(installed)
     }
 

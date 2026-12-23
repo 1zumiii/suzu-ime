@@ -54,7 +54,13 @@ final class SyncMacFinder: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         for t in leaving {
             if let link = t.link { link.close(down: false) } else { disconnect(t) }
         }
-        queue.asyncAfter(deadline: .now() + grace) { [self] in leaving.forEach(disconnect) }
+        queue.asyncAfter(deadline: .now() + grace) { [self] in
+            leaving.forEach(disconnect)
+            guard !active, manager === m else { return }   // 等待期间又打开了同步页
+            Array(targets.values).forEach(drop)
+            m.delegate = nil
+            manager = nil
+        }
     }
 
     private func scan() {

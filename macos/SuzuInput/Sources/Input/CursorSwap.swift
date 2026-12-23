@@ -5,20 +5,41 @@ import InputMethodKit
 /// 光标换词专用的辅助功能线程。所有会话共用这一条线程，同一时刻最多一个跨进程辅助功能调用在等宿主回复；
 /// 订阅、通知回调、读取、替换都在这里，主线程从不同步等宿主
 final class AXWorker: CaretExecutor, @unchecked Sendable {
-    static let shared = AXWorker()
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var current: AXWorker?
+    static var shared: AXWorker {
+        lock.withLock {
+            if let current { return current }
+            let made = AXWorker()
+            current = made
+            return made
+        }
+    }
 
+    /// 结束这条线程。已经排队的工作先做完；停用前端时调用
+    static func stopShared() {
+        guard let worker = lock.withLock({ let w = current; current = nil; return w }) else { return }
+        worker.run {
+            worker.flag.stopped = true
+            CFRunLoopStop(worker.loop)
+        }
+    }
+
+    private final class Flag: @unchecked Sendable { var stopped = false }   // 只在这条线程上读写
+    private let flag = Flag()
     private let loop: CFRunLoop
 
     private init() {
         final class Box: @unchecked Sendable { var loop: CFRunLoop? }
         let box = Box()
         let ready = DispatchSemaphore(value: 0)
+        let flag = self.flag
         let thread = Thread {
             box.loop = CFRunLoopGetCurrent()
             // 没有输入源时运行循环会立即返回，添加一个端口，使运行循环持续等待
             RunLoop.current.add(NSMachPort(), forMode: .default)
             ready.signal()
-            RunLoop.current.run()
+            while !flag.stopped { _ = RunLoop.current.run(mode: .default, before: .distantFuture) }
         }
         thread.name = "suzu.caret-ax"
         thread.qualityOfService = .userInitiated

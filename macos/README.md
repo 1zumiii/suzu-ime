@@ -36,7 +36,8 @@ macos/scripts/install_dev.sh              # 签名后装到 ~/Library/Input Meth
 | 路径 | 内容 |
 |---|---|
 | `CMakeLists.txt` | 顶层工程，构建 Suzu.app、内嵌的 SuzuSettings.app 和前端检查 |
-| `SuzuInput/` | 输入法 Suzu.app。`Sources/App` 是入口和辅助功能状态上报，`Sources/Core` 是 C ABI 的 Swift 封装，`Sources/Input` 是 IMK 控制器、键码转换、行内组字和宿主上文读取，`Sources/UI` 是候选窗 |
+| `Shell/` | 输入法主程序 Suzu.app 的外壳：登记输入法、转发 IMK 回调、更换前端。`SuzuFrontendAPI.h` 是它与前端的全部约定 |
+| `SuzuInput/` | 输入法前端，编成动态库。`Sources/App` 是入口、换新和辅助功能状态上报，`Sources/Core` 是 C ABI 的 Swift 封装，`Sources/Input` 是输入会话、键码转换、行内组字和宿主上文读取，`Sources/UI` 是候选窗 |
 | `SuzuSettings/` | 设置应用。`Sources/App` 是入口和无窗口自检，`Sources/Bridge` 封装 `suzu_settings_*`，`Sources/Settings` 是各设置页，`Sources/Models`、`Sources/Migration`、`Sources/Setup` 分别是模型管理、鼠须管迁移和首次使用引导 |
 | `SettingsLauncher/` | 放进“应用程序”的设置启动器，打开 Suzu.app 里的设置应用，并处理 `suzu://settings`、`suzu://setup` 链接 |
 | `Shared/` | 两个应用共用的源码（外观设置、桥接头文件）和资源（图标、签名权限） |
@@ -49,14 +50,16 @@ macos/scripts/install_dev.sh              # 签名后装到 ~/Library/Input Meth
 
 ## 升级
 
-升级时输入法进程不退出，在进程内换上新版输入核心，已打开的应用不用重开。
+升级时输入法进程通常不退出，在进程内换上新版，已打开的应用不用重开。
 
-- 输入法从 `~/Library/Application Support/Suzu/runtime/<版本>/` 加载核心和内置方案。这个目录是应用包的 APFS 克隆，安装器改应用包时不影响正在运行的版本。
-- 安装包的 postinstall 先为新版建好词库索引，再通知正在运行的进程换核心。进程在没有组字时换上新核心。新核心启动失败时，退回旧版本。
-- 核心只依赖系统库（构建时由 `scripts/stamp_build_identity.sh` 核对），新旧两版在同一进程里互不影响。
+- 主程序 `Suzu` 只是外壳（`Shell/`）：向系统登记输入法，把按键等回调转给前端。前端 `SuzuFrontend_<标识>.dylib` 和输入核心都可以在进程内更换。
+- 安装包的 postinstall 先为新版建好词库索引，再通知正在运行的进程。进程等组字结束后换上新版，新版启动失败时退回旧版。
+- 核心和内置方案从 `~/Library/Application Support/Suzu/runtime/<版本>/` 加载。这个目录是应用包的 APFS 克隆，安装器改应用包时不影响正在运行的版本。
+- 核心只依赖系统库（构建时由 `scripts/stamp_build_identity.sh` 核对）。前端的文件名、模块名和 C 类型名都带标识（见 `cmake_frontend_identity.cmake`），新旧两版在同一进程里互不影响。前端里不要用 `@objc(名字)` 写死类名。
 - 以下情况改为结束进程，系统在下次使用时启动新版：
-  - 输入法前端与核心或方案数据的约定有不兼容的改动。这时把 `CMakeLists.txt` 里的 `SUZU_FRONTEND_ABI` 加 1。
-  - 同一进程已换过 8 次核心。旧核心的库无法卸载，换的次数有上限。
+  - 外壳有改动，或从没有外壳的旧版升级。
+  - 只换核心时，前端与核心或方案数据的约定有不兼容的改动。这时把 `CMakeLists.txt` 里的 `SUZU_FRONTEND_ABI` 加 1。
+  - 同一进程已换过 8 次。旧的前端和核心无法卸载，换的次数有上限。
 - 结束过进程后，微信等个别一直开着的应用不会连上新进程，需要重新打开。更新完成后，设置的“关于”页会给出提示。
 
 ## 设置

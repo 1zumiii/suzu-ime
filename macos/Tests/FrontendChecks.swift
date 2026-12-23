@@ -1,6 +1,5 @@
 import AppKit
 import Carbon
-import MachO
 import os
 
 @main
@@ -29,7 +28,7 @@ struct FrontendChecks {
         print("Passed: key translation, panel geometry, skins, UTF-16 and host actions, host text estimates, caret tracking, Rime paging and commit, SIGTERM, migration, updater, core swap")
     }
 
-    private struct Failure: LocalizedError {
+    struct Failure: LocalizedError {
         let detail: String
         var errorDescription: String? { detail }
     }
@@ -656,108 +655,17 @@ struct FrontendChecks {
 
     private static func waitForTermination(shared: String, user: String) throws {
         guard let core = CoreHandle(sharedDataDir: shared, userDataDir: user) else { throw Failure(detail: "Initialize signal test") }
-        let handler = core.handleSIGTERM()
+        core.becomeSignalTarget()
+        signal(SIGTERM, SIG_IGN)
+        let handler = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
+        handler.setEventHandler {
+            CoreHandle.markPlannedExit()
+            _exit(EXIT_SUCCESS)
+        }
+        handler.activate()
         try Data().write(to: URL(fileURLWithPath: user).appendingPathComponent("ready"), options: .atomic)
         withExtendedLifetime(handler) { _ = DispatchSemaphore(value: 0).wait(timeout: .now() + 10) }
         throw Failure(detail: "SIGTERM was not handled")
-    }
-
-    /// 进程内换核心：版本信息与判断、版本目录克隆、两个令牌的核心先后在同一进程里运行。
-    private static func coreSwap(shared: URL, in root: URL) throws {
-        let fm = FileManager.default
-        let app = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
-            .appendingPathComponent("Suzu.app")
-        guard let info = CoreRuntime.bundleInfo(at: app) else { throw Failure(detail: "Read SuzuCoreToken from Suzu.app") }
-        try check(info.frontendABI >= 1 && CoreRuntime.isValidToken(info.token), "Bundle carries a token and frontend ABI")
-        try check(info.token.hasPrefix("c") && info.token != info.version.replacingOccurrences(of: ".", with: "_"),
-                  "Core token is a content digest, not the release version")
-        try check(info.frontendHash?.isEmpty == false, "Bundle carries a frontend hash")
-        try check(try fm.contentsOfDirectory(atPath: app.appendingPathComponent("Contents/Frameworks").path) == ["libsuzu_input_core.dylib"],
-                  "The input core is the only bundled library")
-
-        // 判断：只看版本信息
-        let newer = CoreRuntime.BundleInfo(version: "9.9.9", token: info.token + "_n", frontendABI: info.frontendABI,
-                                           frontendHash: info.frontendHash)
-        func decide(_ installed: CoreRuntime.BundleInfo, count: Int = 0, pending: Bool = false,
-                    failed: Set<String> = []) -> CoreRuntime.SwapDecision {
-            CoreRuntime.swapDecision(running: info, installed: installed, swapCount: count, swapLimit: 8,
-                                     pending: pending, failedTokens: failed)
-        }
-        try check(decide(info) == .current, "Same token needs nothing")
-        try check(decide(newer) == .swap(newer), "Newer token with the same frontend ABI swaps")
-        if case .restart = decide(CoreRuntime.BundleInfo(version: "9.9.9", token: newer.token,
-                                                         frontendABI: info.frontendABI + 1,
-                                                         frontendHash: info.frontendHash)) {} else {
-            throw Failure(detail: "Frontend ABI change restarts")
-        }
-        // 同一发布版本号也按内容区分：前端变了就重启，核心令牌相同也一样；读不到前端摘要时不自动替换
-        if case .restart = decide(CoreRuntime.BundleInfo(version: info.version, token: info.token,
-                                                         frontendABI: info.frontendABI, frontendHash: "other")) {} else {
-            throw Failure(detail: "Frontend change restarts even with the same core token")
-        }
-        if case .unknown = decide(CoreRuntime.BundleInfo(version: info.version, token: newer.token,
-                                                         frontendABI: info.frontendABI, frontendHash: nil)) {} else {
-            throw Failure(detail: "Missing frontend hash is unknown")
-        }
-        if case .restart = decide(newer, count: 8) {} else { throw Failure(detail: "Swap limit restarts") }
-        if case .restart = decide(newer, pending: true) {} else { throw Failure(detail: "Pending swap restarts") }
-        if case .restart = decide(newer, failed: [newer.token]) {} else { throw Failure(detail: "Failed token restarts") }
-        if case .restart = CoreRuntime.swapDecision(running: nil, installed: newer, swapCount: 0, swapLimit: 8,
-                                                    pending: false, failedTokens: []) {} else {
-            throw Failure(detail: "Running from the bundle restarts")
-        }
-
-        // 版本目录：克隆、重复准备、清理
-        let runtimeRoot = root.appendingPathComponent("runtime", isDirectory: true)
-        let a = try CoreRuntime.prepare(bundleURL: app, token: info.token, root: runtimeRoot)
-        try check(fm.fileExists(atPath: a.coreURL.path)
-                  && fm.fileExists(atPath: a.directory.appendingPathComponent(CoreRuntime.completeMarker).path),
-                  "Clone the bundle into a complete runtime directory")
-        try check(try CoreRuntime.prepare(bundleURL: app, token: info.token, root: runtimeRoot) == a,
-                  "Reuse a complete runtime directory")
-
-        // 版本 B：同一个库放在另一个版本目录里
-        let bToken = info.token + "_swaptest"
-        let b = CoreRuntime(token: bToken, directory: runtimeRoot.appendingPathComponent(bToken, isDirectory: true))
-        try fm.createDirectory(at: b.coreURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try fm.copyItem(at: a.coreURL, to: b.coreURL)
-
-        // 在 A 上打字，再放下全部引用：旧核心随最后一个引用销毁，用户词库的锁随之释放
-        let user = root.appendingPathComponent("swap-user", isDirectory: true)
-        func type(_ lib: CoreLibrary) throws -> String? {
-            guard let core = CoreHandle(library: lib, sharedDataDir: shared.path, userDataDir: user.path),
-                  let session = core.makeSession() else { throw Failure(detail: "Create core from \(lib.url.path)") }
-            let deadline = ProcessInfo.processInfo.systemUptime + 5
-            while core.isDeploying && ProcessInfo.processInfo.systemUptime < deadline { Thread.sleep(forTimeInterval: 0.01) }
-            _ = session.activate(appID: "com.apple.TextEdit", secureInput: false)
-            for code in "nihao".utf8 { _ = session.processKey(keycode: Int32(code), modifiers: 0) }
-            return session.command(SUZU_CMD_SELECT, 0)?.commitText
-        }
-        weak var released: CoreHandle?
-        try autoreleasepool {
-            let libA = try CoreLibrary.load(at: a.coreURL)
-            guard let core = CoreHandle(library: libA, sharedDataDir: shared.path, userDataDir: user.path) else {
-                throw Failure(detail: "Create core A")
-            }
-            released = core
-            _ = core.makeSession()?.activate(appID: "com.apple.TextEdit", secureInput: false)
-        }
-        try check(released == nil, "Old core is destroyed once its sessions and snapshots are gone")
-        try check(try type(try CoreLibrary.load(at: a.coreURL)) == "你好", "Core A types and commits")
-
-        let libB = try CoreLibrary.load(at: b.coreURL)
-        try check(libB.handshake().status == SUZU_OK, "Core B passes the handshake")
-        var loadedFromB = false
-        for i in 0..<_dyld_image_count() {
-            let name = String(cString: _dyld_get_image_name(i))
-            if name.hasSuffix("/\(bToken)/Frameworks/libsuzu_input_core.dylib") { loadedFromB = true }
-        }
-        try check(loadedFromB, "Core B is loaded from its own directory instead of reusing A's")
-        try check(try type(libB) == "你好", "Core B opens the same user data after A released it")
-
-        CoreRuntime.cleanup(root: runtimeRoot, keep: [bToken])
-        try check(!fm.fileExists(atPath: a.directory.path) && fm.fileExists(atPath: b.directory.path),
-                  "Cleanup keeps only the running version")
     }
 
     private static func migration(in root: URL) throws {

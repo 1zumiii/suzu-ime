@@ -36,6 +36,10 @@
 	<string>NSApplication</string>
 	<key>SuzuCoreToken</key>
 	<string>${SUZU_CORE_TOKEN}</string>
+	<key>SuzuFrontendHash</key>
+	<string></string>
+	<key>SuzuShellHash</key>
+	<string></string>
 	<key>SuzuFrontendABI</key>
 	<integer>${SUZU_FRONTEND_ABI}</integer>
 	<key>InputMethodConnectionName</key>

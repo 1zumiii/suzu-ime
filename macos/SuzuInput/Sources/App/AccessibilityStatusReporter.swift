@@ -25,11 +25,16 @@ final class AccessibilityStatusReporter {
             MainActor.assumeIsolated { AccessibilityStatusReporter.shared.report() }
         }
         // 授权条目要由输入法进程自己申请，系统才会按当前签名登记；手动添加的旧条目签名对不上时开关无效。
-        DistributedNotificationCenter.default().addObserver(
+        Subscriptions.add(DistributedNotificationCenter.default(),
             forName: SuzuNotifications.requestAccessibility, object: nil, queue: .main
         ) { _ in
             MainActor.assumeIsolated { AccessibilityStatusReporter.shared.requestAccess() }
         }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
     }
 
     func requestAccess() {

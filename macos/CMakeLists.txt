@@ -5,12 +5,12 @@
 #   cmake --build tmp/build-macos
 #   tmp/build-macos/Suzu.app/Contents/MacOS/Suzu --handshake
 #
-# 应用包 Contents/Frameworks/ 里放 libsuzu_input_core.dylib，
+# 主程序 Suzu 只是外壳（Shell/）。Contents/Frameworks/ 里放前端 SuzuFrontend_<标识>.dylib 和 libsuzu_input_core.dylib，
 # Contents/Helpers/ 里放按需启动的 SuzuSettings.app 和设置启动器，Contents/SharedSupport/ 里放内置 Suzu 简体方案。
 cmake_minimum_required(VERSION 3.20)
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "")
-project(SuzuInput VERSION 3.0.0 LANGUAGES C CXX Swift)
+project(SuzuInput VERSION 3.0.0 LANGUAGES C CXX OBJC Swift)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
@@ -59,8 +59,9 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/UserDictControlIPC.swift
   Shared/Sources/DefaultTheme.swift)
 
-set(SUZU_INPUT_SOURCES
-  SuzuInput/Sources/App/main.swift
+set(SUZU_FRONTEND_SOURCES
+  SuzuInput/Sources/App/Frontend.swift
+  SuzuInput/Sources/App/Subscriptions.swift
   SuzuInput/Sources/App/AccessibilityStatusReporter.swift
   SuzuInput/Sources/App/GlyphScanner.swift
   SuzuInput/Sources/App/UpdateNotifier.swift
@@ -168,28 +169,43 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Migration/MigrationView.swift
   SuzuSettings/Sources/Setup/SetupGuideView.swift)
 
-add_executable(SuzuInput MACOSX_BUNDLE ${SUZU_INPUT_SOURCES} ${SUZU_SHARED_SOURCES})
+set(_core_include "${CMAKE_CURRENT_SOURCE_DIR}/../input-core/include")
+set(_render_include "${CMAKE_CURRENT_SOURCE_DIR}/../core/render/include")
+include(cmake_frontend_identity.cmake)
+
+# 外壳：向系统登记输入法、转发回调、更换前端。改动后升级要重启进程，尽量不动
+add_executable(SuzuInput MACOSX_BUNDLE Shell/main.m Shell/FrontendHost.m Shell/SuzuInputController.m)
 set_target_properties(SuzuInput PROPERTIES
   OUTPUT_NAME "Suzu"
-  Swift_LANGUAGE_VERSION 6
   MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/SuzuInput/Info.plist.in"
   MACOSX_BUNDLE_GUI_IDENTIFIER "${SUZU_BUNDLE_ID}"
   MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
-  MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-  BUILD_WITH_INSTALL_RPATH ON
-  INSTALL_RPATH "@executable_path/../Frameworks")
+  MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+target_compile_options(SuzuInput PRIVATE -fobjc-arc -Wall -Wextra)
+target_compile_definitions(SuzuInput PRIVATE SUZU_SHELL_HASH="${SUZU_SHELL_HASH}")
+target_link_libraries(SuzuInput PRIVATE "-framework InputMethodKit" "-framework AppKit")
+
+# 前端：输入会话、候选窗、同步等全部逻辑。每次升级都可在进程内换新
+add_library(SuzuFrontend MODULE ${SUZU_FRONTEND_SOURCES} ${SUZU_SHARED_SOURCES} "${SUZU_FRONTEND_GENERATED}/FrontendIdentity.swift")
+set_target_properties(SuzuFrontend PROPERTIES
+  PREFIX "" SUFFIX ".dylib"
+  OUTPUT_NAME "SuzuFrontend"
+  Swift_MODULE_NAME "SuzuFrontend_${SUZU_FRONTEND_ID}"
+  Swift_LANGUAGE_VERSION 6
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/frontend")
 # 通过 bridging header 导入 suzu_core.h（纯 C，不用 Swift 与 C++ 互操作）
 # 分两项传，不用 SHELL:，否则路径里的空格会把参数拆开
-target_compile_options(SuzuInput PRIVATE
+target_compile_options(SuzuFrontend PRIVATE
   "-target" "${_swift_target}"
+  "$<$<COMPILE_LANGUAGE:Swift>:-parse-as-library>"
   "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header>"
-  "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>")
+  "$<$<COMPILE_LANGUAGE:Swift>:${SUZU_FRONTEND_GENERATED}/Frontend-Bridging-Header.h>")
 # 输入法进程不在链接时绑定核心，运行时从版本目录 dlopen（见 CoreBridge.swift、CoreSwap.swift）
-set(_core_include "${CMAKE_CURRENT_SOURCE_DIR}/../input-core/include")
-set(_render_include "${CMAKE_CURRENT_SOURCE_DIR}/../core/render/include")
-target_include_directories(SuzuInput PRIVATE "${_core_include}" "${_render_include}" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources")
+target_include_directories(SuzuFrontend PRIVATE "${_core_include}" "${_render_include}" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources")
 add_dependencies(SuzuInput suzu_input_core)
-target_link_libraries(SuzuInput PRIVATE suzu_render_core "-framework InputMethodKit" "-framework AppKit"
+# 只导出入口函数：渲染核心的 C++ 弱符号不导出，两版才不会合并成一份
+target_link_options(SuzuFrontend PRIVATE "SHELL:-Xlinker -exported_symbol -Xlinker _suzu_frontend_api")
+target_link_libraries(SuzuFrontend PRIVATE suzu_render_core "-framework InputMethodKit" "-framework AppKit"
   "-framework Carbon" "-framework ApplicationServices" "-framework CoreText" "-framework CoreBluetooth" "-framework UserNotifications")
 
 # macOS 26 起，图标要用 Icon Composer 格式（Suzu.icon）编译成 Assets.car，
@@ -215,8 +231,6 @@ set_property(TARGET SuzuInput APPEND PROPERTY LINK_DEPENDS ${_scene_files})
 # 把动态库放进应用包
 set(_fw "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Frameworks")
 add_custom_command(TARGET SuzuInput POST_BUILD
-  # Ninja's legacy Swift rule writes an unused dependency sidecar in Contents/MacOS.
-  COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE:SuzuInput>.d"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_icon_out}/Assets.car" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_shared_res}/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/SuzuBrand.icns"
@@ -355,11 +369,12 @@ else()
   endif()
 endif()
 
-# 最后一步：按核心、方案数据和前端主程序的内容写构建身份，并放好核心（见 stamp_build_identity.sh）
+# 最后一步：写构建身份，放好核心与前端（见 stamp_build_identity.sh）
 add_custom_target(SuzuBuildIdentity ALL
   COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stamp_build_identity.sh"
-    "$<TARGET_BUNDLE_DIR:SuzuInput>" "$<TARGET_FILE:suzu_input_core>"
-  DEPENDS SuzuInput SuzuHelpers suzu_input_core
+    "$<TARGET_BUNDLE_DIR:SuzuInput>" "$<TARGET_FILE:suzu_input_core>" "$<TARGET_FILE:SuzuFrontend>"
+    "${SUZU_FRONTEND_ID}" "${SUZU_SHELL_HASH}"
+  DEPENDS SuzuInput SuzuFrontend SuzuHelpers suzu_input_core
   COMMENT "写入构建身份并放好输入核心")
 if(TARGET SuzuSharedData)
   add_dependencies(SuzuBuildIdentity SuzuSharedData)
@@ -371,6 +386,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
   add_executable(SuzuFrontendChecks
     Tests/FrontendChecks.swift
     Tests/CaretCommitChecks.swift
+    Tests/CoreSwapChecks.swift
     Tests/PanelClickChecks.swift
     Tests/KeyChecks.swift
     SuzuInput/Sources/Core/CoreBridge.swift
@@ -409,6 +425,31 @@ if(SUZU_MAC_FRONTEND_TESTS)
   add_dependencies(SuzuFrontendChecks SuzuInput SuzuHelpers suzu_input_core SuzuBuildIdentity)
   add_test(NAME suzu_frontend_checks COMMAND SuzuFrontendChecks "${CMAKE_CURRENT_BINARY_DIR}/frontend-test")
   set_tests_properties(suzu_frontend_checks PROPERTIES TIMEOUT 20)
+
+  # 外壳更换前端：用几种假前端检查顺序、拒绝和退回
+  set(_fakes "${CMAKE_CURRENT_BINARY_DIR}/fake-frontends")
+  function(suzu_fake_frontend id)
+    add_library(FakeFrontend_${id} MODULE Tests/FakeFrontend.m)
+    set_target_properties(FakeFrontend_${id} PROPERTIES PREFIX "" SUFFIX ".dylib" LIBRARY_OUTPUT_DIRECTORY "${_fakes}")
+    target_include_directories(FakeFrontend_${id} PRIVATE Shell)
+    target_compile_options(FakeFrontend_${id} PRIVATE -fobjc-arc)
+    target_compile_definitions(FakeFrontend_${id} PRIVATE FAKE_ID=${id} FAKE_NAME="${id}" ${ARGN})
+    target_link_libraries(FakeFrontend_${id} PRIVATE "-framework AppKit")
+    add_dependencies(SuzuShellChecks FakeFrontend_${id})
+  endfunction()
+  add_executable(SuzuShellChecks Tests/ShellChecks.m Shell/FrontendHost.m)
+  target_include_directories(SuzuShellChecks PRIVATE Shell)
+  target_compile_options(SuzuShellChecks PRIVATE -fobjc-arc)
+  target_compile_definitions(SuzuShellChecks PRIVATE SUZU_SHELL_HASH="test")
+  target_link_libraries(SuzuShellChecks PRIVATE "-framework AppKit")
+  suzu_fake_frontend(a)
+  suzu_fake_frontend(b)
+  suzu_fake_frontend(abi FAKE_ABI=99)
+  suzu_fake_frontend(size FAKE_SIZE_DELTA=8)
+  suzu_fake_frontend(fails FAKE_STARTS=false)
+  suzu_fake_frontend(stuck FAKE_RELEASES=0)
+  add_test(NAME suzu_shell_checks COMMAND SuzuShellChecks "${_fakes}")
+  set_tests_properties(suzu_shell_checks PROPERTIES TIMEOUT 20)
 
   add_test(NAME suzu_settings_check
     COMMAND "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Helpers/SuzuSettings.app/Contents/MacOS/SuzuSettings"

@@ -16,6 +16,16 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     private(set) var availableRelease: GitHubReleaseInfo?
 
+    /// 已经排队的检查看到 userDataDir 为空就跳过
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        userDataDir = nil
+        started = false
+        let center = UNUserNotificationCenter.current()
+        if center.delegate === self { center.delegate = nil }
+    }
+
     func start(userDataDir: URL) {
         guard !started else { return }
         started = true
@@ -25,14 +35,14 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
         refreshCachedBadge()
 
         // 监听设置应用更新状态变化（例如用户点了跳过、开关或手动检查）
-        DistributedNotificationCenter.default().addObserver(
+        Subscriptions.add(DistributedNotificationCenter.default(),
             forName: AppUpdater.stateChangedNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.refreshCachedBadge() }
         }
 
         // 电脑从睡眠唤醒后延迟 15 秒补查（距上次检查满 2 小时才联网）
-        NSWorkspace.shared.notificationCenter.addObserver(
+        Subscriptions.add(NSWorkspace.shared.notificationCenter,
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
