@@ -57,6 +57,9 @@ class KeyFlow {
   void OnShiftPressed(uint64_t now_ms) noexcept { shift_down_at_ms_ = now_ms; }
   // 看到过这次 Shift 的按下；控制台里可能没有，那时不知道从何时算起，不看时长和鼠标。
   bool shift_press_seen() const noexcept { return shift_down_at_ms_ != 0; }
+  // 只有控制台（TF_TMAE_CONSOLE）里，没看到按下的松开也算单按。别的程序里那是取色、剪贴板
+  // 一类工具粘贴前补发的松开，或在别处按下的 Shift。
+  void SetConsoleHost(bool console) noexcept { console_host_ = console; }
 
   enum class ShiftUp {
     kPass,    // 不是单按 Shift 的松开：交给应用
@@ -130,6 +133,7 @@ class KeyFlow {
   // 看到了还没松开的 Shift 按下（控制台里可能看不到，判定不依赖它）。
   uint32_t shift_down_vk_ = 0;
   uint64_t shift_down_at_ms_ = 0;
+  bool console_host_ = false;
   // Shift 按着期间有别的键或修饰键按下：这次松开不是单按。
   bool shift_chord_ = false;
   // 最近一次已处理的 Shift 松开，用于让同一次松开的第二个回调不再切换。

@@ -91,7 +91,7 @@ void adopt_locked(RimeCoreState * st) {
     for (RimeSessionState * s : b.sessions) {   // 各输入框切换过的开关带到新引擎
         if (!s->hollow) continue;
         s->hollow_options.clear();
-        for (const auto & name : b.engine->assets().options_all) s->hollow_options.push_back({name, s->hollow->option(name)});
+        for (const auto & name : b.engine->assets().options_all) s->hollow_options.push_back({name, s->hollow->option(name) && !(name == "ascii_mode" && s->hollow->ascii_by_caps())});
         for (const char * name : {"ai_no_log", "ai_rerank"}) s->hollow_options.push_back({name, s->hollow->option(name)});
         s->hollow.reset();
     }
@@ -219,19 +219,11 @@ void check_files(RimeCoreState * st) {
     if (config::changed(b.watch)) rebuild(st);
 }
 
-// 把全局中英文状态、按应用的选项和受限输入应用到会话
+// 把全局中英文状态和受限输入应用到会话
 void apply_options(RimeCoreState * st, RimeSessionState * ss) {
     Session & s = *ss->hollow;
     if (st->has_global_ascii_mode) s.set_option("ascii_mode", st->global_ascii_mode);
     if (st->has_global_ascii_punct) s.set_option("ascii_punct", st->global_ascii_punct);
-    if (!ss->app_id.empty()) {
-        const std::string at = "app_options/" + ss->app_id;
-        for (const auto & cfg : st->hollow->engine->assets().app_options) {
-            const auto keys = cfg.get_keys(at);
-            for (const auto & name : keys) if (auto on = cfg.get_bool(at + "/" + name)) s.set_option(name, *on);
-            if (!keys.empty()) break;
-        }
-    }
     if (ss->secure_input) {
         if (!ss->secure_saved_ai_valid) {
             ss->secure_saved_ai_rerank = s.option("ai_rerank");
@@ -267,10 +259,15 @@ SnapshotData empty() {
     return d;
 }
 
+// 中英文与标点跨输入框保持。开大写带来的英文只算在这个输入框：别的输入框不知道它是大写带来的，
+// 关了大写也不会切回中文，用户就一直停在英文里
 void remember_ascii(RimeCoreState * st, const Session & s) {
-    st->global_ascii_mode = s.option("ascii_mode");
+    if (!s.ascii_by_caps()) {
+        st->global_ascii_mode = s.option("ascii_mode");
+        st->has_global_ascii_mode = true;
+    }
     st->global_ascii_punct = s.option("ascii_punct");
-    st->has_global_ascii_mode = st->has_global_ascii_punct = true;
+    st->has_global_ascii_punct = true;
 }
 
 void set_host(RimeSessionState * ss, const Host & h) {

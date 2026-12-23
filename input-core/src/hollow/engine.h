@@ -36,7 +36,6 @@ struct Assets {
     std::vector<std::string> kept;                             // 切换后要记住的开关（default.yaml 的 switcher/save_options）
     std::vector<std::pair<std::string, bool>> old_kept;        // 旧引擎记在 user.yaml 里的值
     std::vector<std::string> options_all;                      // 方案里出现的全部开关
-    std::vector<session::FlatConfig> app_options;              // suzu.yaml，macOS 上还有 squirrel.yaml
     std::string yaml;                                          // 合并后的方案
 };
 // 用户目录里的文件用到什么程度
@@ -149,6 +148,7 @@ public:
     bool refresh();                                            // 组合没被用户动过时按原输入重排
     void host_edit(logic::EditKey kind, int count);
     bool option(const std::string & name) const { return s_.option(name); }
+    bool ascii_by_caps() const { return s_.ascii_by_caps(); }
     void set_option(const std::string & name, bool value);
     void commit_result(uint64_t commit_id, bool ok);
     // 上屏的结果没有回报时，会话的下一次操作视为成功

@@ -234,6 +234,9 @@ void TestKeyFlowShiftTap() {
 
   // Console hosts: the Shift press never reached the TIP and only
   // OnTestKeyUp arrives, once per release. Every release still toggles.
+  // 普通程序里没有按下就不算：那是别的工具补发的松开。
+  EXPECT(flow.OnKeyUp(shift_up, ++t, ++now) == SU::kDone);
+  flow.SetConsoleHost(true);
   EXPECT(flow.OnKeyUp(shift_up, ++t, ++now) == SU::kToggle);
   EXPECT(flow.OnKeyUp(shift_up, ++t, ++now) == SU::kToggle);
   // Same message time much later is a new release, not a duplicate.

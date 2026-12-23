@@ -740,6 +740,7 @@ Output PipelineSession::refresh(uint64_t id) { const auto lk = lock(); return im
 Output PipelineSession::view() const { const auto lk = lock(); return impl_->session.view(); }
 void PipelineSession::receipt(uint64_t id, bool ok) { const auto lk = lock(); impl_->receipt(id, ok); }
 bool PipelineSession::option(const std::string & n) const { const auto lk = lock(); return impl_->host->get_option(n); }
+bool PipelineSession::ascii_by_caps() const { const auto lk = lock(); return impl_->session.ascii_by_caps(); }
 Output PipelineSession::set_option(const std::string & n, bool v) { const auto lk = lock(); return impl_->change_option(n, v); }
 void PipelineSession::host_edit(logic::EditKey kind, int count) {
     const auto lk = lock();

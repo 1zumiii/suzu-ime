@@ -130,13 +130,7 @@ std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::str
         if (name) a->options_all.push_back(*name);
     }
     a->kept = base.get_list("switcher/save_options");
-#if defined(_WIN32)
-    const char * const apps[] = {"suzu"};        // squirrel.yaml 是鼠须管的配置，Windows 上没有
-#else
-    const char * const apps[] = {"suzu", "squirrel"};
-#endif
     std::string ignored;
-    for (const char * id : apps) if (auto f = loader.flat(id, &ignored)) a->app_options.push_back(session::FlatConfig::parse(*f));
     // 旧引擎在 user.yaml 里记住的开关。这个文件常变，不列入要留意的文件
     config::Loader old({user_dir});
     if (auto f = old.flat("user", &ignored)) {

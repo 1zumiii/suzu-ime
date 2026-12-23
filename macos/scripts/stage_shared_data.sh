@@ -237,11 +237,6 @@ fi
 printf '%s
 ' "$RIME_SOURCE" > "$STAGE_TMP/rime_config.source"
 
-# 4. 复制 Suzu macOS 前端默认配置
-if [[ -f "$REPO_ROOT/macos/SuzuInput/Resources/suzu.yaml" ]]; then
-  cp -p "$REPO_ROOT/macos/SuzuInput/Resources/suzu.yaml" "$STAGE_TMP/suzu.yaml"
-fi
-
 # 清理可能混入的 macOS 元数据文件
 find "$STAGE_TMP" -name ".DS_Store" -delete
 

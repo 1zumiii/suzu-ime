@@ -50,6 +50,7 @@ public:
     void receipt(uint64_t commit_id, bool ok);                        // 宿主回执。成功才学习用户词与“最近使用”
 
     bool option(const std::string & name) const;
+    bool ascii_by_caps() const;
     input::Output set_option(const std::string & name, bool value);
     void host_edit(logic::EditKey kind, int count);                   // 组合之外、宿主里发生的编辑
 

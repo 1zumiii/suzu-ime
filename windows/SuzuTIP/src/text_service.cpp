@@ -6,6 +6,7 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <utility>
 
 #include <inputscope.h>
 
@@ -434,6 +435,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* thread_mgr,
     thread_mgr_->AddRef();
     client_id_ = client_id;
     host_caps_ = ProbeHostCapabilities(static_cast<uint32_t>(flags), IsCurrentProcessAppContainer());
+    key_flow_.SetConsoleHost((flags & TF_TMAE_CONSOLE) != 0);
 #ifdef SUZU_TIP_DIAG
     {
       HMODULE self = nullptr;
@@ -910,13 +912,16 @@ STDMETHODIMP TextService::OnKeyUp(ITfContext* context,
   }
 }
 
-// 鼠标键正按着，或上次查过之后按过（GetAsyncKeyState 的最低位，查一次就清掉）。
-static bool MouseUsedSinceLastCheck() noexcept {
+// 鼠标键正按着，或上次查过之后按过。两种查法都看：GetAsyncKeyState 的最低位会被别的程序先读走
+// （设置程序的点击监视就一直在读），GetKeyState 的最低位每按一次翻转，但只反映本线程收到的点击。
+bool TextService::MouseUsedSinceLastCheck() noexcept {
   bool used = false;
+  uint32_t toggles = 0;
   for (const int vk : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2}) {
     used |= (GetAsyncKeyState(vk) & 0x8001) != 0;
+    toggles = toggles << 1 | (GetKeyState(vk) & 1);
   }
-  return used;
+  return std::exchange(mouse_toggles_, toggles) != toggles || used;
 }
 
 // A lone Shift tap (press and release with nothing in between) is sent to

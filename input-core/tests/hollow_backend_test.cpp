@@ -153,7 +153,7 @@ public:
     SuzuSession * s = nullptr;
 };
 
-constexpr int kCtrl = 1 << 2, kShift = 1 << 0;
+constexpr int kCtrl = 1 << 2, kShift = 1 << 0, kLock = 1 << 1, kRelease = 1 << 30, kShiftL = 0xffe1, kCaps = 0xffe5;
 constexpr int kEsc = 0xff1b, kBack = 0xff08, kReturn = 0xff0d, kSpace = 0x20;
 
 void test_view(const fs::path & shared, const fs::path & user) {
@@ -195,9 +195,30 @@ void test_view(const fs::path & shared, const fs::path & user) {
     v = b.cmd(SUZU_CMD_SET_CARET, 1);
     CHECK(v.preedit == "cC1+2" && v.caret == 1);
     b.key(kEsc);
-    // 按应用的选项；中英文状态跨输入框保持
-    CHECK(b.activate("com.example.term").ascii);
-    CHECK(!b.key('a').handled);
+    // 单按 Shift 切的中英文跨输入框保持，不按应用自动切换
+    CHECK(!b.activate("com.example.term").ascii);
+    b.key(kShiftL);
+    CHECK(b.key(kShiftL, kShift | kRelease).ascii);
+    b.open("other.exe");
+    CHECK(b.view().ascii);
+    b.key(kShiftL);
+    CHECK(!b.key(kShiftL, kShift | kRelease).ascii);
+    // 开大写进的英文只算在当前输入框：换了输入框、在别处关大写，都不能停在英文
+    CHECK(b.key(kCaps).ascii);
+    b.open("other.exe");
+    CHECK(!b.view().ascii);
+    CHECK(!b.key('a', kLock).handled);
+    CHECK(!b.key(kCaps, kLock).ascii);
+    CHECK(b.type("ni").composing);
+    b.key(kEsc);
+    // 大写期间用 Shift 切回中文再切到英文，就是用户自己要的英文，照常保持
+    b.key(kCaps);
+    b.key(kShiftL, kLock);
+    CHECK(!b.key(kShiftL, kShift | kLock | kRelease).ascii);
+    b.key(kShiftL, kLock);
+    CHECK(b.key(kShiftL, kShift | kLock | kRelease).ascii);
+    b.open("other.exe");
+    CHECK(b.view().ascii);
 }
 
 // 简繁用随包的那份词典：改了格式或文件名，这里就查不到
@@ -470,15 +491,15 @@ void test_update(const fs::path & shared, const fs::path & user) {
     b.key(kEsc);
     // 另一个文件写坏了：挡一次并说明，之后改别的照常生效；再存一次还是坏的，再挡
     const int bad = g_bad, done = g_done;
-    write_text(user / "suzu.custom.yaml", "patch: [\n");
+    write_text(user / "default.custom.yaml", "patch: [\n");
     CHECK(suzu_core_reload_settings(b.core) == SUZU_OK);
-    CHECK(b.until([&] { return g_bad == bad + 1; }) && g_detail.rfind("suzu.custom.yaml", 0) == 0);
+    CHECK(b.until([&] { return g_bad == bad + 1; }) && g_detail.rfind("default.custom.yaml", 0) == 0);
     write_text(user / "mini.custom.yaml", "patch:\n  menu/page_size: 2\n");
     CHECK(suzu_core_reload_settings(b.core) == SUZU_OK);
     CHECK(b.until([&] { return g_done == done + 1; }) && g_bad == bad + 1);
     CHECK(b.type("nihao").cands.size() == 2);
     b.key(kEsc);
-    fs::remove(user / "suzu.custom.yaml");
+    fs::remove(user / "default.custom.yaml");
     write_text(user / "mini.custom.yaml", "patch:\n  menu/page_size: 3\n");
     CHECK(suzu_core_reload_settings(b.core) == SUZU_OK);
     CHECK(b.until([&] { return g_done == done + 2; }));

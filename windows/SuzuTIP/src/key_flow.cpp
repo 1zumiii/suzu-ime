@@ -146,7 +146,8 @@ KeyFlow::ShiftUp KeyFlow::OnKeyUp(const KeyStateInput& ks,
     return ShiftUp::kDone;
   }
   const bool held = shift_press_seen() && (mouse_used || now_ms - shift_down_at_ms_ > kShiftTapMs);
-  const bool tap = !shift_chord_ && !held && !ks.ctrl && !ks.alt && !ks.win;
+  const bool known = shift_down_vk_ != 0 || console_host_;
+  const bool tap = known && !shift_chord_ && !held && !ks.ctrl && !ks.alt && !ks.win;
   shift_down_vk_ = 0;
   shift_down_at_ms_ = 0;
   shift_chord_ = false;

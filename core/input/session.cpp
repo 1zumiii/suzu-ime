@@ -666,6 +666,7 @@ Output Session::commit_text(std::string text, const std::string & rest) {
 Output Session::set_switches(const Switches & s) {
     const bool commit = s.ascii && !switches_.ascii && !raw_.empty();
     switches_ = s;
+    if (!s.ascii) caps_ = false;                 // 大写期间切回了中文：之后再进英文就不算大写带来的
     if (commit) return finish_raw();
     if (raw_.empty()) query();                   // 归输入法的键变了，换一个版本号
     else if (mode_ != Mode::Spell && mode_ != Mode::Inline) clear();   // 标点表换了，选到一半的标点作废

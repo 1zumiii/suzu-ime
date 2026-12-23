@@ -233,6 +233,7 @@ public:
     Output commit_text(std::string text, const std::string & rest = {});   // 工具直接上屏：清空组合，把 rest 当作新的编码
     Output set_switches(const Switches & s);         // 组合中切到英文：编码原样上屏
     const Switches & switches() const { return switches_; }
+    bool ascii_by_caps() const { return switches_.ascii && caps_; }   // 英文是开大写带来的，不是用户切的
     // 关掉后上屏的词都不学习（密码框、无痕窗口）。以上屏那一刻为准，与回执何时到无关
     void set_learning(bool on);
     void rekey() { if (raw_.empty()) query(); }      // 归输入法的键变了：换一个版本号
