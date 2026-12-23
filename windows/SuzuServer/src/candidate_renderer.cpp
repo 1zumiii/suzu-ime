@@ -900,7 +900,10 @@ void CandidateRenderer::Render() {
         }
         if (toast_layout_ != nullptr) {
           brush->SetColor(ToD2D(toast_chinese_ ? toast_colors.preedit : toast_colors.text));
-          rt_->DrawTextLayout(D2D1::Point2F(std::round(toast_x_), std::round(toast_y_)),
+          // 当作选中卡片画时，字随卡片一起抬起
+          const float lift = scene && !toast_list_.commands.empty()
+                                 ? suzu::render::SceneTextLift(*scene_, toast_list_.commands.front(), s) : 0.0f;
+          rt_->DrawTextLayout(D2D1::Point2F(std::round(toast_x_), std::round(toast_y_ - lift)),
                               toast_layout_, brush,
                               D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }

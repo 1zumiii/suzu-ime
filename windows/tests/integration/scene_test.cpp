@@ -365,25 +365,30 @@ int Run(const fs::path& themes, const fs::path& temp) {
     CHECK(r.Draw(*surface, 9, {144, 1, 3840}, {}) && read(9, px, l));
     Dump(std::string("toast_") + id, l.width, l.height, px.data());
   }
-  // 中英提示的字在面板正中：两次绘制只有字不同，不同的像素就是笔画
-  write_config("paper_light");
-  for (uint32_t dpi : {96u, 144u, 192u}) {
-    CandidateRenderer r(user, cache);
-    std::vector<uint8_t> zh, en;
-    CHECK(r.Draw(*surface, 11, {dpi, 1, 3840}, {}) && read(11, zh, l));
-    CHECK(r.Draw(*surface, 12, {dpi, 2, 3840}, {}) && read(12, en, l) && zh.size() == en.size());
-    int x0 = 1 << 20, y0 = x0, x1 = -1, y1 = -1;
-    for (int y = 0; y < static_cast<int>(l.height); ++y) {
-      for (int x = 0; x < static_cast<int>(l.width); ++x) {
-        const size_t i = (static_cast<size_t>(y) * l.width + x) * 4;
-        if (std::abs(zh[i] - en[i]) + std::abs(zh[i + 1] - en[i + 1]) + std::abs(zh[i + 2] - en[i + 2]) < 90) continue;
-        x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+  // 中英提示的字在面板正中：两次绘制只有字不同，不同的像素就是笔画。
+  // 没有整块底板的主题把提示画成选中卡片，字要随卡片一起抬起
+  WriteText(scenes / "lifted.json", R"({"version":1,"name":"lifted","materials":{"a":{"base":"#305080"}},
+    "slots":{"selected":{"material":"a","lift":4}},"ambient":{"intensity":0.8}})");
+  for (const auto& [id, lift_dp] : {std::pair{"paper_light", 0.0}, std::pair{"lifted", 4.0}}) {
+    write_config(id);
+    for (uint32_t dpi : {96u, 144u, 192u}) {
+      CandidateRenderer r(user, cache);
+      std::vector<uint8_t> zh, en;
+      CHECK(r.Draw(*surface, 11, {dpi, 1, 3840}, {}) && read(11, zh, l));
+      CHECK(r.Draw(*surface, 12, {dpi, 2, 3840}, {}) && read(12, en, l) && zh.size() == en.size());
+      int x0 = 1 << 20, y0 = x0, x1 = -1, y1 = -1;
+      for (int y = 0; y < static_cast<int>(l.height); ++y) {
+        for (int x = 0; x < static_cast<int>(l.width); ++x) {
+          const size_t i = (static_cast<size_t>(y) * l.width + x) * 4;
+          if (std::abs(zh[i] - en[i]) + std::abs(zh[i + 1] - en[i + 1]) + std::abs(zh[i + 2] - en[i + 2]) < 90) continue;
+          x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+        }
       }
+      const double dx = (x0 + x1 + 1) * 0.5 - (l.left + (l.width - l.left - l.right) * 0.5);
+      const double dy = (y0 + y1 + 1) * 0.5 - (l.top + (l.height - l.top - l.bottom) * 0.5 - std::round(lift_dp * dpi / 96.0));
+      std::printf("toast %s %u dpi: ink offset %.1f, %.1f px\n", id, dpi, dx, dy);
+      CHECK(x1 > x0 && std::fabs(dx) <= 1.0 && std::fabs(dy) <= 1.0);
     }
-    const double dx = (x0 + x1 + 1) * 0.5 - (l.left + (l.width - l.left - l.right) * 0.5);
-    const double dy = (y0 + y1 + 1) * 0.5 - (l.top + (l.height - l.top - l.bottom) * 0.5);
-    std::printf("toast %u dpi: ink offset %.1f, %.1f px\n", dpi, dx, dy);
-    CHECK(x1 > x0 && std::fabs(dx) <= 1.0 && std::fabs(dy) <= 1.0);
   }
   write_config("frosted_glass");
   {
