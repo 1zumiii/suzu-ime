@@ -127,6 +127,20 @@ struct AppearanceForm: View {
             valueRow(String(localized: "候选字号"), \.fontSize, range: 12...24, step: 0.5)
             valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...14)
         }
+        Section("排版与间距") {
+            valueRow(String(localized: "行高"), \.itemHeight, range: 18...38)
+            valueRow(String(localized: "候选间距"), \.itemSpacing, range: 0...12)
+            valueRow(String(localized: "条目水平内边距"), \.itemPaddingX, range: 4...24)
+            fold(String(localized: "独立左右内边距"), changed([\.itemPaddingLeft, \.itemPaddingRight])) {
+                ownRow(String(localized: "左"), \.itemPaddingLeft, AppearanceSettings.ownPaddingRange) { $0.itemPaddingX / 2 }
+                ownRow(String(localized: "右"), \.itemPaddingRight, AppearanceSettings.ownPaddingRange) { $0.itemPaddingX / 2 }
+            }
+        }
+    }
+
+    /// 折叠着的几项里有单独设过的，在标题右边写明
+    private func changed(_ keys: [KeyPath<AppearanceSettings, Double?>]) -> String {
+        keys.contains { store.appearance[keyPath: $0] != nil } ? String(localized: "已修改") : ""
     }
 
     private var fontPicker: some View {
@@ -150,6 +164,9 @@ struct AppearanceForm: View {
             fold(String(localized: "内边距")) {
                 valueRow(String(localized: "水平内边距"), \.panelPaddingX, range: 0...24)
                 valueRow(String(localized: "垂直内边距"), \.panelPaddingY, range: 0...20)
+            }
+            fold(String(localized: "独立四边内边距"),
+                 changed([\.panelPaddingLeft, \.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom])) {
                 ownRow(String(localized: "左"), \.panelPaddingLeft, AppearanceSettings.ownPaddingRange) { $0.panelPaddingX }
                 ownRow(String(localized: "上"), \.panelPaddingTop, AppearanceSettings.ownPaddingRange) { $0.panelPaddingY }
                 ownRow(String(localized: "右"), \.panelPaddingRight, AppearanceSettings.ownPaddingRange) { $0.panelPaddingX }
@@ -188,15 +205,8 @@ struct AppearanceForm: View {
     private var highlight: some View {
         Section {
             colorRow(String(localized: "背景颜色"), hex: \.highlightBackgroundHex)
-            valueRow(String(localized: "行高"), \.itemHeight, range: 18...38)
             ownRow(String(localized: "高度"), \.highlightHeight, AppearanceSettings.highlightHeightRange) { $0.itemHeight }
             ownRow(String(localized: "圆角半径"), \.highlightCornerRadius, AppearanceSettings.ownSpacingRange) { $0.cornerRadius }
-            valueRow(String(localized: "候选间距"), \.itemSpacing, range: 0...12)
-            fold(String(localized: "内边距")) {
-                valueRow(String(localized: "水平内边距"), \.itemPaddingX, range: 4...24)
-                ownRow(String(localized: "左"), \.itemPaddingLeft, AppearanceSettings.ownPaddingRange) { $0.itemPaddingX / 2 }
-                ownRow(String(localized: "右"), \.itemPaddingRight, AppearanceSettings.ownPaddingRange) { $0.itemPaddingX / 2 }
-            }
             if sceneOff {
                 highlightBorderGroup
                 highlightShadowGroup
@@ -558,7 +568,7 @@ struct AppearanceForm: View {
         case .ring:
             scaleRows
             partRow(String(localized: "线宽"), .line, 0.25...12, step: 0.25, unit: "pt")
-            partRow(String(localized: "旋转"), .tilt, -90...90, unit: "°")
+            partRow(String(localized: "旋转角度"), .tilt, -90...90, unit: "°")
             partRow(String(localized: "旋转速度"), .turn, -180...180, unit: "°/s")
         case .halo:
             if studio.fixedSize { partRow(String(localized: "大小"), .diameter, 10...300, step: 2, unit: "pt") } else { scaleRows }

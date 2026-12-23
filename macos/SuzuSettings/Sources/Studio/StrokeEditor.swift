@@ -6,13 +6,21 @@ struct StrokeModel {
     /// 值是 scene.edit 的 outline.segment 里的 group
     enum Group: String { case sides, corners, spans }
 
-    var parts: StrokeParts
-    var segment: (Bool) -> Void
-    var set: ([(Group, Int)], Double) -> Void
-    var round: (Bool) -> Void
-    var leftBar: () -> Void
+    /// 建好时的样子，界面照它显示；改完以后的要重新 read
+    let parts: StrokeParts
+    let read: () -> StrokeParts
+    let segment: (Bool) -> Void
+    let set: ([(Group, Int)], Double) -> Void
+    let round: (Bool) -> Void
+    let leftBar: () -> Void
 
-    /// 九宫格从左到右、从上到下
+    init(read: @escaping () -> StrokeParts, segment: @escaping (Bool) -> Void, set: @escaping ([(Group, Int)], Double) -> Void,
+         round: @escaping (Bool) -> Void, leftBar: @escaping () -> Void) {
+        parts = read()
+        (self.read, self.segment, self.set, self.round, self.leftBar) = (read, segment, set, round, leftBar)
+    }
+
+    /// 按所在方位从左到右、从上到下
     enum Cell: Int, CaseIterable {
         case topLeft, top, topRight, left, all, right, bottomLeft, bottom, bottomRight
 
@@ -49,49 +57,132 @@ struct StrokeModel {
         let sides = c.side.map { [$0] } ?? [0, 1, 2, 3]
         set(sides.map { (Group.spans, $0) }, (v * 100).rounded() / 10000)
     }
+
+    /// 四边一样粗的完整边框；原来没有描边时给一个看得见的粗细
+    func whole() {
+        // 整圈的粗细不在 sides 里，先展开成边和角，才知道现在有没有描边；旧的“只分四边”也一并收成整圈
+        if !parts.segmented { segment(true) }
+        if read().widest <= 0 { set((0..<4).flatMap { [(Group.sides, $0), (Group.corners, $0)] }, 1.5) }
+        segment(false)
+    }
+
+    /// 只留底部一条细线
+    func bottomLine() {
+        if !parts.segmented { segment(true) }
+        set([0, 1, 3].map { (Group.sides, $0) } + (0..<4).map { (Group.corners, $0) }, 0)
+        set([(Group.sides, 2)], 2)
+        set([(Group.spans, 2)], 1)
+        if read().round { round(false) }
+    }
+
+    /// 只留四个角
+    func cornersOnly() {
+        if !parts.segmented { segment(true) }
+        set((0..<4).map { (Group.sides, $0) }, 0)
+        set((0..<4).map { (Group.corners, $0) }, 2)
+        set((0..<4).map { (Group.spans, $0) }, 0.7)
+        if !read().round { round(true) }
+    }
 }
 
-/// 描边的边和角：开关、九宫格、选中位置的粗细和长度
+/// 描边的边和角：开关、一行预设、一排图标选位置，再调选中位置的粗细和长度
 struct StrokeEditor: View {
     let model: StrokeModel
     let slider: (_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double, _ unit: String) -> AnyView
     @State private var cell = StrokeModel.Cell.all
 
+    /// 图标的顺序：全部 | 上 右 下 左 | 左上 右上 右下 左下
+    private static let order: [[StrokeModel.Cell]] = [[.all], [.top, .right, .bottom, .left], [.topLeft, .topRight, .bottomRight, .bottomLeft]]
+
     var body: some View {
         Toggle("独立设置边角", isOn: Binding(get: { model.parts.segmented }, set: { if $0 != model.parts.segmented { model.segment($0) } }))
+        HStack(spacing: 6) {
+            preset("完整", help: "四边统一的完整边框", select: .all) { model.whole() }
+            preset("左侧条", help: "只留左侧强调条", select: .left) { model.leftBar() }
+            preset("底边线", help: "只留底部细线", select: .bottom) { model.bottomLine() }
+            preset("四角", help: "只留四个角", select: .all) { model.cornersOnly() }
+        }
+        .controlSize(.small)
         if model.parts.segmented {
-            grid
+            bar
             slider(String(localized: "\(cell.title)粗细"), Binding(get: { model.width(cell) }, set: { model.setWidth(cell, $0) }), 0...8, 0.25, "pt")
             if cell.corner == nil {
                 slider(String(localized: "长度"), Binding(get: { model.span(cell) }, set: { model.setSpan(cell, $0) }), 0...100, 5, "%")
             }
             Toggle("圆头端点", isOn: Binding(get: { model.parts.round }, set: { if $0 != model.parts.round { model.round($0) } }))
         }
-        HStack {
-            Spacer()
-            Button("左侧强调条") { model.leftBar() }.controlSize(.small)
-        }
     }
 
-    private var grid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
-            ForEach(StrokeModel.Cell.allCases, id: \.self) { c in
-                let selected = c == cell, on = model.width(c) > 0
-                Button { cell = c } label: {
-                    Text(c.title)
-                        .font(.callout)
-                        .foregroundStyle(on ? .primary : .secondary)
-                        .frame(maxWidth: .infinity, minHeight: 28)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 6)
-                                .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator), lineWidth: selected ? 2 : 1)
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(on ? "\(model.width(c).formatted()) pt" : String(localized: "不画"))
-                .accessibilityAddTraits(selected ? .isSelected : [])
+    private func preset(_ title: LocalizedStringKey, help: LocalizedStringKey, select: StrokeModel.Cell, run: @escaping () -> Void) -> some View {
+        Button {
+            run()
+            cell = select
+        } label: {
+            Text(title).frame(maxWidth: .infinity)
+        }
+        .help(help)
+    }
+
+    private var bar: some View {
+        HStack(spacing: 2) {
+            ForEach(Self.order.indices, id: \.self) { i in
+                if i > 0 { Divider().frame(height: 16).padding(.horizontal, 2) }
+                ForEach(Self.order[i], id: \.self) { button($0) }
             }
         }
+        .padding(3)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private func button(_ c: StrokeModel.Cell) -> some View {
+        let selected = c == cell, on = model.width(c) > 0
+        let value = on ? "\(NumericField.format(model.width(c), step: 0.25)) pt" : String(localized: "不画")
+        return Button { cell = c } label: {
+            ZStack {
+                if c != .all {
+                    RoundedRectangle(cornerRadius: 2.5).strokeBorder(.secondary, lineWidth: 1).opacity(0.35).frame(width: 14, height: 14)
+                }
+                StrokeGlyph(cell: c)
+                    .stroke(selected ? AnyShapeStyle(.tint) : on ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary),
+                            style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    .opacity(selected || on ? 1 : 0.45)
+                    .frame(width: 14, height: 14)
+            }
+            .frame(maxWidth: .infinity, minHeight: 28)
+            .overlay(alignment: .bottom) {
+                // 有描边的位置下面点一个小圆点
+                if on, c != .all { Circle().fill(.tint).frame(width: 3.5, height: 3.5).padding(.bottom, 1.5) }
+            }
+            .background { if selected { RoundedRectangle(cornerRadius: 5).fill(.quaternary) } }
+            .overlay { if selected { RoundedRectangle(cornerRadius: 5).strokeBorder(.tint, lineWidth: 1) } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(Text(verbatim: on && c.side != nil ? "\(c.title) · \(value) · \(Int(model.span(c)))%" : "\(c.title) · \(value)"))
+        .accessibilityLabel(c.title)
+        .accessibilityValue(value)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// 小方框上的一条边或一个角，“全部”是整圈
+private struct StrokeGlyph: Shape {
+    let cell: StrokeModel.Cell
+
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: 1, dy: 1)
+        var p = Path()
+        switch cell {
+        case .all: p.addRoundedRect(in: r, cornerSize: CGSize(width: 2, height: 2))
+        case .top: p.addLines([CGPoint(x: r.minX + 1, y: r.minY), CGPoint(x: r.maxX - 1, y: r.minY)])
+        case .right: p.addLines([CGPoint(x: r.maxX, y: r.minY + 1), CGPoint(x: r.maxX, y: r.maxY - 1)])
+        case .bottom: p.addLines([CGPoint(x: r.minX + 1, y: r.maxY), CGPoint(x: r.maxX - 1, y: r.maxY)])
+        case .left: p.addLines([CGPoint(x: r.minX, y: r.minY + 1), CGPoint(x: r.minX, y: r.maxY - 1)])
+        case .topLeft: p.addLines([CGPoint(x: r.minX, y: r.midY), CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.midX, y: r.minY)])
+        case .topRight: p.addLines([CGPoint(x: r.midX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.midY)])
+        case .bottomRight: p.addLines([CGPoint(x: r.maxX, y: r.midY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.midX, y: r.maxY)])
+        case .bottomLeft: p.addLines([CGPoint(x: r.midX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.minX, y: r.midY)])
+        }
+        return p
     }
 }

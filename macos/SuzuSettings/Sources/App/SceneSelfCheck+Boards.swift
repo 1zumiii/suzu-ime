@@ -17,6 +17,17 @@ extension SceneSelfCheck {
         try check(m.onDisk.stroke(.highlight) == m.store.appearance.stroke(.highlight), "描边没有存下来")
         vm.stroke(.panel).segment(false)
         vm.stroke(.highlight).segment(false)
+        // 预设：“完整”不改原来的粗细，“底边线”“四角”只留各自的几段
+        vm.stroke(.panel).whole()
+        try check(!vm.stroke(.panel).parts.segmented && m.store.appearance.borderWidth == 1.5, "完整边框改了粗细")
+        vm.stroke(.highlight).bottomLine()
+        try equal([2, 0, 0, 100], [vm.stroke(.highlight).width(.bottom), vm.stroke(.highlight).width(.left), vm.stroke(.highlight).width(.bottomLeft),
+                                   vm.stroke(.highlight).span(.bottom)])
+        vm.stroke(.highlight).cornersOnly()
+        try equal([2, 0, 70], [vm.stroke(.highlight).width(.topLeft), vm.stroke(.highlight).width(.top), vm.stroke(.highlight).span(.top)])
+        vm.stroke(.highlight).segment(false)
+        try check(NumericField.format(3.75, step: 0.25) == "3.75" && NumericField.format(3.5, step: 0.25) == "3.5"
+                  && NumericField.format(3.5, step: 0.5) == "3.5", "数值没按步长显示")
         m.store.updateAppearance { $0.highlightStrokeWidth = 0 }
         m.save()
         try check(m.onDisk.borderWidth == 1.5 && !String(decoding: try Data(contentsOf: AppearanceSettings.fileURL(in: m.dir)), as: UTF8.self)

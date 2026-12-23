@@ -5,7 +5,7 @@ namespace SuzuSettings.ViewModels;
 
 /// <summary>
 /// 分别设置描边的四边和四角。普通样式的候选框、选中框和场景里的底板共用，各自说明怎么读、怎么改。
-/// 界面是九宫格：选一个位置，调它的粗细；边还可以调占多长，其余归两头的角。
+/// 界面是一排图标：选一个位置，调它的粗细；边还可以调占多长，其余归两头的角。
 /// </summary>
 public sealed class StrokeModel : ObservableObject
 {
@@ -13,7 +13,7 @@ public sealed class StrokeModel : ObservableObject
 
     private const string Sides = "sides", Corners = "corners", Spans = "spans";
 
-    /// <summary>九宫格从左到右、从上到下。Side、Corner 是边和角的序号，-1 为不是。</summary>
+    /// <summary>按所在方位从左到右、从上到下。Side、Corner 是边和角的序号，-1 为不是。</summary>
     public static readonly IReadOnlyList<(string Name, int Side, int Corner)> Cells = new[]
     {
         ("左上角", -1, 0), ("上边", 0, -1), ("右上角", -1, 1),
@@ -59,7 +59,7 @@ public sealed class StrokeModel : ObservableObject
         }
     }
 
-    /// <summary>九宫格里选中的位置。只在界面里切换，不保存。</summary>
+    /// <summary>选中的位置。只在界面里切换，不保存。</summary>
     public int Selected
     {
         get => _selected;
@@ -126,12 +126,10 @@ public sealed class StrokeModel : ObservableObject
     /// <summary>切回四边统一的完整边框；原本全为 0 时给一个可见的默认粗细。</summary>
     public void Whole()
     {
-        if (WidthOf(All) <= 0)
-        {
-            if (!Segmented) _segment(true);
-            _set(Enumerable.Range(0, 4).SelectMany(i => new[] { (Sides, i), (Corners, i) }).ToList(), 1.5);
-        }
-        if (Segmented) _segment(false);
+        // 整圈的粗细不在 Sides 里，先展开成边和角，才知道现在有没有描边；旧的“只分四边”也一并收成整圈
+        if (!Segmented) _segment(true);
+        if (WidthOf(All) <= 0) _set(Enumerable.Range(0, 4).SelectMany(i => new[] { (Sides, i), (Corners, i) }).ToList(), 1.5);
+        _segment(false);
         _selected = All;
         Refresh();
     }

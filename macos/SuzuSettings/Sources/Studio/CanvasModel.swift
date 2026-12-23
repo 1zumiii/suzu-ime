@@ -25,7 +25,8 @@ enum CanvasTarget: Hashable, Sendable {
     var ownNumbers: [WritableKeyPath<AppearanceSettings, Double?>] {
         let own: [WritableKeyPath<AppearanceSettings, Double?>] = switch self {
         case .panel: [\.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom, \.panelPaddingLeft, \.panelMinWidth, \.panelMaxWidth]
-        case .highlight: [\.highlightHeight, \.highlightCornerRadius, \.itemPaddingLeft, \.itemPaddingRight]
+        case .overall: [\.itemPaddingLeft, \.itemPaddingRight]
+        case .highlight: [\.highlightHeight, \.highlightCornerRadius]
         case .highlightText: [\.highlightFontSize]
         case .label: [\.labelSpacing]
         case .comment: [\.commentFontSize, \.commentFontWeight, \.commentSpacing]

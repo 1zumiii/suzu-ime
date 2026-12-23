@@ -157,6 +157,7 @@ public sealed class SliderRow : UserControl
     };
     private readonly Button _reset;
     private bool _syncing, _editing;
+    private string _editFrom = "";
 
     public SliderRow()
     {
@@ -196,7 +197,7 @@ public sealed class SliderRow : UserControl
     {
         if (_editing || !IsEnabled) return;
         _editing = true;
-        _editor.Text = SliderValueFormat.FormatNumber(Value, Step);
+        _editor.Text = _editFrom = SliderValueFormat.FormatNumber(Value, Step);
         _valueButton.Visibility = Visibility.Collapsed;
         _editor.Visibility = Visibility.Visible;
         _editor.Focus(FocusState.Programmatic);
@@ -224,7 +225,8 @@ public sealed class SliderRow : UserControl
         if (!_editing) return;
         string text = _editor.Text;
         CancelEdit();
-        if (SliderValueFormat.TryParse(text, Minimum, Maximum, out double parsed))
+        // 只是点进来看了一眼，不能因为取整改掉原来的值
+        if (text != _editFrom && SliderValueFormat.TryParse(text, Minimum, Maximum, out double parsed))
         {
             if (Math.Abs(parsed - Value) > 1e-9) Value = parsed;
             else Refresh();

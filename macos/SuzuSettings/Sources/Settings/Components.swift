@@ -232,7 +232,9 @@ struct NumericField: View {
 
     static func format(_ value: Double, step: Double) -> String {
         if step >= 1 { return String(format: "%.0f", value) }
-        if step < 0.05 { return String(format: "%.2f", value) }
-        return String(format: "%.1f", value)
+        if abs(step * 10 - (step * 10).rounded()) < 1e-9 { return String(format: "%.1f", value) }
+        // 步长 0.25、0.05 这类要两位小数才写得准
+        let text = String(format: "%.2f", value)
+        return step >= 0.05 && text.hasSuffix("0") ? String(text.dropLast()) : text
     }
 }

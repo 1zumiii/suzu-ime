@@ -171,7 +171,7 @@ extension SceneStudio {
     func stroke(_ owner: StrokeOwner) -> StrokeModel {
         let store = self.store
         return StrokeModel(
-            parts: store.appearance.stroke(owner),
+            read: { store.appearance.stroke(owner) },
             segment: { on in store.updateAppearance { AppearanceCore.setBorder(owner, on ? .segments : .whole, in: &$0) } },
             set: { places, v in store.updateAppearance { a in for (g, i) in places { AppearanceCore.setBorder(owner, g, i, v, in: &a) } } },
             round: { on in
@@ -184,7 +184,7 @@ extension SceneStudio {
     var sceneStroke: StrokeModel {
         let s = slot
         return StrokeModel(
-            parts: hasMaterial ? scene!.stroke(s) : StrokeParts(),
+            read: { [unowned self] in hasMaterial ? scene!.stroke(s) : StrokeParts() },
             segment: { [unowned self] on in edit { $0.setSegmented(s, on) } },
             set: { [unowned self] places, v in edit { d in for (g, i) in places { d.setSegment(s, g, i, v) } } },
             round: { [unowned self] on in edit { $0.setRoundCaps(s, on) } },

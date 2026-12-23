@@ -578,6 +578,17 @@ public class AppearanceSkinViewModelTests
         Assert.Equal(3.0, vm.BorderWidth);
     }
 
+    [Theory]
+    [InlineData("""{"theme":"light","border_width":1}""", 1.0)]
+    [InlineData("""{"theme":"light","border_width":0}""", 1.5)]
+    [InlineData("""{"theme":"light","border_per_side":true,"border_left":4}""", 4.0)]
+    public async Task Whole_preset_keeps_the_current_width_and_leaves_old_per_side_mode(string json, double width)
+    {
+        AppearanceViewModel vm = await LoadAsync(json);
+        vm.PanelStroke.Whole();
+        Assert.Equal((false, false, width), (vm.PanelStroke.Segmented, vm.BorderPerSide, vm.BorderWidth));
+    }
+
     /// <summary>开关触发的重新处理在后台跑，等它结束。</summary>
     private static async Task WaitIdleAsync(AppearanceViewModel vm)
     {

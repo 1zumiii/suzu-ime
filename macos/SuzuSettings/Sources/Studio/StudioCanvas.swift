@@ -191,13 +191,22 @@ final class StudioCanvasView: NSView {
         func outline(_ target: CanvasTarget, strong: Bool) {
             for r in shown where r.target == target {
                 let kind: Marks.Item.Kind = r.part.map { $0.id.kind == .ring ? .ring(tilt: $0.tilt, handles: strong) : .ellipse(strong: strong) }
-                    ?? .box(strong: strong)
+                    ?? Self.outline(target, strong: strong)
                 marks.items.append(.init(rect: toStage(r.rect), kind: kind))
             }
         }
         if let hover, hover != studio.selected { outline(hover, strong: false) }
         outline(studio.selected, strong: true)
         marks.needsDisplay = true
+    }
+
+    /// 容器自己有描边和投影，只在外侧四角画取景框，不挡着看四边的效果
+    private static func outline(_ target: CanvasTarget, strong: Bool) -> Marks.Item.Kind {
+        switch target {
+        case .panel, .background: .corners(strong: strong, pad: 7)
+        case .highlight: .corners(strong: strong, pad: 4)
+        default: .box(strong: strong)
+        }
     }
 
     private func publish() {
@@ -360,7 +369,7 @@ final class StudioCanvasView: NSView {
     /// 最上面一层：画选中框和灯光标记，接收鼠标和快捷键
     private final class Marks: NSView {
         struct Item {
-            enum Kind { case box(strong: Bool), ellipse(strong: Bool), ring(tilt: Double, handles: Bool), light(NSColor) }
+            enum Kind { case box(strong: Bool), corners(strong: Bool, pad: Double), ellipse(strong: Bool), ring(tilt: Double, handles: Bool), light(NSColor) }
             var rect: CGRect
             var kind: Kind
         }
@@ -439,12 +448,25 @@ final class StudioCanvasView: NSView {
                                   respectFlipped: true, hints: nil)
                     }
                 case .box(let strong), .ellipse(let strong):
-                    let r = item.rect.insetBy(dx: -3, dy: -3)
-                    var path = NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4)
+                    let r = item.rect.insetBy(dx: -2.5, dy: -2.5)
+                    var path = NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3)
                     if case .ellipse = item.kind { path = NSBezierPath(ovalIn: r) }
-                    // 底下垫一圈半透明黑，浅色和同色的候选框上也看得清
-                    stroke(path, .black.withAlphaComponent(strong ? 0.35 : 0.2), strong ? 4 : 3)
-                    stroke(path, accent.withAlphaComponent(strong ? 1 : 0.65), strong ? 2 : 1)
+                    if !strong { path.setLineDash([3, 3], count: 2, phase: 0) }
+                    stroke(path, accent.withAlphaComponent(strong ? 0.88 : 0.52), strong ? 1.25 : 1)
+                case .corners(let strong, let pad):
+                    let r = item.rect.insetBy(dx: -pad, dy: -pad)
+                    let arm = min(max(min(r.width, r.height) * 0.22, 6), 11)
+                    let path = NSBezierPath()
+                    path.lineCapStyle = .round
+                    path.lineJoinStyle = .round
+                    for (x, dx) in [(r.minX, arm), (r.maxX, -arm)] {
+                        for (y, dy) in [(r.minY, arm), (r.maxY, -arm)] {
+                            path.move(to: NSPoint(x: x, y: y + dy))
+                            path.line(to: NSPoint(x: x, y: y))
+                            path.line(to: NSPoint(x: x + dx, y: y))
+                        }
+                    }
+                    stroke(path, accent.withAlphaComponent(strong ? 0.88 : 0.52), strong ? 1.5 : 1.15)
                 case .ring(let tilt, let handles):
                     // 光环本身就是一条细线，实线框会把它盖住，看不出颜色和粗细的变化：只画稀疏的虚线和四个端点
                     var turn = AffineTransform(translationByX: item.rect.midX, byY: item.rect.midY)
