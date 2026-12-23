@@ -7,6 +7,8 @@
 #include <map>
 #include <utility>
 
+#include "suzu/render/scene.h"
+
 namespace suzu::appearance {
 namespace {
 
@@ -179,9 +181,136 @@ class Scene {
   static void SetMoveNumber(int kind, Value& part, const std::string& group, const std::string& key, double value, int index) {
     SetMove(kind, part, group, true);
     Value& o = *FindObject(part, group);
+    if ((key == "z" || key == "phase_z") && value == 0) {  // 不留旧版不认识的键
+      Remove(o, key);
+      return;
+    }
     if (key == "period") value = std::clamp(value, 0.5, 600.0);
     if (index < 0) Set(o, key, Number(value));
     else SetItem(o, key.c_str(), static_cast<size_t>(index), value, {0, 0});
+  }
+
+  // ---- 前后 ----
+
+  // 列表里的一行：一个部件，或者候选框（kNone）
+  struct Row {
+    int kind = kNone, index = 0;
+    double z = 0;
+  };
+  static bool Layered(int kind) { return kind == kModel || kind == kRing || kind == kHalo; }
+  static double Depth(int kind, const Value* part) {
+    const bool back = StringOf(part, "layer") == "back";
+    return NumberOf(part, "z", kind == kModel ? (back ? render::kModelBackDepth : render::kModelFrontDepth) : kind == kRing ? render::kRingDepth : render::kHaloDepth);
+  }
+  // 与默认位置相同时不写 z，旧版也能打开
+  static void SetDepth(int kind, Value& part, double z) {
+    z = Round(std::clamp<double>(z, -render::kMaxDepth, render::kMaxDepth), 100);
+    Remove(part, "z");
+    if (kind == kModel) {
+      Remove(part, "layer");
+      if (z == render::kModelBackDepth) Set(part, "layer", String("back"));
+    }
+    if (z != Depth(kind, &part)) Set(part, "z", Number(z));
+  }
+  // 从后到前，候选框也占一行。深度相同时的先后与渲染器一致
+  std::vector<Row> Rows() const {
+    std::vector<Row> rows{Row{}};
+    for (int k : {static_cast<int>(kHalo), static_cast<int>(kRing), static_cast<int>(kModel)}) {
+      for (int i = 0; i < static_cast<int>(Count(k)); ++i) rows.push_back(Row{k, i, Depth(k, Part(k, i))});
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.z < b.z; });
+    return rows;
+  }
+  // 光环前后各占一段。两个光环之间只比中心，免得叠几次就用完范围
+  static double Reach(const Row& a, const Row& b) {
+    return (a.kind == kRing) == (b.kind == kRing) ? 0 : render::kRingReach;
+  }
+  // 完全在其他部件之前（side 为 1）或之后（-1）时的深度；已经是这样就保持原样
+  double Extreme(const Row& me, int side) const {
+    double z = 0;
+    bool clear = true;
+    for (const Row& r : Rows()) {
+      if (r.kind == me.kind && r.index == me.index) continue;
+      const double need = r.z * side + Reach(me, r);
+      clear = clear && me.z * side > need;
+      z = std::max(z, need + 1);
+    }
+    return clear ? me.z : z * side;
+  }
+  bool AtEnd(int kind, int index, int side) const {
+    const Row me{kind, index, Depth(kind, Part(kind, index))};
+    return Extreme(me, side) == me.z;
+  }
+  void ToEnd(int kind, int index, int side) {
+    for (const bool spread : {true, false}) {
+      const Row me{kind, index, Depth(kind, Part(kind, index))};
+      const double z = Extreme(me, side);
+      if (std::fabs(z) > render::kMaxDepth && spread) {
+        Renumber(Rows());
+        continue;
+      }
+      SetDepth(kind, *Part(kind, index), z);
+      return;
+    }
+  }
+  // 深度用到头了：保持先后，从候选框往两边重新排开
+  void Renumber(const std::vector<Row>& rows) {
+    const auto box = std::find_if(rows.begin(), rows.end(), [](const Row& r) { return r.kind == kNone; });
+    for (auto r = rows.begin(); r != rows.end(); ++r) {
+      if (r != box) SetDepth(r->kind, *Part(r->kind, r->index), static_cast<double>(r - box) * 5);
+    }
+  }
+  // 放到第 row 行，从最前面数，候选框也算一行。只在挤不进去时才推开旁边的
+  void Place(int kind, int index, int row) {
+    std::vector<Row> rows = Rows();
+    rows.erase(std::find_if(rows.begin(), rows.end(), [&](const Row& r) { return r.kind == kind && r.index == index; }));
+    const int n = static_cast<int>(rows.size()), at = n - std::clamp(row, 0, n);
+    if (at == 0 || at == n) {
+      ToEnd(kind, index, at == 0 ? -1 : 1);
+      return;
+    }
+    const double lo = rows[static_cast<size_t>(at) - 1].z, hi = rows[static_cast<size_t>(at)].z, gap = hi - lo;
+    Row me{kind, index, (lo + hi) / 2};
+    if (gap >= 2) me.z = std::round(me.z);
+    const auto box = std::find_if(rows.begin(), rows.end(), [](const Row& r) { return r.kind == kNone; });
+    const int side = at > box - rows.begin() ? 1 : -1;
+    const bool tight = gap < 0.2;
+    if (tight) me.z = side > 0 ? lo + 1 : hi - 1;
+    rows.insert(rows.begin() + at, me);
+    double last = me.z;
+    for (int i = at + side; tight && i >= 0 && i <= n; i += side) {
+      double& z = rows[static_cast<size_t>(i)].z;
+      if (z * side >= last * side + 1) break;
+      last = z = last + side;
+    }
+    if (std::any_of(rows.begin(), rows.end(), [](const Row& r) { return std::fabs(r.z) > render::kMaxDepth; })) {
+      Renumber(rows);
+      return;
+    }
+    for (const Row& r : rows) {
+      if (r.kind != kNone && Depth(r.kind, Part(r.kind, r.index)) != r.z) SetDepth(r.kind, *Part(r.kind, r.index), r.z);
+    }
+  }
+  // 在列表里挪一行；到了头但还被光环绕着时，再挪一次就完全离开
+  void Step(int kind, int index, int side) {
+    const std::vector<Row> rows = Rows();
+    const int at = static_cast<int>(std::find_if(rows.begin(), rows.end(), [&](const Row& r) { return r.kind == kind && r.index == index; }) - rows.begin());
+    Place(kind, index, static_cast<int>(rows.size()) - 1 - at - side);
+  }
+
+  // 用到了旧版不认识的键或范围
+  bool Deep() const {
+    for (int k = kModel; k <= kHalo; ++k) {
+      for (int i = 0; i < static_cast<int>(Count(k)); ++i) {
+        const Value* p = Part(k, i);
+        const Value* m = FindObject(p, "motion");
+        if (p->Find("z") != nullptr || (m != nullptr && (m->Find("z") != nullptr || m->Find("phase_z") != nullptr ||
+                                                         std::max(std::fabs(Item(m, "amplitude", 0, 0)), std::fabs(Item(m, "amplitude", 1, 0))) > 100))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   // 和它完全重合、看起来是一体的其他部件：同一条轨道上的线、刻度和流星，或者模型和它身后的光晕
@@ -460,16 +589,26 @@ Value Scene::View() const {
       const Value* p = Part(k, i);
       Value linked = Array();
       for (const auto& [lk, li] : Linked(k, i)) linked.array.push_back(Numbers({static_cast<double>(lk), static_cast<double>(li)}));
-      parts.array.push_back(Object({{"kind", Number(k)}, {"index", Number(i)}, {"name", String(Trim(StringOf(p, "name")))}, {"hidden", Bool(FlagOf(p, "hidden"))},
+      Value o = Object({{"kind", Number(k)}, {"index", Number(i)}, {"name", String(Trim(StringOf(p, "name")))}, {"hidden", Bool(FlagOf(p, "hidden"))},
                                     {"sparse", Bool(k == kRing && (NumberOf(p, "ticks", 0) > 0 || NumberOf(p, "arc", 360) < 360 || FlagOf(p, "trail")))},
-                                    {"linked", std::move(linked)}}));
+                                    {"linked", std::move(linked)}});
+      if (Layered(k)) {
+        Set(o, "z", Number(Depth(k, p)));
+        Set(o, "frontmost", Bool(AtEnd(k, i, 1)));
+        Set(o, "backmost", Bool(AtEnd(k, i, -1)));
+      }
+      parts.array.push_back(std::move(o));
     }
   }
+  // 从前到后；[0, 0] 是候选框
+  Value layers = Array();
+  const std::vector<Row> rows = Rows();
+  for (auto r = rows.rbegin(); r != rows.rend(); ++r) layers.array.push_back(Numbers({static_cast<double>(r->kind), static_cast<double>(r->index)}));
   return Object({{"name", String(Trim(StringOf(&root_, "name")))}, {"follows_user", Bool(colors == "user")}, {"template", String(StringOf(&root_, "template"))},
                  {"ambient_color", String(light.empty() ? "#FFFFFF" : light)}, {"ambient", Number(ambient != nullptr ? NumberOf(ambient, "intensity", 1) : 0)},
-                 {"glare", Number(NumberOf(&root_, "glare", 0))}, {"lit", Bool(Count(kLight) > 0)}, {"slots", std::move(slots)}, {"parts", std::move(parts)},
+                 {"glare", Number(NumberOf(&root_, "glare", 0))}, {"lit", Bool(Count(kLight) > 0)}, {"slots", std::move(slots)}, {"parts", std::move(parts)}, {"layers", std::move(layers)},
                  // 用到了旧版不认识的键
-                 {"needs", String(segmented ? kStrokesSince : "")}});
+                 {"needs", String(segmented || Deep() ? kStrokesSince : "")}});
 }
 
 Value Error(std::string_view what) { return Object({{"error", String(what)}}); }
@@ -532,6 +671,26 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       Scene::SetMoveNumber(kind, p, text(op, "group"), text(op, "key"), num(op), index(op));
       return true;
     });
+    on_part("part.depth", [num](int kind, Value& p, const Value& op) {
+      if (!Scene::Layered(kind)) return false;
+      Scene::SetDepth(kind, p, num(op));
+      return true;
+    });
+    (*t)["part.arrange"] = [part, text](Scene& s, Value&, const Value& op, auto&) {
+      const auto [kind, i] = part(op);
+      const std::string to = text(op, "to");
+      if (!Scene::Layered(kind) || s.Part(kind, i) == nullptr) return false;
+      if (to == "front" || to == "back") s.ToEnd(kind, i, to == "front" ? 1 : -1);
+      else if (to == "forward" || to == "backward") s.Step(kind, i, to == "forward" ? 1 : -1);
+      else return false;
+      return true;
+    };
+    (*t)["part.place"] = [part, num](Scene& s, Value&, const Value& op, auto&) {
+      const auto [kind, i] = part(op);
+      if (!Scene::Layered(kind) || s.Part(kind, i) == nullptr) return false;
+      s.Place(kind, i, static_cast<int>(num(op, "row")));
+      return true;
+    };
     (*t)["part.add"] = [num](Scene& s, Value&, const Value& op, auto& added) {
       added.first = static_cast<int>(num(op, "kind"));
       return s.Add(added.first, added.second);

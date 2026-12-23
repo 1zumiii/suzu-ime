@@ -112,7 +112,7 @@ public sealed class SceneEditTests : IDisposable
         vm.Select(new(CanvasElement.ScenePart, Ring));   // 在画布上点到，左栏跟着换到场景
         Assert.Equal((scene + 4, 1, 3), (vm.SelectedElementIndex, vm.SelectedGroupIndex, vm.SelectedChildIndex));
         IReadOnlyList<StructureItem> parts = vm.GroupItems;
-        Assert.Equal(new[] { "主灯", "灯光 2", "模型", "光环" }, parts.Select(i => i.Name));
+        Assert.Equal(new[] { "主灯", "灯光 2", "模型", "光环", "候选框" }, parts.Select(i => i.Name));
         vm.SelectedChildIndex = 0;
         Assert.Same(parts, vm.GroupItems);   // 同一组里换着选，不重建列表
         vm.SelectedChildIndex = -1;          // 换列表时会短暂给 -1
@@ -325,6 +325,83 @@ public sealed class SceneEditTests : IDisposable
         Assert.False(vm.ScenePlaying);
         vm.ToggleScenePlay();
         Assert.Equal(150, vm.SceneSpeedPercent);
+    }
+
+    [Fact]
+    public async Task Layers_follow_depth_and_can_be_dragged()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.Select(new(CanvasElement.ScenePart, Gem));
+        string Order() => string.Join(" ", vm.GroupItems.Select(i => i.Name));
+        // 界面拖动：先在列表里挪好，再通知
+        void Drag(int from, int to)
+        {
+            var list = (System.Collections.ObjectModel.ObservableCollection<StructureItem>)vm.GroupItems;
+            StructureItem item = list[from];
+            list.RemoveAt(from);
+            list.Insert(to, item);
+            vm.DropLayer(item);
+        }
+
+        Assert.True(vm.CanReorderItems && vm.PartHasDepth);
+        Assert.Equal(("主灯 灯光 2 模型 光环 候选框", 5), (Order(), vm.PartDepth));
+        Drag(2, 4);   // 越过候选框
+        Assert.Equal("主灯 灯光 2 光环 候选框 模型", Order());
+        Assert.True(vm.PartDepth < 0);
+        Assert.Equal(new CanvasTarget(CanvasElement.ScenePart, Gem), vm.Selected);
+        Assert.Equal(4, vm.SelectedChildIndex);
+        Drag(4, 0);   // 放到灯光上面：收到最前
+        Assert.Equal("主灯 灯光 2 模型 光环 候选框", Order());
+        Assert.False(vm.CanMoveLayer(Gem, LayerMove.Forward));
+        double front = vm.PartDepth;
+        Drag(2, 0);   // 已经在最前，列表要恢复原样
+        Assert.Equal(("主灯 灯光 2 模型 光环 候选框", front), (Order(), vm.PartDepth));
+
+        vm.MoveLayer(Gem, LayerMove.Backward);
+        Assert.Equal("主灯 灯光 2 光环 模型 候选框", Order());
+        vm.MoveLayer(Gem, LayerMove.Back);
+        Assert.Equal("主灯 灯光 2 光环 候选框 模型", Order());
+        Assert.False(vm.CanMoveLayer(Gem, LayerMove.Back));
+        vm.PartDepth = 40;
+        Assert.Equal(("主灯 灯光 2 模型 光环 候选框", 40), (Order(), vm.PartDepth));
+        await vm.PendingSave;
+        Assert.Equal((40, "3.1.0"), (Saved().Depth(Gem), Saved().MinAppVersion));
+
+        vm.PartSways = true;
+        vm.PartSwayX = 200;
+        vm.PartSwayZ = 60;
+        vm.PartSwayPhaseZ = 90;
+        Assert.Equal((200, 60, 90), (vm.PartSwayX, vm.PartSwayZ, vm.PartSwayPhaseZ));
+
+        // 灯光没有前后；其他组不能拖
+        vm.Select(new(CanvasElement.ScenePart, Main));
+        vm.PartDepth = 9;
+        Assert.True(!vm.PartHasDepth && vm.PartDepth == 0 && !vm.CanMoveLayer(Main, LayerMove.Front));
+        vm.SelectedGroupIndex = 0;
+        Assert.False(vm.CanReorderItems);
+        while (vm.UndoCommand.CanExecute(null)) vm.UndoCommand.Execute(null);
+        vm.Select(new(CanvasElement.ScenePart, Gem));
+        Assert.Equal(("主灯 灯光 2 模型 光环 候选框", 5), (Order(), vm.PartDepth));
+    }
+
+    [Fact]
+    public async Task Linked_parts_move_in_depth_together()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.AddPart(ScenePartKind.Ring);
+        ScenePartId first = vm.SelectedPart;
+        vm.AddPart(ScenePartKind.Ring);
+        ScenePartId second = vm.SelectedPart;
+        Assert.True(vm.PartHasLinks);
+        vm.PartDepth = 30;
+        vm.Select(new(CanvasElement.ScenePart, first));
+        Assert.Equal(30, vm.PartDepth);
+        vm.PartLinked = false;
+        vm.PartDepth = 50;
+        vm.PartLinked = true;
+        vm.PartDepth = 60;   // 相互的距离不变
+        vm.Select(new(CanvasElement.ScenePart, second));
+        Assert.Equal(40, vm.PartDepth);
     }
 
     [Fact]

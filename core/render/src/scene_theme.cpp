@@ -19,7 +19,7 @@ constexpr size_t kMaxRings = 8;
 constexpr size_t kMaxHalos = 8;
 constexpr double kTurn = 6.283185307179586;
 
-bool Moving(const SceneMotion& m) noexcept { return m.period_s > 0.0f && (m.x != 0.0f || m.y != 0.0f); }
+bool Moving(const SceneMotion& m) noexcept { return m.period_s > 0.0f && (m.x != 0.0f || m.y != 0.0f || m.z != 0.0f); }
 bool Moving(const ScenePulse& p) noexcept { return p.period_s > 0.0f && p.amount > 0.0f; }
 float Wave(double t, float period, float phase) noexcept {
   return static_cast<float>(std::sin(std::fmod(t / period, 1.0) * kTurn + phase));
@@ -28,6 +28,9 @@ void Sway(const SceneMotion& m, double t, float& x, float& y) noexcept {
   if (!Moving(m)) return;
   x += m.x * Wave(t, m.period_s, m.phase_x);
   y += m.y * Wave(t, m.period_s, m.phase_y);
+}
+float Swing(const SceneMotion& m, double t) noexcept {
+  return Moving(m) ? m.z * Wave(t, m.period_s, m.phase_z) : 0.0f;
 }
 float Brightness(const ScenePulse& p, double t) noexcept {
   return Moving(p) ? 1.0f + p.amount * Wave(t, p.period_s, p.phase) : 1.0f;
@@ -179,11 +182,13 @@ class ThemeReader {
     out = deg * kDeg;
     return true;
   }
-  bool Motion(const Value& o, const std::string& where, float limit, SceneMotion& out) {
+  bool Depth(const Value& o, const std::string& where, float& out) { return Num(o, where, "z", -kMaxDepth, kMaxDepth, out); }
+  bool Motion(const Value& o, const std::string& where, float limit, SceneMotion& out, bool deep = false) {
     const Value* m = o.Find("motion");
     if (m == nullptr) return true;
     const std::string at = where + ".motion";
-    if (!Keys(*m, at, {"amplitude", "period", "phase"}) ||
+    if (!(deep ? Keys(*m, at, {"amplitude", "period", "phase", "z", "phase_z"}) : Keys(*m, at, {"amplitude", "period", "phase"})) ||
+        !Num(*m, at, "z", -kMaxDepth, kMaxDepth, out.z) || !Deg(*m, at, "phase_z", out.phase_z) ||
         !Nums<2>(*m, at, "amplitude", {{{-limit, limit}, {-limit, limit}}}, {&out.x, &out.y}, true) ||
         !Nums<2>(*m, at, "phase", {{{-360, 360}, {-360, 360}}}, {&out.phase_x, &out.phase_y}) ||
         !Num(*m, at, "period", 0.5f, 600, out.period_s, true)) {
@@ -375,19 +380,21 @@ class ThemeReader {
       const std::string at = "models[" + std::to_string(i) + "]";
       SceneThemeModel m{};
       std::string file;
-      bool hidden = false;
-      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "motion"}) ||
+      bool hidden = false, back = false;
+      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "z", "motion"}) ||
           !Label(v, at, hidden) ||
-          !Motion(v, at, 100, m.motion) ||
+          !Motion(v, at, 400, m.motion, true) ||
           !Str(v, at, "file", file, true) || !Anchor(v, at, m.anchor) ||
           !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&m.u, &m.v}, true) ||
           !Nums<2>(v, at, "offset", {{{-200, 200}, {-200, 200}}}, {&m.offset_x, &m.offset_y}) ||
           !Num(v, at, "size", 1, 256, m.size) ||
           !Nums<3>(v, at, "rotation", turn, {&m.rotation.x, &m.rotation.y, &m.rotation.z}) ||
           !Nums<3>(v, at, "spin", turn, {&m.spin.x, &m.spin.y, &m.spin.z}) ||
-          !Choice(v, at, "layer", "front", "back", m.behind)) {
+          !Choice(v, at, "layer", "front", "back", back)) {
         return false;
       }
+      m.z = back ? kModelBackDepth : kModelFrontDepth;
+      if (!Depth(v, at, m.z)) return false;  // 写了 z 就不看 layer
       for (Vec3* a : {&m.rotation, &m.spin}) *a = Vec3{a->x * kDeg, a->y * kDeg, a->z * kDeg};
       // 主题可能来自第三方：只接受同目录下的普通文件名
       if (file.size() < 5 || file.substr(file.size() - 4) != ".glb" || file[0] == '.' ||
@@ -421,8 +428,8 @@ class ThemeReader {
       float width = 1.0f, height = 1.0f, count = 1.0f, arc = 360.0f;
       bool trail = false, hidden = false;
       if (!Keys(v, at, {"name", "hidden", "anchor", "position", "size", "tilt", "width", "color", "opacity", "count", "start", "arc", "trail",
-                        "ticks", "glow", "speed"}) ||
-          !Label(v, at, hidden) ||
+                        "ticks", "glow", "speed", "z"}) ||
+          !Label(v, at, hidden) || !Depth(v, at, o.z) ||
           !Anchor(v, at, o.anchor) || !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&o.u, &o.v}) ||
           !Nums<2>(v, at, "size", {{{0.05f, 4}, {0.05f, 4}}}, {&width, &height}, true) || !Deg(v, at, "tilt", r.tilt) ||
           !Num(v, at, "width", 0.25f, 16, r.width) || !Color(v, at, "color", r.color, true) ||
@@ -451,13 +458,13 @@ class ThemeReader {
       SceneThemeHalo h{};
       float width = 1.0f, height = 1.0f;
       bool hidden = false;
-      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "offset", "size", "diameter", "color", "opacity", "motion", "pulse"}) ||
-          !Label(v, at, hidden) ||
+      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "offset", "size", "diameter", "color", "opacity", "z", "motion", "pulse"}) ||
+          !Label(v, at, hidden) || !Depth(v, at, h.z) ||
           !Anchor(v, at, h.anchor) || !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&h.u, &h.v}) ||
           !Nums<2>(v, at, "offset", {{{-200, 200}, {-200, 200}}}, {&h.offset_x, &h.offset_y}) ||
           !Nums<2>(v, at, "size", {{{0.05f, 4}, {0.05f, 4}}}, {&width, &height}) ||
           !Num(v, at, "diameter", 1, 400, h.size) || !Color(v, at, "color", h.color, true) ||
-          !Num(v, at, "opacity", 0, 1, h.opacity) || !Motion(v, at, 100, h.motion) || !Pulse(v, at, h.pulse)) {
+          !Num(v, at, "opacity", 0, 1, h.opacity) || !Motion(v, at, 400, h.motion, true) || !Pulse(v, at, h.pulse)) {
         return false;
       }
       h.half_u = width * 0.5f;
@@ -629,16 +636,12 @@ std::vector<ScenePart> CollectSceneParts(const DisplayList& list, const SceneThe
     out.push_back(p);
     return &out.back();
   };
-  auto models = [&](bool behind) {
-    for (const SceneThemeModel& m : theme.models) {
-      if (m.behind != behind) continue;
-      ScenePart* p = add(ScenePartKind::kModel, m);
-      if (p == nullptr) continue;
-      p->x += m.offset_x * s;
-      p->y += m.offset_y * s;
-      p->half_w = p->half_h = m.size * s * 0.5f;
-      p->behind = behind;
-    }
+  // 深度相同时按这里的先后
+  std::vector<std::pair<float, ScenePart>> sorted;
+  auto place = [&](ScenePart* p, float z, float reach) {
+    p->behind = z + reach < 0.0f;
+    sorted.emplace_back(z, *p);
+    out.pop_back();
   };
   for (const SceneThemeHalo& h : theme.halos) {
     ScenePart* p = add(ScenePartKind::kHalo, h);
@@ -647,9 +650,8 @@ std::vector<ScenePart> CollectSceneParts(const DisplayList& list, const SceneThe
     p->y += h.offset_y * s;
     p->half_w = h.size > 0.0f ? h.size * 0.5f * s : p->anchor.Width() * h.half_u;
     p->half_h = h.size > 0.0f ? h.size * 0.5f * s : p->anchor.Height() * h.half_v;
-    p->behind = true;
+    place(p, h.z, 0.0f);
   }
-  models(true);
   for (const SceneThemeRing& r : theme.rings) {
     ScenePart* p = add(ScenePartKind::kRing, r);
     if (p == nullptr) continue;
@@ -657,8 +659,18 @@ std::vector<ScenePart> CollectSceneParts(const DisplayList& list, const SceneThe
     p->half_h = p->anchor.Height() * r.half_v;
     p->tilt = r.ring.tilt;
     p->stroke = std::max(r.ring.width, r.ring.radial) * s;
+    place(p, r.z, kRingReach);
   }
-  models(false);
+  for (const SceneThemeModel& m : theme.models) {
+    ScenePart* p = add(ScenePartKind::kModel, m);
+    if (p == nullptr) continue;
+    p->x += m.offset_x * s;
+    p->y += m.offset_y * s;
+    p->half_w = p->half_h = m.size * s * 0.5f;
+    place(p, m.z, 0.0f);
+  }
+  std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  for (const auto& kv : sorted) out.push_back(kv.second);
   for (const SceneThemeLight& l : theme.lights) add(ScenePartKind::kLight, l);
   return out;
 }
@@ -757,7 +769,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     o.mesh = m.mesh;
     o.radius = m.size * s * 0.5f;
     o.rotation = Vec3{turn(m.rotation.x, m.spin.x), turn(m.rotation.y, m.spin.y), turn(m.rotation.z, m.spin.z)};
-    o.behind = m.behind;
+    o.z = m.z + Swing(m.motion, elapsed_s);
     sc.models.push_back(o);
   }
 
@@ -771,6 +783,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     r.radial *= s;
     r.glow *= s;
     r.start = Turned(r.start, t.speed, elapsed_s);
+    r.z = t.z;
     sc.rings.push_back(r);
   }
   for (const SceneThemeHalo& t : theme.halos) {
@@ -784,6 +797,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     h.rx = t.size > 0.0f ? t.size * 0.5f * s : a.Width() * t.half_u;
     h.ry = t.size > 0.0f ? t.size * 0.5f * s : a.Height() * t.half_v;
     h.color = t.color;
+    h.z = t.z + Swing(t.motion, elapsed_s);
     h.opacity = std::min(1.0f, t.opacity * Brightness(t.pulse, elapsed_s));
     h.moving = Moving(t.motion) || Moving(t.pulse);
     sc.halos.push_back(h);

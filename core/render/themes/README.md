@@ -16,9 +16,9 @@
 | `slots.*.outline` | `width`、`opacity`、`colors`（1–4 个，沿渐变方向排列）、`angle`、`speed`（度/秒，颜色绕边缘流动）、`segments` |
 | `slots.*.outline.segments` | 四边和四角分别设置，写了就不看 `width`。`sides`（上、右、下、左的粗细）、`corners`（左上、右上、右下、左下的粗细）、`spans`（每条边占多长，0–1，默认 0.8，其余归两头的角）、`caps`（`flat` 或 `round`，断开处的形状）。需要 3.1.0 及以上版本，旧版会拒绝整个场景 |
 | `lights[]`（最多 4 盏） | `anchor`（`panel` 或 `selected`）、`position`（`[u, v, 高度]`，u、v 为锚点矩形内的比例）、`size`、`color`、`intensity`、`motion`、`pulse` |
-| `models[]`（最多 8 个） | `file`、`anchor`、`position`（`[u, v]`）、`offset`（`[x, y]`，再平移的固定距离，不随面板大小变）、`size`（直径）、`rotation`、`spin`（度/秒）、`layer`（`front` 或 `back`）、`motion` |
-| `rings[]`（最多 8 个） | 椭圆环，上半圈在形状之后，下半圈在形状之前。`anchor`、`position`、`size`（均为锚点矩形的比例）、`tilt`、`width`、`color`（必填）、`opacity`（`[后, 前]`）、`count`（等分段数）、`start`、`arc`（每段的角度）、`trail`（渐隐拖尾）、`ticks`（大于 0 时改画此长度的刻度）、`glow`、`speed` |
-| `halos[]`（最多 8 个） | 形状之后的柔光斑。`anchor`、`position`、`offset`、`size`（锚点矩形的比例）或 `diameter`（固定大小）、`color`（必填）、`opacity`、`motion`、`pulse` |
+| `models[]`（最多 8 个） | `file`、`anchor`、`position`（`[u, v]`）、`offset`（`[x, y]`，再平移的固定距离，不随面板大小变）、`size`（直径）、`rotation`、`spin`（度/秒）、`layer`（`front` 或 `back`）、`z`、`motion` |
+| `rings[]`（最多 8 个） | 椭圆环，上半圈在后，下半圈在前。`anchor`、`position`、`size`（均为锚点矩形的比例）、`tilt`、`width`、`color`（必填）、`opacity`（`[后, 前]`）、`count`（等分段数）、`start`、`arc`（每段的角度）、`trail`（渐隐拖尾）、`ticks`（大于 0 时改画此长度的刻度）、`glow`、`speed`、`z` |
+| `halos[]`（最多 8 个） | 柔光斑，默认在形状之后。`anchor`、`position`、`offset`、`size`（锚点矩形的比例）或 `diameter`（固定大小）、`color`（必填）、`opacity`、`z`、`motion`、`pulse` |
 | `ambient` | `color`、`intensity` |
 | `glare` | 泛光强度，0–1 |
 | `text` | `text`、`selected`、`preedit`、`label`、`comment`、`marker`、`badge` 的颜色 |
@@ -27,10 +27,11 @@
 
 带 `emission` 的表面会自动照亮周围，无需另外配置光晕。描边、环和光斑按指定的颜色显示，不受灯光影响。
 
-- `motion`：来回摆动。`amplitude` 为 `[x, y]` 摆幅，灯光按锚点矩形的比例，模型和光斑按 dp；`period` 为周期（秒）；`phase` 为 `[x, y]` 相位，相差 90 度时沿椭圆移动。
+- `motion`：来回摆动。`amplitude` 为 `[x, y]` 摆幅，灯光按锚点矩形的比例，模型和光斑按 dp（最大 400，超过 100 时需要 3.1.0）；`period` 为周期（秒）；`phase` 为 `[x, y]` 相位，相差 90 度时沿椭圆移动。模型和光斑还可以写 `z`（前后摆幅，dp）和 `phase_z`：`phase_z` 与 x 的相位相差 90 度时，就是绕着候选框转。
+- `z`：前后位置（dp，−200 到 200），候选框的表面为 0，数值大的在前。只决定遮挡，不改变大小；候选文字始终在最上面。默认：光斑 −20，光环 0，`front` 模型 5，`back` 模型 −5；写了 `z` 就不看 `layer`。光环绕着自己的 `z` 转，后半圈在 `z − 10`，前半圈在 `z + 10`，所以与它相差不到 10 的部件被它环绕。`z`、`phase_z` 需要 3.1.0 及以上版本，旧版会拒绝整个场景。
 - `pulse`：明暗呼吸。`amount` 为变化幅度（0–1），另有 `period` 和 `phase`。
 
-会动的主题每秒重画约 32 次。灯光、描边、环、光斑，以及 `front` 层不发光模型的运动开销较小；发光模型或 `back` 层模型转动时需要重画整个场景。
+会动的主题每秒重画约 32 次。灯光、描边、环、光斑，以及 候选框前面不发光模型的运动开销较小；发光模型或候选框后面的模型运动时需要重画整个场景。
 
 `lights`、`models`、`rings`、`halos` 的每一项还可以写 `name`（设置页里显示的名称）和 `hidden`（为 `true` 时不画，仍会检查内容，也计入数量上限）。
 

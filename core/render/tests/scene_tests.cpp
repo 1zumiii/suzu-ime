@@ -591,6 +591,94 @@ void TestSceneThemeStrictAndBinding() {
   CHECK(!load(head + slots + R"(,"models":[{"hidden":true,"file":"none.glb","position":[0,0]}]})"));  // 隐藏的也要检查
 }
 
+// 前后：光环、光斑夹在模型和候选框之间时，各自挡住该挡的
+void TestSceneDepth() {
+  using namespace suzu::render;
+  auto quad = [](LinearColor c) {
+    auto m = std::make_shared<Mesh>();
+    m->positions = {{-0.7f, -0.7f, 0}, {0.7f, -0.7f, 0}, {0.7f, 0.7f, 0}, {-0.7f, 0.7f, 0}};
+    m->indices = {0, 1, 2, 0, 2, 3};
+    Mesh::Part p{};
+    p.index_count = 6;
+    p.material.base = c;
+    p.material.roughness = 1.0f;
+    m->parts = {p};
+    return m;
+  };
+  // 左边 x=60 在候选框外，右边 x=200 在候选框上；红模型，绿光斑
+  Scene s;
+  s.width = 300;
+  s.height = 120;
+  s.ambient = LinearColor{1, 1, 1};
+  SceneElement panel{};
+  panel.rect = RectF{120, 10, 290, 110};
+  panel.material.base = LinearColor{0, 0, 1};
+  s.elements.push_back(panel);
+  const auto red = quad(LinearColor{1, 0, 0});
+  for (float x : {60.0f, 200.0f}) {
+    SceneModel m{};
+    m.mesh = red;
+    m.x = x;
+    m.y = 60;
+    m.radius = 30;
+    s.models.push_back(m);
+    SceneHalo h{};
+    h.x = x;
+    h.y = 60;
+    h.rx = h.ry = 4000;  // 中间几乎不变淡
+    h.color = Rgba{0, 255, 0, 255};
+    s.halos.push_back(h);
+  }
+  s.halos.pop_back();
+  SceneRenderer r;
+  std::vector<uint8_t> px;
+  auto top = [&](int x) {
+    const uint8_t* p = &px[(60u * 300 + static_cast<size_t>(x)) * 4];
+    return p[3] < 200 ? '-' : p[2] > 200 ? 'm' : p[1] > 200 ? 'h' : p[0] > 200 ? 'p' : '?';
+  };
+  auto draw = [&](float model, float halo) {
+    for (SceneModel& m : s.models) m.z = model;
+    s.halos[0].z = halo;
+    CHECK(r.Render(s, px));
+    std::string got{top(60), top(200), top(260)};  // 只有模型、模型和候选框、只有候选框
+    // 与从头画的逐字节相同，缓存没有留下旧的先后
+    std::vector<uint8_t> fresh;
+    CHECK(SceneRenderer().Render(s, fresh) && fresh == px);
+    return got;
+  };
+  CHECK(draw(5, -20) == "mmp");
+  CHECK(draw(5, 3) == "mmh");
+  CHECK(draw(5, 8) == "hhh");
+  CHECK(draw(-5, 3) == "hhh");
+  CHECK(draw(-5, -20) == "mpp");
+  CHECK(draw(-30, -20) == "hpp");
+  CHECK(draw(5, -20) == "mmp");
+  // 会动的光斑不进缓存层，先后一样
+  s.halos[0].moving = true;
+  CHECK(draw(-30, -20) == "hpp" && draw(-5, -20) == "mpp" && draw(5, 3) == "mmh");
+
+  // 光环绕着自己的深度转：前半圈盖住 z 差不到 10 的模型，移远了整圈在前或在后
+  s.halos.clear();
+  s.models.resize(1);
+  s.models[0].x = 200;
+  SceneRing ring{};
+  ring.x = 200;
+  ring.y = 60;
+  ring.rx = 60;
+  ring.ry = 10;
+  ring.width = 6;
+  ring.color = Rgba{0, 255, 0, 255};
+  s.rings.push_back(ring);
+  auto halves = [&](float model, float z) {
+    s.models[0].z = model;
+    s.rings[0].z = z;
+    CHECK(r.Render(s, px));
+    auto green = [&](int y) { return px[(static_cast<size_t>(y) * 300 + 200) * 4 + 1] > 150; };
+    return std::string{green(50) ? 'b' : '-', green(70) ? 'f' : '-'};
+  };
+  CHECK(halves(5, 0) == "-f" && halves(11, 0) == "--" && halves(5, 16) == "bf" && halves(-5, 0) == "-f" && halves(-5, 11) == "bf" && halves(5, -11) == "--");
+}
+
 int CAsset(void* ud, const char* name, SuzuRenderBytes* out) {
   ++*static_cast<int*>(ud);
   (void)name;
@@ -694,5 +782,6 @@ void RunSceneTests() {
   TestSceneModelRepaint();
   TestSceneLimits();
   TestSceneThemeStrictAndBinding();
+  TestSceneDepth();
   TestSceneCApi();
 }

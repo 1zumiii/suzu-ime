@@ -17,6 +17,9 @@ public enum ScenePartKind
 /// <summary>场景里的一个部件：种类和它在主题文件对应列表里的序号。</summary>
 public readonly record struct ScenePartId(ScenePartKind Kind, int Index);
 
+/// <summary>把部件往前或往后挪：置于顶层、上移一层、下移一层、置于底层。</summary>
+public enum LayerMove { Front, Forward, Backward, Back }
+
 /// <summary>场景文件是谁的：内置或别人的（只读）、自己保存的、对只读场景的修改。</summary>
 public enum SceneOwner { Original, Own, Draft }
 
@@ -51,9 +54,12 @@ public sealed partial class SceneDocument
         _view = view;
         _root = (JsonObject)JsonNode.Parse(text)!;
         Parts = view["parts"]!.AsArray().Select(PartOf).ToList();
+        Layers = view["layers"]!.AsArray().Select(IdOf).ToList();
     }
 
     private static ScenePartId PartOf(JsonNode? p) => new((ScenePartKind)(int)p!["kind"]!.GetValue<double>(), (int)p["index"]!.GetValue<double>());
+
+    private static ScenePartId IdOf(JsonNode? a) => new((ScenePartKind)(int)a![0]!.GetValue<double>(), (int)a[1]!.GetValue<double>());
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, JsonObject> Identities = new();
     private static JsonObject Identity(string id) => Identities.GetOrAdd(id, i => AppearanceCore.Call("scene.identity", new() { ["id"] = i }));
@@ -77,6 +83,9 @@ public sealed partial class SceneDocument
 
     /// <summary>全部部件，含隐藏的。</summary>
     public IReadOnlyList<ScenePartId> Parts { get; private set; } = Array.Empty<ScenePartId>();
+
+    /// <summary>从前到后，不含灯光；种类为 None 的一项是候选框。</summary>
+    public IReadOnlyList<ScenePartId> Layers { get; private set; } = Array.Empty<ScenePartId>();
 
     public string Name
     {
@@ -137,7 +146,7 @@ public sealed partial class SceneDocument
             return default;
         }
         Read(reply["scene"]!.GetValue<string>(), (JsonObject)reply["view"]!);
-        return reply["added"] is JsonArray a ? new((ScenePartKind)(int)a[0]!.GetValue<double>(), (int)a[1]!.GetValue<double>()) : default;
+        return reply["added"] is JsonArray a ? IdOf(a) : default;
     }
 
     private static JsonArray Id2(ScenePartId part) => Numbers((int)part.Kind, part.Index);
@@ -223,6 +232,17 @@ public sealed partial class SceneDocument
     /// <summary>对齐到所跟随矩形的正中：axis 0 水平，1 垂直。</summary>
     public void Center(ScenePartId part, int axis) => Apply("part.center", ("part", Id2(part)), ("axis", axis));
 
+    /// <summary>前后位置，候选框的表面为 0，数值大的在前。灯光没有。</summary>
+    public double Depth(ScenePartId part) => PartView(part)?["z"]?.GetValue<double>() ?? 0;
+    public void SetDepth(ScenePartId part, double z) => Apply("part.depth", ("part", Id2(part)), ("value", z));
+
+    /// <summary>已经完全在最前（或最后），不能再往那边挪。</summary>
+    public bool AtEnd(ScenePartId part, bool front) => PartView(part)?[front ? "frontmost" : "backmost"]?.GetValue<bool>() ?? true;
+    public void Arrange(ScenePartId part, LayerMove to) => Apply("part.arrange", ("part", Id2(part)), ("to", to.ToString().ToLowerInvariant()));
+
+    /// <summary>放到 <see cref="Layers"/> 的第 row 行。</summary>
+    public void Place(ScenePartId part, int row) => Apply("part.place", ("part", Id2(part)), ("row", row));
+
     /// <summary>打开或关掉 pulse（呼吸）、motion（摆动）；打开时给一套看得出来的默认值。</summary>
     public void SetMove(ScenePartId part, string group, bool on) => Apply("part.animate", ("part", Id2(part)), ("group", group), ("on", on));
 
@@ -235,7 +255,7 @@ public sealed partial class SceneDocument
     /// </summary>
     public IReadOnlyList<ScenePartId> Linked(ScenePartId part) =>
         PartView(part)?["linked"] is JsonArray all
-            ? all.Select(l => new ScenePartId((ScenePartKind)(int)l![0]!.GetValue<double>(), (int)l[1]!.GetValue<double>())).ToList()
+            ? all.Select(IdOf).ToList()
             : Array.Empty<ScenePartId>();
 
     /// <summary>光环只画出一部分：几段弧、流星或刻度。整圈的线更显眼，点选时排在前面。</summary>

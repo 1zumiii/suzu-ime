@@ -77,6 +77,23 @@ public sealed partial class AppearanceStudioPanel : UserControl
         else menu.ShowAt((FrameworkElement)e.OriginalSource);
     }
 
+    /// <summary>标出候选框的那一行不能选，也不响应点击。</summary>
+    private void Layer_ContainerChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.Item is StructureItem item) args.ItemContainer.IsEnabled = !item.IsDivider;
+    }
+
+    private void Layer_DragStarting(object sender, DragItemsStartingEventArgs e)
+    {
+        if (e.Items.FirstOrDefault() is not StructureItem { CanDrag: true }) e.Cancel = true;
+    }
+
+    /// <summary>列表已经挪好了位置，等它收尾再改场景：改完会换掉整个列表。</summary>
+    private void Layer_DragCompleted(ListViewBase sender, DragItemsCompletedEventArgs e)
+    {
+        if (e.Items.FirstOrDefault() is StructureItem item) DispatcherQueue.TryEnqueue(() => ViewModel?.DropLayer(item));
+    }
+
     private async void Themes_SaveRequested()
     {
         if (ViewModel is { } vm) await AppearancePage.SaveThemeAsync(vm, XamlRoot);

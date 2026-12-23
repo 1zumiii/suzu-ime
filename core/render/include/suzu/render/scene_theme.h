@@ -22,6 +22,7 @@ struct SceneMotion {
   float x = 0.0f, y = 0.0f;
   float phase_x = 0.0f, phase_y = 0.0f;  // 弧度
   float period_s = 0.0f;                 // 0 = 静止
+  float z = 0.0f, phase_z = 0.0f;        // 前后摆动，只有模型和光斑有。与 x 相差 90 度就是绕着转
 };
 
 // 明暗呼吸：在 1 ± amount 之间变化
@@ -60,7 +61,7 @@ struct SceneThemeModel {
   float size = 24.0f;    // 直径，dp
   Vec3 rotation{};       // 弧度
   Vec3 spin{};           // 弧度/秒
-  bool behind = false;
+  float z = kModelFrontDepth;
   SceneMotion motion{};  // 摆幅为 dp
   int source = 0;
 };
@@ -72,6 +73,7 @@ struct SceneThemeRing {
   float half_u = 0.5f, half_v = 0.5f;
   SceneRing ring{};
   float speed = 0.0f;  // 弧度/秒
+  float z = kRingDepth;
   int source = 0;
 };
 
@@ -83,6 +85,7 @@ struct SceneThemeHalo {
   float size = 0.0f;                       // 大于 0 时改用固定直径，dp
   Rgba color{};
   float opacity = 1.0f;
+  float z = kHaloDepth;
   SceneMotion motion{};  // 摆幅为 dp
   ScenePulse pulse{};
   int source = 0;
@@ -157,7 +160,7 @@ enum class ScenePartKind : uint8_t { kLight = 1, kModel = 2, kRing = 3, kHalo = 
 struct ScenePart {
   ScenePartKind kind = ScenePartKind::kLight;
   int index = 0;        // 在主题文件对应列表里的序号
-  bool behind = false;  // 画在底板后面
+  bool behind = false;  // 整个画在底板后面
   float x = 0.0f, y = 0.0f;  // 静止时的中心，与 DrawCommand::rect 同一坐标
   float half_w = 0.0f, half_h = 0.0f;  // 灯光没有大小，为 0
   float tilt = 0.0f, stroke = 0.0f;    // 仅光环：倾斜（弧度）和线宽

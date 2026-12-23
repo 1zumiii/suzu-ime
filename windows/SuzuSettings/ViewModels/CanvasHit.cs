@@ -113,9 +113,10 @@ public static class CanvasHit
         if (decor.Enabled && decor.HasBackground)
             all.Add(new(CanvasElement.Background, panel.X, panel.Y, panel.W, panel.H));
         all.AddRange(native.Where(r => r.Element == CanvasElement.Highlight));
+        all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Halo && !p.Behind));   // 挪到前面的光晕很大，排在文字下面才点得到字
         // 重合的几个环里，整圈的线排在最上面：点到的应当是看得见的那条
-        all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Ring && p.Sparse));
-        all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Ring && !p.Sparse));
+        all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Ring && !p.Behind && p.Sparse));
+        all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Ring && !p.Behind && !p.Sparse));
         all.AddRange(native.Where(r => r.Element is not (CanvasElement.Panel or CanvasElement.Highlight)));
         all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Model && !p.Behind));
         if (decor.Enabled && panel.Scale > 0) AddDecor(all, panel, decor);

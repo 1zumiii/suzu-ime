@@ -25,11 +25,11 @@ public sealed class SceneReplicaTests : IDisposable
 
     private static readonly string[] PartControls =
     {
-        "PartAnchorIndex", "PartLayerIndex", "PartStrength", "PartHeight", "PartLightWidth", "PartLightHeight", "PartSize", "PartTilt",
+        "PartAnchorIndex", "PartDepth", "PartStrength", "PartHeight", "PartLightWidth", "PartLightHeight", "PartSize", "PartTilt",
         "PartYaw", "PartRoll", "PartTurn", "PartFixedSize", "PartDiameter", "PartScaleX", "PartScaleY", "PartLine", "PartTicks", "PartArc",
         "PartTrail", "PartRingGlow", "PartCount", "PartStart", "PartOpacity", "PartFront", "PartBack",
         "PartPulses", "PartPulseAmount", "PartPulsePeriod", "PartPulsePhase",
-        "PartSways", "PartSwayX", "PartSwayY", "PartSwayPeriod", "PartSwayPhaseX", "PartSwayPhaseY",
+        "PartSways", "PartSwayX", "PartSwayY", "PartSwayPeriod", "PartSwayPhaseX", "PartSwayPhaseY", "PartSwayZ", "PartSwayPhaseZ",
     };
 
     private static readonly string[] Boards = { "HasPanelBoard", "HasItemBoard", "HasHeaderBoard" };

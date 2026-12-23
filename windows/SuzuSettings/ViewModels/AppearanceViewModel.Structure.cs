@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using SuzuSettings.Services;
 
@@ -28,6 +29,12 @@ public sealed partial class StructureItem : ObservableObject
 
     /// <summary>候选框、场景、装饰这一级，列在图层面板左栏；其余是它们的子元素，列在右栏。</summary>
     public bool IsGroup { get; }
+
+    /// <summary>场景部件里标出候选框在哪一层的那一行：不能选，也不能拖。</summary>
+    public bool IsDivider { get; init; }
+
+    /// <summary>可以上下拖动来改前后。灯光没有前后。</summary>
+    public bool CanDrag => Part.Kind is ScenePartKind.Model or ScenePartKind.Ring or ScenePartKind.Halo;
 
     /// <summary>可以单独隐藏。底板、选中框、候选文字和序号不能，所以没有眼睛。</summary>
     public bool CanHide => _setShown != null;
@@ -84,7 +91,7 @@ public sealed partial class AppearanceViewModel
 
     private IReadOnlyList<StructureItem> _groups = Array.Empty<StructureItem>(), _groupItems = Array.Empty<StructureItem>();
     private IReadOnlyList<StructureItem>? _columnsOf, _toldItems;
-    private int _group = -1;
+    private int _group = -1, _boxRow = -1;
 
     /// <summary>选中的元素属于左栏第几组；选中子元素时，它所在的组仍然亮着。</summary>
     public int SelectedGroupIndex
@@ -104,13 +111,13 @@ public sealed partial class AppearanceViewModel
             CanvasTarget now = Selected;
             for (int i = 0; i < GroupItems.Count; i++)
             {
-                if (_groupItems[i].Target == now) return i;
+                if (!_groupItems[i].IsDivider && _groupItems[i].Target == now) return i;
             }
             return -1;
         }
         set
         {
-            if (value >= 0 && value < GroupItems.Count) Select(_groupItems[value].Target);
+            if (value >= 0 && value < GroupItems.Count && !_groupItems[value].IsDivider) Select(_groupItems[value].Target);
         }
     }
 
@@ -127,7 +134,26 @@ public sealed partial class AppearanceViewModel
         if (all != _columnsOf) _groups = all.Where(i => i.IsGroup).ToList();
         _columnsOf = all;
         _group = group;
-        _groupItems = all.Skip(start + 1).TakeWhile(i => !i.IsGroup).ToList();
+        var items = new ObservableCollection<StructureItem>(all.Skip(start + 1).TakeWhile(i => !i.IsGroup));
+        if (items.Any(i => i.CanDrag))
+        {
+            int above = _scene!.Layers.TakeWhile(p => p.Kind != ScenePartKind.None).Count();
+            items.Insert(items.Count(i => !i.CanDrag) + above, new(CanvasElement.Overall, "候选框", "\uE737") { IsDivider = true });
+        }
+        _groupItems = items;
+    }
+
+    /// <summary>场景部件可以上下拖动来改前后。</summary>
+    public bool CanReorderItems => SceneEditable && GroupItems.Any(i => i.CanDrag);
+
+    /// <summary>界面已经把 item 在 <see cref="GroupItems"/> 里挪了位置：照新位置改前后。</summary>
+    public void DropLayer(StructureItem item)
+    {
+        List<StructureItem> layers = GroupItems.Where(i => i.CanDrag || i.IsDivider).ToList();
+        int row = layers.IndexOf(item);
+        _columnsOf = null;   // 列表已经被界面改过，不管成没成都按场景重排
+        if (item.CanDrag && row >= 0 && CanReorderItems) ChangeLayers(s => s.Place(item.Part, row));
+        NotifySelection();
     }
 
     private void NotifySelection()
@@ -138,19 +164,24 @@ public sealed partial class AppearanceViewModel
             _toldItems = _groupItems;
             OnPropertyChanged(nameof(GroupItems));
             OnPropertyChanged(nameof(GroupIsEmpty));
+            OnPropertyChanged(nameof(CanReorderItems));
         }
         OnPropertyChanged(nameof(SelectedGroupIndex));
         OnPropertyChanged(nameof(SelectedChildIndex));
     }
 
-    private IReadOnlyList<ScenePartId> SceneParts => SceneActive && _scene != null ? _scene.Parts : Array.Empty<ScenePartId>();
+    /// <summary>灯光在上，其余从前到后。</summary>
+    private IEnumerable<ScenePartId> SceneParts => !SceneActive || _scene == null ? Array.Empty<ScenePartId>()
+        : _scene.Parts.Where(p => p.Kind == ScenePartKind.Light).Concat(_scene.Layers.Where(p => p.Kind != ScenePartKind.None));
 
     /// <summary>部件变了才换列表，免得每次改动都重置滚动位置。</summary>
     private void RebuildStructure()
     {
         if (_structure == null) return;
         IReadOnlyList<StructureItem> next = BuildStructure();
-        if (next.Select(Key).SequenceEqual(_structure.Select(Key))) return;
+        int box = SceneActive && _scene != null ? _scene.Layers.TakeWhile(p => p.Kind != ScenePartKind.None).Count() : 0;
+        if (box == _boxRow && next.Select(Key).SequenceEqual(_structure.Select(Key))) return;
+        _boxRow = box;
         _structure = next;
         _elementNames = null;
         RefreshStructure();

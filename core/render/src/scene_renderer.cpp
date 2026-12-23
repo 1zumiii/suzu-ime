@@ -213,7 +213,7 @@ bool Same(const SceneElement& a, const SceneElement& b) noexcept {
 bool Same(const SceneModel& a, const SceneModel& b) noexcept {
   return a.mesh == b.mesh && a.x == b.x && a.y == b.y && a.radius == b.radius &&
          a.rotation.x == b.rotation.x && a.rotation.y == b.rotation.y &&
-         a.rotation.z == b.rotation.z && a.behind == b.behind;
+         a.rotation.z == b.rotation.z;
 }
 bool Same(const SceneHalo& a, const SceneHalo& b) noexcept {
   return a.x == b.x && a.y == b.y && a.rx == b.rx && a.ry == b.ry && a.opacity == b.opacity &&
@@ -230,8 +230,6 @@ bool Glows(const SceneModel& m) noexcept {
            return Luma(p.material.emission) > 0.0f;
          });
 }
-// 可以单独重画的模型：在最前面，且不照亮别处
-bool Separable(const SceneModel& m) noexcept { return !m.behind && !Glows(m); }
 
 // 渐变在一点的位置 [0, 1]
 struct Ramp {
@@ -266,25 +264,16 @@ void BlendUnder(uint8_t* o, const Rgba& c, float k, float bias) noexcept {
   o[2] = static_cast<uint8_t>(std::min<float>(o[3], o[2] + c.r * room + bias));
 }
 
-void DrawHalo(const SceneHalo& h, int w, int ht, std::vector<uint8_t>& out, bool under) noexcept {
-  if (!(h.rx > 0.0f) || !(h.ry > 0.0f) || h.opacity <= 0.0f) return;
-  const int y0 = std::max(0, static_cast<int>(h.y - h.ry)), y1 = std::min(ht, static_cast<int>(h.y + h.ry) + 1);
-  for (int y = y0; y < y1; ++y) {
-    const float v = (y + 0.5f - h.y) / h.ry, v2 = v * v;
-    if (v2 >= 1.0f) continue;
-    const float half = h.rx * std::sqrt(1.0f - v2);
-    const int x0 = std::max(0, static_cast<int>(h.x - half)), x1 = std::min(w, static_cast<int>(h.x + half) + 1);
-    const float* noise = NoiseRow(y + 23);
-    for (int x = x0; x < x1; ++x) {
-      const float u = (x + 0.5f - h.x) / h.rx, d = u * u + v2;
-      if (d >= 1.0f) continue;
-      const float k = (1.0f - std::sqrt(d)) * h.opacity;
-      const float bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
-      uint8_t* o = &out[(static_cast<size_t>(y) * w + x) * 4];
-      if (under) BlendUnder(o, h.color, k, bias);
-      else BlendOver(o, h.color, k, bias);
-    }
-  }
+// 画在两层表面之间：below 是这个像素里位于它下面的表面还露出的比例。
+// 为 0 时等于垫在后面，等于 o 的不透明度时等于盖在上面
+void BlendBetween(uint8_t* o, const Rgba& c, float k, float below, float bias) noexcept {
+  const float t = o[3] / 255.0f, b = std::clamp(below, 0.0f, t);
+  const float keep = t > 0.0f ? 1.0f - k * b / t : 1.0f, room = (1.0f - t + b) * k;
+  if (room <= 0.0f) return;
+  o[3] = static_cast<uint8_t>(std::min(255.0f, o[3] * keep + room * 255.0f + bias));
+  o[0] = static_cast<uint8_t>(std::min<float>(o[3], o[0] * keep + c.b * room + bias));
+  o[1] = static_cast<uint8_t>(std::min<float>(o[3], o[1] * keep + c.g * room + bias));
+  o[2] = static_cast<uint8_t>(std::min<float>(o[3], o[2] * keep + c.r * room + bias));
 }
 
 Vec3 Rotate(Vec3 v, const Vec3& cs_x, const Vec3& cs_y, const Vec3& cs_z) noexcept {
@@ -496,7 +485,9 @@ void SceneRenderer::RasterElement(const Scene& s, int index) {
   }
 }
 
-void SceneRenderer::RasterModel(const Scene& s, const SceneModel& model) {
+void SceneRenderer::RasterModel(const Scene& s, int index) {
+  const SceneModel& model = s.models[static_cast<size_t>(index)];
+  model_cover_[static_cast<size_t>(index)] = ModelCover{};
   if (model.mesh == nullptr || !(model.radius > 0.0f)) return;
   const Mesh& mesh = *model.mesh;
   const int samples = samples_;
@@ -580,7 +571,9 @@ void SceneRenderer::RasterModel(const Scene& s, const SceneModel& model) {
   const bool glows = std::any_of(mesh.parts.begin(), mesh.parts.end(),
                                  [](const Mesh::Part& p) { return Luma(p.material.emission) > 0.0f; });
   Emitter* light = glows ? &AddEmitter(std::max(2.0f, model.radius), x0, y0, x1, y1) : nullptr;
-  const int top = model.behind ? -1 : static_cast<int>(s.elements.size());
+  const int top = model.z < 0.0f ? -1 : static_cast<int>(s.elements.size());
+  ModelCover& covered = model_cover_[static_cast<size_t>(index)];
+  covered = ModelCover{Box{x0, y0, x1, y1}, std::vector<float>(static_cast<size_t>(x1 - x0) * (y1 - y0), 0.0f)};
   for (int y = y0; y < y1; ++y) {
     for (int x = x0; x < x1; ++x) {
       LinearColor base{}, glow{};
@@ -604,6 +597,7 @@ void SceneRenderer::RasterModel(const Scene& s, const SceneModel& model) {
       if (k <= 0.0f) continue;
       const float inv = 1.0f / k;
       const float cover = k / static_cast<float>(samples * samples);
+      covered.k[static_cast<size_t>(y - y0) * (x1 - x0) + (x - x0)] = cover;
       Cover(x, y, cover, LinearColor{base.r * inv, base.g * inv, base.b * inv}, nx * inv, ny * inv, rough * inv, top,
             hits * 2 > samples * samples);
       if (light != nullptr) AddScaled(light->At(x, y), glow, 1.0f / static_cast<float>(samples * samples));
@@ -611,21 +605,38 @@ void SceneRenderer::RasterModel(const Scene& s, const SceneModel& model) {
   }
 }
 
+SceneRenderer::Order SceneRenderer::Sort(const Scene& s) {
+  Order o;
+  const size_t n = s.models.size();
+  for (size_t i = 0; i < n; ++i) {
+    o.models.push_back(static_cast<int>(i));
+    o.behind.push_back(s.models[i].z < 0.0f);
+  }
+  std::stable_sort(o.models.begin(), o.models.end(), [&](int a, int b) { return s.models[static_cast<size_t>(a)].z < s.models[static_cast<size_t>(b)].z; });
+  for (const SceneModel& m : s.models) {
+    // 前面还有会发光的模型时，得按顺序一起画
+    o.separate.push_back(m.z >= 0.0f && !Glows(m) &&
+                         std::none_of(s.models.begin(), s.models.end(), [&](const SceneModel& x) { return x.z > m.z && Glows(x); }));
+  }
+  return o;
+}
+
 void SceneRenderer::Bake(const Scene& s) {
   stride_ = (s.width + 3) / 4 * 4;
   surface_.Reset(static_cast<size_t>(stride_) * s.height);
   emitters_.clear();
-  for (const SceneModel& m : s.models) {
-    if (m.behind) RasterModel(s, m);
+  model_cover_.assign(s.models.size(), ModelCover{});
+  for (int i : order_.models) {
+    if (order_.behind[static_cast<size_t>(i)]) RasterModel(s, i);
   }
   for (size_t i = 0; i < s.elements.size(); ++i) RasterElement(s, static_cast<int>(i));
-  for (const SceneModel& m : s.models) {
-    if (!m.behind && !Separable(m)) RasterModel(s, m);
+  for (int i : order_.models) {
+    if (!order_.behind[static_cast<size_t>(i)] && !order_.separate[static_cast<size_t>(i)]) RasterModel(s, i);
   }
   Spread(s);
   SaveBehindModels(s);
-  for (const SceneModel& m : s.models) {
-    if (Separable(m)) RasterModel(s, m);
+  for (int i : order_.models) {
+    if (order_.separate[static_cast<size_t>(i)]) RasterModel(s, i);
   }
   Resolve(s, Box{0, 0, stride_, s.height});
 }
@@ -635,8 +646,9 @@ void SceneRenderer::SaveBehindModels(const Scene& s) {
   under_ = Box{};
   RectF u{};
   bool any = false;
-  for (const SceneModel& m : s.models) {
-    if (!Separable(m)) continue;
+  for (size_t i = 0; i < s.models.size(); ++i) {
+    if (!order_.separate[i]) continue;
+    const SceneModel& m = s.models[i];
     const float r = m.radius * 1.4f + 2.0f;
     const RectF b{m.x - r, m.y - r, m.x + r, m.y + r};
     u = any ? RectF{std::min(u.left, b.left), std::min(u.top, b.top), std::max(u.right, b.right),
@@ -671,7 +683,7 @@ bool SceneRenderer::RepaintModels(const Scene& s) {
   for (size_t i = 0; i < s.models.size(); ++i) {
     const SceneModel &a = s.models[i], &b = baked_.models[i];
     if (Same(a, b)) continue;
-    if (!Separable(a) || a.mesh != b.mesh || a.radius != b.radius || a.behind != b.behind ||
+    if (!order_.separate[i] || a.mesh != b.mesh || a.radius != b.radius ||
         a.x - a.radius < under_.x0 || a.x + a.radius > under_.x1 || a.y - a.radius < under_.y0 ||
         a.y + a.radius > under_.y1) {
       return false;
@@ -694,8 +706,8 @@ bool SceneRenderer::RepaintModels(const Scene& s) {
       }
     }
   }
-  for (const SceneModel& m : s.models) {
-    if (Separable(m)) RasterModel(s, m);
+  for (int i : order_.models) {
+    if (order_.separate[static_cast<size_t>(i)]) RasterModel(s, i);
   }
   Resolve(s, under_);
   return true;
@@ -862,7 +874,140 @@ void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>&
   }
 }
 
-void SceneRenderer::DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, std::vector<uint8_t>& out) {
+void SceneRenderer::Blend(const Overlay& how, size_t at, uint8_t* o, const Rgba& c, float k, float bias) noexcept {
+  if (how.show != nullptr) {
+    BlendBetween(o, c, k, how.show[at] * how.through[at], bias);
+  } else if (how.under) {
+    BlendUnder(o, c, k, bias);
+  } else if (how.hide != nullptr && how.hide[at] > 0.0f) {
+    BlendBetween(o, c, k, o[3] / 255.0f - how.hide[at], bias);
+  } else {
+    BlendOver(o, c, k, bias);
+  }
+  if (how.through != nullptr) how.through[at] *= 1.0f - k;
+}
+
+void SceneRenderer::DrawHalo(const SceneHalo& h, int w, int ht, const Overlay& how, std::vector<uint8_t>& out) {
+  if (!(h.rx > 0.0f) || !(h.ry > 0.0f) || h.opacity <= 0.0f) return;
+  const int y0 = std::max(0, static_cast<int>(h.y - h.ry)), y1 = std::min(ht, static_cast<int>(h.y + h.ry) + 1);
+  for (int y = y0; y < y1; ++y) {
+    const float v = (y + 0.5f - h.y) / h.ry, v2 = v * v;
+    if (v2 >= 1.0f) continue;
+    const float half = h.rx * std::sqrt(1.0f - v2);
+    const int x0 = std::max(0, static_cast<int>(h.x - half)), x1 = std::min(w, static_cast<int>(h.x + half) + 1);
+    const float* noise = NoiseRow(y + 23);
+    for (int x = x0; x < x1; ++x) {
+      const float u = (x + 0.5f - h.x) / h.rx, d = u * u + v2;
+      if (d >= 1.0f) continue;
+      const float k = (1.0f - std::sqrt(d)) * h.opacity;
+      const float bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
+      const size_t at = static_cast<size_t>(y) * w + x;
+      Blend(how, at, &out[at * 4], h.color, k, bias);
+    }
+  }
+}
+
+// 深度为 depth 的光环或光斑是不是夹在模型之间。是的话写出每个像素的比例：
+// 在前面时为被更靠前的模型挡住的部分，在后面时为更靠后的模型露出来的部分
+bool SceneRenderer::Mixed(const Scene& s, float depth, std::vector<float>& mask) const {
+  const bool under = depth < 0.0f;
+  auto beyond = [&](size_t i) { return under ? s.models[i].z < depth : s.models[i].z >= depth; };
+  bool any = false;
+  for (size_t i = 0; i < s.models.size(); ++i) any = any || (beyond(i) && !model_cover_[i].k.empty());
+  if (!any) return false;
+  const size_t w = static_cast<size_t>(s.width);
+  mask.assign(w * s.height, 0.0f);
+  auto each = [&](size_t i, auto&& f) {
+    const ModelCover& c = model_cover_[i];
+    size_t at = 0;
+    for (int y = c.k.empty() ? c.box.y1 : c.box.y0; y < c.box.y1; ++y) {
+      for (int x = c.box.x0; x < c.box.x1; ++x, ++at) f(x, y, mask[static_cast<size_t>(y) * w + x], c.k[at]);
+    }
+  };
+  for (size_t i = 0; i < s.models.size(); ++i) {
+    if (beyond(i)) each(i, [](int, int, float& to, float k) { to += (1.0f - to) * k; });
+  }
+  if (!under) return true;
+  for (size_t i = 0; i < s.models.size(); ++i) {
+    if (!beyond(i)) each(i, [](int, int, float& to, float k) { to *= 1.0f - k; });
+  }
+  // 候选框自己挡住的部分。只算模型的范围；几个模型重叠时不能重复算
+  std::vector<char> done(mask.size(), 0);
+  for (size_t i = 0; i < s.models.size(); ++i) {
+    if (!beyond(i)) continue;
+    each(i, [&](int x, int y, float& to, float) {
+      char& seen = done[static_cast<size_t>(y) * w + x];
+      if (seen || to <= 0.0f) return;
+      seen = 1;
+      for (const SceneElement& e : s.elements) {
+        if (!e.rect.Empty()) to *= 1.0f - Sat(0.5f - ShapeDistance(e, x + 0.5f, y + 0.5f)) * e.material.opacity;
+      }
+    });
+  }
+  return true;
+}
+
+// 光环和光斑：候选框后面的由近及远垫进去，前面的由远及近盖上来
+void SceneRenderer::DrawOverlays(const Scene& s, float glow, std::vector<uint8_t>& out) {
+  struct Item {
+    float depth = 0.0f;
+    const SceneHalo* halo = nullptr;
+    const SceneRing* ring = nullptr;
+    bool front = false;  // 光环的前半圈
+  };
+  // 深度相同时光斑在光环后面，不动的光斑在会动的后面
+  std::vector<Item> items;
+  for (const bool moving : {false, true}) {
+    for (const SceneHalo& h : s.halos) {
+      if (h.moving == moving) items.push_back(Item{h.z, &h});
+    }
+  }
+  for (const SceneRing& r : s.rings) {
+    items.push_back(Item{r.z - kRingReach, nullptr, &r, false});
+    items.push_back(Item{r.z + kRingReach, nullptr, &r, true});
+  }
+  std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.depth < b.depth; });
+  const size_t split = static_cast<size_t>(std::find_if(items.begin(), items.end(), [](const Item& i) { return i.depth >= 0.0f; }) - items.begin());
+
+  std::vector<float> mask, through;
+  const auto deepest = [&](float depth) {
+    return std::any_of(s.models.begin(), s.models.end(), [&](const SceneModel& m) { return m.z < depth; });
+  };
+  // 最后面那些不动的光斑合成一层留着用
+  size_t still = 0;
+  while (still < split && items[still].halo != nullptr && !items[still].halo->moving && !deepest(items[still].depth)) ++still;
+  if (split > still && deepest(items[split - 1].depth)) through.assign(static_cast<size_t>(s.width) * s.height, 1.0f);
+
+  auto draw = [&](const Item& i, const Overlay& how) {
+    if (i.halo != nullptr) DrawHalo(*i.halo, s.width, s.height, how, out);
+    else DrawRing(s, *i.ring, i.ring->glow * glow, i.front, how, out);
+  };
+  for (size_t i = split; i-- > still;) {
+    const bool mixed = Mixed(s, items[i].depth, mask);
+    draw(items[i], Overlay{true, nullptr, mixed ? mask.data() : nullptr, through.empty() ? nullptr : through.data()});
+  }
+  if (still > 0) {
+    std::vector<SceneHalo> key;
+    for (size_t i = 0; i < still; ++i) key.push_back(*items[i].halo);
+    if (halo_layer_.size() != out.size() || rebaked_ || !Same(key, halo_key_)) {
+      halo_layer_.assign(out.size(), 0);
+      for (const SceneHalo& h : key) DrawHalo(h, s.width, s.height, Overlay{}, halo_layer_);
+      halo_key_ = key;
+    }
+    uint8_t* o = out.data();
+    const uint8_t* b = halo_layer_.data();
+    for (size_t i = 0; i < out.size(); i += 4) {
+      const uint32_t room = 255u - o[i + 3];
+      if (room == 0 || b[i + 3] == 0) continue;
+      for (size_t c = 0; c < 4; ++c) o[i + c] = static_cast<uint8_t>(o[i + c] + (b[i + c] * room + 127u) / 255u);
+    }
+  }
+  for (size_t i = split; i < items.size(); ++i) {
+    draw(items[i], Overlay{false, Mixed(s, items[i].depth, mask) ? mask.data() : nullptr});
+  }
+}
+
+void SceneRenderer::DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, const Overlay& how, std::vector<uint8_t>& out) {
   const float opacity = front ? r.front : r.back;
   if (!(r.rx > 0.0f) || !(r.ry > 0.0f) || r.count <= 0 || opacity <= 0.0f) return;
   const int stride = (s.width + 3) / 4 * 4;
@@ -935,9 +1080,8 @@ void SceneRenderer::DrawRing(const Scene& s, const SceneRing& r, float glow, boo
     for (int x = x0; x < std::min(x1, s.width); ++x) {
       if (row[x] <= 0.0f) continue;
       const float bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
-      uint8_t* o = &out[(static_cast<size_t>(y) * s.width + x) * 4];
-      if (front) BlendOver(o, r.color, row[x], bias);
-      else BlendUnder(o, r.color, row[x], bias);
+      const size_t at = static_cast<size_t>(y) * s.width + x;
+      Blend(how, at, &out[at * 4], r.color, row[x], bias);
     }
     std::fill(row + x0, row + std::min(stride, (x1 + 3) / 4 * 4), 0.0f);
   }
@@ -951,9 +1095,11 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
     model_pixels += std::max(4.0f, m.mesh ? m.mesh->surface / 3.1415927f : 0.0f) * m.radius * m.radius;
   }
   samples_ = model_pixels <= kFineModelPixels ? kModelSamples : model_pixels <= kFairModelPixels ? 2 : 1;
-  const bool same = valid_ && s.width == baked_.width && s.height == baked_.height &&
+  Order order = Sort(s);
+  const bool same = valid_ && order == order_ && s.width == baked_.width && s.height == baked_.height &&
                     s.glare == baked_.glare && Same(s.ambient, baked_.ambient) &&
                     Same(s.elements, baked_.elements) && s.models.size() == baked_.models.size();
+  order_ = std::move(order);
   rebaked_ = !same || (!Same(s.models, baked_.models) && !RepaintModels(s));
   if (!rebaked_) baked_.models = s.models;
   if (rebaked_) {
@@ -1112,30 +1258,7 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
   }
 
   for (size_t i = 0; i < s.elements.size(); ++i) DrawOutline(s, static_cast<int>(i), out);
-  // 垫在后面的由近及远：环的后半圈、会动的光斑、不动的光斑
-  for (auto r = s.rings.rbegin(); r != s.rings.rend(); ++r) DrawRing(s, *r, r->glow * glow, false, out);
-  std::vector<SceneHalo> still;
-  for (auto h = s.halos.rbegin(); h != s.halos.rend(); ++h) {
-    if (h->moving) DrawHalo(*h, s.width, s.height, out, true);
-  }
-  for (const SceneHalo& h : s.halos) {
-    if (!h.moving) still.push_back(h);
-  }
-  if (!still.empty()) {
-    if (halo_layer_.size() != out.size() || rebaked_ || !Same(still, halo_key_)) {
-      halo_layer_.assign(out.size(), 0);
-      for (const SceneHalo& h : still) DrawHalo(h, s.width, s.height, halo_layer_, false);
-      halo_key_ = still;
-    }
-    uint8_t* o = out.data();
-    const uint8_t* b = halo_layer_.data();
-    for (size_t i = 0; i < out.size(); i += 4) {
-      const uint32_t room = 255u - o[i + 3];
-      if (room == 0 || b[i + 3] == 0) continue;
-      for (size_t c = 0; c < 4; ++c) o[i + c] = static_cast<uint8_t>(o[i + c] + (b[i + c] * room + 127u) / 255u);
-    }
-  }
-  for (const SceneRing& r : s.rings) DrawRing(s, r, r.glow * glow, true, out);
+  DrawOverlays(s, glow, out);
   return true;
 }
 

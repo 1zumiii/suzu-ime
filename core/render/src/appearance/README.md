@@ -39,6 +39,8 @@
 
 `view.needs` 是能完整显示它的最低版本，空串表示不限。
 
+`view.layers` 从前到后列出除灯光以外的部件，`[0, 0]` 是候选框。`view.parts` 里这些部件带 `z`、`frontmost`、`backmost`。
+
 ### 编号
 
 编号就是不含扩展名的文件名。
@@ -59,6 +61,9 @@
 | `part.set_item` | `part`、`key`、`index`、`value`、`defaults` |
 | `part.move` | `part`、`x`、`y`、`w`、`h` |
 | `part.center` | `part`、`axis` |
+| `part.depth` | `part`、`value`：前后位置，灯光没有 |
+| `part.arrange` | `part`、`to`（`front`、`forward`、`backward`、`back`）：置顶、上移、下移、置底 |
+| `part.place` | `part`、`row`：放到 `view.layers` 的第几行 |
 | `part.animate` | `part`、`group`（`pulse`、`motion`）、`on` |
 | `part.animate_number` | `part`、`group`、`key`、`value`、`index` |
 | `part.add`、`part.add_model` | `kind`；`file`、`name` |

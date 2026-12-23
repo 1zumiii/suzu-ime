@@ -16,6 +16,13 @@
 
 namespace suzu::render {
 
+// 部件的深度，dp。候选框的表面为 0，数值大的在前。只决定谁挡住谁，不改变大小。
+// 光环绕着自己的深度转：后半圈在 z - kRingReach，前半圈在 z + kRingReach
+inline constexpr float kRingReach = 10.0f;
+inline constexpr float kRingDepth = 0.0f, kHaloDepth = -20.0f;
+inline constexpr float kModelFrontDepth = 5.0f, kModelBackDepth = -5.0f;
+inline constexpr float kMaxDepth = 200.0f;
+
 struct Vec3 {
   float x = 0.0f, y = 0.0f, z = 0.0f;
 };
@@ -67,7 +74,7 @@ struct SceneElement {
   SceneOutline outline{};
 };
 
-// 倾斜的椭圆环：上半圈在所有形状之后，下半圈在最前。画法与描边相同，不受光照影响。
+// 倾斜的椭圆环：上半圈在后，下半圈在前。画法与描边相同，不受光照影响。
 // count 段等分圆周，每段长 arc；radial 大于 0 时改画垂直于环的刻度。
 struct SceneRing {
   float x = 0.0f, y = 0.0f, rx = 0.0f, ry = 0.0f;
@@ -80,14 +87,16 @@ struct SceneRing {
   int count = 1;
   float start = 0.0f, arc = 6.2831853f;
   float trail = 0.0f;      // ±1：从 start 起反向变细变淡的拖尾；0 为均匀
+  float z = kRingDepth;
 };
 
-// 形状之后的椭圆柔光斑
+// 椭圆柔光斑，默认垫在最后
 struct SceneHalo {
   float x = 0.0f, y = 0.0f, rx = 0.0f, ry = 0.0f;
   Rgba color{};
   float opacity = 1.0f;
   bool moving = false;     // 每帧变化，不进缓存
+  float z = kHaloDepth;
 };
 
 // 外部模型。坐标系与 glTF 一致：y 向上、z 朝观察者。
@@ -109,7 +118,7 @@ struct SceneModel {
   float x = 0.0f, y = 0.0f;          // 球心
   float radius = 0.0f;
   Vec3 rotation{};                   // 弧度，依次绕 x、y、z
-  bool behind = false;               // true 画在所有形状之后（被遮住）
+  float z = kModelFrontDepth;        // 小于 0 时在所有形状之后（被遮住）
 };
 
 struct SceneLight {
@@ -124,7 +133,7 @@ struct Scene {
   std::vector<SceneModel> models;
   // 可以没有灯：表面按环境光原色显示，不压缩亮部，投影按正上方的柔光算
   std::vector<SceneLight> lights;
-  std::vector<SceneHalo> halos;        // 由远及近
+  std::vector<SceneHalo> halos;        // 深度相同时由远及近，光环和模型也是
   std::vector<SceneRing> rings;
   LinearColor ambient{};
   float glare = 0.0f;  // 强光在镜头里的泛光
@@ -170,7 +179,7 @@ class SceneRenderer {
 
   void Bake(const Scene& s);
   void RasterElement(const Scene& s, int index);
-  void RasterModel(const Scene& s, const SceneModel& m);
+  void RasterModel(const Scene& s, int index);
   void Cover(int x, int y, float k, const LinearColor& base, float nx, float ny, float rough,
              int top, bool on_top) noexcept;
   Emitter& AddEmitter(float height, int x0, int y0, int x1, int y1);
@@ -180,9 +189,34 @@ class SceneRenderer {
   void SaveBehindModels(const Scene& s);
   bool RepaintModels(const Scene& s);
   void DrawOutline(const Scene& s, int index, std::vector<uint8_t>& out) const;
-  void DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, std::vector<uint8_t>& out);
+  // 谁在前谁在后。models 从后到前；separate 标出可以单独重画的模型：在最前面，且不照亮别处
+  struct Order {
+    std::vector<int> models;
+    std::vector<char> behind, separate;
+    bool operator==(const Order& o) const noexcept { return models == o.models && behind == o.behind && separate == o.separate; }
+  };
+  static Order Sort(const Scene& s);
+  // 光环、光斑叠到成图上的方式。夹在模型之间时，below 给出每个像素里它下面的表面还露出多少
+  struct Overlay {
+    bool under = false;             // 垫在候选框后面
+    const float* hide = nullptr;    // 前面：被更靠前的模型挡住的比例
+    const float* show = nullptr;    // 后面：更靠后的模型露出来的比例
+    float* through = nullptr;       // 后面：已画的光环、光斑还透过多少
+  };
+  void DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, const Overlay& how, std::vector<uint8_t>& out);
+  static void DrawHalo(const SceneHalo& h, int w, int ht, const Overlay& how, std::vector<uint8_t>& out);
+  static void Blend(const Overlay& how, size_t at, uint8_t* o, const Rgba& c, float k, float bias) noexcept;
+  void DrawOverlays(const Scene& s, float glow, std::vector<uint8_t>& out);
+  bool Mixed(const Scene& s, float depth, std::vector<float>& mask) const;
 
   Scene baked_;
+  Order order_;
+  // 每个模型盖住了多少，只覆盖它自己的范围
+  struct ModelCover {
+    Box box;
+    std::vector<float> k;
+  };
+  std::vector<ModelCover> model_cover_;
   bool valid_ = false;
   bool rebaked_ = false;
   int stride_ = 0;

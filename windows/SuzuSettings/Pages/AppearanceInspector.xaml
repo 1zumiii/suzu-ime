@@ -146,12 +146,6 @@
                         </StackPanel>
                         <StackPanel Spacing="11" Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Model'), Mode=OneWay}">
                             <ui:SliderRow Title="大小" Minimum="8" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.PartSize, Mode=TwoWay}" />
-                            <ui:SettingRow Title="层级">
-                                <ComboBox SelectedIndex="{x:Bind ViewModel.PartLayerIndex, Mode=TwoWay}">
-                                    <ComboBoxItem Content="候选框前" />
-                                    <ComboBoxItem Content="候选框后" />
-                                </ComboBox>
-                            </ui:SettingRow>
                             <ui:SliderRow Title="旋转速度" Minimum="-180" Maximum="180" Step="1" Unit="°/s" Value="{x:Bind ViewModel.PartTurn, Mode=TwoWay}" />
                             <ui:SettingGroup Title="旋转">
                                 <StackPanel Spacing="11">
@@ -193,6 +187,8 @@
                                 </StackPanel>
                             </ui:SettingGroup>
                         </StackPanel>
+                        <ui:SliderRow Title="Z 轴位置" Minimum="-200" Maximum="200" Step="1" Unit="px" Value="{x:Bind ViewModel.PartDepth, Mode=TwoWay}"
+                                      Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartHasDepth), Mode=OneWay}" />
                         <ui:SettingRow Title="锚点">
                             <ComboBox SelectedIndex="{x:Bind ViewModel.PartAnchorIndex, Mode=TwoWay}">
                                 <ComboBoxItem Content="候选框" />
@@ -223,13 +219,16 @@
                                     <ui:SliderRow Title="Y 振幅" Minimum="-100" Maximum="100" Step="5" Unit="%" Value="{x:Bind ViewModel.PartSwayY, Mode=TwoWay}" />
                                 </StackPanel>
                                 <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartSwaysByDistance), Mode=OneWay}">
-                                    <ui:SliderRow Title="X 振幅" Minimum="-40" Maximum="40" Step="1" Unit="px" Value="{x:Bind ViewModel.PartSwayX, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="Y 振幅" Minimum="-40" Maximum="40" Step="1" Unit="px" Value="{x:Bind ViewModel.PartSwayY, Mode=TwoWay}" />
+                                    <ui:SliderRow Title="X 振幅" Minimum="-300" Maximum="300" Step="1" Unit="px" Value="{x:Bind ViewModel.PartSwayX, Mode=TwoWay}" />
+                                    <ui:SliderRow Title="Y 振幅" Minimum="-100" Maximum="100" Step="1" Unit="px" Value="{x:Bind ViewModel.PartSwayY, Mode=TwoWay}" />
+                                    <ui:SliderRow Title="Z 振幅" Minimum="-200" Maximum="200" Step="1" Unit="px" Value="{x:Bind ViewModel.PartSwayZ, Mode=TwoWay}" />
                                 </StackPanel>
                                 <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartSways), Mode=OneWay}">
                                     <ui:SliderRow Title="摆动周期" Minimum="0.5" Maximum="20" Step="0.5" Unit="秒" Value="{x:Bind ViewModel.PartSwayPeriod, Mode=TwoWay}" />
                                     <ui:SliderRow Title="X 相位" Minimum="-180" Maximum="360" Step="5" Unit="°" Value="{x:Bind ViewModel.PartSwayPhaseX, Mode=TwoWay}" />
                                     <ui:SliderRow Title="Y 相位" Minimum="-180" Maximum="360" Step="5" Unit="°" Value="{x:Bind ViewModel.PartSwayPhaseY, Mode=TwoWay}" />
+                                    <ui:SliderRow Title="Z 相位" Minimum="-180" Maximum="360" Step="5" Unit="°" Value="{x:Bind ViewModel.PartSwayPhaseZ, Mode=TwoWay}"
+                                                  Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartSwaysByDistance), Mode=OneWay}" />
                                 </StackPanel>
                             </StackPanel>
                         </ui:SettingGroup>

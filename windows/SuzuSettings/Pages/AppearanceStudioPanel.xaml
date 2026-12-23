@@ -104,6 +104,9 @@
                           SelectedIndex="{x:Bind ViewModel.SelectedGroupIndex, Mode=TwoWay}" />
             </Border>
             <ListView x:Name="ChildList" Grid.Column="1" Padding="6,4,6,6" SelectionMode="Single" AutomationProperties.Name="图层" ContextRequested="Layer_ContextRequested"
+                      CanDragItems="{x:Bind ViewModel.CanReorderItems, Mode=OneWay}" CanReorderItems="{x:Bind ViewModel.CanReorderItems, Mode=OneWay}"
+                      AllowDrop="{x:Bind ViewModel.CanReorderItems, Mode=OneWay}"
+                      DragItemsStarting="Layer_DragStarting" DragItemsCompleted="Layer_DragCompleted" ContainerContentChanging="Layer_ContainerChanging"
                       ItemContainerStyle="{StaticResource LayerRowStyle}" ItemTemplate="{StaticResource LayerRowTemplate}"
                       ItemsSource="{x:Bind ViewModel.GroupItems, Mode=OneWay}"
                       SelectedIndex="{x:Bind ViewModel.SelectedChildIndex, Mode=TwoWay}" />

@@ -188,6 +188,55 @@ void TestPartEdits() {
   CHECK(!d.Do(R"({"op":"part.delete","part":[1,0]})") && !d.Do(R"({"op":"part.add","kind":2})") && d.Loads());
 }
 
+// 前后：默认位置不写 z，旧版照样能打开；挪动只改需要改的
+void TestPartLayers() {
+  Doc d(Json(R"({"name":"T"})"));
+  auto order = [&] {
+    std::string s;
+    for (const Value& r : d.view.Find("layers")->array) s += "BLMRH"[static_cast<int>(r.array[0].number)] + std::to_string(static_cast<int>(r.array[1].number)) + " ";
+    return s;
+  };
+  auto part = [&](int kind, int index) -> const Value* {
+    for (const Value& p : d.view.Find("parts")->array) {
+      if (p.Find("kind")->number == kind && p.Find("index")->number == index) return &p;
+    }
+    return nullptr;
+  };
+  auto z = [&](int kind, int index) { return NumberOf(part(kind, index), "z", -999); };
+  CHECK(d.Do(R"({"op":"part.add","kind":3},{"op":"part.add","kind":3},{"op":"part.add","kind":4},{"op":"part.add","kind":4},{"op":"part.add_model","file":"a.glb"})"));
+  CHECK(order() == "M0 R1 R0 B0 H1 H0 " && z(2, 0) == 5 && z(3, 0) == 0 && z(4, 0) == -20 && StringOf(&d.view, "needs").empty());
+
+  // 模型在列表顶上，但光环的前半圈还盖着它：再上移就完全离开
+  CHECK(!FlagOf(part(2, 0), "frontmost") && d.Do(R"({"op":"part.arrange","part":[2,0],"to":"forward"})") && z(2, 0) == 11 && FlagOf(part(2, 0), "frontmost"));
+  CHECK(StringOf(&d.view, "needs") == "3.1.0");
+  // 一行一行往下，越过候选框，直到最底
+  for (const char* want : {"R1 M0 R0 B0 H1 H0 ", "R1 R0 M0 B0 H1 H0 ", "R1 R0 B0 M0 H1 H0 ", "R1 R0 B0 H1 M0 H0 ", "R1 R0 B0 H1 H0 M0 "}) {
+    CHECK(d.Do(R"({"op":"part.arrange","part":[2,0],"to":"backward"})") && order() == want);
+  }
+  CHECK(FlagOf(part(2, 0), "backmost"));
+  const std::string bottom = d.text;
+  CHECK(d.Do(R"({"op":"part.arrange","part":[2,0],"to":"backward"})") && d.text == bottom);
+  // 光环置顶、置底：整圈都过去
+  CHECK(d.Do(R"({"op":"part.arrange","part":[3,0],"to":"front"})") && order().substr(0, 6) == "R0 R1 " && z(3, 0) > 10);
+  CHECK(d.Do(R"({"op":"part.arrange","part":[3,0],"to":"back"})") && order().substr(15) == "R0 " && z(3, 0) < z(2, 0) - 10);
+  // 拖到指定的行；超出范围的收到两头
+  CHECK(d.Do(R"({"op":"part.place","part":[4,0],"row":0})") && order().substr(0, 3) == "H0 " && FlagOf(part(4, 0), "frontmost"));
+  CHECK(d.Do(R"({"op":"part.place","part":[4,0],"row":2})") && order().substr(0, 9) == "R1 B0 H0 " && z(4, 0) < 0);
+  CHECK(d.Do(R"({"op":"part.place","part":[4,0],"row":99})") && FlagOf(part(4, 0), "backmost"));
+
+  // 反复置顶也不会用完范围，先后始终对
+  for (int i = 0; i < 60; ++i) {
+    CHECK(d.Do(i % 2 == 0 ? R"({"op":"part.arrange","part":[2,0],"to":"front"})" : R"({"op":"part.arrange","part":[3,1],"to":"front"})"));
+    CHECK(order().substr(0, 3) == (i % 2 == 0 ? "M0 " : "R1 ") && FlagOf(i % 2 == 0 ? part(2, 0) : part(3, 1), "frontmost"));
+  }
+  // 回到默认位置就去掉 z，后面的模型用旧写法
+  CHECK(d.Do(R"({"op":"part.depth","part":[2,0],"value":-5},{"op":"part.depth","part":[3,0],"value":0},{"op":"part.depth","part":[3,1],"value":0},{"op":"part.depth","part":[4,0],"value":-20},{"op":"part.depth","part":[4,1],"value":-20})"));
+  CHECK(d.text.find("\"z\"") == std::string::npos && d.text.find("\"back\"") != std::string::npos && StringOf(&d.view, "needs").empty());
+  CHECK(d.Do(R"({"op":"part.animate_number","part":[2,0],"group":"motion","key":"z","value":30})") && StringOf(&d.view, "needs") == "3.1.0");
+  CHECK(d.Do(R"({"op":"part.animate_number","part":[2,0],"group":"motion","key":"z","value":0})") && StringOf(&d.view, "needs").empty());
+  CHECK(d.Do(R"({"op":"part.add","kind":1})") && !d.Do(R"({"op":"part.arrange","part":[1,0],"to":"front"})") && !d.Do(R"({"op":"part.depth","part":[1,0],"value":3})"));
+}
+
 void TestIdentity() {
   auto id = [](const char* s) { return Ask("scene.identity", Object({{"id", String(s)}})); };
   Value v = id("crystal");
@@ -245,6 +294,7 @@ void RunAppearanceTests() {
   TestOutlineEdits();
   TestMaterialEdits();
   TestPartEdits();
+  TestPartLayers();
   TestIdentity();
   TestGlowOffWithGradient();
   TestBorderModes();

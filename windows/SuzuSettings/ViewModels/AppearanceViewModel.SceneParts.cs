@@ -194,13 +194,13 @@ public sealed partial class AppearanceViewModel
         nameof(PartHasLinks), nameof(PartLinkSummary), nameof(PartName), nameof(PartArc), nameof(PartHasArc), nameof(PartTrail),
         nameof(SceneMoves), nameof(HasMotionSettings), nameof(NoMotionSettings),
         nameof(PartKind), nameof(PartShown), nameof(PartAnchorIndex), nameof(PartColor), nameof(PartStrength), nameof(PartHeight),
-        nameof(PartSize), nameof(PartTilt), nameof(PartTurn), nameof(PartLayerIndex), nameof(PartScaleX), nameof(PartScaleY),
+        nameof(PartSize), nameof(PartTilt), nameof(PartTurn), nameof(PartDepth), nameof(PartHasDepth), nameof(PartScaleX), nameof(PartScaleY),
         nameof(PartFixedSize), nameof(PartProportional), nameof(PartDiameter), nameof(PartLine), nameof(PartOpacity),
         nameof(PartFront), nameof(PartBack), nameof(SceneDraft),
         nameof(PartLightWidth), nameof(PartLightHeight), nameof(PartIsHalo), nameof(PartPulsePhase), nameof(PartSwayPhaseX), nameof(PartSwayPhaseY),
         nameof(PartRingGlow), nameof(PartCount), nameof(PartStart), nameof(PartTicks), nameof(PartYaw), nameof(PartRoll),
         nameof(PartMotionSummary), nameof(PartPulses), nameof(PartPulseAmount), nameof(PartPulsePeriod), nameof(PartSways), nameof(PartSwaysByRatio),
-        nameof(PartSwaysByDistance), nameof(PartSwayX), nameof(PartSwayY), nameof(PartSwayPeriod),
+        nameof(PartSwaysByDistance), nameof(PartSwayX), nameof(PartSwayY), nameof(PartSwayPeriod), nameof(PartSwayZ), nameof(PartSwayPhaseZ),
     };
 
     private void NotifyScenePart()
@@ -326,11 +326,34 @@ public sealed partial class AppearanceViewModel
         }
     }
 
-    /// <summary>模型在候选框的前面还是后面。</summary>
-    public int PartLayerIndex
+    /// <summary>前后位置。一起联动的部件挪同样的距离，相互的前后不变。</summary>
+    public double PartDepth
     {
-        get => _scene?.String(SelectedPart, "layer", "front") == "back" ? 1 : 0;
-        set => SetPart(value is not (0 or 1) || value == PartLayerIndex, (s, p) => s.SetString(p, "layer", value == 1 ? "back" : "front"));
+        get => Math.Round(PartHasDepth ? _scene?.Depth(SelectedPart) ?? 0 : 0);
+        set
+        {
+            if (!PartHasDepth || double.IsNaN(value) || value == PartDepth) return;
+            ScenePartId part = SelectedPart;
+            double by = value - _scene!.Depth(part);
+            SetPart(false, (s, p) => s.SetDepth(p, s.Depth(p) + by), shared: true);
+            RebuildStructure();
+        }
+    }
+
+    public bool PartHasDepth => PartKind is ScenePartKind.Model or ScenePartKind.Ring or ScenePartKind.Halo;
+
+    public bool CanMoveLayer(ScenePartId part, LayerMove to) =>
+        SceneEditable && _scene != null && !_scene.AtEnd(part, to is LayerMove.Front or LayerMove.Forward);
+
+    public void MoveLayer(ScenePartId part, LayerMove to)
+    {
+        if (CanMoveLayer(part, to)) ChangeLayers(s => s.Arrange(part, to));
+    }
+
+    private void ChangeLayers(Action<SceneDocument> change)
+    {
+        EditScene(change);
+        PartsChanged();
     }
 
     /// <summary>光环和光晕的宽高，相对所跟随的矩形的百分比。</summary>
@@ -506,6 +529,25 @@ public sealed partial class AppearanceViewModel
     {
         get => Math.Round(MoveNumber("motion", "amplitude", 1) / SwayUnit, 1);
         set => SetMoveNumber(PartSwayY, value, "motion", "amplitude", SwayUnit, 1);
+    }
+
+    /// <summary>前后摆动；与 X 的相位相差 90 度时就是绕着转。灯光没有。</summary>
+    public double PartSwayZ
+    {
+        get => PartSwaysByDistance ? Math.Round(_scene!.MoveNumber(SelectedPart, "motion", "z", 0)) : 0;
+        set
+        {
+            if (PartSwaysByDistance) SetMoveNumber(PartSwayZ, value, "motion", "z", 1);
+        }
+    }
+
+    public double PartSwayPhaseZ
+    {
+        get => PartSwaysByDistance ? Math.Round(_scene!.MoveNumber(SelectedPart, "motion", "phase_z", 0)) : 0;
+        set
+        {
+            if (PartSwaysByDistance) SetMoveNumber(PartSwayPhaseZ, value, "motion", "phase_z", 1);
+        }
     }
 
     public double PartSwayPeriod
