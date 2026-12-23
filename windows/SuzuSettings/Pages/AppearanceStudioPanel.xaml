@@ -61,30 +61,22 @@
             </Grid>
         </Border>
 
-        <ListView x:Name="StructureView" Grid.Row="1" Padding="6,4,6,6" SelectionMode="Single" AutomationProperties.Name="图层"
-                  ItemsSource="{x:Bind ViewModel.Structure, Mode=OneWay}"
-                  SelectedIndex="{x:Bind ViewModel.SelectedElementIndex, Mode=TwoWay}">
-            <ListView.ItemContainerStyle>
-                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+        <!-- 图层：左栏是候选框、场景、装饰，右栏是选中那一组的子元素 -->
+        <Grid x:Name="StructureView" Grid.Row="1">
+            <Grid.Resources>
+                <Style x:Key="LayerRowStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                     <Setter Property="MinHeight" Value="30" />
                     <Setter Property="Padding" Value="8,0,4,0" />
                 </Style>
-            </ListView.ItemContainerStyle>
-            <ListView.ItemTemplate>
-                <DataTemplate x:DataType="vm:StructureItem">
-                    <Grid ColumnSpacing="9" Height="30" Padding="{x:Bind local:AppearanceStudioPanel.Indent(Level)}">
+                <DataTemplate x:Key="LayerRowTemplate" x:DataType="vm:StructureItem">
+                    <Grid ColumnSpacing="9" Height="30">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="16" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Button Grid.Column="3" Style="{StaticResource SubtleButtonStyle}" Padding="6,3" MinHeight="0" Click="Expand_Click"
-                                Visibility="{x:Bind ui:UiConverters.ToVisibility(CanExpand)}"
-                                AutomationProperties.Name="{x:Bind ExpandName}" ToolTipService.ToolTip="{x:Bind ExpandName}">
-                            <FontIcon Glyph="{x:Bind local:AppearanceStudioPanel.Chevron(Expanded)}" FontSize="11" />
-                        </Button>
                         <FontIcon Glyph="{x:Bind Glyph}" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="13" VerticalAlignment="Center"
                                    FontWeight="{x:Bind ui:UiConverters.Weight(IsGroup)}"
@@ -99,8 +91,26 @@
                         </Button>
                     </Grid>
                 </DataTemplate>
-            </ListView.ItemTemplate>
-        </ListView>
+            </Grid.Resources>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="190" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border BorderBrush="{ThemeResource StudioDividerBrush}" BorderThickness="0,0,1,0">
+                <ListView Padding="6,4,6,6" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="Group_Click"
+                          AutomationProperties.Name="图层分组"
+                          ItemContainerStyle="{StaticResource LayerRowStyle}" ItemTemplate="{StaticResource LayerRowTemplate}"
+                          ItemsSource="{x:Bind ViewModel.StructureGroups, Mode=OneWay}"
+                          SelectedIndex="{x:Bind ViewModel.SelectedGroupIndex, Mode=TwoWay}" />
+            </Border>
+            <ListView x:Name="ChildList" Grid.Column="1" Padding="6,4,6,6" SelectionMode="Single" AutomationProperties.Name="图层"
+                      ItemContainerStyle="{StaticResource LayerRowStyle}" ItemTemplate="{StaticResource LayerRowTemplate}"
+                      ItemsSource="{x:Bind ViewModel.GroupItems, Mode=OneWay}"
+                      SelectedIndex="{x:Bind ViewModel.SelectedChildIndex, Mode=TwoWay}" />
+            <TextBlock Grid.Column="1" Text="可以添加灯光、光环或 3D 模型。" Margin="16" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Style="{StaticResource CardDescriptionStyle}"
+                       Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.GroupIsEmpty), Mode=OneWay}" />
+        </Grid>
 
         <ScrollViewer x:Name="LibraryView" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch" IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">

@@ -284,7 +284,8 @@ public sealed class PreviewCanvas : UserControl
                 return;
             // 只影响属性栏和结构列表；部件真的改了会另外通知 SceneDraft
             case nameof(AppearanceViewModel.SelectedElement) or nameof(AppearanceViewModel.Structure) or nameof(AppearanceViewModel.ElementNames)
-                or nameof(AppearanceViewModel.SceneExpanded):
+                or nameof(AppearanceViewModel.StructureGroups) or nameof(AppearanceViewModel.GroupItems) or nameof(AppearanceViewModel.GroupIsEmpty)
+                or nameof(AppearanceViewModel.SelectedGroupIndex) or nameof(AppearanceViewModel.SelectedChildIndex):
             case { } name when name.StartsWith("Part", StringComparison.Ordinal):
                 return;
         }

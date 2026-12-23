@@ -19,7 +19,7 @@ public sealed partial class AppearanceViewModel
 
     partial void OnSelectedElementChanged(CanvasElement value)
     {
-        OnPropertyChanged(nameof(SelectedElementIndex));
+        NotifySelection();
         NotifyScenePart();
     }
 
@@ -35,11 +35,10 @@ public sealed partial class AppearanceViewModel
         {
             SelectedPart = target.Part;
             PartLinked = true;
-            SceneExpanded = true;   // 在画布上点到收起来的部件，把它露出来
         }
         SelectedElement = target.Element;
         if (!samePage) return;
-        OnPropertyChanged(nameof(SelectedElementIndex));
+        NotifySelection();
         NotifyScenePart();
     }
 

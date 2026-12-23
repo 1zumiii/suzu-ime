@@ -86,12 +86,14 @@ public sealed class SceneEditTests : IDisposable
     }
 
     [Fact]
-    public async Task Structure_lists_parts_and_keeps_selection_when_collapsed()
+    public async Task Structure_lists_parts_in_two_columns_and_follows_the_selection()
     {
         AppearanceViewModel vm = await LoadAsync();
         int scene = (int)CanvasElement.Scene;
         Assert.Equal(new[] { "场景", "主灯", "灯光 2", "模型", "光环", "装饰" }, vm.ElementNames.Skip(scene).Take(6));
-        Assert.True(vm.Structure[scene].CanExpand);
+        Assert.Equal(new[] { "候选框", "场景", "装饰" }, vm.StructureGroups.Select(i => i.Name));
+        Assert.Equal((0, -1), (vm.SelectedGroupIndex, vm.SelectedChildIndex));
+        Assert.Equal("背景", vm.GroupItems[0].Name);
 
         vm.SelectedElementIndex = scene + 3;
         Assert.Equal(new CanvasTarget(CanvasElement.ScenePart, Gem), vm.Selected);
@@ -105,15 +107,22 @@ public sealed class SceneEditTests : IDisposable
         vm.PartScaleX = 150;
         Assert.Equal(30, vm.PartLightWidth);
 
-        vm.SelectedElementIndex = scene + 3;
-        vm.SceneExpanded = false;
-        Assert.Equal("装饰", vm.ElementNames[scene + 1]);
-        Assert.Equal(CanvasElement.Scene, vm.SelectedElement);
-        vm.Select(new(CanvasElement.ScenePart, Ring));   // 在画布上点到，自动展开
-        Assert.Equal(scene + 4, vm.SelectedElementIndex);
+        vm.SelectedGroupIndex = 0;
+        Assert.Equal(CanvasElement.Overall, vm.SelectedElement);
+        vm.Select(new(CanvasElement.ScenePart, Ring));   // 在画布上点到，左栏跟着换到场景
+        Assert.Equal((scene + 4, 1, 3), (vm.SelectedElementIndex, vm.SelectedGroupIndex, vm.SelectedChildIndex));
+        IReadOnlyList<StructureItem> parts = vm.GroupItems;
+        Assert.Equal(new[] { "主灯", "灯光 2", "模型", "光环" }, parts.Select(i => i.Name));
+        vm.SelectedChildIndex = 0;
+        Assert.Same(parts, vm.GroupItems);   // 同一组里换着选，不重建列表
+        vm.SelectedChildIndex = -1;          // 换列表时会短暂给 -1
+        Assert.Equal((1, 0), (vm.SelectedGroupIndex, vm.SelectedChildIndex));
+        vm.Select(vm.StructureGroups[1].Target);   // 再点组名，回到组本身
+        Assert.Equal((CanvasElement.Scene, 1, -1), (vm.SelectedElement, vm.SelectedGroupIndex, vm.SelectedChildIndex));
 
         vm.SceneIndex = 0;
         Assert.Equal(CanvasElement.Scene, vm.SelectedElement);
+        Assert.True(vm.GroupIsEmpty);
         Assert.Equal("装饰", vm.ElementNames[scene + 1]);
     }
 
@@ -323,11 +332,19 @@ public sealed class SceneEditTests : IDisposable
     {
         AppearanceViewModel vm = await LoadAsync();
         int before = vm.Structure.Count;
+        IReadOnlyList<StructureItem> shown = vm.GroupItems;   // 像界面绑定那样，收到通知才重新读
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.StructureGroups)) _ = vm.StructureGroups;
+            if (e.PropertyName == nameof(vm.GroupItems)) shown = vm.GroupItems;
+        };
         foreach (ScenePartKind kind in new[] { ScenePartKind.Light, ScenePartKind.Ring, ScenePartKind.Halo })
         {
             vm.AddPart(kind);
             Assert.Equal(kind, vm.PartKind);
             Assert.Equal(vm.Selected, vm.Structure[vm.SelectedElementIndex].Target);
+            Assert.Same(vm.GroupItems, shown);
+            Assert.Equal(vm.Selected, shown[vm.SelectedChildIndex].Target);
             await vm.PendingSave;
         }
         vm.AddModel("crystal.glb", "金色晶体");

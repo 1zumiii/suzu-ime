@@ -23,17 +23,10 @@ public sealed partial class StructureItem : ObservableObject
     public ScenePartId Part { get; init; }
     public CanvasTarget Target => new(Element, Part);
 
-    /// <summary>缩进几级：组为 0，组里的元素为 1。</summary>
-    public int Level => IsGroup ? 0 : 1;
-
-    /// <summary>下面有可以收起的行。</summary>
-    public bool CanExpand { get; init; }
-    public bool Expanded { get; init; }
-    public string ExpandName => (Expanded ? "收起" : "展开") + Name;
     public string Name { get; }
     public string Glyph { get; }
 
-    /// <summary>候选窗、场景、个性装饰这一级；其余缩进在它们下面。</summary>
+    /// <summary>候选框、场景、装饰这一级，列在图层面板左栏；其余是它们的子元素，列在右栏。</summary>
     public bool IsGroup { get; }
 
     /// <summary>可以单独隐藏。底板、选中框、候选文字和序号不能，所以没有眼睛。</summary>
@@ -81,19 +74,78 @@ public sealed partial class AppearanceViewModel
         }
     }
 
-    /// <summary>场景的部件列在结构里；收起时只剩“场景”一行。只在界面里切换，不保存。</summary>
-    [ObservableProperty]
-    private bool _sceneExpanded = true;
+    // ---------------------------------------------------------------- 图层面板的两栏
 
-    partial void OnSceneExpandedChanged(bool value)
+    /// <summary>左栏：候选框、场景、装饰。</summary>
+    public IReadOnlyList<StructureItem> StructureGroups { get { SyncColumns(); return _groups; } }
+
+    /// <summary>右栏：选中的那一组的子元素。</summary>
+    public IReadOnlyList<StructureItem> GroupItems { get { SyncColumns(); return _groupItems; } }
+
+    private IReadOnlyList<StructureItem> _groups = Array.Empty<StructureItem>(), _groupItems = Array.Empty<StructureItem>();
+    private IReadOnlyList<StructureItem>? _columnsOf, _toldItems;
+    private int _group = -1;
+
+    /// <summary>选中的元素属于左栏第几组；选中子元素时，它所在的组仍然亮着。</summary>
+    public int SelectedGroupIndex
     {
-        if (!value && SelectedElement == CanvasElement.ScenePart) Select(new(CanvasElement.Scene));
-        RebuildStructure();
+        get { SyncColumns(); return _group; }
+        set
+        {
+            if (value >= 0 && value < StructureGroups.Count && value != _group) Select(_groups[value].Target);
+        }
+    }
+
+    /// <summary>选中的是右栏第几行；选中的是组本身时为 -1。</summary>
+    public int SelectedChildIndex
+    {
+        get
+        {
+            CanvasTarget now = Selected;
+            for (int i = 0; i < GroupItems.Count; i++)
+            {
+                if (_groupItems[i].Target == now) return i;
+            }
+            return -1;
+        }
+        set
+        {
+            if (value >= 0 && value < GroupItems.Count) Select(_groupItems[value].Target);
+        }
+    }
+
+    public bool GroupIsEmpty => GroupItems.Count == 0;
+
+    /// <summary>组没变就沿用原来的列表，免得每点一下都重置滚动位置。</summary>
+    private void SyncColumns()
+    {
+        IReadOnlyList<StructureItem> all = Structure;
+        int start = SelectedElementIndex, group = -1;
+        while (start > 0 && !all[start].IsGroup) start--;
+        for (int i = 0; i <= start; i++) if (all[i].IsGroup) group++;
+        if (all == _columnsOf && group == _group) return;
+        if (all != _columnsOf) _groups = all.Where(i => i.IsGroup).ToList();
+        _columnsOf = all;
+        _group = group;
+        _groupItems = all.Skip(start + 1).TakeWhile(i => !i.IsGroup).ToList();
+    }
+
+    private void NotifySelection()
+    {
+        OnPropertyChanged(nameof(SelectedElementIndex));
+        if (GroupItems != _toldItems)   // 和上次通知界面的比：列表可能在通知之前就被读过、已经换新
+        {
+            _toldItems = _groupItems;
+            OnPropertyChanged(nameof(GroupItems));
+            OnPropertyChanged(nameof(GroupIsEmpty));
+        }
+        OnPropertyChanged(nameof(SelectedGroupIndex));
+        OnPropertyChanged(nameof(SelectedChildIndex));
     }
 
     private IReadOnlyList<ScenePartId> SceneParts => SceneActive && _scene != null ? _scene.Parts : Array.Empty<ScenePartId>();
 
-    /// <summary>部件或展开状态变了才换列表，免得每次改动都重置滚动位置。</summary>
+    /// <summary>部件变了才换列表，免得每次改动都重置滚动位置。</summary>
     private void RebuildStructure()
     {
         if (_structure == null) return;
@@ -104,9 +156,10 @@ public sealed partial class AppearanceViewModel
         RefreshStructure();
         OnPropertyChanged(nameof(Structure));
         OnPropertyChanged(nameof(ElementNames));
-        OnPropertyChanged(nameof(SelectedElementIndex));
+        OnPropertyChanged(nameof(StructureGroups));
+        NotifySelection();
 
-        static (CanvasTarget, string, bool, bool) Key(StructureItem i) => (i.Target, i.Name, i.CanExpand, i.Expanded);
+        static (CanvasTarget, string) Key(StructureItem i) => (i.Target, i.Name);
     }
 
     private IReadOnlyList<StructureItem> BuildStructure()
@@ -124,13 +177,10 @@ public sealed partial class AppearanceViewModel
             new(CanvasElement.Preedit, "拼音串", "\uE765", setShown: v => ShowPreedit = v),
             new(CanvasElement.AiBadge, "AI 状态", "\uE945", setShown: v => ShowAiBadge = v),
             new(CanvasElement.Pager, "翻页箭头", "\uE8AB", setShown: v => ShowPagination = v),
-            new(CanvasElement.Scene, "场景", "\uE706", isGroup: true) { CanExpand = SceneParts.Count > 0, Expanded = SceneExpanded },
+            new(CanvasElement.Scene, "场景", "\uE706", isGroup: true),
         };
-        if (SceneExpanded)
-        {
-            items.AddRange(SceneParts.Select(p => new StructureItem(CanvasElement.ScenePart, _scene!.NameOf(p), PartGlyph(p.Kind),
-                setShown: v => SetPartShown(p, v)) { Part = p }));
-        }
+        items.AddRange(SceneParts.Select(p => new StructureItem(CanvasElement.ScenePart, _scene!.NameOf(p), PartGlyph(p.Kind),
+            setShown: v => SetPartShown(p, v)) { Part = p }));
         items.AddRange(new StructureItem[]
         {
             new(CanvasElement.Decor, "装饰", "\uE790", isGroup: true, setShown: v => DecorationsEnabled = v),
