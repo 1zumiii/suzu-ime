@@ -190,9 +190,8 @@ final class StudioCanvasView: NSView {
         }
         func outline(_ target: CanvasTarget, strong: Bool) {
             for r in shown where r.target == target {
-                let kind: Marks.Item.Kind = r.part.map { $0.id.kind == .ring ? .ring(tilt: $0.tilt, handles: strong) : .ellipse(strong: strong) }
-                    ?? Self.outline(target, strong: strong)
-                marks.items.append(.init(rect: toStage(r.rect), kind: kind))
+                let tilt = r.part.map { $0.id.kind == .ring ? $0.tilt : 0 } ?? 0
+                marks.items.append(.init(rect: toStage(r.rect), kind: .corners(strong: strong, pad: Self.markPad(target), tilt: tilt)))
             }
         }
         if let hover, hover != studio.selected { outline(hover, strong: false) }
@@ -200,12 +199,12 @@ final class StudioCanvasView: NSView {
         marks.needsDisplay = true
     }
 
-    /// 容器自己有描边和投影，只在外侧四角画取景框，不挡着看四边的效果
-    private static func outline(_ target: CanvasTarget, strong: Bool) -> Marks.Item.Kind {
+    /// 四角的取景框离元素多远。容器自己有描边和投影，留得宽一些
+    private static func markPad(_ target: CanvasTarget) -> Double {
         switch target {
-        case .panel, .background: .corners(strong: strong, pad: 7)
-        case .highlight: .corners(strong: strong, pad: 4)
-        default: .box(strong: strong)
+        case .panel, .background: 7
+        case .highlight: 4
+        default: 3
         }
     }
 
@@ -408,7 +407,8 @@ final class StudioCanvasView: NSView {
     /// 最上面一层：画选中框和灯光标记，接收鼠标和快捷键
     private final class Marks: NSView {
         struct Item {
-            enum Kind { case box(strong: Bool), corners(strong: Bool, pad: Double), ellipse(strong: Bool), ring(tilt: Double, handles: Bool), light(NSColor) }
+            /// corners：只在外侧四角画取景框，不挡着看元素自己的描边和颜色。光环的四角跟着它倾斜
+            enum Kind { case corners(strong: Bool, pad: Double, tilt: Double), light(NSColor) }
             var rect: CGRect
             var kind: Kind
         }
@@ -487,15 +487,10 @@ final class StudioCanvasView: NSView {
                                              width: bulb.size.width, height: bulb.size.height), from: .zero, operation: .sourceOver, fraction: 1,
                                   respectFlipped: true, hints: nil)
                     }
-                case .box(let strong), .ellipse(let strong):
-                    let r = item.rect.insetBy(dx: -2.5, dy: -2.5)
-                    var path = NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3)
-                    if case .ellipse = item.kind { path = NSBezierPath(ovalIn: r) }
-                    if !strong { path.setLineDash([3, 3], count: 2, phase: 0) }
-                    stroke(path, accent.withAlphaComponent(strong ? 0.88 : 0.52), strong ? 1.25 : 1)
-                case .corners(let strong, let pad):
+                case .corners(let strong, let pad, let tilt):
                     let r = item.rect.insetBy(dx: -pad, dy: -pad)
-                    let arm = min(max(min(r.width, r.height) * 0.22, 6), 11)
+                    let side = min(r.width, r.height)
+                    let arm = min(max(side * 0.22, 6), 11, side * 0.36)   // 元素很小时也留出缺口，不连成一圈
                     let path = NSBezierPath()
                     path.lineCapStyle = .round
                     path.lineJoinStyle = .round
@@ -506,24 +501,13 @@ final class StudioCanvasView: NSView {
                             path.line(to: NSPoint(x: x + dx, y: y))
                         }
                     }
-                    stroke(path, accent.withAlphaComponent(strong ? 0.88 : 0.52), strong ? 1.5 : 1.15)
-                case .ring(let tilt, let handles):
-                    // 光环本身就是一条细线，实线框会把它盖住，看不出颜色和粗细的变化：只画稀疏的虚线和四个端点
-                    var turn = AffineTransform(translationByX: item.rect.midX, byY: item.rect.midY)
-                    turn.rotate(byRadians: tilt)
-                    let w = item.rect.width / 2, h = item.rect.height / 2
-                    let path = NSBezierPath(ovalIn: NSRect(x: -w, y: -h, width: w * 2, height: h * 2))
-                    path.transform(using: turn)
-                    path.setLineDash([2, 6], count: 2, phase: 0)
-                    stroke(path, accent.withAlphaComponent(handles ? 1 : 0.65), 1)
-                    guard handles else { continue }
-                    for p in [NSPoint(x: w, y: 0), NSPoint(x: -w, y: 0), NSPoint(x: 0, y: h), NSPoint(x: 0, y: -h)] {
-                        let q = turn.transform(p)
-                        let dot = NSBezierPath(roundedRect: NSRect(x: q.x - 4, y: q.y - 4, width: 8, height: 8), xRadius: 2, yRadius: 2)
-                        accent.setFill()
-                        dot.fill()
-                        stroke(dot, .white, 1)
+                    if tilt != 0 {
+                        var turn = AffineTransform(translationByX: r.midX, byY: r.midY)
+                        turn.rotate(byRadians: tilt)
+                        turn.translate(x: -r.midX, y: -r.midY)
+                        path.transform(using: turn)
                     }
+                    stroke(path, accent.withAlphaComponent(strong ? 0.88 : 0.52), strong ? 1.5 : 1.15)
                 }
             }
         }
