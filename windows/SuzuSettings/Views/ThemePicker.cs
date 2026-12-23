@@ -18,6 +18,8 @@ public sealed class ThemePicker : UserControl
 {
     private sealed record Card(GalleryThemeItem Item, GalleryMiniPreview Preview, UIElement View);
 
+    private const double MinCardWidth = 160;
+
     /// <summary>一组卡片，空着时显示一句说明。</summary>
     private sealed class Section
     {
@@ -30,6 +32,14 @@ public sealed class ThemePicker : UserControl
             Title.Text = title;
             Empty.Text = empty;
             AutomationProperties.SetName(List, title);
+            List.ContainerContentChanging += (_, e) => e.ItemContainer.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            // 每行放得下几张就放几张，平分整行，右边不留空
+            List.SizeChanged += (_, e) =>
+            {
+                if (List.ItemsPanelRoot is not ItemsWrapGrid grid || e.NewSize.Width <= 0) return;
+                double columns = Math.Max(1, Math.Floor(e.NewSize.Width / MinCardWidth));
+                grid.ItemWidth = Math.Floor(e.NewSize.Width / columns);
+            };
         }
     }
 
@@ -231,7 +241,6 @@ public sealed class ThemePicker : UserControl
         var stack = new StackPanel { Spacing = 6 };
         stack.Children.Add(new Border
         {
-            Height = 64,
             CornerRadius = new CornerRadius(6),
             Background = ThemeBrushes.Get("StudioCanvasCardBrush", theme),
             Padding = new Thickness(4, 2, 4, 2),
@@ -246,7 +255,6 @@ public sealed class ThemePicker : UserControl
         });
         var card = new Border
         {
-            Width = 166,
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
             Background = ThemeBrushes.Get("StudioSceneCardBrush", theme),
