@@ -139,10 +139,6 @@ public sealed partial class AppearanceInspector : UserControl
             new Microsoft.UI.Xaml.Input.FindNextElementOptions { SearchRoot = XamlRoot.Content });
     }
 
-    private void DuplicatePart_Click(object sender, RoutedEventArgs e) => ViewModel?.DuplicatePart();
-
-    private void DeletePart_Click(object sender, RoutedEventArgs e) => ViewModel?.DeletePart();
-
     private void SceneMenu_Opening(object sender, object e)
     {
         var menu = (MenuFlyout)sender;

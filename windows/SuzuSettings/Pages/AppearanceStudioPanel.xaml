@@ -97,13 +97,13 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Border BorderBrush="{ThemeResource StudioDividerBrush}" BorderThickness="0,0,1,0">
-                <ListView Padding="6,4,6,6" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="Group_Click"
+                <ListView Padding="6,4,6,6" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="Group_Click" ContextRequested="Layer_ContextRequested"
                           AutomationProperties.Name="图层分组"
                           ItemContainerStyle="{StaticResource LayerRowStyle}" ItemTemplate="{StaticResource LayerRowTemplate}"
                           ItemsSource="{x:Bind ViewModel.StructureGroups, Mode=OneWay}"
                           SelectedIndex="{x:Bind ViewModel.SelectedGroupIndex, Mode=TwoWay}" />
             </Border>
-            <ListView x:Name="ChildList" Grid.Column="1" Padding="6,4,6,6" SelectionMode="Single" AutomationProperties.Name="图层"
+            <ListView x:Name="ChildList" Grid.Column="1" Padding="6,4,6,6" SelectionMode="Single" AutomationProperties.Name="图层" ContextRequested="Layer_ContextRequested"
                       ItemContainerStyle="{StaticResource LayerRowStyle}" ItemTemplate="{StaticResource LayerRowTemplate}"
                       ItemsSource="{x:Bind ViewModel.GroupItems, Mode=OneWay}"
                       SelectedIndex="{x:Bind ViewModel.SelectedChildIndex, Mode=TwoWay}" />

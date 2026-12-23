@@ -1,9 +1,11 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
+using SuzuSettings.Views;
 
 namespace SuzuSettings.Pages;
 
@@ -61,6 +63,18 @@ public sealed partial class AppearanceStudioPanel : UserControl
     private void Group_Click(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is StructureItem item) ViewModel?.Select(item.Target);
+    }
+
+    /// <summary>右键（或菜单键）先选中这一行，再弹出它的菜单。</summary>
+    private void Layer_ContextRequested(UIElement sender, ContextRequestedEventArgs e)
+    {
+        object? row = e.OriginalSource is ListViewItem container ? container.Content : (e.OriginalSource as FrameworkElement)?.DataContext;
+        if (ViewModel is not { } vm || row is not StructureItem item) return;
+        e.Handled = true;
+        vm.Select(item.Target);
+        if (LayerMenu.Create(vm, item.Target) is not { } menu) return;
+        if (e.TryGetPosition(sender, out Windows.Foundation.Point at)) menu.ShowAt(sender, at);
+        else menu.ShowAt((FrameworkElement)e.OriginalSource);
     }
 
     private async void Themes_SaveRequested()

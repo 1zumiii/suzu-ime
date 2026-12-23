@@ -233,10 +233,6 @@
                                 </StackPanel>
                             </StackPanel>
                         </ui:SettingGroup>
-                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                            <Button Content="复制" Padding="10,4" FontSize="12" Click="DuplicatePart_Click" ToolTipService.ToolTip="复制（Ctrl+D）" />
-                            <Button Content="删除" Padding="10,4" FontSize="12" Click="DeletePart_Click" ToolTipService.ToolTip="删除（Delete）" />
-                        </StackPanel>
                     </StackPanel>
                 </ContentControl>
 

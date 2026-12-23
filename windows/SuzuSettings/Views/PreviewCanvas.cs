@@ -126,6 +126,7 @@ public sealed class PreviewCanvas : UserControl
             Arrange();
         };
         _stage.PointerPressed += Stage_PointerPressed;
+        _stage.RightTapped += Stage_RightTapped;
         _stage.PointerMoved += Stage_PointerMoved;
         _stage.PointerReleased += Stage_PointerReleased;
         _stage.PointerWheelChanged += Stage_PointerWheelChanged;
@@ -686,6 +687,18 @@ public sealed class PreviewCanvas : UserControl
         // 垫在后面的光晕比候选框还大，文字占满了候选框：第一下只选中，免得想平移画布却拖走了它
         if (!samePlace && CanDrag(next) && !AppearanceViewModel.CanOffset(next.Element) && !_regions.Any(r => r.Target == next && r.Part.Behind)) BeginDrag(next, p, e);
         else BeginPan(p, e);   // 拖不动的地方，拖动就是平移画布
+    }
+
+    /// <summary>右键先选中点到的元素，再弹出它的菜单；点在已选中的元素上就不换。</summary>
+    private void Stage_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || _frame is null || _dragging || _panning) return;
+        Point p = e.GetPosition(_stage);
+        List<CanvasTarget> hits = HitsAt(p);
+        if (!hits.Contains(vm.Selected)) vm.Select(CanvasHit.Pick(hits, vm.Selected, false));
+        e.Handled = true;
+        Focus(FocusState.Pointer);
+        LayerMenu.Create(vm, vm.Selected)?.ShowAt(_stage, p);
     }
 
     private void BeginPan(Point p, PointerRoutedEventArgs e)
