@@ -174,31 +174,17 @@ public class AppearanceGalleryTests
     }
 
     [Fact]
-    public void Decorations_switch_swaps_two_basic_styles()
+    public void Decorations_switch_only_shows_or_hides_the_pictures()
     {
-        AppearanceSettings plain = Parse("""{"theme":"custom","color_panel_bg":"#111111","font_size":14}""");
-        AppearanceSettings on = AppearanceFormat.SetDecorations(plain, true);
+        // 旧版在这里存过另一套样式：开关装饰曾经把整套外观换成它
+        AppearanceSettings off = Parse("""
+            {"theme":"custom","color_panel_bg":"#111111","font_size":14,"scene_theme":"crystal",
+             "other_style_saved":true,"other_theme":"dark","other_font_size":20}
+            """);
+        AppearanceSettings on = AppearanceFormat.SetDecorations(off, true);
         Assert.True(on.Extras.Flag("decorations_enabled"));
-        Assert.Equal("#111111", on.Colors.PanelBackground);   // 第一次开启沿用当前样式
-
-        AppearanceSettings tuned = on with { Colors = on.Colors with { PanelBackground = "#222222" }, FontSize = 20 };
-        tuned = tuned with { Extras = Parse(AppearanceFormat.Serialize(tuned).Replace("\"shadow_mode\":\"system\"", "\"shadow_mode\":\"custom\"")).Extras };
-        AppearanceSettings off = AppearanceFormat.SetDecorations(tuned, false);
-        Assert.Equal("#111111", off.Colors.PanelBackground);
-        Assert.Equal(14, off.FontSize);
-        Assert.Equal("system", off.Extras.Text("shadow_mode"));
-
-        AppearanceSettings back = AppearanceFormat.SetDecorations(off, true);
-        Assert.Equal("#222222", back.Colors.PanelBackground);
-        Assert.Equal(20, back.FontSize);
-        Assert.Equal("custom", back.Extras.Text("shadow_mode"));
-        Assert.Equal(off, Parse(AppearanceFormat.Serialize(off)));   // 另一套样式能存下来
-
-        // 没存过另一套时关闭：换回 Suzu 默认
-        AppearanceSettings fresh = Parse("""{"decorations_enabled":true,"theme":"custom","color_panel_bg":"#333333"}""");
-        AppearanceSettings freshOff = AppearanceFormat.SetDecorations(fresh, false);
-        Assert.Equal("system", freshOff.Theme);
-        Assert.Equal(AppearanceColors.Light, freshOff.Colors);
+        Assert.Equal(("custom", "#111111", 14, "crystal"), (on.Theme, on.Colors.PanelBackground, on.FontSize, on.Extras.Text("scene_theme")));
+        Assert.Equal(off, AppearanceFormat.SetDecorations(on, false));
     }
 
     [Fact]
@@ -208,8 +194,6 @@ public class AppearanceGalleryTests
         AppearanceSettings theme = Parse("""{"theme":"custom","color_panel_bg":"#444444","decorations_enabled":true,"other_style_saved":true,"other_theme":"light"}""");
         AppearanceSettings merged = AppearanceFormat.AdoptOtherStyle(theme, local);
         Assert.Equal("dark", merged.Extras.Text("other_theme"));
-        AppearanceSettings off = AppearanceFormat.SetDecorations(merged, false);
-        Assert.Equal("dark", off.Theme);
     }
 
     [Fact]

@@ -7,7 +7,7 @@ namespace SuzuSettings.Models;
 
 public enum AppearanceKind { Number, Bool, Color, Choice, Text, File, Anchor, SceneTheme }
 
-/// <summary>字段属于哪一组：行为项不随个性装饰开关变化；基础样式开关装饰时与 other_* 互换。</summary>
+/// <summary>字段属于哪一组：行为项不随个性装饰开关变化；other_* 是旧版留下的另一套基础样式，不再使用。</summary>
 public enum AppearanceGroup { Behavior, Basic, Decoration, Piece }
 
 /// <summary>外观文件的一个键。</summary>

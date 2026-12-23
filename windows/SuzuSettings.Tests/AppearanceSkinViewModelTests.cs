@@ -407,24 +407,22 @@ public class AppearanceSkinViewModelTests
     }
 
     [Fact]
-    public async Task ViewModel_decorations_switch_swaps_basic_styles()
+    public async Task ViewModel_decorations_switch_keeps_the_look()
     {
         AppearanceViewModel vm = await LoadAsync("""{"theme":"dark","font_size":16.5,"badge_scale":1.5,"badge_offset_x":2,"badge_offset_y":3}""");
         Assert.Equal(16.5, vm.FontSize);
 
-        // 开启个性装饰：首次开启沿用当前样式并保存另一套
         vm.DecorationsEnabled = true;
         Assert.True(vm.DecorationsEnabled);
         Assert.Equal("dark", vm.Theme);
 
-        // 装饰态下切到浅色
         vm.ThemeIndex = 1;
         Assert.Equal("light", vm.Theme);
 
-        // 关掉个性装饰：换回开启前的深色样式
+        // 开着时改的样式，关掉装饰后照旧
         vm.DecorationsEnabled = false;
         Assert.False(vm.DecorationsEnabled);
-        Assert.Equal("dark", vm.Theme);
+        Assert.Equal("light", vm.Theme);
     }
 
     [Fact]

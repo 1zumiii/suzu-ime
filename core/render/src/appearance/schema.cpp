@@ -16,7 +16,7 @@ namespace suzu::appearance {
 namespace {
 
 enum class Kind { kNumber, kInteger, kAnchor, kBool, kColor, kOptionalColor, kChoice, kText, kFile, kScene };
-// 行为项不随个性装饰开关变化，也不进外观包；基础样式在开关装饰时与 other_* 互换；分块边框只写有图片的位置
+// 行为项不随个性装饰开关变化，也不进外观包；other_* 是旧版给装饰开关另一种状态存的样式，只原样保留；分块边框只写有图片的位置
 enum class Group { kBehavior, kBasic, kDecoration, kPiece };
 constexpr const char* kKindNames[] = {"number", "integer", "anchor", "bool", "color", "optional_color", "choice", "text", "file", "scene"};
 constexpr const char* kGroupNames[] = {"behavior", "basic", "decoration", "piece"};
@@ -407,22 +407,12 @@ Value Schema() {
   return Object({{"version", Number(kVersion)}, {"keys", std::move(keys)}, {"pieces", std::move(pieces)}});
 }
 
-// 开关个性装饰，同时换成这种状态下的那套基础样式。另一套还没存过时：开启沿用当前样式，关闭换回默认
+// 开关装饰只管图片显不显示，配色、排版和场景都不动
 Value SetDecorations(const Value& args) {
   Value flat = Tidy(args, "flat");
   const bool on = FlagOf(&args, "on");
-  if (FlagOf(&flat, "decorations_enabled") == on) return flat;
-  const bool saved = FlagOf(&flat, "other_style_saved");
-  for (const Key& k : Keys()) {
-    if (k.group != Group::kBasic) continue;
-    const Value current = *flat.Find(k.key);
-    if (saved) Set(flat, k.key, *flat.Find("other_" + k.key));
-    else if (!on) Set(flat, k.key, k.def);
-    Set(flat, "other_" + k.key, current);
-  }
-  Set(flat, "other_style_saved", Bool(true));
   Set(flat, "decorations_enabled", Bool(on));
-  return Tidy(Object({{"flat", std::move(flat)}}), "flat");
+  return flat;
 }
 
 // 导入外观包后保留本机另一种开关状态的基础样式和行为项；包里带的那套属于作者，不用

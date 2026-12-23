@@ -50,14 +50,18 @@ void TestFlat() {
 void TestStyles() {
   Value flat = Json(R"({"corner_radius":10,"highlight_border_left":3,"border_segmented":true})");
   Value on = Ask("set_decorations", Object({{"flat", flat}, {"on", Bool(true)}}));
-  CHECK(NumberOf(&on, "corner_radius", 0) == 10 && FlagOf(&on, "other_style_saved") && NumberOf(&on, "other_corner_radius", 0) == 10);
+  CHECK(NumberOf(&on, "corner_radius", 0) == 10 && FlagOf(&on, "decorations_enabled") && !FlagOf(&on, "other_style_saved"));
   Set(on, "corner_radius", Number(2));
+  Set(on, "scene_theme", String("crystal"));
   const Value off = Ask("set_decorations", Object({{"flat", on}, {"on", Bool(false)}}));
-  CHECK(NumberOf(&off, "corner_radius", 0) == 10 && NumberOf(&off, "other_corner_radius", 0) == 2 && NumberOf(&off, "highlight_border_left", 0) == 3);
+  CHECK(NumberOf(&off, "corner_radius", 0) == 2 && StringOf(&off, "scene_theme") == "crystal" && NumberOf(&off, "highlight_border_left", 0) == 3 && !FlagOf(&off, "decorations_enabled"));
+  // 旧文件里存过另一套样式的，开关装饰也不换成它
+  const Value old = Ask("set_decorations", Object({{"flat", Json(R"({"corner_radius":4,"other_style_saved":true,"other_corner_radius":9})")}, {"on", Bool(true)}}));
+  CHECK(NumberOf(&old, "corner_radius", 0) == 4);
 
   // 装饰开关不同：本机当前的样式变成另一套；行为项沿用本机
   const Value mixed = Ask("adopt", Object({{"imported", Json(R"({"corner_radius":1,"page_size":9,"decorations_enabled":true})")}, {"current", off}}));
-  CHECK(NumberOf(&mixed, "corner_radius", 0) == 1 && NumberOf(&mixed, "other_corner_radius", 0) == 10 && NumberOf(&mixed, "page_size", 0) == 5);
+  CHECK(NumberOf(&mixed, "corner_radius", 0) == 1 && NumberOf(&mixed, "other_corner_radius", 0) == 2 && NumberOf(&mixed, "page_size", 0) == 5);
 
   // 外观包来回一趟不变；没用到新描边时不写新键
   const std::string rich = R"({"theme":"custom","frame_mode":"pieces","frame_piece_top_left":"a.png","frame_piece_top_left_source":"b.png","widget_image":"w.png","decorations_enabled":true,"font_size":18})";

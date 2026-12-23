@@ -171,8 +171,7 @@ public sealed partial class AppearanceViewModel
     // ---------------------------------------------------------------- 个性装饰开关
 
     /// <summary>
-    /// 启用个性装饰。开关时换成另一种状态下的那套基础样式（AppearanceFormat.SetDecorations，与 Mac 相同），
-    /// 图片和装饰参数保留。
+    /// 显示装饰图片。只管显不显示：配色、排版和场景不变，图片和参数也都保留。
     /// </summary>
     public bool DecorationsEnabled
     {

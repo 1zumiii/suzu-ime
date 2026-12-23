@@ -20,7 +20,7 @@
 | `schema` | | 键表：每个键的类型、分组、默认值 |
 | `coerce` | `key`、`value` | `value`：收进范围，不合法时取默认值 |
 | `normalize` | `flat` | 补全缺的键、整理每一项 |
-| `set_decorations` | `flat`、`on` | 开关个性装饰，同时换成那种状态下的基础样式 |
+| `set_decorations` | `flat`、`on` | 显示或隐藏装饰图片，其余样式不变 |
 | `adopt` | `imported`、`current` | 换上导入的外观，本机的使用习惯和另一套样式留着 |
 | `from_package` | `package` | 外观包里的 `appearance.json` 换成 `flat` |
 | `to_package` | `flat`、`colors`、`names` | 反过来。用到旧版不认识的描边时带 `minAppVersion` |

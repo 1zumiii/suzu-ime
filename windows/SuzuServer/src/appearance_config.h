@@ -183,7 +183,7 @@ struct AppearanceConfig {
 bool ParseHexColor(std::string_view s, uint32_t& out) noexcept;
 
 // 读一整份外观：缺的键和格式不对的键取默认值，越界的数收进范围，规则在共享外观配置里（core/render/include/suzu/appearance）。
-// other_* 键（另一套基础样式）只供设置程序互换，这里不读。
+// other_* 键是旧版留下的另一套基础样式，这里不读。
 // 文件不是一个完整的 JSON 对象时返回 false（例如正被改写），调用方保留上一次的外观。
 bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg);
 
