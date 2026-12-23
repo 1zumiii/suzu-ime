@@ -358,6 +358,7 @@ struct GalleryView: View {
         switch filter {
         case .all: return String(localized: "还没有主题")
         case .official: return String(localized: "还没有已验证的官方主题")
+        case .scene: return String(localized: "还没有实时渲染的主题")
         case .favorites: return String(localized: "还没有收藏的主题")
         case .imported: return String(localized: "还没有主题包")
         case .custom: return String(localized: "还没有自己的主题")
@@ -368,6 +369,7 @@ struct GalleryView: View {
         switch filter {
         case .all: return String(localized: "导入 ZIP 主题包，或保存当前主题。")
         case .official: return String(localized: "可从在线画廊下载。")
+        case .scene: return String(localized: "可从在线画廊下载，或在方寸绘境添加场景效果。")
         case .favorites: return String(localized: "点卡片上的星标收藏。")
         case .imported: return String(localized: "可从在线画廊下载，或导入 ZIP 主题包。")
         case .custom: return String(localized: "在方寸绘境调好样式后保存。")
@@ -444,8 +446,8 @@ private struct GalleryThemeCard: View {
                     .frame(height: GalleryMiniPreview.height)
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 9))
-                if media.animated && !loading {
-                    GalleryMotionBadge()
+                if item.settings.usesScene || (media.animated && !loading) {
+                    GalleryKindBadge(kind: item.settings.usesScene ? .scene : .motion)
                         .frame(maxWidth: .infinity, alignment: .topTrailing)
                         .padding(8)
                 }

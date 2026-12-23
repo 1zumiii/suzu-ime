@@ -21,6 +21,7 @@ enum GalleryThemeSource: String, Codable, CaseIterable, Sendable {
 enum GalleryFilter: String, CaseIterable, Identifiable {
     case all
     case official
+    case scene
     case favorites
     case imported
     case custom
@@ -31,6 +32,7 @@ enum GalleryFilter: String, CaseIterable, Identifiable {
         switch self {
         case .all: return String(localized: "全部")
         case .official: return String(localized: "官方")
+        case .scene: return String(localized: "实时渲染")
         case .favorites: return String(localized: "收藏")
         case .imported: return String(localized: "主题包")
         case .custom: return String(localized: "我的主题")
@@ -111,6 +113,11 @@ struct GalleryThemeItem: Identifiable, Equatable, Sendable {
     var settings: AppearanceSettings
 
     var id: String { meta.id }
+}
+
+extension AppearanceSettings {
+    /// 场景主题：底板、光影和动画由渲染引擎现画
+    var usesScene: Bool { !sceneTheme.isEmpty }
 }
 
 /// 渲染迷你预览所需的图片缓存，按主题 id 存储。
@@ -227,6 +234,7 @@ final class ThemeLibraryStore: ObservableObject {
         switch filter {
         case .all: return items
         case .official: return items.filter { verifiedCache[$0.id] == true }   // 只看后台已核对的结果，不在主线程哈希
+        case .scene: return items.filter(\.settings.usesScene)
         case .favorites: return items.filter { $0.meta.favorite }
         case .imported: return items.filter { $0.meta.source == .imported || $0.meta.source == .gallery }
         case .custom: return items.filter { $0.meta.source == .custom }

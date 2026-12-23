@@ -71,6 +71,9 @@ struct GalleryCatalog: Decodable, Sendable {
             animated = try c.decodeIfPresent(Bool.self, forKey: .animated) ?? false
         }
 
+        /// 场景主题，见 AppearanceSettings.usesScene
+        var usesScene: Bool { previews.scene != nil || appearance?.usesScene == true }
+
         /// 索引声称的官方签名能用内置公钥验过（安装后还要再核对实际内容指纹）
         var claimsOfficial: Bool {
             guard let signature, let packageDigest else { return false }
