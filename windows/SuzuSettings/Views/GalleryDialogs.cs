@@ -11,9 +11,9 @@ public static class GalleryDialogs
     {
         var nameBox = new TextBox
         {
-            Header = "外观名称",
+            Header = "主题名称",
             Text = defaultName,
-            PlaceholderText = "输入外观名称",
+            PlaceholderText = "输入主题名称",
         };
         var authorBox = new TextBox
         {
@@ -23,14 +23,14 @@ public static class GalleryDialogs
         var panel = new StackPanel { Spacing = 12, MinWidth = 320 };
         panel.Children.Add(new TextBlock
         {
-            Text = "之后修改方寸绘境不影响已保存的外观。",
+            Text = "之后在方寸绘境里再调，不影响已保存的主题。",
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
         });
         panel.Children.Add(nameBox);
         panel.Children.Add(authorBox);
 
-        var dialog = AppDialog.CreateForm(root, "保存到方寸画廊", panel, "保存");
+        var dialog = AppDialog.CreateForm(root, "保存为我的主题", panel, "保存");
         dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
         nameBox.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
         dialog.Opened += (_, _) => { nameBox.SelectAll(); nameBox.Focus(FocusState.Programmatic); };
@@ -49,7 +49,7 @@ public static class GalleryDialogs
             Text = currentName,
             MinWidth = 300,
         };
-        var dialog = AppDialog.CreateForm(root, "重命名外观", nameBox, "确定");
+        var dialog = AppDialog.CreateForm(root, "重命名主题", nameBox, "确定");
         dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
         nameBox.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
         dialog.Opened += (_, _) => { nameBox.SelectAll(); nameBox.Focus(FocusState.Programmatic); };
@@ -62,8 +62,8 @@ public static class GalleryDialogs
 
     public static async Task<bool> ConfirmDeleteAsync(XamlRoot root, string themeName)
     {
-        return await AppDialog.ConfirmAsync(root, "删除外观",
-            $"将从方寸画廊移除“{themeName}”。当前正在使用的外观不受影响。", "删除", danger: true);
+        return await AppDialog.ConfirmAsync(root, "删除主题",
+            $"将删除“{themeName}”。正在使用的样式不受影响。", "删除", danger: true);
     }
 
     /// <summary>返回 (Applied, CustomUrl)。Applied=false 表示用户取消；Applied=true 且 CustomUrl=null 表示恢复官方源。</summary>
@@ -88,7 +88,7 @@ public static class GalleryDialogs
         };
         var customHint = new TextBlock
         {
-            Text = "填写画廊源里 catalog.json 的完整地址。只有带官方签名的外观才会显示官方标识。",
+            Text = "填写画廊源里 catalog.json 的完整地址。只有带官方签名的主题才会显示官方标识。",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
@@ -99,7 +99,7 @@ public static class GalleryDialogs
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
-            Text = string.IsNullOrEmpty(onlineError) ? $"已连接，{themeCount} 个外观" : $"无法连接：{onlineError}",
+            Text = string.IsNullOrEmpty(onlineError) ? $"已连接，{themeCount} 个主题" : $"无法连接：{onlineError}",
         };
 
         var panel = new StackPanel { Spacing = 10, MinWidth = 360 };

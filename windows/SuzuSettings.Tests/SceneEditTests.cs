@@ -591,6 +591,45 @@ public sealed class SceneEditTests : IDisposable
         Assert.Equal((true, false, ambient), (vm.MaterialNeedsLight, vm.LightAdded, vm.SceneAmbientPercent));
     }
 
+    /// <summary>换材质顺带放的主灯，换回哑光时一起去掉；自己调过的留着。</summary>
+    [Fact]
+    public async Task Going_back_to_matte_takes_back_the_light_it_brought()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.NewScene();
+        string blank = SceneDocument.Parse(vm.SceneDraft.Id, vm.SceneDraft.Text)!.TextWithoutName();
+        double ambient = vm.SceneAmbientPercent;
+        int Material(string name) => vm.MaterialChoices.ToList().IndexOf(name);
+        int Lights() => SceneDocument.Parse(vm.SceneDraft.Id, vm.SceneDraft.Text)!.Parts.Count(p => p.Kind == ScenePartKind.Light);
+        vm.Select(new(CanvasElement.Panel));
+        vm.MaterialIndex = Material("金属");
+        vm.MaterialIndex = Material("玻璃");          // 中间换过别的也一样
+        Assert.Equal(1, Lights());
+        vm.Select(new(CanvasElement.Scene));
+        vm.Select(new(CanvasElement.Panel));
+        vm.MaterialIndex = Material("哑光");
+        Assert.Equal((0, ambient), (Lights(), vm.SceneAmbientPercent));
+
+        vm.MaterialIndex = Material("金属");
+        vm.SceneAmbientPercent = 77;
+        vm.MaterialIndex = Material("哑光");
+        Assert.Equal((1, 77), (Lights(), vm.SceneAmbientPercent));
+    }
+
+    [Fact]
+    public async Task Removing_the_scene_returns_to_the_plain_look_and_can_be_undone()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.NewScene();
+        await vm.PendingSave;
+        Assert.False(vm.HasOtherScenes);
+        vm.RemoveScene();
+        Assert.True(vm.SceneInactive && vm.HasOtherScenes);
+        await vm.PendingSave;
+        vm.UndoCommand.Execute(null);
+        Assert.True(vm.SceneActive);
+    }
+
     [Fact]
     public void Parts_are_hit_by_shape_and_layer()
     {

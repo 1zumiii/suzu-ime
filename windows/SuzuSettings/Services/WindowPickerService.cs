@@ -56,21 +56,21 @@ public sealed class WindowPickerService : IPickerService
 
     /// <summary>导入外观包（.zip）。</summary>
     public Task<string?> PickThemeOpenFileAsync() =>
-        OpenAsync("导入外观", "theme", ("Suzu 外观包", new[] { ".zip" }));
+        OpenAsync("导入主题包", "theme", ("Suzu 主题包", new[] { ".zip" }));
 
     /// <summary>批量导入外观包（可多选 .zip）。</summary>
     public async Task<IReadOnlyList<string>> PickThemeOpenFilesAsync()
     {
-        var picked = await Opener("导入外观", "theme", ("Suzu 外观包", new[] { ".zip" })).PickMultipleFilesAsync();
+        var picked = await Opener("导入主题包", "theme", ("Suzu 主题包", new[] { ".zip" })).PickMultipleFilesAsync();
         return picked.Select(f => f.Path).ToList();
     }
 
     /// <summary>导出外观包。</summary>
-    public Task<string?> PickThemeSaveFileAsync() => PickThemeSaveFileAsync("Suzu 外观");
+    public Task<string?> PickThemeSaveFileAsync() => PickThemeSaveFileAsync("Suzu 主题");
 
     /// <summary>导出外观包（指定默认文件名）。</summary>
     public Task<string?> PickThemeSaveFileAsync(string suggestedName) =>
-        SaveAsync("导出外观", "theme", string.IsNullOrWhiteSpace(suggestedName) ? "Suzu 外观" : suggestedName.Trim(), "Suzu 外观包", ".zip");
+        SaveAsync("导出主题包", "theme", string.IsNullOrWhiteSpace(suggestedName) ? "Suzu 主题" : suggestedName.Trim(), "Suzu 主题包", ".zip");
 
     /// <summary>导出像素画挂件的 SVG。</summary>
     public Task<string?> PickSvgSaveFileAsync() => SaveAsync("导出挂件", "svg", "挂件", "SVG", ".svg");

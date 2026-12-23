@@ -23,8 +23,8 @@ public sealed partial class GalleryPage : Page
         (GalleryFilter.Official, "官方"),
         (GalleryFilter.Scene, "实时渲染"),
         (GalleryFilter.Favorites, "收藏"),
-        (GalleryFilter.Imported, "导入"),
-        (GalleryFilter.Custom, "自制"),
+        (GalleryFilter.Imported, "主题包"),
+        (GalleryFilter.Custom, "我的主题"),
     };
 
     private string? _draggingId;
@@ -286,12 +286,12 @@ public sealed partial class GalleryPage : Page
     {
         (EmptyTitle.Text, EmptySubtitle.Text) = vm.Filter switch
         {
-            GalleryFilter.Official => ("还没有已验证的官方外观", "可从在线画廊下载。"),
-            GalleryFilter.Scene => ("还没有实时渲染的外观", "在方寸绘境选场景主题，再保存到画廊。"),
-            GalleryFilter.Favorites => ("还没有收藏的外观", "点卡片上的星标收藏。"),
-            GalleryFilter.Imported => ("还没有导入的外观", "支持 Suzu 导出的 ZIP 外观包。"),
-            GalleryFilter.Custom => ("还没有自制外观", "在方寸绘境调好样式，再保存到画廊。"),
-            _ => ("还没有收藏的外观", "导入 ZIP 外观包，或保存当前外观。"),
+            GalleryFilter.Official => ("还没有已验证的官方主题", "可从在线画廊下载。"),
+            GalleryFilter.Scene => ("还没有实时渲染的主题", "可从在线画廊下载，或在方寸绘境添加场景效果。"),
+            GalleryFilter.Favorites => ("还没有收藏的主题", "点卡片上的星标收藏。"),
+            GalleryFilter.Imported => ("还没有主题包", "可从在线画廊下载，或导入 ZIP 主题包。"),
+            GalleryFilter.Custom => ("还没有自己的主题", "在方寸绘境调好样式后保存。"),
+            _ => ("还没有主题", "导入 ZIP 主题包，或保存当前主题。"),
         };
     }
 
@@ -385,9 +385,9 @@ public sealed partial class GalleryPage : Page
             if (await GalleryDialogs.ShowRenameAsync(XamlRoot, item.Meta.Name) is string name)
                 await vm.RenameAsync(item, name);
         };
-        var overwriteItem = new MenuFlyoutItem { Text = "用当前外观覆盖" };
+        var overwriteItem = new MenuFlyoutItem { Text = "用当前样式更新" };
         overwriteItem.Click += async (_, _) => await vm.OverwriteAsync(item);
-        var exportItem = new MenuFlyoutItem { Text = "导出外观包…" };
+        var exportItem = new MenuFlyoutItem { Text = "导出主题包…" };
         exportItem.Click += async (_, _) =>
         {
             if (WindowPickerService.Shared is { } pickers && await pickers.PickThemeSaveFileAsync(item.Meta.Name) is string path)
@@ -424,7 +424,7 @@ public sealed partial class GalleryPage : Page
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(previewHost);
         body.Children.Add(MakeInfoBlock(item.Meta.Name, MakeMetaLine(author, isOfficial,
-            isOfficial ? "官方外观" : "未验证作者身份", sourceLabel), tools, leftActions));
+            isOfficial ? "官方主题" : "未验证作者身份", sourceLabel), tools, leftActions));
 
         var card = new Border
         {
@@ -534,7 +534,7 @@ public sealed partial class GalleryPage : Page
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(previewHost);
         body.Children.Add(MakeInfoBlock(theme.Name, MakeMetaLine(theme.Author, official,
-            official ? "官方外观" : "未验证作者身份",
+            official ? "官方主题" : "未验证作者身份",
             $"v{theme.Version}", FormatSize(theme.PackageSize)), null, actions));
 
         return new Border

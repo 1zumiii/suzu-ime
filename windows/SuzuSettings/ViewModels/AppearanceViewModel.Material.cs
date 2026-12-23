@@ -152,6 +152,7 @@ public sealed partial class AppearanceViewModel
                 s.SetMaterialNumber(slot, "metal", p.Metal);
                 s.SetGlow(slot, p.Glow);
                 if (p.Roughness < 1 || p.Thickness > 0) LightUp(s, ref ambient);
+                else DropAutoLight(s);
             });
             if (opacity is { } o) MaterialOpacity = o;
             RebuildStructure();

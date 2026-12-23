@@ -183,6 +183,9 @@ public sealed partial class SceneDocument
     public string String(ScenePartId part, string key, string fallback) =>
         At(part)?[key] is JsonValue v && v.TryGetValue(out string? s) ? s : fallback;
 
+    /// <summary>部件的全部内容，比较有没有改过用；没有这个部件时为空。</summary>
+    public string PartText(ScenePartId part) => At(part)?.ToJsonString() ?? "";
+
     public bool Has(ScenePartId part, string key) => At(part)?[key] is not null;
 
     public bool Flag(ScenePartId part, string key) => At(part)?[key] is JsonValue v && v.TryGetValue(out bool b) && b;

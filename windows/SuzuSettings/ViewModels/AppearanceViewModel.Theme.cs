@@ -139,8 +139,11 @@ public sealed partial class AppearanceViewModel
 
     // ---------------------------------------------------------------- 外观包
 
-    /// <summary>导入外观包前的外观，可以从菜单恢复。只在本次打开设置期间有效（与 Mac 相同）。</summary>
+    /// <summary>换主题前的样子，可以从菜单恢复。只在本次打开设置期间有效（与 Mac 相同）。</summary>
     private AppearanceSettings? _previous;
+
+    /// <summary>最近套用的主题原样。连着换几个主题看看时，<see cref="_previous"/> 仍是最后一次自己调过的样子。</summary>
+    private AppearanceSettings? _applied;
 
     /// <summary>画廊视图模型，供绘境资源库列出并直接套用已安装的外观包。</summary>
     public GalleryViewModel? Gallery { get; set; }
@@ -162,7 +165,7 @@ public sealed partial class AppearanceViewModel
     /// </summary>
     public async Task ImportThemeAsync(string zipPath)
     {
-        await ApplyPackageAsync(() => AppearanceArchive.Read(zipPath), "导入失败", "已应用外观");
+        await ApplyPackageAsync(() => AppearanceArchive.Read(zipPath), "导入失败", "已套用主题");
     }
 
     /// <summary>
@@ -170,7 +173,7 @@ public sealed partial class AppearanceViewModel
     /// 成功时返回应用后的外观（画廊据此标“当前使用”），失败或外观在读包期间被改动时返回 null（已提示）。
     /// </summary>
     public Task<AppearanceSettings?> ApplyGalleryThemeAsync(GalleryThemeItem item) =>
-        ApplyPackageAsync(() => AppearanceArchive.ReadFolder(item.Folder), "应用失败", "已应用外观：" + item.Meta.Name);
+        ApplyPackageAsync(() => AppearanceArchive.ReadFolder(item.Folder), "应用失败", "已套用主题：" + item.Meta.Name);
 
     /// <summary>
     /// 把当前外观打成外观包文件表，供方寸画廊保存或覆盖（Mac ThemeArchive.snapshot）。外观页没读到外观、正在处理图片时返回 null。
@@ -215,7 +218,7 @@ public sealed partial class AppearanceViewModel
             }
             if (ToSettings() != current)
             {
-                Feedback.Show(FeedbackSeverity.Warning, failTitle, "当前外观已更改，请重新导入");
+                Feedback.Show(FeedbackSeverity.Warning, failTitle, "样式刚刚改过，请重试");
                 return null;
             }
             AppearanceSettings next = AppearanceFormat.AdoptOtherStyle(contents.Settings, current) with
@@ -248,7 +251,7 @@ public sealed partial class AppearanceViewModel
                         if (!res.Ok)
                         {
                             await _service.RemoveSkinsAsync(createdSkins);
-                            Feedback.Show(FeedbackSeverity.Error, failTitle, res.Error ?? "无法处理外观包中的图片");
+                            Feedback.Show(FeedbackSeverity.Error, failTitle, res.Error ?? "无法处理主题包中的图片");
                             return null;
                         }
                         Remember(res);
@@ -299,8 +302,9 @@ public sealed partial class AppearanceViewModel
                 Feedback.Show(FeedbackSeverity.Error, failTitle, error ?? "外观没有保存");
                 return null;
             }
-            _previous = current;
+            if (_previous == null || current != _applied) _previous = current;
             ApplySettings(next);
+            _applied = ToSettings();
             ResetHistory();
             OnPropertyChanged(nameof(CanRestorePrevious));
             await PruneSkinsAsync();
@@ -358,7 +362,7 @@ public sealed partial class AppearanceViewModel
             try
             {
                 await Task.Run(() => AppearanceArchive.Export(s, colors, skinsDir, zipPath, scene: scene()));
-                Feedback.Show(FeedbackSeverity.Success, "外观已导出", Path.GetFileName(zipPath));
+                Feedback.Show(FeedbackSeverity.Success, "主题包已导出", Path.GetFileName(zipPath));
                 return true;
             }
             catch (Exception ex) when (IsArchiveError(ex))
@@ -445,7 +449,7 @@ public sealed partial class AppearanceViewModel
     private static string ArchiveMessage(Exception ex) => ex switch
     {
         AppearanceArchive.InvalidArchiveException => ex.Message,
-        System.IO.InvalidDataException or System.Text.Json.JsonException or FormatException => "请选择 Suzu 导出的外观 ZIP 文件",
+        System.IO.InvalidDataException or System.Text.Json.JsonException or FormatException => "请选择 Suzu 导出的主题包 ZIP 文件",
         FileNotFoundException => "找不到这个文件",
         _ => ex.Message,
     };

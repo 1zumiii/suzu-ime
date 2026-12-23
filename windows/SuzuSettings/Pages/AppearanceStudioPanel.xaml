@@ -6,7 +6,7 @@
     xmlns:vm="using:SuzuSettings.ViewModels"
     xmlns:models="using:SuzuSettings.Models"
     xmlns:local="using:SuzuSettings.Pages">
-    <!-- 绘境画布下面的面板：场景结构（选中、隐藏元素）、资源库（场景主题、配色预设）、动画。 -->
+    <!-- 绘境画布下面的面板：场景结构（选中、隐藏元素）、资源库（我的主题、主题包）、动画。 -->
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -105,30 +105,7 @@
         <ScrollViewer x:Name="LibraryView" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch" IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
                 <StackPanel Spacing="10" Padding="12,10,12,12">
-                    <Grid>
-                        <TextBlock Text="场景主题" Style="{StaticResource InspectorSectionTitleStyle}" Margin="0" VerticalAlignment="Center" />
-                        <Button Padding="10,4" MinHeight="26" FontSize="12" HorizontalAlignment="Right" Click="NewScene_Click"
-                               >
-                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE710;" FontSize="11" />
-                                <TextBlock Text="新建空白场景" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                    </Grid>
-                    <ui:ScenePicker x:Name="Scenes" />
-                    <ui:PackagePicker x:Name="Packages" />
-                    <Border Height="1" Background="{ThemeResource StudioDividerBrush}" Margin="0,4,0,2" />
-                    <TextBlock Text="{x:Bind ViewModel.PresetHint, Mode=OneWay}" Style="{StaticResource InspectorSectionTitleStyle}" Margin="0" />
-                    <ItemsRepeater ItemsSource="{x:Bind ViewModel.Presets, Mode=OneWay}">
-                        <ItemsRepeater.Layout>
-                            <UniformGridLayout MinItemWidth="116" MinColumnSpacing="8" MinRowSpacing="8" ItemsStretch="Fill" />
-                        </ItemsRepeater.Layout>
-                        <ItemsRepeater.ItemTemplate>
-                            <DataTemplate x:DataType="models:AppearancePreset">
-                                <Button Content="{x:Bind Name}" FontSize="12.5" Padding="10,6" Click="Preset_Click" Tag="{x:Bind}" HorizontalAlignment="Stretch" />
-                            </DataTemplate>
-                        </ItemsRepeater.ItemTemplate>
-                    </ItemsRepeater>
+                    <ui:ThemePicker x:Name="Themes" SaveRequested="Themes_SaveRequested" />
                 </StackPanel>
             </ContentControl>
         </ScrollViewer>

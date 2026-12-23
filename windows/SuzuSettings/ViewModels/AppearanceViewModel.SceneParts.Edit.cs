@@ -90,7 +90,7 @@ public sealed partial class AppearanceViewModel
         if (SceneStartable) return true;   // 从当前的候选框起一份空白场景
         if (!SceneEditable)
         {
-            if (!SkinBusy) Feedback.Show(FeedbackSeverity.Informational, "这个场景打不开", "先在资源库里换一个场景，再往里添加。");
+            if (!SkinBusy) Feedback.Show(FeedbackSeverity.Informational, "这个场景打不开", "先在资源库里换一个主题，再往里添加。");
             return false;
         }
         int max = SceneDocument.Limit(kind);

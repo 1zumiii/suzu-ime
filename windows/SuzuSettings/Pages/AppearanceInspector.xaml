@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="using:SuzuSettings.Views"
+    xmlns:models="using:SuzuSettings.Models"
     xmlns:local="using:SuzuSettings.Pages">
     <!-- 绘境右侧的属性栏：每个元素一段，只显示选中的那段。背景图片、小挂件、边缘装饰在 AppearanceDecorForm。 -->
     <StackPanel>
@@ -46,27 +47,27 @@
                         <NumberBox Minimum="3" Maximum="9" SpinButtonPlacementMode="Inline"
                                    Value="{x:Bind ViewModel.PageSizeInput, Mode=TwoWay}" />
                     </ui:SettingRow>
+                    <ui:SettingGroup Title="配色预设">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="{x:Bind ViewModel.PresetHint, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" TextWrapping="Wrap" />
+                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.Presets, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <UniformGridLayout MinItemWidth="110" MinColumnSpacing="8" MinRowSpacing="8" ItemsStretch="Fill" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="models:AppearancePreset">
+                                        <Button Content="{x:Bind Name}" FontSize="12.5" Padding="10,6" Click="Preset_Click" Tag="{x:Bind}" HorizontalAlignment="Stretch" />
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+                    </ui:SettingGroup>
                 </StackPanel>
 
                 <!-- 场景 -->
                 <StackPanel Spacing="11" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Scene'), Mode=OneWay}">
-                    <Grid ColumnSpacing="6">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <ui:SettingRow Title="场景主题">
-                            <ComboBox ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
-                                      SelectedIndex="{x:Bind ViewModel.SceneIndex, Mode=TwoWay}" />
-                        </ui:SettingRow>
-                        <Button Grid.Column="1" VerticalAlignment="Bottom" Height="32" Padding="9,0" AutomationProperties.Name="场景操作" ToolTipService.ToolTip="场景操作"
-                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneHasMenu), Mode=OneWay}">
-                            <FontIcon Glyph="&#xE712;" FontSize="13" />
-                            <Button.Flyout>
-                                <MenuFlyout Opening="SceneMenu_Opening" />
-                            </Button.Flyout>
-                        </Button>
-                    </Grid>
+                    <Button Content="添加场景效果" HorizontalAlignment="Stretch" Click="AddScene_Click"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}" />
                     <TextBlock Text="场景文件缺失或有误，已按普通样式显示。" TextWrapping="Wrap"
                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneFailed), Mode=OneWay}" />
@@ -93,6 +94,28 @@
                             </StackPanel>
                         </ui:SettingGroup>
                     </StackPanel>
+                    <Button Content="移除场景效果" HorizontalAlignment="Stretch" Click="RemoveScene_Click"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneActive), Mode=OneWay}" />
+                    <!-- 换掉主题后，自己做过的场景还在，从这里找回 -->
+                    <ui:SettingGroup Title="以前做的场景" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasOtherScenes), Mode=OneWay}">
+                        <Grid ColumnSpacing="6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ui:SettingRow Title="场景效果">
+                                <ComboBox ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
+                                          SelectedIndex="{x:Bind ViewModel.SceneIndex, Mode=TwoWay}" />
+                            </ui:SettingRow>
+                            <Button Grid.Column="1" VerticalAlignment="Bottom" Height="32" Padding="9,0" AutomationProperties.Name="场景操作" ToolTipService.ToolTip="场景操作"
+                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneHasMenu), Mode=OneWay}">
+                                <FontIcon Glyph="&#xE712;" FontSize="13" />
+                                <Button.Flyout>
+                                    <MenuFlyout Opening="SceneMenu_Opening" />
+                                </Button.Flyout>
+                            </Button>
+                        </Grid>
+                    </ui:SettingGroup>
                 </StackPanel>
 
                 <!-- 场景里的灯光、模型、光环、光晕 -->

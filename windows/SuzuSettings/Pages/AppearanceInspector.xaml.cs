@@ -151,6 +151,15 @@ public sealed partial class AppearanceInspector : UserControl
         foreach (MenuFlyoutItem item in SceneMenu.Items(this, vm, vm.SceneIndex)) menu.Items.Add(item);
     }
 
+    private void AddScene_Click(object sender, RoutedEventArgs e) => ViewModel?.NewScene();
+
+    private void RemoveScene_Click(object sender, RoutedEventArgs e) => ViewModel?.RemoveScene();
+
+    private void Preset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: AppearancePreset preset }) ViewModel?.ApplyPresetCommand.Execute(preset);
+    }
+
     private void AddLight_Click(object sender, RoutedEventArgs e) => ViewModel?.AddMainLight();
 
     private void RemoveLight_Click(object sender, RoutedEventArgs e) => ViewModel?.RemoveAddedLight();

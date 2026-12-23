@@ -11,33 +11,51 @@ using SuzuSettings.ViewModels;
 namespace SuzuSettings.Views;
 
 /// <summary>
-/// 绘境资源库里已安装的方寸画廊外观包（对齐 Mac 的 GalleryPackagesSection）：
-/// 每张卡片与 <see cref="ScenePicker"/> 同尺寸，点击直接套用。
+/// 绘境的资源库：“我的主题”是自己存的，“主题包”是下载和导入的，不分静态、动态还是带 3D。
+/// 点一个就把它整套复制到画布上，之后改的是画布，和这个主题无关，所以不标哪个选中。
 /// </summary>
-public sealed class PackagePicker : UserControl
+public sealed class ThemePicker : UserControl
 {
-    private readonly StackPanel _root = new() { Spacing = 10, Visibility = Visibility.Collapsed };
-    private readonly GridView _list = new() { SelectionMode = ListViewSelectionMode.Single, SingleSelectionFollowsFocus = false, IsItemClickEnabled = true };
+    private sealed record Card(GalleryThemeItem Item, GalleryMiniPreview Preview, UIElement View);
+
+    /// <summary>一组卡片，空着时显示一句说明。</summary>
+    private sealed class Section
+    {
+        public readonly TextBlock Title = new() { FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        public readonly TextBlock Empty = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        public readonly GridView List = new() { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true };
+
+        public Section(string title, string empty)
+        {
+            Title.Text = title;
+            Empty.Text = empty;
+            AutomationProperties.SetName(List, title);
+        }
+    }
+
+    private readonly Section _mine = new("我的主题", "调好样式后保存，就会出现在这里。");
+    private readonly Section _packs = new("主题包", "可以从方寸画廊下载，或导入 ZIP 主题包。");
     private readonly Border _divider = new() { Height = 1, Margin = new Thickness(0, 4, 0, 2) };
-    private readonly TextBlock _title = new() { Text = "外观包", FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-    private readonly List<(GalleryThemeItem Item, GalleryMiniPreview Preview)> _cards = new();
-    private AppearanceViewModel? _vm;
+    private readonly List<Card> _cards = new();
     private GalleryViewModel? _gallery;
-    private bool _open, _syncing, _applying, _syncQueued;
+    private bool _open, _built, _applying;
     private int _generation;
 
-    public PackagePicker()
+    public ThemePicker()
     {
-        AutomationProperties.SetName(_list, "外观包");
-        _list.ItemClick += (_, e) => Apply(_list.Items.IndexOf(e.ClickedItem));
-        _list.SelectionChanged += (_, _) =>
+        var save = new Button { Content = "保存当前主题…", FontSize = 12, Padding = new Thickness(10, 4, 10, 4), MinHeight = 26, HorizontalAlignment = HorizontalAlignment.Right };
+        save.Click += (_, _) => SaveRequested?.Invoke();
+        var header = new Grid();
+        header.Children.Add(_mine.Title);
+        header.Children.Add(save);
+        var root = new StackPanel { Spacing = 10 };
+        foreach (UIElement e in new UIElement[] { header, _mine.Empty, _mine.List, _divider, _packs.Title, _packs.Empty, _packs.List }) root.Children.Add(e);
+        Content = root;
+        foreach (Section s in new[] { _mine, _packs })
         {
-            if (!_syncing) Apply(_list.SelectedIndex);
-        };
-        _root.Children.Add(_divider);
-        _root.Children.Add(_title);
-        _root.Children.Add(_list);
-        Content = _root;
+            s.List.ItemClick += (_, e) => Apply(e.ClickedItem);
+            s.List.Visibility = s.Empty.Visibility = Visibility.Collapsed;
+        }
         Loaded += (_, _) => ApplyBrushes();
         ActualThemeChanged += (_, _) =>
         {
@@ -45,6 +63,9 @@ public sealed class PackagePicker : UserControl
             if (_open) Rebuild(force: true);
         };
     }
+
+    /// <summary>点了“保存当前主题”。</summary>
+    public event Action? SaveRequested;
 
     public bool IsOpen
     {
@@ -61,14 +82,12 @@ public sealed class PackagePicker : UserControl
     public void Attach(AppearanceViewModel? viewModel)
     {
         Detach();
-        _vm = viewModel;
         _gallery = viewModel?.Gallery;
         if (_gallery != null)
         {
             _gallery.PropertyChanged += OnGalleryChanged;
             _gallery.CardsPrepared += OnCardsPrepared;
         }
-        if (_vm != null) _vm.PropertyChanged += OnAppearanceChanged;
         if (_open) _ = LoadAsync();
     }
 
@@ -80,14 +99,10 @@ public sealed class PackagePicker : UserControl
             _gallery.PropertyChanged -= OnGalleryChanged;
             _gallery.CardsPrepared -= OnCardsPrepared;
         }
-        if (_vm != null) _vm.PropertyChanged -= OnAppearanceChanged;
         _gallery = null;
-        _vm = null;
+        _built = false;
         if (_cards.Count == 0) return;
-        _syncing = true;
-        _cards.Clear();
-        _list.Items.Clear();
-        _syncing = false;
+        Clear();
         GalleryMiniPreview.ReleaseScenes();
     }
 
@@ -98,21 +113,24 @@ public sealed class PackagePicker : UserControl
         if (_open && g == _gallery) Rebuild();
     }
 
-    /// <summary>点击会同时引出 ItemClick 和 SelectionChanged，只套用一次。</summary>
-    private async void Apply(int index)
+    private void Clear()
     {
-        if (_applying || _gallery is not { } g || index < 0 || index >= _cards.Count) return;
+        _cards.Clear();
+        _mine.List.Items.Clear();
+        _packs.List.Items.Clear();
+    }
+
+    private async void Apply(object clicked)
+    {
+        if (_applying || _gallery is not { } g || _cards.Find(c => ReferenceEquals(c.View, clicked)) is not { } card) return;
         _applying = true;
         try
         {
-            GalleryThemeItem item = _cards[index].Item;
-            g.SyncActive();
-            if (!g.IsActive(item)) await g.ApplyAsync(item);
+            await g.ApplyAsync(card.Item);
         }
         finally
         {
             _applying = false;
-            SyncSelection();
         }
     }
 
@@ -121,37 +139,16 @@ public sealed class PackagePicker : UserControl
         if (_open && (e.PropertyName is null or "" or nameof(GalleryViewModel.Entries))) Rebuild();
     }
 
-    /// <summary>拖滑块时通知很密，合并到空闲时对一次。</summary>
-    private void OnAppearanceChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (!_open || _syncQueued) return;
-        _syncQueued = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-        {
-            _syncQueued = false;
-            if (_applying) return;
-            _gallery?.SyncActive();
-            SyncSelection();
-        });
-    }
-
     /// <summary>可能在任意线程。</summary>
     private void OnCardsPrepared() => DispatcherQueue.TryEnqueue(() =>
     {
         if (_open) ShowImages();
     });
 
-    private void SyncSelection()
-    {
-        if (_gallery is not { } g) return;
-        _syncing = true;
-        _list.SelectedIndex = _cards.FindIndex(c => g.IsActive(c.Item));
-        _syncing = false;
-    }
-
     private void ShowImages()
     {
         if (_gallery?.Library is not { } lib) return;
-        foreach (var (item, preview) in _cards)
+        foreach (var (item, preview, _) in _cards)
         {
             if (!lib.LoadCachedCard(item)) continue;
             GalleryPreviewMedia media = lib.Preview(item);
@@ -167,7 +164,7 @@ public sealed class PackagePicker : UserControl
         }
         catch (Exception ex) when (ThemeLibrary.IsLibraryError(ex))
         {
-            ErrorLog.Write("PackagePicker", ex);
+            ErrorLog.Write("ThemePicker", ex);
         }
     }
 
@@ -177,7 +174,7 @@ public sealed class PackagePicker : UserControl
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             if (generation != _generation || _gallery is not { } g || index >= _cards.Count) return;
-            var (item, preview) = _cards[index];
+            var (item, preview, _) = _cards[index];
             preview.ShowScene(item.Settings, item.Folder, g.UserDir, XamlRoot?.RasterizationScale ?? 1.0);
             RenderScene(generation, index + 1);
         });
@@ -187,35 +184,45 @@ public sealed class PackagePicker : UserControl
     {
         ElementTheme theme = ThemeBrushes.ThemeOf(this);
         _divider.Background = ThemeBrushes.Get("StudioDividerBrush", theme);
-        _title.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
+        foreach (Section s in new[] { _mine, _packs })
+        {
+            s.Title.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
+            s.Empty.Foreground = ThemeBrushes.Get("TextFillColorTertiaryBrush", theme);
+        }
     }
 
     private static (string, string, DateTimeOffset) KeyOf(GalleryThemeItem item) => (item.Id, item.Meta.Name, item.Meta.UpdatedAt);
 
     private void Rebuild(bool force = false)
     {
-        if (_gallery is not { } g) return;
-        IReadOnlyList<GalleryThemeItem> items = g.Library?.Items ?? Array.Empty<GalleryThemeItem>();
-        _root.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_gallery is not { Library: { } lib } g) return;
+        // 自己存的在前，和两组的显示顺序一致
+        List<GalleryThemeItem> items = lib.Items.OrderBy(i => i.Meta.Source != GalleryThemeSource.Custom).ToList();
         int generation = ++_generation;
-        if (force || !_cards.Select(c => KeyOf(c.Item)).SequenceEqual(items.Select(KeyOf)))
+        if (force || !_built || !_cards.Select(c => KeyOf(c.Item)).SequenceEqual(items.Select(KeyOf)))
         {
             ElementTheme theme = ThemeBrushes.ThemeOf(this);
-            _syncing = true;
-            _cards.Clear();
-            _list.Items.Clear();
+            Clear();
             foreach (GalleryThemeItem item in items)
             {
+                Section section = item.Meta.Source == GalleryThemeSource.Custom ? _mine : _packs;
                 var preview = new GalleryMiniPreview { Width = 280 };
                 preview.ApplySettings(item.Settings);
-                _cards.Add((item, preview));
-                _list.Items.Add(MakeCard(item.Meta.Name, preview, theme));
+                Border card = MakeCard(item.Meta.Name, preview, theme);
+                card.ContextFlyout = ThemeMenu.Create(this, g, item);
+                _cards.Add(new(item, preview, card));
+                section.List.Items.Add(card);
             }
-            _syncing = false;
+            _built = true;
+            foreach (Section s in new[] { _mine, _packs })
+            {
+                bool any = s.List.Items.Count > 0;
+                s.List.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+                s.Empty.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+            }
             ShowImages();
             PrepareImages(g);
         }
-        SyncSelection();
         RenderScene(generation, 0);
     }
 

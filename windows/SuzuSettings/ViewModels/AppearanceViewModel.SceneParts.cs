@@ -104,7 +104,6 @@ public sealed partial class AppearanceViewModel
             if (ScenesDir is not { } dir) break;
             await Task.Run(() => WriteScene(dir, id, text));
             if (_unsavedScenes.TryGetValue(id, out string? now) && ReferenceEquals(now, text)) _unsavedScenes.Remove(id);
-            SceneWritten?.Invoke(id);
         }
     }
 

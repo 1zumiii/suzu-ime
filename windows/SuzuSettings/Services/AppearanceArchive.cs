@@ -76,7 +76,7 @@ public static class AppearanceArchive
             string path = Path.Combine(skinsDir, name);
             if (!File.Exists(path)) throw new InvalidArchiveException("找不到外观所需的图片：" + name);
             total += new FileInfo(path).Length;
-            if (total > MaxBytes) throw new InvalidArchiveException("外观包或图片过大");
+            if (total > MaxBytes) throw new InvalidArchiveException("主题包或图片过大");
             byte[] bytes = File.ReadAllBytes(path);
             string entry = role + "." + (SniffExtension(bytes) ?? "png");
             names[name] = entry;
@@ -91,7 +91,7 @@ public static class AppearanceArchive
                 total += bytes.Length;
                 files["scenes/" + name] = bytes;
             }
-            if (total > MaxBytes) throw new InvalidArchiveException("外观包、图片或模型过大");
+            if (total > MaxBytes) throw new InvalidArchiveException("主题包、图片或模型过大");
         }
 
         JsonObject mac = AppearanceFormat.ToMac(s, colors, names);
@@ -133,7 +133,7 @@ public static class AppearanceArchive
                     ss.Write(Encoding.UTF8.GetBytes(signature.Trim()));
                 }
             }
-            if (new FileInfo(tmp).Length > MaxBytes) throw new InvalidArchiveException("外观包或图片过大");
+            if (new FileInfo(tmp).Length > MaxBytes) throw new InvalidArchiveException("主题包或图片过大");
             File.Move(tmp, outputPath, overwrite: true);
         }
         catch
@@ -177,13 +177,13 @@ public static class AppearanceArchive
     public static Contents Read(string zipPath)
     {
         var info = new FileInfo(zipPath);
-        if (!info.Exists || info.Length > MaxBytes) throw new InvalidArchiveException("外观包或图片过大");
+        if (!info.Exists || info.Length > MaxBytes) throw new InvalidArchiveException("主题包或图片过大");
         using ZipArchive zip = ZipFile.OpenRead(zipPath);
         return Read((path, max) =>
         {
             ZipArchiveEntry? entry = zip.GetEntry(path);
             if (entry == null) return null;
-            if (entry.Length > max) throw new InvalidArchiveException("外观包或图片过大");
+            if (entry.Length > max) throw new InvalidArchiveException("主题包或图片过大");
             byte[] bytes = new byte[entry.Length];
             using Stream es = entry.Open();
             es.ReadExactly(bytes);
@@ -200,7 +200,7 @@ public static class AppearanceArchive
             string full = Path.Combine(dir, path.Replace('/', Path.DirectorySeparatorChar));
             var fi = new FileInfo(full);
             if (!fi.Exists) return null;
-            if (fi.Length > max) throw new InvalidArchiveException("外观包或图片过大");
+            if (fi.Length > max) throw new InvalidArchiveException("主题包或图片过大");
             return File.ReadAllBytes(full);
         });
     }
@@ -257,7 +257,7 @@ public static class AppearanceArchive
                         flat[key] = "";
                         continue;
                     }
-                    throw new InvalidArchiveException("无法读取外观包中的图片");
+                    throw new InvalidArchiveException("无法读取主题包中的图片");
                 }
                 local = role + "-" + id + "." + ext;
                 images[local] = bytes;
@@ -297,12 +297,12 @@ public static class AppearanceArchive
         packageFiles[path] = raw;
         remaining -= raw.Length;
         string text = Encoding.UTF8.GetString(raw).TrimStart('\uFEFF');
-        SceneDocument scene = SceneDocument.Parse(id, text) ?? throw new InvalidArchiveException("外观包里的场景有误");
+        SceneDocument scene = SceneDocument.Parse(id, text) ?? throw new InvalidArchiveException("主题包里的场景有误");
         var models = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         foreach (string name in scene.ModelFiles())
         {
             if (!AppearanceSchema.IsValidFileName(name) || !name.EndsWith(".glb", StringComparison.Ordinal))
-                throw new InvalidArchiveException("外观包里的场景有误");
+                throw new InvalidArchiveException("主题包里的场景有误");
             // 安装目录自带的模型不在包里，装的时候再确认本机有
             if (read("scenes/" + name, Math.Min(remaining, SceneModels.MaxBytes)) is not { } bytes) continue;
             remaining -= bytes.Length;

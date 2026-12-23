@@ -51,7 +51,7 @@ public static class SceneMenu
         });
         Add("删除…", "\uE74D", async () =>
         {
-            if (await AppDialog.ConfirmAsync(owner, "删除场景", $"将删除“{scene.Name}”，无法撤销。已存进画廊的外观不受影响。", "删除", danger: true))
+            if (await AppDialog.ConfirmAsync(owner, "删除场景", $"将删除“{scene.Name}”，无法撤销。已保存的主题不受影响。", "删除", danger: true))
                 await vm.DeleteSceneAsync(scene.Id);
         });
         return items;

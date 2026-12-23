@@ -269,8 +269,8 @@ public sealed class OnlineGallery
     /// <summary>下载外观包并核对体积和 SHA-256，返回本地临时文件路径。</summary>
     public async Task<string> DownloadAsync(GalleryCatalogTheme theme, string dir, CancellationToken ct = default)
     {
-        if (theme.PackageSize > AppearanceArchive.MaxBytes || theme.PackageSize < 0) throw new OnlineGalleryException("外观包过大");
-        Uri url = Resolve(theme.PackagePath) ?? throw new OnlineGalleryException("画廊索引里的外观包地址无效");
+        if (theme.PackageSize > AppearanceArchive.MaxBytes || theme.PackageSize < 0) throw new OnlineGalleryException("主题包过大");
+        Uri url = Resolve(theme.PackagePath) ?? throw new OnlineGalleryException("画廊索引里的主题包地址无效");
         byte[] data;
         try
         {
@@ -288,9 +288,9 @@ public sealed class OnlineGallery
             data = await ReleaseMirror.FirstOfAsync(rest.Select(u => new Uri(u, theme.PackagePath).AbsoluteUri),
                 url => FetchAsync(new Uri(url), AppearanceArchive.MaxBytes, ct), ct);
         }
-        if (data.Length != theme.PackageSize) throw new OnlineGalleryException("下载的外观包不完整或已被改动");
+        if (data.Length != theme.PackageSize) throw new OnlineGalleryException("下载的主题包不完整或已被改动");
         string hex = Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
-        if (hex != theme.PackageSha256.ToLowerInvariant()) throw new OnlineGalleryException("下载的外观包不完整或已被改动");
+        if (hex != theme.PackageSha256.ToLowerInvariant()) throw new OnlineGalleryException("下载的主题包不完整或已被改动");
         Directory.CreateDirectory(dir);
         string file = Path.Combine(dir, ".download-" + Guid.NewGuid().ToString("D") + ".zip");
         await File.WriteAllBytesAsync(file, data, ct);
@@ -327,14 +327,14 @@ public sealed class OnlineGallery
     {
         using HttpResponseMessage res = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         if (res.StatusCode != System.Net.HttpStatusCode.OK) throw new OnlineGalleryException($"画廊服务器返回 {(int)res.StatusCode}");
-        if (res.Content.Headers.ContentLength is long len && len > limit) throw new OnlineGalleryException("外观包过大");
+        if (res.Content.Headers.ContentLength is long len && len > limit) throw new OnlineGalleryException("主题包过大");
         await using Stream s = await res.Content.ReadAsStreamAsync(ct);
         using var buffer = new MemoryStream();
         byte[] chunk = new byte[81920];
         int n;
         while ((n = await s.ReadAsync(chunk, ct)) > 0)
         {
-            if (buffer.Length + n > limit) throw new OnlineGalleryException("外观包过大");
+            if (buffer.Length + n > limit) throw new OnlineGalleryException("主题包过大");
             buffer.Write(chunk, 0, n);
         }
         return buffer.ToArray();

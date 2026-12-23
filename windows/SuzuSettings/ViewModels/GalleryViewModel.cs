@@ -120,12 +120,9 @@ public sealed partial class GalleryViewModel : PageViewModelBase
     {
         if (await EnsureLibraryAsync(CancellationToken.None) is not ThemeLibrary lib) return;
         lib.Refresh();
-        SyncActive();
+        lib.AppearanceChanged(_appearance.ToSettings());
         Rebuild();
     });
-
-    /// <summary>外观套用后又改过，就不再算“当前使用”。</summary>
-    public void SyncActive() => Library?.AppearanceChanged(_appearance.ToSettings());
 
     /// <summary>外观库在后台准备好一批卡片（任意线程）。</summary>
     public event Action? CardsPrepared;
@@ -203,7 +200,7 @@ public sealed partial class GalleryViewModel : PageViewModelBase
     }
 
     /// <summary>“保存到方寸画廊”对话框里的默认名字（与 Mac 相同）。</summary>
-    public string DefaultSaveName => $"我的外观 {CountOf(GalleryFilter.Custom) + 1}";
+    public string DefaultSaveName => $"我的主题 {CountOf(GalleryFilter.Custom) + 1}";
 
     public int CountOf(GalleryFilter f) => Library?.Count(f) ?? 0;
 
@@ -224,7 +221,7 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         if (Library is not ThemeLibrary lib) return;
         if (IsBusy || _appearance.SkinBusy)
         {
-            Feedback.Show(FeedbackSeverity.Warning, failTitle, "正在处理其他外观");
+            Feedback.Show(FeedbackSeverity.Warning, failTitle, "正在处理其他主题");
             return;
         }
         IsBusy = true;
@@ -250,7 +247,7 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         List<string> zips = paths.Where(p => p.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)).ToList();
         if (zips.Count == 0)
         {
-            Feedback.Show(FeedbackSeverity.Warning, "导入失败", "请选择 Suzu 外观 ZIP 文件");
+            Feedback.Show(FeedbackSeverity.Warning, "导入失败", "请选择 Suzu 主题包 ZIP 文件");
             return;
         }
         if (zips.Count == 1)
@@ -268,10 +265,17 @@ public sealed partial class GalleryViewModel : PageViewModelBase
             return;
         }
         var (ok, failed, last) = await Task.Run(() => lib.ImportMany(zips));
-        if (failed == 0) Feedback.Show(FeedbackSeverity.Success, $"已导入 {ok} 个外观", "");
-        else if (ok > 0) Feedback.Show(FeedbackSeverity.Warning, $"已导入 {ok} 个外观，{failed} 个失败", "");
-        else Feedback.Show(FeedbackSeverity.Error, "导入失败", last ?? "无法读取外观包");
+        if (failed == 0) Feedback.Show(FeedbackSeverity.Success, $"已导入 {ok} 个主题", "");
+        else if (ok > 0) Feedback.Show(FeedbackSeverity.Warning, $"已导入 {ok} 个主题，{failed} 个失败", "");
+        else Feedback.Show(FeedbackSeverity.Error, "导入失败", last ?? "无法读取主题包");
     });
+
+    /// <summary>从绘境导入一个主题包并套用；还没打开过画廊时先建好画廊库。</summary>
+    public async Task ImportFromEditorAsync(string path)
+    {
+        if (Library == null) await LoadLocalAsync();
+        await ImportAsync(new[] { path });
+    }
 
     public async Task ApplyAsync(GalleryThemeItem item)
     {
@@ -289,7 +293,7 @@ public sealed partial class GalleryViewModel : PageViewModelBase
     /// <summary>从方寸绘境右上角菜单保存当前外观；即使还没打开过画廊页，也会先初始化画廊库。</summary>
     public async Task SaveCurrentToGalleryFromEditorAsync(string name, string author = "")
     {
-        if (Library == null) await ActivateAsync(CancellationToken.None);
+        if (Library == null) await LoadLocalAsync();
         await SaveCurrentAsync(name, author);
     }
 
@@ -300,7 +304,7 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         var snap = await _appearance.SnapshotForGalleryAsync(author);
         if (snap is not { } s) return;
         GalleryThemeItem item = await Task.Run(() => lib.SaveCurrent(s.Package, name, author, s.Current));
-        Feedback.Show(FeedbackSeverity.Success, "已保存到方寸画廊", item.Meta.Name);
+        Feedback.Show(FeedbackSeverity.Success, "已保存到我的主题", item.Meta.Name);
     });
 
     /// <summary>用外观页当前的外观覆盖一项已有外观（签名随之清掉）。</summary>
@@ -309,7 +313,7 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         var snap = await _appearance.SnapshotForGalleryAsync(item.Meta.Author);
         if (snap is not { } s) return;
         await Task.Run(() => lib.Overwrite(item, s.Package, s.Current));
-        Feedback.Show(FeedbackSeverity.Success, "已用当前外观更新", item.Meta.Name);
+        Feedback.Show(FeedbackSeverity.Success, "主题已更新", item.Meta.Name);
     });
 
     /// <summary>正在下载的在线外观 id：那张卡片显示“正在下载…”，不只是把按钮置灰（同 Mac OnlineThemeCard）。</summary>

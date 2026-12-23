@@ -206,4 +206,19 @@ public sealed class ScenePackageTests : IDisposable
         Assert.Empty(b.Files("*.json"));
         Assert.False(b.Vm.SceneIsOwn);
     }
+
+    /// <summary>本机已有一样的只读场景时直接用，不再多出“夜航 2”。</summary>
+    [Fact]
+    public async Task Installing_a_scene_that_is_already_here_does_not_duplicate_it()
+    {
+        Machine m = await StartAsync("same", withScene: true);
+        var package = new PackagedScene("night", Night, new Dictionary<string, byte[]>());
+        Assert.Equal("night", ScenePackage.Install(m.Dir, package, out string? created));
+        Assert.Null(created);
+        Assert.Single(m.Files("*.json"));
+
+        string other = Night.Replace("#202040", "#404020");
+        Assert.NotEqual("night", ScenePackage.Install(m.Dir, package with { Text = other }, out created));
+        Assert.NotNull(created);
+    }
 }

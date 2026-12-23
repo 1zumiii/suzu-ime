@@ -699,17 +699,53 @@ public sealed class GalleryViewModelTests : IDisposable
         await vm.ImportAsync(new[] { Path.Combine(AppContext.BaseDirectory, "Resources", "SakuraNap.zip") }, applySingle: false);
         GalleryThemeItem item = Assert.Single(vm.Library!.Items);
         await vm.ApplyAsync(item);
-        vm.SyncActive();
+        await vm.LoadLocalAsync();
         Assert.True(vm.IsActive(item));
 
         double original = appearance.BorderWidth;
         appearance.BorderWidth = original + 2;
-        vm.SyncActive();
+        await vm.LoadLocalAsync();
         Assert.False(vm.IsActive(item));
 
         await vm.ApplyAsync(item);
         Assert.True(vm.IsActive(item));
         Assert.Equal(original, appearance.BorderWidth);
+    }
+
+    /// <summary>主题是整套换：上一个主题的挂件和场景都不留。连着换几个，仍能回到自己最后调的样子。</summary>
+    [Fact]
+    public async Task Applying_a_theme_replaces_everything_and_keeps_the_way_back()
+    {
+        string user = Path.Combine(_dir, "user");
+        _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { UserDir = user });
+        using (JsonDocument doc = JsonDocument.Parse("""{"border_width":3}""")) _service.Appearance = AppearanceFormat.Parse(doc.RootElement);
+        var appearance = new AppearanceViewModel(_service, _feedback, new CountingBusy()) { SaveDelay = TimeSpan.Zero };
+        var vm = new GalleryViewModel(appearance, new OnlineGallery(new HttpClient(new NoNetwork()), null, Path.Combine(_dir, "state")), _feedback, new CountingBusy());
+        await vm.LoadLocalAsync();
+
+        appearance.NewScene();
+        await appearance.PendingSave;
+        await vm.SaveCurrentAsync("带场景");
+        GalleryThemeItem mine = Assert.Single(vm.Library!.Items);
+        Assert.Equal(GalleryThemeSource.Custom, mine.Meta.Source);
+        await vm.ImportFromEditorAsync(Path.Combine(AppContext.BaseDirectory, "Resources", "SakuraNap.zip"));
+        GalleryThemeItem pack = vm.Library.Items.Single(i => i.Id != mine.Id);
+        Assert.True(vm.IsActive(pack) && !vm.IsActive(mine));
+        Assert.True(appearance.SceneInactive);
+        string widget = Assert.IsType<string>(AppearanceFormat.ToFlat(appearance.ToSettings())["widget_image"]);
+        Assert.NotEmpty(widget);
+
+        await vm.ApplyAsync(mine);
+        Assert.True(vm.IsActive(mine) && !vm.IsActive(pack) && appearance.SceneActive);
+        Assert.Equal("", AppearanceFormat.ToFlat(appearance.ToSettings())["widget_image"]);
+
+        appearance.CornerRadius = 11;
+        await appearance.PendingSave;
+        await vm.ApplyAsync(pack);
+        await vm.ApplyAsync(mine);
+        await vm.ApplyAsync(pack);
+        await appearance.RestorePreviousAsync();
+        Assert.Equal((11, true), (appearance.CornerRadius, appearance.SceneActive));
     }
 
     // ---------------------------------------------------------------- 新用户的默认外观

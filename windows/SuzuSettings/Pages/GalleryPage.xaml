@@ -25,10 +25,10 @@
                         <FontIcon Glyph="&#xE713;" FontSize="14" />
                     </Button>
                     <Button x:Name="SaveCurrentButton"
-                            Content="保存当前外观"
+                            Content="保存当前主题"
                             Click="SaveCurrent_Click" />
                     <Button x:Name="ImportButton"
-                            Content="导入外观包"
+                            Content="导入主题包"
                             Style="{StaticResource AccentButtonStyle}"
                             Click="Import_Click" />
                 </StackPanel>
@@ -60,8 +60,8 @@
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextWrapping="Wrap" HorizontalAlignment="Center" />
                     <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,4,0,0">
-                        <Button Content="保存当前外观" Click="SaveCurrent_Click" />
-                        <Button Content="导入外观包" Style="{StaticResource AccentButtonStyle}" Click="Import_Click" />
+                        <Button Content="保存当前主题" Click="SaveCurrent_Click" />
+                        <Button Content="导入主题包" Style="{StaticResource AccentButtonStyle}" Click="Import_Click" />
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -91,7 +91,7 @@
                 Padding="24">
             <StackPanel Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <FontIcon Glyph="&#xE896;" FontSize="30" Foreground="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" />
-                <TextBlock Text="松开以导入外观包" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                <TextBlock Text="松开以导入主题包" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
                 <TextBlock Text="支持一次拖入多个 .zip 文件" FontSize="12"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
             </StackPanel>

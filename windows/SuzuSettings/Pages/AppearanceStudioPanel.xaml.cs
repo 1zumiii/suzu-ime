@@ -27,16 +27,14 @@ public sealed partial class AppearanceStudioPanel : UserControl
     {
         ViewModel = viewModel;
         Bindings.Update();
-        Scenes.Attach(viewModel);
-        Packages.Attach(viewModel);
+        Themes.Attach(viewModel);
         if (viewModel != null) viewModel.PropertyChanged += OnViewModelChanged;
     }
 
     public void Detach()
     {
         if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelChanged;
-        Scenes.Detach();
-        Packages.Detach();
+        Themes.Detach();
         Bindings.StopTracking();
     }
 
@@ -53,9 +51,7 @@ public sealed partial class AppearanceStudioPanel : UserControl
         StructureView.Visibility = sender == StructureTab ? Visibility.Visible : Visibility.Collapsed;
         LibraryView.Visibility = sender == LibraryTab ? Visibility.Visible : Visibility.Collapsed;
         MotionView.Visibility = sender == MotionTab ? Visibility.Visible : Visibility.Collapsed;
-        bool libraryOpen = sender == LibraryTab;
-        Scenes.IsOpen = libraryOpen;
-        Packages.IsOpen = libraryOpen;
+        Themes.IsOpen = ReferenceEquals(sender, LibraryTab);
     }
 
     private void Eye_Click(object sender, RoutedEventArgs e)
@@ -68,16 +64,9 @@ public sealed partial class AppearanceStudioPanel : UserControl
         if (ViewModel is { } vm) vm.SceneExpanded = !vm.SceneExpanded;
     }
 
-    private void Preset_Click(object sender, RoutedEventArgs e)
+    private async void Themes_SaveRequested()
     {
-        if (sender is FrameworkElement { Tag: AppearancePreset preset }) ViewModel?.ApplyPresetCommand.Execute(preset);
-    }
-
-    /// <summary>新建后转到结构标签，接着往里加东西。</summary>
-    private void NewScene_Click(object sender, RoutedEventArgs e)
-    {
-        ViewModel?.NewScene();
-        StructureTab.IsChecked = true;
+        if (ViewModel is { } vm) await AppearancePage.SaveThemeAsync(vm, XamlRoot);
     }
 
     private void PlayToggle_Click(object sender, RoutedEventArgs e) => ViewModel?.ToggleScenePlay();

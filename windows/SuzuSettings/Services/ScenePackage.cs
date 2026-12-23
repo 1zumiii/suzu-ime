@@ -48,13 +48,14 @@ public static class ScenePackage
     public static string Install(string userDir, PackagedScene package, out string? created)
     {
         created = null;
-        SceneDocument scene = SceneDocument.Parse(package.Id, package.Text) ?? throw new AppearanceArchive.InvalidArchiveException("外观包里的场景有误");
+        SceneDocument scene = SceneDocument.Parse(package.Id, package.Text) ?? throw new AppearanceArchive.InvalidArchiveException("主题包里的场景有误");
         string dir = Path.Combine(userDir, "scenes");
+        if (scene.Owner == SceneOwner.Original && SameAsInstalled(userDir, scene, package)) return package.Id;
         foreach (ScenePartId part in scene.Parts.Where(p => p.Kind == ScenePartKind.Model))
         {
             string name = scene.String(part, "file", "");
             if (package.Models.TryGetValue(name, out byte[]? bytes)) scene.SetString(part, "file", SceneModels.Save(dir, bytes));
-            else if (SceneThemes.FindAsset(userDir, name) == null) throw new AppearanceArchive.InvalidArchiveException("外观包缺少场景所需的模型");
+            else if (SceneThemes.FindAsset(userDir, name) == null) throw new AppearanceArchive.InvalidArchiveException("主题包缺少场景所需的模型");
         }
 
         string content = scene.TextWithoutName();
@@ -74,5 +75,14 @@ public static class ScenePackage
         File.WriteAllText(created + ".tmp", own.Text);
         File.Move(created + ".tmp", created, overwrite: true);
         return own.Id;
+    }
+
+    /// <summary>本机已有同编号的只读场景，内容和模型都一样：直接用它，不再存一份。</summary>
+    private static bool SameAsInstalled(string userDir, SceneDocument scene, PackagedScene package)
+    {
+        if (SceneThemes.FindAsset(userDir, package.Id + ".json") is not { } file || new FileInfo(file).Length > MaxSceneBytes) return false;
+        if (SceneDocument.Parse(package.Id, File.ReadAllText(file))?.TextWithoutName() != scene.TextWithoutName()) return false;
+        return scene.ModelFiles().All(name => SceneThemes.FindAsset(userDir, name) is { } have &&
+            (!package.Models.TryGetValue(name, out byte[]? bytes) || File.ReadAllBytes(have).AsSpan().SequenceEqual(bytes)));
     }
 }

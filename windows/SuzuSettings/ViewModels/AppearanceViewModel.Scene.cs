@@ -70,6 +70,9 @@ public sealed partial class AppearanceViewModel
         }
     }
 
+    /// <summary>除了正在用的，还有自己做过的场景。</summary>
+    public bool HasOtherScenes => _scenes.Any(e => e.CanDelete && !Uses(e, T("scene_theme")));
+
     /// <summary>第 index 项。</summary>
     public SceneEntry? SceneAt(int index) => index >= 0 && index < _scenes.Count ? _scenes[index] : null;
 
@@ -90,7 +93,7 @@ public sealed partial class AppearanceViewModel
     public bool SceneFollowsColors => SceneActive && CurrentScene?.FollowsUserColors == true;
     public bool SceneOwnsColors => SceneActive && !SceneFollowsColors;
     public bool SceneKeepsColors => !SceneOwnsColors;
-    public string PresetHint => SceneOwnsColors ? "配色预设（会取消场景）" : "配色预设";
+    public string PresetHint => SceneOwnsColors ? "会改配色、圆角和间距，并移除场景效果。" : "会改配色、圆角和间距。";
 
     /// <summary>用户改过场景的颜色，可以恢复。</summary>
     public bool SceneRecolored => SceneOwnsColors && F("scene_custom_colors");

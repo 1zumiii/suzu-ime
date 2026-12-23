@@ -271,7 +271,7 @@ public sealed partial class ThemeLibrary
             .Replace("（Suzu 外观预设）", "")
             .Replace("(Suzu 外观预设)", "")
             .Trim();
-        return name.Length == 0 ? "未命名外观" : name;
+        return name.Length == 0 ? "未命名主题" : name;
     }
 
     /// <summary>导入一个外观包进画廊（不应用）。customName 为空时按文件名起名。失败时抛出，已建的文件夹删掉。</summary>
@@ -311,7 +311,7 @@ public sealed partial class ThemeLibrary
             catch (Exception ex) when (IsLibraryError(ex))
             {
                 failed++;
-                last = ex is AppearanceArchive.InvalidArchiveException ? ex.Message : "无法读取外观包";
+                last = ex is AppearanceArchive.InvalidArchiveException ? ex.Message : "无法读取主题包";
             }
         }
         Refresh();
@@ -325,7 +325,7 @@ public sealed partial class ThemeLibrary
     public GalleryThemeItem SaveCurrent(IReadOnlyDictionary<string, byte[]> package, string name, string author, AppearanceSettings current)
     {
         string trimmed = name.Trim();
-        if (trimmed.Length == 0) throw new AppearanceArchive.InvalidArchiveException("请填写外观名称");
+        if (trimmed.Length == 0) throw new AppearanceArchive.InvalidArchiveException("请填写主题名称");
         var now = DateTimeOffset.UtcNow;
         var meta = new GalleryThemeMeta
         {
@@ -370,7 +370,7 @@ public sealed partial class ThemeLibrary
                 (theme.PackageDigest != null && !string.Equals(theme.PackageDigest, pd, StringComparison.OrdinalIgnoreCase)) ||
                 !ThemeVerification.VerifySignature(sig, pd))
             {
-                throw new OnlineGalleryException("外观包内容与官方签名不符，已拒绝安装");
+                throw new OnlineGalleryException("主题包内容与官方签名不符，已拒绝安装");
             }
             signature = sig;
         }
@@ -409,7 +409,7 @@ public sealed partial class ThemeLibrary
             meta.Write(temp);
             string dest = existingFolder ?? Path.Combine(ThemesRoot, meta.Id);
             ReplaceDirectory(temp, dest);
-            return new GalleryThemeItem(meta, dest, ReadSettings(dest) ?? throw new AppearanceArchive.InvalidArchiveException("请选择 Suzu 导出的外观 ZIP 文件"));
+            return new GalleryThemeItem(meta, dest, ReadSettings(dest) ?? throw new AppearanceArchive.InvalidArchiveException("请选择 Suzu 导出的主题包 ZIP 文件"));
         }
         catch
         {

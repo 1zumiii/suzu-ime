@@ -168,7 +168,7 @@ public sealed partial class AppearancePage : Page
         return true;
     }
 
-    // ---------------------------------------------------------------- 外观包
+    // ---------------------------------------------------------------- 主题
 
     private void ThemeMenu_Opening(object sender, object e)
     {
@@ -179,10 +179,18 @@ public sealed partial class AppearancePage : Page
 
     private async void SaveToGallery_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel is not { SaveToGallery: { } save } vm) return;
-        string defaultName = vm.DefaultGallerySaveName?.Invoke() ?? "我的外观";
-        if (await GalleryDialogs.ShowSaveAsync(XamlRoot, defaultName) is { } res)
-            await RunUiActionAsync(vm, () => save(res.Name, res.Author), "保存失败");
+        if (ViewModel is { } vm) await SaveThemeAsync(vm, XamlRoot);
+    }
+
+    /// <summary>把画布上的样子存进“我的主题”。画布菜单和资源库共用。</summary>
+    internal static async Task SaveThemeAsync(AppearanceViewModel vm, XamlRoot root)
+    {
+        if (vm.SaveToGallery is not { } save) return;
+        string defaultName = vm.DefaultGallerySaveName?.Invoke() ?? "我的主题";
+        await RunUiActionAsync(vm, async () =>
+        {
+            if (await GalleryDialogs.ShowSaveAsync(root, defaultName) is { } res) await save(res.Name, res.Author);
+        }, "保存失败");
     }
 
     // 官方外观不再随程序内置，改从方寸画廊下载（同 Mac）
@@ -193,7 +201,10 @@ public sealed partial class AppearancePage : Page
         if (ViewModel is not { } vm || WindowPickerService.Shared is not { } pickers) return;
         await RunUiActionAsync(vm, async () =>
         {
-            if (await pickers.PickThemeOpenFileAsync() is string path) await vm.ImportThemeAsync(path);
+            if (await pickers.PickThemeOpenFileAsync() is not string path) return;
+            // 收进“主题包”再套用，资源库里才找得到它
+            if (vm.Gallery is { } gallery) await gallery.ImportFromEditorAsync(path);
+            else await vm.ImportThemeAsync(path);
         }, "导入失败");
     }
 

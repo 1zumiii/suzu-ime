@@ -11,9 +11,6 @@ public sealed partial class AppearanceViewModel
 {
     private const string NewSceneName = "我的场景";
 
-    /// <summary>一个场景文件写好了（资源库据此重画缩略图）。</summary>
-    public event Action<string>? SceneWritten;
-
     /// <summary>当前是自己保存的场景，可以改名。</summary>
     public bool SceneIsOwn => SceneActive && _scene?.Owner == SceneOwner.Own;
 
@@ -34,6 +31,7 @@ public sealed partial class AppearanceViewModel
         OnPropertyChanged(nameof(SceneHasMenu));
         OnPropertyChanged(nameof(SceneCanSaveAs));
         OnPropertyChanged(nameof(SceneSummary));
+        OnPropertyChanged(nameof(HasOtherScenes));
         OnPropertyChanged(nameof(SceneName));
     }
 
@@ -87,7 +85,7 @@ public sealed partial class AppearanceViewModel
         SceneDocument kept = old.SaveAs(SceneDocument.UniqueName(old.Name, SceneNames()));
         _unsavedScenes[kept.Id] = kept.Text;
         if (_settled is { } before) _settled = before with { Drafted = false };
-        Feedback.Show(FeedbackSeverity.Informational, "之前的修改已另存", $"在资源库里，名为“{kept.Name}”。");
+        Feedback.Show(FeedbackSeverity.Informational, "之前的修改已另存", $"在“场景”图层的“以前做的场景”里，名为“{kept.Name}”。");
     }
 
     private bool DraftExists(string id) =>
@@ -131,6 +129,16 @@ public sealed partial class AppearanceViewModel
         DropScene(_scene!.Id);
         SetX("scene_custom_colors", false, save: false);
         SetX("scene_theme", back, save: false);
+        RebuildSceneChoices();
+        ScheduleSave();
+    }
+
+    /// <summary>去掉场景效果，回到普通样式；场景文件还在。可以撤销。</summary>
+    public void RemoveScene()
+    {
+        if (!_loaded || !CanChangeTheme || T("scene_theme").Length == 0) return;
+        SetX("scene_custom_colors", false, save: false);
+        SetX("scene_theme", "", save: false);
         RebuildSceneChoices();
         ScheduleSave();
     }
@@ -191,8 +199,26 @@ public sealed partial class AppearanceViewModel
         return added;
     }
 
+    /// <summary>最近一次顺带放的主灯和当时的环境光，换回不需要灯的材质时据此还原。</summary>
+    private (string Scene, string Light, double Before, double After)? _autoLight;
+
+    /// <summary>
+    /// 顺带放的主灯不再需要时去掉，环境光调回原来的。灯或环境光自己调过、又加了别的灯或模型、别处还有要灯的材质时不动。
+    /// </summary>
+    private void DropAutoLight(SceneDocument s)
+    {
+        if (_autoLight is not { } l || l.Scene != s.Id || s.AmbientIntensity != l.After || s.PartText(FirstLight) != l.Light) return;
+        if (s.Parts.Count(p => p.Kind == ScenePartKind.Light) != 1 || s.Parts.Any(p => p.Kind == ScenePartKind.Model)) return;
+        if (new[] { SceneDocument.Panel, SceneDocument.Item, SceneDocument.Header, SceneDocument.Selected }.Any(slot => s.HasSlot(slot) &&
+            (s.MaterialNumber(slot, "thickness") > 0 || s.MaterialNumber(slot, "roughness") < 1))) return;
+        s.Delete(FirstLight);
+        s.AmbientIntensity = l.Before;
+        _autoLight = null;
+    }
+
     private void NoteLight(double? ambient)
     {
+        if (ambient is { } before && _scene is { } lit) _autoLight = (lit.Id, lit.PartText(FirstLight), before, lit.AmbientIntensity);
         _addedLight = ambient is { } a && _scene is { } s ? (s.Id, a) : null;
         NotifyLight();
     }
