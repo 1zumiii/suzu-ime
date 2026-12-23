@@ -9,7 +9,7 @@ struct StudioInspector: View {
     var body: some View {
         let items = studio.structure
         VStack(spacing: 0) {
-            Picker("正在设置的元素", selection: Binding(get: { studio.selected }, set: { studio.select($0) })) {
+            Picker("当前图层", selection: Binding(get: { studio.selected }, set: { studio.select($0) })) {
                 ForEach(items) { item in
                     Label(item.name, systemImage: item.symbol).tag(item.target)
                 }
@@ -62,15 +62,33 @@ struct AppearanceForm: View {
             case .decor: decorSwitch
             case .background:
                 decorSwitch
-                if studio.sceneActive { note("使用场景时，底板由场景绘制，不显示背景图片。") }
+                if studio.sceneActive { note("使用场景时，背景由场景绘制，不显示背景图片。") }
                 backgroundSection
             case .widget: decorSwitch; widgetSection
             case .frame: decorSwitch; frameSection
             }
+            if let k = selected.offsetKeys { offset(k.x, k.y) }
             if studio.recolored, [.panel, .highlight, .text, .highlightText, .label, .comment].contains(selected) {
-                Section { Button("恢复场景配色") { studio.resetColors() } }
+                Section { Button("重置为场景配色") { studio.resetColors() } }
             }
         }
+    }
+
+    /// 序号、候选文字、注释的位置
+    private func offset(_ x: WritableKeyPath<AppearanceSettings, Double?>, _ y: WritableKeyPath<AppearanceSettings, Double?>) -> some View {
+        Section("位置") {
+            offsetRow(String(localized: "X 偏移"), x)
+            offsetRow(String(localized: "Y 偏移"), y)
+            if options[keyPath: x] != nil || options[keyPath: y] != nil {
+                Button("重置") { store.updateAppearance { $0[keyPath: x] = nil; $0[keyPath: y] = nil } }
+            }
+        }
+    }
+
+    private func offsetRow(_ title: String, _ kp: WritableKeyPath<AppearanceSettings, Double?>) -> some View {
+        sliderRow(title: title,
+                  value: Binding(get: { store.appearance[keyPath: kp] ?? 0 }, set: { v in store.updateAppearance { $0[keyPath: kp] = v == 0 ? nil : v } }),
+                  range: AppearanceSettings.textOffsetRange, step: 0.5, unit: "pt")
     }
 
     private func note(_ text: LocalizedStringKey) -> some View {
@@ -106,9 +124,9 @@ struct AppearanceForm: View {
         Section {
             colorRow(String(localized: "背景颜色"), hex: \.panelBackgroundHex)
             valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...14)
-            fold(String(localized: "留白")) {
-                valueRow(String(localized: "左右留白"), \.panelPaddingX, range: 0...24)
-                valueRow(String(localized: "上下留白"), \.panelPaddingY, range: 0...20)
+            fold(String(localized: "内边距")) {
+                valueRow(String(localized: "水平内边距"), \.panelPaddingX, range: 0...24)
+                valueRow(String(localized: "垂直内边距"), \.panelPaddingY, range: 0...20)
             }
             if sceneOff {
                 borderGroup
@@ -121,7 +139,7 @@ struct AppearanceForm: View {
 
     /// 有哪几块底板。输入码底板只衬在输入码下面，Mac 的输入码显示在光标处，所以只有场景里已经有时才列出
     private var boards: some View {
-        fold(String(localized: "组成"), studio.boardsSummary) {
+        fold(String(localized: "背景层"), studio.boardsSummary) {
             board(.panel)
             board(.item)
             if studio.hasBoard(.header) { board(.header) }
@@ -131,7 +149,7 @@ struct AppearanceForm: View {
     private func board(_ s: SceneSlot) -> some View {
         Toggle(isOn: Binding(get: { studio.hasBoard(s) }, set: { studio.setBoard(s, $0) })) {
             Text(SceneStudio.title(s))
-            if s == .item { Text("每个候选一张，排版会换成“独立卡片”") }
+            if s == .item { Text("布局会切换为独立卡片。") }
         }
     }
 
@@ -140,7 +158,7 @@ struct AppearanceForm: View {
         Section {
             colorRow(String(localized: "背景颜色"), hex: \.highlightBackgroundHex)
             valueRow(String(localized: "行高"), \.itemHeight, range: 18...38)
-            valueRow(String(localized: "左右留白"), \.itemPaddingX, range: 4...24)
+            valueRow(String(localized: "水平内边距"), \.itemPaddingX, range: 4...24)
             valueRow(String(localized: "候选间距"), \.itemSpacing, range: 0...12)
             if sceneOff {
                 highlightBorderGroup
@@ -170,7 +188,7 @@ struct AppearanceForm: View {
 
     private func weightRow(_ get: KeyPath<AppearanceSettings, Double>,
                            _ set: @escaping (inout AppearanceSettings, Double) -> Void) -> some View {
-        sliderRow(title: String(localized: "粗细"),
+        sliderRow(title: String(localized: "字重"),
                   value: Binding(get: { store.appearance[keyPath: get] }, set: { v in store.updateAppearance { set(&$0, v) } }),
                   range: 100...900, step: 50, unit: "")
     }
@@ -178,23 +196,23 @@ struct AppearanceForm: View {
     private var label: some View {
         Section {
             colorRow(String(localized: "颜色"), hex: \.labelColorHex)
-            colorRow(String(localized: "选中时（同高亮文字）"), hex: \.highlightTextColorHex)
+            colorRow(String(localized: "选中颜色（同选中文字）"), hex: \.highlightTextColorHex)
             valueRow(String(localized: "字号"), \.labelFontSize, range: 9...18, step: 0.5)
             weightRow(\.labelWeight) { $0.labelFontWeight = $1 }
         } footer: {
-            Text("注释和 AI 标志的字号、粗细与序号相同。")
+            Text("注释和 AI 标记的字号、字重与序号相同。")
         }
     }
 
     @ViewBuilder
     private var comment: some View {
         Section {
-            Toggle("拼音等注释", isOn: Binding(get: { options.showCommentText },
+            Toggle("注释文字", isOn: Binding(get: { options.showCommentText },
                                                set: { v in store.updateAppearance { $0.showCommentText = v } }))
-            Toggle("AI 标志 ◇ ❖", isOn: Binding(get: { options.showModelBadge },
+            Toggle("AI 标记 ◇ ❖", isOn: Binding(get: { options.showModelBadge },
                                                 set: { v in store.updateAppearance { $0.showModelBadge = v } }))
             colorRow(String(localized: "颜色"), hex: \.commentColorHex)
-            colorRow(String(localized: "选中时（同高亮文字）"), hex: \.highlightTextColorHex)
+            colorRow(String(localized: "选中颜色（同选中文字）"), hex: \.highlightTextColorHex)
             badgeGroup
         }
     }
@@ -256,7 +274,7 @@ struct AppearanceForm: View {
             Section("材质") {
                 let slots = studio.panelSlotsHere
                 if selected == .panel, slots.count > 1 {
-                    Picker("部位", selection: Binding(get: { studio.slot }, set: { studio.slot = $0 })) {
+                    Picker("编辑对象", selection: Binding(get: { studio.slot }, set: { studio.slot = $0 })) {
                         ForEach(slots, id: \.self) { Text(SceneStudio.title($0)).tag($0) }
                     }
                 }
@@ -284,41 +302,41 @@ struct AppearanceForm: View {
     }
 
     private var surfaceGroup: some View {
-        fold(String(localized: "质感和发光")) {
-            materialRow(String(localized: "光滑"), .smooth, 0...100, unit: "%")
+        fold(String(localized: "质感")) {
+            materialRow(String(localized: "光滑度"), .smooth, 0...100, unit: "%")
             materialRow(String(localized: "厚度"), .thickness, 0...20, step: 0.5, unit: "pt")
-            materialRow(String(localized: "颗粒感"), .grain, 0...100, unit: "%")
-            materialRow(String(localized: "金属感"), .metal, 0...100, unit: "%")
-            materialRow(String(localized: "发光"), .glow, 0...300, step: 5, unit: "%")
+            materialRow(String(localized: "颗粒"), .grain, 0...100, unit: "%")
+            materialRow(String(localized: "金属度"), .metal, 0...100, unit: "%")
+            materialRow(String(localized: "自发光"), .glow, 0...300, step: 5, unit: "%")
             if let glowColor = studio.glowColor {
-                ColorRow(title: String(localized: "发光颜色"), hex: glowColor, opacity: false) { studio.setGlowColor($0) }
+                ColorRow(title: String(localized: "自发光颜色"), hex: glowColor, opacity: false) { studio.setGlowColor($0) }
             }
         }
     }
 
     private var textureGroup: some View {
-        fold(String(localized: "渐变和纹理"), studio.textureSummary) {
+        fold(String(localized: "渐变与纹理"), studio.textureSummary) {
             if studio.canGradient {
-                Toggle("颜色渐变", isOn: Binding(get: { studio.gradientEnabled }, set: { studio.gradientEnabled = $0 }))
+                Toggle("渐变", isOn: Binding(get: { studio.gradientEnabled }, set: { studio.gradientEnabled = $0 }))
                 if let end = studio.gradient?.color {
-                    ColorRow(title: String(localized: "渐变到"), hex: end, opacity: false) { studio.setGradientColor($0) }
-                    materialRow(String(localized: "渐变方向"), .gradientAngle, 0...360, step: 5, unit: "°")
+                    ColorRow(title: String(localized: "结束颜色"), hex: end, opacity: false) { studio.setGradientColor($0) }
+                    materialRow(String(localized: "渐变角度"), .gradientAngle, 0...360, step: 5, unit: "°")
                 }
             }
             Toggle("点阵纹理", isOn: Binding(get: { studio.hasDots }, set: { studio.hasDots = $0 }))
             if studio.hasDots {
-                materialRow(String(localized: "点距"), .dotSpacing, 4...64, unit: "pt")
-                materialRow(String(localized: "点的大小"), .dotRadius, 0.25...4, step: 0.25, unit: "pt")
-                materialRow(String(localized: "深浅"), .dotStrength, 0...100, unit: "%")
+                materialRow(String(localized: "圆点间距"), .dotSpacing, 4...64, unit: "pt")
+                materialRow(String(localized: "圆点半径"), .dotRadius, 0.25...4, step: 0.25, unit: "pt")
+                materialRow(String(localized: "圆点强度"), .dotStrength, 0...100, unit: "%")
             }
         }
     }
 
     private var shapeGroup: some View {
-        fold(String(localized: "形状和投影")) {
+        fold(String(localized: "形状与投影")) {
             Toggle("切角", isOn: Binding(get: { studio.chamfer }, set: { studio.chamfer = $0 }))
             materialRow(String(localized: "投影"), .elevation, 0...24, step: 0.5, unit: "pt")
-            if studio.canLift { materialRow(String(localized: "上浮"), .lift, 0...12, step: 0.5, unit: "pt") }
+            if studio.canLift { materialRow(String(localized: "抬升"), .lift, 0...12, step: 0.5, unit: "pt") }
         }
     }
 
@@ -328,24 +346,24 @@ struct AppearanceForm: View {
             if !stroke.parts.segmented { materialRow(String(localized: "粗细"), .outlineWidth, 0...8, step: 0.25, unit: "pt") }
             strokeEditor(stroke)
             if let outline = studio.outline {
-                ColorRow(title: String(localized: "颜色"), hex: outline.from, opacity: false) { studio.setOutlineColor(end: false, $0) }
+                ColorRow(title: String(localized: "起始颜色"), hex: outline.from, opacity: false) { studio.setOutlineColor(end: false, $0) }
                 let middle = studio.outlineMiddle
                 ForEach(middle.indices, id: \.self) { i in
-                    ColorRow(title: i == 0 ? String(localized: "中间色") : String(localized: "中间色 \(i + 1)"), hex: middle[i], opacity: false) {
+                    ColorRow(title: i == 0 ? String(localized: "中间色标") : String(localized: "中间色标 \(i + 1)"), hex: middle[i], opacity: false) {
                         studio.setOutlineMiddle(at: i, $0)
                     }
                 }
-                ColorRow(title: String(localized: "渐变到"), hex: outline.to, opacity: false) { studio.setOutlineColor(end: true, $0) }
+                ColorRow(title: String(localized: "结束颜色"), hex: outline.to, opacity: false) { studio.setOutlineColor(end: true, $0) }
                 HStack(spacing: 6) {
                     Spacer()
-                    Button("加中间色") { studio.addOutlineMiddle() }.disabled(!studio.canAddOutlineMiddle)
-                    Button("去掉中间色") { studio.removeOutlineMiddle() }.disabled(middle.isEmpty)
+                    Button("添加色标") { studio.addOutlineMiddle() }.disabled(!studio.canAddOutlineMiddle)
+                    Button("移除色标") { studio.removeOutlineMiddle() }.disabled(middle.isEmpty)
                 }
                 .controlSize(.small)
                 materialRow(String(localized: "不透明度"), .outlineOpacity, 0...100, unit: "%")
                 if studio.outlineCanFlow {
-                    materialRow(String(localized: "渐变方向"), .outlineAngle, 0...360, step: 5, unit: "°")
-                    materialRow(String(localized: "每秒流动"), .outlineSpeed, -180...180, step: 5, unit: "°")
+                    materialRow(String(localized: "渐变角度"), .outlineAngle, 0...360, step: 5, unit: "°")
+                    materialRow(String(localized: "流动速度"), .outlineSpeed, -180...180, step: 5, unit: "°/s")
                 }
             }
         }
@@ -382,20 +400,20 @@ struct AppearanceForm: View {
             }
             if studio.sceneActive {
                 scaleRow(String(localized: "灯光强度"), \.sceneLight)
-                scaleRow(String(localized: "投影大小"), \.sceneShadow)
+                scaleRow(String(localized: "投影强度"), \.sceneShadow)
                 if studio.sceneMoves { scaleRow(String(localized: "动画速度"), \.sceneSpeed) }
             }
         }
         if studio.sceneActive {
             Section {
-                Picker("排版样式", selection: Binding(get: { studio.layoutTemplate }, set: { studio.layoutTemplate = $0 })) {
+                Picker("布局", selection: Binding(get: { studio.layoutTemplate }, set: { studio.layoutTemplate = $0 })) {
                     Text("默认").tag("")
                     Text("常规").tag("classic")
                     Text("胶囊").tag("pill")
                     Text("独立卡片").tag(SceneStudio.cardGrid)
                     Text("极简").tag("minimal_inline")
                 }
-                fold(String(localized: "环境光和泛光")) {
+                fold(String(localized: "环境光与泛光")) {
                     ColorRow(title: String(localized: "环境光颜色"), hex: studio.ambientColor, opacity: false) { studio.setAmbientColor($0) }
                     sliderRow(title: String(localized: "环境光强度"),
                               value: Binding(get: { studio.ambientIntensity }, set: { studio.ambientIntensity = $0 }),
@@ -424,7 +442,7 @@ struct AppearanceForm: View {
                 Toggle("显示", isOn: Binding(get: { studio.isShown(p) }, set: { studio.setShown(p, $0) }))
                 if !studio.linkedParts.isEmpty {
                     Toggle(isOn: Binding(get: { studio.linked }, set: { studio.linked = $0 })) {
-                        Text("和重合的部件一起调整")
+                        Text("联动重合部件")
                         Text(studio.linkSummary)
                     }
                 }
@@ -434,11 +452,11 @@ struct AppearanceForm: View {
                     ColorRow(title: String(localized: "颜色"), hex: studio.partColor(p), opacity: false) { studio.setPartColor($0) }
                 }
                 partBasics(p.kind)
-                Picker("跟随", selection: Binding(get: { studio.followsSelected }, set: { studio.followsSelected = $0 })) {
+                Picker("锚点", selection: Binding(get: { studio.followsSelected }, set: { studio.followsSelected = $0 })) {
                     Text("候选框").tag(false)
-                    Text("选中的候选").tag(true)
+                    Text("选中项").tag(true)
                 }
-                LabeledContent("快速对齐") {
+                LabeledContent("对齐") {
                     HStack(spacing: 6) {
                         Button("水平居中") { studio.centerPart(axis: 0) }
                         Button("垂直居中") { studio.centerPart(axis: 1) }
@@ -463,25 +481,25 @@ struct AppearanceForm: View {
         switch kind {
         case .light:
             partRow(String(localized: "亮度"), .strength, 0...300, step: 5, unit: "%")
-            partRow(String(localized: "离候选框的高度"), .height, 5...500, step: 5, unit: "pt")
+            partRow(String(localized: "Z 轴高度"), .height, 5...500, step: 5, unit: "pt")
         case .model:
             partRow(String(localized: "大小"), .size, 8...128, unit: "pt")
-            Picker("位置", selection: Binding(get: { studio.behind }, set: { studio.behind = $0 })) {
-                Text("候选框前面").tag(false)
-                Text("候选框后面").tag(true)
+            Picker("层级", selection: Binding(get: { studio.behind }, set: { studio.behind = $0 })) {
+                Text("候选框前").tag(false)
+                Text("候选框后").tag(true)
             }
-            partRow(String(localized: "每秒转动"), .turn, -180...180, unit: "°")
+            partRow(String(localized: "旋转速度"), .turn, -180...180, unit: "°/s")
         case .ring:
             scaleRows
-            partRow(String(localized: "线条粗细"), .line, 0.25...12, step: 0.25, unit: "pt")
-            partRow(String(localized: "倾斜"), .tilt, -90...90, unit: "°")
-            partRow(String(localized: "每秒转动"), .turn, -180...180, unit: "°")
+            partRow(String(localized: "线宽"), .line, 0.25...12, step: 0.25, unit: "pt")
+            partRow(String(localized: "旋转"), .tilt, -90...90, unit: "°")
+            partRow(String(localized: "旋转速度"), .turn, -180...180, unit: "°/s")
         case .halo:
             if studio.fixedSize { partRow(String(localized: "大小"), .diameter, 10...300, step: 2, unit: "pt") } else { scaleRows }
             partRow(String(localized: "不透明度"), .opacity, 0...100, unit: "%")
             Toggle(isOn: Binding(get: { studio.fixedSize }, set: { studio.fixedSize = $0 })) {
-                Text("固定大小")
-                Text("不随候选框变长变短")
+                Text("固定尺寸")
+                Text("关闭时随候选框缩放。")
             }
         }
     }
@@ -490,23 +508,23 @@ struct AppearanceForm: View {
     private func partDetails(_ kind: ScenePartKind) -> some View {
         switch kind {
         case .light:
-            fold(String(localized: "灯面大小")) {
-                partRow(String(localized: "灯面宽度（越大越柔）"), .lightWidth, 0...400, step: 10, unit: "pt")
-                partRow(String(localized: "灯面高度"), .lightHeight, 0...400, step: 10, unit: "pt")
+            fold(String(localized: "光源尺寸")) {
+                partRow(String(localized: "光源宽度"), .lightWidth, 0...400, step: 10, unit: "pt")
+                partRow(String(localized: "光源高度"), .lightHeight, 0...400, step: 10, unit: "pt")
             }
         case .model:
-            fold(String(localized: "朝向")) {
-                partRow(String(localized: "水平朝向"), .yaw, -180...180, step: 5, unit: "°")
-                partRow(String(localized: "平面旋转"), .roll, -180...180, step: 5, unit: "°")
-                partRow(String(localized: "倾斜"), .tilt, -90...90, unit: "°")
+            fold(String(localized: "旋转")) {
+                partRow(String(localized: "Y 轴旋转"), .yaw, -180...180, step: 5, unit: "°")
+                partRow(String(localized: "Z 轴旋转"), .roll, -180...180, step: 5, unit: "°")
+                partRow(String(localized: "X 轴旋转"), .tilt, -90...90, unit: "°")
             }
         case .ring:
-            fold(String(localized: "线条细节")) {
-                partRow(String(localized: "前半圈不透明度"), .front, 0...100, unit: "%")
-                partRow(String(localized: "后半圈不透明度"), .back, 0...100, unit: "%")
-                partRow(String(localized: "柔光"), .ringGlow, 0...24, step: 0.5, unit: "pt")
+            fold(String(localized: "线条样式")) {
+                partRow(String(localized: "前侧不透明度"), .front, 0...100, unit: "%")
+                partRow(String(localized: "后侧不透明度"), .back, 0...100, unit: "%")
+                partRow(String(localized: "外发光"), .ringGlow, 0...24, step: 0.5, unit: "pt")
                 if studio.hasArc {
-                    partRow(String(localized: "弧长（360 为整圈）"), .arc, 10...360, step: 5, unit: "°")
+                    partRow(String(localized: "弧长"), .arc, 10...360, step: 5, unit: "°")
                     Toggle("拖尾", isOn: Binding(get: { studio.trail }, set: { studio.trail = $0 }))
                 }
                 partRow(String(localized: "分段数"), .ringCount, 1...36, unit: "")
@@ -519,24 +537,24 @@ struct AppearanceForm: View {
     }
 
     private func motionGroup(_ kind: ScenePartKind) -> some View {
-        fold(String(localized: "动态效果"), studio.motionSummary) {
+        fold(String(localized: "动画"), studio.motionSummary) {
             if kind != .model {
-                Toggle("明暗呼吸", isOn: Binding(get: { studio.pulseEnabled }, set: { studio.pulseEnabled = $0 }))
+                Toggle("呼吸", isOn: Binding(get: { studio.pulseEnabled }, set: { studio.pulseEnabled = $0 }))
                 if studio.pulseEnabled {
                     partRow(String(localized: "呼吸幅度"), .pulseAmount, 5...100, step: 5, unit: "%")
                     partRow(String(localized: "呼吸周期"), .pulsePeriod, 0.5...20, step: 0.5, unit: "s")
-                    partRow(String(localized: "错开"), .pulsePhase, -180...360, step: 5, unit: "°")
+                    partRow(String(localized: "呼吸相位"), .pulsePhase, -180...360, step: 5, unit: "°")
                 }
             }
-            Toggle("漂浮摆动", isOn: Binding(get: { studio.motionEnabled }, set: { studio.motionEnabled = $0 }))
+            Toggle("摆动", isOn: Binding(get: { studio.motionEnabled }, set: { studio.motionEnabled = $0 }))
             if studio.motionEnabled {
                 let light = kind == .light
                 let reach: ClosedRange<Double> = light ? -100...100 : -40...40
-                partRow(String(localized: "水平摆幅"), .motionX, reach, step: light ? 5 : 1, unit: light ? "%" : "pt")
-                partRow(String(localized: "垂直摆幅"), .motionY, reach, step: light ? 5 : 1, unit: light ? "%" : "pt")
+                partRow(String(localized: "X 振幅"), .motionX, reach, step: light ? 5 : 1, unit: light ? "%" : "pt")
+                partRow(String(localized: "Y 振幅"), .motionY, reach, step: light ? 5 : 1, unit: light ? "%" : "pt")
                 partRow(String(localized: "摆动周期"), .motionPeriod, 0.5...20, step: 0.5, unit: "s")
-                partRow(String(localized: "水平错开"), .motionPhaseX, -180...360, step: 5, unit: "°")
-                partRow(String(localized: "垂直错开（相差 90 走椭圆）"), .motionPhaseY, -180...360, step: 5, unit: "°")
+                partRow(String(localized: "X 相位"), .motionPhaseX, -180...360, step: 5, unit: "°")
+                partRow(String(localized: "Y 相位"), .motionPhaseY, -180...360, step: 5, unit: "°")
             }
         }
     }
@@ -555,7 +573,7 @@ struct AppearanceForm: View {
 
     private var decorSwitch: some View {
         Section {
-            Toggle("启用个性装饰", isOn: Binding(get: { options.decorationsEnabled }, set: { studio.setShown(.decor, $0) }))
+            Toggle("启用装饰", isOn: Binding(get: { options.decorationsEnabled }, set: { studio.setShown(.decor, $0) }))
                 .disabled(store.skinBusy)
         } footer: {
             Text("关闭后图片和参数都会保留。")

@@ -163,8 +163,8 @@ public sealed partial class AppearanceViewModel
         {
             int active = MotionTracks.Count(t => t.IsActive);
             if (MotionTracks.Count == 0) return "";
-            if (SceneActive && SceneSpeedPercent <= 0 && active > 0) return $"共 {MotionTracks.Count} 条轨道（已暂停）";
-            return active > 0 ? $"{active} / {MotionTracks.Count} 条运行中" : $"共 {MotionTracks.Count} 条（均静止）";
+            if (SceneActive && SceneSpeedPercent <= 0 && active > 0) return $"{MotionTracks.Count} 条轨道 · 已暂停";
+            return active > 0 ? $"{active} / {MotionTracks.Count} 条播放中" : $"{MotionTracks.Count} 条轨道 · 未播放";
         }
     }
 
@@ -231,7 +231,7 @@ public sealed partial class AppearanceViewModel
                 tracks.Add(new MotionTrack(
                     key: $"part:{part.Kind}:{part.Index}",
                     name: scene.NameOf(part),
-                    subtitle: isModel ? "3D 模型自转" : "光环旋转",
+                    subtitle: isModel ? "模型旋转" : "光环旋转",
                     glyph: isModel ? "\uF158" : "\uEA3A",
                     target: new CanvasTarget(CanvasElement.ScenePart, part),
                     minimum: -180,
@@ -245,10 +245,10 @@ public sealed partial class AppearanceViewModel
 
             (string Slot, string Name, CanvasElement Elem)[] outlineSlots =
             {
-                (SceneDocument.Selected, "选中框描边", CanvasElement.Highlight),
-                (SceneDocument.Panel, "底板描边", CanvasElement.Panel),
+                (SceneDocument.Selected, "选中项描边", CanvasElement.Highlight),
+                (SceneDocument.Panel, "背景描边", CanvasElement.Panel),
                 (SceneDocument.Item, "候选卡片描边", CanvasElement.Panel),
-                (SceneDocument.Header, "输入码底板描边", CanvasElement.Panel),
+                (SceneDocument.Header, "拼音串背景描边", CanvasElement.Panel),
             };
             foreach (var (slot, name, elem) in outlineSlots)
             {
@@ -259,7 +259,7 @@ public sealed partial class AppearanceViewModel
                 tracks.Add(new MotionTrack(
                     key: $"outline:{slot}",
                     name: name,
-                    subtitle: "渐变描边流光",
+                    subtitle: "描边流动",
                     glyph: "\uE945",
                     target: new CanvasTarget(elem),
                     minimum: -180,

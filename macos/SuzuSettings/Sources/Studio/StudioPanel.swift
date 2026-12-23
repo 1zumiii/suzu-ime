@@ -6,7 +6,7 @@ struct StudioPanel: View {
     enum Tab: String, CaseIterable {
         case structure, library, motion
         var title: LocalizedStringKey {
-            switch self { case .structure: "场景结构"; case .library: "资源库"; case .motion: "动画" }
+            switch self { case .structure: "图层"; case .library: "资源库"; case .motion: "动画" }
         }
     }
 
@@ -70,10 +70,10 @@ private struct AddMenu: View {
             }
             Divider()
             Button("背景图片…") { decorate(.background, store.importBackground) }
-            Button("小挂件…") { decorate(.widget, store.importWidget) }
-            Button("边缘装饰…") { decorate(.frame, store.importFrame) }
+            Button("挂件…") { decorate(.widget, store.importWidget) }
+            Button("边框贴图…") { decorate(.frame, store.importFrame) }
         } label: {
-            Label("添加元素", systemImage: "plus")
+            Label("添加图层", systemImage: "plus")
         }
         .fixedSize()
         .disabled(store.skinBusy || store.themeBusy)
@@ -284,7 +284,7 @@ private struct MotionView: View {
         let tracks = studio.tracks, moves = studio.sceneMoves
         if tracks.isEmpty, !moves {
             ContentUnavailableView {
-                Label("当前外观没有动态效果", systemImage: "play.circle")
+                Label("当前外观没有动画", systemImage: "play.circle")
             } description: {
                 Text("可以换带动画的场景主题，或添加光环、3D 模型。")
             }
@@ -294,9 +294,9 @@ private struct MotionView: View {
                     if moves { transport }
                     if !tracks.isEmpty {
                         HStack {
-                            Text("动态轨道").font(.headline)
+                            Text("动画轨道").font(.headline)
                             Spacer()
-                            Text("\(tracks.filter { $0.speed != 0 }.count) 条在动，共 \(tracks.count) 条")
+                            Text("\(tracks.filter { $0.speed != 0 }.count) / \(tracks.count) 条播放中")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -320,8 +320,8 @@ private struct MotionView: View {
             }
             .buttonStyle(.borderedProminent)
             Slider(value: Binding(get: { studio.speedPercent }, set: { studio.speedPercent = ($0 / 5).rounded() * 5 }), in: 0...200)
-                .accessibilityLabel("场景动画倍速")
-            NumericField(title: String(localized: "场景动画倍速"), value: studio.speedPercent, range: 0...200, step: 5) { studio.speedPercent = $0 }
+                .accessibilityLabel("播放速度")
+            NumericField(title: String(localized: "播放速度"), value: studio.speedPercent, range: 0...200, step: 5) { studio.speedPercent = $0 }
             Text("%").foregroundStyle(.secondary)
             ForEach([0.5, 1, 1.5, 2], id: \.self) { k in
                 Button("\(k.formatted())×") { studio.speedPercent = k * 100 }.buttonStyle(.borderless)

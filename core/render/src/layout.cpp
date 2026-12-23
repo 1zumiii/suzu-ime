@@ -517,8 +517,10 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       if (!ap.subpixel) return AlignToRow(oy + cell_y, cell_h, rb, m);
       return rb.valid && m.baseline > 0.0f ? rb.baseline_y - m.baseline : oy + cell_y + (cell_h - m.height) * 0.5f;
     };
-    const float label_y = align(r.label_m);
-    const float text_y = align(r.text_m);
+    const float label_y = align(r.label_m) - snap(ap.label_offset_y * s);
+    const float text_y = align(r.text_m) - snap(ap.text_offset_y * s);
+    const float label_dx = snap(ap.label_offset_x * s), text_dx = snap(ap.text_offset_x * s);
+    const float comment_dx = snap(ap.comment_offset_x * s), comment_dy = snap(ap.comment_offset_y * s);
     const Rgba sel_text_color = minimal_inline ? ap.palette.hl_bg : ap.palette.hl_fg;
     Rgba sel_secondary = sel_text_color;
     sel_secondary.a = static_cast<uint8_t>(std::lround(sel_text_color.a * std::clamp(ap.secondary_opacity, 0.0f, 1.0f)));
@@ -529,7 +531,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       cmd.blend = l_content.blend;
       cmd.opacity = l_content.opacity;
       cmd.text_role = TextRole::kLabel;
-      cmd.rect = RectF{snap(tx), label_y, snap(tx + r.label_m.width), label_y + r.label_m.height};
+      cmd.rect = RectF{snap(tx) + label_dx, label_y, snap(tx + r.label_m.width) + label_dx, label_y + r.label_m.height};
       cmd.font_size_px = label_px;
       cmd.font_weight = ap.label_weight;
       cmd.selected = r.selected;
@@ -547,7 +549,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       cmd.blend = l_content.blend;
       cmd.opacity = l_content.opacity;
       cmd.text_role = TextRole::kCandidate;
-      cmd.rect = RectF{snap(tx), text_y, snap(tx + r.text_m.width), text_y + r.text_m.height};
+      cmd.rect = RectF{snap(tx) + text_dx, text_y, snap(tx + r.text_m.width) + text_dx, text_y + r.text_m.height};
       cmd.font_size_px = font_px;
       cmd.font_weight = r.selected ? ap.highlight_weight : ap.font_weight;
       cmd.selected = r.selected;
@@ -560,14 +562,14 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
 
     if (!r.comment_text.empty()) {
       tx += comment_gap;
-      const float cy = align(r.comment_m);
+      const float cy = align(r.comment_m) - comment_dy;
       DrawCommand cmd{};
       cmd.kind = DrawOpKind::kDrawText;
       cmd.layer = RenderLayer::kContent;
       cmd.blend = l_content.blend;
       cmd.opacity = l_content.opacity;
       cmd.text_role = TextRole::kComment;
-      cmd.rect = RectF{snap(tx), cy, snap(tx + r.comment_m.width), cy + r.comment_m.height};
+      cmd.rect = RectF{snap(tx) + comment_dx, cy, snap(tx + r.comment_m.width) + comment_dx, cy + r.comment_m.height};
       cmd.font_size_px = comment_px;
       cmd.font_weight = ap.font_weight;
       cmd.selected = r.selected;
@@ -579,8 +581,8 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     }
 
     if (!r.marks.empty()) {
-      tx += comment_gap + r.mark_lead;
-      const float my = std::round(oy + cell_y + (cell_h - r.mark_side) * 0.5f - ap.badge_offset_y * s);
+      tx += comment_gap + r.mark_lead + comment_dx;
+      const float my = std::round(oy + cell_y + (cell_h - r.mark_side) * 0.5f - ap.badge_offset_y * s - comment_dy);
       if (!r.parsed_markers.empty()) {
         for (size_t mi = 0; mi < r.parsed_markers.size(); ++mi) {
           const ParsedMarker& pm = r.parsed_markers[mi];

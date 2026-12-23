@@ -37,7 +37,7 @@ extension SceneSelfCheck {
         b.select(.panel)
         b.layoutTemplate = a.layoutTemplate
         for s in [SceneSlot.panel, .item, .header] { b.setBoard(s, a.hasBoard(s)) }
-        try same(a.panelSlotsHere, b.panelSlotsHere, "底板")
+        try same(a.panelSlotsHere, b.panelSlotsHere, "背景")
         for s in a.panelSlotsHere + [.selected] {
             for vm in [a, b] {
                 vm.select(s == .selected ? .highlight : .panel)
@@ -67,7 +67,7 @@ extension SceneSelfCheck {
         b.glare = a.glare
         b.setMarkerColor(a.markerColor)
         try same([a.ambientColor, a.markerColor], [b.ambientColor, b.markerColor], "环境光和标识颜色")
-        try same([a.ambientIntensity, a.glare], [b.ambientIntensity, b.glare], "环境光和泛光")
+        try same([a.ambientIntensity, a.glare], [b.ambientIntensity, b.glare], "环境光与泛光")
         do {
             _ = try SceneTheme.load(b.scene!.data) { name in
                 SceneFiles.find(name, in: SceneFiles.directories(target.dir)).flatMap { SceneFiles.read($0, limit: SceneFiles.maxModelBytes) }

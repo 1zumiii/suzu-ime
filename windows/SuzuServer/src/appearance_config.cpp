@@ -166,6 +166,12 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
   cfg.badge_scale = num("badge_scale");
   cfg.badge_offset_x = num("badge_offset_x");
   cfg.badge_offset_y = num("badge_offset_y");
+  cfg.label_offset_x = num("label_offset_x");
+  cfg.label_offset_y = num("label_offset_y");
+  cfg.text_offset_x = num("text_offset_x");
+  cfg.text_offset_y = num("text_offset_y");
+  cfg.comment_offset_x = num("comment_offset_x");
+  cfg.comment_offset_y = num("comment_offset_y");
 
   cfg.decorations_enabled = f.Flag("decorations_enabled");
   cfg.background_image = f.Text("background_image");

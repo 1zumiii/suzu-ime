@@ -6,7 +6,7 @@
     xmlns:local="using:SuzuSettings.Pages">
     <!-- 属性栏里的背景图片、小挂件、边缘装饰。关闭个性装饰或正在处理图片时，设置项锁住（DecorationEditable）。 -->
     <StackPanel Spacing="14">
-        <ui:SettingRow Title="启用个性装饰" Description="关闭后图片和参数都会保留。">
+        <ui:SettingRow Title="启用装饰" Description="关闭后图片和参数都会保留。">
             <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}"
                           IsOn="{x:Bind ViewModel.DecorationsEnabled, Mode=TwoWay}" />
         </ui:SettingRow>
@@ -28,11 +28,11 @@
                     <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.BackgroundRestorePixels, Mode=TwoWay}" />
                 </ui:SettingRow>
                 <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasBackground), Mode=OneWay}">
-                    <ui:SettingRow Title="填充方式">
+                    <ui:SettingRow Title="填充模式">
                         <ComboBox SelectedIndex="{x:Bind ViewModel.BackgroundFitIndex, Mode=TwoWay}">
-                            <ComboBoxItem Content="适应高度" />
-                            <ComboBoxItem Content="铺满" />
-                            <ComboBoxItem Content="完整显示" />
+                            <ComboBoxItem Content="按高度适应" />
+                            <ComboBoxItem Content="填充" />
+                            <ComboBoxItem Content="适应" />
                             <ComboBoxItem Content="平铺" />
                         </ComboBox>
                     </ui:SettingRow>
@@ -44,9 +44,9 @@
                                 <ComboBoxItem Content="右对齐" />
                             </ComboBox>
                         </ui:SettingRow>
-                        <ui:SettingRow Title="图片宽度不足时">
+                        <ui:SettingRow Title="宽度不足时">
                             <ComboBox SelectedIndex="{x:Bind ViewModel.BackgroundRepeatIndex, Mode=TwoWay}">
-                                <ComboBoxItem Content="显示底色" />
+                                <ComboBoxItem Content="显示背景色" />
                                 <ComboBoxItem Content="重复平铺" />
                             </ComboBox>
                         </ui:SettingRow>
@@ -57,9 +57,9 @@
                     <ui:SliderRow Title="滚动速度" Minimum="2" Maximum="80" Step="1" Unit="px/s"
                                   Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowScrollSpeed), Mode=OneWay}"
                                   Value="{x:Bind ViewModel.BackgroundScrollSpeed, Mode=TwoWay}" />
-                    <ui:ColorSwatchButton Title="蒙版颜色" Key="background_mask_color" ColorPicked="Swatch_ColorPicked"
+                    <ui:ColorSwatchButton Title="叠加颜色" Key="background_mask_color" ColorPicked="Swatch_ColorPicked"
                         Hex="{x:Bind ViewModel.BackgroundMaskColor, Mode=OneWay}" />
-                    <ui:SliderRow Title="蒙版不透明度" Minimum="0" Maximum="95" Step="5" Unit="%"
+                    <ui:SliderRow Title="叠加不透明度" Minimum="0" Maximum="95" Step="5" Unit="%"
                                   Value="{x:Bind ViewModel.BackgroundMaskPercent, Mode=TwoWay}" />
                 </StackPanel>
             </StackPanel>
@@ -102,9 +102,9 @@
                     <ui:SettingRow Title="水平翻转">
                         <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.WidgetFlipped, Mode=TwoWay}" />
                     </ui:SettingRow>
-                    <ui:SliderRow Title="水平偏移" Minimum="-600" Maximum="600" Step="1" Unit="px"
+                    <ui:SliderRow Title="X 偏移" Minimum="-600" Maximum="600" Step="1" Unit="px"
                                   Value="{x:Bind ViewModel.WidgetX, Mode=TwoWay}" />
-                    <ui:SliderRow Title="垂直偏移" Minimum="-160" Maximum="160" Step="1" Unit="px"
+                    <ui:SliderRow Title="Y 偏移" Minimum="-160" Maximum="160" Step="1" Unit="px"
                                   Value="{x:Bind ViewModel.WidgetY, Mode=TwoWay}" />
                 </StackPanel>
                 <TextBlock Style="{StaticResource CardDescriptionStyle}" Margin="0,12,0,0" Text="支持 PNG、GIF 和 APNG。" />

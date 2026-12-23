@@ -171,6 +171,13 @@ typedef struct SuzuRenderBuildConfig {
   uint8_t reserved1[3];
   uint32_t reserved2;       // 补齐旧版结构体末尾的空隙
   float pager_spacing_pt;
+  uint32_t reserved3;       // 补齐旧版结构体末尾的空隙
+  float label_offset_x_pt;  // 序号、候选文字、注释的平移，x 向右、y 向上为正
+  float label_offset_y_pt;
+  float text_offset_x_pt;
+  float text_offset_y_pt;
+  float comment_offset_x_pt;
+  float comment_offset_y_pt;
 } SuzuRenderBuildConfig;
 
 // v1 最小前向兼容结构体大小（截至 widget_y_pt）

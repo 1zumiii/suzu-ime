@@ -25,13 +25,13 @@ extension AppearanceForm {
                         }
                     }
                 }
-                Picker("填充方式", selection: Binding(
+                Picker("填充模式", selection: Binding(
                     get: { SkinFit(rawValue: options.backgroundFit) ?? .height },
                     set: { v in store.updateAppearance { $0.backgroundFit = v.rawValue } }
                 )) {
-                    Text("适应高度").tag(SkinFit.height)
-                    Text("铺满").tag(SkinFit.fill)
-                    Text("完整显示").tag(SkinFit.fit)
+                    Text("按高度适应").tag(SkinFit.height)
+                    Text("填充").tag(SkinFit.fill)
+                    Text("适应").tag(SkinFit.fit)
                     Text("平铺").tag(SkinFit.tile)
                 }
                 if SkinFit(rawValue: options.backgroundFit) == .height {
@@ -45,11 +45,11 @@ extension AppearanceForm {
                             Text("右对齐").tag(1.0)
                         }
                         .pickerStyle(.segmented)
-                        Picker("图片宽度不足时", selection: Binding(
+                        Picker("宽度不足时", selection: Binding(
                             get: { options.backgroundRepeat },
                             set: { v in store.updateAppearance { $0.backgroundRepeat = v } }
                         )) {
-                            Text("显示底色").tag(false)
+                            Text("显示背景色").tag(false)
                             Text("重复平铺").tag(true)
                         }
                     }
@@ -70,9 +70,9 @@ extension AppearanceForm {
                         range: AppearanceSettings.backgroundScrollSpeedRange, step: 1, unit: "pt/s"
                     )
                 }
-                colorRow(String(localized: "蒙版颜色"), hex: \.backgroundMaskHex)
+                colorRow(String(localized: "叠加颜色"), hex: \.backgroundMaskHex)
                 sliderRow(
-                    title: String(localized: "蒙版不透明度"),
+                    title: String(localized: "叠加不透明度"),
                     value: Binding(
                         get: { (store.appearance.backgroundMaskOpacity * 100).rounded() },
                         set: { v in store.updateAppearance { $0.backgroundMaskOpacity = v / 100 } }
@@ -130,13 +130,13 @@ extension AppearanceForm {
                     set: { v in store.updateAppearance { $0.widgetFlipped = v } }
                 ))
                 sliderRow(
-                    title: String(localized: "水平偏移"),
+                    title: String(localized: "X 偏移"),
                     value: Binding(get: { store.appearance.widgetX },
                                    set: { v in store.updateAppearance { $0.widgetX = v } }),
                     range: AppearanceSettings.widgetXRange, step: 1, unit: "pt"
                 )
                 sliderRow(
-                    title: String(localized: "垂直偏移"),
+                    title: String(localized: "Y 偏移"),
                     value: Binding(get: { store.appearance.widgetY },
                                    set: { v in store.updateAppearance { $0.widgetY = v } }),
                     range: AppearanceSettings.widgetYRange, step: 1, unit: "pt"

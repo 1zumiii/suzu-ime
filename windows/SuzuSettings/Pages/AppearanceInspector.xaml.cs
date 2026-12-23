@@ -110,5 +110,7 @@ public sealed partial class AppearanceInspector : UserControl
 
     private void ResetAiBadgeColor_Click(object sender, RoutedEventArgs e) => ViewModel?.ResetAiBadgeColor();
 
+    private void ResetOffset_Click(object sender, RoutedEventArgs e) => ViewModel?.ResetOffset();
+
     private void ResetPager_Click(object sender, RoutedEventArgs e) => ViewModel?.ResetPager();
 }

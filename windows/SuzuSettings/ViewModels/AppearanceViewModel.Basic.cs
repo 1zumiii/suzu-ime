@@ -334,4 +334,42 @@ public sealed partial class AppearanceViewModel
         get => N("badge_offset_y");
         set => SetNumber("badge_offset_y", value);
     }
+
+    /// <summary>选中的这部分文字用哪一组偏移；不是文字时为 null。两种候选文字共用一组，注释带着标记一起动。</summary>
+    private static string? OffsetKey(CanvasElement element) => element switch
+    {
+        CanvasElement.Label => "label_offset",
+        CanvasElement.Text or CanvasElement.HighlightText => "text_offset",
+        CanvasElement.Comment => "comment_offset",
+        _ => null,
+    };
+
+    public static bool CanOffset(CanvasElement element) => OffsetKey(element) != null;
+
+    /// <summary>选中部分的平移，向右为正。只动文字，不改变候选框的大小。</summary>
+    public double OffsetX
+    {
+        get => OffsetKey(SelectedElement) is { } k ? N(k + "_x") : 0;
+        set { if (OffsetKey(SelectedElement) is { } k) SetNumber(k + "_x", value); }
+    }
+
+    /// <summary>向上为正。</summary>
+    public double OffsetY
+    {
+        get => OffsetKey(SelectedElement) is { } k ? N(k + "_y") : 0;
+        set { if (OffsetKey(SelectedElement) is { } k) SetNumber(k + "_y", value); }
+    }
+
+    public bool OffsetChanged => OffsetX != 0 || OffsetY != 0;
+
+    /// <summary>在画布上拖动：两个方向一起改，只存一次。</summary>
+    public void MoveOffset(double x, double y)
+    {
+        if (!CanChangeTheme || double.IsNaN(x) || double.IsNaN(y) || OffsetKey(SelectedElement) is not { } k) return;
+        bool changed = SetNumber(k + "_x", Math.Round(x * 2) / 2, save: false);
+        changed |= SetNumber(k + "_y", Math.Round(y * 2) / 2, save: false);
+        if (changed) ScheduleSave();
+    }
+
+    public void ResetOffset() => MoveOffset(0, 0);
 }

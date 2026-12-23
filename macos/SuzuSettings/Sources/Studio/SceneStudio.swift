@@ -354,7 +354,7 @@ final class SceneStudio {
     func isSparse(_ p: ScenePartID) -> Bool { scene?.isSparse(p) == true }
     var linkedParts: [ScenePartID] { part.flatMap { scene?.linked($0) } ?? [] }
     var linkSummary: String {
-        String(localized: "位置、大小和倾斜：") + linkedParts.compactMap { scene?.name(of: $0) }.joined(separator: "、")
+        String(localized: "位置、大小和旋转：") + linkedParts.compactMap { scene?.name(of: $0) }.joined(separator: "、")
     }
 
     private func editParts(_ p: ScenePartID, shared: Bool = true, _ change: (inout SceneDocument, ScenePartID) -> Void) {
@@ -662,12 +662,12 @@ final class SceneStudio {
         var opacity = 1.0   // 小于 1 的才改不透明度
     }
     static let materials = [
-        MaterialPreset(name: String(localized: "平光"), roughness: 1, thickness: 0, grain: 0),
+        MaterialPreset(name: String(localized: "哑光"), roughness: 1, thickness: 0, grain: 0),
         MaterialPreset(name: String(localized: "磨砂玻璃"), roughness: 0.42, thickness: 5, grain: 0.35),
         MaterialPreset(name: String(localized: "玻璃"), roughness: 0.12, thickness: 6, grain: 0, opacity: 0.7),
         MaterialPreset(name: String(localized: "纸"), roughness: 0.95, thickness: 1.5, grain: 0.8),
         MaterialPreset(name: String(localized: "金属"), roughness: 0.25, thickness: 4, grain: 0.1, metal: 1),
-        MaterialPreset(name: String(localized: "发光"), roughness: 0.35, thickness: 9, grain: 0, glow: 1.1),
+        MaterialPreset(name: String(localized: "自发光"), roughness: 0.35, thickness: 9, grain: 0, glow: 1.1),
     ]
 
     private static let panelSlots: [SceneSlot] = [.panel, .item, .header]
@@ -679,10 +679,10 @@ final class SceneStudio {
 
     static func title(_ s: SceneSlot) -> String {
         switch s {
-        case .panel: String(localized: "整块底板")
+        case .panel: String(localized: "整体背景")
         case .item: String(localized: "候选卡片")
-        case .header: String(localized: "输入码底板")
-        case .selected: String(localized: "选中框")
+        case .header: String(localized: "拼音串背景")
+        case .selected: String(localized: "选中项")
         }
     }
 

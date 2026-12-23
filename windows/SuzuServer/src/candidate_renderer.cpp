@@ -135,6 +135,12 @@ suzu::render::Appearance ToRenderAppearance(const AppearanceConfig& ap,
   out.badge_scale = ap.badge_scale;
   out.badge_offset_x = ap.badge_offset_x;
   out.badge_offset_y = ap.badge_offset_y;
+  out.label_offset_x = ap.label_offset_x;
+  out.label_offset_y = ap.label_offset_y;
+  out.text_offset_x = ap.text_offset_x;
+  out.text_offset_y = ap.text_offset_y;
+  out.comment_offset_x = ap.comment_offset_x;
+  out.comment_offset_y = ap.comment_offset_y;
   out.shadow_mode = (ap.shadow_mode == ShadowMode::kNone)
                         ? suzu::render::ShadowMode::kNone
                         : (ap.shadow_mode == ShadowMode::kCustom

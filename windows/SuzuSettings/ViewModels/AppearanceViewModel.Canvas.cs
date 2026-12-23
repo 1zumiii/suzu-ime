@@ -20,6 +20,9 @@ public sealed partial class AppearanceViewModel
     partial void OnSelectedElementChanged(CanvasElement value)
     {
         OnPropertyChanged(nameof(SelectedElementIndex));
+        OnPropertyChanged(nameof(OffsetX));
+        OnPropertyChanged(nameof(OffsetY));
+        OnPropertyChanged(nameof(OffsetChanged));
         NotifyScenePart();
     }
 

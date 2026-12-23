@@ -113,14 +113,14 @@ public sealed partial class AppearanceViewModel
     {
         var items = new List<StructureItem>
         {
-            new(CanvasElement.Overall, "候选窗", "\uE737", isGroup: true),
-            new(CanvasElement.Panel, "底板", "\uE739"),
-            new(CanvasElement.Highlight, "选中框", "\uE73B"),
+            new(CanvasElement.Overall, "候选框", "\uE737", isGroup: true),
+            new(CanvasElement.Panel, "背景", "\uE739"),
+            new(CanvasElement.Highlight, "选中项", "\uE73B"),
             new(CanvasElement.Text, "候选文字", "\uE8D2"),
-            new(CanvasElement.HighlightText, "高亮文字", "\uE8D3"),
-            new(CanvasElement.Label, "候选序号", "\uE8FD"),
-            new(CanvasElement.Comment, "注释与标识", "\uE90A", setShown: v => ShowComment = v),
-            new(CanvasElement.Preedit, "输入码", "\uE765", setShown: v => ShowPreedit = v),
+            new(CanvasElement.HighlightText, "选中文字", "\uE8D3"),
+            new(CanvasElement.Label, "序号", "\uE8FD"),
+            new(CanvasElement.Comment, "注释与标记", "\uE90A", setShown: v => ShowComment = v),
+            new(CanvasElement.Preedit, "拼音串", "\uE765", setShown: v => ShowPreedit = v),
             new(CanvasElement.AiBadge, "AI 状态", "\uE945", setShown: v => ShowAiBadge = v),
             new(CanvasElement.Pager, "翻页箭头", "\uE8AB", setShown: v => ShowPagination = v),
             new(CanvasElement.Scene, "场景", "\uE706", isGroup: true) { CanExpand = SceneParts.Count > 0, Expanded = SceneExpanded },
@@ -132,10 +132,10 @@ public sealed partial class AppearanceViewModel
         }
         items.AddRange(new StructureItem[]
         {
-            new(CanvasElement.Decor, "个性装饰", "\uE790", isGroup: true, setShown: v => DecorationsEnabled = v),
+            new(CanvasElement.Decor, "装饰", "\uE790", isGroup: true, setShown: v => DecorationsEnabled = v),
             new(CanvasElement.Background, "背景图片", "\uE8B9"),
-            new(CanvasElement.Widget, "小挂件", "\uE76E"),
-            new(CanvasElement.Frame, "边缘装饰", "\uE7A8"),
+            new(CanvasElement.Widget, "挂件", "\uE76E"),
+            new(CanvasElement.Frame, "边框贴图", "\uE7A8"),
         });
         return items;
     }
@@ -166,7 +166,7 @@ public sealed partial class AppearanceViewModel
             {
                 CanvasElement.Scene => SceneSummary,
                 CanvasElement.ScenePart when !i.Name.StartsWith(SceneDocument.KindName(i.Part.Kind)) => SceneDocument.KindName(i.Part.Kind),
-                CanvasElement.AiBadge when ShowAiBadge && !ShowPreedit => "随输入码显示",
+                CanvasElement.AiBadge when ShowAiBadge && !ShowPreedit => "随拼音串显示",
                 CanvasElement.Background => BackgroundSummary,
                 CanvasElement.Widget => WidgetSummary,
                 CanvasElement.Frame => FrameSummary,

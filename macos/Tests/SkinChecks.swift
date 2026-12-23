@@ -24,6 +24,10 @@ enum SkinChecks {
         let bigMerged = BadgeGlyph.attributed(" ❖ ◇", font: font, color: .black, scale: 1.5)
         let att = bigMerged.attribute(.attachment, at: 1, effectiveRange: nil) as? NSTextAttachment
         try check((att?.bounds.width ?? 0) > BadgeGlyph.diamondBox(font: font).width, "Merged badge scales too")
+        // 文字的平移：收进范围，0 不写进文件
+        let shifted = try JSONDecoder().decode(AppearanceSettings.self, from: Data(#"{"labelOffsetX":3,"textOffsetY":99,"commentOffsetX":0}"#.utf8)).clamped()
+        try check(shifted.labelOffsetX == 3 && shifted.textOffsetY == 20 && shifted.commentOffsetX == nil && shifted.labelOffsetY == nil,
+                  "text offsets are clamped and sparse")
         let moved = BadgeGlyph.attributed(" 注 ◇", font: font, color: .black, offset: CGPoint(x: 3, y: -2))
         let ns = moved.string as NSString
         let at = ns.range(of: "◇").location

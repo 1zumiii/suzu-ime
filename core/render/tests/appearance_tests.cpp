@@ -70,6 +70,13 @@ void TestStyles() {
   Set(flat, "highlight_border_segmented", Bool(true));
   package = Ask("to_package", Object({{"flat", flat}}));
   CHECK(FlagOf(&package, "borderSegmented") && FlagOf(&package, "highlightBorderSegmented") && NumberOf(&package, "highlightBorderLeft", 0) == 3);
+
+  // 文字平移：收进范围，没动过不写，动过的旧版画不对
+  const Value shifted = Ask("to_package", Object({{"flat", Json(R"({"label_offset_x":-3,"text_offset_y":99,"comment_offset_x":0})")}}));
+  CHECK(NumberOf(&shifted, "labelOffsetX", 0) == -3 && NumberOf(&shifted, "textOffsetY", 0) == 20 && shifted.Find("commentOffsetX") == nullptr);
+  CHECK(StringOf(&shifted, "minAppVersion") == "3.1.0");
+  const Value moved = Ask("from_package", Object({{"package", shifted}}));
+  CHECK(NumberOf(&moved, "label_offset_x", 0) == -3 && NumberOf(&moved, "text_offset_y", 0) == 20);
 }
 
 class Doc {

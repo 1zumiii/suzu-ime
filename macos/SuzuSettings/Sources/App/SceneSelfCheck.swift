@@ -257,7 +257,7 @@ enum SceneSelfCheck {
         let m = try Machine(root, scene: ("orbit", orbit)), vm = m.studio
         let before = vm.structure.count
         let at = vm.structure.firstIndex { $0.target == .scene }!
-        try equal(["场景", "主灯", "灯光 2", "模型", "光环", "个性装饰"], vm.structure[at..<at + 6].map(\.name))
+        try equal(["场景", "主灯", "灯光 2", "模型", "光环", "装饰"], vm.structure[at..<at + 6].map(\.name))
         vm.select(.part(gem))
         vm.sceneExpanded = false
         try check(vm.selected == .scene && vm.structure[at + 1].target == .decor, "收起部件")
@@ -465,8 +465,8 @@ enum SceneSelfCheck {
         w.setMaterial(preset("纸"))
         try equal(100, w.value(.opacity as Material))
         w.set(.opacity as Material, 55)
-        w.setMaterial(preset("发光"))
-        try check(w.value(.opacity as Material) == 55 && w.value(.glow) == 110 && w.materialIndex == preset("发光"), "自己调的不透明度不动")
+        w.setMaterial(preset("自发光"))
+        try check(w.value(.opacity as Material) == 55 && w.value(.glow) == 110 && w.materialIndex == preset("自发光"), "自己调的不透明度不动")
         w.set(.thickness, 12)
         try equal(nil, w.materialIndex)
         w.set(.glow, 0)
@@ -513,7 +513,7 @@ enum SceneSelfCheck {
         try check(!text.contains("emission") && text.contains("#35CDF7") && text.contains("#A855F7"), "渐变发光一起恢复")
         // 箭头在场景里先用序号的颜色，改过以后各用各的
         vm.resetColors()
-        try check(!vm.recolored && vm.color(\.pagerColorHex) == vm.color(\.labelColorHex), "恢复场景配色")
+        try check(!vm.recolored && vm.color(\.pagerColorHex) == vm.color(\.labelColorHex), "重置为场景配色")
         let label = vm.color(\.labelColorHex)
         vm.setColor(\.pagerColorHex, "#FF8800")
         try check(vm.color(\.pagerColorHex) == "#FF8800" && vm.color(\.labelColorHex) == label, "箭头颜色独立于序号")
@@ -525,7 +525,7 @@ enum SceneSelfCheck {
         try equal(["1.5 pt", "无", "无", "无"], [vm.borderSummary, vm.shadowSummary, vm.highlightShadowSummary, vm.highlightBorderSummary])
         // 分别设置从现在的粗细起；左侧短竖条只画左边。改回来以后文件里不留多余的键
         vm.stroke(.panel).segment(true)
-        try check(vm.borderSummary == "边角不同" && vm.stroke(.panel).width(.topLeft) == 1.5, "分别设置边和角")
+        try check(vm.borderSummary == "边角不同" && vm.stroke(.panel).width(.topLeft) == 1.5, "独立设置边角")
         vm.stroke(.highlight).leftBar()
         try equal([3, 0, 0, 60], [vm.stroke(.highlight).width(.left), vm.stroke(.highlight).width(.top), vm.stroke(.highlight).width(.topLeft),
                                   vm.stroke(.highlight).span(.left)])
@@ -541,7 +541,7 @@ enum SceneSelfCheck {
         try check(!vm.boardsEditable, "还没有场景，不能增删底板")
         vm.newScene()
         vm.select(.panel)
-        try equal(["整块底板", "无", "1.5 pt"], [vm.boardsSummary, vm.textureSummary, vm.outlineSummary])
+        try equal(["整体背景", "无", "1.5 pt"], [vm.boardsSummary, vm.textureSummary, vm.outlineSummary])
         m.save()
 
         // 选“独立卡片”就有卡片；打开卡片也会换成这个排版
@@ -591,7 +591,7 @@ enum SceneSelfCheck {
         try check(vm.outlineCanFlow && vm.outlineMiddle == ["#FFFFFF", "#FF0000"] && vm.value(.outlineAngle) == 45, "两端相同、中间不同也能流动")
         vm.removeOutlineMiddle()
         vm.removeOutlineMiddle()
-        try check(vm.outlineMiddle.isEmpty && !vm.outlineCanFlow, "去掉中间色")
+        try check(vm.outlineMiddle.isEmpty && !vm.outlineCanFlow, "移除色标")
         m.save()
         try equal(1, m.own.count)
     }
@@ -625,10 +625,10 @@ enum SceneSelfCheck {
         vm.addPart(.light)
         vm.set(.lightWidth, 200)
         try equal([200, 0], [vm.value(.lightWidth), vm.value(.lightHeight)])
-        vm.setOpen("动态效果", true)
+        vm.setOpen("动画", true)
         vm.select(.panel)
         vm.select(.part(main))
-        try check(vm.openGroups.contains("动态效果"), "换选元素后仍展开")
+        try check(vm.openGroups.contains("动画"), "换选元素后仍展开")
     }
 
     // MARK: 画布

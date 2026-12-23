@@ -217,7 +217,7 @@ public class AppearanceSkinViewModelTests
         Assert.Equal(2, Saved.Number("frame_part_top_scale"));   // 识别成像素画：缩放回到 2×
         Assert.Equal("×", vm.PieceScaleUnit);
         Assert.Equal("已设置 1 / 8 个位置", vm.PieceCountText);
-        Assert.Equal("分块，已设置 1 个位置", vm.FrameSummary);
+        Assert.Equal("分块拼接，1 / 8", vm.FrameSummary);
 
         vm.PieceY = 2.3;
         vm.PieceEdgeIndex = 0;
@@ -293,6 +293,35 @@ public class AppearanceSkinViewModelTests
         {
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
         }
+    }
+
+    [Fact]
+    public async Task Label_text_and_comment_move_separately()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"theme":"dark","label_offset_x":2}""");
+        Assert.Equal((0, false), (vm.OffsetX, vm.OffsetChanged));   // 没有选中文字
+        var seen = new List<string?>();
+        vm.PropertyChanged += (_, e) => seen.Add(e.PropertyName);
+        vm.SelectedElement = CanvasElement.Label;
+        Assert.Contains(nameof(vm.OffsetX), seen);
+        Assert.Equal((2, 0, true), (vm.OffsetX, vm.OffsetY, vm.OffsetChanged));
+
+        vm.SelectedElement = CanvasElement.Text;
+        Assert.Equal(0, vm.OffsetX);
+        vm.MoveOffset(-3.3, 99);                                    // 半格一档，收进范围
+        vm.SelectedElement = CanvasElement.HighlightText;           // 两种候选文字一起动
+        Assert.Equal((-3.5, 20), (vm.OffsetX, vm.OffsetY));
+        vm.SelectedElement = CanvasElement.Comment;
+        vm.OffsetY = -1;
+        vm.SelectedElement = CanvasElement.Label;
+        vm.ResetOffset();
+        Assert.False(vm.OffsetChanged);
+        vm.SelectedElement = CanvasElement.Comment;
+        Assert.Equal(-1, vm.OffsetY);
+
+        vm.SelectedElement = CanvasElement.Panel;
+        vm.MoveOffset(5, 5);                                        // 不是文字，不动任何东西
+        Assert.False(vm.OffsetChanged);
     }
 
     [Fact]

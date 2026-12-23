@@ -58,18 +58,18 @@ struct StrokeEditor: View {
     @State private var cell = StrokeModel.Cell.all
 
     var body: some View {
-        Toggle("分别设置边和角", isOn: Binding(get: { model.parts.segmented }, set: { if $0 != model.parts.segmented { model.segment($0) } }))
+        Toggle("独立设置边角", isOn: Binding(get: { model.parts.segmented }, set: { if $0 != model.parts.segmented { model.segment($0) } }))
         if model.parts.segmented {
             grid
             slider(String(localized: "\(cell.title)粗细"), Binding(get: { model.width(cell) }, set: { model.setWidth(cell, $0) }), 0...8, 0.25, "pt")
             if cell.corner == nil {
                 slider(String(localized: "长度"), Binding(get: { model.span(cell) }, set: { model.setSpan(cell, $0) }), 0...100, 5, "%")
             }
-            Toggle("圆头", isOn: Binding(get: { model.parts.round }, set: { if $0 != model.parts.round { model.round($0) } }))
+            Toggle("圆头端点", isOn: Binding(get: { model.parts.round }, set: { if $0 != model.parts.round { model.round($0) } }))
         }
         HStack {
             Spacer()
-            Button("左侧短竖条") { model.leftBar() }.controlSize(.small)
+            Button("左侧强调条") { model.leftBar() }.controlSize(.small)
         }
     }
 

@@ -235,12 +235,15 @@ final class StudioCanvasView: NSView {
     }
 
     private func canDrag(_ t: CanvasTarget) -> Bool {
-        t == .widget ? !store.skinBusy && !store.themeBusy : t.part != nil && studio.editable
+        t.offsetKeys != nil ? !store.themeBusy : t == .widget ? !store.skinBusy && !store.themeBusy : t.part != nil && studio.editable
     }
 
     private func beginDrag(_ target: CanvasTarget, at p: CGPoint, click: CanvasTarget?) {
         guard let presented, let r = shown.last(where: { $0.target == target }) else { return }
-        let q = toCanvas(p), base = r.part?.center ?? r.rect.origin   // 灯光标记可能被挪到边上，仍按灯的真实位置算，拖起来不会跳
+        let q = toCanvas(p)
+        var base = r.part?.center ?? r.rect.origin   // 灯光标记可能被挪到边上，仍按灯的真实位置算，拖起来不会跳
+        // 文字按拖动的距离移动：每个候选都有一份，按下的是哪一份都一样
+        if let k = target.offsetKeys { base = CGPoint(x: store.appearance[keyPath: k.x] ?? 0, y: -(store.appearance[keyPath: k.y] ?? 0)) }
         drag = Drag(target: target, region: r, grab: CGPoint(x: q.x - base.x, y: q.y - base.y), pin: origin, box: presented.box, click: click)
     }
 
@@ -257,8 +260,8 @@ final class StudioCanvasView: NSView {
         }
         studio.select(next)
         drawMarks()
-        // 垫在后面的光晕比候选框还大，第一下只选中，免得想点空白却拖走了它
-        if !again, canDrag(next), !shown.contains(where: { $0.target == next && $0.part?.behind == true && $0.part?.id.kind == .halo }) {
+        // 垫在后面的光晕比候选框还大，文字占满了候选框：第一下只选中，免得想平移画布却拖走了它
+        if !again, canDrag(next), next.offsetKeys == nil, !shown.contains(where: { $0.target == next && $0.part?.behind == true && $0.part?.id.kind == .halo }) {
             beginDrag(next, at: p, click: nil)
         } else {
             pan = p                                  // 拖不动的地方，拖动就是平移画布
@@ -280,6 +283,12 @@ final class StudioCanvasView: NSView {
         let q = toCanvas(p), x = q.x - d.grab.x, y = q.y - d.grab.y
         if let part = d.region.part {
             studio.movePart(part.id, to: CGPoint(x: x - part.anchor.minX, y: y - part.anchor.minY), in: part.anchor.size)
+        } else if let k = d.target.offsetKeys {
+            let range = AppearanceSettings.textOffsetRange
+            store.updateAppearance {
+                $0[keyPath: k.x] = ((x * 2).rounded() / 2).clamped(to: range)
+                $0[keyPath: k.y] = ((-y * 2).rounded() / 2).clamped(to: range)
+            }
         } else {
             // 按挂件中心落在候选框的哪一段，自动贴左端、中点或右端
             let snap = SkinImages.snapWidget(minX: x, width: d.region.rect.width, boxWidth: d.box.width)

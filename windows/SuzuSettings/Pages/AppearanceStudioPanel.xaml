@@ -25,7 +25,7 @@
                 </Grid.ColumnDefinitions>
                 <Border Style="{StaticResource SegmentTrackStyle}">
                     <StackPanel Orientation="Horizontal" Spacing="2">
-                        <RadioButton x:Name="StructureTab" Content="场景结构" GroupName="StudioTabs" IsChecked="True"
+                        <RadioButton x:Name="StructureTab" Content="图层" GroupName="StudioTabs" IsChecked="True"
                                      Style="{StaticResource SegmentRadioButtonStyle}" Padding="10,3" FontSize="12.5" Checked="Tab_Checked" />
                         <RadioButton x:Name="LibraryTab" Content="资源库" GroupName="StudioTabs"
                                      Style="{StaticResource SegmentRadioButtonStyle}" Padding="10,3" FontSize="12.5" Checked="Tab_Checked" />
@@ -38,7 +38,7 @@
                         IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <FontIcon Glyph="&#xE710;" FontSize="11" />
-                        <TextBlock Text="添加元素" VerticalAlignment="Center" />
+                        <TextBlock Text="添加图层" VerticalAlignment="Center" />
                     </StackPanel>
                     <Button.Flyout>
                         <MenuFlyout>
@@ -53,15 +53,15 @@
                             </MenuFlyoutSubItem>
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="背景图片…" Tag="Background" Click="Add_Click" />
-                            <MenuFlyoutItem Text="小挂件…" Tag="Widget" Click="Add_Click" />
-                            <MenuFlyoutItem Text="边缘装饰…" Tag="Frame" Click="Add_Click" />
+                            <MenuFlyoutItem Text="挂件…" Tag="Widget" Click="Add_Click" />
+                            <MenuFlyoutItem Text="边框贴图…" Tag="Frame" Click="Add_Click" />
                         </MenuFlyout>
                     </Button.Flyout>
                 </Button>
             </Grid>
         </Border>
 
-        <ListView x:Name="StructureView" Grid.Row="1" Padding="6,4,6,6" SelectionMode="Single" AutomationProperties.Name="场景结构"
+        <ListView x:Name="StructureView" Grid.Row="1" Padding="6,4,6,6" SelectionMode="Single" AutomationProperties.Name="图层"
                   ItemsSource="{x:Bind ViewModel.Structure, Mode=OneWay}"
                   SelectedIndex="{x:Bind ViewModel.SelectedElementIndex, Mode=TwoWay}">
             <ListView.ItemContainerStyle>
@@ -138,7 +138,7 @@
                 <StackPanel Spacing="6" HorizontalAlignment="Center" Margin="0,24,0,12"
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowMotionEmpty), Mode=OneWay}">
                     <FontIcon Glyph="&#xE768;" FontSize="22" Foreground="{ThemeResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" />
-                    <TextBlock Text="当前外观暂无动态效果" FontSize="13" FontWeight="SemiBold"
+                    <TextBlock Text="当前外观没有动画" FontSize="13" FontWeight="SemiBold"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
                     <TextBlock Text="可以添加光环或 3D 模型。"
                                Style="{StaticResource CardDescriptionStyle}" TextAlignment="Center" HorizontalAlignment="Center" />
@@ -163,7 +163,7 @@
                                 Click="PlayToggle_Click"
                                 IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}"
                                 AutomationProperties.Name="{x:Bind ViewModel.PlayLabel, Mode=OneWay}"
-                                ToolTipService.ToolTip="播放或暂停场景动画">
+                                ToolTipService.ToolTip="播放或暂停">
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <FontIcon Glyph="{x:Bind ViewModel.PlayGlyph, Mode=OneWay}" FontSize="11" />
                                 <TextBlock Text="{x:Bind ViewModel.PlayLabel, Mode=OneWay}" VerticalAlignment="Center" />
@@ -173,7 +173,7 @@
                                 VerticalAlignment="Center" Margin="2,0,2,0"
                                 IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}"
                                 Value="{x:Bind ViewModel.SceneSpeedPercent, Mode=TwoWay}"
-                                AutomationProperties.Name="场景动画全局倍速" />
+                                AutomationProperties.Name="播放速度" />
                         <Border Grid.Column="2" CornerRadius="4" Padding="7,2" VerticalAlignment="Center"
                                 Background="{ThemeResource StudioBadgeBrush}">
                             <TextBlock Text="{x:Bind ViewModel.SceneSpeedBadge, Mode=OneWay}"
@@ -201,7 +201,7 @@
                 <!-- 动态轨道列表 -->
                 <StackPanel Spacing="6" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasMotionTracks), Mode=OneWay}">
                     <Grid>
-                        <TextBlock Text="动态轨道" Style="{StaticResource InspectorSectionTitleStyle}" Margin="2,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock Text="动画轨道" Style="{StaticResource InspectorSectionTitleStyle}" Margin="2,0,0,0" VerticalAlignment="Center" />
                         <TextBlock Text="{x:Bind ViewModel.ActiveMotionSummary, Mode=OneWay}"
                                    FontSize="11.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                    HorizontalAlignment="Right" VerticalAlignment="Center" />
@@ -269,16 +269,16 @@
                                                 Click="TrackReverse_Click" Tag="{x:Bind}"
                                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(CanReverse)}"
                                                 IsEnabled="{x:Bind CanReverseNow, Mode=OneWay}"
-                                                AutomationProperties.Name="反转方向"
-                                                ToolTipService.ToolTip="反转方向">
+                                                AutomationProperties.Name="反向"
+                                                ToolTipService.ToolTip="反向">
                                             <FontIcon Glyph="&#xE8AB;" FontSize="11" />
                                         </Button>
                                         <Button Grid.Column="5" Style="{StaticResource SubtleButtonStyle}"
                                                 Padding="5,4" MinWidth="0" MinHeight="0"
                                                 Click="TrackStop_Click" Tag="{x:Bind}"
                                                 IsEnabled="{x:Bind IsActive, Mode=OneWay}"
-                                                AutomationProperties.Name="停止该轨道动画"
-                                                ToolTipService.ToolTip="归零（静止）">
+                                                AutomationProperties.Name="停止"
+                                                ToolTipService.ToolTip="停止">
                                             <FontIcon Glyph="&#xE71A;" FontSize="11" />
                                         </Button>
                                     </Grid>

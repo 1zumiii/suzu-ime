@@ -132,6 +132,13 @@ struct Appearance {
   float badge_scale = 1.0f;
   float badge_offset_x = 0.0f;
   float badge_offset_y = 0.0f;
+  // 序号、候选文字、注释（连同标记）画出来时的平移（dp），x 向右、y 向上为正。不影响格子和候选框的大小
+  float label_offset_x = 0.0f;
+  float label_offset_y = 0.0f;
+  float text_offset_x = 0.0f;
+  float text_offset_y = 0.0f;
+  float comment_offset_x = 0.0f;
+  float comment_offset_y = 0.0f;
   ShadowMode shadow_mode = ShadowMode::kSystem;
   ShadowStyle shadow{};
   bool highlight_shadow = false;

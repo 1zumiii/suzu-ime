@@ -31,7 +31,7 @@ public class CanvasTests
     {
         var vm = new AppearanceViewModel(_service, _feedback, new CountingBusy());
         Assert.Equal(Enum.GetValues<CanvasElement>().Length - 1, vm.ElementNames.Count);   // 没有场景，就没有场景部件
-        Assert.Equal("选中框", vm.ElementNames[(int)CanvasElement.Highlight]);
+        Assert.Equal("选中项", vm.ElementNames[(int)CanvasElement.Highlight]);
         Assert.Equal(Enum.GetValues<CanvasElement>().Where(e => e != CanvasElement.ScenePart), vm.Structure.Select(i => i.Element));
         vm.SelectedElementIndex = -1;   // 下拉框重建时会短暂给 -1
         Assert.Equal(CanvasElement.Overall, vm.SelectedElement);
@@ -102,7 +102,7 @@ public class CanvasTests
 
         vm.ShowPreedit = false;
         vm.ShowAiBadge = true;
-        Assert.Equal("随输入码显示", Row(CanvasElement.AiBadge).Detail);
+        Assert.Equal("随拼音串显示", Row(CanvasElement.AiBadge).Detail);
     }
 
     [Fact]

@@ -151,6 +151,10 @@ const std::vector<Key>& Keys() {
     num(S, "badge_scale", 1, 0.5, 2);
     num(S, "badge_offset_x", 0, -8, 8);
     num(S, "badge_offset_y", 0, -8, 8);
+    // 序号、候选文字、注释的平移
+    for (const char* k : {"label_offset_x", "label_offset_y", "text_offset_x", "text_offset_y", "comment_offset_x", "comment_offset_y"}) {
+      num(S, k, 0, -20, 20).sparse = true;
+    }
     pick(S, "render_template", {"classic", "pill", "card_grid", "minimal_inline"});
     color(S, "panel_gradient_end", "", "panelGradientEndHex");
     num(S, "panel_gradient_angle", 135, -360, 360);
@@ -462,8 +466,12 @@ Value ToPackage(const Value& args) {
   Set(mac, "framePieceSources", std::move(sources));
   Set(mac, "frameParts", std::move(parts));
   Set(mac, "suzuThemeVersion", Number(1));
-  // 旧版不认识这些描边，画出来会不一样。画廊据此标最低版本
-  if (FlagOf(&flat, "border_segmented") || FlagOf(&flat, "highlight_border_segmented") || NumberOf(&flat, "highlight_border_width", 0) > 0) {
+  // 旧版不认识这些描边和偏移，画出来会不一样。画廊据此标最低版本
+  bool moved = false;
+  for (const char* k : {"label_offset_x", "label_offset_y", "text_offset_x", "text_offset_y", "comment_offset_x", "comment_offset_y"}) {
+    moved |= NumberOf(&flat, k, 0) != 0;
+  }
+  if (moved || FlagOf(&flat, "border_segmented") || FlagOf(&flat, "highlight_border_segmented") || NumberOf(&flat, "highlight_border_width", 0) > 0) {
     Set(mac, "minAppVersion", String(kStrokesSince));
   }
   return mac;

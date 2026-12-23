@@ -90,21 +90,21 @@ public sealed class SceneEditTests : IDisposable
     {
         AppearanceViewModel vm = await LoadAsync();
         int scene = (int)CanvasElement.Scene;
-        Assert.Equal(new[] { "场景", "主灯", "灯光 2", "模型", "光环", "个性装饰" }, vm.ElementNames.Skip(scene).Take(6));
+        Assert.Equal(new[] { "场景", "主灯", "灯光 2", "模型", "光环", "装饰" }, vm.ElementNames.Skip(scene).Take(6));
         Assert.True(vm.Structure[scene].CanExpand);
 
         vm.SelectedElementIndex = scene + 3;
         Assert.Equal(new CanvasTarget(CanvasElement.ScenePart, Gem), vm.Selected);
         Assert.Equal((ScenePartKind.Model, 30, 40), (vm.PartKind, vm.PartSize, vm.PartTurn));
         vm.SceneExpanded = false;
-        Assert.Equal("个性装饰", vm.ElementNames[scene + 1]);
+        Assert.Equal("装饰", vm.ElementNames[scene + 1]);
         Assert.Equal(CanvasElement.Scene, vm.SelectedElement);
         vm.Select(new(CanvasElement.ScenePart, Ring));   // 在画布上点到，自动展开
         Assert.Equal(scene + 4, vm.SelectedElementIndex);
 
         vm.SceneIndex = 0;
         Assert.Equal(CanvasElement.Scene, vm.SelectedElement);
-        Assert.Equal("个性装饰", vm.ElementNames[scene + 1]);
+        Assert.Equal("装饰", vm.ElementNames[scene + 1]);
     }
 
     [Fact]

@@ -34,13 +34,13 @@ extension SceneStudio {
     var structure: [StructureItem] {
         let a = store.appearance
         var out: [StructureItem] = [
-            .init(target: .overall, name: String(localized: "候选窗"), symbol: "macwindow", isGroup: true),
-            .init(target: .panel, name: String(localized: "底板"), symbol: "rectangle"),
-            .init(target: .highlight, name: String(localized: "选中框"), symbol: "rectangle.fill"),
+            .init(target: .overall, name: String(localized: "候选框"), symbol: "macwindow", isGroup: true),
+            .init(target: .panel, name: String(localized: "背景"), symbol: "rectangle"),
+            .init(target: .highlight, name: String(localized: "选中项"), symbol: "rectangle.fill"),
             .init(target: .text, name: String(localized: "候选文字"), symbol: "character"),
-            .init(target: .highlightText, name: String(localized: "高亮文字"), symbol: "character.textbox"),
-            .init(target: .label, name: String(localized: "候选序号"), symbol: "list.number"),
-            .init(target: .comment, name: String(localized: "注释与标志"), symbol: "text.bubble", shown: a.showCommentText || a.showModelBadge),
+            .init(target: .highlightText, name: String(localized: "选中文字"), symbol: "character.textbox"),
+            .init(target: .label, name: String(localized: "序号"), symbol: "list.number"),
+            .init(target: .comment, name: String(localized: "注释与标记"), symbol: "text.bubble", shown: a.showCommentText || a.showModelBadge),
             .init(target: .pager, name: String(localized: "翻页箭头"), symbol: "chevron.left.chevron.right", shown: a.showPagination),
             .init(target: .scene, name: String(localized: "场景"), symbol: "light.max", isGroup: true, detail: sceneTitle),
         ]
@@ -54,10 +54,10 @@ extension SceneStudio {
         let frameSet = a.frameMode == SkinFrameMode.pieces.rawValue ? !a.framePieces.isEmpty : !a.frameImage.isEmpty
         func state(_ set: Bool) -> String { set ? String(localized: "已设置") : String(localized: "未设置") }
         out += [
-            .init(target: .decor, name: String(localized: "个性装饰"), symbol: "sparkles", isGroup: true, shown: a.decorationsEnabled),
+            .init(target: .decor, name: String(localized: "装饰"), symbol: "sparkles", isGroup: true, shown: a.decorationsEnabled),
             .init(target: .background, name: String(localized: "背景图片"), symbol: "photo", detail: state(!a.backgroundImage.isEmpty)),
-            .init(target: .widget, name: String(localized: "小挂件"), symbol: "pawprint", detail: state(!a.widgetSource.isEmpty)),
-            .init(target: .frame, name: String(localized: "边缘装饰"), symbol: "square.dashed", detail: state(frameSet)),
+            .init(target: .widget, name: String(localized: "挂件"), symbol: "pawprint", detail: state(!a.widgetSource.isEmpty)),
+            .init(target: .frame, name: String(localized: "边框贴图"), symbol: "square.dashed", detail: state(frameSet)),
         ]
         return out
     }
@@ -106,18 +106,18 @@ extension SceneStudio {
         }
         if sceneActive, let scene {
             for p in scene.parts where p.kind == .model || p.kind == .ring {
-                add(.part(p), scene.name(of: p), p.kind == .model ? String(localized: "模型自转") : String(localized: "光环旋转"),
+                add(.part(p), scene.name(of: p), p.kind == .model ? String(localized: "模型旋转") : String(localized: "光环旋转"),
                     Self.symbol(p.kind), .part(p), -180...180, 1, "°/s", speed(.part(p)), editable)
             }
             let slots: [(SceneSlot, String, CanvasTarget)] = [
-                (.selected, String(localized: "选中框描边"), .highlight), (.panel, String(localized: "底板描边"), .panel),
-                (.item, String(localized: "候选卡片描边"), .panel), (.header, String(localized: "输入码底板描边"), .panel),
+                (.selected, String(localized: "选中项描边"), .highlight), (.panel, String(localized: "背景描边"), .panel),
+                (.item, String(localized: "候选卡片描边"), .panel), (.header, String(localized: "拼音串背景描边"), .panel),
             ]
             for (s, name, target) in slots {
                 guard scene.outlineColors(s) != nil else { continue }
                 let v = speed(.outline(s))
                 if !scene.outlineIsGradient(s), v == 0 { continue }
-                add(.outline(s), name, String(localized: "描边流光"), "wand.and.rays", target, -180...180, 5, "°/s", v, editable)
+                add(.outline(s), name, String(localized: "描边流动"), "wand.and.rays", target, -180...180, 5, "°/s", v, editable)
             }
         }
         let a = store.appearance

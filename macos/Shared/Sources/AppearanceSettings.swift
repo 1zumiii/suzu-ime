@@ -162,6 +162,14 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var badgeScale: Double = 1            // 相对注释字号的倍数，缩放时标志中心高度不变
     static let badgeOffsetRange: ClosedRange<Double> = -8...8
     static let badgeScaleRange: ClosedRange<Double> = 0.5...2
+    // 序号、候选文字、注释（连同标记）的平移，x 向右、y 向上为正，不影响候选框大小。没动过时为 nil，不写进文件
+    var labelOffsetX: Double?
+    var labelOffsetY: Double?
+    var textOffsetX: Double?
+    var textOffsetY: Double?
+    var commentOffsetX: Double?
+    var commentOffsetY: Double?
+    static let textOffsetRange: ClosedRange<Double> = -20...20
 
     // 场景主题：不含扩展名的文件名，空字符串为不用场景（见 SceneThemes.swift）。启用后背景图、描边和阴影由场景决定。
     // sceneCustomColors 打开时用上面的配色代替场景自己的颜色；其余三项是倍数，1 为主题原样。键名与 Windows 外观包一致
@@ -292,6 +300,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.highlightShadow, &highlightShadow); read(.highlightShadowColorHex, &highlightShadowColorHex)
         read(.highlightShadowRadius, &highlightShadowRadius)
         read(.highlightShadowOffsetX, &highlightShadowOffsetX); read(.highlightShadowOffsetY, &highlightShadowOffsetY)
+        read(.labelOffsetX, &labelOffsetX); read(.labelOffsetY, &labelOffsetY)
+        read(.textOffsetX, &textOffsetX); read(.textOffsetY, &textOffsetY)
+        read(.commentOffsetX, &commentOffsetX); read(.commentOffsetY, &commentOffsetY)
         read(.badgeOffsetX, &badgeOffsetX); read(.badgeOffsetY, &badgeOffsetY); read(.badgeScale, &badgeScale)
         read(.shadowSpread, &shadowSpread); read(.highlightShadowSpread, &highlightShadowSpread)
         read(.sceneTheme, &sceneTheme); read(.sceneCustomColors, &sceneCustomColors)
@@ -458,6 +469,10 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         }
         for kp in [\AppearanceSettings.shadowOffsetX, \.shadowOffsetY, \.highlightShadowOffsetX, \.highlightShadowOffsetY] {
             c[keyPath: kp] = c[keyPath: kp].clamped(to: Self.shadowOffsetRange)
+        }
+        for kp in [\AppearanceSettings.labelOffsetX, \.labelOffsetY, \.textOffsetX, \.textOffsetY, \.commentOffsetX, \.commentOffsetY] {
+            let v = (c[keyPath: kp] ?? 0).clamped(to: Self.textOffsetRange)
+            c[keyPath: kp] = v == 0 ? nil : v
         }
         c.badgeOffsetX = c.badgeOffsetX.clamped(to: Self.badgeOffsetRange)
         c.badgeOffsetY = c.badgeOffsetY.clamped(to: Self.badgeOffsetRange)
@@ -646,6 +661,12 @@ struct BasicStyle: Codable, Equatable, Sendable {
     var highlightShadowRadius: Double
     var highlightShadowOffsetX: Double
     var highlightShadowOffsetY: Double
+    var labelOffsetX: Double?
+    var labelOffsetY: Double?
+    var textOffsetX: Double?
+    var textOffsetY: Double?
+    var commentOffsetX: Double?
+    var commentOffsetY: Double?
     var badgeOffsetX: Double
     var badgeOffsetY: Double
     var badgeScale: Double
@@ -687,6 +708,9 @@ struct BasicStyle: Codable, Equatable, Sendable {
         highlightShadow = s.highlightShadow; highlightShadowColorHex = s.highlightShadowColorHex
         highlightShadowRadius = s.highlightShadowRadius
         highlightShadowOffsetX = s.highlightShadowOffsetX; highlightShadowOffsetY = s.highlightShadowOffsetY
+        labelOffsetX = s.labelOffsetX; labelOffsetY = s.labelOffsetY
+        textOffsetX = s.textOffsetX; textOffsetY = s.textOffsetY
+        commentOffsetX = s.commentOffsetX; commentOffsetY = s.commentOffsetY
         badgeOffsetX = s.badgeOffsetX; badgeOffsetY = s.badgeOffsetY; badgeScale = s.badgeScale
         shadowSpread = s.shadowSpread; highlightShadowSpread = s.highlightShadowSpread
         sceneTheme = s.sceneTheme; sceneCustomColors = s.sceneCustomColors
@@ -728,6 +752,9 @@ struct BasicStyle: Codable, Equatable, Sendable {
         s.highlightShadow = highlightShadow; s.highlightShadowColorHex = highlightShadowColorHex
         s.highlightShadowRadius = highlightShadowRadius
         s.highlightShadowOffsetX = highlightShadowOffsetX; s.highlightShadowOffsetY = highlightShadowOffsetY
+        s.labelOffsetX = labelOffsetX; s.labelOffsetY = labelOffsetY
+        s.textOffsetX = textOffsetX; s.textOffsetY = textOffsetY
+        s.commentOffsetX = commentOffsetX; s.commentOffsetY = commentOffsetY
         s.badgeOffsetX = badgeOffsetX; s.badgeOffsetY = badgeOffsetY; s.badgeScale = badgeScale
         s.shadowSpread = shadowSpread; s.highlightShadowSpread = highlightShadowSpread
         s.sceneTheme = sceneTheme; s.sceneCustomColors = sceneCustomColors

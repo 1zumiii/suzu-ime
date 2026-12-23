@@ -110,6 +110,12 @@ struct AppearanceConfig {
   float badge_scale = 1.0f;
   float badge_offset_x = 0.0f;
   float badge_offset_y = 0.0f;
+  float label_offset_x = 0.0f;
+  float label_offset_y = 0.0f;
+  float text_offset_x = 0.0f;
+  float text_offset_y = 0.0f;
+  float comment_offset_x = 0.0f;
+  float comment_offset_y = 0.0f;
 
   // 个性装饰，关闭时不画也不读图片
   bool decorations_enabled = false;

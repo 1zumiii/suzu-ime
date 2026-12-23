@@ -130,6 +130,12 @@ public sealed partial class AppearanceViewModel
         ["pager_spacing"] = new[] { nameof(PagerSpacing), nameof(HasCustomPager) },
         ["badge_offset_x"] = new[] { nameof(BadgeOffsetX) },
         ["badge_offset_y"] = new[] { nameof(BadgeOffsetY) },
+        ["label_offset_x"] = new[] { nameof(OffsetX), nameof(OffsetChanged) },
+        ["label_offset_y"] = new[] { nameof(OffsetY), nameof(OffsetChanged) },
+        ["text_offset_x"] = new[] { nameof(OffsetX), nameof(OffsetChanged) },
+        ["text_offset_y"] = new[] { nameof(OffsetY), nameof(OffsetChanged) },
+        ["comment_offset_x"] = new[] { nameof(OffsetX), nameof(OffsetChanged) },
+        ["comment_offset_y"] = new[] { nameof(OffsetY), nameof(OffsetChanged) },
         ["decorations_enabled"] = new[] { nameof(DecorationsEnabled), nameof(DecorationLocked), nameof(DecorationEditable) },
         ["background_image"] = new[] { nameof(HasBackground), nameof(BackgroundInfo) },
         ["background_source"] = new[] { nameof(HasBackgroundSource) },
@@ -222,7 +228,7 @@ public sealed partial class AppearanceViewModel
 
     public string WidgetSummary => SetSummary(T("widget_image").Length > 0 ? T("widget_image") : T("widget_source"));
 
-    public string FrameSummary => IsFramePieces ? $"分块，已设置 {PieceCount} 个位置" : SetSummary(T("frame_image"));
+    public string FrameSummary => IsFramePieces ? $"分块拼接，{PieceCount} / 8" : SetSummary(T("frame_image"));
 
     private static string SetSummary(string name) => name.Length == 0 ? "未设置" : "已设置";
 

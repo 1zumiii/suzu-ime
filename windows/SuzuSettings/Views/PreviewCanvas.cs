@@ -580,7 +580,7 @@ public sealed class PreviewCanvas : UserControl
     {
         CanvasElement.Widget => ViewModel?.DecorationEditable == true,
         CanvasElement.ScenePart => ViewModel?.SceneEditable == true,
-        _ => false,
+        _ => AppearanceViewModel.CanOffset(t.Element) && ViewModel?.CanChangeTheme == true,
     };
 
     private void BeginDrag(CanvasTarget target, Point p, PointerRoutedEventArgs e)
@@ -588,9 +588,15 @@ public sealed class PreviewCanvas : UserControl
         _drag = _regions.Last(r => r.Target == target);
         Point px = ToPixels(p);
         // 灯光标记可能被挪到边上，仍按灯的真实位置算，拖起来不会跳
-        _grab = target.Element == CanvasElement.Widget
-            ? new Point(px.X - _drag.X, px.Y - _drag.Y)
-            : new Point(px.X - _drag.Part.X, px.Y - _drag.Part.Y);
+        _grab = target.Element == CanvasElement.ScenePart
+            ? new Point(px.X - _drag.Part.X, px.Y - _drag.Part.Y)
+            : new Point(px.X - _drag.X, px.Y - _drag.Y);
+        // 文字按拖动的距离移动：每个候选都有一份，按下的是哪一份都一样
+        if (AppearanceViewModel.CanOffset(target.Element))
+        {
+            double s = _panel.Scale;
+            _grab = new Point(px.X - _panel.X - ViewModel!.OffsetX * s, px.Y - _panel.Y + ViewModel.OffsetY * s);
+        }
         _panelAnchor = new Point(_left + _panel.X * _unit, _top + _panel.Y * _unit);
         _dragPanel = _panel;
         _dragging = _stage.CapturePointer(e.Pointer);
@@ -634,8 +640,8 @@ public sealed class PreviewCanvas : UserControl
             return;
         }
         vm.Select(next);
-        // 垫在后面的光晕比候选框还大，第一下只选中，免得想点空白却拖走了它
-        if (!samePlace && CanDrag(next) && !_regions.Any(r => r.Target == next && r.Part.Behind)) BeginDrag(next, p, e);
+        // 垫在后面的光晕比候选框还大，文字占满了候选框：第一下只选中，免得想平移画布却拖走了它
+        if (!samePlace && CanDrag(next) && !AppearanceViewModel.CanOffset(next.Element) && !_regions.Any(r => r.Target == next && r.Part.Behind)) BeginDrag(next, p, e);
         else BeginPan(p, e);   // 拖不动的地方，拖动就是平移画布
     }
 
@@ -693,6 +699,10 @@ public sealed class PreviewCanvas : UserControl
         if (_drag.Element == CanvasElement.Widget)
         {
             ViewModel?.MoveWidget(x / s, _drag.W / s, _panel.W / s, -(y + _drag.H) / s);
+        }
+        else if (AppearanceViewModel.CanOffset(_drag.Element))
+        {
+            ViewModel?.MoveOffset(x / s, -y / s);
         }
         else
         {

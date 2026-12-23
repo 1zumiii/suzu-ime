@@ -618,6 +618,33 @@ void TestPlatformMetrics() {
     }
     CHECK(text_right > 0 && text_right < arrow_left);
   }
+  // 序号、文字、注释各移各的，别的都不动；注释带着标记一起走
+  for (const bool subpixel : {true, false}) {
+    Appearance still = ap;
+    still.subpixel = subpixel;
+    still.comment_verbatim = false;
+    CandidateSnapshot marked = snap;
+    marked.candidates[0].comment = "zhu shi \xE2\x97\x87";
+    const DisplayList before = session.Build(marked, still, 2.0f, measure);
+    Appearance moved = still;
+    moved.label_offset_x = 3, moved.label_offset_y = 2;
+    moved.text_offset_x = -4;
+    moved.comment_offset_y = -5;
+    const DisplayList after = session.Build(marked, moved, 2.0f, measure);
+    CHECK(before.panel_w == after.panel_w && before.panel_h == after.panel_h && before.commands.size() == after.commands.size());
+    int labels = 0, words = 0, notes = 0;
+    for (size_t i = 0; i < before.commands.size(); ++i) {
+      const DrawCommand &a = before.commands[i], &b = after.commands[i];
+      float dx = 0, dy = 0;
+      const bool text = a.kind == DrawOpKind::kDrawText;
+      if (text && a.text_role == TextRole::kLabel) dx = 6, dy = -4, ++labels;
+      if (text && a.text_role == TextRole::kCandidate) dx = -8, ++words;
+      if ((text && a.text_role == TextRole::kComment) || a.kind == DrawOpKind::kDrawMarker) dy = 10, ++notes;
+      CHECK(std::fabs(b.rect.left - a.rect.left - dx) < 0.01f && std::fabs(b.rect.right - a.rect.right - dx) < 0.01f);
+      CHECK(std::fabs(b.rect.top - a.rect.top - dy) < 0.01f && std::fabs(b.rect.bottom - a.rect.bottom - dy) < 0.01f);
+    }
+    CHECK(labels == 4 && words == 4 && notes >= 2);
+  }
   int markers = 0, pagers = 0;
   RectF highlight{};
   for (const DrawCommand& c : wide.commands) {

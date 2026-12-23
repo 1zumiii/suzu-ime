@@ -1,6 +1,7 @@
 // 设置字段描述与读取的单元测试（suzu_core_unit_tests 的一部分）
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
 
 #include "settings/settings.h"
@@ -43,7 +44,7 @@ void test_settings_describe_and_read() {
     // 每页候选数由 Windows 外观页改，能写、不列出
     CHECK(d.find("menu/page_size") == std::string::npos);
     {
-        const fs::path user = fs::temp_directory_path() / "suzu_page_size";
+        const fs::path user = fs::temp_directory_path() / ("suzu_page_size_" + std::to_string(std::random_device{}()));   // 两个测试程序会同时跑
         fs::remove_all(user);
         fs::create_directories(user);
         std::string err;
@@ -52,6 +53,8 @@ void test_settings_describe_and_read() {
         const std::string yaml((std::istreambuf_iterator<char>(f)), {});
         CHECK(yaml.find("\"menu/page_size\": 7\n") != std::string::npos);   // Windows 服务端按这一行判断有没有变
         CHECK_EQ(settings::write_json(user.u8string(), R"({"menu/page_size":12})", &err), SUZU_E_VALIDATION);
+        f.close();
+        fs::remove_all(user);
     }
     // 只在一端有的字段：快捷键、崩溃保护、中英混输只在桌面端，选错修正提示与九键拼音只在 Android；其余三端共用
     {

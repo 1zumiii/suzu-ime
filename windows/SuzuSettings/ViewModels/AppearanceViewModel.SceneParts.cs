@@ -163,7 +163,7 @@ public sealed partial class AppearanceViewModel
         PartKind != ScenePartKind.None && _scene != null ? _scene.Linked(SelectedPart) : Array.Empty<ScenePartId>();
 
     public bool PartHasLinks => LinkedParts.Count > 0;
-    public string PartLinkSummary => "位置、大小和倾斜：" + string.Join("、", LinkedParts.Select(p => _scene!.NameOf(p)));
+    public string PartLinkSummary => "位置、大小和旋转：" + string.Join("、", LinkedParts.Select(p => _scene!.NameOf(p)));
 
     /// <summary>画布点选用，见 <see cref="SceneDocument.IsSparse"/>。</summary>
     public bool IsSparsePart(ScenePartId part) => _scene?.IsSparse(part) == true;

@@ -287,6 +287,12 @@ int suzu_render_build(SuzuRenderSession* session,
     ap.min_height = eff.min_height_pt;
     ap.pager_cell_width = eff.pager_cell_width_pt;
     ap.pager_spacing = eff.pager_spacing_pt;
+    ap.label_offset_x = eff.label_offset_x_pt;
+    ap.label_offset_y = eff.label_offset_y_pt;
+    ap.text_offset_x = eff.text_offset_x_pt;
+    ap.text_offset_y = eff.text_offset_y_pt;
+    ap.comment_offset_x = eff.comment_offset_x_pt;
+    ap.comment_offset_y = eff.comment_offset_y_pt;
     ap.scroll_x = eff.scroll_x_pt;
     ap.preedit_below = eff.preedit_below != 0;
     ap.subpixel = eff.subpixel != 0;

@@ -92,6 +92,9 @@ struct CandidateStyle: @unchecked Sendable {
         c.min_width_pt = 60
         c.min_height_pt = Float(s.itemHeight + 2 * s.panelPaddingY)
         c.label_gap_pt = 0; c.label_rise_pt = 1; c.comment_gap_pt = 0  // 间距写在文字的空格里
+        c.label_offset_x_pt = Float(s.labelOffsetX ?? 0); c.label_offset_y_pt = Float(s.labelOffsetY ?? 0)
+        c.text_offset_x_pt = Float(s.textOffsetX ?? 0); c.text_offset_y_pt = Float(s.textOffsetY ?? 0)
+        c.comment_offset_x_pt = Float(s.commentOffsetX ?? 0); c.comment_offset_y_pt = Float(s.commentOffsetY ?? 0)
         c.secondary_opacity = 0.85
         c.preedit_height_pt = 18; c.preedit_padding_x_pt = 4; c.preedit_below = 1
         c.pager_cell_width_pt = Float(pager.cell); c.pager_spacing_pt = Float(pager.spacing)

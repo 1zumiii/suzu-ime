@@ -134,8 +134,8 @@ public sealed class SceneMaterialTests : IDisposable
         vm.MaterialIndex = Preset(vm, "纸");
         Assert.Equal(100, vm.MaterialOpacity);
         vm.MaterialOpacity = 55;                 // 自己调的，换材质不动它
-        vm.MaterialIndex = Preset(vm, "发光");
-        Assert.Equal((55, 110, Preset(vm, "发光")), (vm.MaterialOpacity, vm.MaterialGlow, vm.MaterialIndex));
+        vm.MaterialIndex = Preset(vm, "自发光");
+        Assert.Equal((55, 110, Preset(vm, "自发光")), (vm.MaterialOpacity, vm.MaterialGlow, vm.MaterialIndex));
         vm.MaterialThickness = 12;
         Assert.Equal(Preset(vm, "自定义"), vm.MaterialIndex);
         vm.MaterialGlow = 0;
@@ -195,7 +195,7 @@ public sealed class SceneMaterialTests : IDisposable
     {
         AppearanceViewModel vm = await LoadAsync(("scene_theme", "cards"));
         vm.Select(new(CanvasElement.Panel));
-        Assert.Equal(new[] { "候选卡片", "输入码底板" }, vm.MaterialSlotNames);
+        Assert.Equal(new[] { "候选卡片", "拼音串背景" }, vm.MaterialSlotNames);
         Assert.True(vm.HasMaterialSlots && vm.MaterialSlotIndex == 0);
         // 看一眼、控件回传原值，不另存
         vm.MaterialSlotIndex = 1;
@@ -261,7 +261,7 @@ public sealed class SceneMaterialTests : IDisposable
         vm.HasHeaderBoard = true;
         vm.HasPanelBoard = false;
         Assert.Equal((1, 1), (Doc(vm).MaterialNumber("item", "opacity"), Doc(vm).MaterialNumber("header", "opacity")));
-        Assert.Equal(new[] { "候选卡片", "输入码底板" }, vm.MaterialSlotNames);
+        Assert.Equal(new[] { "候选卡片", "拼音串背景" }, vm.MaterialSlotNames);
         vm.MaterialSlotIndex = 0;
         Assert.False(vm.MaterialHasOwnColor);     // 卡片用配色里的底板颜色
         vm.HasPanelBoard = true;
@@ -330,14 +330,14 @@ public sealed class SceneMaterialTests : IDisposable
 
         vm.NewScene();
         vm.Select(new(CanvasElement.Panel));
-        Assert.Equal(("整块底板", "无", "1 px"), (vm.BoardsSummary, vm.TextureSummary, vm.OutlineSummary));
+        Assert.Equal(("整体背景", "无", "1 px"), (vm.BoardsSummary, vm.TextureSummary, vm.OutlineSummary));
         changed.Clear();
         vm.HasHeaderBoard = true;
         vm.MaterialSlotIndex = 0;
         vm.MaterialHasGradient = true;
         vm.MaterialHasDots = true;
         vm.OutlineWidth = 1.25;
-        Assert.Equal(("整块底板、输入码底板", "渐变、点阵", "1.25 px"), (vm.BoardsSummary, vm.TextureSummary, vm.OutlineSummary));
+        Assert.Equal(("整体背景、拼音串背景", "渐变、点阵", "1.25 px"), (vm.BoardsSummary, vm.TextureSummary, vm.OutlineSummary));
         vm.AddPart(ScenePartKind.Halo);
         Assert.Equal("无", vm.PartMotionSummary);
         vm.PartPulses = true;

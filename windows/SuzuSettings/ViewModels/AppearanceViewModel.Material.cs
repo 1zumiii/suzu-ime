@@ -13,12 +13,12 @@ public sealed partial class AppearanceViewModel
 
     private static readonly MaterialPreset[] MaterialPresets =
     {
-        new("平光", 1, 0, 0),
+        new("哑光", 1, 0, 0),
         new("磨砂玻璃", 0.42, 5, 0.35),
         new("玻璃", 0.12, 6, 0, Opacity: 0.7),
         new("纸", 0.95, 1.5, 0.8),
         new("金属", 0.25, 4, 0.1, Metal: 1),
-        new("发光", 0.35, 9, 0, Glow: 1.1),
+        new("自发光", 0.35, 9, 0, Glow: 1.1),
     };
 
     private const string CustomMaterial = "自定义";
@@ -29,7 +29,7 @@ public sealed partial class AppearanceViewModel
 
     private static readonly (string Slot, string Name)[] PanelSlots =
     {
-        (SceneDocument.Panel, "整块底板"), (SceneDocument.Item, "候选卡片"), (SceneDocument.Header, "输入码底板"),
+        (SceneDocument.Panel, "整体背景"), (SceneDocument.Item, "候选卡片"), (SceneDocument.Header, "拼音串背景"),
     };
 
     /// <summary>选中“底板”时在改哪一块；当前场景没有这一块时用第一块有的。</summary>
@@ -97,7 +97,7 @@ public sealed partial class AppearanceViewModel
         set => SetBoard(SceneDocument.Header, value);
     }
 
-    public string BoardsSummary => Listed((HasPanelBoard, "整块底板"), (HasItemBoard, "候选卡片"), (HasHeaderBoard, "输入码底板"));
+    public string BoardsSummary => Listed((HasPanelBoard, "整体背景"), (HasItemBoard, "候选卡片"), (HasHeaderBoard, "拼音串背景"));
 
     private void SetBoard(string slot, bool on)
     {

@@ -38,7 +38,7 @@ struct StudioStage: View {
         .overlay(alignment: .topTrailing) {
             HudPill(dark: dark) {
                 Menu {
-                    Button("适合窗口") { canvas.fit() }
+                    Button("适应窗口") { canvas.fit() }
                     Divider()
                     ForEach([0.5, 1, 1.5, 2, 3, 4], id: \.self) { z in
                         Button("\(Int(z * 100))%") { canvas.setZoom(z) }
@@ -48,23 +48,23 @@ struct StudioStage: View {
                 }
                 .fixedSize()
                 .help("画布缩放")
-                Button { canvas.fit() } label: { Label("适合窗口", systemImage: "arrow.up.left.and.down.right.magnifyingglass") }
-                    .help("适合窗口（⌘0）")
+                Button { canvas.fit() } label: { Label("适应窗口", systemImage: "arrow.up.left.and.down.right.magnifyingglass") }
+                    .help("适应窗口（⌘0）")
                 Menu {
-                    Picker("画布底色", selection: $backdrop) {
+                    Picker("画布背景", selection: $backdrop) {
                         ForEach(PreviewBackdrop.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.inline)
                 } label: {
-                    Label("画布底色", systemImage: "circle.lefthalf.filled")
+                    Label("画布背景", systemImage: "circle.lefthalf.filled")
                 }
                 .fixedSize()
-                .help("画布底色，只影响预览")
+                .help("画布背景，仅影响预览")
             }
             .padding(10)
         }
         .overlay(alignment: .bottomLeading) {
-            Text("点选编辑 · 连点选下一层 · 滚轮缩放 · 拖空白处平移")
+            Text("单击选中 · 再次单击选中下层 · 滚轮缩放 · 拖动空白处平移")
                 .font(.caption)
                 .foregroundStyle(dark ? Color.white.opacity(0.5) : Color.black.opacity(0.45))
                 .padding(.horizontal, 12)

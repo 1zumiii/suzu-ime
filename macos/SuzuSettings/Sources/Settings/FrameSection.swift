@@ -7,14 +7,14 @@ extension AppearanceForm {
         Section {
             VStack(spacing: 12) {
                 HStack {
-                    Text("导入方式")
+                    Text("类型")
                     Spacer()
-                    Picker("导入方式", selection: Binding(
+                    Picker("类型", selection: Binding(
                         get: { SkinFrameMode(rawValue: options.frameMode) ?? .whole },
                         set: { v in store.updateAppearance { $0.frameMode = v.rawValue }; store.reloadFramePreview() }
                     )) {
-                        Text("整张图").tag(SkinFrameMode.whole)
-                        Text("分块").tag(SkinFrameMode.pieces)
+                        Text("九宫格").tag(SkinFrameMode.whole)
+                        Text("分块拼接").tag(SkinFrameMode.pieces)
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
@@ -40,7 +40,7 @@ extension AppearanceForm {
                     ))
                 }
                 if !store.skinFrame.isEmpty {
-                    LabeledContent("分割线") {
+                    LabeledContent("切片位置") {
                         HStack(spacing: 8) {
                             if store.skinBusy { ProgressView().controlSize(.small) }
                             Text(options.framePixelated ? String(localized: "像素画") : String(localized: "图片"))
@@ -53,7 +53,7 @@ extension AppearanceForm {
                     sliceRow(String(localized: "距右侧"), \.frameSliceRight)
                     sliceRow(String(localized: "距底部"), \.frameSliceBottom)
                     sliceRow(String(localized: "距左侧"), \.frameSliceLeft)
-                    Picker("铺设方式", selection: Binding(
+                    Picker("边缘填充", selection: Binding(
                         get: { SkinFrameEdge(rawValue: options.frameEdge) ?? .tile },
                         set: { v in store.updateAppearance { $0.frameEdge = v.rawValue } }
                     )) {
@@ -189,9 +189,9 @@ extension AppearanceForm {
         let part = options.partOptions[piece.rawValue] ?? FramePart()
         if !piece.isCorner {
             HStack {
-                Text("铺设方式")
+                Text("边缘填充")
                 Spacer(minLength: 8)
-                Picker("铺设方式", selection: Binding(
+                Picker("边缘填充", selection: Binding(
                     get: { part.edge },
                     set: { v in store.updatePart(piece) { $0.edge = v } }
                 )) {
@@ -210,8 +210,8 @@ extension AppearanceForm {
                   range: part.pixelated ? 1...8 : 50...400, step: part.pixelated ? 1 : 5,
                   unit: part.pixelated ? "×" : "%", compact: true)
             .id("scale-\(piece.rawValue)-\(part.pixelated)")
-        offsetRow(piece, String(localized: "水平偏移"), \.x)
-        offsetRow(piece, String(localized: "垂直偏移"), \.y)
+        offsetRow(piece, String(localized: "X 偏移"), \.x)
+        offsetRow(piece, String(localized: "Y 偏移"), \.y)
     }
 
     @ViewBuilder

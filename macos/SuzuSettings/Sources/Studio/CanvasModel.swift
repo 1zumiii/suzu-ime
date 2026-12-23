@@ -9,6 +9,16 @@ enum CanvasTarget: Hashable, Sendable {
     var part: ScenePartID? { if case .part(let p) = self { p } else { nil } }
     var isLight: Bool { part?.kind == .light }
 
+    /// 可以平移的文字用哪一组偏移。两种候选文字共用一组，注释带着标记一起动
+    var offsetKeys: (x: WritableKeyPath<AppearanceSettings, Double?>, y: WritableKeyPath<AppearanceSettings, Double?>)? {
+        switch self {
+        case .label: (\.labelOffsetX, \.labelOffsetY)
+        case .text, .highlightText: (\.textOffsetX, \.textOffsetY)
+        case .comment: (\.commentOffsetX, \.commentOffsetY)
+        default: nil
+        }
+    }
+
     /// 引擎给的编号（suzu::render::HitKind）对应的元素。Mac 的提示行没有单独的设置，归到底板
     init?(native kind: Int32) {
         switch kind {

@@ -8,10 +8,10 @@
     <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch"
                     IsEnabled="{x:Bind ViewModel.DecorationEditable, Mode=OneWay}">
         <StackPanel Spacing="10">
-            <ui:SettingRow Title="导入方式">
+            <ui:SettingRow Title="类型">
                 <ComboBox SelectedIndex="{x:Bind ViewModel.FrameModeIndex, Mode=TwoWay}">
-                    <ComboBoxItem Content="整张图" />
-                    <ComboBoxItem Content="分块" />
+                    <ComboBoxItem Content="九宫格" />
+                    <ComboBoxItem Content="分块拼接" />
                 </ComboBox>
             </ui:SettingRow>
 
@@ -35,14 +35,14 @@
                     </ui:SettingRow>
                 </StackPanel>
                 <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowFrameControls), Mode=OneWay}">
-                    <ui:SettingRow Title="分割线">
+                    <ui:SettingRow Title="切片位置">
                         <Button Content="自动识别" Click="AutoSlices_Click" />
                     </ui:SettingRow>
                     <ui:SliderRow Title="距顶部" Minimum="0" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.FrameSliceTop, Mode=TwoWay}" />
                     <ui:SliderRow Title="距右侧" Minimum="0" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.FrameSliceRight, Mode=TwoWay}" />
                     <ui:SliderRow Title="距底部" Minimum="0" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.FrameSliceBottom, Mode=TwoWay}" />
                     <ui:SliderRow Title="距左侧" Minimum="0" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.FrameSliceLeft, Mode=TwoWay}" />
-                    <ui:SettingRow Title="铺设方式">
+                    <ui:SettingRow Title="边缘填充">
                         <ComboBox SelectedIndex="{x:Bind ViewModel.FrameEdgeIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="平铺" />
                             <ComboBoxItem Content="拉伸" />
@@ -94,7 +94,7 @@
                     </StackPanel>
                 </ui:SettingRow>
                 <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SelectedPieceExists), Mode=OneWay}">
-                    <ui:SettingRow Title="铺设方式" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowPieceEdge), Mode=OneWay}">
+                    <ui:SettingRow Title="边缘填充" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowPieceEdge), Mode=OneWay}">
                         <ComboBox SelectedIndex="{x:Bind ViewModel.PieceEdgeIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="平铺" />
                             <ComboBoxItem Content="拉伸" />
@@ -106,8 +106,8 @@
                                   Step="{x:Bind ViewModel.PieceScaleStep, Mode=OneWay}"
                                   Unit="{x:Bind ViewModel.PieceScaleUnit, Mode=OneWay}"
                                   Value="{x:Bind ViewModel.PieceScale, Mode=TwoWay}" />
-                    <ui:SliderRow Title="水平偏移" Minimum="-64" Maximum="64" Step="0.5" Unit="px" Value="{x:Bind ViewModel.PieceX, Mode=TwoWay}" />
-                    <ui:SliderRow Title="垂直偏移" Minimum="-64" Maximum="64" Step="0.5" Unit="px" Value="{x:Bind ViewModel.PieceY, Mode=TwoWay}" />
+                    <ui:SliderRow Title="X 偏移" Minimum="-64" Maximum="64" Step="0.5" Unit="px" Value="{x:Bind ViewModel.PieceX, Mode=TwoWay}" />
+                    <ui:SliderRow Title="Y 偏移" Minimum="-64" Maximum="64" Step="0.5" Unit="px" Value="{x:Bind ViewModel.PieceY, Mode=TwoWay}" />
                     <ui:SettingRow Title="去除纯色背景">
                         <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PieceRemoveBackground, Mode=TwoWay}" />
                     </ui:SettingRow>

@@ -4,7 +4,7 @@ import SwiftUI
 extension AppearanceForm {
     /// AI 标志（◇、❖）的颜色和位置
     var badgeGroup: some View {
-        fold(String(localized: "AI 标志")) {
+        fold(String(localized: "AI 标记")) {
             Group {
                 if studio.editable {
                     ColorRow(title: String(localized: "颜色"), hex: studio.markerColor, opacity: false) { studio.setMarkerColor($0) }
@@ -13,8 +13,8 @@ extension AppearanceForm {
                           value: Binding(get: { (store.appearance.badgeScale * 100).rounded() },
                                          set: { v in store.updateAppearance { $0.badgeScale = v / 100 } }),
                           range: 50...200, step: 5, unit: "%")
-                valueRow(String(localized: "水平偏移"), \.badgeOffsetX, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
-                valueRow(String(localized: "垂直偏移"), \.badgeOffsetY, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
+                valueRow(String(localized: "X 偏移"), \.badgeOffsetX, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
+                valueRow(String(localized: "Y 偏移"), \.badgeOffsetY, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
             }
             .disabled(!options.showModelBadge)
             Text("◇ 表示 AI 模型参与，❖ 表示语法模型参与。")
@@ -36,10 +36,10 @@ extension AppearanceForm {
             }
             if options.shadowMode == PanelShadowMode.custom.rawValue {
                 colorRow(String(localized: "阴影颜色"), hex: \.shadowColorHex)
-                valueRow(String(localized: "大小"), \.shadowSpread, range: AppearanceSettings.shadowSpreadRange)
+                valueRow(String(localized: "扩展"), \.shadowSpread, range: AppearanceSettings.shadowSpreadRange)
                 valueRow(String(localized: "模糊"), \.shadowRadius, range: AppearanceSettings.shadowRadiusRange)
-                valueRow(String(localized: "水平偏移"), \.shadowOffsetX, range: AppearanceSettings.shadowOffsetRange)
-                valueRow(String(localized: "垂直偏移"), \.shadowOffsetY, range: AppearanceSettings.shadowOffsetRange)
+                valueRow(String(localized: "X 偏移"), \.shadowOffsetX, range: AppearanceSettings.shadowOffsetRange)
+                valueRow(String(localized: "Y 偏移"), \.shadowOffsetY, range: AppearanceSettings.shadowOffsetRange)
             }
         }
     }
@@ -53,10 +53,10 @@ extension AppearanceForm {
             ))
             if options.highlightShadow {
                 colorRow(String(localized: "阴影颜色"), hex: \.highlightShadowColorHex)
-                valueRow(String(localized: "大小"), \.highlightShadowSpread, range: AppearanceSettings.shadowSpreadRange)
+                valueRow(String(localized: "扩展"), \.highlightShadowSpread, range: AppearanceSettings.shadowSpreadRange)
                 valueRow(String(localized: "模糊"), \.highlightShadowRadius, range: AppearanceSettings.shadowRadiusRange)
-                valueRow(String(localized: "水平偏移"), \.highlightShadowOffsetX, range: AppearanceSettings.shadowOffsetRange)
-                valueRow(String(localized: "垂直偏移"), \.highlightShadowOffsetY, range: AppearanceSettings.shadowOffsetRange)
+                valueRow(String(localized: "X 偏移"), \.highlightShadowOffsetX, range: AppearanceSettings.shadowOffsetRange)
+                valueRow(String(localized: "Y 偏移"), \.highlightShadowOffsetY, range: AppearanceSettings.shadowOffsetRange)
             }
         }
     }

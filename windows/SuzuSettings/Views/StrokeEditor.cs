@@ -47,15 +47,15 @@ public sealed class StrokeEditor : UserControl
             grid.Children.Add(button);
             _cells[i] = button;
         }
-        var bar = new Button { Content = "左侧短竖条", Padding = new Thickness(10, 4, 10, 4), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right };
+        var bar = new Button { Content = "左侧强调条", Padding = new Thickness(10, 4, 10, 4), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right };
         bar.Click += (_, _) => Model?.LeftBar();
 
         _details.Children.Add(grid);
         _details.Children.Add(_width);
         _details.Children.Add(_span);
-        _details.Children.Add(new SettingRow { Title = "圆头", Control = _round });
+        _details.Children.Add(new SettingRow { Title = "圆头端点", Control = _round });
         var all = new StackPanel { Spacing = 11 };
-        all.Children.Add(new SettingRow { Title = "分别设置边和角", Control = _segmented });
+        all.Children.Add(new SettingRow { Title = "独立设置边角", Control = _segmented });
         all.Children.Add(_details);
         all.Children.Add(bar);
         Content = all;
