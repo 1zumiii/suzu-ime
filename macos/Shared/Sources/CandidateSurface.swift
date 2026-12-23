@@ -22,6 +22,7 @@ final class CandidateSurface: NSView {
         let box: CGSize
         let canvas: CGRect
         let usesScene: Bool
+        var flat = false       // 极简模板没有阴影
     }
 
     var onPresent: ((Presented) -> Void)?
@@ -60,8 +61,11 @@ final class CandidateSurface: NSView {
     private let sceneLayer = CALayer()
     private let shadowLayer = CALayer()
     private let body = CALayer()             // 候选框本体。底色画在子图层上，由它统一裁一次圆角：
-    private let base = CALayer()             // 底色直接画在 body 上时，与背景图各自的半透明圆角边缘叠加，角上会透出一圈底色
+    private let base = CAGradientLayer()     // 底色直接画在 body 上时，与背景图各自的半透明圆角边缘叠加，角上会透出一圈底色
     private let art = CALayer()
+    private let sheen = CAGradientLayer()    // 玻璃高光：上半截的反光和一圈内描边
+    private let sheenShade = CAGradientLayer()   // 浅色底上看不出白光，往下逐渐压暗来衬出反光
+    private let sheenEdge = CALayer()
     private let highlightShadow = CALayer()
     private let content = CALayer()
     private let highlightBorder = CAShapeLayer()
@@ -76,10 +80,15 @@ final class CandidateSurface: NSView {
         layerContentsRedrawPolicy = .never
         guard let layer else { return }
         for l in [sceneLayer, shadowLayer, body] { layer.addSublayer(l) }
-        for l in [base, art, highlightShadow, content, highlightBorder, border] { body.addSublayer(l) }
+        for l in [base, art, sheen, sheenShade, sheenEdge, highlightShadow, content, highlightBorder, border] { body.addSublayer(l) }
         sceneLayer.magnificationFilter = .nearest
         content.magnificationFilter = .nearest
         border.fillRule = .evenOdd
+        sheen.colors = [CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 52 / 255), CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0)]
+        sheen.startPoint = CGPoint(x: 0.5, y: 1); sheen.endPoint = CGPoint(x: 0.5, y: 0)
+        sheenShade.colors = [CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0), CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 36 / 255)]
+        sheenShade.startPoint = CGPoint(x: 0.5, y: 1); sheenShade.endPoint = CGPoint(x: 0.5, y: 0)
+        sheenEdge.borderColor = CGColor(srgbRed: 0.82, green: 0.92, blue: 1, alpha: 0.28)
         widgetView.wantsLayer = true
         addSubview(frameView)
         addSubview(widgetView)
@@ -130,7 +139,6 @@ final class CandidateSurface: NSView {
 
     private func applyChrome() {
         withoutActions {
-            base.backgroundColor = AppearanceSettings.nsColor(hex: settings.panelBackgroundHex, fallback: .white).cgColor
             border.fillColor = AppearanceSettings.nsColor(hex: settings.borderColorHex, fallback: .lightGray).cgColor
             highlightBorder.fillColor = AppearanceSettings.nsColor(hex: settings.highlightStrokeHex, fallback: .controlAccentColor).cgColor
             frameView.pieces = decorations.frame
@@ -310,7 +318,10 @@ final class CandidateSurface: NSView {
         let box = CGRect(origin: .zero, size: size)
         let usesScene = sceneImage != nil
         let hasRows = !layout.isNotice
-        let radius = layout.isNotice ? CandidateTypesetter.noticeRadius : CGFloat(settings.cornerRadius)
+        let radius = layout.isNotice ? CandidateTypesetter.noticeRadius : layout.panel.radius / s
+        let flat = !usesScene && hasRows && layout.panel.flat
+        let gradient = hasRows ? PanelGradient(from: settings.panelBackgroundHex, to: settings.panelGradientEndHex,
+                                               angle: settings.panelGradientAngle ?? AppearanceSettings.panelGradientAngleDefault) : nil
 
         // 各部分的范围，都以候选框左下角为原点
         let framed = hasRows && !decorations.frame.isEmpty
@@ -323,7 +334,7 @@ final class CandidateSurface: NSView {
         var canvas = frameRect.union(widgetRect ?? box)
         let panelShadow = PanelShadow(hex: settings.shadowColorHex, radius: settings.shadowRadius, spread: settings.shadowSpread,
                                       x: settings.shadowOffsetX, y: settings.shadowOffsetY)
-        let customShadow = !usesScene && settings.shadowMode == PanelShadowMode.custom.rawValue && panelShadow.color.alphaComponent > 0
+        let customShadow = !usesScene && !flat && settings.shadowMode == PanelShadowMode.custom.rawValue && panelShadow.color.alphaComponent > 0
         if customShadow { canvas = canvas.union(panelShadow.extent(of: box)).integral }
         var sceneRect = CGRect.zero
         if let sceneImage {
@@ -355,21 +366,38 @@ final class CandidateSurface: NSView {
 
             base.isHidden = usesScene
             base.frame = box
+            base.opacity = hasRows ? Float(layout.panel.opacity) : 1
+            base.colors = gradient.map { [$0.from.cgColor, $0.to.cgColor] }
+            if let ends = gradient?.ends { base.startPoint = ends.start; base.endPoint = ends.end }
+            // 有渐变时不再垫底色，否则半透明的颜色会叠两遍
+            base.backgroundColor = gradient == nil ? AppearanceSettings.nsColor(hex: settings.panelBackgroundHex, fallback: .white).cgColor : nil
             art.isHidden = usesScene || decorations.background == nil
             art.frame = box
             if !art.isHidden {
                 SkinBackground.layout(decorations.background, in: art, size: size, style: SkinBackground.Style(settings), scale: s)
             }
 
+            sheen.isHidden = usesScene || !hasRows || settings.glassSheen != true
+            sheenEdge.isHidden = sheen.isHidden
+            sheenShade.isHidden = sheen.isHidden || !settings.lightPanel
+            if !sheen.isHidden {
+                let h = size.height * 0.48
+                sheen.frame = CGRect(x: 0, y: size.height - h, width: size.width, height: h)
+                sheenShade.frame = CGRect(x: 0, y: 0, width: size.width, height: size.height - h)
+                sheenEdge.frame = box.insetBy(dx: 0.5 / s, dy: 0.5 / s)
+                sheenEdge.cornerRadius = max(0, radius - 0.5 / s)
+                sheenEdge.borderWidth = 1 / s
+            }
+
             highlightShadow.isHidden = true
             highlightBorder.isHidden = true
             if !usesScene, let h = layout.highlight, h.rect.width > 0 {
                 let rect = CGRect(x: h.rect.minX / s, y: size.height - h.rect.maxY / s, width: h.rect.width / s, height: h.rect.height / s)
-                if settings.highlightShadow {
+                if settings.highlightShadow, !flat {
                     highlightShadow.frame = rect
                     PanelShadow(hex: settings.highlightShadowColorHex, radius: settings.highlightShadowRadius, spread: settings.highlightShadowSpread,
                                 x: settings.highlightShadowOffsetX, y: settings.highlightShadowOffsetY)
-                        .apply(to: highlightShadow, size: rect.size, cornerRadius: CGFloat(settings.cornerRadius))
+                        .apply(to: highlightShadow, size: rect.size, cornerRadius: h.radius / s)
                     highlightShadow.isHidden = false
                 }
                 // 选中框自己的圆角（h.radius 是像素），描边贴着它的内侧
@@ -384,7 +412,7 @@ final class CandidateSurface: NSView {
             content.contents = image
             content.frame = box.insetBy(dx: -CGFloat(margin) / s, dy: -CGFloat(margin) / s)
 
-            border.isHidden = usesScene || layout.isNotice
+            border.isHidden = usesScene || layout.isNotice || flat
             border.frame = box
             border.contentsScale = s
             border.path = border.isHidden ? nil : PanelBorder.path(size: size, radius: radius, insets: settings, flipped: false)
@@ -395,7 +423,7 @@ final class CandidateSurface: NSView {
             widgetView.isHidden = widgetRect == nil
             if let widgetRect { widgetView.frame = place(widgetRect) }
 
-            onPresent?(Presented(box: size, canvas: canvas, usesScene: usesScene))
+            onPresent?(Presented(box: size, canvas: canvas, usesScene: usesScene, flat: flat))
         }
         updateTimer()
         updateElements(layout, box: place(box))

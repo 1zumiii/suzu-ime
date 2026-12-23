@@ -31,12 +31,23 @@ struct CandidateLayout: @unchecked Sendable {
         var rect = CGRect.zero     // 分成两份的各占哪里，点选用
     }
     enum Part { case comment, marker }
-    struct Highlight { let rect: CGRect; let radius: CGFloat; let color: NSColor }
+    struct Highlight {
+        let rect: CGRect; let radius: CGFloat; let color: NSColor
+        var gradient: PanelGradient?
+        var sheen = false
+        var gloss = false        // 上半截的反光，浅色底上才有
+    }
+    /// 底板。圆角为像素，由排版模板决定；flat 为极简模板，不画描边和阴影
+    struct Panel { var radius: CGFloat; var opacity: CGFloat = 1; var flat = false }
+    /// 独立卡片模板里没选中的候选
+    struct Card { let rect: CGRect; let radius: CGFloat; let color: NSColor; let lineWidth: CGFloat? }
 
     let scale: CGFloat
     let size: CGSize               // 候选框大小
     let texts: [Text]
     let highlight: Highlight?
+    var panel = Panel(radius: 0)
+    var cards: [Card] = []
     let viewport: CGRect
     let rowsWidth: CGFloat
     let cells: [CGRect]
@@ -46,6 +57,34 @@ struct CandidateLayout: @unchecked Sendable {
     /// 翻页格的宽度和两格的间距（pt）。箭头变大时格子一起变大
     struct Pager { var cell: CGFloat = 12; var spacing: CGFloat = 2 }
     var pointSize: CGSize { CGSize(width: size.width / scale, height: size.height / scale) }
+}
+
+/// 两个颜色的线性渐变。角度 0 向右、90 向下，两端落在矩形边上，与 Windows 一致
+struct PanelGradient {
+    let from: NSColor, to: NSColor
+    let angle: Double
+
+    init(from: NSColor, to: NSColor, angle: Double) { self.from = from; self.to = to; self.angle = angle }
+
+    init?(from: String, to: String?, angle: Double) {
+        guard let to else { return nil }
+        let start = AppearanceSettings.nsColor(hex: from, fallback: .white)
+        self.init(from: start, to: AppearanceSettings.nsColor(hex: to, fallback: start), angle: angle)
+    }
+
+    /// 起点和终点，单位坐标，y 向上
+    var ends: (start: CGPoint, end: CGPoint) {
+        let a = angle * .pi / 180, x = cos(a) / 2, y = sin(a) / 2
+        return (CGPoint(x: 0.5 - x, y: 0.5 + y), CGPoint(x: 0.5 + x, y: 0.5 - y))
+    }
+
+    /// 填满当前的裁切范围；r 的 y 向上
+    func fill(_ r: CGRect, in ctx: CGContext) {
+        guard let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [from.cgColor, to.cgColor] as CFArray, locations: nil) else { return }
+        let e = ends
+        func at(_ p: CGPoint) -> CGPoint { CGPoint(x: r.minX + p.x * r.width, y: r.minY + p.y * r.height) }
+        ctx.drawLinearGradient(g, start: at(e.start), end: at(e.end), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    }
 }
 
 /// 核心排版结果的副本，场景渲染和点选用
@@ -82,6 +121,7 @@ struct CandidateStyle: @unchecked Sendable {
         suzu_render_default_config(&c)
         c.show_comment = 1; c.comment_verbatim = 1
         c.show_pager = s.showPagination ? 1 : 0
+        c.template_kind = CandidateTemplate(rawValue: s.renderTemplate ?? "")?.kind ?? 0
         c.shadow_mode = 0; c.border_width_pt = 0; c.decorations_enabled = 0   // 这几样由 CandidateSurface 的图层画
         c.font_size_pt = Float(s.fontSize)
         c.label_font_size_pt = Float(s.labelFontSize)
@@ -241,10 +281,21 @@ final class CandidateTypesetter {
 
         var texts: [CandidateLayout.Text] = []
         var highlight: CandidateLayout.Highlight?
+        var panel = CandidateLayout.Panel(radius: CGFloat(s.cornerRadius) * scale, flat: c.template_kind == CandidateTemplate.minimalInline.kind)
+        var cards: [CandidateLayout.Card] = []
         let textPool = UnsafeRawBufferPointer(start: view.text_pool, count: view.text_pool_len)
         for cmd in UnsafeBufferPointer(start: view.commands, count: view.command_count) {
-            if cmd.kind == 0, cmd.layer == 3, cmd.selected != 0 {
-                highlight = .init(rect: CGRect(cmd.rect), radius: CGFloat(cmd.radius), color: NSColor(cmd.color))
+            if cmd.kind == 0, cmd.layer == 1 {
+                panel.radius = CGFloat(cmd.radius); panel.opacity = CGFloat(cmd.opacity)
+            } else if cmd.kind == 0, cmd.layer == 3, cmd.selected != 0 {
+                highlight = .init(rect: CGRect(cmd.rect), radius: CGFloat(cmd.radius), color: NSColor(cmd.color),
+                                  gradient: PanelGradient(from: s.highlightBackgroundHex, to: s.highlightGradientEndHex, angle: s.highlightGradientAngle ?? 0),
+                                  sheen: s.glassSheen == true, gloss: s.glassSheen == true && s.lightPanel && !panel.flat)
+            } else if cmd.kind <= 1, cmd.layer == 3 {
+                let color = NSColor(cmd.color)
+                cards.append(.init(rect: CGRect(cmd.rect), radius: CGFloat(cmd.radius),
+                                   color: color.withAlphaComponent(color.alphaComponent * CGFloat(cmd.opacity)),
+                                   lineWidth: cmd.kind == 1 ? CGFloat(cmd.stroke_width) : nil))
             }
             guard cmd.kind == 2 else { continue }
             let string = String(decoding: textPool[Int(cmd.text_offset)..<Int(cmd.text_offset + cmd.text_length)], as: UTF8.self)
@@ -279,7 +330,7 @@ final class CandidateTypesetter {
                 .marker, CGRect(x: rect.minX + cut + dx, y: rect.minY + dy - CGFloat(own.badgeOffsetY) * scale, width: rect.width - cut, height: rect.height))
         }
         return CandidateLayout(scale: scale, size: CGSize(width: Int(view.panel_w), height: Int(view.panel_h)), texts: texts,
-                               highlight: highlight, viewport: CGRect(view.viewport), rowsWidth: CGFloat(view.rows_w),
+                               highlight: highlight, panel: panel, cards: cards, viewport: CGRect(view.viewport), rowsWidth: CGFloat(view.rows_w),
                                cells: UnsafeBufferPointer(start: view.cells, count: view.cell_count).map { CGRect($0) },
                                list: RenderList(list), isNotice: false, pager: style.pager)
     }
@@ -373,13 +424,47 @@ extension CandidateLayout {
         else { return nil }
         ctx.translateBy(x: CGFloat(margin), y: CGFloat(margin))
         func flip(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: size.height - r.maxY, width: r.width, height: r.height) }
-        if scene == nil, let highlight, highlight.rect.width > 0 {
-            let r = min(highlight.radius, highlight.rect.width / 2, highlight.rect.height / 2)
+        func rounded(_ rect: CGRect, _ radius: CGFloat) -> CGPath {
+            let r = max(0, min(radius, rect.width / 2, rect.height / 2))
+            return CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
+        }
+        if scene == nil {
             ctx.saveGState()
             ctx.clip(to: flip(viewport))
-            ctx.addPath(CGPath(roundedRect: flip(highlight.rect), cornerWidth: r, cornerHeight: r, transform: nil))
-            ctx.setFillColor(highlight.color.cgColor)
-            ctx.fillPath()
+            for c in cards where c.rect.width > 0 && c.rect.height > 0 {
+                ctx.addPath(rounded(flip(c.rect), c.radius))
+                if let w = c.lineWidth {
+                    ctx.setStrokeColor(c.color.cgColor); ctx.setLineWidth(w); ctx.strokePath()
+                } else {
+                    ctx.setFillColor(c.color.cgColor); ctx.fillPath()
+                }
+            }
+            if let highlight, highlight.rect.width > 0 {
+                let rect = flip(highlight.rect)
+                ctx.addPath(rounded(rect, highlight.radius))
+                if let gradient = highlight.gradient {
+                    ctx.saveGState()
+                    ctx.clip()
+                    gradient.fill(rect, in: ctx)
+                    ctx.restoreGState()
+                } else {
+                    ctx.setFillColor(highlight.color.cgColor)
+                    ctx.fillPath()
+                }
+                if highlight.gloss {
+                    let half = CGRect(x: rect.minX, y: rect.maxY - rect.height * 0.48, width: rect.width, height: rect.height * 0.48)
+                    ctx.saveGState()
+                    ctx.addPath(rounded(rect, highlight.radius)); ctx.clip()
+                    ctx.clip(to: half)
+                    PanelGradient(from: NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 110 / 255),
+                                  to: NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0), angle: 90).fill(half, in: ctx)
+                    ctx.restoreGState()
+                }
+                if highlight.sheen, rect.width > 2, rect.height > 2 {
+                    ctx.addPath(rounded(rect.insetBy(dx: 0.75, dy: 0.75), highlight.radius - 0.75))
+                    ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.42)); ctx.setLineWidth(1); ctx.strokePath()
+                }
+            }
             ctx.restoreGState()
         }
         let clip = flip(viewport).insetBy(dx: 0, dy: CGFloat(-margin))

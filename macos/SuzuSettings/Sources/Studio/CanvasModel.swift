@@ -24,9 +24,10 @@ enum CanvasTarget: Hashable, Sendable {
     /// 没有单独设时跟随别处的几项，“重置”清掉它们
     var ownNumbers: [WritableKeyPath<AppearanceSettings, Double?>] {
         let own: [WritableKeyPath<AppearanceSettings, Double?>] = switch self {
-        case .panel: [\.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom, \.panelPaddingLeft, \.panelMinWidth, \.panelMaxWidth]
+        case .panel: [\.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom, \.panelPaddingLeft, \.panelMinWidth, \.panelMaxWidth,
+                 \.panelGradientAngle]
         case .overall: [\.itemPaddingLeft, \.itemPaddingRight]
-        case .highlight: [\.highlightHeight, \.highlightCornerRadius]
+        case .highlight: [\.highlightHeight, \.highlightCornerRadius, \.highlightGradientAngle]
         case .highlightText: [\.highlightFontSize]
         case .label: [\.labelSpacing]
         case .comment: [\.commentFontSize, \.commentFontWeight, \.commentSpacing]
@@ -38,6 +39,9 @@ enum CanvasTarget: Hashable, Sendable {
 
     var ownStrings: [WritableKeyPath<AppearanceSettings, String?>] {
         switch self {
+        case .overall: [\.renderTemplate]
+        case .panel: [\.panelGradientEndHex]
+        case .highlight: [\.highlightGradientEndHex]
         case .label: [\.labelFontFamily, \.highlightLabelColorHex]
         case .comment: [\.commentFontFamily, \.highlightCommentColorHex]
         case .marker: [\.markerColorHex, \.highlightMarkerColorHex]

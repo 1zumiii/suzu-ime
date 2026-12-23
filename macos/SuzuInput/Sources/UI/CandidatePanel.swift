@@ -122,7 +122,7 @@ final class CandidatePanel: NSPanel {
         let window = frame.canvas.offsetBy(dx: box.minX, dy: box.minY)
         let reshaped = self.frame.size != window.size
         if self.frame != window { setFrame(window, display: false) }
-        let shadow = !frame.usesScene && surface.settings.shadowMode == PanelShadowMode.system.rawValue
+        let shadow = !frame.usesScene && !frame.flat && surface.settings.shadowMode == PanelShadowMode.system.rawValue
         if hasShadow != shadow { hasShadow = shadow }
         if !isVisible { orderFrontRegardless() }
         if surface.page == nil { clicks.orderOut(nil) } else { clicks.cover(box, level: nextLevel) }

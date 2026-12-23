@@ -17,6 +17,13 @@ enum SkinFrameEdge: String, Codable, CaseIterable, Sendable {
     case tile, stretch   // 平铺、拉伸
 }
 
+/// 候选框的排版模板，rawValue 存进外观文件。顺序同 SuzuRenderBuildConfig.template_kind
+enum CandidateTemplate: String, CaseIterable, Sendable {
+    case classic, pill, cardGrid = "card_grid", minimalInline = "minimal_inline"
+
+    var kind: UInt8 { UInt8(Self.allCases.firstIndex(of: self)!) }
+}
+
 /// 八块边框的位置，rawValue 存进外观文件
 enum FramePiece: String, CaseIterable, Sendable {
     case topLeft, top, topRight, left, right, bottomLeft, bottom, bottomRight
@@ -196,6 +203,31 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var highlightLabelColorHex: String?
     var highlightCommentColorHex: String?
     var highlightMarkerColorHex: String?
+    // 排版模板、渐变和玻璃高光。渐变从背景颜色到 GradientEnd，角度 0 向右、90 向下；没设结束颜色就是纯色
+    var renderTemplate: String?
+    var panelGradientEndHex: String?
+    var panelGradientAngle: Double?
+    var highlightGradientEndHex: String?
+    var highlightGradientAngle: Double?
+    var glassSheen: Bool?
+    // Mac 用不到的设置：候选不换行，也没有拼音行和 AI 状态。读入后原样留着，外观包再带回 Windows 时不丢
+    var lineSpacing: Double?
+    var preeditFontSize: Double?
+    var preeditFontWeight: Double?
+    var preeditOffsetX: Double?
+    var preeditOffsetY: Double?
+    var preeditSpacing: Double?
+    var preeditPaddingX: Double?
+    var preeditHeight: Double?
+    var aiBadgeFontSize: Double?
+    var aiBadgeFontWeight: Double?
+    var aiBadgeOffsetX: Double?
+    var aiBadgeOffsetY: Double?
+    var aiBadgeSpacing: Double?
+    var preeditFontFamily: String?
+    var preeditColorHex: String?
+    var aiBadgeFontFamily: String?
+    var aiBadgeColorHex: String?
     /// 标记的上下平移，写法与其他文字的偏移一致
     var badgeShiftY: Double? {
         get { badgeOffsetY == 0 ? nil : badgeOffsetY }
@@ -209,6 +241,13 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     static let panelMinWidthRange: ClosedRange<Double> = 40...800
     static let panelMaxWidthRange: ClosedRange<Double> = 200...1600
     static let badgeStrokeRange: ClosedRange<Double> = 0.5...3
+    /// 底色较亮：玻璃高光换成浅色底的画法，与 Windows 一致
+    var lightPanel: Bool {
+        guard let c = Self.nsColor(hex: panelBackgroundHex, fallback: .white).usingColorSpace(.sRGB) else { return true }
+        return 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.6
+    }
+    static let gradientAngleRange: ClosedRange<Double> = -360...360
+    static let panelGradientAngleDefault = 135.0
 
     // 场景主题：不含扩展名的文件名，空字符串为不用场景（见 SceneThemes.swift）。启用后背景图、描边和阴影由场景决定。
     // sceneCustomColors 打开时用上面的配色代替场景自己的颜色；其余三项是倍数，1 为主题原样。键名与 Windows 外观包一致
@@ -351,6 +390,14 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.panelMaxWidth, &panelMaxWidth); read(.labelFontFamily, &labelFontFamily); read(.commentFontFamily, &commentFontFamily)
         read(.pagerFontFamily, &pagerFontFamily); read(.markerColorHex, &markerColorHex); read(.highlightLabelColorHex, &highlightLabelColorHex)
         read(.highlightCommentColorHex, &highlightCommentColorHex); read(.highlightMarkerColorHex, &highlightMarkerColorHex)
+        read(.renderTemplate, &renderTemplate); read(.panelGradientEndHex, &panelGradientEndHex); read(.panelGradientAngle, &panelGradientAngle)
+        read(.highlightGradientEndHex, &highlightGradientEndHex); read(.highlightGradientAngle, &highlightGradientAngle); read(.glassSheen, &glassSheen)
+        read(.lineSpacing, &lineSpacing); read(.preeditFontSize, &preeditFontSize); read(.preeditFontWeight, &preeditFontWeight)
+        read(.preeditOffsetX, &preeditOffsetX); read(.preeditOffsetY, &preeditOffsetY); read(.preeditSpacing, &preeditSpacing)
+        read(.preeditPaddingX, &preeditPaddingX); read(.preeditHeight, &preeditHeight); read(.aiBadgeFontSize, &aiBadgeFontSize)
+        read(.aiBadgeFontWeight, &aiBadgeFontWeight); read(.aiBadgeOffsetX, &aiBadgeOffsetX); read(.aiBadgeOffsetY, &aiBadgeOffsetY)
+        read(.aiBadgeSpacing, &aiBadgeSpacing); read(.preeditFontFamily, &preeditFontFamily); read(.preeditColorHex, &preeditColorHex)
+        read(.aiBadgeFontFamily, &aiBadgeFontFamily); read(.aiBadgeColorHex, &aiBadgeColorHex)
         read(.badgeOffsetX, &badgeOffsetX); read(.badgeOffsetY, &badgeOffsetY); read(.badgeScale, &badgeScale)
         read(.shadowSpread, &shadowSpread); read(.highlightShadowSpread, &highlightShadowSpread)
         read(.sceneTheme, &sceneTheme); read(.sceneCustomColors, &sceneCustomColors)
@@ -519,7 +566,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
             c[keyPath: kp] = c[keyPath: kp].clamped(to: Self.shadowOffsetRange)
         }
         for kp in [\AppearanceSettings.labelOffsetX, \.labelOffsetY, \.textOffsetX, \.textOffsetY, \.commentOffsetX, \.commentOffsetY,
-                   \.badgeShiftX, \.pagerOffsetX, \.pagerOffsetY] {
+                   \.badgeShiftX, \.pagerOffsetX, \.pagerOffsetY, \.preeditOffsetX, \.preeditOffsetY, \.aiBadgeOffsetX, \.aiBadgeOffsetY] {
             let v = (c[keyPath: kp] ?? 0).clamped(to: Self.textOffsetRange)
             c[keyPath: kp] = v == 0 ? nil : v
         }
@@ -530,18 +577,25 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
                 c[keyPath: kp] = !v.isFinite || follows(v) ? nil : v.clamped(to: range)
             }
         }
-        own([\.highlightFontSize, \.commentFontSize], Self.ownSizeRange) { $0 <= 0 }
-        own([\.commentFontWeight], 100...900) { $0 <= 0 }
+        own([\.highlightFontSize, \.commentFontSize, \.preeditFontSize, \.aiBadgeFontSize], Self.ownSizeRange) { $0 <= 0 }
+        own([\.commentFontWeight, \.preeditFontWeight, \.aiBadgeFontWeight], 100...900) { $0 <= 0 }
         own([\.highlightHeight], Self.highlightHeightRange) { $0 <= 0 }
         own([\.panelMinWidth], Self.panelMinWidthRange) { $0 <= 0 }
         own([\.panelMaxWidth], Self.panelMaxWidthRange) { $0 <= 0 }
         own([\.badgeStroke], Self.badgeStrokeRange) { $0 == 1 }
-        own([\.labelSpacing, \.commentSpacing], Self.ownSpacingRange) { $0 < 0 }
+        own([\.labelSpacing, \.commentSpacing, \.lineSpacing, \.preeditSpacing], Self.ownSpacingRange) { $0 < 0 }
         own([\.highlightCornerRadius], Self.ownSpacingRange) { $0 < 0 }
         own([\.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom, \.panelPaddingLeft, \.itemPaddingLeft, \.itemPaddingRight],
             Self.ownPaddingRange) { $0 < 0 }
+        own([\.preeditPaddingX, \.aiBadgeSpacing], Self.ownPaddingRange) { $0 < 0 }
+        own([\.preeditHeight], 16...60) { $0 <= 0 }
+        own([\.panelGradientAngle], Self.gradientAngleRange) { $0 == Self.panelGradientAngleDefault }
+        own([\.highlightGradientAngle], Self.gradientAngleRange) { $0 == 0 }
+        if c.glassSheen == false { c.glassSheen = nil }
+        if CandidateTemplate(rawValue: c.renderTemplate ?? "") ?? .classic == .classic { c.renderTemplate = nil }
         for kp in [\AppearanceSettings.labelFontFamily, \.commentFontFamily, \.pagerFontFamily, \.markerColorHex,
-                   \.highlightLabelColorHex, \.highlightCommentColorHex, \.highlightMarkerColorHex] where c[keyPath: kp]?.isEmpty == true {
+                   \.highlightLabelColorHex, \.highlightCommentColorHex, \.highlightMarkerColorHex, \.panelGradientEndHex, \.highlightGradientEndHex,
+                   \.preeditFontFamily, \.preeditColorHex, \.aiBadgeFontFamily, \.aiBadgeColorHex] where c[keyPath: kp]?.isEmpty == true {
             c[keyPath: kp] = nil
         }
         c.badgeOffsetX = c.badgeOffsetX.clamped(to: Self.badgeOffsetRange)
@@ -774,6 +828,29 @@ struct BasicStyle: Codable, Equatable, Sendable {
     var highlightLabelColorHex: String?
     var highlightCommentColorHex: String?
     var highlightMarkerColorHex: String?
+    var renderTemplate: String?
+    var panelGradientEndHex: String?
+    var panelGradientAngle: Double?
+    var highlightGradientEndHex: String?
+    var highlightGradientAngle: Double?
+    var glassSheen: Bool?
+    var lineSpacing: Double?
+    var preeditFontSize: Double?
+    var preeditFontWeight: Double?
+    var preeditOffsetX: Double?
+    var preeditOffsetY: Double?
+    var preeditSpacing: Double?
+    var preeditPaddingX: Double?
+    var preeditHeight: Double?
+    var aiBadgeFontSize: Double?
+    var aiBadgeFontWeight: Double?
+    var aiBadgeOffsetX: Double?
+    var aiBadgeOffsetY: Double?
+    var aiBadgeSpacing: Double?
+    var preeditFontFamily: String?
+    var preeditColorHex: String?
+    var aiBadgeFontFamily: String?
+    var aiBadgeColorHex: String?
     var badgeOffsetX: Double
     var badgeOffsetY: Double
     var badgeScale: Double
@@ -827,6 +904,14 @@ struct BasicStyle: Codable, Equatable, Sendable {
         panelMaxWidth = s.panelMaxWidth; labelFontFamily = s.labelFontFamily; commentFontFamily = s.commentFontFamily
         pagerFontFamily = s.pagerFontFamily; markerColorHex = s.markerColorHex; highlightLabelColorHex = s.highlightLabelColorHex
         highlightCommentColorHex = s.highlightCommentColorHex; highlightMarkerColorHex = s.highlightMarkerColorHex
+        renderTemplate = s.renderTemplate; panelGradientEndHex = s.panelGradientEndHex; panelGradientAngle = s.panelGradientAngle
+        highlightGradientEndHex = s.highlightGradientEndHex; highlightGradientAngle = s.highlightGradientAngle; glassSheen = s.glassSheen
+        lineSpacing = s.lineSpacing; preeditFontSize = s.preeditFontSize; preeditFontWeight = s.preeditFontWeight
+        preeditOffsetX = s.preeditOffsetX; preeditOffsetY = s.preeditOffsetY; preeditSpacing = s.preeditSpacing
+        preeditPaddingX = s.preeditPaddingX; preeditHeight = s.preeditHeight; aiBadgeFontSize = s.aiBadgeFontSize
+        aiBadgeFontWeight = s.aiBadgeFontWeight; aiBadgeOffsetX = s.aiBadgeOffsetX; aiBadgeOffsetY = s.aiBadgeOffsetY
+        aiBadgeSpacing = s.aiBadgeSpacing; preeditFontFamily = s.preeditFontFamily; preeditColorHex = s.preeditColorHex
+        aiBadgeFontFamily = s.aiBadgeFontFamily; aiBadgeColorHex = s.aiBadgeColorHex
         badgeOffsetX = s.badgeOffsetX; badgeOffsetY = s.badgeOffsetY; badgeScale = s.badgeScale
         shadowSpread = s.shadowSpread; highlightShadowSpread = s.highlightShadowSpread
         sceneTheme = s.sceneTheme; sceneCustomColors = s.sceneCustomColors
@@ -880,6 +965,14 @@ struct BasicStyle: Codable, Equatable, Sendable {
         s.panelMaxWidth = panelMaxWidth; s.labelFontFamily = labelFontFamily; s.commentFontFamily = commentFontFamily
         s.pagerFontFamily = pagerFontFamily; s.markerColorHex = markerColorHex; s.highlightLabelColorHex = highlightLabelColorHex
         s.highlightCommentColorHex = highlightCommentColorHex; s.highlightMarkerColorHex = highlightMarkerColorHex
+        s.renderTemplate = renderTemplate; s.panelGradientEndHex = panelGradientEndHex; s.panelGradientAngle = panelGradientAngle
+        s.highlightGradientEndHex = highlightGradientEndHex; s.highlightGradientAngle = highlightGradientAngle; s.glassSheen = glassSheen
+        s.lineSpacing = lineSpacing; s.preeditFontSize = preeditFontSize; s.preeditFontWeight = preeditFontWeight
+        s.preeditOffsetX = preeditOffsetX; s.preeditOffsetY = preeditOffsetY; s.preeditSpacing = preeditSpacing
+        s.preeditPaddingX = preeditPaddingX; s.preeditHeight = preeditHeight; s.aiBadgeFontSize = aiBadgeFontSize
+        s.aiBadgeFontWeight = aiBadgeFontWeight; s.aiBadgeOffsetX = aiBadgeOffsetX; s.aiBadgeOffsetY = aiBadgeOffsetY
+        s.aiBadgeSpacing = aiBadgeSpacing; s.preeditFontFamily = preeditFontFamily; s.preeditColorHex = preeditColorHex
+        s.aiBadgeFontFamily = aiBadgeFontFamily; s.aiBadgeColorHex = aiBadgeColorHex
         s.badgeOffsetX = badgeOffsetX; s.badgeOffsetY = badgeOffsetY; s.badgeScale = badgeScale
         s.shadowSpread = shadowSpread; s.highlightShadowSpread = highlightShadowSpread
         s.sceneTheme = sceneTheme; s.sceneCustomColors = sceneCustomColors

@@ -34,6 +34,16 @@ enum SkinChecks {
         var swapped = AppearanceSettings()
         BasicStyle(own).apply(to: &swapped)
         try check(swapped.commentFontSize == 8 && swapped.panelPaddingLeft == 0 && swapped.highlightLabelColorHex == "#112233", "element styles belong to the basic style")
+        // Windows 外观包里的键 Mac 都要认，读入再写出不丢；默认值不写出
+        let windows = ##"{"renderTemplate":"pill","panelGradientEndHex":"#112233","panelGradientAngle":90,"highlightGradientEndHex":"#445566","highlightGradientAngle":45,"glassSheen":true,"lineSpacing":4,"preeditFontFamily":"A","preeditFontSize":12,"preeditFontWeight":500,"preeditColorHex":"#010203","preeditOffsetX":1,"preeditOffsetY":2,"preeditSpacing":3,"preeditPaddingX":5,"preeditHeight":20,"aiBadgeFontFamily":"B","aiBadgeFontSize":13,"aiBadgeFontWeight":600,"aiBadgeColorHex":"#040506","aiBadgeOffsetX":-1,"aiBadgeOffsetY":-2,"aiBadgeSpacing":6}"##
+        let kept = try JSONDecoder().decode(AppearanceSettings.self, from: Data(windows.utf8)).clamped()
+        var through = AppearanceSettings()
+        BasicStyle(kept).apply(to: &through)
+        let wanted = try JSONSerialization.jsonObject(with: Data(windows.utf8)) as? [String: Any] ?? [:]
+        let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(through)) as? [String: Any] ?? [:]
+        try check(wanted.count == 23 && wanted.allSatisfy { ($0.value as? NSObject) == (written[$0.key] as? NSObject) }, "Windows appearance keys survive")
+        let plain = try JSONDecoder().decode(AppearanceSettings.self, from: Data(#"{"renderTemplate":"classic","panelGradientEndHex":"","panelGradientAngle":135,"highlightGradientAngle":0,"glassSheen":false,"aiBadgeColorHex":""}"#.utf8)).clamped()
+        try check(plain == AppearanceSettings(), "default gradient and template stay sparse")
         let moved = BadgeGlyph.attributed(" 注 ◇", font: font, color: .black, offset: CGPoint(x: 3, y: -2))
         let ns = moved.string as NSString
         let at = ns.range(of: "\u{FFFC}").location

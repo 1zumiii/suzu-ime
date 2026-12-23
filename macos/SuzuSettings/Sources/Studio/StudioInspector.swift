@@ -69,7 +69,7 @@ struct AppearanceForm: View {
             case .frame: decorSwitch; frameSection
             }
             if let k = selected.offsetKeys { placement(k.x, k.y) }
-            if !selected.ownNumbers.isEmpty { OwnReset(store: store, target: selected) }
+            if !selected.ownNumbers.isEmpty { OwnReset(store: store, target: selected, sceneOff: sceneOff) }
             if studio.recolored, [.panel, .highlight, .text, .highlightText, .label, .comment, .marker, .pager].contains(selected) {
                 Section { Button("重置为场景配色") { studio.resetColors() } }
             }
@@ -128,6 +128,18 @@ struct AppearanceForm: View {
             valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...14)
         }
         Section("排版与间距") {
+            // 场景指定了版式时以场景的为准
+            if sceneOff || studio.layoutTemplate.isEmpty {
+                Picker("版式", selection: Binding(
+                    get: { store.appearance.renderTemplate ?? CandidateTemplate.classic.rawValue },
+                    set: { v in store.updateAppearance { $0.renderTemplate = v == CandidateTemplate.classic.rawValue ? nil : v } }
+                )) {
+                    Text("常规").tag(CandidateTemplate.classic.rawValue)
+                    Text("胶囊").tag(CandidateTemplate.pill.rawValue)
+                    Text("独立卡片").tag(CandidateTemplate.cardGrid.rawValue)
+                    Text("极简").tag(CandidateTemplate.minimalInline.rawValue)
+                }
+            }
             valueRow(String(localized: "行高"), \.itemHeight, range: 18...38)
             valueRow(String(localized: "候选间距"), \.itemSpacing, range: 0...12)
             valueRow(String(localized: "条目水平内边距"), \.itemPaddingX, range: 4...24)
@@ -194,6 +206,10 @@ struct AppearanceForm: View {
                 ownRow(String(localized: "最大宽度"), \.panelMaxWidth, AppearanceSettings.panelMaxWidthRange, step: 10) { _ in AppearanceSettings.panelMaxWidthRange.upperBound }
             }
             if sceneOff {
+                Toggle("玻璃高光", isOn: Binding(get: { store.appearance.glassSheen == true },
+                                             set: { v in store.updateAppearance { $0.glassSheen = v ? true : nil } }))
+                gradientGroup(\.panelBackgroundHex, end: \.panelGradientEndHex, angle: \.panelGradientAngle,
+                              default: AppearanceSettings.panelGradientAngleDefault)
                 borderGroup
                 panelShadowGroup
             }
@@ -225,6 +241,7 @@ struct AppearanceForm: View {
             ownRow(String(localized: "高度"), \.highlightHeight, AppearanceSettings.highlightHeightRange) { $0.itemHeight }
             ownRow(String(localized: "圆角半径"), \.highlightCornerRadius, AppearanceSettings.ownSpacingRange) { $0.cornerRadius }
             if sceneOff {
+                gradientGroup(\.highlightBackgroundHex, end: \.highlightGradientEndHex, angle: \.highlightGradientAngle, default: 0)
                 highlightBorderGroup
                 highlightShadowGroup
             }
@@ -321,6 +338,20 @@ struct AppearanceForm: View {
                 colorRow(String(localized: "颜色"), hex: \.pagerColorHex)
             }
             .disabled(!options.showPagination)
+        }
+    }
+
+    /// 从背景颜色渐变到结束颜色，没设结束颜色就是纯色
+    private func gradientGroup(_ from: WritableKeyPath<AppearanceSettings, String>, end: SceneStudio.OwnColorKey,
+                               angle: WritableKeyPath<AppearanceSettings, Double?>, default standard: Double) -> some View {
+        fold(String(localized: "渐变"), store.appearance[keyPath: end] == nil ? "" : String(localized: "已修改")) {
+            ownColor(String(localized: "结束颜色"), end) { studio.color(from) }
+            if store.appearance[keyPath: end] != nil {
+                sliderRow(title: String(localized: "渐变角度"),
+                          value: Binding(get: { let v = store.appearance[keyPath: angle] ?? standard; return v < 0 ? v + 360 : v },
+                                         set: { v in store.updateAppearance { $0[keyPath: angle] = v == standard ? nil : v } }),
+                          range: 0...360, step: 5, unit: "°")
+            }
         }
     }
 
@@ -845,23 +876,47 @@ private struct OwnFont: View {
     }
 }
 
-/// 选中元素里单独设过的几项全部回到跟随
+/// 选中元素这一页全部回到默认或跟随
 private struct OwnReset: View {
     @ObservedObject var store: SettingsStore
     let target: CanvasTarget
+    let sceneOff: Bool
 
     var body: some View {
-        let a = store.appearance
-        if target.ownNumbers.contains(where: { a[keyPath: $0] != nil }) || target.ownStrings.contains(where: { a[keyPath: $0] != nil }) {
+        if reset(store.appearance) != store.appearance {
             Section {
-                Button("全部重置") {
-                    store.updateAppearance { s in
-                        for k in target.ownNumbers { s[keyPath: k] = nil }
-                        for k in target.ownStrings { s[keyPath: k] = nil }
-                    }
-                }
+                Button("全部重置") { store.updateAppearance { $0 = reset($0) } }
             }
         }
+    }
+
+    /// 背景颜色没有默认值可回，保留。使用场景时描边和阴影由场景决定，不动
+    private func reset(_ a: AppearanceSettings) -> AppearanceSettings {
+        var s = a
+        for k in target.ownNumbers { s[keyPath: k] = nil }
+        for k in target.ownStrings { s[keyPath: k] = nil }
+        let d = AppearanceSettings()
+        if target == .panel { s.cornerRadius = d.cornerRadius }
+        guard sceneOff else { return s }
+        if target == .panel {
+            s.glassSheen = nil
+            s.borderColorHex = d.borderColorHex; s.borderPerSide = false
+            for k in [\AppearanceSettings.borderWidth, \.borderTop, \.borderRight, \.borderBottom, \.borderLeft] { s[keyPath: k] = 0 }
+            s.borderSegmented = nil; s.borderRoundCaps = nil
+            for k in [\AppearanceSettings.borderCornerTopLeft, \.borderCornerTopRight, \.borderCornerBottomRight, \.borderCornerBottomLeft,
+                      \.borderSpanTop, \.borderSpanRight, \.borderSpanBottom, \.borderSpanLeft] { s[keyPath: k] = nil }
+            s.shadowMode = d.shadowMode; s.shadowColorHex = d.shadowColorHex; s.shadowRadius = d.shadowRadius; s.shadowSpread = d.shadowSpread
+            s.shadowOffsetX = d.shadowOffsetX; s.shadowOffsetY = d.shadowOffsetY
+        } else if target == .highlight {
+            s.highlightBorderColorHex = nil; s.highlightBorderSegmented = nil; s.highlightBorderRoundCaps = nil
+            for k in [\AppearanceSettings.highlightBorderWidth, \.highlightBorderTop, \.highlightBorderRight, \.highlightBorderBottom, \.highlightBorderLeft,
+                      \.highlightBorderCornerTopLeft, \.highlightBorderCornerTopRight, \.highlightBorderCornerBottomRight, \.highlightBorderCornerBottomLeft,
+                      \.highlightBorderSpanTop, \.highlightBorderSpanRight, \.highlightBorderSpanBottom, \.highlightBorderSpanLeft] { s[keyPath: k] = nil }
+            s.highlightShadow = d.highlightShadow; s.highlightShadowColorHex = d.highlightShadowColorHex
+            s.highlightShadowRadius = d.highlightShadowRadius; s.highlightShadowSpread = d.highlightShadowSpread
+            s.highlightShadowOffsetX = d.highlightShadowOffsetX; s.highlightShadowOffsetY = d.highlightShadowOffsetY
+        }
+        return s
     }
 }
 
