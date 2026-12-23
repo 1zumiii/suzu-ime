@@ -13,8 +13,12 @@
 ;   下载失败可以重试或跳过，不影响安装结果。已有的模型不再列出下载。
 
 Unicode true
-SetCompressor /SOLID lzma
-SetCompressorDictSize 64
+!ifdef DEV
+  SetCompress off  ; 本机试装用，见 build_installer.ps1 -Dev
+!else
+  SetCompressor /SOLID lzma
+  SetCompressorDictSize 64
+!endif
 RequestExecutionLevel admin
 ManifestDPIAware true
 
