@@ -52,7 +52,7 @@ macos/scripts/install_dev.sh              # 签名后装到 ~/Library/Input Meth
 升级时输入法进程不退出，在进程内换上新版输入核心，已打开的应用不用重开。
 
 - 输入法从 `~/Library/Application Support/Suzu/runtime/<版本>/` 加载核心和内置方案。这个目录是应用包的 APFS 克隆，安装器改应用包时不影响正在运行的版本。
-- 安装包的 postinstall 通知正在运行的进程换核心。进程在没有组字时换上新核心。新核心启动失败时，退回旧版本。
+- 安装包的 postinstall 先为新版建好词库索引，再通知正在运行的进程换核心。进程在没有组字时换上新核心。新核心启动失败时，退回旧版本。
 - 核心只依赖系统库（构建时由 `scripts/stamp_build_identity.sh` 核对），新旧两版在同一进程里互不影响。
 - 以下情况改为结束进程，系统在下次使用时启动新版：
   - 输入法前端与核心或方案数据的约定有不兼容的改动。这时把 `CMakeLists.txt` 里的 `SUZU_FRONTEND_ABI` 加 1。

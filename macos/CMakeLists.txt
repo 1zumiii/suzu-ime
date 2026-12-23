@@ -266,7 +266,8 @@ add_custom_command(TARGET SuzuSettings POST_BUILD
     "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/zh-Hans.lproj/")
 
 # 输入源工具（注册、启用、回读、切换），不包成 .app，运行时 Dock 里不出现图标。
-add_executable(suzu-input-source InputSourceTool/main.swift InputSourceTool/SandboxInputSourceCache.swift)
+add_executable(suzu-input-source InputSourceTool/main.swift InputSourceTool/SandboxInputSourceCache.swift
+  InputSourceTool/IndexPrebuilder.swift SuzuInput/Sources/Core/CoreRuntime.swift)
 set_target_properties(suzu-input-source PROPERTIES Swift_LANGUAGE_VERSION 6)
 target_compile_options(suzu-input-source PRIVATE "-target" "${_swift_target}")
 target_link_libraries(suzu-input-source PRIVATE "-framework Carbon")
@@ -387,6 +388,8 @@ if(SUZU_MAC_FRONTEND_TESTS)
     Tests/UpdateHandoffChecks.swift
     Shared/Sources/UpdateHandoff.swift
     InputSourceTool/SandboxInputSourceCache.swift
+    InputSourceTool/IndexPrebuilder.swift
+    Tests/IndexChecks.swift
     ${SUZU_SHARED_SOURCES})
   set_target_properties(SuzuFrontendChecks PROPERTIES
     Swift_LANGUAGE_VERSION 6

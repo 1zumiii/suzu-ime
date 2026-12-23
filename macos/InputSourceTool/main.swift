@@ -5,6 +5,7 @@
 // 输入模式的 kTISPropertyInputSourceIsEnabled 不可信：Info.plist 带 tsInputModeDefaultStateKey 时它恒为 true。
 // macOS 26.5 起 TISEnableInputSource 对输入模式返回 noErr 却不写启用列表（rime/squirrel#1212），这里如实记录结果。
 // 安装包不下载模型。首次安装结束时打开设置引导，由引导完成添加输入法、辅助功能和下载模型。
+// prebuild-index 在换上新版之前建好它的词库索引（见 IndexPrebuilder）。
 // install-launcher 把设置启动器复制到 /Applications（不可写时用 ~/Applications），没有输入框聚焦时也能从 Spotlight 打开设置。
 import Carbon
 import CoreServices
@@ -22,13 +23,21 @@ enum InstallerTasks {
         case "enabled": return InputSourceInstaller.isListedAsEnabled(modeID: InputSourceInstaller().modeID) ? 0 : 1
         case "select-if-requested": return InputSourceInstaller().selectIfRequestedByInstaller() ? 0 : 1
         case "install-launcher": return LauncherInstaller().install()
+        case "prebuild-index": return prebuildIndex()
         default:
-            fputs("用法：suzu-input-source install | finish | enabled | select-if-requested | install-launcher\n", stderr)
+            fputs("用法：suzu-input-source install | finish | enabled | select-if-requested | install-launcher | prebuild-index\n", stderr)
             return 2
         }
     }
 
     private static let logger = Logger(subsystem: "izumiii.suzu.settings", category: "installer")
+
+    private static func prebuildIndex() -> Int32 {
+        let installer = InputSourceInstaller(), begin = Date()
+        let failure = IndexPrebuilder.run(bundleURL: installer.bundleURL, userDataDir: InputSourceInstaller.userDataDir)
+        log("prebuild index: \(failure ?? "ready") after \(Int(Date().timeIntervalSince(begin) * 1000)) ms")
+        return failure == nil ? 0 : 1
+    }
 
     /// 安装脚本里的输出进 /var/log/install.log，设置引导里的进统一日志。
     static func log(_ message: String) {
@@ -45,6 +54,10 @@ struct InputSourceInstaller {
     static let firstEnableMarker = ".installer-first-enable"
     /// 首次安装时留给设置引导：用户添加输入法后切换到 Suzu，只用一次。
     static let selectMarker = ".installer-select"
+
+    static var userDataDir: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Suzu", isDirectory: true)
+    }
 
     let bundleURL: URL
     let modeID: String
@@ -64,8 +77,7 @@ struct InputSourceInstaller {
         let info = Bundle(url: bundleURL)?.infoDictionary
         let modes = (info?["ComponentInputModeDict"] as? [String: Any])?["tsVisibleInputModeOrderedArrayKey"] as? [String]
         modeID = modes?.first ?? "izumiii.suzu.inputmethod.Suzu.Hans"
-        let userDataDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Suzu", isDirectory: true)
+        let userDataDir = Self.userDataDir
         firstEnableURL = userDataDir.appendingPathComponent(Self.firstEnableMarker)
         selectURL = userDataDir.appendingPathComponent(Self.selectMarker)
         introURL = userDataDir.appendingPathComponent(".intro-inference-seen")

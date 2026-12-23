@@ -51,6 +51,8 @@ bool write_file(const std::string & path, const std::string & text) {
     return false;
 }
 
+std::string index_dir(const std::string & user_dir) { return (fs::u8path(user_dir) / "suzu" / "index").u8string(); }
+
 std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::string & shared_dir, Overrides how,
                                     std::vector<config::Source> * watch, std::vector<std::string> * notes, std::string * err) {
     // 先找 first，再找 second
@@ -93,7 +95,8 @@ std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::str
     std::vector<std::string> files = session::dictionary_files(a->dict, first, second, &seen);
     for (const auto & pack : config->get_list("translator/packs"))      // 用户导入的词库
         for (auto & f : session::dictionary_files(pack, first, second, &seen)) files.push_back(std::move(f));
-    const std::string cache = (fs::u8path(user_dir) / "suzu" / "index").u8string();
+    const std::string cache = index_dir(user_dir);
+    const CacheUse use(&a->indexes);
     a->words = WordIndex::load(files, cache, err);
     if (!a->words) return nullptr;
 

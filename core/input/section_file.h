@@ -53,9 +53,23 @@ void set_source_alias(const std::string & from, const std::string & to);
 bool make_cache_dir(const CacheName & c);
 void drop_stale(const CacheName & c);       // 删同一组来源的旧文件；还被占用的下次再删
 
+// 存在期间，记下本线程用到的缓存文件名
+class CacheUse {
+public:
+    explicit CacheUse(std::vector<std::string> * names);
+    ~CacheUse();
+    CacheUse(const CacheUse &) = delete;
+    CacheUse & operator=(const CacheUse &) = delete;
+    static void note(const CacheName & c);
+private:
+    std::vector<std::string> * outer_;
+};
+void drop_unused(const std::string & dir, const std::vector<std::string> & used);   // 删掉 used 以外的缓存文件
+
 // 有对得上的缓存就映射，没有就编译、写入并映射。写不了时用内存里的那份。open(路径) 与 build() 返回 shared_ptr<const T>
 template <class T, class Open, class Build>
 std::shared_ptr<const T> load_cached(const CacheName & c, Open && open, Build && build) {
+    CacheUse::note(c);
     if (std::shared_ptr<const T> x = open(c.path())) return x;
     std::shared_ptr<const T> built = build();
     if (!built) return nullptr;

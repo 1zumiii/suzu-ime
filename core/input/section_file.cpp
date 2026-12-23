@@ -2,11 +2,13 @@
 
 #include "input/flush_file.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <system_error>
+#include <utility>
 
 #ifdef _WIN32
 #include <process.h>
@@ -156,13 +158,28 @@ bool make_cache_dir(const CacheName & c) {
     return !ec;
 }
 
-void drop_stale(const CacheName & c) {
+namespace {
+thread_local std::vector<std::string> * used_names = nullptr;
+
+template <class Drop> void drop_files(const std::string & dir, Drop && drop) {
     std::error_code ec;
-    for (fs::directory_iterator it(fs::u8path(c.dir), ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string n = it->path().filename().u8string();
+    for (fs::directory_iterator it(fs::u8path(dir), ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code ignored;
-        if (n != c.name && n.compare(0, c.prefix.size(), c.prefix) == 0 && it->path().extension() == ".bin") fs::remove(it->path(), ignored);
+        if (it->path().extension() == ".bin" && drop(it->path().filename().u8string())) fs::remove(it->path(), ignored);
     }
+}
+}
+
+void drop_stale(const CacheName & c) {
+    drop_files(c.dir, [&](const std::string & n) { return n != c.name && n.compare(0, c.prefix.size(), c.prefix) == 0; });
+}
+
+CacheUse::CacheUse(std::vector<std::string> * names) : outer_(std::exchange(used_names, names)) {}
+CacheUse::~CacheUse() { used_names = outer_; }
+void CacheUse::note(const CacheName & c) { if (used_names) used_names->push_back(c.name); }
+
+void drop_unused(const std::string & dir, const std::vector<std::string> & used) {
+    drop_files(dir, [&](const std::string & n) { return std::find(used.begin(), used.end(), n) == used.end(); });
 }
 
 }  // namespace suzu::input

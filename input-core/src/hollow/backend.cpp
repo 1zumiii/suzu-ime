@@ -174,6 +174,7 @@ void prepare(RimeCoreState * st) {
         watch.insert(watch.end(), more.begin(), more.end());
         builtin = a != nullptr;
     }
+    const std::vector<std::string> indexes = a && !builtin ? a->indexes : std::vector<std::string>();
     // 旧用户词库只在换上引擎时导入，所以也要看着：从别的输入法迁移过来的词不必重启就能用
     if (a) for (const std::string & name : {a->dict, a->english})
         if (!name.empty()) watch.push_back(config::stat_source((std::filesystem::u8path(ud) / std::filesystem::u8path(name + ".userdb") / "CURRENT").u8string()));
@@ -207,7 +208,9 @@ void prepare(RimeCoreState * st) {
         }
         if (b.rejected && !b.again && st->core->events) st->core->events->post(SUZU_EVENT_DEPLOY_FAILED, nullptr, err);
         if (!b.stopping) adopt_locked(st);
+        if (b.rejected || b.stopping) return;
     }
+    if (!indexes.empty()) platform_index_ready(index_dir(ud), indexes);
 }
 
 // 停在没有组字的时候看一眼文件有没有变，最多每秒一次。持有 rime_mu

@@ -25,7 +25,7 @@ struct FrontendChecks {
         try termination(shared: shared, user: root.appendingPathComponent("signal"))
         try migration(in: root)
         try updater(in: root)
-        try coreSwap(shared: shared, in: root)
+        try coreSwap(shared: shared, in: root); try indexPrebuild(shared: shared, in: root)
         print("Passed: key translation, panel geometry, skins, UTF-16 and host actions, host text estimates, caret tracking, Rime paging and commit, SIGTERM, migration, updater, core swap")
     }
 

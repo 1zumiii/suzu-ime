@@ -37,7 +37,9 @@ struct Assets {
     std::vector<std::pair<std::string, bool>> old_kept;        // 旧引擎记在 user.yaml 里的值
     std::vector<std::string> options_all;                      // 方案里出现的全部开关
     std::string yaml;                                          // 合并后的方案
+    std::vector<std::string> indexes;                          // 用到的索引文件名
 };
+std::string index_dir(const std::string & user_dir);
 // 用户目录里的文件用到什么程度
 enum class Overrides {
     All,             // 与内置同名的文件以用户目录的为准

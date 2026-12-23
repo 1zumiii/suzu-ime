@@ -170,6 +170,19 @@ int main(int argc, char ** argv) {
         auto c = WordIndex::load(files, cache.u8string(), &err);
         CHECK(c && c->mapped() && get(file) == good);
     }
+    {   // 只留用到的，别的文件不动
+        std::vector<std::string> used;
+        {
+            const suzu::input::CacheUse use(&used);
+            WordIndex::load(files, cache.u8string(), &err);
+        }
+        WordIndex::load({dict.u8string()}, cache.u8string(), &err);
+        put(cache / "generation", "1");
+        CHECK(used.size() == 1 && used[0] == file.filename().u8string());
+        suzu::input::drop_unused(cache.u8string(), used);
+        CHECK(fs::exists(file) && fs::exists(cache / "generation") && bins(cache) == 1);
+        fs::remove(cache / "generation");
+    }
     put(dir / "占位", "");
     auto c = WordIndex::load(files, (dir / "占位").u8string(), &err);          // 写不了缓存：用内存里的
     CHECK(c && !c->mapped() && all(*c, {"zhong"}) == "忠9999 种700 重700 中500 ");

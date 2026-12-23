@@ -95,6 +95,7 @@ rm -rf "$BACKUP_APP"
 
 echo "[4/4] 换核心或结束旧进程（不切换输入源，不手动 open）..."
 killall SuzuSettings 2>/dev/null || true
+"$DST_APP/Contents/Helpers/suzu-input-source" prebuild-index || true
 # 与正式版 postinstall 相同：能换核心就不结束进程；前端有改动时有序重启；读不到构建身份时不动进程
 "$SCRIPT_DIR/stop_or_swap.sh"
 # 与正式版 postinstall 相同：把设置启动器放进“应用程序”

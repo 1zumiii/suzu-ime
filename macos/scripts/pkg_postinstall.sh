@@ -3,6 +3,8 @@
 DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$DIR/pkg_location.sh" || { echo "Suzu installer: 没有登录的用户，跳过注册"; exit 0; }
 
+# 旧版还在运行时先建好新版的词库索引，建不成也照常安装
+run "$TOOL" prebuild-index || true
 # 先请正在运行的输入法进程在进程内换核心，换不了才结束进程
 run /bin/bash -s < "$DIR/stop_or_swap.sh"
 run /usr/bin/killall SuzuSettings 2>/dev/null || true
