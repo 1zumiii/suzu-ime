@@ -122,10 +122,10 @@ jobs:
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $out = cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && dumpbin /headers tmp\build-win-x64\SuzuTIP\SuzuTIP.dll && dumpbin /exports tmp\build-win-x64\SuzuTIP\SuzuTIP.dll && dumpbin /dependents tmp\build-win-x64\SuzuTIP\SuzuTIP.dll"
+          $out = cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && dumpbin /headers tmp\build-win-x64\SuzuTIP\SuzuTIP.dll && dumpbin /exports tmp\build-win-x64\SuzuTIP\SuzuTIP.dll && dumpbin /dependents tmp\build-win-x64\SuzuTIP\SuzuTIP.dll && dumpbin /headers tmp\build-win-x64\SuzuTIP\SuzuTipCore.dll && dumpbin /exports tmp\build-win-x64\SuzuTIP\SuzuTipCore.dll && dumpbin /dependents tmp\build-win-x64\SuzuTIP\SuzuTipCore.dll"
           $text = $out -join "`n"
           if ($text -notmatch "8664 machine \(x64\)") { throw "Expected x64 PE header" }
-          foreach ($sym in @("DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer")) {
+          foreach ($sym in @("DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer", "SuzuTipCoreGetApi")) {
             if ($text -notmatch $sym) { throw "Missing COM export: $sym" }
           }
           foreach ($forbidden in @("rime_llm", "suzu_input_core", "rime\.dll", "lua", "Microsoft\.UI", "VCRUNTIME140", "MSVCP140")) {
@@ -137,6 +137,7 @@ jobs:
           name: windows-native-x64
           path: |
             tmp/build-win-x64/SuzuTIP/SuzuTIP.dll
+            tmp/build-win-x64/SuzuTIP/SuzuTipCore.dll
             tmp/build-win-x64/SuzuServer/SuzuServer.exe
             tmp/build-win-x64/SuzuSetup/SuzuSetup.exe
             tmp/build-win-x64/SuzuControl/SuzuControl.dll
@@ -170,10 +171,10 @@ jobs:
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $out = cmd /c "call `"$vs\VC\Auxiliary\Build\vcvarsamd64_x86.bat`" >nul && dumpbin /headers tmp\build-win-x86\SuzuTIP\SuzuTIP.dll && dumpbin /exports tmp\build-win-x86\SuzuTIP\SuzuTIP.dll && dumpbin /dependents tmp\build-win-x86\SuzuTIP\SuzuTIP.dll"
+          $out = cmd /c "call `"$vs\VC\Auxiliary\Build\vcvarsamd64_x86.bat`" >nul && dumpbin /headers tmp\build-win-x86\SuzuTIP\SuzuTIP.dll && dumpbin /exports tmp\build-win-x86\SuzuTIP\SuzuTIP.dll && dumpbin /dependents tmp\build-win-x86\SuzuTIP\SuzuTIP.dll && dumpbin /headers tmp\build-win-x86\SuzuTIP\SuzuTipCore.dll && dumpbin /exports tmp\build-win-x86\SuzuTIP\SuzuTipCore.dll && dumpbin /dependents tmp\build-win-x86\SuzuTIP\SuzuTipCore.dll"
           $text = $out -join "`n"
           if ($text -notmatch "14C machine \(x86\)") { throw "Expected x86 PE header" }
-          foreach ($sym in @("DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer")) {
+          foreach ($sym in @("DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer", "SuzuTipCoreGetApi")) {
             if ($text -notmatch $sym) { throw "Missing COM export: $sym" }
           }
           foreach ($forbidden in @("rime_llm", "suzu_input_core", "rime\.dll", "lua", "Microsoft\.UI", "VCRUNTIME140", "MSVCP140")) {
@@ -185,6 +186,7 @@ jobs:
           name: windows-native-x86
           path: |
             tmp/build-win-x86/SuzuTIP/SuzuTIP.dll
+            tmp/build-win-x86/SuzuTIP/SuzuTipCore.dll
             tmp/build-win-x86/tests/integration/win_ipc_client.exe
           if-no-files-found: error
 

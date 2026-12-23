@@ -23,7 +23,7 @@ if (-not $Makensis) {
 }
 
 $stage = (Resolve-Path $StageDir).ProviderPath
-foreach ($f in @("SuzuServer.exe", "SuzuSetup.exe", "SuzuControl.dll", "x64\SuzuTIP.dll", "x86\SuzuTIP.dll", "settings\SuzuSettings.exe", "share")) {
+foreach ($f in @("SuzuServer.exe", "SuzuSetup.exe", "SuzuControl.dll", "x64\SuzuTIP.dll", "x64\current.txt", "x86\SuzuTIP.dll", "x86\current.txt", "settings\SuzuSettings.exe", "share")) {
   if (-not (Test-Path (Join-Path $stage $f))) { throw "stage 缺少 $f" }
 }
 

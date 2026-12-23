@@ -15,6 +15,8 @@ class CandidateWindow {
   void Reposition(const RECT&);
   void Hide();
   void Destroy();
+  // 候选框或提示正显示着，或在等位置、等服务端画好。
+  bool Showing() const noexcept { return pending_show_ || toast_mode_ || awaiting_ || (hwnd_ && IsWindowVisible(hwnd_)); }
   static void SetModuleInstance(HINSTANCE) noexcept;
   static void UnregisterWindowClass() noexcept;
   static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);

@@ -70,6 +70,7 @@ class RepositionEditSession final : public ITfEditSession {
 
  private:
   std::atomic<ULONG> ref_{1};
+  EditSessionToken token_;
   TextService* owner_;
   ITfContext* context_;
   ITfContextView* view_;
@@ -129,6 +130,7 @@ class ReadContextEditSession final : public ITfEditSession {
 
  private:
   std::atomic<ULONG> ref_count_{1};
+  EditSessionToken token_;
   TextService* owner_;
   ITfContext* context_;
   std::string& out_utf8_;
@@ -372,11 +374,15 @@ bool HostWindowRect(RECT& out) noexcept {
 
 }  // namespace
 
-TextService::TextService() { DllAddRef(); }
+TextService::TextService() = default;
 
 TextService::~TextService() {
   Deactivate();
-  DllRelease();
+}
+
+bool TextService::CanSwitch() const noexcept {
+  return composition_ == nullptr && !key_flow_.composing() && swap_state_ == SwapState::kIdle &&
+         !candidate_window_.Showing() && LiveEditSessions()->load() == 0;
 }
 
 STDMETHODIMP TextService::QueryInterface(REFIID riid, void** ppv) {
@@ -454,6 +460,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* thread_mgr,
       Deactivate();
       return E_FAIL;
     }
+    active_ = true;
     // 切到 Suzu 时光标可能已经在某个输入框里（包括密码框），TSF 不会再发
     // OnSetFocus，这里主动读一次。
     ITfDocumentMgr* dim = nullptr;
@@ -468,6 +475,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* thread_mgr,
 }
 
 STDMETHODIMP TextService::Deactivate() {
+  active_ = false;
   try {
     UnadviseSinks();
     // 切走输入法（如 Win+Space）时在组合所在的文档里结束它，不留预编辑残字。
@@ -502,19 +510,8 @@ bool TextService::AdviseSinks() {
                        &thread_mgr_sink_cookie_);
     source->Release();
   }
-
-  ITfKeystrokeMgr* ks = nullptr;
-  if (SUCCEEDED(thread_mgr_->QueryInterface(IID_ITfKeystrokeMgr,
-                                            reinterpret_cast<void**>(&ks))) &&
-      ks != nullptr) {
-    if (SUCCEEDED(ks->AdviseKeyEventSink(client_id_,
-                                         static_cast<ITfKeyEventSink*>(this),
-                                         TRUE))) {
-      key_sink_advised_ = true;
-    }
-    ks->Release();
-  }
-  return key_sink_advised_;
+  // 按键回调由外壳登记并转发，这里不登记：同一个客户端编号只能有一个。
+  return thread_mgr_sink_cookie_ != TF_INVALID_COOKIE;
 }
 
 void TextService::UnadviseSinks() {
@@ -522,17 +519,6 @@ void TextService::UnadviseSinks() {
   StopContextTimer();
   UnadviseLayoutSink();
   if (thread_mgr_ == nullptr) return;
-
-  if (key_sink_advised_) {
-    ITfKeystrokeMgr* ks = nullptr;
-    if (SUCCEEDED(thread_mgr_->QueryInterface(IID_ITfKeystrokeMgr,
-                                              reinterpret_cast<void**>(&ks))) &&
-        ks != nullptr) {
-      ks->UnadviseKeyEventSink(client_id_);
-      ks->Release();
-    }
-    key_sink_advised_ = false;
-  }
 
   if (thread_mgr_sink_cookie_ != TF_INVALID_COOKIE) {
     ITfSource* source = nullptr;
@@ -1201,6 +1187,7 @@ STDMETHODIMP TextService::OnCompositionTerminated(
     ITfComposition* composition) {
   try {
     if (composition_ != nullptr && composition_ == composition) {
+      if (composition_closed_) *composition_closed_ = true;
       DropCompositionRef();
     }
     key_flow_.OnCompositionTerminated();
@@ -1253,6 +1240,7 @@ void TextService::ApplySnapshotInEditSession(
         range->Release();
       }
       composition_->EndComposition(ec);
+      if (composition_closed_) *composition_closed_ = true;
       DropCompositionRef();
     } else if (insert_sel != nullptr) {
       ITfRange* inserted = nullptr;
@@ -1291,6 +1279,7 @@ void TextService::ApplySnapshotInEditSession(
             composition_ != nullptr) {
           composition_context_ = context;
           composition_context_->AddRef();
+          composition_closed_ = std::make_shared<bool>(false);
         }
         range->Release();
       }
@@ -1329,6 +1318,7 @@ void TextService::ApplySnapshotInEditSession(
       range->Release();
     }
     composition_->EndComposition(ec);
+    if (composition_closed_) *composition_closed_ = true;
     DropCompositionRef();
   }
 
@@ -1363,6 +1353,48 @@ void TextService::ApplySnapshotInEditSession(
   }
   if (ctx_comp != nullptr) ctx_comp->Release();
   if (insert_sel != nullptr) insert_sel->Release();
+}
+
+void TextService::WriteDetachedCommit(TfEditCookie ec,
+                                      ITfContext* context,
+                                      const protocol::SnapshotResponse& snap,
+                                      ITfComposition* composition,
+                                      const std::shared_ptr<bool>& closed) {
+  if (context == nullptr || snap.commit_text.empty()) return;
+  std::wstring text;
+  transport::Utf8ToWide(snap.commit_text, text);
+  bool written = false;
+  ITfRange* range = nullptr;
+  // 那段组字还在：文字写在它里面并结束它。插到旁边的话，随后排队的“清掉组字”会把它一起删掉。
+  if (composition != nullptr && closed && !*closed && SUCCEEDED(composition->GetRange(&range)) &&
+      range != nullptr) {
+    written = SUCCEEDED(range->SetText(ec, 0, text.c_str(), static_cast<LONG>(text.size())));
+    if (written) {
+      composition->EndComposition(ec);
+      *closed = true;
+    }
+  }
+  if (!written) {
+    if (range != nullptr) range->Release();
+    range = nullptr;
+    ITfInsertAtSelection* insert = nullptr;
+    if (SUCCEEDED(context->QueryInterface(IID_ITfInsertAtSelection, reinterpret_cast<void**>(&insert))) &&
+        insert != nullptr) {
+      written = SUCCEEDED(
+          insert->InsertTextAtSelection(ec, 0, text.c_str(), static_cast<LONG>(text.size()), &range));
+      insert->Release();
+    }
+  }
+  if (written && range != nullptr) {
+    range->Collapse(ec, TF_ANCHOR_END);
+    TF_SELECTION sel{};
+    sel.range = range;
+    sel.style.ase = TF_AE_NONE;
+    sel.style.fInterimChar = FALSE;
+    context->SetSelection(ec, 1, &sel);
+  }
+  if (range != nullptr) range->Release();
+  if (!written) ipc_client_.NoteCommitFailed(snap.commit_id);
 }
 
 void TextService::ReadContextBeforeCursorInEditSession(
@@ -2172,6 +2204,7 @@ bool TextService::QueryCaretAnchor(ITfContext* context, RECT& out_rect) {
     }
    private:
     std::atomic<ULONG> ref_{1};
+    EditSessionToken token_;
     ITfContext* ctx_;
     RECT& out_rc_;
     bool& ok_;
@@ -2259,7 +2292,15 @@ void TextService::ApplySnapshot(ITfContext* context,
   auto make_session = [&]() {
     return new (std::nothrow) LambdaEditSession(
         [self = ComRef<TextService>(me), ctx = ComRef<ITfContext>(context),
+         comp = ComRef<ITfComposition>(composition_), closed = composition_closed_,
          snap, shared](TfEditCookie ec) {
+          TextService* const s = self.get();
+          // 排队期间内核停用了，或焦点切走时已放掉那段组字
+          if (!s->active_ || (comp.get() != nullptr && closed && !*closed && s->composition_ != comp.get())) {
+            s->WriteDetachedCommit(ec, ctx.get(), snap, comp.get(), closed);
+            shared->done = true;
+            return;
+          }
           self.get()->ApplySnapshotInEditSession(ec, ctx.get(), snap,
                                                  shared->anchor);
           shared->done = true;
@@ -2324,6 +2365,7 @@ void TextService::DropCompositionRef() noexcept {
   composition_caret_offset_ = 0;
   measured_caret_ = false;
   composition_orphaned_ = false;
+  composition_closed_.reset();
   shown_preedit_.clear();
   if (composition_ != nullptr) {
     composition_->Release();
@@ -2345,13 +2387,15 @@ void TextService::EndCompositionIfAny() {
     // 必须用组合所在上下文的编辑会话；宿主可能不允许同步，交给 TSF 决定时机。
     ITfComposition* const comp_raw = composition_;
     auto* session = new (std::nothrow) LambdaEditSession(
-        [comp = ComRef<ITfComposition>(comp_raw)](TfEditCookie ec) {
+        [comp = ComRef<ITfComposition>(comp_raw), closed = composition_closed_](TfEditCookie ec) {
+          if (closed && *closed) return;  // 前面排队的写入已经用掉并结束了它
           ITfRange* range = nullptr;
           if (SUCCEEDED(comp.get()->GetRange(&range)) && range != nullptr) {
             range->SetText(ec, 0, L"", 0);
             range->Release();
           }
           comp.get()->EndComposition(ec);
+          if (closed) *closed = true;
         });
     if (session != nullptr) {
       HRESULT hr_session = S_OK;

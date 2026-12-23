@@ -203,7 +203,7 @@ try {
 
   Write-Host "3c. No lost keys: strict host while the server stalls or restarts mid-word..."
   if ($StageDir) {
-    $stTip = (Resolve-Path (Join-Path $X64BuildDir "SuzuTIP\SuzuTIP.dll")).ProviderPath
+    $stTip = (Resolve-Path (Join-Path $StageDir "x64\SuzuTIP.dll")).ProviderPath
     $stExe = Join-Path $X64BuildDir "tests\integration\win_strict_host_test.exe"
     $stSrv = @()
     foreach ($n in 1, 2) {
@@ -217,6 +217,15 @@ try {
       if ($LASTEXITCODE -ne 0) { throw "strict host test failed with $LASTEXITCODE" }
     } finally {
       foreach ($s in $stSrv) { if (-not $s.Proc.HasExited) { $s.Stop.Set() | Out-Null; if (-not $s.Proc.WaitForExit(3000)) { $s.Proc.Kill() } } }
+    }
+  }
+
+  Write-Host "3d. Switching the TIP core inside a running host (x64 + x86)..."
+  if ($StageDir) {
+    foreach ($b in $X64BuildDir, $X86BuildDir) {
+      & (Join-Path $PSScriptRoot "run_core_switch_test.ps1") -TipBuildDir (Resolve-Path $b).ProviderPath -ServerExe $serverExe `
+        -ShareDir (Join-Path $StageDir "share") -CoreDir $StageDir -WorkDir $WorkDir
+      if ($LASTEXITCODE -ne 0) { throw "core switch test failed with $LASTEXITCODE" }
     }
   }
 

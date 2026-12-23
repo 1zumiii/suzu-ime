@@ -8,11 +8,8 @@
 #include <cstring>
 #include <new>
 
-#include <suzu/win/transport/pipe_client.h>
-
-#include "candidate_window.h"
 #include "guids.h"
-#include "text_service.h"
+#include "shell_service.h"
 
 namespace suzu::win::tip {
 
@@ -211,7 +208,7 @@ class ClassFactory final : public IClassFactory {
     *ppv = nullptr;
     if (outer != nullptr) return CLASS_E_NOAGGREGATION;
     try {
-      auto* service = new (std::nothrow) TextService();
+      auto* service = new (std::nothrow) ShellService();
       if (service == nullptr) return E_OUTOFMEMORY;
       const HRESULT hr = service->QueryInterface(riid, ppv);
       service->Release();
@@ -244,7 +241,7 @@ void DllRelease() noexcept {
   g_dll_ref_count.fetch_sub(1, std::memory_order_acq_rel);
 }
 
-long DllRefCount() noexcept {
+static long DllRefCount() noexcept {
   return g_dll_ref_count.load(std::memory_order_acquire);
 }
 
@@ -253,11 +250,8 @@ long DllRefCount() noexcept {
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID /*reserved*/) {
   if (reason == DLL_PROCESS_ATTACH) {
     suzu::win::tip::g_dll_instance = instance;
-    suzu::win::tip::CandidateWindow::SetModuleInstance(instance);
     DisableThreadLibraryCalls(instance);
   }
-  // DLL_PROCESS_DETACH 时持有加载器锁，不能加锁或调 user32；窗口类在
-  // DllCanUnloadNow 里注销（COM 卸载 DLL 前调用，不在加载器锁下）。
   return TRUE;
 }
 
@@ -279,11 +273,8 @@ STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv) {
 }
 
 STDAPI DllCanUnloadNow(void) {
-  if (suzu::win::tip::DllRefCount() != 0) return S_FALSE;
-  // 没有任何对象了，候选窗也都已销毁。卸载后窗口过程地址失效，先注销窗口类；
-  // 若随后没有卸载，下次显示候选窗时会重新注册。
-  suzu::win::tip::CandidateWindow::UnregisterWindowClass();
-  return S_OK;
+  // 激活过一次之后外壳固定在进程里（见 ShellService::ActivateEx），这里只管还没激活过的情形。
+  return suzu::win::tip::DllRefCount() != 0 ? S_FALSE : S_OK;
 }
 
 STDAPI DllRegisterServer(void) {

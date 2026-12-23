@@ -21,10 +21,6 @@
 
 namespace suzu::win::tip {
 
-void DllAddRef() noexcept;
-void DllRelease() noexcept;
-long DllRefCount() noexcept;
-
 // 光标前读多少个 UTF-16 单元。核心清洗后最多留 129 字、模型窗口 96 字，160 与 macOS 一致，留出空白和标点
 constexpr LONG kContextReadChars = 160;
 
@@ -47,12 +43,15 @@ class TextService final : public ITfTextInputProcessorEx,
   STDMETHODIMP Activate(ITfThreadMgr* thread_mgr, TfClientId client_id) override;
   STDMETHODIMP Deactivate() override;
 
+  // 外壳问现在能不能换内核（见 core_api.h 的 can_switch）。
+  bool CanSwitch() const noexcept;
+
   // ITfTextInputProcessorEx
   STDMETHODIMP ActivateEx(ITfThreadMgr* thread_mgr,
                           TfClientId client_id,
                           DWORD flags) override;
 
-  // ITfKeyEventSink
+  // ITfKeyEventSink：由外壳转发，内核自己不登记。
   STDMETHODIMP OnSetFocus(BOOL foreground) override;
   STDMETHODIMP OnTestKeyDown(ITfContext* context,
                              WPARAM wparam,
@@ -109,6 +108,13 @@ class TextService final : public ITfTextInputProcessorEx,
                                   ITfContext* context,
                                   const protocol::SnapshotResponse& snap,
                                   RECT& out_anchor_rect);
+  // 排队的写入轮到时，内核已停用，或那段组字已经不归我们管：只把上屏文字补上，不再组字。
+  // composition 是排队时的组字（可为空），closed 记着它是否已结束。
+  void WriteDetachedCommit(TfEditCookie ec,
+                           ITfContext* context,
+                           const protocol::SnapshotResponse& snap,
+                           ITfComposition* composition,
+                           const std::shared_ptr<bool>& closed);
   // Reads up to 64 UTF-16 code units before the caret and whether the focused
   // field is a password field (InputScope IS_PASSWORD / IS_NUMERIC_PASSWORD,
   // or a Win32 ES_PASSWORD edit). Never reads text from a password field.
@@ -205,8 +211,10 @@ class TextService final : public ITfTextInputProcessorEx,
   ITfThreadMgr* thread_mgr_ = nullptr;
   TfClientId client_id_ = TF_CLIENTID_NULL;
   DWORD thread_mgr_sink_cookie_ = TF_INVALID_COOKIE;
-  bool key_sink_advised_ = false;
+  bool active_ = false;  // ActivateEx 之后、Deactivate 之前
   ITfComposition* composition_ = nullptr;
+  // composition_ 是否已经结束。排队的编辑会话各持一份，轮到时据此判断那段组字还在不在。
+  std::shared_ptr<bool> composition_closed_;
   // composition_ 所在的上下文。组合只能用这个上下文的编辑会话修改。
   ITfContext* composition_context_ = nullptr;
   ITfContext* layout_context_ = nullptr;

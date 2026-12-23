@@ -1,7 +1,7 @@
 // 不丢字测试：加载真实的 TIP，在一个不抢焦点的富文本框里打字，让服务卡住或中途重启，看字还在不在。
 // strict 模拟微信、WPS 这类宿主：OnTestKeyDown 说吞了，就不再把这个键交给控件，也不看 OnKeyDown 的结果。
 //
-//   win_strict_host_test <SuzuTIP.dll> <服务 1 的 pid> <服务 1 的输入管道> <服务 2 的输入管道>
+//   win_strict_host_test <外壳目录里的 SuzuTIP.dll，也可以是 3.0 及以前的单个 DLL> <服务 1 的 pid> <服务 1 的输入管道> <服务 2 的输入管道>
 //
 // 只连测试服务：TIP 打开默认管道的调用在本进程内改接过去，不影响正在使用的 Suzu。
 #include <windows.h>
@@ -85,7 +85,11 @@ int wmain(int argc, wchar_t** argv) {
   HMODULE m = LoadLibraryW(argv[1]); IUnknown* f = 0; DWORD ck;   // 只在本进程内用指定的输入法 DLL，不动系统注册
   auto gco = (HRESULT(STDAPICALLTYPE*)(REFCLSID, REFIID, void**))GetProcAddress(m, "DllGetClassObject");
   gco(kTip, IID_IUnknown, (void**)&f); CoRegisterClassObject(kTip, f, CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE, &ck);
-  printf("改接测试服务：%d 处\n", Patch(m, "CreateFileW", (void*)MyCreate) + Patch(m, "WaitNamedPipeW", (void*)MyWait));
+  // 连服务的是内核：外壳激活时才加载它，这里先加载好改接。同目录没有内核时，它就是原来的单个 DLL
+  std::wstring core = argv[1]; core.resize(core.find_last_of(L"\\/") + 1); WIN32_FIND_DATAW fd; HMODULE worker = m;
+  if (HANDLE fh = FindFirstFileW((core + L"SuzuTipCore-*.dll").c_str(), &fd); fh != INVALID_HANDLE_VALUE) { worker = LoadLibraryW((core + fd.cFileName).c_str()); FindClose(fh); }
+  if (!worker) { puts("内核加载失败"); return 2; }
+  printf("改接测试服务：%d 处\n", Patch(worker, "CreateFileW", (void*)MyCreate) + Patch(worker, "WaitNamedPipeW", (void*)MyWait));
   ITfThreadMgr* tm = 0; CoCreateInstance(CLSID_TF_ThreadMgr, 0, CLSCTX_INPROC_SERVER, IID_ITfThreadMgr, (void**)&tm); TfClientId cid; tm->Activate(&cid);
   tm->QueryInterface(IID_ITfKeystrokeMgr, (void**)&g_ks);
   HWND top = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"strict", WS_POPUP | WS_VISIBLE, -3000, -3000, 400, 100, 0, 0, 0, 0);

@@ -1,5 +1,7 @@
 #include "ipc_session_client.h"
 
+#include "core_identity.h"
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -322,7 +324,7 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
   hello.min_minor = kProtocolMinorV1;
   hello.max_minor = kProtocolMinorV1;
   hello.capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit;
-  hello.client_name = "SuzuTIP";
+  hello.client_name = ClientName();
 
   std::vector<uint8_t> payload;
   if (EncodeHelloRequest(hello, payload) != ErrorCode::kOk) {
@@ -615,7 +617,7 @@ bool IpcSessionClient::CursorSwapOnce(const std::string& text,
   hello.min_minor = kProtocolMinorV1;
   hello.max_minor = kProtocolMinorV1;
   hello.capabilities = kCapPing | kCapInputSession;
-  hello.client_name = "SuzuTIP";
+  hello.client_name = ClientName();
 
   bool ok = false;
   std::vector<uint8_t> payload;

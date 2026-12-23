@@ -15,7 +15,9 @@
   [string]$DictPackDir = "",
   [string]$DictPackArchive = "",
   # 内置候选字体（霞鹜新晰黑）。不传就按固定地址下载；两种都核对 sha256。
-  [string]$BundledFontFile = ""
+  [string]$BundledFontFile = "",
+  # 装好后让已打开的软件也换上新的输入法内核。只给本机试装的开发包用，正式版不加：软件重启后才换。
+  [switch]$HotSwitch
 )
 
 $ErrorActionPreference = "Stop"
@@ -74,6 +76,17 @@ $required = @(
 foreach ($item in $required) {
   if (-not (Test-Path $item.Src)) { throw "Missing artifact: $($item.Src)" }
   Copy-Item -Path $item.Src -Destination $item.Dst -Force
+}
+
+# 输入法内核按内容的哈希命名，外壳按 current.txt 选用（见 SuzuTIP\src\core_api.h）
+foreach ($a in @(@{ Dir = $X64BuildDir; Name = "x64" }, @{ Dir = $X86BuildDir; Name = "x86" })) {
+  $src = Join-Path $a.Dir "SuzuTIP\SuzuTipCore.dll"
+  if (-not (Test-Path $src)) { throw "Missing artifact: $src" }
+  $dst = Join-Path $StageDir $a.Name
+  Get-ChildItem $dst -Filter "SuzuTipCore-*.dll" | Remove-Item -Force
+  $core = "SuzuTipCore-$((Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash.Substring(0, 12).ToLowerInvariant()).dll"
+  Copy-Item -LiteralPath $src -Destination (Join-Path $dst $core) -Force
+  [IO.File]::WriteAllText((Join-Path (Resolve-Path $dst).ProviderPath "current.txt"), "current=$core`r`nhot_switch=$([int][bool]$HotSwitch)`r`n")
 }
 
 # Stage the real input core when provided.

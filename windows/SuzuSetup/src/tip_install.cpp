@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace suzu::win::setup {
@@ -71,7 +73,134 @@ struct Arch {
 };
 constexpr Arch kArches[] = {{L"x64", false}, {L"x86", true}};
 
+// 与外壳的 IsCoreFileName（SuzuTIP/src/core_store.cpp）相同。
+bool IsCoreFileName(std::wstring_view name) {
+  constexpr std::wstring_view kPrefix = L"SuzuTipCore-", kSuffix = L".dll";
+  if (name.size() != kPrefix.size() + 12 + kSuffix.size() || name.substr(0, kPrefix.size()) != kPrefix ||
+      name.substr(kPrefix.size() + 12) != kSuffix) {
+    return false;
+  }
+  return name.substr(kPrefix.size(), 12).find_first_not_of(L"0123456789abcdef") == std::wstring_view::npos;
+}
+
+struct TipConfig {
+  std::wstring current, previous;
+  bool hot_switch = false;
+};
+
+TipConfig ReadTipConfig(const std::wstring& path) {
+  TipConfig out;
+  const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, 0, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return out;
+  char buf[1024];
+  DWORD got = 0;
+  if (!ReadFile(h, buf, sizeof(buf), &got, nullptr)) got = 0;
+  CloseHandle(h);
+  std::string_view text(buf, got);
+  while (!text.empty()) {
+    const size_t eol = text.find('\n');
+    std::string_view line = text.substr(0, eol);
+    text = eol == std::string_view::npos ? std::string_view() : text.substr(eol + 1);
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.remove_suffix(1);
+    const size_t eq = line.find('=');
+    if (eq == std::string_view::npos) continue;
+    const std::string_view key = line.substr(0, eq), value = line.substr(eq + 1);
+    const std::wstring name(value.begin(), value.end());
+    if (key == "current" && IsCoreFileName(name)) out.current = name;
+    if (key == "previous" && IsCoreFileName(name)) out.previous = name;
+    if (key == "hot_switch") out.hot_switch = value == "1";
+  }
+  return out;
+}
+
+// 写到旁边再改名换上：外壳读到的要么是旧内容，要么是新内容。
+bool WriteTipConfig(const std::wstring& path, const TipConfig& c) {
+  std::string text;
+  auto add = [&text](const char* key, const std::wstring& value) {
+    if (value.empty()) return;
+    text += key;
+    for (const wchar_t ch : value) text.push_back(static_cast<char>(ch));  // 名字只有 ASCII
+    text += "\r\n";
+  };
+  add("current=", c.current);
+  add("previous=", c.previous);
+  add("hot_switch=", c.hot_switch ? L"1" : L"0");
+  const std::wstring tmp = path + L".new";
+  const HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  DWORD put = 0;
+  const bool ok = WriteFile(h, text.data(), static_cast<DWORD>(text.size()), &put, nullptr) && put == text.size() &&
+                  FlushFileBuffers(h);
+  CloseHandle(h);
+  if (!ok) return false;
+  for (int i = 0; i < 20; ++i) {  // 可能正好有软件在读
+    if (MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    Sleep(50);
+  }
+  return false;
+}
+
+// 目录里的内核文件，以及被占用时改名留下的 SuzuTipCore-*.dll.old.N。
+std::vector<std::wstring> ListCoreFiles(const std::wstring& dir) {
+  std::vector<std::wstring> out;
+  WIN32_FIND_DATAW fd;
+  const HANDLE h = FindFirstFileW((dir + L"\\SuzuTipCore-*").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return out;
+  do {
+    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) out.push_back(fd.cFileName);
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+  return out;
+}
+
+// 放好内核，再改 current.txt。返回 false 时 current.txt 没动，软件继续用原来的内核。
+bool InstallCore(const std::wstring& payload_dir, const std::wstring& live_dir) {
+  const TipConfig want = ReadTipConfig(payload_dir + L"\\current.txt");
+  if (want.current.empty()) return false;
+  const std::wstring src = payload_dir + L"\\" + want.current, dst = live_dir + L"\\" + want.current;
+  if (!Exists(src)) return false;
+  if (!SameFileContent(src, dst)) {
+    // 同名而内容不同只可能是上次没写完。先写到旁边，写全了再换上正式名字。
+    const std::wstring tmp = dst + L".new";
+    if (!CopyFileW(src.c_str(), tmp.c_str(), FALSE)) return false;
+    if (!RemoveFileInUse(dst) || !MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_WRITE_THROUGH)) {
+      DeleteFileW(tmp.c_str());
+      return false;
+    }
+  }
+  const std::wstring config = live_dir + L"\\current.txt";
+  const TipConfig had = ReadTipConfig(config);
+  TipConfig next = want;
+  next.previous = had.current != want.current ? had.current : had.previous;
+  if (!next.previous.empty() && !Exists(live_dir + L"\\" + next.previous)) next.previous.clear();
+  // 内容没变就不动它：修改时间一变，每个软件都要重读一次
+  if (had.current != next.current || had.previous != next.previous || had.hot_switch != next.hot_switch) {
+    if (!WriteTipConfig(config, next)) return false;
+  }
+  // 更早的内核：没被占用的删掉，占用的留到下次
+  for (const std::wstring& name : ListCoreFiles(live_dir)) {
+    if (name != next.current && name != next.previous) DeleteFileW((live_dir + L"\\" + name).c_str());
+  }
+  return true;
+}
+
 }  // namespace
+
+int ShellNumber(const std::wstring& dll) {
+  DWORD ignored = 0;
+  const DWORD size = GetFileVersionInfoSizeW(dll.c_str(), &ignored);
+  if (size == 0) return 0;
+  std::vector<BYTE> data(size);
+  VS_FIXEDFILEINFO* info = nullptr;
+  UINT len = 0;
+  if (!GetFileVersionInfoW(dll.c_str(), 0, size, data.data()) ||
+      !VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&info), &len) || info == nullptr ||
+      len < sizeof(*info)) {
+    return 0;
+  }
+  return HIWORD(info->dwFileVersionMS);
+}
 
 bool ReplaceFileInUse(const std::wstring& src, const std::wstring& dst) {
   if (CopyFileW(src.c_str(), dst.c_str(), FALSE)) return true;
@@ -140,8 +269,13 @@ int InstallTip(const std::wstring& install_dir_arg, bool do_register) {
     CreateDirectoryW(Join(dir, L"tip").c_str(), nullptr);
     CreateDirectoryW(live_dir.c_str(), nullptr);
     CleanStaleOldFiles(live);
-    // TIP 没变时不动它：已打开的程序不会出现新旧两份 DLL，也不留下 .old 文件
-    if (!SameFileContent(payload, live) && !ReplaceFileInUse(payload, live)) {
+    if (!InstallCore(Join(dir, L"payload\\") + a.name, live_dir)) {
+      std::fwprintf(stderr, L"[suzu_tip] install core failed %ls error=%lu\n", live_dir.c_str(), GetLastError());
+      failures++;
+      continue;
+    }
+    // 外壳只在编号变大时替换。重新编译会让内容不同，但功能没变，换了它软件反而要重启。
+    if ((!Exists(live) || ShellNumber(payload) > ShellNumber(live)) && !ReplaceFileInUse(payload, live)) {
       std::fwprintf(stderr, L"[suzu_tip] replace failed %ls error=%lu\n", live.c_str(), GetLastError());
       failures++;
       continue;
@@ -176,6 +310,16 @@ int UninstallTip(const std::wstring& install_dir_arg, bool do_register) {
     if (do_register && Exists(live)) RunRegsvr32(a.wow64, true, live);   // 注销失败不影响删除
     CleanStaleOldFiles(live);
     if (!RemoveFileInUse(live)) failures++;
+    DeleteFileW((live_dir + L"\\current.txt").c_str());
+    DeleteFileW((live_dir + L"\\current.txt.new").c_str());
+    for (const std::wstring& name : ListCoreFiles(live_dir)) {
+      const std::wstring path = live_dir + L"\\" + name;
+      if (IsCoreFileName(name)) {
+        if (!RemoveFileInUse(path)) failures++;
+      } else if (!DeleteFileW(path.c_str())) {
+        MoveFileExW(path.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+      }
+    }
     // 目录里只剩登记了重启删除的 .old 文件时删不掉，同样登记重启后删除（排在文件之后）
     if (!RemoveDirectoryW(live_dir.c_str()) && Exists(live_dir)) {
       MoveFileExW(live_dir.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);

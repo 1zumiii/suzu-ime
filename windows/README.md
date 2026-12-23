@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | [SuzuProtocol/](SuzuProtocol/README.md) | `suzu_win_protocol` | 纯 C++17 跨平台帧编解码、版本与能力协商及单测（可在 macOS/Linux 独立跑 CTest） |
 | [SuzuTransport/](SuzuTransport/README.md) | `suzu_win_pipe` | Win32 命名管道、ACL、同会话校验与超时收发 |
-| [SuzuTIP/](SuzuTIP/README.md) | `SuzuTIP.dll`（x86 / x64） | TSF COM 组件，仅链接系统库、transport 与 protocol，不导入推理核心 |
+| [SuzuTIP/](SuzuTIP/README.md) | `SuzuTIP.dll`、`SuzuTipCore.dll`（x86 / x64） | TSF COM 组件，分为外壳和可热更新的内核，仅链接系统库、transport 与 protocol，不导入推理核心 |
 | [SuzuServer/](SuzuServer/README.md) | `SuzuServer.exe`（x64） | 每登录会话单实例服务，管理会话互斥量、账号级写入锁与有界核心队列 |
 | [SuzuControl/](SuzuControl/README.md) | `SuzuControl.dll`（x64） | 供 WinUI 3 设置端 P/Invoke 的 C ABI 控制桥接库 |
 | [SuzuSettings/](SuzuSettings/README.md) | `SuzuSettings.exe`（x64） | 基于 C# / WinUI 3 的原生设置应用，提供输入设置、外观定制、模型管理、设备同步与数据迁移及状态诊断 |

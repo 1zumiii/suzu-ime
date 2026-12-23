@@ -1,31 +1,59 @@
 # 开发用诊断日志（耗时、超时、连发次数），默认关闭，发布包不开。见 src/diag_log.h。
 option(SUZU_TIP_DIAG "Build SuzuTIP with developer diagnostics log (never for releases)" OFF)
 
+# 外壳：Windows 注册的就是它，只转发，几乎不改。改了 src/dll_main.cpp、shell_service.*、core_store.*、
+# core_api.h、guids.h、shell.rc 中的任何一个，都要把 src/shell_version.h 里的编号加 1，
+# 由测试 suzu_win_tip_shell_version 把关。
 add_library(SuzuTIP SHARED
+  src/core_store.cpp
+  src/dll_main.cpp
+  src/shell_service.cpp
+  src/shell.rc
+  src/suzu_tip.def
+)
+target_compile_features(SuzuTIP PRIVATE cxx_std_17)
+target_include_directories(SuzuTIP PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(SuzuTIP PRIVATE ole32 advapi32 user32)
+
+add_test(NAME suzu_win_tip_shell_version
+         COMMAND "${CMAKE_COMMAND}" -DDIR=${CMAKE_CURRENT_SOURCE_DIR} -P "${CMAKE_CURRENT_SOURCE_DIR}/check_shell_version.cmake")
+
+# 内核写进日志的产品版本与提交号。提交号取最后一次改到内核源码的提交，无关提交不改变内核文件；
+# 每次构建都重新核对，内容没变就不动文件，不引起重编。
+add_custom_target(suzu_tip_build_info
+  COMMAND "${CMAKE_COMMAND}" -DOUT=${CMAKE_CURRENT_BINARY_DIR}/gen/tip_build_info.h
+          -DWINDOWS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/.. -P "${CMAKE_CURRENT_SOURCE_DIR}/tip_build_info.cmake"
+  BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/gen/tip_build_info.h"
+  VERBATIM
+)
+
+# 内核：按键判断、写入文字、候选框和通信。外壳按 SuzuTipCore-<哈希>.dll 加载，可以热更新。
+add_library(SuzuTipCore SHARED
   src/candidate_anchor.cpp
   src/candidate_window.cpp
+  src/core_main.cpp
   src/cursor_swap.cpp
-  src/dll_main.cpp
   src/host_adapter.cpp
   src/ipc_session_client.cpp
   src/key_flow.cpp
   src/key_translator.cpp
   src/range_replace.cpp
   src/text_service.cpp
-  src/suzu_tip.def
+  src/suzu_tip_core.def
 )
-
-target_compile_features(SuzuTIP PRIVATE cxx_std_17)
+add_dependencies(SuzuTipCore suzu_tip_build_info)
+target_compile_features(SuzuTipCore PRIVATE cxx_std_17)
 if(SUZU_TIP_DIAG)
-  target_compile_definitions(SuzuTIP PRIVATE SUZU_TIP_DIAG=1)
+  target_compile_definitions(SuzuTipCore PRIVATE SUZU_TIP_DIAG=1)
 endif()
-target_include_directories(SuzuTIP
+target_include_directories(SuzuTipCore
   PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_BINARY_DIR}/gen"
 )
-target_link_libraries(SuzuTIP
+target_link_libraries(SuzuTipCore
   PRIVATE
     suzu_win_pipe
     suzu_win_protocol
@@ -36,11 +64,15 @@ target_link_libraries(SuzuTIP
 )
 
 if(MSVC)
-  target_compile_options(SuzuTIP PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
+  foreach(t SuzuTIP SuzuTipCore)
+    target_compile_options(${t} PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4 $<$<COMPILE_LANGUAGE:CXX>:/Brepro>)
+    target_link_options(${t} PRIVATE /Brepro)  # 相同源码得到相同文件：哈希不变就不触发切换
+  endforeach()
 endif()
 
 add_executable(suzu_win_tip_unit_tests
   tests/tip_unit_tests.cpp
+  src/core_store.cpp
   src/cursor_swap.cpp
   src/host_adapter.cpp
   src/ipc_session_client.cpp

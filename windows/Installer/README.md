@@ -22,8 +22,9 @@ x64 安装程序：NSIS（`suzu.nsi`）加安装助手 `SuzuSetup.exe`（`window
 
 - **不关闭其他程序，不重启电脑。** SuzuSetup 只结束安装目录里的 `SuzuServer.exe`、`SuzuSettings.exe`，按完整路径判断。有文件要等重启才能删时，安装和卸载都不提示重启。
 - **暂停自启。** 服务停掉后，打字的程序里的输入法会在一秒内把它重新拉起来。`stop` 写下 3 分钟期限的标记 `%LOCALAPPDATA%\Suzu\install.hold`，期间被拉起的服务直接退出；`finish` 删除标记。实现在 `SuzuServer/src/server_lifecycle.cpp`。
-- **替换被占用的 TIP。** 安装包只放 TIP 的副本 `payload\<arch>\SuzuTIP.dll`，宿主实际加载的是 `tip\<arch>\SuzuTIP.dll`。替换方法遵循微软 [Dynamic-Link Library Updates](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-updates) 和小狼毫 `WeaselSetup/imesetup.cpp` 的 `copy_file`：被占用的文件改名为 `.old.N`，登记重启后删除，再复制新文件。内容没变的 DLL 不替换。注册用 `regsvr32` 调用 `DllRegisterServer`，写入 COM CLSID、TSF Profile（`bEnabledByDefault = TRUE`）与完整 TSF Category。实现在 `SuzuSetup/src/tip_install.cpp`。
-- **兼容旧 TIP。** 已打开的程序继续用旧 TIP，之后打开的程序用新 TIP，两者都连新版 SuzuServer。因此 **SuzuServer 必须继续接受旧 TIP 的协议版本**：目前 TIP 请求 minor 1，服务端接受 0–2。
+- **更新 TIP 内核。** 安装包把外壳 `SuzuTIP.dll`、内核 `SuzuTipCore-<哈希>.dll` 和 `current.txt` 放在 `payload\<arch>`，宿主实际加载的是 `tip\<arch>` 里的文件。内核每次用新文件名，不碰正在使用的文件。放好后用改名的方式换上 `current.txt`，其中记下上一版供回退，更早的内核没被占用就删掉。`stage_artifacts.ps1 -HotSwitch` 让已打开的软件也换上新内核，只给本机试装的开发包用。说明见 [SuzuTIP/README.md](../SuzuTIP/README.md)。
+- **替换被占用的外壳。** 外壳只在编号变大时替换，3.0 及以前的 `SuzuTIP.dll` 没有编号，按 0 处理。替换方法遵循微软 [Dynamic-Link Library Updates](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-updates) 和小狼毫 `WeaselSetup/imesetup.cpp` 的 `copy_file`：被占用的文件改名为 `.old.N`，登记重启后删除，再复制新文件。注册用 `regsvr32` 调用 `DllRegisterServer`，写入 COM CLSID、TSF Profile（`bEnabledByDefault = TRUE`）与完整 TSF Category。实现在 `SuzuSetup/src/tip_install.cpp`。
+- **兼容旧 TIP。** 已打开的程序可能继续用旧 TIP，之后打开的程序用新 TIP，两者都连新版 SuzuServer。因此 **SuzuServer 必须继续接受旧 TIP 的协议版本**：目前 TIP 请求 minor 1，服务端接受 0–2。
 - **迁移 MSI 版。** `migrate` 用 `MsiEnumRelatedProducts` 按旧 UpgradeCode 找到已装的 MSI 版：
   1. 把 0.1.25 及以前直接安装、可能正被加载的 `x64\`、`x86\SuzuTIP.dll` 挪开。
   2. 用 `msiexec /x … /qn` 在后台卸载，不出第二个窗口。命令行带上：

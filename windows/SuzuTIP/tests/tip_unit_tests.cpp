@@ -17,6 +17,7 @@
 #include <suzu/win/transport/pipe_server.h>
 
 #include <suzu/win/tip/host_adapter.h>
+#include "core_store.h"
 #include "cursor_swap.h"
 #include "ipc_session_client.h"
 #include "key_flow.h"
@@ -304,6 +305,20 @@ void TestKeyFlowShiftTap() {
 
 // Ctrl/Alt 组合键（issue #8）：不在 TIP 里猜 key_binder 绑了什么，先到的回调发给
 // Rime，按结果吞或放行；同一次按下的后一个回调只报告结果，不再发。
+void TestCoreConfig() {
+  EXPECT(IsCoreFileName(L"SuzuTipCore-0123456789ab.dll"));
+  for (const wchar_t* bad : {L"", L"SuzuTipCore-0123456789AB.dll", L"SuzuTipCore-0123456789a.dll", L"SuzuTipCore-0123456789abc.dll",
+                             L"..\\SuzuTipCore-0123456789ab.dll", L"SuzuTipCore-..\\..\\evil.dll", L"SuzuTipCore-0123456789ab.exe"}) {
+    EXPECT(!IsCoreFileName(bad));
+  }
+  const CoreConfig c = ParseCoreConfig(
+      "current=SuzuTipCore-0123456789ab.dll\r\nprevious=SuzuTipCore-ba9876543210.dll\r\nfuture=1\r\nhot_switch=1\r\n");
+  EXPECT(c.current == L"SuzuTipCore-0123456789ab.dll" && c.previous == L"SuzuTipCore-ba9876543210.dll" && c.hot_switch);
+  const CoreConfig d = ParseCoreConfig("current=C:\\evil.dll\nhot_switch=0");
+  EXPECT(d.current.empty() && d.previous.empty() && !d.hot_switch);
+  EXPECT(ParseCoreConfig("").current.empty());
+}
+
 void TestKeyFlowRefusedChord() {
   using RC = KeyFlow::RefusedChord;
   for (const uint32_t vk : {uint32_t{'A'}, uint32_t{'V'}, uint32_t{'X'}, uint32_t{'Y'}, uint32_t{VK_HOME}, uint32_t{VK_END}}) {
@@ -897,6 +912,7 @@ int main() {
   TestKeyFlowCapsDown();
   TestKeyFlowCapsResync();
   TestKeyFlowShiftTap();
+  TestCoreConfig();
   TestKeyFlowRefusedChord();
   TestKeyFlowChord();
   TestHostCapabilitiesByToken();

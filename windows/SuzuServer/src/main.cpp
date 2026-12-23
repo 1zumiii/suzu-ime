@@ -2,6 +2,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <algorithm>
+#include <mutex>
+#include <unordered_map>
 #include <shellapi.h>
 #include <psapi.h>
 
@@ -141,6 +144,26 @@ ErrorCode EncodeSnapshotFor(uint64_t client_caps, SnapshotResponse& snap,
   return EncodeSnapshotResponse(snap, out_payload);
 }
 
+// 记下每个软件正在用的输入法 DLL 版本（TIP 在握手的 client_name 里报来）。软件每次获得焦点都会重连，
+// 同一进程的版本没变就不重复记。
+void LogTipVersion(uint32_t pid, const std::string& app, const std::string& client) {
+  static std::mutex mutex;
+  static std::unordered_map<uint32_t, std::string> seen;
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (seen.size() > 1024) seen.clear();  // 进程号会一直换新的，不无限攒着
+    std::string& last = seen[pid];
+    if (last == client) return;
+    last = client;
+  }
+  auto clean = [](std::string s) {
+    s.resize((std::min)(s.size(), size_t{200}));
+    for (char& c : s) if (static_cast<unsigned char>(c) < 0x20) c = ' ';
+    return s;
+  };
+  ServerLog("tip pid=%u app=%s %s", pid, clean(app).c_str(), clean(client).c_str());
+}
+
 void HandleConnection(PipeConnection& conn,
                       ChannelKind allowed_channel,
                       CoreQueue& core_queue,
@@ -151,6 +174,7 @@ void HandleConnection(PipeConnection& conn,
                       bool stall_ping_for_test) {
   bool handshake_done = false;
   uint64_t client_caps = kCapNone;  // 握手协商出的能力
+  std::string client_name;
   std::unordered_set<uint64_t> owned_sessions;
 
   struct SessionCleanupGuard {
@@ -237,6 +261,9 @@ void HandleConnection(PipeConnection& conn,
 
       handshake_done = true;
       client_caps = hello_resp.capabilities;
+      client_name = hello_req.client_name;
+      if (hello_req.client_arch == ClientArch::kX86) client_name += " arch=x86";
+      if (hello_req.client_arch == ClientArch::kX64) client_name += " arch=x64";
       continue;
     }
 
@@ -469,6 +496,7 @@ void HandleConnection(PipeConnection& conn,
         SendError(conn, req_id, ec, "activate failed");
         continue;
       }
+      LogTipVersion(conn.client_pid(), req.app_id, client_name);
       std::vector<uint8_t> out_payload;
       if (EncodeSnapshotFor(client_caps, snap, out_payload) != ErrorCode::kOk) {
         SendError(conn, req_id, ErrorCode::kInternalError,

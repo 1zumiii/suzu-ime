@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <utility>
 
 namespace suzu::win::tip {
@@ -28,6 +29,25 @@ class ComRef {
 
  private:
   T* p_;
+};
+
+// 本线程还没销毁的编辑会话数。宿主不给同步锁时会话要排队，此时换内核或停用，旧会话会在之后才写入，
+// 与新内核的写入错开顺序。宿主丢弃会话时对象同样会销毁，所以按对象的生死计数，不按是否执行过。
+inline const std::shared_ptr<std::atomic<long>>& LiveEditSessions() {
+  thread_local const auto count = std::make_shared<std::atomic<long>>(0);
+  return count;
+}
+
+// 每个编辑会话类放一个。计数器随它走：即使在别的线程上释放，减的也是创建线程的计数。
+class EditSessionToken {
+ public:
+  EditSessionToken() : count_(LiveEditSessions()) { count_->fetch_add(1); }
+  ~EditSessionToken() { count_->fetch_sub(1); }
+  EditSessionToken(const EditSessionToken&) = delete;
+  EditSessionToken& operator=(const EditSessionToken&) = delete;
+
+ private:
+  std::shared_ptr<std::atomic<long>> count_;
 };
 
 // 通用编辑会话：DoEditSession 时调用回调。回调按值持有它要用的一切（快照副本、
@@ -70,6 +90,7 @@ class LambdaEditSession final : public ITfEditSession {
 
  private:
   std::atomic<ULONG> ref_count_{1};
+  EditSessionToken token_;
   std::function<void(TfEditCookie)> fn_;
 };
 

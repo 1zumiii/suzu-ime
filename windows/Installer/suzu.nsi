@@ -311,11 +311,11 @@ Section "Install"
   File /r "${STAGE}\settings\*"
   SetOutPath "$INSTDIR\next\share"
   File /r "${STAGE}\share\*"
-  ; TIP 只放副本，宿主实际加载的 tip\<arch>\SuzuTIP.dll 由 SuzuSetup 替换（可能正被占用）
+  ; TIP 只放副本（外壳、内核和 current.txt），宿主实际加载的 tip\<arch> 由 SuzuSetup 更新（可能正被占用）
   SetOutPath "$INSTDIR\next\payload\x64"
-  File "${STAGE}\x64\SuzuTIP.dll"
+  File "${STAGE}\x64\*"
   SetOutPath "$INSTDIR\next\payload\x86"
-  File "${STAGE}\x86\SuzuTIP.dll"
+  File "${STAGE}\x86\*"
   SetOutPath "$PLUGINSDIR"   ; 当前目录在 next 里时改不了名
   SetDetailsPrint both
 
