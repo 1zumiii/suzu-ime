@@ -19,6 +19,15 @@ final class SettingsScrollbars: NSObject {
         }
     }
 
+    /// 滚动条自己画，不占位。系统设成“始终显示滚动条”时，SwiftUI 会反复换回占一列的旧样式，
+    /// 页面禁用、恢复（如套用主题）时内容就左右跳动，所以让本程序始终用浮动样式。只对本进程生效，不写入偏好
+    static func useOverlayStyle() {
+        let defaults = UserDefaults.standard
+        var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments["AppleShowScrollBars"] = "WhenScrolling"
+        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+    }
+
     func start(in window: NSWindow) {
         mainWindow = window
         let center = NotificationCenter.default

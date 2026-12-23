@@ -138,6 +138,7 @@ struct SuzuSettingsMain {
             }
         }
 
+        SettingsScrollbars.useOverlayStyle()
         let app = NSApplication.shared
         let delegate = SettingsAppDelegate()
         app.delegate = delegate
