@@ -378,7 +378,7 @@
     <string name="suzu_features">AI &amp; ranking</string>
     <string name="suzu_fuzzy">Fuzzy pinyin</string>
     <string name="suzu_fuzzy_ai">AI fuzzy pinyin</string>
-    <string name="suzu_fuzzy_ai_summary">Ranks fuzzy pinyin candidates higher.</string>
+    <string name="suzu_fuzzy_ai_summary">Recognizes the fuzzy pinyin pairs selected below.</string>
     <string name="suzu_sp_full">Full pinyin</string>
     <string name="suzu_sp_double">Shuangpin</string>
     <string name="suzu_sp_t9">T9 (9-key)</string>
@@ -397,8 +397,6 @@
     <string name="suzu_cat_candidates">Candidate display</string>
     <string name="suzu_rank_emoji_defer">Emoji position</string>
     <string name="suzu_rank_emoji_defer_summary">How many text candidates come before emoji. 0 leaves the order unchanged.</string>
-    <string name="suzu_rank_fuzzy_penalty">Fuzzy pinyin penalty</string>
-    <string name="suzu_rank_fuzzy_penalty_summary">Default 3. Lower values rank fuzzy pinyin candidates higher. Set to 0 to turn off the penalty and keep fuzzy matching.</string>
     <string name="suzu_module_status">Feature status</string>
     <string name="suzu_pin_word">Pin to top</string>
     <string name="suzu_unpin_word">Unpin</string>
@@ -557,8 +555,6 @@
     <string name="suzu_delete_model_message">AI reranking will be turned off.</string>
     <string name="suzu_delete_grammar_message">Sentence-level selection will stop using the grammar model.</string>
     <string name="suzu_delete">Delete</string>
-    <string name="suzu_f_stage2">Nested inference for long sentences</string>
-    <string name="suzu_f_stage2_summary">Makes long-sentence candidates fit the context better.</string>
     <string name="suzu_f_generate">AI candidate generation</string>
     <string name="suzu_f_generate_summary">Adds missing words when you type abbreviations.</string>
     <string name="suzu_f_fixhint">Correction hints</string>

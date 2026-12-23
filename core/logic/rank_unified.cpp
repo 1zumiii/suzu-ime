@@ -26,7 +26,7 @@ const std::vector<UnifiedParams::Field> & UnifiedParams::fields() {
         {"alpha", &P::alpha}, {"beta", &P::beta}, {"dw_unknown", &P::dw_unknown}, {"mu", &P::mu}, {"fb", &P::fb}, {"pg", &P::pg},
         {"cg", &P::cg}, {"fp", &P::fp}, {"lam_max", &P::lam_max}, {"lam_ctx_full", &P::lam_ctx_full}, {"lam_short", &P::lam_short},
         {"top_gate", &P::top_gate}, {"short_chars", &P::short_chars}, {"short_gate", &P::short_gate}, {"nc_min_chars", &P::nc_min_chars},
-        {"stick", &P::stick}, {"qa", &P::qa}, {"ba", &P::ba}, {"bm", &P::bm}, {"bs", &P::bs}, {"bw", &P::bw}};
+        {"stick", &P::stick}, {"qa", &P::qa}, {"ba", &P::ba}, {"bm", &P::bm}, {"bs", &P::bs}, {"pw", &P::pw}, {"bw", &P::bw}};
     return f;
 }
 
@@ -66,7 +66,7 @@ double unified_lam(const UnifiedParams & p, int ctx_chars, int input_len, bool u
 double unified_score(const Feat & f, const UnifiedParams & p, double lam, double smax, UnifiedTerms * terms) {
     SUZU_EXPLAIN_DO(*terms = UnifiedTerms{});
     if (f.wd) { SUZU_EXPLAIN_DO(terms->weird = true); return kNegInf; }
-    double t = -p.alpha * std::log(static_cast<double>(f.r));
+    double t = f.base ? 0 : -p.alpha * std::log(static_cast<double>(f.r));
     SUZU_EXPLAIN_DO(terms->prior = t);
     if (p.beta != 0) {
         SUZU_EXPLAIN_DO(terms->beta_on = true; terms->beta = p.beta * std::log(1 + (f.dw ? *f.dw : p.dw_unknown)));
@@ -84,8 +84,9 @@ double unified_score(const Feat & f, const UnifiedParams & p, double lam, double
     if (f.fz) { SUZU_EXPLAIN_DO(terms->fuzzy = -p.fp); t = t - p.fp; }
     if (f.stk) { SUZU_EXPLAIN_DO(terms->stick = p.stick); t = t + p.stick; }
     if (f.base) {
-        SUZU_EXPLAIN_DO(terms->base = (p.ba * (1 - lam) + p.bm * lam) * f.base->total; terms->slip = p.bs * lam * f.base->slip);
-        t = t + (p.ba * (1 - lam) + p.bm * lam) * f.base->total + p.bs * lam * f.base->slip;
+        SUZU_EXPLAIN_DO(terms->base = (p.ba * (1 - lam) + p.bm * lam) * f.base->total; terms->slip = p.bs * lam * f.base->slip;
+                        terms->own = (p.pw - p.bm) * lam * f.base->own);
+        t = t + (p.ba * (1 - lam) + p.bm * lam) * f.base->total + p.bs * lam * f.base->slip + (p.pw - p.bm) * lam * f.base->own;
     }
     if (p.qa != 0 && f.q) { SUZU_EXPLAIN_DO(terms->qa = p.qa * *f.q); t = t + p.qa * *f.q; }
     return t;
@@ -158,10 +159,6 @@ bool unified_gate_top(std::vector<int> & order, int base, const std::vector<Feat
     }
     SUZU_GATE_DO(trace->reason = "base_absent");
     return false;
-}
-
-bool unified_stage2_wins(const UnifiedParams & p, double lam, std::optional<double> s_n, std::optional<double> s_x) {
-    return lam > 0 && s_n && s_x && lam * (*s_x - *s_n) > p.alpha * std::log(2.0);
 }
 
 }  // namespace suzu::logic

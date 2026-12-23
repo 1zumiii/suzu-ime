@@ -27,11 +27,7 @@ FilterConfig FilterConfig::load(const ConfigReader & sc) {
     if (auto v = sc.get_int("llm_rerank/sentence_max_candidates")) c.sentence_max_candidates = *v;
     if (auto v = number(sc, "llm_rerank/fuzzy_penalty")) c.fuzzy_penalty = std::max(0.0, *v);
     if (auto v = sc.get_int("llm_rerank/scan_limit")) c.scan_limit = *v;
-    if (auto v = sc.get_bool("llm_rerank/stage2")) c.stage2 = *v;
-    if (auto v = sc.get_int("llm_rerank/stage2_context_chars")) c.stage2_context_chars = *v;
-    if (auto v = sc.get_int("llm_rerank/stage2_min_rest")) c.stage2_min_rest = *v;
     if (auto v = sc.get_string("llm_rerank/badge")) c.badge = *v;
-    if (auto v = sc.get_string("llm_rerank/badge2")) c.badge2 = *v;
     if (auto v = sc.get_bool("llm_rerank/badge_dim")) c.badge_dim = *v;
     if (auto v = sc.get_bool("llm_rerank/generate")) c.generate = *v;
     if (auto v = sc.get_int("llm_rerank/gen_k")) c.gen_k = std::max(1, *v);

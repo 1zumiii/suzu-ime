@@ -82,6 +82,7 @@ struct Candidate {
     bool exact = false;                   // 按拼音一字不差地打出来的
     bool repaired = false;                // 靠猜一处手误得来
     Typed typed = {};                     // 各音节是怎么打的，选中后用来学习拼写习惯
+    float own = 0;                        // 个人词频比词库高出多少（已含在 score 里）
     std::string plain = {};               // 展示时换过写法（繁体）的，这里是原来的文字；没换过时为空
     uint32_t hidden = 0;                  // 高亮它时，编码开头有几个字节不显示（计算器的前缀）
 };

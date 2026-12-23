@@ -41,19 +41,6 @@ struct ExplainFeat {
     double total0 = 0;
 };
 
-struct ExplainStage2 {
-    bool considered = false;        // 走到了第二阶段的判断
-    // 进入条件逐项（与过滤器里的 if 同一组表达式）
-    bool c_model = false, c_lam = false, c_prefix = false, c_ctx = false, c_o1 = false, c_english = false,
-         c_cfg = false, c_opt = false, c_shrink = false, c_rest = false;
-    bool entered = false;
-    bool have_w2 = false, cache_hit = false, same_as_o1 = false, cmp = false;
-    std::optional<double> s_n, s_x;
-    bool win = false;
-    std::string placement;          // first、second、none
-    std::string w1, text;
-};
-
 struct RankExplain {
     // begin()
     std::string input;
@@ -90,7 +77,6 @@ struct RankExplain {
     std::vector<int> order_gated;   // 门控后的下标
     bool order_recheck_ok = true;   // 观察点重算的顺序与生产代码一致
     bool total_recheck_ok = true;   // 分项与总分一致（unified_score 与 unified_order 的总分逐个相等）
-    ExplainStage2 stage2;
     std::string badge_on;           // 挂了标记的首位文字
     std::string bt;
 };

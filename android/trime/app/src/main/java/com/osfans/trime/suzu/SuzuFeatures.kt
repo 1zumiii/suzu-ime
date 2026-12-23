@@ -36,7 +36,6 @@ object SuzuFeatures {
         @StringRes private val summaryRes: Int,
         val needsAi: Boolean,
     ) {
-        Stage2("suzu_feature_stage2", RankSettings.Field.Stage2, R.string.suzu_f_stage2, R.string.suzu_f_stage2_summary, true),
         Generate("suzu_feature_generate", RankSettings.Field.Generate, R.string.suzu_f_generate, R.string.suzu_f_generate_summary, true),
         FixHint("suzu_feature_fix_hint", RankSettings.Field.FixHint, R.string.suzu_f_fixhint, R.string.suzu_f_fixhint_summary, true),
         CursorSwap("suzu_feature_cursor_swap", RankSettings.Field.CursorSwap, R.string.suzu_f_cursor, R.string.suzu_f_cursor_summary, true),
@@ -50,7 +49,7 @@ object SuzuFeatures {
         val summary: String get() = appContext.getString(summaryRes)
     }
 
-    /** 由设置页接管、不在三个点面板里显示的方案开关 */
+    /** 不在三个点面板里显示的方案开关（ai_stage2 已停用，旧方案里还有） */
     val settingsOnlySwitches = setOf("ai_stage2")
 
     private val prefs get() = PreferenceManager.getDefaultSharedPreferences(appContext)
@@ -121,7 +120,6 @@ object SuzuFeatures {
      * 免得它们继续把功能关着（选项开着就算关，见 input-core 的 CommitAwareHost）
      */
     suspend fun applyRuntimeOptions(api: RimeApi) {
-        api.setRuntimeOption("ai_stage2", true)
         api.setRuntimeOption("suzu_gen_off", false)
         api.setRuntimeOption("suzu_recent_off", false)
         api.setRuntimeOption("suzu_pairs_off", false)

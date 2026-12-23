@@ -10,6 +10,7 @@ namespace suzu::logic {
 struct BaseScore {
     double total = 0;
     double slip = 0;        // 其中模糊音与误触的代价，不大于 0。词频与模型重复，这一项模型不知道，用模型时另行计入
+    double own = 0;         // 其中个人词频比词库高出的部分，不小于 0。模型同样不知道
 };
 
 struct Cand {

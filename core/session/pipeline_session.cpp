@@ -106,7 +106,7 @@ struct PipelineSession::Impl final : input::Extension {
                 k.text = std::move(c.text);
                 k.type = type_of(c.kind);
                 k.end = c.end;
-                k.base = logic::BaseScore{c.score, c.slip};
+                k.base = logic::BaseScore{c.score, c.slip, c.own};
                 out.push_back(std::move(k));
             }
             ok = true;
@@ -328,7 +328,7 @@ struct PipelineSession::Impl final : input::Extension {
         lead_latin = lead_latin && (c.kind == Kind::Table || c.kind == Kind::TableMore) && logic::has_letter(c.text);
         k.after_first = lead_latin && logic::yields_first(code_.size(), c.kind == Kind::Table, c.text);
         k.pinned = lead_table && !k.after_first;
-        if (!c.word.code.empty() || c.kind == Kind::Table || c.kind == Kind::TableMore) k.base = logic::BaseScore{c.score, c.slip};
+        if (!c.word.code.empty() || c.kind == Kind::Table || c.kind == Kind::TableMore) k.base = logic::BaseScore{c.score, c.slip, c.own};
         if (!c.word.code.empty() && c.word.code[0] != '/') {
             if (c.kind != Kind::Sentence) k.comment = "［" + c.word.code + "］";   // 错音错字提示按读音查表，查不到会去掉
         }

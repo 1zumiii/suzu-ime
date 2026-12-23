@@ -122,7 +122,7 @@ void terms_json(J & j, const UnifiedTerms & t) {
     j.obj();
     j.k("prior").num(t.prior).k("beta").num(t.beta).k("model").num(t.model).k("fb").num(t.fb).k("pg").num(t.pg);
     j.k("cg").num(t.cg).k("mu").num(t.mu).k("fuzzy").num(t.fuzzy).k("stick").num(t.stick).k("qa").num(t.qa);
-    j.k("base").num(t.base).k("slip").num(t.slip);
+    j.k("base").num(t.base).k("slip").num(t.slip).k("own").num(t.own);
     j.k("weird").v(t.weird).k("model_on").v(t.model_on).k("model_missing").v(t.model_missing).k("beta_on").v(t.beta_on);
     j.end_obj();
 }
@@ -133,6 +133,7 @@ void feat_json(J & j, const Feat & f) {
     j.k("ch").num(f.ch).k("rec").num(f.rec).k("fz").v(f.fz).k("stk").v(f.stk).k("q").opt(f.q);
     j.k("base"); if (f.base) j.num(f.base->total); else j.null();
     j.k("slip"); if (f.base) j.num(f.base->slip); else j.null();
+    j.k("own"); if (f.base) j.num(f.base->own); else j.null();
     j.k("composed").v(f.composed);
     j.end_obj();
 }
@@ -208,15 +209,6 @@ void explain_json(J & j, const RankExplain & e) {
     j.k("gate"); gate_json(j, e.gate);
     j.k("order_gated"); ints_json(j, e.order_gated);
     j.k("order_recheck_ok").v(e.order_recheck_ok).k("total_recheck_ok").v(e.total_recheck_ok);
-    const auto & s = e.stage2;
-    j.k("stage2").obj();
-    j.k("considered").v(s.considered).k("c_model").v(s.c_model).k("c_lam").v(s.c_lam).k("c_prefix").v(s.c_prefix);
-    j.k("c_ctx").v(s.c_ctx).k("c_o1").v(s.c_o1).k("c_english").v(s.c_english).k("c_cfg").v(s.c_cfg);
-    j.k("c_opt").v(s.c_opt).k("c_shrink").v(s.c_shrink).k("c_rest").v(s.c_rest).k("entered").v(s.entered);
-    j.k("have_w2").v(s.have_w2).k("cache_hit").v(s.cache_hit).k("same_as_o1").v(s.same_as_o1).k("cmp").v(s.cmp);
-    j.k("s_n").opt(s.s_n).k("s_x").opt(s.s_x).k("win").v(s.win).k("placement").v(s.placement);
-    j.k("w1").v(s.w1).k("text").v(s.text);
-    j.end_obj();
     j.k("badge_on").v(e.badge_on).k("bt").v(e.bt);
     j.end_obj();
 }
@@ -462,7 +454,7 @@ int main(int argc, char ** argv) {
             x.pinned = at(5) == "1";
             x.quality = at(6).empty() ? 0 : std::stod(at(6));
             x.comment = at(7);
-            if (auto b = opt_num(at(8))) x.base = BaseScore{*b, opt_num(at(9)).value_or(0)};
+            if (auto b = opt_num(at(8))) x.base = BaseScore{*b, opt_num(at(9)).value_or(0), opt_num(at(10)).value_or(0)};
             lc.cands.push_back(x);
         } else if (c == "run") {
             J j;
@@ -476,7 +468,7 @@ int main(int argc, char ** argv) {
             x.r = std::stoi(at(1)); x.s = opt_num(at(2)); x.fq = std::stod(at(3)); x.pr = std::stod(at(4));
             x.ch = std::stod(at(5)); x.rec = std::stod(at(6)); x.fz = at(7) == "1"; x.wd = at(8) == "1";
             x.stk = at(9) == "1"; x.dw = opt_num(at(10)); x.q = opt_num(at(11));
-            if (auto b = opt_num(at(12))) x.base = BaseScore{*b, opt_num(at(13)).value_or(0)};
+            if (auto b = opt_num(at(12))) x.base = BaseScore{*b, opt_num(at(13)).value_or(0), opt_num(at(15)).value_or(0)};
             x.composed = at(14) == "1";
             rc.feats.push_back(x);
         } else if (c == "rrun") {

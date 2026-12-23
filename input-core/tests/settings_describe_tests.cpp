@@ -22,7 +22,7 @@ static const char * kBuilt =
     "llm_rerank:\n"
     "  badge: \"◇\"\n"
     "  max_candidates: 12\n"
-    "  stage2: false\n"
+    "  generate: false\n"
     "  unified:\n"
     "    alpha: 0.05\n"
     "    top_gate: 2.5\n"
@@ -40,7 +40,7 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)46);
+    CHECK_EQ(n, (size_t)43);
     // 每页候选数由 Windows 外观页改，能写、不列出
     CHECK(d.find("menu/page_size") == std::string::npos);
     {
@@ -61,7 +61,7 @@ void test_settings_describe_and_read() {
         const std::string a = settings::describe_json({}, settings::kAndroid);
         size_t na = 0;
         for (size_t p = a.find("\"key\":"); p != std::string::npos; p = a.find("\"key\":", p + 1)) na++;
-        CHECK_EQ(na, (size_t)35);
+        CHECK_EQ(na, (size_t)32);
         CHECK(a.find("llm_rerank/mixed_") == std::string::npos && a.find("key_binder/") == std::string::npos);
         CHECK(a.find("suzu_ai/crash_breaker") == std::string::npos && a.find(settings::kHwAccelPath) == std::string::npos);
         CHECK(a.find(R"("key":"suzu_fix/hint","group":"输入编辑","type":"bool")") != std::string::npos);
@@ -81,7 +81,7 @@ void test_settings_describe_and_read() {
         CHECK(d.substr(hw, d.find('}', hw) - hw).find(R"("device":true)") != std::string::npos);
         CHECK(d.find(R"("device":true)") == d.rfind(R"("device":true)"));
     }
-    CHECK(d.find(R"("key":"suzu_ai/fuzzy_penalty","group":"AI 排序","type":"float")") != std::string::npos);
+    CHECK(d.find("suzu_ai/fuzzy_penalty") == std::string::npos && d.find("unified/alpha") == std::string::npos);
     // 硬件加速：没有 GPU 后端时不列出；设备不满足要求时置灰并换说明
     {
         settings::DeviceAvailability hide;
@@ -114,7 +114,7 @@ void test_settings_describe_and_read() {
     CHECK(d.find(R"("key":"llm_rerank/lattice_async","group":"AI 重排","type":"bool")") != std::string::npos);
     CHECK(d.find(R"("default":true,"safe":true})") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/long_sentence_keep")") != std::string::npos);
-    CHECK(d.find(R"("key":"llm_rerank/stage2","group":"AI 重排","type":"bool")") != std::string::npos);
+    CHECK(d.find(R"("key":"llm_rerank/generate","group":"AI 重排","type":"bool")") != std::string::npos);
     CHECK(d.find(R"("default":1.5,"min":0,"max":10,"step":0.1)") != std::string::npos);
     // 退格撤回时限：AI 与排序页（不是 safe），0～10 秒，默认 3
     CHECK(d.find(R"("key":"recent_boost_filter/undo_seconds","group":"最近用过的词","type":"int")") != std::string::npos);
@@ -124,7 +124,7 @@ void test_settings_describe_and_read() {
     // 空目录：内置默认值
     std::string j = read_settings(dir);
     CHECK(j.find(R"("llm_rerank/unified/top_gate":1.5)") != std::string::npos);
-    CHECK(j.find(R"("llm_rerank/stage2":true)") != std::string::npos);
+    CHECK(j.find(R"("llm_rerank/generate":true)") != std::string::npos);
     CHECK(j.find(R"("recent_boost_filter/window_hours":72)") != std::string::npos);
     CHECK(j.find(R"("llm_rerank/unified/short_gate":2.5)") != std::string::npos);
     CHECK(j.find(R"("llm_rerank/unified/pg":1.5)") != std::string::npos);
@@ -135,14 +135,14 @@ void test_settings_describe_and_read() {
     CHECK(j.find(R"("llm_rerank/unified/top_gate":2.5)") != std::string::npos);
     CHECK(j.find(R"("llm_rerank/max_candidates":12)") != std::string::npos);
     CHECK(j.find(R"("llm_rerank/unified/pg":2.5)") != std::string::npos);
-    CHECK(j.find(R"("llm_rerank/stage2":false)") != std::string::npos);
+    CHECK(j.find(R"("llm_rerank/generate":false)") != std::string::npos);
     // 覆盖值优先（Python 设置页写出的格式，带注释、引号）
     spit(dir / "suzu_settings.yaml",
-         "# 由 Suzu 设置页生成\npatch:\n  \"llm_rerank/unified/top_gate\": 3.0\n  \"llm_rerank/stage2\": true  # 注释\n"
+         "# 由 Suzu 设置页生成\npatch:\n  \"llm_rerank/unified/top_gate\": 3.0\n  \"llm_rerank/generate\": true  # 注释\n"
          "  \"llm_rerank/unknown\": 1\n  \"recent_boost_filter/idx\": abc\n");
     j = read_settings(dir);
     CHECK(j.find(R"("llm_rerank/unified/top_gate":3)") != std::string::npos);
-    CHECK(j.find(R"("llm_rerank/stage2":true)") != std::string::npos);
+    CHECK(j.find(R"("llm_rerank/generate":true)") != std::string::npos);
     CHECK(j.find(R"("recent_boost_filter/idx":2)") != std::string::npos);   // 写坏的值回落到生效值
     CHECK(j.find("unknown") == std::string::npos);
     // “提升到第几位”去掉了 1：旧文件里的 1 读成 2

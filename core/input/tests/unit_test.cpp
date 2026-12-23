@@ -640,6 +640,7 @@ void test_caret() {
     // Ctrl+Delete 删除高亮的用户词
     s.key(kEscape, 0);
     core.words().learn({"wo qu", "窝去"}, {});
+    for (const auto & c : s.lookup("woqu", 0, 20)) CHECK((c.own > 0) == (c.text == "窝去") && c.own >= 0);   // 只有用过的词带个人词频
     o = type(s, "woqu");
     const auto mine = std::find(o.view.candidates.begin(), o.view.candidates.end(), "窝去");
     CHECK(mine != o.view.candidates.end());

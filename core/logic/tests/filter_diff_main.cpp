@@ -87,7 +87,7 @@ int main() {
     ai.score_of = hscore;
     auto st = std::make_unique<SessionState>();
     std::string line;
-    int n = 0, bad = 0, scen = 0, intended = 0;
+    int n = 0, bad = 0, scen = 0, intended = 0, stitched = 0, spliced = -1;
     while (std::getline(std::cin, line)) {
         auto f = split(line, '\t');
         if (f.empty()) continue;
@@ -112,7 +112,6 @@ int main() {
         st->history = {ctx};
         host.opts.clear();
         host.opts["ai_rerank"] = f[3] == "1";
-        host.opts["ai_stage2"] = f[4] == "1";
         std::vector<Cand> cands;
         for (auto & c : split(f[5], ';')) cands.push_back(parse_cand(c));
         for (size_t i = 0; i < cands.size(); i++) cands[i].src = static_cast<int>(i);
@@ -200,6 +199,9 @@ int main() {
         }
         const std::string got_rp = (info && info->rp) ? hex(rp_text) : "-";
         const std::string got_ft = info ? hex(info->ft) : "", got_of = info ? hex(info->of) : "";
+        // 有意差异：第二阶段拼句已去掉。参考实现拼出过句子（标记 ◈）后，同一场景的后几步会沿用它的开头，都不比
+        if (f[12].find(hex("◈")) != std::string::npos) spliced = scen;
+        if (spliced == scen) { stitched++; continue; }
         std::string why;
         if (got_out != f[12]) why = "out";
         if (why == "out" && intended_mixed_demote(got_out, f[12], ai.mix)) {
@@ -233,6 +235,6 @@ int main() {
             bad++;
         }
     }
-    std::printf("过滤器差分 %d 步，不一致 %d 步，有意差异 %d 步\n", n, bad, intended);
+    std::printf("过滤器差分 %d 步，不一致 %d 步，有意差异 %d 步，拼句跳过 %d 步\n", n, bad, intended, stitched);
     return bad == 0 && n > 0 ? 0 : 1;
 }

@@ -45,15 +45,11 @@ private:
     bool loaded_ = false;
 };
 
-// 第一阶段打分缓存：按“上文 + 候选列表”缓存，同时存第二阶段的结果
+// 打分缓存：按“上文 + 候选列表”缓存
 struct FilterCache {
     std::string key;
     std::vector<std::string> result;
     std::optional<std::unordered_map<std::string, double>> scores;
-    struct S2 { std::string w1, rest; std::optional<std::string> w2; };
-    std::optional<S2> s2;
-    struct S2c { std::string key; std::optional<double> n, x; };
-    std::optional<S2c> s2c;
 };
 
 struct Shared {

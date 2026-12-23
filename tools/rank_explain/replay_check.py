@@ -40,6 +40,7 @@ def check_formula(binary, scratch):
                 e["s"] = round(rnd.uniform(-20, 0), 3)
             if base and rnd.random() < .9:
                 e["b"], e["bs"] = round(rnd.uniform(-40, -5), 3), round(rnd.choice([0, -4.5, -8.25]), 3)
+                e["bo"] = rnd.choice([0, 0, 1.5])
             elif not base:
                 e["q"] = round(rnd.random(), 3)
             g.append(e)
@@ -61,7 +62,7 @@ def check_formula(binary, scratch):
         top = rpy.unified_top(rec, p)[0] if rp.setdefault("cat", 1) else None
         bad += not same or top != rp["g"][o["order_gated"][0]]["t"]
     last = [rx.fnum(f["total"]) for f in outs[-1]["feats"]]
-    bad += not (abs(last[0] + 3) < 1e-9 and abs(last[1] + 2.0346573590279973) < 1e-9)
+    bad += not (abs(last[0] + 3) < 1e-9 and abs(last[1] + 2) < 1e-9)
     print(f"参数表与 {len(groups)} 组随机特征：C++ 与 replay.py 不一致 {bad} 处")
     return bad
 

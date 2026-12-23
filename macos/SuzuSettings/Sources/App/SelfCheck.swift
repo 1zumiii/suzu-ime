@@ -18,13 +18,13 @@ func runSelfCheck(dirPath: String) -> Int32 {
         }
         try SettingsBridge.writeChanges(userDataDir: dirURL, changes: [
             "llm_rerank/max_candidates": .number(12),
-            "llm_rerank/stage2": .bool(false),
+            "llm_rerank/generate": .bool(false),
             "llm_rerank/unified/fp": .bool(true),
             "suzu_fuzzy/nl": .bool(true),
         ])
         let after = try SettingsBridge.readValues(userDataDir: dirURL)
         guard after["llm_rerank/max_candidates"] == .number(12),
-              after["llm_rerank/stage2"] == .bool(false),
+              after["llm_rerank/generate"] == .bool(false),
               after["llm_rerank/unified/fp"] == .bool(true),
               after["suzu_fuzzy/nl"] == .bool(true) else {
             fputs("readback mismatch after write\n", stderr)
@@ -69,7 +69,6 @@ func runSelfCheck(dirPath: String) -> Int32 {
             try checkMappingSync(in: dirURL)
             try checkStarLayers()
             try checkInputFeatures(in: dirURL)
-            try checkFuzzyPenaltySync(in: dirURL)
             try checkReleaseNotes(in: dirURL)
             try checkSettingsMenu()
             try checkPleromaChoices(in: dirURL)
@@ -217,9 +216,8 @@ private func checkInputFeatures(in parent: URL) throws {
           saved[emoji.key] == .number(8), pairs.allSatisfy({ saved[$0.key] == .bool(true) }),
           notifications == [false, false, true, true, true] else { throw failure }
     store.resetToDefaults()
-    // 开启增强后实际扣分为 2，“恢复默认”把它改回 3，属于待保存的编辑；放弃草稿后页面应与磁盘一致
-    guard store.isDirty, store.value(for: ai) == .bool(true), store.value(for: rank) == rank.defaultValue,
-          store.savedValues[SettingField.fuzzyPenaltyKey] == .number(2) else { throw failure }
+    // “恢复默认”不动自动保存的开关，只改回排序参数的草稿；放弃草稿后页面应与磁盘一致
+    guard !store.isDirty, store.value(for: ai) == .bool(true), store.value(for: rank) == rank.defaultValue else { throw failure }
     store.reload()
     guard !store.isDirty else { throw failure }
     store.setBool(pairs[0], false)
@@ -319,63 +317,6 @@ func renderUpdatePreview(to path: String) -> Int32 {
           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return 1 }
     do { try png.write(to: URL(fileURLWithPath: path)) } catch { return 1 }
     return 0
-}
-
-/// 模糊音候选扣分（#8）：切换增强只改预设值 3↔2，页面同步实际值和已保存基线，保留未保存的编辑，重开读回。
-@MainActor
-private func checkFuzzyPenaltySync(in parent: URL) throws {
-    let dir = parent.appendingPathComponent("fuzzy-penalty-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: dir) }
-    var notifications: [Bool] = []
-    let store = SettingsStore(userDataDir: dir, rimeDir: dir.appendingPathComponent("Rime")) { notifications.append($0) }
-    func fail(_ step: String) -> NSError {
-        NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "模糊音扣分同步异常：\(step)"])
-    }
-    guard let ai = store.fields.first(where: { $0.key == SettingField.fuzzyPreferenceKey }),
-          let penalty = store.fields.first(where: { $0.key == SettingField.fuzzyPenaltyKey }),
-          let gate = store.fields.first(where: { $0.key == "llm_rerank/unified/top_gate" }),
-          ai.isSafe, !penalty.isSafe, penalty.type == .float, penalty.defaultValue == .number(3),
-          store.groupedFields.contains(where: { $0.items.contains { $0.key == penalty.key } }),
-          ai.helpText == ai.help, !ai.help.isEmpty, penalty.helpText.contains("0") else { throw fail("字段") }
-    let disk = { try SettingsBridge.readValues(userDataDir: dir)[penalty.key] }
-    func expect(_ shown: Double, saved: Double, dirty: Bool, _ step: String) throws {
-        guard store.value(for: penalty) == .number(shown), store.savedValues[penalty.key] == .number(saved),
-              try disk() == .number(saved), store.isDirty == dirty else { throw fail(step) }
-    }
-    try expect(3, saved: 3, dirty: false, "初始")
-    store.setBool(ai, true)
-    try expect(2, saved: 2, dirty: false, "开启 3→2")
-    store.setBool(ai, false)
-    try expect(3, saved: 3, dirty: false, "关闭 2→3")
-    // 未保存的扣分编辑在切换开关后保留，保存时写入
-    store.setNumber(penalty, 1.5)
-    store.setBool(ai, true)
-    try expect(1.5, saved: 2, dirty: true, "保留草稿")
-    store.save()
-    try expect(1.5, saved: 1.5, dirty: false, "保存 1.5")
-    store.setBool(ai, false)
-    try expect(1.5, saved: 1.5, dirty: false, "自定值关闭不变")
-    store.setNumber(penalty, 0)
-    store.save()
-    for on in [true, false] {
-        store.setBool(ai, on)
-        try expect(0, saved: 0, dirty: false, "0 切换不变")
-    }
-    // 基线跟随实际值：开启后“恢复默认”应把 2 写回 3
-    store.setNumber(penalty, 3)
-    store.save()
-    store.setBool(ai, true)
-    store.setNumber(gate, 2)
-    store.resetToDefaults()
-    try expect(3, saved: 2, dirty: true, "恢复默认草稿")
-    store.save()
-    try expect(3, saved: 3, dirty: false, "恢复默认保存")
-    store.setNumber(penalty, 1.5)
-    store.save()
-    let reopened = SettingsStore(userDataDir: dir, rimeDir: dir.appendingPathComponent("Rime")) { _ in }
-    guard reopened.value(for: penalty) == .number(1.5), reopened.value(for: ai) == .bool(true),
-          !reopened.isDirty, notifications.allSatisfy({ !$0 }) else { throw fail("重开读回") }
 }
 
 @MainActor

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <map>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -162,6 +163,15 @@ std::vector<Candidate> Session::words_at(const Lattice & lat, uint32_t end) cons
     }
     std::stable_sort(items.begin(), items.end(), [&](const Item & a, const Item & b) { return place(a) > place(b); });
     if (items.size() > kMost) items.resize(kMost);
+    std::unordered_map<std::string, double> known;      // 用过的词在词库里的分数，词库里没有的按最低词频
+    for (const auto & i : items) if (i.user) known.emplace(*i.user, std::log(core_.opt_.score.min_freq) - core_.opt_.score.log_total + i.group->cost);
+    if (!known.empty()) {
+        for (const auto & i : items) {
+            if (i.user) continue;
+            const auto it = known.find(dict.lexicon().word_text(i.word));
+            if (it != known.end()) it->second = std::max(it->second, i.score);
+        }
+    }
     std::vector<Candidate> out;
     std::unordered_set<std::string> seen;
     for (const auto & i : items) {
@@ -169,6 +179,7 @@ std::vector<Candidate> Session::words_at(const Lattice & lat, uint32_t end) cons
         if (!seen.insert(text).second) continue;
         const WordKey k{dict.code(*i.group, text), text};
         out.push_back({std::move(text), end, k, {k}, k.code[0] == '/' ? Candidate::Kind::Table : i.user ? Candidate::Kind::UserWord : Candidate::Kind::Word, static_cast<float>(i.score), i.group->slip, {}});
+        if (i.user && k.code[0] != '/') out.back().own = static_cast<float>(std::max(0.0, i.score - known.at(*i.user)));
         out.back().exact = i.group->match == Match::Exact;
         out.back().repaired = i.group->repaired;
         out.back().typed = dict.typed(*i.group);

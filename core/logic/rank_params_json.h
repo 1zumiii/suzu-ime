@@ -10,7 +10,7 @@ inline JValue params_json(const UnifiedParams & p, bool base) {
     JValue o = JValue::object();
     for (const auto & f : UnifiedParams::fields()) {
         const std::string name = f.name;
-        if (base || name[0] != 'b' || name == "beta") o.set(name, JValue::number(p.*f.at));
+        if (base || name == "beta" || (name[0] != 'b' && name != "pw")) o.set(name, JValue::number(p.*f.at));
     }
     return o;
 }

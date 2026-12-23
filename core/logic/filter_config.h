@@ -18,9 +18,6 @@ struct FilterConfig {
     double corr_gamma = 3.0;
     int scan_limit = 80;
     double fuzzy_penalty = 3.0;
-    bool stage2 = true;
-    int stage2_context_chars = 8;
-    int stage2_min_rest = 4;
     bool generate = true;
     int gen_k = 10;
     std::optional<int> lattice_beam;   // 空 = 按平台默认：桌面 2、Android 1；0 = 关闭
@@ -55,7 +52,6 @@ struct FilterConfig {
     int sentence_keep = 2;   // 覆盖全串的整句候选最多显示几条，不分字数；0 为不限
     std::string badge = "◇";
     bool badge_dim = true;
-    std::string badge2 = "◈";
     bool debug_latency = false;
     std::optional<std::string> dict;   // translator/dictionary
     UnifiedParams uni;

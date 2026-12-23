@@ -102,7 +102,7 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
                     }
                 }
             addPreference(aiSwitch)
-            addFeatures(Feature.Stage2, Feature.Generate)
+            addFeatures(Feature.Generate)
             // 长句后台补算：方案配置 llm_rerank/lattice_async，与桌面设置页同一个键，存在 suzu_rank.yaml，运行时热更新
             latticeAsyncSwitch =
                 SwitchPreferenceCompat(ctx).apply {

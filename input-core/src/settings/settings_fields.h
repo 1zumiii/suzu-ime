@@ -50,7 +50,9 @@ constexpr char kT9Enabled[] = "suzu_t9/enabled";
 constexpr char kShuangpinRawPreedit[] = "suzu_shuangpin/raw_preedit";
 // 每页候选数。Windows 外观页改它，由服务进程写进来；设置页、备份和同步都不列（外观是各设备自己的）
 constexpr char kPageSize[] = "menu/page_size";
-bool unlisted(const Field & f) { return f.path == kPageSize; }
+// 旧引擎的名次先验与模糊音扣分：新引擎的读音代价已算进基础分，这两项调了没有效果，不再列出，只保留读写以兼容旧设置
+constexpr char kRankPrior[] = "llm_rerank/unified/alpha";
+bool unlisted(const Field & f) { return f.path == kPageSize || f.path == kRankPrior || f.path == kFuzzyPenalty; }
 const char * yaml_path(const Field & f) {
     if (f.path == kFuzzySwitch) return kFuzzyEnabledYaml;
     if (f.path == kFuzzyPenalty) return kFuzzySwitch;
@@ -68,7 +70,7 @@ const Field kFields[] = {
     {"输入方案", kT9Enabled, Type::Bool, 0, 0, 0, 0, "九键拼音",
      "中文键盘改用九宫格数字键，按全拼解码；26 键页仍可打全拼。打开或关闭后，需要重新部署才会生效。", true},
     {"模糊音", kFuzzySwitch, Type::Bool, 0, 0, 0, 0, "AI 模糊音增强",
-     "让模糊音候选更靠前。", true},
+     "识别下面选中的模糊音。", true},
     {"模糊音", "suzu_fuzzy/nl", Type::Bool, 0, 0, 0, 0, "n ↔ l",
      "开启 AI 模糊音增强后生效。", true},
     {"模糊音", "suzu_fuzzy/rl", Type::Bool, 0, 0, 0, 0, "r ↔ l",
@@ -81,7 +83,7 @@ const Field kFields[] = {
      "数值越大，AI 越倾向于保留原首选。0 为关闭。有上文且候选不超过 3 个字时改用短词首位门控。"},
     {"AI 排序", "llm_rerank/unified/short_gate", Type::Float, 0, 10, 0.1, 2.5, "短词首位门控",
      "有上文且候选不超过 3 个字时的首位门控。数值越大，AI 越倾向于保留原首选。0 为关闭。"},
-    {"AI 排序", "llm_rerank/unified/alpha", Type::Float, 0, 2, 0.01, 0.05, "名次先验系数",
+    {"AI 排序", kRankPrior, Type::Float, 0, 2, 0.01, 0.05, "名次先验系数",
      "数值越大，候选排序越倾向于词库原有顺序。"},
     {"AI 排序", "llm_rerank/max_candidates", Type::Int, 2, 20, 1, 10, "词语重排候选数",
      "参与 AI 评分与重排的词语候选数量，不影响整句候选数量。"},
@@ -126,8 +128,6 @@ const Field kFields[] = {
     // 只作用于小写混输：混输模式不是“大小写”时设置页置灰，说明不提这一点
     {"中英混输", "llm_rerank/mixed_ambiguous", Type::Bool, 0, 0, 0, 0, "增强英文识别",
      "识别容易与拼音混淆的英文单词，可能增加输入延迟。", true},
-    {"AI 重排", "llm_rerank/stage2", Type::Bool, 0, 0, 0, 1, "长句嵌套推理",
-     "让长句候选更符合语境。", true},
     {"AI 重排", "llm_rerank/generate", Type::Bool, 0, 0, 0, 1, "AI 候选生成",
      "输入简拼时，补充候选里没有的词。", true},
     {"AI 重排", "llm_rerank/lattice_async", Type::Bool, 0, 0, 0, 1, "长句异步补刷",

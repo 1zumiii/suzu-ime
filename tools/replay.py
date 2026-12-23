@@ -65,7 +65,7 @@ def stage1(g, inp, p):
 U_DEFAULTS = {"alpha": 0.05, "beta": 0, "dw_unknown": 3000, "mu": 0.6, "fb": 0, "pg": 1.5, "cg": 3.0, "fp": 3.0,
               "lam_max": 1.0, "lam_ctx_full": 4, "lam_short": 0.5, "top_gate": 1.5,
               "short_chars": 3, "short_gate": 2.5, "nc_min_chars": 6, "stick": 1.5, "qa": 5,
-              "ba": 0.2, "bm": 0.02, "bs": 0.5, "bw": 0.15}   # 与 UnifiedParams 的默认值一致，rank_explain/replay_check.py 核对
+              "ba": 0.2, "bm": 0.02, "bs": 0.5, "pw": 0.8, "bw": 0.15}   # 与 UnifiedParams 的默认值一致，rank_explain/replay_check.py 核对
 
 
 def han_count(t):
@@ -133,7 +133,7 @@ def u_fill_base(g, p):
 def u_score(e, p, lam, smax):
     if e.get("wd") == 1:
         return NEG
-    t = -p["alpha"] * math.log(e["r"])
+    t = 0 if e.get("b") is not None and not p.get("rank_with_base") else -p["alpha"] * math.log(e["r"])
     if p["beta"]:
         dw = e.get("dw")
         t += p["beta"] * math.log1p(p["dw_unknown"] if dw is None else dw)
@@ -148,7 +148,7 @@ def u_score(e, p, lam, smax):
     if e.get("stk") == 1:
         t += p.get("stick", 0)
     if e.get("b") is not None:
-        t = t + (p["ba"] * (1 - lam) + p["bm"] * lam) * e["b"] + p["bs"] * lam * e.get("bs", 0)
+        t = t + (p["ba"] * (1 - lam) + p["bm"] * lam) * e["b"] + p["bs"] * lam * e.get("bs", 0) + (p["pw"] - p["bm"]) * lam * e.get("bo", 0)
     if p.get("qa") and e.get("q") is not None:
         t += p["qa"] * e["q"]
     return t
@@ -311,6 +311,9 @@ def evaluate(rec, over, base_w1):
             # ime-224 之前的记录没有 qa：当时没有 Rime quality 项
             if "qa" not in rp["ucfg"]:
                 p["qa"] = 0
+            # 2026-12-23 之前的记录没有 pw：当时个人词频不单独计，有基础分时也按名次加减分
+            if "pw" not in rp["ucfg"]:
+                p["pw"], p["rank_with_base"] = p["bm"], True
         p.update({k: v for k, v in over.items() if k != "mode"})
         return unified_top(rec, p)
     p = base_params(rp)

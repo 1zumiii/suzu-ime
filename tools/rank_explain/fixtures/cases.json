@@ -477,51 +477,6 @@
    }
   },
   {
-   "id": "S2",
-   "demo": true,
-   "title": "二阶段：前缀组 小姨/校医 + 剩余 shuo，拼出的整句与 Rime 整句比分",
-   "input": "xiaoyishuo",
-   "ai": true,
-   "history": [
-    "昨天就让他们把"
-   ],
-   "opts": {
-    "ai_stage2": true
-   },
-   "cands": [
-    {
-     "text": "小姨说",
-     "type": "sentence"
-    },
-    {
-     "text": "小姨",
-     "end": 6
-    },
-    {
-     "text": "校医",
-     "end": 6
-    }
-   ],
-   "scores": {
-    "小姨": -3.0,
-    "校医": -0.2,
-    "说": -1,
-    "硕": -5,
-    "小姨说": -6,
-    "校医说": -2
-   },
-   "tails": {
-    "shuo": [
-     "说",
-     "硕"
-    ]
-   },
-   "expect": {
-    "final_top": "校医说",
-    "winner": "stage2"
-   }
-  },
-  {
    "id": "C1",
    "demo": true,
    "title": "纠错记忆：前词“我”后在 huangshe 选过黄色（模拟用户目录在 tmp 下），Rime 顺序同 H1",

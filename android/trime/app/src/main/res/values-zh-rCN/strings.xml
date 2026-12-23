@@ -377,7 +377,7 @@
     <string name="suzu_features">AI 与排序</string>
     <string name="suzu_fuzzy">模糊音</string>
     <string name="suzu_fuzzy_ai">AI 模糊音增强</string>
-    <string name="suzu_fuzzy_ai_summary">让模糊音候选更靠前。</string>
+    <string name="suzu_fuzzy_ai_summary">识别下面选中的模糊音。</string>
     <string name="suzu_sp_full">全拼</string>
     <string name="suzu_sp_double">双拼</string>
     <string name="suzu_sp_t9">九键</string>
@@ -396,8 +396,6 @@
     <string name="suzu_cat_candidates">候选显示</string>
     <string name="suzu_rank_emoji_defer">Emoji 推迟位置</string>
     <string name="suzu_rank_emoji_defer_summary">排在几个文字候选之后。0 为不调整。</string>
-    <string name="suzu_rank_fuzzy_penalty">模糊音候选扣分</string>
-    <string name="suzu_rank_fuzzy_penalty_summary">默认 3。数值越小，模糊音候选越靠前。设为 0 只关闭扣分，保留模糊音匹配。</string>
     <string name="suzu_module_status">功能状态</string>
     <string name="suzu_pin_word">置顶</string>
     <string name="suzu_unpin_word">取消置顶</string>
@@ -556,8 +554,6 @@
     <string name="suzu_delete_model_message">删除后将关闭 AI 重排。</string>
     <string name="suzu_delete_grammar_message">删除后，整句选字将停用语法模型。</string>
     <string name="suzu_delete">删除</string>
-    <string name="suzu_f_stage2">长句嵌套推理</string>
-    <string name="suzu_f_stage2_summary">让长句候选更符合语境。</string>
     <string name="suzu_f_generate">AI 候选生成</string>
     <string name="suzu_f_generate_summary">输入简拼时，补充候选里没有的词。</string>
     <string name="suzu_f_fixhint">选错修正提示</string>

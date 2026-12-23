@@ -509,7 +509,7 @@ const char * kBuilt =
     "llm_rerank:\n"
     "  badge: \"◇\"\n"
     "  max_candidates: 12\n"
-    "  stage2: false\n"
+    "  generate: false\n"
     "  unified:\n"
     "    alpha: 0.05\n"
     "    top_gate: 2.5\n"
@@ -600,14 +600,13 @@ void test_fuzzy_settings() {
     spit(file, "patch:\n  \"llm_rerank/unified/stick\": 1.2\n");
     std::string errors;
     CHECK(read_settings(dir).find("\"llm_rerank/unified/fp\":false") != std::string::npos);
-    CHECK(read_settings(dir).find("\"suzu_ai/fuzzy_penalty\":3") != std::string::npos);
+    CHECK(read_settings(dir).find("suzu_ai/fuzzy_penalty") == std::string::npos);   // 不再列出，只兼容旧文件的读写
     spit(file, "patch:\n  \"llm_rerank/unified/fp\": 2\n  \"suzu_fuzzy/nl\": true\n  \"llm_rerank/unified/stick\": 1.2\n");
     CHECK(read_settings(dir).find("\"llm_rerank/unified/fp\":true") != std::string::npos);
     for (auto value : {"0", "0.5", "3"}) {
         CHECK_EQ(settings::write_json(dir.u8string(), std::string("{\"suzu_ai/fuzzy_penalty\":") + value + "}", &errors), SUZU_OK);
         CHECK(slurp(file).find(std::string("\"llm_rerank/unified/fp\": ") + value) != std::string::npos);
         CHECK(slurp(file).find("derive/^n/l/") != std::string::npos);
-        CHECK(read_settings(dir).find(std::string("\"suzu_ai/fuzzy_penalty\":") + value) != std::string::npos);
     }
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"suzu_ai/fuzzy_penalty":-1})", &errors), SUZU_E_VALIDATION);
     for (int mask = 7; mask >= 0; --mask) {
@@ -637,12 +636,12 @@ void test_fuzzy_settings() {
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"suzu_ai/fuzzy_penalty":0})", &errors), SUZU_OK);
     for (auto on : {"true", "false"}) {
         CHECK_EQ(settings::write_json(dir.u8string(), std::string("{\"llm_rerank/unified/fp\":") + on + "}", &errors), SUZU_OK);
-        CHECK(read_settings(dir).find("\"suzu_ai/fuzzy_penalty\":0") != std::string::npos);
+        CHECK(slurp(file).find("\"llm_rerank/unified/fp\": 0") != std::string::npos);
     }
     // 备份同时指定开关与扣分时，显式数值优先。随后恢复输入功能默认也保留小数。
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/unified/fp":true,"suzu_ai/fuzzy_penalty":1.5})", &errors), SUZU_OK);
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/unified/fp":false})", &errors), SUZU_OK);
-    CHECK(read_settings(dir).find("\"suzu_ai/fuzzy_penalty\":1.5") != std::string::npos);
+    CHECK(slurp(file).find("\"llm_rerank/unified/fp\": 1.5") != std::string::npos);
     // 扣分恰好为 2、开关关：仍读作关（旧版 fp==2 推断开关只用于没有 suzu_fuzzy/enabled 的旧文件）
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"suzu_ai/fuzzy_penalty":2})", &errors), SUZU_OK);
     CHECK(read_settings(dir).find("\"llm_rerank/unified/fp\":false") != std::string::npos);
@@ -673,7 +672,6 @@ void test_android_settings_profile() {
     CHECK(j.find("\"llm_rerank/unified/stick\":1.8") != std::string::npos);
     CHECK(j.find("\"llm_rerank/typo\":false") != std::string::npos);
     CHECK(j.find("\"llm_rerank/unified/fp\":true") != std::string::npos);
-    CHECK(j.find("\"suzu_ai/fuzzy_penalty\":2") != std::string::npos);
     CHECK(j.find("\"suzu_fuzzy/nl\":true") != std::string::npos);
     CHECK(j.find("\"llm_rerank/long_sentence_keep\":4") != std::string::npos);
     // 自定扣分后切换开关不改回预设，音对随开关进出拼写规则
@@ -681,13 +679,12 @@ void test_android_settings_profile() {
     CHECK(slurp(file).find("derive/^n/l/") != std::string::npos);
     CHECK_EQ(write(R"({"llm_rerank/unified/fp":false})"), SUZU_OK);
     j = read();
-    CHECK(j.find("\"suzu_ai/fuzzy_penalty\":1.5") != std::string::npos);
+    CHECK(slurp(file).find("\"llm_rerank/unified/fp\": 1.5") != std::string::npos);
     CHECK(j.find("\"llm_rerank/unified/fp\":false") != std::string::npos);
     CHECK(slurp(file).find("speller/algebra/+") == std::string::npos);
     CHECK(j.find("\"llm_rerank/unified/stick\":1.8") != std::string::npos);
     CHECK_EQ(write(R"({"suzu_ai/fuzzy_penalty":3})"), SUZU_OK);
     CHECK_EQ(write(R"({"llm_rerank/unified/fp":true})"), SUZU_OK);
-    CHECK(read().find("\"suzu_ai/fuzzy_penalty\":2") != std::string::npos);
     CHECK(slurp(file).find("derive/^l/n/") != std::string::npos);
     // 核心热更新读的键：fp 是实际扣分，开关另存
     CHECK(slurp(file).find("\"llm_rerank/unified/fp\": 2") != std::string::npos);
@@ -705,7 +702,7 @@ void test_settings_write() {
     spit(dir / "rime_ice.custom.yaml", kCustom);
     std::string errors;
 
-    CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/unified/top_gate": 2, "recent_boost_filter/idx": 3, "llm_rerank/stage2": false, "llm_rerank/unified/alpha": 0.1234567})", &errors),
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"llm_rerank/unified/top_gate": 2, "recent_boost_filter/idx": 3, "llm_rerank/generate": false, "llm_rerank/unified/alpha": 0.1234567})", &errors),
              SUZU_OK);
     CHECK(errors.empty());
     CHECK_EQ(slurp(dir / "suzu_settings.yaml"),
@@ -714,7 +711,7 @@ void test_settings_write() {
                          "  \"llm_rerank/unified/top_gate\": 2.0\n"
                          "  \"llm_rerank/unified/alpha\": 0.123457\n"
                          "  \"recent_boost_filter/idx\": 3\n"
-                         "  \"llm_rerank/stage2\": false\n"));
+                         "  \"llm_rerank/generate\": false\n"));
     // 不再改动 rime_ice.custom.yaml（由方案 __patch 链直接引用 suzu_settings）
     CHECK_EQ(slurp(dir / "rime_ice.custom.yaml"), std::string(kCustom));
     CHECK(!fs::exists(dir / "rime_ice.custom.yaml.bak-before-settings"));
@@ -788,13 +785,13 @@ void test_settings_write() {
     // 校验失败：全部报出，什么都不写
     const std::string before = slurp(dir / "suzu_settings.yaml");
     CHECK_EQ(settings::write_json(dir.u8string(),
-                                  R"({"llm_rerank/unified/top_gate": 11, "llm_rerank/max_candidates": 3.5, "llm_rerank/stage2": 1,
+                                  R"({"llm_rerank/unified/top_gate": 11, "llm_rerank/max_candidates": 3.5, "llm_rerank/generate": 1,
                                       "recent_boost_filter/idx": "2", "bogus": 1, "llm_rerank/unified/fb": 1})",
                                   &errors),
              SUZU_E_VALIDATION);
     CHECK(errors.find(R"("llm_rerank/unified/top_gate":"首位门控 须在 0 到 10 之间")") != std::string::npos);
     CHECK(errors.find(R"("llm_rerank/max_candidates":"词语重排候选数 须为整数")") != std::string::npos);
-    CHECK(errors.find(R"("llm_rerank/stage2":"长句嵌套推理 须为开或关")") != std::string::npos);
+    CHECK(errors.find(R"("llm_rerank/generate":"AI 候选生成 须为开或关")") != std::string::npos);
     CHECK(errors.find(R"("recent_boost_filter/idx":"提升到第几位 须为数字")") != std::string::npos);
     CHECK(errors.find(R"("bogus":"未知设置：bogus")") != std::string::npos);
     CHECK(errors.find("unified/fb") == std::string::npos);

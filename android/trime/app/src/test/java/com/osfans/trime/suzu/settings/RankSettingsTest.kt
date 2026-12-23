@@ -61,47 +61,45 @@ class RankSettingsTest {
     fun `field table comes from the core and every Android key exists there`() {
         val m = RankSettings.meta
         assertEquals(Field.entries.toSet(), m.keys)
-        assertEquals(RankSettings.Meta(RankSettings.Type.Float, 0.0, 10.0, 0.1, 3.0), m[Field.FuzzyPenalty])
+        assertEquals(RankSettings.Meta(RankSettings.Type.Float, 0.0, 5.0, 0.1, 1.5), m[Field.Stick])
         assertEquals(RankSettings.Type.Bool, m[Field.FuzzySwitch]!!.type)
         assertEquals(5.0, m[Field.EmojiDefer]!!.def, 0.0)
         // 与核心源码的字段表（settings_fields.h）对照，防止 Kotlin 侧的键与核心脱节
         val srcDir = File("../../../input-core/src/settings").takeIf { it.isDirectory } ?: return
         val text = listOf("settings.cpp", "settings_fields.h").joinToString("\n") { File(srcDir, it).readText() }
         for (f in Field.entries) {
-            assertTrue(f.path, text.contains("\"${f.path}\"") || f == Field.FuzzySwitch || f == Field.FuzzyPenalty)
+            assertTrue(f.path, text.contains("\"${f.path}\"") || f == Field.FuzzySwitch)
         }
         assertTrue(text.contains("kFuzzySwitch[] = \"${Field.FuzzySwitch.path}\""))
-        assertTrue(text.contains("kFuzzyPenalty[] = \"${Field.FuzzyPenalty.path}\""))
     }
 
     @Test
     fun `values decode booleans and numbers and fall back to defaults`() {
-        core.values = mutableMapOf(Field.FuzzySwitch.path to "true", Field.FuzzyPenalty.path to "1.5", Field.LongKeep.path to "4")
+        core.values = mutableMapOf(Field.FuzzySwitch.path to "true", Field.Stick.path to "1.2", Field.LongKeep.path to "4")
         val v = RankSettings.load(dir)
         assertEquals(1.0, v[Field.FuzzySwitch]!!, 0.0)
-        assertEquals(1.5, RankSettings.value(Field.FuzzyPenalty, v), 0.0)
         assertEquals(4.0, RankSettings.value(Field.LongKeep, v), 0.0)
-        assertEquals(1.5, RankSettings.value(Field.Stick, v), 0.0)
+        assertEquals(1.2, RankSettings.value(Field.Stick, v), 0.0)
         core.readable = false
         assertTrue(RankSettings.load(dir).isEmpty())
-        assertEquals(3.0, RankSettings.value(Field.FuzzyPenalty, RankSettings.load(dir)), 0.0)
+        assertEquals(1.5, RankSettings.value(Field.Stick, RankSettings.load(dir)), 0.0)
     }
 
     @Test
     fun `save sends only the changed keys with the field's JSON type`() {
-        RankSettings.save(mapOf(Field.Typo to 0.0, Field.EmojiDefer to 8.0, Field.FuzzyPenalty to 0.0), dir)
+        RankSettings.save(mapOf(Field.Typo to 0.0, Field.EmojiDefer to 8.0, Field.Stick to 0.0), dir)
         val sent = Json.parseToJsonElement(core.writes.single()).jsonObject
-        assertEquals(setOf(Field.Typo.path, Field.EmojiDefer.path, Field.FuzzyPenalty.path), sent.keys)
+        assertEquals(setOf(Field.Typo.path, Field.EmojiDefer.path, Field.Stick.path), sent.keys)
         assertEquals("false", sent[Field.Typo.path].toString())
         assertEquals("8", sent[Field.EmojiDefer.path].toString())
-        assertEquals("0.0", sent[Field.FuzzyPenalty.path].toString())
+        assertEquals("0.0", sent[Field.Stick.path].toString())
     }
 
     @Test
     fun `deploy is needed only when the pairs reaching the speller change`() {
         assertFalse(RankSettings.save(mapOf(Field.NL to 1.0), dir))
         assertTrue(RankSettings.save(mapOf(Field.FuzzySwitch to 1.0), dir))
-        assertFalse(RankSettings.save(mapOf(Field.FuzzyPenalty to 0.5), dir))
+        assertFalse(RankSettings.save(mapOf(Field.Stick to 0.5), dir))
         assertTrue(RankSettings.save(mapOf(Field.RL to 1.0), dir))
         assertEquals(listOf("nl", "rl"), RankSettings.fuzzyPairs(RankSettings.load(dir)))
         assertTrue(RankSettings.save(mapOf(Field.FuzzySwitch to 0.0), dir))
@@ -110,19 +108,19 @@ class RankSettingsTest {
 
     @Test
     fun `core validation errors surface as the exception message`() {
-        core.reject = """{"suzu_ai/fuzzy_penalty":"超出范围 0～10"}"""
+        core.reject = """{"llm_rerank/unified/stick":"超出范围 0～5"}"""
         try {
-            RankSettings.save(mapOf(Field.FuzzyPenalty to 11.0), dir)
+            RankSettings.save(mapOf(Field.Stick to 11.0), dir)
             fail()
         } catch (e: IllegalStateException) {
-            assertEquals("超出范围 0～10", e.message)
+            assertEquals("超出范围 0～5", e.message)
         }
     }
 
     @Test
     fun `sliders follow the core step and range`() {
-        val p = RankSettings.meta[Field.FuzzyPenalty]!!
-        assertEquals(100, p.maxProgress)
+        val p = RankSettings.meta[Field.Stick]!!
+        assertEquals(50, p.maxProgress)
         assertEquals(15, p.sliderProgress(1.5))
         assertEquals(0.0, p.sliderValue(0), 0.0)
         assertEquals(1.6, p.sliderValue(16), 1e-9)
@@ -130,7 +128,7 @@ class RankSettingsTest {
         assertEquals(10, keep.maxProgress)
         assertEquals(2, keep.sliderProgress(2.0))
         assertEquals("3", RankSettings.format(Field.LongKeep, 3.0))
-        assertEquals("1.5", RankSettings.format(Field.FuzzyPenalty, 1.5))
+        assertEquals("1.5", RankSettings.format(Field.Stick, 1.5))
         assertEquals("true", RankSettings.format(Field.Typo, 1.0))
     }
 
@@ -169,7 +167,6 @@ class RankSettingsTest {
             {"key":"suzu_fuzzy/nl","group":"模糊音","type":"bool","label":"","help":"","default":false,"safe":true},
             {"key":"suzu_fuzzy/rl","group":"模糊音","type":"bool","label":"","help":"","default":false,"safe":true},
             {"key":"suzu_fuzzy/fh","group":"模糊音","type":"bool","label":"","help":"","default":false,"safe":true},
-            {"key":"suzu_ai/fuzzy_penalty","group":"AI 排序","type":"float","label":"","help":"","default":3,"min":0,"max":10,"step":0.1},
             {"key":"llm_rerank/unified/stick","group":"AI 排序","type":"float","label":"","help":"","default":1.5,"min":0,"max":5,"step":0.1},
             {"key":"llm_rerank/long_sentence_keep","group":"AI 排序","type":"int","label":"","help":"","default":2,"min":0,"max":10,"step":1},
             {"key":"llm_rerank/typo","group":"输入编辑","type":"bool","label":"","help":"","default":true,"safe":true},
@@ -177,7 +174,6 @@ class RankSettingsTest {
             {"key":"llm_rerank/mixed_ambiguous","group":"中英混输","type":"bool","label":"","help":"","default":false,"safe":true},
             {"key":"llm_rerank/lattice_async","group":"AI 重排","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"emoji_defer_filter/min_position","group":"候选显示","type":"int","label":"","help":"","default":5,"safe":true,"min":0,"max":20,"step":1},
-            {"key":"llm_rerank/stage2","group":"AI 重排","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"llm_rerank/generate","group":"AI 重排","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"suzu_fix/hint","group":"输入编辑","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"suzu_fix/hint_pause","group":"输入编辑","type":"float","label":"","help":"","default":1.5,"safe":true,"min":0.5,"max":5,"step":0.5},

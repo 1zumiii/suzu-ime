@@ -19,7 +19,7 @@ TCASE("runtime_overrides_parse_and_overlay") {
         "patch:\n"
         "  \"llm_rerank/unified/top_gate\": 2.25 # inline comment\n"
         "  llm_rerank/max_candidates: 14\n"
-        "  \"llm_rerank/stage2\": false\n"
+        "  \"llm_rerank/generate\": false\n"
         "  suzu_fix/cursor_swap: true\n"
         "  \"llm_rerank/mixed_ambiguous\": true\n"
         "  nested:\n"
@@ -33,7 +33,7 @@ TCASE("runtime_overrides_parse_and_overlay") {
     CHECK(m.find("top_gate") == m.end());
     CHECK_EQ(m["llm_rerank/unified/top_gate"], std::string("2.25"));
     CHECK_EQ(m["llm_rerank/max_candidates"], std::string("14"));
-    CHECK_EQ(m["llm_rerank/stage2"], std::string("false"));
+    CHECK_EQ(m["llm_rerank/generate"], std::string("false"));
     CHECK_EQ(m["suzu_fix/cursor_swap"], std::string("true"));
     CHECK_EQ(m["llm_rerank/mixed_ambiguous"], std::string("true"));
 
@@ -41,14 +41,14 @@ TCASE("runtime_overrides_parse_and_overlay") {
     base.v["llm_rerank/unified/top_gate"] = "1.5";
     base.v["llm_rerank/unified/alpha"] = "0.05";
     base.v["llm_rerank/max_candidates"] = "10";
-    base.v["llm_rerank/stage2"] = "true";
+    base.v["llm_rerank/generate"] = "true";
     base.v["llm_rerank/overflow_int"] = "7";
 
     OverlayConfigReader ov(base, RuntimeOverrides::Snapshot{1, m});
     CHECK_NEAR(*ov.get_double("llm_rerank/unified/top_gate"), 2.25, 1e-9);
     CHECK_NEAR(*ov.get_double("llm_rerank/unified/alpha"), 0.05, 1e-9);
     CHECK_EQ(*ov.get_int("llm_rerank/max_candidates"), 14);
-    CHECK_EQ(*ov.get_bool("llm_rerank/stage2"), false);
+    CHECK_EQ(*ov.get_bool("llm_rerank/generate"), false);
     CHECK_EQ(*ov.get_bool("suzu_fix/cursor_swap"), true);
     CHECK_EQ(*ov.get_int("llm_rerank/overflow_int"), 7);
 }
@@ -67,7 +67,7 @@ TCASE("runtime_overrides_rerank_filter_hot_reload") {
     host.cfg.v["llm_rerank/unified/short_gate"] = "4";
     host.cfg.v["llm_rerank/max_candidates"] = "10";
     host.cfg.v["llm_rerank/long_sentence_keep"] = "2";
-    host.cfg.v["llm_rerank/stage2"] = "true";
+    host.cfg.v["llm_rerank/generate"] = "true";
     host.cfg.v["llm_rerank/mixed_ambiguous"] = "false";
 
     SessionState st;
@@ -80,7 +80,7 @@ TCASE("runtime_overrides_rerank_filter_hot_reload") {
     CHECK_NEAR(c0.uni.fb, 0.7, 1e-9);
     CHECK_NEAR(c0.uni.short_gate, 4.0, 1e-9);
     CHECK_EQ(c0.max_candidates, 10);
-    CHECK_EQ(c0.stage2, true);
+    CHECK_EQ(c0.generate, true);
     CHECK_EQ(c0.mixed_ambiguous, false);
 
     // 放入缓存以验证热更新会清空 filter_cache
@@ -92,7 +92,7 @@ TCASE("runtime_overrides_rerank_filter_hot_reload") {
             "patch:\n"
             "  \"llm_rerank/unified/top_gate\": 2.5\n"
             "  \"llm_rerank/max_candidates\": 15\n"
-            "  \"llm_rerank/stage2\": false\n"
+            "  \"llm_rerank/generate\": false\n"
             "  \"llm_rerank/mixed_ambiguous\": true\n"
             "  \"suzu_fix/cursor_swap\": false\n");
     RuntimeOverrides::notify_changed();
@@ -100,7 +100,7 @@ TCASE("runtime_overrides_rerank_filter_hot_reload") {
     const FilterConfig & c1 = rf.config();
     CHECK_NEAR(c1.uni.top_gate, 2.5, 1e-9);
     CHECK_EQ(c1.max_candidates, 15);
-    CHECK_EQ(c1.stage2, false);
+    CHECK_EQ(c1.generate, false);
     CHECK_EQ(c1.mixed_ambiguous, true);
     CHECK(!shared().filter_cache.has_value());
 
@@ -114,7 +114,7 @@ TCASE("runtime_overrides_rerank_filter_hot_reload") {
             "patch:\n"
             "  \"llm_rerank/unified/top_gate\": 3.0\n"
             "  \"llm_rerank/max_candidates\": 15\n"
-            "  \"llm_rerank/stage2\": false\n"
+            "  \"llm_rerank/generate\": false\n"
             "  \"llm_rerank/mixed_ambiguous\": true\n"
             "  \"suzu_fix/cursor_swap\": true\n");
     RuntimeOverrides::notify_changed();

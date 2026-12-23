@@ -1,9 +1,9 @@
 // 统一排序的打分（原 rank_unified.lua，纯计算，不访问 Rime 与模型）。
 // tools/replay.py 用同样的公式离线重算，两边须同步修改。
 //
-//   总分 = −alpha·ln(r) + beta·ln(1+dw) + λ·(s − s_max) + U − 模糊音扣分
+//   总分 = −alpha·ln(r)（有基础分时没有这一项，名次就是按它排的） + beta·ln(1+dw) + λ·(s − s_max) + U − 模糊音扣分
 //   U    = fb·ln(1+会话词频) + pg·ln(1+词对) + cg·ln(1+纠错记忆) + mu·最近用过 + stick·沿用上一键的首选前缀
-//          + qa·Rime quality（没有 quality 的候选不加）+ (ba·(1−λ) + bm·λ)·基础分 + bs·λ·打错字的代价（取代 quality 与模糊音扣分，见 BaseScore）
+//          + qa·Rime quality（没有 quality 的候选不加）+ (ba·(1−λ) + bm·λ)·基础分 + bs·λ·打错字的代价 + (pw − bm)·λ·个人词频（取代 quality 与模糊音扣分，见 BaseScore）
 // 各项含义、λ 的取法与首位门控见 rank_unified.cpp 开头。
 #pragma once
 #include <optional>
@@ -21,6 +21,7 @@ struct UnifiedParams {
     double stick = 1.5;
     double ba = 0.2, bm = 0.02;     // 基础分的系数：不用模型时为 ba，模型权重 λ 为 1 时为 bm，中间按 λ 过渡
     double bs = 0.5;                 // 打错字的代价在用模型时的系数
+    double pw = 0.8;                 // 基础分里个人词频的那部分，在用模型时的系数
     double bw = 0.15;                // 有现成的整词时，拼凑句的基础分比最好的整词每低 1，模型分扣这么多
     double qa = 5;                  // Rime quality 系数（ime-224 回放选定；内部参数，不进设置界面）
 
@@ -50,7 +51,7 @@ struct Feat {
 // 排序解释用（SUZU_RANK_EXPLAIN）：unified_score 当场写下的各项。默认构建不写
 struct UnifiedTerms {
     double prior = 0, beta = 0, model = 0, fb = 0, pg = 0, cg = 0, mu = 0, fuzzy = 0, stick = 0, qa = 0;
-    double base = 0, slip = 0;   // 基础分、打错字的代价
+    double base = 0, slip = 0, own = 0;   // 基础分、打错字的代价、个人词频
     bool weird = false;          // 怪词：总分 −∞，其余项未执行
     bool model_on = false;       // λ > 0，模型项参与
     bool model_missing = false;  // λ > 0 而模型分无效：总分 −∞，其后各项未执行
@@ -95,7 +96,5 @@ double unified_gate_for(const UnifiedParams & p, int ctx_chars, int cand_chars);
 // trace 不为空且编译时定义了 SUZU_RANK_EXPLAIN 时写下判定过程
 bool unified_gate_top(std::vector<int> & order, int base, const std::vector<Feat> & feats, const UnifiedParams & p,
                       double lam, double gate = -1, GateTrace * trace = nullptr);
-
-bool unified_stage2_wins(const UnifiedParams & p, double lam, std::optional<double> s_n, std::optional<double> s_x);
 
 }  // namespace suzu::logic

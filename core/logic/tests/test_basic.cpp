@@ -88,7 +88,12 @@ TCASE("rank_unified") {
         f[1].base = BaseScore{-10, -8};
         CHECK_NEAR(clean - unified_score(f[1], p, 1, -3), 8 * p.bs, 1e-9);
         CHECK_EQ(unified_order(f, p, 1).idx[0], 0);
-        CHECK_NEAR(unified_score(f[1], p, 0, 0), -p.alpha * std::log(2.0) - 10 * p.ba, 1e-9);   // 不用模型时已算在基础分里
+        CHECK_NEAR(unified_score(f[1], p, 0, 0), -10 * p.ba, 1e-9);   // 不用模型时已算在基础分里；有基础分就不再按名次加减分
+        const double plain = unified_score(f[1], p, 1, -3);
+        f[1].base->own = 3;                      // 个人词频：用模型时按 pw 计，不用模型时已算在基础分里
+        CHECK_NEAR(unified_score(f[1], p, 1, -3) - plain, 3 * (p.pw - p.bm), 1e-9);
+        CHECK_NEAR(unified_score(f[1], p, 0, 0), -10 * p.ba, 1e-9);
+        f[1].base->own = 0;
         f[0].base.reset();
         fill_base(f, p);
         CHECK(f[0].base->total == -10 && f[0].base->slip == 0);
@@ -159,10 +164,6 @@ TCASE("rank_unified") {
         CHECK(std::isinf(o.total[1]) && std::isinf(o.total[2]));
         CHECK_EQ(o.idx[1], 0);   // 同为 −∞ 时按原名次
     }
-    CHECK(unified_stage2_wins(p, 1, -5.0, -4.0));
-    CHECK(!unified_stage2_wins(p, 1, -5.0, -4.99));
-    CHECK(!unified_stage2_wins(p, 0, -5.0, -1.0));
-    CHECK(!unified_stage2_wins(p, 1, std::nullopt, -1.0));
 }
 
 TCASE("glyph_guard") {
