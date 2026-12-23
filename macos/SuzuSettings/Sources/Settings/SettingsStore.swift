@@ -201,9 +201,9 @@ final class SettingsStore: ObservableObject {
         scheduleAppearanceSave()
     }
 
-    /// 开关个性装饰，同时换成这种状态下的那套基础样式
+    /// 显示或隐藏装饰图片。配色、排版和场景不变，图片和参数也都保留
     func setDecorationsEnabled(_ on: Bool) {
-        updateAppearance { $0.setDecorations(on) }
+        updateAppearance { $0.decorationsEnabled = on }
         reloadSkinPreview()
     }
 

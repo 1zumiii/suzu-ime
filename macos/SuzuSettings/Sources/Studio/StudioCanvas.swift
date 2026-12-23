@@ -317,6 +317,43 @@ final class StudioCanvasView: NSView {
         arrange()
     }
 
+    /// 右键先选中点到的元素，再给出它的菜单；点在已选中的元素上就不换
+    fileprivate func menu(at p: CGPoint) -> NSMenu? {
+        guard presented != nil, drag == nil, pan == nil else { return nil }
+        window?.makeFirstResponder(marks)
+        let all = hits(at: p)
+        if !all.contains(studio.selected) {
+            studio.select(CanvasHit.pick(all, current: studio.selected, again: false))
+            drawMarks()
+        }
+        let actions = studio.layerActions(studio.selected)
+        guard !actions.isEmpty else { return nil }
+        let menu = NSMenu()
+        for a in actions {
+            if a.destructive { menu.addItem(.separator()) }
+            menu.addItem(ActionItem(a))
+        }
+        return menu
+    }
+
+    private final class ActionItem: NSMenuItem {
+        private let run: @MainActor () -> Void
+
+        init(_ a: LayerAction) {
+            run = a.run
+            super.init(title: a.title, action: #selector(choose), keyEquivalent: a.key)
+            if a.destructive { keyEquivalentModifierMask = [] }
+            image = NSImage(systemSymbolName: a.symbol, accessibilityDescription: nil)
+            target = self
+        }
+
+        required init(coder: NSCoder) { fatalError() }
+        @objc private func choose() {
+            let run = run
+            MainActor.assumeIsolated { run() }
+        }
+    }
+
     fileprivate func setHover(_ p: CGPoint?) {
         let next = p.map { hits(at: $0, exact: false)[0] }
         (next == nil || next == .overall ? NSCursor.arrow : next.map(canDrag) == true ? .openHand : .pointingHand).set()
@@ -393,6 +430,7 @@ final class StudioCanvasView: NSView {
         override func mouseDown(with e: NSEvent) { owner?.press(at: point(e), time: e.timestamp) }
         override func mouseDragged(with e: NSEvent) { owner?.move(to: point(e)) }
         override func mouseUp(with e: NSEvent) { owner?.release() }
+        override func menu(for e: NSEvent) -> NSMenu? { owner?.menu(at: point(e)) }
         override func scrollWheel(with e: NSEvent) { owner?.scroll(e, at: point(e)) }
         override func magnify(with e: NSEvent) { owner?.zoom(by: 1 + e.magnification, at: point(e)) }
         override func smartMagnify(with e: NSEvent) { owner?.changeView { $0.fit() } }

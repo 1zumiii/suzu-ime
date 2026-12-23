@@ -25,7 +25,7 @@ extension ThemeLibraryStore {
                 refresh()
                 // 装的过程中用户已经改了外观：只收进画廊，不覆盖
                 guard !FileManager.default.fileExists(atPath: dir.appendingPathComponent(AppearanceSettings.fileName).path) else { return }
-                apply(item, to: settingsStore, toastPrefix: String(localized: "已应用默认外观"))
+                apply(item, to: settingsStore, toastPrefix: String(localized: "已套用默认主题"))
             } catch {
                 log.error("default theme install failed: \(error.localizedDescription, privacy: .public)")
             }

@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 画布下面的面板：场景结构、资源库、动画
+/// 画布下面的面板：图层、资源库、动画
 struct StudioPanel: View {
     enum Tab: String, CaseIterable {
         case structure, library, motion
@@ -12,7 +12,7 @@ struct StudioPanel: View {
 
     @ObservedObject var store: SettingsStore
     let studio: SceneStudio
-    var gallery: ThemeLibraryStore? = nil
+    let gallery: ThemeLibraryStore
     @AppStorage("studio.tab") private var tab = Tab.structure
     @State private var libraryMounted = false
 
@@ -37,7 +37,7 @@ struct StudioPanel: View {
                     StructureList(store: store, studio: studio)
                 }
                 if tab == .library || libraryMounted {
-                    LibraryView(store: store, studio: studio, gallery: gallery)
+                    LibraryView(store: store, library: gallery)
                         .opacity(tab == .library ? 1 : 0)
                         .allowsHitTesting(tab == .library)
                         .accessibilityHidden(tab != .library)
@@ -98,26 +98,75 @@ private struct AddMenu: View {
     }
 }
 
-// MARK: 场景结构
+// MARK: 图层
 
+/// 左栏是候选框、场景、装饰，右栏是选中那一组的子元素。选中子元素时，它所在的组仍然亮着
 private struct StructureList: View {
     @ObservedObject var store: SettingsStore
     let studio: SceneStudio
 
     var body: some View {
-        ScrollViewReader { reader in
-            List(selection: Binding(get: { studio.selected as CanvasTarget? }, set: { if let t = $0 { studio.select(t) } })) {
-                ForEach(studio.structure) { row($0).tag($0.target).listRowSeparator(.hidden) }
+        let groups = studio.structureGroups
+        let group = groups.first { $0.contains(studio.selected) } ?? groups[0]
+        HStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 2) { ForEach(groups) { groupRow($0.head, lit: $0.id == group.id) } }
+                    .padding(8)
             }
-            .listStyle(.inset)
-            .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 26)
-            .onChange(of: studio.selected) { reader.scrollTo(studio.selected) }
+            .frame(width: 150)
+            Divider()
+            if group.items.isEmpty {
+                Text("可以添加灯光、光环或 3D 模型。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                children(group).id(group.id)     // 换了组就从头显示
+            }
         }
         .onDeleteCommand { studio.deletePart() }
     }
 
-    private func row(_ item: StructureItem) -> some View {
+    /// 组用按钮而不用 List：选着子元素时组已经亮着，再点它要能回到组本身，List 不报告对已选中行的点击
+    private func groupRow(_ item: StructureItem, lit: Bool) -> some View {
+        HStack(spacing: 8) {
+            Button { studio.select(item.target) } label: {
+                title(item).frame(maxWidth: .infinity, minHeight: 26, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(lit ? .isSelected : [])
+            eye(item)
+        }
+        .padding(.horizontal, 8)
+        .background(lit ? Color(nsColor: .unemphasizedSelectedContentBackgroundColor) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .contextMenu { LayerMenuItems(actions: studio.layerActions(item.target)) }
+    }
+
+    private func children(_ group: StructureGroup) -> some View {
+        ScrollViewReader { reader in
+            List(selection: Binding(get: { studio.selected as CanvasTarget? }, set: { if let t = $0 { studio.select(t) } })) {
+                ForEach(group.items) { item in
+                    HStack(spacing: 8) {
+                        title(item)
+                        Spacer(minLength: 4)
+                        eye(item)
+                    }
+                    .contentShape(Rectangle())
+                    .contextMenu { LayerMenuItems(actions: studio.layerActions(item.target)) }
+                    .tag(item.target)
+                    .listRowSeparator(.hidden)
+                }
+            }
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 26)
+            .onAppear { reader.scrollTo(studio.selected) }
+            .onChange(of: studio.selected) { reader.scrollTo(studio.selected) }
+        }
+    }
+
+    private func title(_ item: StructureItem) -> some View {
         HStack(spacing: 8) {
             Image(systemName: item.symbol)
                 .foregroundStyle(.secondary)
@@ -126,151 +175,108 @@ private struct StructureList: View {
                 .fontWeight(item.isGroup ? .semibold : .regular)
                 .opacity(item.shown == false ? 0.45 : 1)
                 .lineLimit(1)
+                .layoutPriority(1)
             Text(item.detail)
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
-            Spacer(minLength: 4)
-            if item.target == .scene, studio.hasParts {
-                iconButton(studio.sceneExpanded ? "收起部件" : "展开部件", studio.sceneExpanded ? "chevron.down" : "chevron.right") {
-                    studio.sceneExpanded.toggle()
-                }
-            }
-            if let shown = item.shown {
-                iconButton(shown ? "隐藏" : "显示", shown ? "eye" : "eye.slash") { studio.setShown(item.target, !shown) }
-                    .disabled(item.target.part != nil && !studio.editable)
-            }
-        }
-        .padding(.leading, item.isGroup ? 0 : 14)
-        .contextMenu {
-            if let p = item.target.part {
-                Button("复制") { studio.select(.part(p)); studio.duplicatePart() }
-                Button("删除", role: .destructive) { studio.select(.part(p)); studio.deletePart() }
-            }
         }
     }
 
-    private func iconButton(_ title: LocalizedStringKey, _ symbol: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Label(title, systemImage: symbol).labelStyle(.iconOnly).frame(width: 20) }
+    @ViewBuilder
+    private func eye(_ item: StructureItem) -> some View {
+        if let shown = item.shown {
+            Button { studio.setShown(item.target, !shown) } label: {
+                Label(shown ? "隐藏" : "显示", systemImage: shown ? "eye" : "eye.slash").labelStyle(.iconOnly).frame(width: 20)
+            }
             .buttonStyle(.borderless)
-            .help(Text(title))
+            .help(shown ? "隐藏" : "显示")
+            .disabled(item.target.part != nil && !studio.editable)
+        }
+    }
+}
+
+private struct LayerMenuItems: View {
+    let actions: [LayerAction]
+
+    var body: some View {
+        ForEach(actions) { a in
+            if a.destructive { Divider() }
+            Button(role: a.destructive ? .destructive : nil) { a.run() } label: { Label(a.title, systemImage: a.symbol) }
+        }
     }
 }
 
 // MARK: 资源库
 
+/// “我的主题”是自己存的，“主题包”是下载和导入的，不分静态、动态还是带 3D。
+/// 点一个就把它整套复制到画布上，之后改的是画布，和这个主题无关，所以不标哪个选中
 private struct LibraryView: View {
     @ObservedObject var store: SettingsStore
-    let studio: SceneStudio
-    var gallery: ThemeLibraryStore?
-    @State private var task: SceneTask?
+    @ObservedObject var library: ThemeLibraryStore
+    @State private var saving = false
+    @State private var task: ThemeTask?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("场景主题").font(.headline)
+                    Text("我的主题").font(.headline)
                     Spacer()
-                    Button { studio.newScene() } label: { Label("新建空白场景", systemImage: "plus") }
-                        .controlSize(.small)
+                    Button("保存当前主题…") { saving = true }.controlSize(.small)
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 8)], spacing: 8) {
-                    ForEach(studio.entries) { card($0) }
-                }
-                .sceneTasks(studio, $task)
-                if let gallery {
-                    GalleryPackagesSection(store: store, library: gallery)
-                }
+                cards(.custom, empty: "调好样式后保存，就会出现在这里。")
                 Divider()
-                Text(studio.ownsColors ? "配色预设（会取消场景）" : "配色预设").font(.headline)
-                HStack(spacing: 8) {
-                    Button("Suzu 默认") { studio.applyPreset(.suzuDefault) }
-                    Button("微信键盘") { studio.applyPreset(.wechatDefault) }
-                    Button("浅色极简") { studio.applyPreset(.lightMinimal) }
-                    Button("深色极简") { studio.applyPreset(.darkMinimal) }
-                }
+                Text("主题包").font(.headline)
+                cards(.imported, empty: "可以从方寸画廊下载，或导入 ZIP 主题包。")
             }
             .padding(12)
         }
-        .disabled(store.skinBusy || store.themeBusy)
+        .disabled(library.busy || store.skinBusy || store.themeBusy)
+        .task(id: library.items.map(\.id)) { await library.prepareCards(library.items) }
+        .saveThemeSheet($saving, library, store)
+        .themeTasks($task, library, store)
     }
 
-    /// 缩略图只跟场景和配色有关，调其他设置时不必重画
-    private func look(_ theme: SceneThemeInfo?) -> AppearanceSettings {
-        var s = AppearanceSettings.suzuDefault
-        s.sceneTheme = theme?.id ?? ""
-        if theme == nil || theme?.followsUserColors == true {
-            let a = store.appearance
-            for k in [\AppearanceSettings.panelBackgroundHex, \.highlightBackgroundHex, \.textColorHex, \.highlightTextColorHex,
-                      \.labelColorHex, \.commentColorHex] as [WritableKeyPath<AppearanceSettings, String>] { s[keyPath: k] = a[keyPath: k] }
+    /// 每行放得下几张就放几张，平分整行
+    @ViewBuilder
+    private func cards(_ filter: GalleryFilter, empty: LocalizedStringKey) -> some View {
+        let items = library.filteredItems(for: filter)
+        if items.isEmpty {
+            Text(empty).font(.callout).foregroundStyle(.secondary)
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 8)], spacing: 8) { ForEach(items) { card($0) } }
         }
-        return s
     }
 
-    private func card(_ entry: SceneStudio.Entry) -> some View {
-        let selected = studio.entry?.id == entry.id, look = self.look(entry.info), name = entry.title
-        return Button { studio.selectScene(entry.target) } label: {
+    private func card(_ item: GalleryThemeItem) -> some View {
+        let media = library.previewCache[item.id] ?? GalleryPreviewMedia()
+        return Button { library.apply(item, to: store) } label: {
             VStack(spacing: 5) {
-                CandidateThumbnail(settings: look, userDataDir: store.userDataDir, draft: selected ? studio.draft : nil)
-                    .frame(height: 62)
+                CandidateThumbnail(settings: item.settings, background: media.background, widget: media.widget,
+                                   frame: media.frame, userDataDir: item.folderURL)
+                    .frame(height: 72)
                     .background(SyzygyTheme.previewWell, in: RoundedRectangle(cornerRadius: 6))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
-                Text(name).font(.callout).lineLimit(1)
+                Text(item.meta.name).font(.callout).lineLimit(1)
             }
             .padding(6)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
-            .overlay {
-                RoundedRectangle(cornerRadius: 9)
-                    .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator), lineWidth: selected ? 2 : 0.5)
-            }
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.separator, lineWidth: 0.5))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .contextMenu { SceneMenuItems(studio: studio, entry: entry, task: $task) }
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-/// 资源库里展示已安装的方寸画廊外观包，点击直接套用
-private struct GalleryPackagesSection: View {
-    @ObservedObject var store: SettingsStore
-    @ObservedObject var library: ThemeLibraryStore
-
-    var body: some View {
-        if !library.items.isEmpty {
+        .contextMenu {
+            // 自己存的可以更新和改名，主题包只能导出和删除
+            if item.meta.source == .custom {
+                Button("用当前样式更新…") { task = .update(item) }
+                Button("重命名…") { task = .rename(item) }
+            }
+            Button("导出…") { library.export(item) }
             Divider()
-            Text("外观包").font(.headline)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 8)], spacing: 8) {
-                ForEach(library.items) { item in
-                    let selected = library.activeThemeId == item.id
-                    let media = library.previewCache[item.id] ?? GalleryPreviewMedia()
-                    Button { library.apply(item, to: store) } label: {
-                        VStack(spacing: 5) {
-                            CandidateThumbnail(settings: item.settings, background: media.background, widget: media.widget,
-                                               frame: media.frame, userDataDir: item.folderURL)
-                                .frame(height: 62)
-                                .background(SyzygyTheme.previewWell, in: RoundedRectangle(cornerRadius: 6))
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                            Text(item.meta.name).font(.callout).lineLimit(1)
-                        }
-                        .padding(6)
-                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 9)
-                                .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator), lineWidth: selected ? 2 : 0.5)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.meta.name)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
-            .task(id: library.items.map(\.id)) {
-                await library.prepareCards(library.items)
-            }
+            Button("删除…", role: .destructive) { task = .delete(item) }
         }
+        .accessibilityLabel(item.meta.name)
     }
 }
 

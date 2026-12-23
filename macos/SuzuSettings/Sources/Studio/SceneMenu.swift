@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 一个场景能做的事：恢复默认、另存为、重命名、删除。属性栏的“···”和资源库卡片的右键菜单共用。
+/// 一个场景能做的事：恢复默认、另存为、重命名、删除。在属性栏“以前做的场景”的“···”里。
 /// 除了删除都作用在当前场景上，所以先换到这一个
 struct SceneMenuItems: View {
     let studio: SceneStudio
@@ -63,7 +63,7 @@ private struct SceneTaskDialogs: ViewModifier {
                 Button("删除", role: .destructive) { studio.deleteScene(e.id) }
                 Button("取消", role: .cancel) {}
             } message: { _ in
-                Text("删除后无法撤销。")
+                Text("删除后无法撤销。已保存的主题不受影响。")
             }
     }
 }

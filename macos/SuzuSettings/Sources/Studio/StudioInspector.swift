@@ -31,7 +31,7 @@ struct AppearanceForm: View {
     let options: AppearanceOptions
     let selected: CanvasTarget
     @State var selectedPiece: FramePiece?
-    @State private var task: SceneTask?
+    @State var task: SceneTask?
 
     /// 个性装饰关闭时只锁住各项设置，仍可查看
     var locked: Bool { !options.decorationsEnabled }
@@ -148,6 +148,25 @@ struct AppearanceForm: View {
                               (.right, String(localized: "右"), \.itemPaddingRight, { $0.itemPaddingX / 2 })])
             }
         }
+        presets
+    }
+
+    private var presets: some View {
+        Section {
+            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                GridRow { preset("Suzu 默认", .suzuDefault); preset("微信键盘", .wechatDefault) }
+                GridRow { preset("浅色极简", .lightMinimal); preset("深色极简", .darkMinimal) }
+            }
+        } header: {
+            Text("配色预设")
+        } footer: {
+            Text(studio.ownsColors ? "会改配色、圆角和间距，并移除场景效果。" : "会改配色、圆角和间距。")
+        }
+        .disabled(!studio.canChange)
+    }
+
+    private func preset(_ title: LocalizedStringKey, _ look: AppearanceSettings) -> some View {
+        Button { studio.applyPreset(look) } label: { Text(title).frame(maxWidth: .infinity) }
     }
 
     /// 折叠着的几项里有单独设过的，在标题右边写明
@@ -511,201 +530,6 @@ struct AppearanceForm: View {
         sliderRow(title: title, value: Binding(get: { studio.value(f) }, set: { studio.set(f, $0) }), range: range, step: step, unit: unit)
     }
 
-    // MARK: 场景
-
-    @ViewBuilder
-    private var scene: some View {
-        Section {
-            HStack {
-                Picker("场景主题", selection: Binding(get: { studio.entry?.id ?? "" }, set: { id in
-                    if let e = studio.entries.first(where: { $0.id == id }) { studio.selectScene(e.target) }
-                })) {
-                    ForEach(studio.entries) { Text($0.title).tag($0.id) }
-                }
-                if let entry = studio.entry, !entry.target.isEmpty {
-                    Menu { SceneMenuItems(studio: studio, entry: entry, task: $task) } label: { Label("场景操作", systemImage: "ellipsis") }
-                        .labelStyle(.iconOnly)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .help("场景操作")
-                }
-            }
-            .sceneTasks(studio, $task)
-            if studio.sceneFailed, !store.appearance.sceneTheme.isEmpty {
-                Label("场景文件缺失或有误，已按普通样式显示。", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.red)
-            }
-            if studio.sceneActive {
-                scaleRow(String(localized: "灯光强度"), \.sceneLight)
-                scaleRow(String(localized: "投影强度"), \.sceneShadow)
-                if studio.sceneMoves { scaleRow(String(localized: "动画速度"), \.sceneSpeed) }
-            }
-        }
-        if studio.sceneActive {
-            Section {
-                Picker("布局", selection: Binding(get: { studio.layoutTemplate }, set: { studio.layoutTemplate = $0 })) {
-                    Text("默认").tag("")
-                    Text("常规").tag("classic")
-                    Text("胶囊").tag("pill")
-                    Text("独立卡片").tag(SceneStudio.cardGrid)
-                    Text("极简").tag("minimal_inline")
-                }
-                fold(String(localized: "环境光与泛光")) {
-                    ColorRow(title: String(localized: "环境光颜色"), hex: studio.ambientColor, opacity: false) { studio.setAmbientColor($0) }
-                    sliderRow(title: String(localized: "环境光强度"),
-                              value: Binding(get: { studio.ambientIntensity }, set: { studio.ambientIntensity = $0 }),
-                              range: 0...200, step: 5, unit: "%")
-                    sliderRow(title: String(localized: "泛光"),
-                              value: Binding(get: { studio.glare }, set: { studio.glare = $0 }),
-                              range: 0...100, step: 1, unit: "%")
-                }
-            }
-            .disabled(!studio.editable)
-        }
-    }
-
-    private func scaleRow(_ title: String, _ kp: WritableKeyPath<AppearanceSettings, Double>) -> some View {
-        sliderRow(title: title,
-                  value: Binding(get: { (store.appearance[keyPath: kp] * 100).rounded() },
-                                 set: { v in store.updateAppearance { $0[keyPath: kp] = v / 100 } }),
-                  range: 0...200, step: 5, unit: "%")
-    }
-
-    @ViewBuilder
-    private var part: some View {
-        if let p = studio.part {
-            Section {
-                NameField(title: "名称", value: studio.partName) { studio.partName = $0 }
-                Toggle("显示", isOn: Binding(get: { studio.isShown(p) }, set: { studio.setShown(p, $0) }))
-                if !studio.linkedParts.isEmpty {
-                    Toggle(isOn: Binding(get: { studio.linked }, set: { studio.linked = $0 })) {
-                        Text("联动重合部件")
-                        Text(studio.linkSummary)
-                    }
-                }
-            }
-            Section {
-                if p.kind != .model {
-                    ColorRow(title: String(localized: "颜色"), hex: studio.partColor(p), opacity: false) { studio.setPartColor($0) }
-                }
-                partBasics(p.kind)
-                Picker("锚点", selection: Binding(get: { studio.followsSelected }, set: { studio.followsSelected = $0 })) {
-                    Text("候选框").tag(false)
-                    Text("选中项").tag(true)
-                }
-                LabeledContent("对齐") {
-                    HStack(spacing: 6) {
-                        Button("水平居中") { studio.centerPart(axis: 0) }
-                        Button("垂直居中") { studio.centerPart(axis: 1) }
-                    }
-                    .controlSize(.small)
-                }
-                partDetails(p.kind)
-                if p.kind != .ring { motionGroup(p.kind) }
-            }
-            Section {
-                HStack {
-                    Button("复制") { studio.duplicatePart() }.help("复制（⌘D）")
-                    Button("删除", role: .destructive) { studio.deletePart() }.help("删除（⌫）")
-                }
-            }
-        }
-    }
-
-    /// 每种部件常用的几项
-    @ViewBuilder
-    private func partBasics(_ kind: ScenePartKind) -> some View {
-        switch kind {
-        case .light:
-            partRow(String(localized: "亮度"), .strength, 0...300, step: 5, unit: "%")
-            partRow(String(localized: "Z 轴高度"), .height, 5...500, step: 5, unit: "pt")
-        case .model:
-            partRow(String(localized: "大小"), .size, 8...128, unit: "pt")
-            Picker("层级", selection: Binding(get: { studio.behind }, set: { studio.behind = $0 })) {
-                Text("候选框前").tag(false)
-                Text("候选框后").tag(true)
-            }
-            partRow(String(localized: "旋转速度"), .turn, -180...180, unit: "°/s")
-        case .ring:
-            scaleRows
-            partRow(String(localized: "线宽"), .line, 0.25...12, step: 0.25, unit: "pt")
-            partRow(String(localized: "旋转角度"), .tilt, -90...90, unit: "°")
-            partRow(String(localized: "旋转速度"), .turn, -180...180, unit: "°/s")
-        case .halo:
-            if studio.fixedSize { partRow(String(localized: "大小"), .diameter, 10...300, step: 2, unit: "pt") } else { scaleRows }
-            partRow(String(localized: "不透明度"), .opacity, 0...100, unit: "%")
-            Toggle(isOn: Binding(get: { studio.fixedSize }, set: { studio.fixedSize = $0 })) {
-                Text("固定尺寸")
-                Text("关闭时随候选框缩放。")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func partDetails(_ kind: ScenePartKind) -> some View {
-        switch kind {
-        case .light:
-            fold(String(localized: "光源尺寸")) {
-                partRow(String(localized: "光源宽度"), .lightWidth, 0...400, step: 10, unit: "pt")
-                partRow(String(localized: "光源高度"), .lightHeight, 0...400, step: 10, unit: "pt")
-            }
-        case .model:
-            fold(String(localized: "旋转")) {
-                partRow(String(localized: "Y 轴旋转"), .yaw, -180...180, step: 5, unit: "°")
-                partRow(String(localized: "Z 轴旋转"), .roll, -180...180, step: 5, unit: "°")
-                partRow(String(localized: "X 轴旋转"), .tilt, -90...90, unit: "°")
-            }
-        case .ring:
-            fold(String(localized: "线条样式")) {
-                partRow(String(localized: "前侧不透明度"), .front, 0...100, unit: "%")
-                partRow(String(localized: "后侧不透明度"), .back, 0...100, unit: "%")
-                partRow(String(localized: "外发光"), .ringGlow, 0...24, step: 0.5, unit: "pt")
-                if studio.hasArc {
-                    partRow(String(localized: "弧长"), .arc, 10...360, step: 5, unit: "°")
-                    Toggle("拖尾", isOn: Binding(get: { studio.trail }, set: { studio.trail = $0 }))
-                }
-                partRow(String(localized: "分段数"), .ringCount, 1...36, unit: "")
-                partRow(String(localized: "起始角度"), .ringStart, -180...360, step: 5, unit: "°")
-                partRow(String(localized: "刻度长度（0 为线条）"), .ringTicks, 0...20, step: 0.5, unit: "pt")
-            }
-        case .halo:
-            EmptyView()
-        }
-    }
-
-    private func motionGroup(_ kind: ScenePartKind) -> some View {
-        fold(String(localized: "动画"), studio.motionSummary) {
-            if kind != .model {
-                Toggle("呼吸", isOn: Binding(get: { studio.pulseEnabled }, set: { studio.pulseEnabled = $0 }))
-                if studio.pulseEnabled {
-                    partRow(String(localized: "呼吸幅度"), .pulseAmount, 5...100, step: 5, unit: "%")
-                    partRow(String(localized: "呼吸周期"), .pulsePeriod, 0.5...20, step: 0.5, unit: "s")
-                    partRow(String(localized: "呼吸相位"), .pulsePhase, -180...360, step: 5, unit: "°")
-                }
-            }
-            Toggle("摆动", isOn: Binding(get: { studio.motionEnabled }, set: { studio.motionEnabled = $0 }))
-            if studio.motionEnabled {
-                let light = kind == .light
-                let reach: ClosedRange<Double> = light ? -100...100 : -40...40
-                partRow(String(localized: "X 振幅"), .motionX, reach, step: light ? 5 : 1, unit: light ? "%" : "pt")
-                partRow(String(localized: "Y 振幅"), .motionY, reach, step: light ? 5 : 1, unit: light ? "%" : "pt")
-                partRow(String(localized: "摆动周期"), .motionPeriod, 0.5...20, step: 0.5, unit: "s")
-                partRow(String(localized: "X 相位"), .motionPhaseX, -180...360, step: 5, unit: "°")
-                partRow(String(localized: "Y 相位"), .motionPhaseY, -180...360, step: 5, unit: "°")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var scaleRows: some View {
-        partRow(String(localized: "宽度"), .scaleX, 20...250, unit: "%")
-        partRow(String(localized: "高度"), .scaleY, 20...250, unit: "%")
-    }
-
-    private func partRow(_ title: String, _ f: SceneStudio.PartField, _ range: ClosedRange<Double>, step: Double = 1, unit: String) -> some View {
-        sliderRow(title: title, value: Binding(get: { studio.value(f) }, set: { studio.set(f, $0) }), range: range, step: step, unit: unit)
-    }
-
     // MARK: 个性装饰
 
     private var decorSwitch: some View {
@@ -713,7 +537,7 @@ struct AppearanceForm: View {
             Toggle("启用装饰", isOn: Binding(get: { options.decorationsEnabled }, set: { studio.setShown(.decor, $0) }))
                 .disabled(store.skinBusy)
         } footer: {
-            Text("关闭后图片和参数都会保留。")
+            Text("只显示或隐藏图片，配色和场景不变，图片和参数都会保留。")
         }
     }
 
@@ -940,7 +764,7 @@ struct ColorRow: View {
 }
 
 /// 名称输入框：回车或离开时生效
-private struct NameField: View {
+struct NameField: View {
     let title: LocalizedStringKey
     let value: String
     let commit: (String) -> Void

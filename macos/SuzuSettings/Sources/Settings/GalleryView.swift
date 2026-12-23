@@ -24,9 +24,7 @@ struct GalleryView: View {
     @AppStorage(OnlineGallery.modeKey) private var onlineMode = true
     @State private var filter: GalleryFilter = .all
     @State private var showSaveSheet = false
-    @State private var renamingItem: GalleryThemeItem?
-    @State private var renameText = ""
-    @State private var deletingItem: GalleryThemeItem?
+    @State private var task: ThemeTask?
     @State private var isDropTargeted = false
     @State private var draggingId: String?
     /// 已显示的本地卡片数。卡片按滚动位置分批准备（缩略图和官方标识），备好一批才显示一批
@@ -78,14 +76,11 @@ struct GalleryView: View {
                                     busy: library.busy || store.themeBusy || store.skinBusy,
                                     onApply: { library.apply(item, to: store) },
                                     onToggleFavorite: { library.toggleFavorite(item) },
-                                    onRename: {
-                                        renameText = item.meta.name
-                                        renamingItem = item
-                                    },
+                                    onRename: { task = .rename(item) },
                                     onOverwrite: { library.overwrite(item, from: store) },
                                     onExport: { library.export(item) },
                                     onReveal: { library.revealInFinder(item) },
-                                    onDelete: { deletingItem = item },
+                                    onDelete: { task = .delete(item) },
                                     updateVersion: update?.version,
                                     onUpdate: {
                                         if let update { Task { await library.installOnline(update, from: online) } }
@@ -185,7 +180,7 @@ struct GalleryView: View {
                         Image(systemName: "arrow.down.doc")
                             .font(.system(size: 30, weight: .medium))
                             .foregroundStyle(accent)
-                        Text("松开以导入外观包")
+                        Text("松开以导入主题包")
                             .font(.headline)
                             .foregroundStyle(.primary)
                         Text("支持多个 .zip 文件")
@@ -204,38 +199,8 @@ struct GalleryView: View {
             // 卡片拖到卡片之外松手、或拖出窗口后，拖动状态没有回调可清；拖动经过空白处离开时补一次收尾
             if !targeted, draggingId != nil { finishReorder() }
         }
-        .sheet(isPresented: $showSaveSheet) {
-            SaveThemeSheet(
-                defaultName: suggestedCurrentName,
-                onSave: { name, author in
-                    library.saveCurrent(name: name, author: author, from: store)
-                }
-            )
-        }
-        .sheet(item: $renamingItem) { item in
-            RenameThemeSheet(
-                initialName: renameText,
-                onConfirm: { newName in
-                    library.rename(item, to: newName)
-                }
-            )
-        }
-        .alert(
-            "删除外观",
-            isPresented: Binding(
-                get: { deletingItem != nil },
-                set: { if !$0 { deletingItem = nil } }
-            ),
-            presenting: deletingItem
-        ) { item in
-            Button("取消", role: .cancel) { deletingItem = nil }
-            Button("删除", role: .destructive) {
-                library.delete(item)
-                deletingItem = nil
-            }
-        } message: { item in
-            Text("将从方寸画廊移除“\(item.meta.name)”。当前正在使用的外观不受影响。")
-        }
+        .saveThemeSheet($showSaveSheet, library, store)
+        .themeTasks($task, library, store)
     }
 
     /// 打开在线画廊时，本地还没有的在线外观（只在“全部”和“官方”里出现）
@@ -256,11 +221,6 @@ struct GalleryView: View {
             if case .updateAvailable(let localId, _) = online.status(of: theme, in: library) { return localId == item.id }
             return false
         }
-    }
-
-    private var suggestedCurrentName: String {
-        let idx = library.count(for: .custom) + 1
-        return String(localized: "我的外观 \(idx)")
     }
 
     private var filterBar: some View {
@@ -290,7 +250,7 @@ struct GalleryView: View {
             Button {
                 showSaveSheet = true
             } label: {
-                Label("保存当前外观", systemImage: "square.and.arrow.down")
+                Label("保存当前主题", systemImage: "square.and.arrow.down")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -299,7 +259,7 @@ struct GalleryView: View {
             Button {
                 library.chooseAndImport(applyAfter: true, to: store)
             } label: {
-                Label("导入外观包", systemImage: "plus")
+                Label("导入主题包", systemImage: "plus")
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
@@ -321,9 +281,9 @@ struct GalleryView: View {
                     .multilineTextAlignment(.center)
             }
             HStack(spacing: 10) {
-                Button("保存当前外观") { showSaveSheet = true }
+                Button("保存当前主题") { showSaveSheet = true }
                     .buttonStyle(.bordered)
-                Button("导入外观包") { library.chooseAndImport(applyAfter: true, to: store) }
+                Button("导入主题包") { library.chooseAndImport(applyAfter: true, to: store) }
                     .buttonStyle(.borderedProminent)
             }
         }
@@ -396,21 +356,21 @@ struct GalleryView: View {
 
     private var emptyTitle: String {
         switch filter {
-        case .all: return String(localized: "还没有收藏的外观")
-        case .official: return String(localized: "还没有已验证的官方外观")
-        case .favorites: return String(localized: "还没有收藏的外观")
-        case .imported: return String(localized: "还没有导入的外观")
-        case .custom: return String(localized: "还没有自制外观")
+        case .all: return String(localized: "还没有主题")
+        case .official: return String(localized: "还没有已验证的官方主题")
+        case .favorites: return String(localized: "还没有收藏的主题")
+        case .imported: return String(localized: "还没有主题包")
+        case .custom: return String(localized: "还没有自己的主题")
         }
     }
 
     private var emptySubtitle: String {
         switch filter {
-        case .all: return String(localized: "导入 ZIP 外观包，或保存当前外观。")
+        case .all: return String(localized: "导入 ZIP 主题包，或保存当前主题。")
         case .official: return String(localized: "可从在线画廊下载。")
         case .favorites: return String(localized: "点卡片上的星标收藏。")
-        case .imported: return String(localized: "支持 Suzu 导出的 ZIP 外观包。")
-        case .custom: return String(localized: "在方寸绘境调好样式，再保存到画廊。")
+        case .imported: return String(localized: "可从在线画廊下载，或导入 ZIP 主题包。")
+        case .custom: return String(localized: "在方寸绘境调好样式后保存。")
         }
     }
 }
@@ -517,7 +477,7 @@ private struct GalleryThemeCard: View {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
                     .background(Capsule().fill(Color.primary.opacity(isVerified ? 0.09 : 0.05)))
-                    .help(isVerified ? "官方外观" : "未验证作者身份")
+                    .help(isVerified ? "官方主题" : "未验证作者身份")
                 }
                 Spacer(minLength: 4)
                 Button(action: onToggleFavorite) {
@@ -554,9 +514,9 @@ private struct GalleryThemeCard: View {
                 Spacer(minLength: 0)
                 Menu {
                     Button("重命名…", action: onRename)
-                    Button("用当前外观覆盖", action: onOverwrite)
+                    Button("用当前样式更新", action: onOverwrite)
                     Divider()
-                    Button("导出外观包…", action: onExport)
+                    Button("导出主题包…", action: onExport)
                     if item.meta.source == .custom {
                         // 自制外观：打开画廊仓库，按投稿说明分享
                         Button("去画廊分享…") { NSWorkspace.shared.open(OnlineGallery.shareURL) }
@@ -596,7 +556,58 @@ private struct GalleryThemeCard: View {
 }
 
 
-struct SaveThemeSheet: View {
+/// 对画廊里一个主题要再问一句的操作
+enum ThemeTask: Equatable { case rename(GalleryThemeItem), update(GalleryThemeItem), delete(GalleryThemeItem) }
+
+extension View {
+    /// 把画布上的样子存进“我的主题”。画布菜单、资源库和画廊共用
+    func saveThemeSheet(_ shown: Binding<Bool>, _ library: ThemeLibraryStore, _ store: SettingsStore) -> some View {
+        sheet(isPresented: shown) {
+            SaveThemeSheet(defaultName: String(localized: "我的主题 \(library.count(for: .custom) + 1)")) { name, author in
+                library.saveCurrent(name: name, author: author, from: store)
+            }
+        }
+    }
+
+    func themeTasks(_ task: Binding<ThemeTask?>, _ library: ThemeLibraryStore, _ store: SettingsStore) -> some View {
+        modifier(ThemeTaskDialogs(task: task, library: library, store: store))
+    }
+}
+
+private struct ThemeTaskDialogs: ViewModifier {
+    @Binding var task: ThemeTask?
+    let library: ThemeLibraryStore
+    let store: SettingsStore
+
+    private func item(_ pick: (ThemeTask) -> GalleryThemeItem?) -> Binding<GalleryThemeItem?> {
+        let now = task.flatMap(pick)
+        return Binding(get: { now }, set: { if $0 == nil { task = nil } })
+    }
+    private func shown(_ item: GalleryThemeItem?) -> Binding<Bool> { Binding(get: { item != nil }, set: { if !$0 { task = nil } }) }
+
+    func body(content: Content) -> some View {
+        let updating = item { if case .update(let i) = $0 { i } else { nil } }.wrappedValue
+        let deleting = item { if case .delete(let i) = $0 { i } else { nil } }.wrappedValue
+        content
+            .sheet(item: item { if case .rename(let i) = $0 { i } else { nil } }) { item in
+                RenameThemeSheet(initialName: item.meta.name) { library.rename(item, to: $0) }
+            }
+            .alert("更新主题", isPresented: shown(updating), presenting: updating) { item in
+                Button("取消", role: .cancel) {}
+                Button("更新", role: .destructive) { library.overwrite(item, from: store) }
+            } message: { item in
+                Text("将用画布上的样式覆盖“\(item.meta.name)”，无法撤销。")
+            }
+            .alert("删除主题", isPresented: shown(deleting), presenting: deleting) { item in
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) { library.delete(item) }
+            } message: { item in
+                Text("将删除“\(item.meta.name)”。正在使用的样式不受影响。")
+            }
+    }
+}
+
+private struct SaveThemeSheet: View {
     let defaultName: String
     let onSave: (String, String) -> Void
 
@@ -606,13 +617,13 @@ struct SaveThemeSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("保存到方寸画廊")
+            Text("保存为我的主题")
                 .font(.headline)
-            Text("之后修改方寸绘境，不影响已保存的版本。")
+            Text("之后在方寸绘境里再调，不影响已保存的主题。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 8) {
-                TextField("外观名称", text: $name)
+                TextField("主题名称", text: $name)
                     .textFieldStyle(.roundedBorder)
                 TextField("作者（可选）", text: $author)
                     .textFieldStyle(.roundedBorder)
@@ -645,7 +656,7 @@ private struct RenameThemeSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("重命名外观")
+            Text("重命名主题")
                 .font(.headline)
             TextField("新名称", text: $name)
                 .textFieldStyle(.roundedBorder)

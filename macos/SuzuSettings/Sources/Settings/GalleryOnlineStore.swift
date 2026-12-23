@@ -91,9 +91,9 @@ enum OnlineGalleryError: LocalizedError {
         switch self {
         case .badStatus(let code): return String(localized: "画廊服务器返回 \(code)")
         case .unsupportedCatalog: return String(localized: "画廊索引版本不受支持，请更新 Suzu")
-        case .tooLarge: return String(localized: "外观包过大")
-        case .sizeMismatch, .hashMismatch: return String(localized: "下载的外观包不完整或已被改动")
-        case .signatureMismatch: return String(localized: "外观包内容与官方签名不符，已拒绝安装")
+        case .tooLarge: return String(localized: "主题包过大")
+        case .sizeMismatch, .hashMismatch: return String(localized: "下载的主题包不完整或已被改动")
+        case .signatureMismatch: return String(localized: "主题包内容与官方签名不符，已拒绝安装")
         }
     }
 }

@@ -87,7 +87,7 @@ struct PackagedScene: Sendable {
         case invalid, missingModel
         var errorDescription: String? {
             switch self {
-            case .invalid: String(localized: "外观包里的场景有误")
+            case .invalid: String(localized: "主题包里的场景有误")
             case .missingModel: String(localized: "缺少场景所需的模型")
             }
         }
@@ -134,6 +134,7 @@ struct PackagedScene: Sendable {
     /// 反复应用同一个外观不会越存越多。created 是这次新写的场景文件，供后续步骤失败时清理
     func install(in userDataDir: URL) throws -> (id: String, created: URL?) {
         guard var scene = SceneDocument(id: id, text: text) else { throw Failure.invalid }
+        if scene.owner == .original, isInstalled(scene, in: userDataDir) { return (id, nil) }
         let dir = SceneFiles.directory(in: userDataDir)
         for part in scene.parts where part.kind == .model {
             let name = scene.string(part, "file")
@@ -155,6 +156,20 @@ struct PackagedScene: Sendable {
         }
         let own = scene.saved(as: SceneDocument.uniqueName(scene.name, taken: SceneThemeInfo.list(userDataDir: userDataDir).map(\.name)))
         return (own.id, try own.write(in: dir))
+    }
+
+    /// 本机已有同编号的只读场景，内容和模型都一样：直接用它，不再存一份
+    private func isInstalled(_ scene: SceneDocument, in userDataDir: URL) -> Bool {
+        let dirs = SceneFiles.directories(userDataDir)
+        guard let have = SceneFiles.find(id + ".json", in: dirs)
+            .flatMap({ SceneFiles.read($0, limit: SceneFiles.maxThemeBytes) })
+            .flatMap({ SceneDocument(id: id, text: String(decoding: $0, as: UTF8.self)) }),
+            have.textWithoutName == scene.textWithoutName else { return false }
+        return scene.modelFiles.allSatisfy { name in
+            guard let file = SceneFiles.find(name, in: dirs) else { return false }
+            guard let packed = models[name] else { return true }   // 应用包自带的模型不在包里
+            return SceneFiles.read(file, limit: SceneFiles.maxModelBytes) == packed
+        }
     }
 }
 

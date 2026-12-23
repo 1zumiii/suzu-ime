@@ -195,6 +195,9 @@ struct SceneDocument: Sendable {
                                 "defaults": .numbers(defaults)])
     }
 
+    /// 部件的全部内容，比较有没有改过用；没有这个部件时为空
+    func partText(_ p: ScenePartID) -> String { at(p)?.text(indented: false) ?? "" }
+
     func isHidden(_ p: ScenePartID) -> Bool { flag(p, "hidden") }
 
     /// 把部件的中心移到 (x, y)：相对它所跟随的矩形左上角，w、h 是矩形大小，y 向下，单位都是 pt。靠近正中时吸附过去

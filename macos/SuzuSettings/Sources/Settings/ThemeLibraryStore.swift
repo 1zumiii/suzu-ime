@@ -32,8 +32,8 @@ enum GalleryFilter: String, CaseIterable, Identifiable {
         case .all: return String(localized: "全部")
         case .official: return String(localized: "官方")
         case .favorites: return String(localized: "收藏")
-        case .imported: return String(localized: "已导入")
-        case .custom: return String(localized: "自制")
+        case .imported: return String(localized: "主题包")
+        case .custom: return String(localized: "我的主题")
         }
     }
 }
@@ -165,7 +165,7 @@ final class ThemeLibraryStore: ObservableObject {
             .appendingPathComponent("themes", isDirectory: true)
     }
 
-    private static let activeIdKey = "galleryActiveThemeId"
+    static let activeIdKey = "galleryActiveThemeId"
 
     init(userDataDir: URL) {
         self.userDataDir = userDataDir
@@ -329,8 +329,8 @@ final class ThemeLibraryStore: ObservableObject {
         try data.write(to: dir.appendingPathComponent(GalleryThemeMeta.fileName), options: .atomic)
     }
 
-    /// 把当前「方寸绘境」外观保存为画廊中的独立自制主题。
-    func saveCurrent(name: String, author: String = "", from settingsStore: SettingsStore, onDone: (@MainActor (Bool) -> Void)? = nil) {
+    /// 把当前「方寸绘境」外观保存进“我的主题”。
+    func saveCurrent(name: String, author: String = "", from settingsStore: SettingsStore) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else { return }
         settingsStore.flushPendingAppearance()
@@ -341,7 +341,7 @@ final class ThemeLibraryStore: ObservableObject {
         let id = UUID().uuidString.lowercased()
         let dest = root.appendingPathComponent(id, isDirectory: true)
         busy = true
-        showProgress(String(localized: "正在保存外观…"))
+        showProgress(String(localized: "正在保存主题…"))
 
         Task {
             defer { busy = false }
@@ -375,11 +375,9 @@ final class ThemeLibraryStore: ObservableObject {
                 previewCache[id] = nil
                 verifiedCache[id] = nil
                 refresh()
-                say(String(localized: "已保存到方寸画廊：\(trimmed)"), .success)
-                onDone?(true)
+                say(String(localized: "已保存到我的主题：\(trimmed)"), .success)
             } catch {
                 say(String(localized: "保存失败：\(error.localizedDescription)"), .error)
-                onDone?(false)
             }
         }
     }
@@ -407,7 +405,7 @@ final class ThemeLibraryStore: ObservableObject {
             signature: nil
         )
         busy = true
-        showProgress(String(localized: "正在更新外观…"))
+        showProgress(String(localized: "正在更新主题…"))
 
         Task {
             defer { busy = false }
@@ -436,7 +434,7 @@ final class ThemeLibraryStore: ObservableObject {
                 previewCache[item.id] = nil
                 verifiedCache[item.id] = nil
                 refresh()
-                say(String(localized: "已用当前外观更新：\(item.meta.name)"), .success)
+                say(String(localized: "主题已更新：\(item.meta.name)"), .success)
             } catch {
                 say(String(localized: "更新失败：\(error.localizedDescription)"), .error)
             }
@@ -455,7 +453,7 @@ final class ThemeLibraryStore: ObservableObject {
     func importArchives(from urls: [URL], applySingle: Bool = true, to settingsStore: SettingsStore) {
         let zips = urls.filter { $0.pathExtension.lowercased() == "zip" }
         guard !zips.isEmpty else {
-            say(String(localized: "请选择 Suzu 外观 ZIP 文件"), .success)
+            say(String(localized: "请选择 Suzu 主题包 ZIP 文件"), .success)
             return
         }
         if zips.count == 1 {
@@ -463,12 +461,12 @@ final class ThemeLibraryStore: ObservableObject {
             return
         }
         guard !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else {
-            say(String(localized: "正在处理其他外观，请稍后再导入"), .progress)
+            say(String(localized: "正在处理其他主题，请稍后再导入"), .progress)
             return
         }
         let root = themesRoot
         busy = true
-        showProgress(String(localized: "正在导入 \(zips.count) 个外观包…"))
+        showProgress(String(localized: "正在导入 \(zips.count) 个主题包…"))
 
         Task {
             defer { busy = false }
@@ -518,11 +516,11 @@ final class ThemeLibraryStore: ObservableObject {
 
             refresh()
             if result.failed == 0 {
-                say(String(localized: "已批量导入 \(result.ok) 个外观"), .success)
+                say(String(localized: "已导入 \(result.ok) 个主题"), .success)
             } else if result.ok > 0 {
-                say(String(localized: "已导入 \(result.ok) 个外观，\(result.failed) 个失败"), .error)
+                say(String(localized: "已导入 \(result.ok) 个主题，\(result.failed) 个失败"), .error)
             } else {
-                say(String(localized: "导入失败：\(result.lastError ?? String(localized: "无法读取外观包"))"), .error)
+                say(String(localized: "导入失败：\(result.lastError ?? String(localized: "无法读取主题包"))"), .error)
             }
         }
     }
@@ -530,7 +528,7 @@ final class ThemeLibraryStore: ObservableObject {
     /// 导入 ZIP 外观包进本地画廊，并按需立即应用到候选框。
     func importArchive(from url: URL, customName: String? = nil, applyAfter: Bool = true, to settingsStore: SettingsStore) {
         guard !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else {
-            say(String(localized: "正在处理其他外观，请稍后再导入"), .progress)
+            say(String(localized: "正在处理其他主题，请稍后再导入"), .progress)
             return
         }
         let root = themesRoot
@@ -539,7 +537,7 @@ final class ThemeLibraryStore: ObservableObject {
         let name = (customName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
             ?? ThemeArchive.suggestedName(for: url)
         busy = true
-        showProgress(String(localized: "正在导入外观包…"))
+        showProgress(String(localized: "正在导入主题包…"))
 
         Task {
             defer { busy = false }
@@ -577,9 +575,9 @@ final class ThemeLibraryStore: ObservableObject {
                 verifiedCache[id] = nil
                 refresh()
                 if applyAfter {
-                    apply(imported, to: settingsStore, toastPrefix: String(localized: "已导入并应用"))
+                    apply(imported, to: settingsStore, toastPrefix: String(localized: "已导入并套用"))
                 } else {
-                    say(String(localized: "已导入到方寸画廊：\(name)"), .success)
+                    say(String(localized: "已导入到主题包：\(name)"), .success)
                 }
             } catch {
                 say(String(localized: "导入失败：\(error.localizedDescription)"), .error)
@@ -593,7 +591,7 @@ final class ThemeLibraryStore: ObservableObject {
         let current = settingsStore.appearance
         let targetDir = settingsStore.userDataDir
         settingsStore.themeBusy = true
-        showProgress(String(localized: "正在应用外观…"))
+        showProgress(String(localized: "正在套用主题…"))
 
         Task {
             defer { settingsStore.themeBusy = false }
@@ -605,21 +603,22 @@ final class ThemeLibraryStore: ObservableObject {
                 guard settingsStore.appearance == current else {
                     // 复制期间外观已被改动：install 已写了 appearance.json，写回内存里的当前值，避免两边不一致
                     try? settingsStore.appearance.save(to: targetDir)
-                    say(String(localized: "当前外观已更改，请重新应用"), .error)
+                    say(String(localized: "样式刚刚改过，请重试"), .error)
                     return
                 }
-                settingsStore.previousAppearance = current
+                // 连着换几个主题看看时，仍能回到最后一次自己调过的样子
+                if settingsStore.previousAppearance == nil || current != appliedAppearance { settingsStore.previousAppearance = current }
                 settingsStore.appearance = applied
                 settingsStore.reloadSkinPreview()
                 AppearanceSettings.notifyChanged(in: targetDir)
                 activeThemeId = item.id
                 appliedAppearance = applied
                 settingsStore.pruneSkins()
-                let prefix = toastPrefix ?? String(localized: "已应用外观")
+                let prefix = toastPrefix ?? String(localized: "已套用主题")
                 say("\(prefix)：\(item.meta.name)", .success)
-                settingsStore.notice(String(localized: "已应用外观：\(item.meta.name)"), .success)
+                settingsStore.notice(String(localized: "已套用主题：\(item.meta.name)"), .success)
             } catch {
-                say(String(localized: "应用失败：\(error.localizedDescription)"), .error)
+                say(String(localized: "套用失败：\(error.localizedDescription)"), .error)
             }
         }
     }
@@ -643,7 +642,7 @@ final class ThemeLibraryStore: ObservableObject {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.zip]
         panel.nameFieldStringValue = "\(item.meta.name).zip"
-        panel.message = String(localized: "导出为标准 Suzu 外观 ZIP 包。")
+        panel.message = String(localized: "导出为 Suzu 主题包（ZIP）。")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let settings = item.settings
         let dir = item.folderURL
@@ -654,7 +653,7 @@ final class ThemeLibraryStore: ObservableObject {
             && FileManager.default.fileExists(atPath: dir.appendingPathComponent(ThemeArchive.packageRecordDir).path)
             && ThemeVerification.folderHashes(dir) == item.meta.fileHashes
         busy = true
-        showProgress(String(localized: "正在导出外观…"))
+        showProgress(String(localized: "正在导出主题包…"))
         Task {
             defer { busy = false }
             do {
@@ -729,7 +728,7 @@ final class ThemeLibraryStore: ObservableObject {
             items.removeAll { $0.id == item.id }
             saveOrder(items.map(\.id))
             refresh()
-            say(String(localized: "已从方寸画廊移除：\(item.meta.name)"), .success)
+            say(String(localized: "已删除：\(item.meta.name)"), .success)
         } catch {
             say(String(localized: "删除失败：\(error.localizedDescription)"), .error)
         }

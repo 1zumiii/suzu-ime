@@ -16,10 +16,10 @@ enum PreviewBackdrop: String, CaseIterable, Identifiable {
     }
 }
 
-/// 方寸绘境：左上画布，左下场景结构、资源库和动画，右边是选中元素的设置。窗口窄时设置移到最下面
+/// 方寸绘境：左上画布，左下图层、资源库和动画，右边是选中元素的设置。窗口窄时设置移到最下面
 struct AppearanceView: View {
     @ObservedObject var store: SettingsStore
-    var gallery: ThemeLibraryStore? = nil
+    let gallery: ThemeLibraryStore
     @State private var canvas = CanvasState()
     @AppStorage("studio.inspectorWidth") private var inspectorWidth = Self.defaultInspector
     @AppStorage("studio.canvasShare") private var canvasShare = Self.defaultShare

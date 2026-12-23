@@ -235,19 +235,7 @@ struct SettingsRootView: View {
                     UpdateSheet(store: store, release: release)
                 }
             }
-            .sheet(isPresented: $showSaveToGallery) {
-                SaveThemeSheet(
-                    defaultName: String(localized: "我的外观 \(gallery.count(for: .custom) + 1)"),
-                    onSave: { name, author in
-                        gallery.saveCurrent(name: name, author: author, from: store) { ok in
-                            // 失败时画廊自己会提示原因
-                            if ok {
-                                store.notice(String(localized: "已保存到方寸画廊：\(name.trimmingCharacters(in: .whitespacesAndNewlines))"), .success)
-                            }
-                        }
-                    }
-                )
-            }
+            .saveThemeSheet($showSaveToGallery, gallery, store)
         }
         .frame(minWidth: 720, minHeight: 520)
         .overlayPreferenceValue(BackdropOrigin.self) { anchor in
@@ -468,20 +456,20 @@ struct SettingsRootView: View {
                 GalleryOnlineHeaderControls(online: onlineGallery)
             } else if section == .appearance {
                 Menu {
-                    Button("去方寸画廊找外观") { selection = .gallery }
+                    Button("去方寸画廊找主题") { selection = .gallery }
                     Divider()
-                    Button("保存到方寸画廊…") { showSaveToGallery = true }
-                    Button("导入外观…") { store.chooseTheme() }
-                    Button("导出外观…") { store.exportTheme() }
+                    Button("保存当前主题…") { showSaveToGallery = true }
+                    Button("导入主题包…") { gallery.chooseAndImport(applyAfter: true, to: store) }
+                    Button("导出主题包…") { store.exportTheme() }
                     if store.previousAppearance != nil {
-                        Button("恢复上一次的外观") { store.restorePreviousAppearance() }
+                        Button("恢复换主题前的样子") { store.restorePreviousAppearance() }
                     }
                 } label: {
-                    Label("外观操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                    Label("主题操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                 }
                 .fixedSize()
-                .disabled(store.skinBusy || store.themeBusy)
-                .help("外观操作")
+                .disabled(gallery.busy || store.skinBusy || store.themeBusy)
+                .help("主题操作")
             }
         }
         .frame(maxWidth: section == .appearance ? .infinity : 840)

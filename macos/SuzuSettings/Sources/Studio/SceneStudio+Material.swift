@@ -27,7 +27,7 @@ extension SceneStudio {
             d.setMaterial(s, "grain", p.grain)
             d.setMaterial(s, "metal", p.metal)
             d.setGlow(s, p.glow)
-            if p.roughness < 1 || p.thickness > 0 { _ = Self.lightUp(&d, &ambient) }
+            if p.roughness < 1 || p.thickness > 0 { _ = Self.lightUp(&d, &ambient) } else { dropAutoLight(&d) }
         }
         if p.opacity < 1 { set(.opacity as MaterialField, p.opacity * 100) } else if before == glass { set(.opacity as MaterialField, 100) }
         noteLight(ambient)

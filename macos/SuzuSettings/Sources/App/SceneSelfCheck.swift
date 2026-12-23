@@ -114,6 +114,7 @@ enum SceneSelfCheck {
         try canvas()
         try viewport()
         try packages(root)
+        try themes(root)
         try badPackages(root)
     }
 
@@ -258,11 +259,20 @@ enum SceneSelfCheck {
         let before = vm.structure.count
         let at = vm.structure.firstIndex { $0.target == .scene }!
         try equal(["场景", "主灯", "灯光 2", "模型", "光环", "装饰"], vm.structure[at..<at + 6].map(\.name))
-        vm.select(.part(gem))
-        vm.sceneExpanded = false
-        try check(vm.selected == .scene && vm.structure[at + 1].target == .decor, "收起部件")
-        vm.select(.part(ring))
-        try check(vm.sceneExpanded, "点到收起的部件应展开")
+        try equal([.overall, .scene, .decor], vm.structureGroups.map(\.id))
+        try equal(["主灯", "灯光 2", "模型", "光环"], vm.structureGroups[1].items.map(\.name))
+        try check(vm.structureGroups[1].contains(.part(gem)) && !vm.structureGroups[0].contains(.part(gem)), "部件归在场景组")
+
+        // 右键菜单：部件能隐藏、复制、删除，注释只能隐藏，候选文字没有菜单
+        try equal(["隐藏", "复制", "删除"], vm.layerActions(.part(gem)).map(\.title))
+        try equal(["隐藏"], vm.layerActions(.comment).map(\.title))
+        try check(vm.layerActions(.text).isEmpty && vm.layerActions(.scene).isEmpty, "没有能做的事时不弹菜单")
+        vm.select(.overall)
+        vm.layerActions(.part(gem))[1].run()
+        try check(vm.part?.kind == .model && vm.structure.count == before + 1, "菜单里复制")
+        vm.layerActions(vm.selected)[2].run()
+        try check(vm.selected == .scene && vm.structure.count == before, "菜单里删除")
+        while vm.canUndo { vm.undo() }
 
         for kind in [ScenePartKind.light, .ring, .halo] {
             vm.addPart(kind)
@@ -457,6 +467,8 @@ enum SceneSelfCheck {
         w.addPart(.light)
         try equal(2, w.scene!.parts.count)
 
+        try matte(root)
+
         // 不透明度和发光来回换
         w.selectScene("")
         w.select(.panel)
@@ -483,6 +495,39 @@ enum SceneSelfCheck {
         w.chamfer = true
         w.set(.lift, 5)
         try check(w.chamfer && w.value(.lift) == 0, "底板不能上浮")
+    }
+
+    /// 换材质顺带放的主灯，换回哑光时一起去掉；自己调过的留着。去掉场景效果可以撤销
+    private static func matte(_ root: URL) throws {
+        let m = try Machine(root), vm = m.studio
+        vm.newScene()
+        m.save()
+        let blank = vm.scene!.textWithoutName, ambient = vm.ambientIntensity
+        func lights() -> Int { vm.scene!.parts.filter { $0.kind == .light }.count }
+        vm.select(.panel)
+        vm.setMaterial(preset("金属"))
+        vm.setMaterial(preset("玻璃"))
+        try equal(1, lights())
+        vm.select(.scene)
+        vm.select(.panel)
+        vm.setMaterial(preset("哑光"))
+        try check(lights() == 0 && vm.ambientIntensity == ambient && vm.materialIndex == preset("哑光"), "换回哑光时去掉顺带放的灯")
+        vm.setMaterial(preset("金属"))
+        vm.ambientIntensity = 77
+        vm.setMaterial(preset("哑光"))
+        try check(lights() == 1 && vm.ambientIntensity == 77, "自己调过的灯留着")
+        while vm.canUndo { vm.undo() }
+        try check(vm.sceneActive == false || vm.scene!.textWithoutName == blank, "撤销回空白场景")
+
+        let n = try Machine(root), w = n.studio
+        w.newScene()
+        n.save()
+        try check(!w.hasOtherScenes, "正在用的不算以前做的")
+        w.removeScene()
+        n.save()
+        try check(!w.sceneActive && w.hasOtherScenes && n.own.count == 1, "去掉场景效果后还能找回")
+        w.undo()
+        try check(w.sceneActive, "撤销去掉场景效果")
     }
 
     private static func boards(_ root: URL) throws {
@@ -621,114 +666,5 @@ enum SceneSelfCheck {
         try equal(48, far.x + far.w)
         v.pan(dx: 30, dy: 0)
         try equal(78, shown(&v, 900, 400).x + 500)
-    }
-
-    // MARK: 外观包
-
-    /// 选中夜航，导入一个模型，得到自己的一份
-    private static let night = """
-        { "version": 1, "name": "夜航", "materials": { "a": { "base": "#202040" } }, "slots": { "panel": { "material": "a" } },
-          "lights": [ { "position": [0.5, -1, 80] } ] }
-        """
-    private static func author(_ root: URL) throws -> Machine {
-        let m = try Machine(root, scene: ("night", night))
-        let glb = root.appendingPathComponent("cat.glb")
-        try Data([7, 7, 7]).write(to: glb)
-        m.importModel(glb) { _ in nil }
-        return m
-    }
-
-    private static func packages(_ root: URL) throws {
-        let a = try author(root), zip = root.appendingPathComponent("look.zip")
-        try a.export(to: zip)
-        let b = try Machine(root)
-        try b.use(zip)
-        try check(b.studio.isOwn && b.studio.sceneTitle == "夜航" && b.files(".glb") == a.files(".glb")
-                  && b.studio.scene?.textWithoutName == a.studio.scene?.textWithoutName && b.onDisk.sceneTheme == b.studio.scene?.id, "导入带场景的外观")
-        // 再导入一次、改了名字再导入，都还是这一份
-        try b.use(zip)
-        b.studio.renameScene("朋友的夜航")
-        try b.use(zip)
-        try check(b.own.count == 1 && b.studio.sceneTitle == "朋友的夜航", "反复导入越存越多")
-        // 改过内容再导入：改过的那份保留，另存一份原样的
-        b.studio.addPart(.ring)
-        b.studio.renameScene("夜航")
-        try b.use(zip)
-        try check(b.own.count == 2 && b.studio.sceneTitle == "夜航 2" && !b.studio.scene!.parts.contains { $0.kind == .ring }, "改过的场景被覆盖")
-        try a.use(zip)
-        try equal(1, a.own.count)
-
-        // 不盖掉已有的同名场景
-        let c = try Machine(root, scene: ("night", night)), other = root.appendingPathComponent("night.zip")
-        try c.export(to: other)
-        let mine = night.replacingOccurrences(of: "#202040", with: "#FFFFFF")
-        let d = try Machine(root, scene: ("night", mine), select: false)
-        try d.use(other)
-        try check(d.studio.scene!.id.hasPrefix("my-night-") && d.studio.sceneTitle == "夜航 2", "同名场景")
-        try equal(mine, String(contentsOf: d.scenes.appendingPathComponent("night.json"), encoding: .utf8))
-
-        // 画廊里的副本不受删除影响，导出的包指纹相同
-        let read = try ThemeArchive.read(zip), folder = root.appendingPathComponent("gallery")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try read.install(in: folder)
-        try read.writePackageRecord(in: folder)
-        a.studio.saveScene(as: "夜灯")
-        a.studio.deleteScene()
-        try check(a.own.isEmpty && a.files(".glb").isEmpty, "删除场景应连带清理模型")
-        a.store.appearance = try ThemeArchive.apply(AppearanceSettings.load(from: folder), from: folder, into: a.dir, keepingOtherStyleOf: a.store.appearance)
-        try check(a.studio.isOwn && a.files(".glb").count == 1, "从画廊应用")
-        let again = root.appendingPathComponent("again.zip")
-        try ThemeArchive.exportOriginal(from: folder, to: again, signature: nil)
-        let copy = try ThemeArchive.read(again)
-        try check(copy.scene?.id == read.scene?.id && copy.scene?.models.count == 1 && copy.packageDigest == read.packageDigest, "画廊导出的包")
-
-        // 写外观失败时，删掉刚写的场景
-        let e = try Machine(root)
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: e.dir.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: e.dir.path) }
-        try check((try? read.apply(in: e.dir, keepingOtherStyleOf: AppearanceSettings())) == nil && e.own.isEmpty, "保存失败时留下了场景")
-    }
-
-    private static func badPackages(_ root: URL) throws {
-        let a = try author(root), zip = root.appendingPathComponent("good.zip")
-        try a.export(to: zip)
-        let sceneID = try ThemeArchive.read(zip).scene!.id
-        try check(sceneID.hasPrefix("my-night-"), "草稿的编号不出本机")
-        let scene = "scenes/\(sceneID).json", model = "scenes/\(a.files(".glb")[0])"
-        let work = root.appendingPathComponent("work")
-        func damaged(_ name: String, remove: [String], write: [String: String] = [:]) throws -> URL {
-            let bad = root.appendingPathComponent(name + ".zip")
-            try FileManager.default.copyItem(at: zip, to: bad)
-            func tool(_ args: [String]) throws {
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-                p.arguments = ["-q"] + args
-                p.currentDirectoryURL = work
-                try p.run()
-                p.waitUntilExit()
-            }
-            try FileManager.default.createDirectory(at: work.appendingPathComponent("scenes"), withIntermediateDirectories: true)
-            if !remove.isEmpty { try tool(["-d", bad.path] + remove) }
-            for (path, text) in write {
-                try text.write(to: work.appendingPathComponent(path), atomically: true, encoding: .utf8)
-                try tool([bad.path, path])
-            }
-            return bad
-        }
-        func refused(_ bad: URL, line: Int = #line) throws -> String {
-            let m = try Machine(root), before = m.onDisk
-            do { try m.use(bad) } catch {
-                try check(m.files(".json").isEmpty && m.onDisk == before, "失败后留下了文件", line: line)
-                return error.localizedDescription
-            }
-            throw Failure(detail: "接受了错误的外观包", line: line)
-        }
-        try check(refused(damaged("missing", remove: [model])).contains("缺少"), "缺模型的提示")
-        _ = try refused(damaged("broken", remove: [scene], write: [scene: "{"]))
-        _ = try refused(damaged("escape", remove: [scene], write: [scene: #"{"name":"x","models":[{"file":"../../evil.glb","position":[0,0]}]}"#]))
-        // 没带场景的旧包照常导入，场景编号原样保留
-        let plain = try Machine(root)
-        try plain.use(damaged("old", remove: [scene, model]))
-        try check(plain.onDisk.sceneTheme == sceneID && plain.files(".json").isEmpty, "旧包应照常导入")
     }
 }

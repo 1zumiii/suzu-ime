@@ -80,7 +80,7 @@ private struct GallerySourcePopover: View {
                 TextField("画廊索引地址（catalog.json）", text: $custom)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 320)
-                Text("只有带官方签名的外观才显示官方标识。")
+                Text("只有带官方签名的主题才显示官方标识。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -112,7 +112,7 @@ private struct GallerySourcePopover: View {
     private var statusLine: some View {
         switch online.phase {
         case .loaded:
-            Label(String(localized: "已连接，\(online.themes.count) 个外观"), systemImage: "checkmark.circle")
+            Label(String(localized: "已连接，\(online.themes.count) 个主题"), systemImage: "checkmark.circle")
                 .font(.caption).foregroundStyle(.secondary)
         case .loading:
             Label("正在连接…", systemImage: "arrow.triangle.2.circlepath")
@@ -177,7 +177,7 @@ struct OnlineThemeCard: View {
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1.5)
                 .background(Capsule().fill(Color.primary.opacity(official ? 0.09 : 0.05)))
-                .help(official ? "官方外观" : "未验证作者身份")
+                .help(official ? "官方主题" : "未验证作者身份")
                 Spacer(minLength: 4)
                 Text("在线")
                     .font(.caption2)

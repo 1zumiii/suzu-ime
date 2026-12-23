@@ -117,7 +117,7 @@ enum SkinChecks {
         try check(wild.pagerFontSize == 28 && wild.pagerFontWeight == 100 && wild.pagerSpacing == 0, "arrow style is clamped")
     }
 
-    /// 场景字段：默认不用场景；旧键兜底；越界收回；往返不丢；开关装饰时跟着基础样式走
+    /// 场景字段：默认不用场景；旧键兜底；越界收回；往返不丢
     private static func checkSceneFields() throws {
         func load(_ json: String) throws -> AppearanceSettings { try JSONDecoder().decode(AppearanceSettings.self, from: Data(json.utf8)).clamped() }
         var s = try load("{}")
@@ -128,27 +128,14 @@ enum SkinChecks {
                   && load(#"{"sceneSpeed":-1}"#).sceneSpeed == 0, "scene values are clamped")
         s.sceneTheme = "crystal"; s.sceneCustomColors = true; s.sceneLight = 0.5
         try check(JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(s)) == s, "scene fields survive save")
-        s.setDecorations(true)
-        s.sceneTheme = ""
-        s.setDecorations(false)
-        try check(s.sceneTheme == "crystal" && s.sceneLight == 0.5, "each decoration state keeps its scene")
     }
 
-    /// 开关个性装饰时，开、关两种状态各记一套基础样式
+    /// 旧版存下的另一套基础样式原样保留；阴影和标记的默认值与范围
     private static func checkBasicStyles() throws {
         var s = AppearanceSettings()
-        s.panelBackgroundHex = "#111111"
-        s.setDecorations(true)
-        try check(s.decorationsEnabled && s.panelBackgroundHex == "#111111", "first enable keeps current style")
-        s.panelBackgroundHex = "#222222"; s.fontSize = 20; s.shadowMode = PanelShadowMode.custom.rawValue; s.badgeOffsetY = 2
-        s.setDecorations(false)
-        try check(s.panelBackgroundHex == "#111111" && s.fontSize == 17 && s.shadowMode == "system" && s.badgeOffsetY == 0,
-                  "disable restores plain style")
+        s.otherBasicStyle = BasicStyle(.darkMinimal)
         let saved = try JSONDecoder().decode(AppearanceSettings.self, from: JSONEncoder().encode(s))
-        try check(saved == s && saved.otherBasicStyle?.panelBackgroundHex == "#222222", "other style survives save")
-        s.setDecorations(true)
-        try check(s.panelBackgroundHex == "#222222" && s.fontSize == 20 && s.shadowMode == "custom" && s.badgeOffsetY == 2,
-                  "enable restores decorated style")
+        try check(saved == s && saved.otherBasicStyle == BasicStyle(.darkMinimal), "other style survives save")
         var wild = AppearanceSettings()
         try check(wild.shadowMode == "system" && !wild.highlightShadow && wild.badgeOffsetX == 0, "shadow and badge defaults")
         wild.shadowMode = "bogus"; wild.shadowRadius = 99; wild.highlightShadowOffsetY = -99; wild.badgeOffsetX = -50
@@ -157,18 +144,12 @@ enum SkinChecks {
         try check(tamed.shadowMode == "system" && tamed.shadowRadius == 30 && tamed.highlightShadowOffsetY == -20
                   && tamed.badgeOffsetX == -8 && tamed.badgeScale == 2 && tamed.shadowSpread == 0,
                   "shadow and badge values are clamped")
-        var fresh = AppearanceSettings()
-        fresh.decorationsEnabled = true; fresh.panelBackgroundHex = "#333333"
-        fresh.setDecorations(false)
-        try check(fresh.panelBackgroundHex == AppearanceSettings.suzuDefault.panelBackgroundHex, "no backup falls back to Suzu default")
         var theme = AppearanceSettings()
         theme.decorationsEnabled = true; theme.panelBackgroundHex = "#444444"
         theme.otherBasicStyle = BasicStyle(.darkMinimal)
         var plain = AppearanceSettings(); plain.panelBackgroundHex = "#555555"
-        var imported = theme.adoptingOtherStyle(from: plain)
+        let imported = theme.adoptingOtherStyle(from: plain)
         try check(imported.otherBasicStyle?.panelBackgroundHex == "#555555", "import keeps local plain style")
-        imported.setDecorations(false)
-        try check(imported.panelBackgroundHex == "#555555", "disable after import restores local style")
     }
 
     /// 挂件水平翻转：左红右蓝的 2×1 图翻转后变成左蓝右红，帧数和停留时间不变

@@ -11,6 +11,24 @@ struct StructureItem: Identifiable, Equatable {
     var id: CanvasTarget { target }
 }
 
+/// 图层面板左栏的一组：候选框、场景、装饰。右栏列它的子元素
+struct StructureGroup: Identifiable, Equatable {
+    var head: StructureItem
+    var items: [StructureItem] = []
+    var id: CanvasTarget { head.target }
+    func contains(_ target: CanvasTarget) -> Bool { id == target || items.contains { $0.target == target } }
+}
+
+/// 图层右键菜单里的一项，图层列表和画布共用
+struct LayerAction: Identifiable {
+    var title: String
+    var symbol: String
+    var destructive = false
+    var key = ""              // 画布菜单上标出的快捷键
+    let run: @MainActor () -> Void
+    var id: String { title }
+}
+
 /// 动画页里的一条轨道
 struct MotionTrack: Identifiable, Equatable {
     enum Source: Hashable { case part(ScenePartID), outline(SceneSlot), background }
@@ -45,7 +63,7 @@ extension SceneStudio {
             .init(target: .pager, name: String(localized: "翻页箭头"), symbol: "chevron.left.chevron.right", shown: a.showPagination),
             .init(target: .scene, name: String(localized: "场景"), symbol: "light.max", isGroup: true, detail: sceneTitle),
         ]
-        if sceneExpanded, sceneActive, let scene {
+        if sceneActive, let scene {
             out += scene.parts.map { p in
                 let name = scene.name(of: p)
                 return .init(target: .part(p), name: name, symbol: Self.symbol(p.kind), shown: !scene.isHidden(p),
@@ -63,7 +81,27 @@ extension SceneStudio {
         return out
     }
 
-    var hasParts: Bool { sceneActive && scene?.parts.isEmpty == false }
+    var structureGroups: [StructureGroup] {
+        structure.reduce(into: []) { out, item in
+            if item.isGroup { out.append(.init(head: item)) } else { out[out.count - 1].items.append(item) }
+        }
+    }
+
+    /// 对一个图层能做的事；没有时不弹菜单
+    func layerActions(_ target: CanvasTarget) -> [LayerAction] {
+        guard canChange, let item = structure.first(where: { $0.target == target }) else { return [] }
+        var out: [LayerAction] = []
+        if let shown = item.shown {
+            out.append(.init(title: shown ? String(localized: "隐藏") : String(localized: "显示"), symbol: shown ? "eye.slash" : "eye") { [self] in
+                setShown(target, !shown)
+            })
+        }
+        if target.part != nil {
+            out.append(.init(title: String(localized: "复制"), symbol: "plus.square.on.square", key: "d") { [self] in select(target); duplicatePart() })
+            out.append(.init(title: String(localized: "删除"), symbol: "trash", destructive: true, key: "\u{8}") { [self] in select(target); deletePart() })
+        }
+        return out
+    }
 
     static func symbol(_ k: ScenePartKind) -> String {
         switch k { case .light: "lightbulb"; case .model: "cube"; case .ring: "circle.dashed"; case .halo: "sun.haze" }
@@ -74,9 +112,7 @@ extension SceneStudio {
         case .comment: store.updateAppearance { $0.showCommentText = shown }
         case .marker: store.updateAppearance { $0.showModelBadge = shown }
         case .pager: store.updateAppearance { $0.showPagination = shown }
-        case .decor:
-            store.setDecorationsEnabled(shown)
-            syncScene()
+        case .decor: store.setDecorationsEnabled(shown)
         case .part(let p): setShown(p, shown)
         default: break
         }

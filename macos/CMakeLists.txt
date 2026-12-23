@@ -41,6 +41,7 @@ set(SUZU_FRONTEND_ABI 2 CACHE STRING "输入法前端 ABI 号")
 # 两个应用共用的 Swift 源码
 set(SUZU_SHARED_SOURCES
   Shared/Sources/AppearanceSettings.swift
+  Shared/Sources/BasicStyle.swift
   Shared/Sources/PanelBorder.swift
   Shared/Sources/SkinImages.swift
   Shared/Sources/SkinBackground.swift
@@ -93,6 +94,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/App/SkinSelfCheck.swift
   SuzuSettings/Sources/App/SceneSelfCheck.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Boards.swift
+  SuzuSettings/Sources/App/SceneSelfCheck+Packages.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Rebuild.swift
   SuzuSettings/Sources/Bridge/SettingsBridge.swift
   SuzuSettings/Sources/Settings/SettingsStore.swift
@@ -120,6 +122,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/StudioView.swift
   SuzuSettings/Sources/Studio/ColorSwatch.swift
   SuzuSettings/Sources/Studio/StudioInspector.swift
+  SuzuSettings/Sources/Studio/StudioInspector+Scene.swift
   SuzuSettings/Sources/Studio/StudioPanel.swift
   SuzuSettings/Sources/Settings/SkinImport.swift
   SuzuSettings/Sources/Settings/SkinStore.swift

@@ -91,6 +91,12 @@ final class SceneStudio {
     /// 用户改过场景的颜色，可以恢复
     var recolored: Bool { ownsColors && store.appearance.sceneCustomColors }
 
+    /// 除了正在用的，还有自己做过的场景
+    var hasOtherScenes: Bool { entries.contains { $0.canDelete && !$0.uses(sceneID) } }
+
+    /// 去掉场景效果，回到普通样式；场景文件还在。可以撤销
+    func removeScene() { selectScene("") }
+
     func selectScene(_ id: String) {
         guard id != sceneID, canChange else { return }
         sceneFailed = false
@@ -237,21 +243,18 @@ final class SceneStudio {
     private(set) var selected: CanvasTarget = .overall
     /// 位置、大小、倾斜和跟随，与重合的部件一起改。选中别的部件时恢复为打开
     var linked = true
-    /// 场景的部件列在结构里；收起时只剩“场景”一行
-    var sceneExpanded = true { didSet { if !sceneExpanded, selected.part != nil { select(.scene) } } }
 
     func select(_ target: CanvasTarget) {
         guard target != selected else { return }
         selected = target
         addedLight = nil
-        if target.part != nil {
-            linked = true
-            if !sceneExpanded { sceneExpanded = true }   // 在画布上点到收起来的部件，把它露出来
-        }
+        if target.part != nil { linked = true }
     }
 
     /// 选材质、加模型时顺带放的主灯：在哪个场景里，原来的环境光。说明一直显示到选中别的元素
     var addedLight: (scene: String, ambient: Double)?
+    /// 最近一次顺带放的主灯和前后的环境光，换回不需要灯的材质时据此还原
+    @ObservationIgnored var autoLight: (scene: String, light: String, before: Double, after: Double)?
 
     // MARK: 折叠的分组
 
@@ -672,7 +675,7 @@ final class SceneStudio {
     private func canAdd(_ kind: ScenePartKind) -> Bool {
         if startable { return true }   // 从当前的候选框起一份空白场景
         guard editable, let scene else {
-            if canChange { store.notice(String(localized: "这个场景打不开，请先在资源库里换一个场景，再往里添加"), .error) }
+            if canChange { store.notice(String(localized: "这个场景打不开，请先在资源库里换一个主题，再往里添加"), .error) }
             return false
         }
         if scene.parts.filter({ $0.kind == kind }).count < kind.limit { return true }

@@ -8,10 +8,10 @@ enum ThemeArchive {
         case invalid, tooLarge, missing, corrupt
         var errorDescription: String? {
             switch self {
-            case .invalid: return String(localized: "请选择 Suzu 导出的外观 ZIP 文件")
-            case .tooLarge: return String(localized: "外观包或图片过大")
-            case .missing: return String(localized: "找不到外观所需的图片")
-            case .corrupt: return String(localized: "无法读取外观包中的图片")
+            case .invalid: return String(localized: "请选择 Suzu 导出的主题包 ZIP 文件")
+            case .tooLarge: return String(localized: "主题包或图片过大")
+            case .missing: return String(localized: "找不到主题所需的图片")
+            case .corrupt: return String(localized: "无法读取主题包中的图片")
             }
         }
     }
@@ -216,7 +216,7 @@ enum ThemeArchive {
             .replacingOccurrences(of: "（Suzu 外观预设）", with: "")
             .replacingOccurrences(of: "(Suzu 外观预设)", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.isEmpty { name = String(localized: "未命名外观") }
+        if name.isEmpty { name = String(localized: "未命名主题") }
         return name
     }
 
@@ -398,58 +398,22 @@ extension SettingsStore {
     func exportTheme() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.zip]
-        panel.nameFieldStringValue = "Suzu 外观.zip"
-        panel.message = String(localized: "外观包会包含当前配置引用的图片和原图，包括已关闭的装饰，以及自制场景。分享前请检查包内文件。")
+        panel.nameFieldStringValue = "Suzu 主题.zip"
+        panel.message = String(localized: "主题包会包含当前配置引用的图片和原图，包括已关闭的装饰，以及自制场景。分享前请检查包内文件。")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         flushPendingAppearance()
         let current = appearance, dir = userDataDir
         themeBusy = true
-        notice(String(localized: "正在导出外观…"), .progress)
+        notice(String(localized: "正在导出主题包…"), .progress)
         Task {
             defer { themeBusy = false }
             do {
                 try await Task.detached(priority: .userInitiated) {
                     try ThemeArchive.export(current, from: dir, to: url)
                 }.value
-                notice(String(localized: "外观已导出"), .success)
+                notice(String(localized: "主题包已导出"), .success)
             } catch {
                 notice(String(localized: "导出失败：\(error.localizedDescription)"), .error)
-            }
-        }
-    }
-
-    func chooseTheme() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.zip]
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        importTheme(url)
-    }
-
-    func importTheme(_ url: URL) {
-        guard !skinBusy, !themeBusy else { return }
-        let current = appearance
-        themeBusy = true
-        notice(String(localized: "正在读取外观…"), .progress)
-        Task {
-            defer { themeBusy = false }
-            do {
-                let contents = try await Task.detached(priority: .userInitiated) {
-                    try ThemeArchive.read(url)
-                }.value
-                guard appearance == current else {
-                    notice(String(localized: "当前外观已更改，请重新导入"), .error)
-                    return
-                }
-                let settings = try contents.apply(in: userDataDir, keepingOtherStyleOf: current)
-                previousAppearance = current
-                appearance = settings
-                reloadSkinPreview()
-                AppearanceSettings.notifyChanged(in: userDataDir)
-                pruneSkins()
-                notice(String(localized: "已应用外观"), .success)
-            } catch {
-                notice(String(localized: "导入失败：\(error.localizedDescription)"), .error)
             }
         }
     }

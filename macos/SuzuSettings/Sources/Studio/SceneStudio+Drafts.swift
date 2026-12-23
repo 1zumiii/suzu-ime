@@ -44,7 +44,7 @@ extension SceneStudio {
         let kept = old.saved(as: SceneDocument.uniqueName(old.name, taken: entries.map(\.name)))
         unsaved[kept.id] = kept.text
         settled.drafted = false
-        store.notice(String(localized: "之前的修改已另存为“\(kept.name)”"), .success)
+        store.notice(String(localized: "之前的修改已另存为“\(kept.name)”，在“场景”图层的“以前做的场景”里"), .success)
     }
 
     func draftExists(_ id: String) -> Bool {
@@ -136,7 +136,22 @@ extension SceneStudio {
         return added
     }
 
+    private static let firstLight = ScenePartID(kind: .light, index: 0)
+
+    /// 顺带放的主灯不再需要时去掉，环境光调回原来的。灯或环境光自己调过、又加了别的灯或模型、别处还有要灯的材质时不动
+    func dropAutoLight(_ s: inout SceneDocument) {
+        guard let l = autoLight, l.scene == s.id, l.after == s.ambientIntensity, l.light == s.partText(Self.firstLight),
+              s.parts.filter({ $0.kind == .light }).count == 1, !s.parts.contains(where: { $0.kind == .model }) else { return }
+        for slot in [SceneSlot.panel, .item, .header, .selected] where s.hasSlot(slot) {
+            if s.materialNumber(slot, "thickness") > 0 || s.materialNumber(slot, "roughness") < 1 { return }
+        }
+        s.delete(Self.firstLight)
+        s.ambientIntensity = l.before
+        autoLight = nil
+    }
+
     func noteLight(_ ambient: Double?) {
+        if let ambient, let s = scene { autoLight = (s.id, s.partText(Self.firstLight), ambient, s.ambientIntensity) }
         addedLight = ambient.flatMap { a in scene.map { ($0.id, a) } }
     }
 
@@ -159,7 +174,7 @@ extension SceneStudio {
     func removeAddedLight() {
         guard lightNotice != nil, let l = addedLight else { return }
         edit {
-            $0.delete(ScenePartID(kind: .light, index: 0))
+            $0.delete(Self.firstLight)
             if $0.ambientIntensity != l.ambient { $0.ambientIntensity = l.ambient }
         }
         addedLight = nil
