@@ -6,9 +6,12 @@ struct StructureItem: Identifiable, Equatable {
     var name: String
     var symbol: String
     var isGroup = false
+    var isDivider = false     // 场景部件里标出候选框在哪一层的那一行：不能选，也不能拖
     var shown: Bool?          // nil 表示不能单独隐藏
     var detail = ""
     var id: CanvasTarget { target }
+    /// 可以上下拖动来改前后。灯光没有前后
+    var canDrag: Bool { target.part.map { $0.kind != .light } ?? false }
 }
 
 /// 图层面板左栏的一组：候选框、场景、装饰。右栏列它的子元素
@@ -16,7 +19,7 @@ struct StructureGroup: Identifiable, Equatable {
     var head: StructureItem
     var items: [StructureItem] = []
     var id: CanvasTarget { head.target }
-    func contains(_ target: CanvasTarget) -> Bool { id == target || items.contains { $0.target == target } }
+    func contains(_ target: CanvasTarget) -> Bool { id == target || items.contains { $0.target == target && !$0.isDivider } }
 }
 
 /// 图层右键菜单里的一项，图层列表和画布共用
@@ -24,6 +27,8 @@ struct LayerAction: Identifiable {
     var title: String
     var symbol: String
     var destructive = false
+    var enabled = true
+    var section = false       // 前面加一条分隔线
     var key = ""              // 画布菜单上标出的快捷键
     let run: @MainActor () -> Void
     var id: String { title }
@@ -64,7 +69,8 @@ extension SceneStudio {
             .init(target: .scene, name: String(localized: "场景"), symbol: "light.max", isGroup: true, detail: sceneTitle),
         ]
         if sceneActive, let scene {
-            out += scene.parts.map { p in
+            // 灯光在上，其余从前到后
+            out += (scene.parts.filter { $0.kind == .light } + scene.layers.compactMap { $0 }).map { p in
                 let name = scene.name(of: p)
                 return .init(target: .part(p), name: name, symbol: Self.symbol(p.kind), shown: !scene.isHidden(p),
                              detail: name.hasPrefix(p.kind.title) ? "" : p.kind.title)
@@ -82,9 +88,30 @@ extension SceneStudio {
     }
 
     var structureGroups: [StructureGroup] {
-        structure.reduce(into: []) { out, item in
+        var groups: [StructureGroup] = structure.reduce(into: []) { out, item in
             if item.isGroup { out.append(.init(head: item)) } else { out[out.count - 1].items.append(item) }
         }
+        if let i = groups.firstIndex(where: { $0.id == .scene }), let first = groups[i].items.firstIndex(where: \.canDrag),
+           let box = scene?.layers.firstIndex(of: nil) {
+            groups[i].items.insert(.init(target: .overall, name: String(localized: "候选框"), symbol: "macwindow", isDivider: true), at: first + box)
+        }
+        return groups
+    }
+
+    /// 在图层列表里把 items 的第 from 行拖到第 to 行之前：照新位置改前后。拖到灯光上面就是最前
+    func dropLayer(_ items: [StructureItem], from: Int, to: Int) {
+        guard editable, items.indices.contains(from), (0...items.count).contains(to), let p = items[from].target.part, items[from].canDrag else { return }
+        let row = items[..<to].enumerated().filter { $0.offset != from && ($0.element.canDrag || $0.element.isDivider) }.count
+        guard scene?.layers.firstIndex(of: p) != row else { return }
+        edit { $0.place(p, row: row) }
+    }
+
+    func canMoveLayer(_ p: ScenePartID, _ to: LayerMove) -> Bool {
+        editable && scene?.atEnd(p, front: to == .front || to == .forward) == false
+    }
+
+    func moveLayer(_ p: ScenePartID, _ to: LayerMove) {
+        if canMoveLayer(p, to) { edit { $0.arrange(p, to) } }
     }
 
     /// 对一个图层能做的事；没有时不弹菜单
@@ -96,9 +123,18 @@ extension SceneStudio {
                 setShown(target, !shown)
             })
         }
-        if target.part != nil {
-            out.append(.init(title: String(localized: "复制"), symbol: "plus.square.on.square", key: "d") { [self] in select(target); duplicatePart() })
-            out.append(.init(title: String(localized: "删除"), symbol: "trash", destructive: true, key: "\u{8}") { [self] in select(target); deletePart() })
+        if let p = target.part {
+            if item.canDrag {
+                func move(_ title: String, _ symbol: String, _ to: LayerMove) {
+                    out.append(.init(title: title, symbol: symbol, enabled: canMoveLayer(p, to), section: to == .front) { [self] in moveLayer(p, to) })
+                }
+                move(String(localized: "置于顶层"), "arrow.up.to.line", .front)
+                move(String(localized: "上移一层"), "arrow.up", .forward)
+                move(String(localized: "下移一层"), "arrow.down", .backward)
+                move(String(localized: "置于底层"), "arrow.down.to.line", .back)
+            }
+            out.append(.init(title: String(localized: "复制"), symbol: "plus.square.on.square", section: item.canDrag, key: "d") { [self] in select(target); duplicatePart() })
+            out.append(.init(title: String(localized: "删除"), symbol: "trash", destructive: true, section: true, key: "\u{8}") { [self] in select(target); deletePart() })
         }
         return out
     }

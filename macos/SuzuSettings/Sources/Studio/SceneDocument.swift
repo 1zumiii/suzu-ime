@@ -22,6 +22,9 @@ enum ScenePartKind: Int32, CaseIterable, Sendable {
 /// 场景里的一个部件：种类和它在主题文件对应列表里的序号
 struct ScenePartID: Hashable, Sendable { var kind: ScenePartKind; var index: Int }
 
+/// 把部件往前或往后挪：置于顶层、上移一层、下移一层、置于底层
+enum LayerMove: String { case front, forward, backward, back }
+
 /// 场景里的底板、选中框等，值是 slots 里的键
 enum SceneSlot: String, CaseIterable, Sendable { case panel, item, header, selected }
 
@@ -54,6 +57,8 @@ struct SceneDocument: Sendable {
     private var view: SceneJSON
     /// 全部部件，含隐藏的
     private(set) var parts: [ScenePartID] = []
+    /// 从前到后，不含灯光；nil 是候选框
+    private(set) var layers: [ScenePartID?] = []
 
     /// 空白场景的编号。它没有文件，草稿从普通样式（“无”）起
     static let blankID = "blank"
@@ -61,7 +66,7 @@ struct SceneDocument: Sendable {
     private init?(id: String, text: String, view: SceneJSON?) {
         guard let view, let root = SceneJSON.parse(text) else { return nil }
         (self.id, identity, self.text, self.root, self.view) = (id, SceneIdentity(id), text, root, view)
-        parts = Self.parts(view)
+        (parts, layers) = (Self.parts(view), Self.layers(view))
     }
 
     /// 内容不是有效的主题结构时返回 nil。数值是否越界由引擎检查
@@ -74,6 +79,15 @@ struct SceneDocument: Sendable {
             guard let kind = ScenePartKind(rawValue: Int32(p["kind"]?.double ?? 0)) else { return nil }
             return ScenePartID(kind: kind, index: Int(p["index"]?.double ?? 0))
         } ?? []
+    }
+
+    private static func layers(_ view: SceneJSON) -> [ScenePartID?] { view["layers"]?.items.map(id) ?? [] }
+
+    /// [种类, 序号]；种类不是部件时为 nil
+    private static func id(_ pair: SceneJSON) -> ScenePartID? {
+        let v = pair.items.compactMap(\.double)
+        guard v.count == 2, let kind = ScenePartKind(rawValue: Int32(v[0])) else { return nil }
+        return ScenePartID(kind: kind, index: Int(v[1]))
     }
 
     var data: Data { Data(text.utf8) }
@@ -133,9 +147,8 @@ struct SceneDocument: Sendable {
         if let slot { step["slot"] = .string(slot.rawValue) }
         guard let reply = AppearanceCore.call("scene.edit", ["scene": .string(text), "ops": .array([step])]),
               let next = reply["scene"]?.string, let root = SceneJSON.parse(next), let view = reply["view"] else { return nil }
-        (text, self.root, self.view, parts) = (next, root, view, Self.parts(view))
-        guard let added = reply["added"]?.items, added.count == 2, let kind = ScenePartKind(rawValue: Int32(added[0].double ?? 0)) else { return nil }
-        return ScenePartID(kind: kind, index: Int(added[1].double ?? 0))
+        (text, self.root, self.view, parts, layers) = (next, root, view, Self.parts(view), Self.layers(view))
+        return reply["added"].flatMap(Self.id)
     }
 
     private static func ref(_ p: ScenePartID) -> SceneJSON { .numbers([Double(p.kind.rawValue), Double(p.index)]) }
@@ -209,14 +222,23 @@ struct SceneDocument: Sendable {
     /// 将部件在水平(0)或垂直(1)方向对齐到锚点中心
     mutating func centerPart(_ p: ScenePartID, axis: Int) { apply("part.center", ["part": Self.ref(p), "axis": .number(Double(axis))]) }
 
+    // MARK: 前后
+
+    /// 前后位置，候选框的表面为 0，数值大的在前。灯光没有
+    func depth(_ p: ScenePartID) -> Double { partView(p)?["z"]?.double ?? 0 }
+    mutating func setDepth(_ p: ScenePartID, _ z: Double) { apply("part.depth", ["part": Self.ref(p), "value": .number(z)]) }
+
+    /// 已经完全在最前（或最后），不能再往那边挪
+    func atEnd(_ p: ScenePartID, front: Bool) -> Bool { partView(p)?[front ? "frontmost" : "backmost"]?.bool ?? true }
+    mutating func arrange(_ p: ScenePartID, _ to: LayerMove) { apply("part.arrange", ["part": Self.ref(p), "to": .string(to.rawValue)]) }
+
+    /// 放到 layers 的第 row 行
+    mutating func place(_ p: ScenePartID, row: Int) { apply("part.place", ["part": Self.ref(p), "row": .number(Double(row))]) }
+
     /// 和它完全重合、看起来是一体的其他部件：同一条轨道上的线、刻度和流星，或者模型和它身后的光晕。
     /// 调整大小、位置时应当一起动
     func linked(_ part: ScenePartID) -> [ScenePartID] {
-        partView(part)?["linked"]?.items.compactMap { l in
-            let v = l.items.compactMap(\.double)
-            guard v.count == 2, let kind = ScenePartKind(rawValue: Int32(v[0])) else { return nil }
-            return ScenePartID(kind: kind, index: Int(v[1]))
-        } ?? []
+        partView(part)?["linked"]?.items.compactMap(Self.id) ?? []
     }
 
     /// 光环只画出一部分：几段弧、流星或刻度。整圈的线更显眼，点选时排在前面
@@ -246,6 +268,11 @@ struct SceneDocument: Sendable {
     mutating func setMotionAmplitude(_ p: ScenePartID, index: Int, _ value: Double) { animate(p, "motion", "amplitude", value, index: index) }
     mutating func setMotionPhase(_ p: ScenePartID, index: Int, _ value: Double) {
         if hasMotion(p) { animate(p, "motion", "phase", value, index: index) }
+    }
+    /// 前后摆动的幅度和起点；与横向相差 90 度时就是绕着转。灯光没有
+    func motionDepth(_ p: ScenePartID, _ key: String) -> Double { at(p)?["motion"]?[key]?.double ?? 0 }
+    mutating func setMotionDepth(_ p: ScenePartID, _ key: String, _ value: Double) {
+        if hasMotion(p) { animate(p, "motion", key, value) }
     }
     mutating func setMotionPeriod(_ p: ScenePartID, _ value: Double) { animate(p, "motion", "period", value) }
 

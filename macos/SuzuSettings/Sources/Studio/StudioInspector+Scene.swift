@@ -95,6 +95,7 @@ extension AppearanceForm {
                     ColorRow(title: String(localized: "颜色"), hex: studio.partColor(p), opacity: false) { studio.setPartColor($0) }
                 }
                 partBasics(p.kind)
+                if p.kind != .light { partRow(String(localized: "Z 轴位置"), .depth, -200...200, unit: "pt") }
                 Picker("锚点", selection: Binding(get: { studio.followsSelected }, set: { studio.followsSelected = $0 })) {
                     Text("候选框").tag(false)
                     Text("选中项").tag(true)
@@ -121,10 +122,6 @@ extension AppearanceForm {
             partRow(String(localized: "Z 轴高度"), .height, 5...500, step: 5, unit: "pt")
         case .model:
             partRow(String(localized: "大小"), .size, 8...128, unit: "pt")
-            Picker("层级", selection: Binding(get: { studio.behind }, set: { studio.behind = $0 })) {
-                Text("候选框前").tag(false)
-                Text("候选框后").tag(true)
-            }
             partRow(String(localized: "旋转速度"), .turn, -180...180, unit: "°/s")
         case .ring:
             scaleRows
@@ -186,12 +183,13 @@ extension AppearanceForm {
             Toggle("摆动", isOn: Binding(get: { studio.motionEnabled }, set: { studio.motionEnabled = $0 }))
             if studio.motionEnabled {
                 let light = kind == .light
-                let reach: ClosedRange<Double> = light ? -100...100 : -40...40
-                partRow(String(localized: "X 振幅"), .motionX, reach, step: light ? 5 : 1, unit: light ? "%" : "pt")
-                partRow(String(localized: "Y 振幅"), .motionY, reach, step: light ? 5 : 1, unit: light ? "%" : "pt")
+                partRow(String(localized: "X 振幅"), .motionX, light ? -100...100 : -300...300, step: light ? 5 : 1, unit: light ? "%" : "pt")
+                partRow(String(localized: "Y 振幅"), .motionY, -100...100, step: light ? 5 : 1, unit: light ? "%" : "pt")
+                if !light { partRow(String(localized: "Z 振幅"), .motionZ, -200...200, unit: "pt") }
                 partRow(String(localized: "摆动周期"), .motionPeriod, 0.5...20, step: 0.5, unit: "s")
                 partRow(String(localized: "X 相位"), .motionPhaseX, -180...360, step: 5, unit: "°")
                 partRow(String(localized: "Y 相位"), .motionPhaseY, -180...360, step: 5, unit: "°")
+                if !light { partRow(String(localized: "Z 相位"), .motionPhaseZ, -180...360, step: 5, unit: "°") }
             }
         }
     }

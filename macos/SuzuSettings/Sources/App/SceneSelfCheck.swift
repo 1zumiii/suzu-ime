@@ -103,6 +103,7 @@ enum SceneSelfCheck {
         let samples = try sampleThemes(root)
         try firstEdit(root)
         try parts(root)
+        try layers(root)
         try linkedRings(root, samples)
         try motion(root)
         try models(root)
@@ -260,17 +261,19 @@ enum SceneSelfCheck {
         let at = vm.structure.firstIndex { $0.target == .scene }!
         try equal(["场景", "主灯", "灯光 2", "模型", "光环", "装饰"], vm.structure[at..<at + 6].map(\.name))
         try equal([.overall, .scene, .decor], vm.structureGroups.map(\.id))
-        try equal(["主灯", "灯光 2", "模型", "光环"], vm.structureGroups[1].items.map(\.name))
+        try equal(["主灯", "灯光 2", "模型", "光环", "候选框"], vm.structureGroups[1].items.map(\.name))
         try check(vm.structureGroups[1].contains(.part(gem)) && !vm.structureGroups[0].contains(.part(gem)), "部件归在场景组")
 
-        // 右键菜单：部件能隐藏、复制、删除，注释只能隐藏，候选文字没有菜单
-        try equal(["隐藏", "复制", "删除"], vm.layerActions(.part(gem)).map(\.title))
+        // 右键菜单：部件能隐藏、挪前后、复制、删除，灯光没有前后，注释只能隐藏，候选文字没有菜单
+        func act(_ title: String, _ target: CanvasTarget) { vm.layerActions(target).first { $0.title == title }?.run() }
+        try equal(["隐藏", "置于顶层", "上移一层", "下移一层", "置于底层", "复制", "删除"], vm.layerActions(.part(gem)).map(\.title))
+        try equal(["隐藏", "复制", "删除"], vm.layerActions(.part(main)).map(\.title))
         try equal(["隐藏"], vm.layerActions(.comment).map(\.title))
         try check(vm.layerActions(.text).isEmpty && vm.layerActions(.scene).isEmpty, "没有能做的事时不弹菜单")
         vm.select(.overall)
-        vm.layerActions(.part(gem))[1].run()
+        act("复制", .part(gem))
         try check(vm.part?.kind == .model && vm.structure.count == before + 1, "菜单里复制")
-        vm.layerActions(vm.selected)[2].run()
+        act("删除", vm.selected)
         try check(vm.selected == .scene && vm.structure.count == before, "菜单里删除")
         while vm.canUndo { vm.undo() }
 
@@ -314,6 +317,61 @@ enum SceneSelfCheck {
         vm.sceneFailed = true     // 场景文件有误时不动它
         vm.addPart(.ring)
         try check(!vm.canRestore && m.own.count == 1, "打不开的场景不能改")
+    }
+
+    /// 图层列表按前后排，拖动、菜单和 Z 轴位置改的是同一个深度；联动的部件一起挪
+    private static func layers(_ root: URL) throws {
+        let m = try Machine(root, scene: ("orbit", orbit)), vm = m.studio
+        vm.select(.part(gem))
+        func order() -> String { vm.structureGroups[1].items.map(\.name).joined(separator: " ") }
+        func drag(_ from: Int, _ to: Int) { vm.dropLayer(vm.structureGroups[1].items, from: from, to: to) }
+        func can(_ title: String) -> Bool { vm.layerActions(.part(gem)).first { $0.title == title }!.enabled }
+        func act(_ title: String) { vm.layerActions(.part(gem)).first { $0.title == title }!.run() }
+        let original = "主灯 灯光 2 模型 光环 候选框"
+        try check(order() == original && vm.value(.depth) == 5, "默认前后")
+        try check(!vm.structureGroups[1].contains(.overall), "候选框那一行不算场景的元素")
+        for (from, to) in [(4, 0), (0, 5), (2, 2), (2, 3), (9, 0), (2, 9)] { drag(from, to) }
+        try check(!vm.canRestore && order() == original, "候选框、灯光拖不动，放回原处不算改动")
+
+        drag(2, 5)
+        try check(order() == "主灯 灯光 2 光环 候选框 模型" && vm.value(.depth) < 0 && vm.selected == .part(gem), "拖到候选框后面")
+        drag(4, 0)
+        try check(order() == original && !can("上移一层") && !can("置于顶层") && can("下移一层"), "拖到灯光上面就是最前")
+        act("下移一层")
+        try equal("主灯 灯光 2 光环 模型 候选框", order())
+        act("置于底层")
+        try check(order() == "主灯 灯光 2 光环 候选框 模型" && !can("置于底层") && can("置于顶层"), "置于底层")
+        vm.set(.depth, 40)
+        m.save()
+        try check(order() == original && m.saved().depth(gem) == 40 && m.saved().minAppVersion == "3.1.0", "Z 轴位置")
+
+        vm.motionEnabled = true
+        vm.set(.motionX, 200)
+        vm.set(.motionZ, 60)
+        vm.set(.motionPhaseZ, 90)
+        try equal([200, 60, 90], [vm.value(.motionX), vm.value(.motionZ), vm.value(.motionPhaseZ)])
+        vm.select(.part(main))
+        let before = vm.scene?.text
+        for f in [SceneStudio.PartField.depth, .motionZ, .motionPhaseZ] { vm.set(f, 9) }
+        vm.moveLayer(main, .front)
+        try check(vm.scene?.text == before && vm.value(.depth) == 0, "灯光没有前后")
+        while vm.canUndo { vm.undo() }
+        vm.select(.part(gem))
+        try check(order() == original && vm.value(.depth) == 5, "撤销前后")
+
+        vm.addPart(.ring)
+        let first = vm.selected
+        vm.addPart(.ring)
+        let second = vm.selected
+        vm.set(.depth, 30)
+        vm.select(first)
+        try equal(30, vm.value(.depth))
+        vm.linked = false
+        vm.set(.depth, 50)
+        vm.linked = true
+        vm.set(.depth, 60)
+        vm.select(second)
+        try equal(40, vm.value(.depth))
     }
 
     /// 天界仪轨：线、两种刻度和两颗流星在同一条轨道上，另有一条外环
@@ -617,6 +675,10 @@ enum SceneSelfCheck {
         try equal(.part(ring), at(440, 40)[0])
         try equal(.part(halo), at(460, 40)[0])
         try check(at(475, -50).isEmpty, "外框里、椭圆外")
+        // 挪到前面的光晕盖住整个候选框，仍然先点到字
+        let front = CanvasHit.compose(native: native, box: CGSize(width: 400, height: 80), parts: [part(halo, false, 200, 40, 280, 100), part(ring, true, 200, 40, 240, 60, 2)])
+        try equal([.highlightText, .part(halo), .highlight, .panel], CanvasHit.at(front, CGPoint(x: 60, y: 40), slop: 3))
+        try equal([.part(halo), .part(ring)], CanvasHit.at(front, CGPoint(x: 440, y: 40), slop: 3))
         var turned = all.first { $0.target == .part(ring) }!
         turned.part!.tilt = .pi / 2
         try check(turned.contains(CGPoint(x: 200, y: 280), slop: 3) && turned.contains(CGPoint(x: 260, y: 40), slop: 3)

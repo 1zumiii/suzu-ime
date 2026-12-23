@@ -329,8 +329,9 @@ final class StudioCanvasView: NSView {
         let actions = studio.layerActions(studio.selected)
         guard !actions.isEmpty else { return nil }
         let menu = NSMenu()
+        menu.autoenablesItems = false
         for a in actions {
-            if a.destructive { menu.addItem(.separator()) }
+            if a.section { menu.addItem(.separator()) }
             menu.addItem(ActionItem(a))
         }
         return menu
@@ -343,6 +344,7 @@ final class StudioCanvasView: NSView {
             run = a.run
             super.init(title: a.title, action: #selector(choose), keyEquivalent: a.key)
             if a.destructive { keyEquivalentModifierMask = [] }
+            isEnabled = a.enabled
             image = NSImage(systemSymbolName: a.symbol, accessibilityDescription: nil)
             target = self
         }

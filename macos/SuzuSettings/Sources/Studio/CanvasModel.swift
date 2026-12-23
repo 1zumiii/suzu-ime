@@ -102,8 +102,8 @@ enum CanvasHit {
     /// 灯光标记的半径
     static let lightRadius = 11.0
 
-    /// 按从下到上的顺序排出全部区域：垫在后面的部件、底板、背景图片、选中框、光环、文字等、前面的模型、边缘装饰、挂件、灯光标记。
-    /// 光环排在文字下面，免得点字时点到横过的线；重合的几个环里，整圈的线排在最上面，点到的应当是看得见的那条
+    /// 按从下到上的顺序排出全部区域：垫在后面的部件、底板、背景图片、选中框、前面的光晕、光环、文字等、前面的模型、边缘装饰、挂件、灯光标记。
+    /// 光环和光晕排在文字下面，免得点字时点到横过的线、点到盖住整个候选框的光；重合的几个环里，整圈的线排在最上面，点到的应当是看得见的那条
     static func compose(native: [CanvasRegion], box: CGSize, background: Bool = false, frames: [CGRect] = [], widget: CGRect? = nil,
                         parts: [CanvasPart] = []) -> [CanvasRegion] {
         func add(_ which: (CanvasPart) -> Bool) -> [CanvasRegion] {
@@ -117,10 +117,11 @@ enum CanvasHit {
         all += native.filter { $0.target == .panel }
         if background { all.append(CanvasRegion(target: .background, rect: CGRect(origin: .zero, size: box))) }
         all += native.filter { $0.target == .highlight }
+        all += add { !$0.behind && $0.id.kind == .halo }
         all += add { !$0.behind && $0.id.kind == .ring && $0.sparse }
         all += add { !$0.behind && $0.id.kind == .ring && !$0.sparse }
         all += native.filter { $0.target != .panel && $0.target != .highlight }
-        all += add { !$0.behind && ($0.id.kind == .model || $0.id.kind == .halo) }
+        all += add { !$0.behind && $0.id.kind == .model }
         all += frames.map { CanvasRegion(target: .frame, rect: $0) }
         if let widget { all.append(CanvasRegion(target: .widget, rect: widget)) }
         return all + add { $0.id.kind == .light }

@@ -19,7 +19,6 @@ extension SceneSelfCheck {
             if p.kind == .model { b.addModel(file: origin.string(p, "file"), name: a.partName) } else { b.addPart(p.kind) }
             b.linked = false
             b.followsSelected = a.followsSelected
-            b.behind = a.behind
             b.fixedSize = a.fixedSize
             b.trail = a.trail
             b.pulseEnabled = a.pulseEnabled

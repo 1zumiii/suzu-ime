@@ -400,15 +400,16 @@ final class SceneStudio {
 
     /// 部件上能调的数值，都按界面上的单位读写
     enum PartField: CaseIterable {
-        case strength, height, lightWidth, lightHeight, size, tilt, yaw, roll, turn, scaleX, scaleY, diameter, line, arc, opacity, front, back
+        case depth, strength, height, lightWidth, lightHeight, size, tilt, yaw, roll, turn, scaleX, scaleY, diameter, line, arc, opacity, front, back
         case ringCount, ringTicks, ringGlow, ringStart
-        case pulseAmount, pulsePeriod, pulsePhase, motionX, motionY, motionPeriod, motionPhaseX, motionPhaseY
+        case pulseAmount, pulsePeriod, pulsePhase, motionX, motionY, motionPeriod, motionPhaseX, motionPhaseY, motionZ, motionPhaseZ
     }
 
     func value(_ f: PartField) -> Double {
         guard let p = part, let s = scene else { return 0 }
         let model = p.kind == .model, light = p.kind == .light
         switch f {
+        case .depth: return s.depth(p).rounded()
         case .strength: return (s.number(p, "intensity", 1) * 100).rounded()
         case .height: return s.number(p, "position", 60, index: 2).rounded()
         case .lightWidth: return light ? s.number(p, "size", 0, index: 0).rounded() : 0
@@ -437,6 +438,8 @@ final class SceneStudio {
         case .motionY: return (s.motionAmplitude(p, index: 1) * (light ? 1000 : 10)).rounded() / 10
         case .motionPhaseX: return s.motionPhase(p, index: 0).rounded()
         case .motionPhaseY: return s.motionPhase(p, index: 1).rounded()
+        case .motionZ: return light ? 0 : s.motionDepth(p, "z").rounded()
+        case .motionPhaseZ: return light ? 0 : s.motionDepth(p, "phase_z").rounded()
         case .motionPeriod: return (s.motionPeriod(p) * 10).rounded() / 10
         }
     }
@@ -446,6 +449,10 @@ final class SceneStudio {
         guard let p = part, v.isFinite, v != value(f) else { return }
         let model = p.kind == .model, light = p.kind == .light, ratio = (v * 100).rounded() / 10000
         switch f {
+        case .depth where light: break
+        case .depth:   // 一起联动的部件挪同样的距离，相互的前后不变
+            let by = v - (scene?.depth(p) ?? 0)
+            editParts(p) { $0.setDepth($1, $0.depth($1) + by) }
         case .strength: editParts(p, shared: false) { $0.set($1, "intensity", ratio) }
         case .height: editParts(p, shared: false) { $0.set($1, "position", index: 2, v, defaults: [0.5, 0, 60]) }
         case .lightWidth: if light { editParts(p, shared: false) { $0.set($1, "size", index: 0, v, defaults: [0, 0]) } }
@@ -476,6 +483,8 @@ final class SceneStudio {
         case .pulsePhase: if pulseEnabled { editParts(p, shared: false) { $0.setPulse($1, "phase", v) } }
         case .motionPhaseX: editParts(p, shared: false) { $0.setMotionPhase($1, index: 0, v) }
         case .motionPhaseY: editParts(p, shared: false) { $0.setMotionPhase($1, index: 1, v) }
+        case .motionZ: if !light { editParts(p, shared: false) { $0.setMotionDepth($1, "z", v) } }
+        case .motionPhaseZ: if !light { editParts(p, shared: false) { $0.setMotionDepth($1, "phase_z", v) } }
         }
     }
 
@@ -594,11 +603,6 @@ final class SceneStudio {
     var followsSelected: Bool {
         get { part.map { scene?.string($0, "anchor", "panel") == "selected" } ?? false }
         set { if let p = part, newValue != followsSelected { editParts(p) { $0.set($1, "anchor", newValue ? "selected" : "panel") } } }
-    }
-    /// 模型在候选框的后面
-    var behind: Bool {
-        get { part.map { scene?.string($0, "layer", "front") == "back" } ?? false }
-        set { if let p = part, newValue != behind { edit { $0.set(p, "layer", newValue ? "back" : "front") } } }
     }
 
     // MARK: 增删

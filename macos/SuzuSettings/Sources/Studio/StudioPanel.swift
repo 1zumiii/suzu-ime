@@ -145,7 +145,9 @@ private struct StructureList: View {
 
     private func children(_ group: StructureGroup) -> some View {
         ScrollViewReader { reader in
-            List(selection: Binding(get: { studio.selected as CanvasTarget? }, set: { if let t = $0 { studio.select(t) } })) {
+            List(selection: Binding(get: { studio.selected as CanvasTarget? }, set: { t in
+                if let t, group.contains(t) { studio.select(t) }
+            })) {
                 ForEach(group.items) { item in
                     HStack(spacing: 8) {
                         title(item)
@@ -153,9 +155,15 @@ private struct StructureList: View {
                         eye(item)
                     }
                     .contentShape(Rectangle())
-                    .contextMenu { LayerMenuItems(actions: studio.layerActions(item.target)) }
+                    .contextMenu { LayerMenuItems(actions: item.isDivider ? [] : studio.layerActions(item.target)) }
                     .tag(item.target)
                     .listRowSeparator(.hidden)
+                    .selectionDisabled(item.isDivider)
+                    .moveDisabled(!item.canDrag || !studio.editable)
+                    .foregroundStyle(item.isDivider ? .secondary : .primary)
+                }
+                .onMove { from, to in
+                    if let i = from.first { studio.dropLayer(group.items, from: i, to: to) }
                 }
             }
             .listStyle(.inset)
@@ -201,8 +209,9 @@ private struct LayerMenuItems: View {
 
     var body: some View {
         ForEach(actions) { a in
-            if a.destructive { Divider() }
+            if a.section { Divider() }
             Button(role: a.destructive ? .destructive : nil) { a.run() } label: { Label(a.title, systemImage: a.symbol) }
+                .disabled(!a.enabled)
         }
     }
 }
