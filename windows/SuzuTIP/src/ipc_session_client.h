@@ -45,9 +45,15 @@ class IpcSessionClient {
   // 会话是重建出来时取走一次：has_snapshot 为真表示补发 Activate 得到了服务端当前状态。
   bool TakeRebuilt(protocol::SnapshotResponse& out_snap, bool& has_snapshot) noexcept;
 
+  // late_ms：这个键晚到了多少毫秒（KeyLag）。旧服务不认，不发。
   bool ProcessKey(int32_t keycode,
                   int32_t modifiers,
-                  protocol::SnapshotResponse& out_snap);
+                  protocol::SnapshotResponse& out_snap,
+                  int32_t late_ms = 0);
+  // 停手后要一次补排（SUZU_CMD_REFRESH）。没有要补的时 handled 为 false。
+  bool RefreshCandidates(protocol::SnapshotResponse& out_snap);
+  // 服务认晚到时间和补排命令。
+  bool CanCatchUp() const noexcept { return (server_caps_ & protocol::kCapCatchUp) != 0; }
 
   bool SendCommand(int32_t command,
                    int32_t arg,
@@ -104,7 +110,7 @@ class IpcSessionClient {
   bool EnsureSession(uint64_t now_ms, bool reactivate = true);
   // host_edit 非 0 时随命令带上（kCapKeyHostEdit），收到回复才算送到。
   bool SendCommandNow(int32_t command, int32_t arg, protocol::SnapshotResponse& out_snap,
-                      int32_t host_edit = 0);
+                      int32_t host_edit = 0, uint32_t timeout_ms = 0);
   bool SetHostContextNow(int32_t source, bool secure_input, const std::string& text_before_cursor);
   // 记下的编辑合成一条发出。没有可发的或发出成功返回 true；失败时保留，不当作已同步。
   bool FlushPendingEdits();

@@ -18,6 +18,7 @@
 #include "cursor_swap.h"
 #include "ipc_session_client.h"
 #include "key_flow.h"
+#include "key_lag.h"
 
 namespace suzu::win::tip {
 
@@ -99,6 +100,7 @@ class TextService final : public ITfTextInputProcessorEx,
   void OnSwapTimer();
   // 上文去抖到点：把记下的宿主编辑与新读到的上文发给服务。
   void OnContextTimer();
+  void OnRefreshTimer();
 
   // Helpers invoked by internal edit sessions (never call IPC inside).
   void RepositionInEditSession(TfEditCookie ec,
@@ -158,6 +160,8 @@ class TextService final : public ITfTextInputProcessorEx,
   void BeginSwap(ITfContext* context, TfEditCookie ec);
   // 作废进行中的请求，收起已显示的候选。可重复调用。
   void CancelSwap() noexcept;
+  void StartRefreshTimer() noexcept;
+  void StopRefreshTimer() noexcept;
   // 正在组字（宿主里有组字区，或 Rime 有输入）时不做光标换词
   bool IsComposingForSwap() const noexcept;
   // 记下打字类按键的时间：之后片刻内的光标移动是打字带来的，不触发换词
@@ -258,6 +262,11 @@ class TextService final : public ITfTextInputProcessorEx,
   bool host_readable_ = false;
   ULONGLONG last_own_edit_ms_ = 0;  // 输入法自己上屏或替换文字的时间
   UINT_PTR ctx_timer_ = 0;
+  // 打得比模型快时候选先不经过模型，停手后补排（见 SendKeyToServer）。
+  KeyLag key_lag_;
+  bool catching_up_ = false;  // 这段组字里排过队或某一键等得久
+  UINT_PTR refresh_timer_ = 0;
+  ULONGLONG refresh_until_ms_ = 0;
   // 同一条按键消息 TSF 可能多次调用 OnTestKeyDown：按消息去重
   std::string shown_preedit_;         // 组合里正显示的预编辑
   bool composition_orphaned_ = false;  // 组合属于已经没了的旧会话，下一次按键先收尾

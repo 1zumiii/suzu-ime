@@ -140,6 +140,10 @@ class ReadContextEditSession final : public ITfEditSession {
 // SUZU_CMD_CLEAR_COMPOSITION and SUZU_CONTEXT_TSF in suzu_core.h. The TIP
 // does not include the core header (it must not depend on the core).
 constexpr int32_t kCmdClearComposition = 7;
+// 晚到或处理超过这么久，手停下来后去要补排的候选。
+constexpr int32_t kSlowKeyMs = 40;
+constexpr UINT kRefreshPollMs = 50;
+constexpr ULONGLONG kRefreshGiveUpMs = 800;  // 核心最晚在停手 250 ms 后通知，再加模型的时间
 constexpr int32_t kContextSourceTsf = 3;
 // SUZU_HOST_EDIT_* in suzu_core.h：宿主里发生的、核心看不到的编辑。
 constexpr int32_t kHostEditBackspace = 1;
@@ -517,6 +521,7 @@ bool TextService::AdviseSinks() {
 void TextService::UnadviseSinks() {
   CancelSwap();
   StopContextTimer();
+  StopRefreshTimer();
   UnadviseLayoutSink();
   if (thread_mgr_ == nullptr) return;
 
@@ -828,7 +833,9 @@ bool TextService::SendKeyToServer(ITfContext* context, const KeyStateInput& ks,
 #else
   (void)ks;
 #endif
-  const bool key_ok = ipc_client_.ProcessKey(tk.keycode, tk.modifiers, snap);
+  const int32_t late_ms = key_lag_.Begin(static_cast<uint32_t>(GetMessageTime()), GetTickCount());
+  const bool key_ok = ipc_client_.ProcessKey(tk.keycode, tk.modifiers, snap, late_ms);
+  const uint32_t took_ms = key_lag_.End(GetTickCount());
 #ifdef SUZU_TIP_DIAG
   {
     const ULONGLONG rtt_us = diag::NowUs() - diag_t0;
@@ -880,6 +887,13 @@ bool TextService::SendKeyToServer(ITfContext* context, const KeyStateInput& ks,
   }
   if (!snap.commit_text.empty()) {
     PushHostContext(context);
+  }
+  // 排过队的键没等模型，等得久的键可能没等到结果：停手后都要补排。
+  catching_up_ = snap.composing && (catching_up_ || late_ms >= kSlowKeyMs || took_ms >= static_cast<uint32_t>(kSlowKeyMs));
+  if (catching_up_ && composition_ != nullptr && ipc_client_.CanCatchUp()) {
+    StartRefreshTimer();
+  } else {
+    StopRefreshTimer();
   }
   return snap.handled;
 }
@@ -1739,6 +1753,12 @@ void CALLBACK ContextTimerProc(HWND, UINT, UINT_PTR, DWORD) {
   if (t_ctx_owner != nullptr) t_ctx_owner->OnContextTimer();
 }
 
+thread_local TextService* t_refresh_owner = nullptr;
+
+void CALLBACK RefreshTimerProc(HWND, UINT, UINT_PTR, DWORD) {
+  if (t_refresh_owner != nullptr) t_refresh_owner->OnRefreshTimer();
+}
+
 // 交给应用的按键对光标前文字的影响。0 表示不改文字也不动光标。
 // maybe_selection：可能有非空选区（已知非空，或可读宿主里没读到），此时退格、Delete 删的可能是选区。
 int32_t PassthroughEditKind(const KeyStateInput& ks, bool maybe_selection) {
@@ -1877,6 +1897,49 @@ void TextService::ResetHostTracking() noexcept {
   noted_vk_ = 0;
   noted_lparam_ = 0;
   noted_time_ = 0;
+}
+
+void TextService::StartRefreshTimer() noexcept {
+  refresh_until_ms_ = GetTickCount64() + kRefreshGiveUpMs;
+  t_refresh_owner = this;
+  if (refresh_timer_ == 0) refresh_timer_ = SetTimer(nullptr, 0, kRefreshPollMs, RefreshTimerProc);
+}
+
+void TextService::StopRefreshTimer() noexcept {
+  if (refresh_timer_ != 0) {
+    KillTimer(nullptr, refresh_timer_);
+    refresh_timer_ = 0;
+  }
+  if (t_refresh_owner == this) t_refresh_owner = nullptr;
+}
+
+// 服务没法主动通知 TIP，停手后隔一会儿问一次有没有补排好的候选。没有时服务立即答复，不经过模型。
+void TextService::OnRefreshTimer() {
+  try {
+    if (!active_ || composition_ == nullptr || composition_orphaned_ || !key_flow_.composing() ||
+        GetTickCount64() > refresh_until_ms_) {
+      StopRefreshTimer();
+      return;
+    }
+    protocol::SnapshotResponse snap;
+    const DWORD from = GetTickCount();
+    const bool sent = ipc_client_.RefreshCandidates(snap);
+    key_lag_.Busy(from, GetTickCount());
+    if (!sent) {
+      StopRefreshTimer();  // 断线由下一个键处理
+      return;
+    }
+    if (!snap.handled || !snap.composing || !snap.commit_text.empty()) return;
+    refresh_until_ms_ = GetTickCount64() + kRefreshGiveUpMs;  // 这次也可能没等到模型，再等等
+    if (snap.preedit == shown_preedit_) {
+      UpdateCandidateWindow(snap, RECT{});  // 只有候选变了，不碰应用里的文字
+    } else {
+      const ComRef<ITfContext> ctx(composition_context_);
+      ApplySnapshot(ctx.get(), snap);
+    }
+  } catch (...) {
+    StopRefreshTimer();
+  }
 }
 
 void TextService::CancelSwap() noexcept {
@@ -2374,6 +2437,8 @@ void TextService::DropCompositionRef() noexcept {
   composition_orphaned_ = false;
   composition_closed_.reset();
   shown_preedit_.clear();
+  catching_up_ = false;
+  StopRefreshTimer();
   if (composition_ != nullptr) {
     composition_->Release();
     composition_ = nullptr;

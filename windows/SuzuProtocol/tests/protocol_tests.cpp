@@ -271,6 +271,20 @@ void TestInputSessionMessagesRoundTrip() {
     EXPECT(DecodeProcessKeyRequest(buf, out) == ErrorCode::kOk);
     EXPECT(out.session_id == 99 && out.focus_gen == 7 && out.key_seq == 15 &&
            out.keycode == 'a' && out.modifiers == 0x01);
+    // 没有晚到时与旧格式逐字节相同
+    const size_t plain = buf.size();
+    for (const int32_t edit : {0, 257}) {
+      for (const int32_t late : {0, 120}) {
+        req.host_edit = edit;
+        req.late_ms = late;
+        EXPECT(EncodeProcessKeyRequest(req, buf) == ErrorCode::kOk);
+        EXPECT(buf.size() == plain + (late ? 8u : edit ? 4u : 0u));
+        EXPECT(DecodeProcessKeyRequest(buf, out) == ErrorCode::kOk &&
+               out.host_edit == edit && out.late_ms == late);
+      }
+    }
+    buf.pop_back();
+    EXPECT(DecodeProcessKeyRequest(buf, out) == ErrorCode::kMalformedPayload);
   }
   {
     SetHostContextRequest req{99, 7, 3, 3, false, "今天天气"};

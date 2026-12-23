@@ -36,6 +36,9 @@ inline constexpr uint64_t kCapKeyHostEdit = 1ull << 4;
 // 快照末尾可带 page_token 与 commit_id，Command 请求可带 page_token，并可发 CommitResult。
 // 同样只在双方都声明时使用：旧 TIP 的严格解码会拒绝多出的字段，服务对它须先清零这两项。
 inline constexpr uint64_t kCapPageCommit = 1ull << 5;
+// ProcessKey 请求可在 host_edit 之后再带 late_ms；并可发补排命令（SUZU_CMD_REFRESH，arg 为 0）：
+// 核心有等着补排的候选时重算并返回，否则快照的 handled 为 false。同样只在双方都声明时使用。
+inline constexpr uint64_t kCapCatchUp = 1ull << 6;
 
 struct HelloRequest {
   ChannelKind channel = ChannelKind::kInput;
@@ -105,6 +108,7 @@ struct ProcessKeyRequest {
   int32_t keycode = 0;
   int32_t modifiers = 0;
   int32_t host_edit = 0;  // 非 0 时随请求编码，见 kCapKeyHostEdit
+  int32_t late_ms = 0;    // 从按下到发出已过的毫秒数，非 0 时随请求编码，见 kCapCatchUp
 };
 
 struct CommandRequest {

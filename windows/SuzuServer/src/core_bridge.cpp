@@ -490,6 +490,13 @@ protocol::ErrorCode CoreBridge::ProcessKey(
   last_active_session_id_ = req.session_id;
   ApplyHostEdit(it->second, req.host_edit);
   const SuzuSnapshot* snap = nullptr;
+  stale_token_ = 0;  // 编码要变了，之前的补排作废
+  if (req.late_ms > 0) {
+    // 旧核心不认这条命令，照常每键都等模型
+    (void)api_->session_command(it->second, SUZU_CMD_KEY_LATE, req.late_ms, &snap);
+    if (snap) api_->snapshot_release(snap);
+    snap = nullptr;
+  }
   const SuzuStatus st = api_->session_process_key(
       it->second, req.keycode, req.modifiers, &snap);
   if (st != SUZU_OK) {
@@ -528,12 +535,23 @@ protocol::ErrorCode CoreBridge::Command(const protocol::CommandRequest& req,
   }
   last_active_session_id_ = req.session_id;
   ApplyHostEdit(it->second, req.host_edit);
+  int32_t arg = req.arg;
+  if (req.command == SUZU_CMD_REFRESH && arg == 0) {
+    arg = stale_token_.exchange(0);
+    if (arg == 0) {  // 没有要补排的，handled 为 false，TIP 不动界面
+      out_snap = protocol::SnapshotResponse{};
+      out_snap.session_id = req.session_id;
+      out_snap.focus_gen = req.focus_gen;
+      out_snap.key_seq = req.key_seq;
+      return protocol::ErrorCode::kOk;
+    }
+  }
   const SuzuSnapshot* snap = nullptr;
   const SuzuStatus st =
       req.page_token != 0 && api_->session_page_command != nullptr
           ? api_->session_page_command(it->second, req.command, req.page_token,
-                                       req.arg, &snap)
-          : api_->session_command(it->second, req.command, req.arg, &snap);
+                                       arg, &snap)
+          : api_->session_command(it->second, req.command, arg, &snap);
   if (st != SUZU_OK) {
     if (snap) api_->snapshot_release(snap);
     return MapStatus(st);

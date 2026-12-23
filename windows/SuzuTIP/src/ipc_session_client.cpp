@@ -323,7 +323,7 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
   hello.protocol_major = kProtocolMajorV1;
   hello.min_minor = kProtocolMinorV1;
   hello.max_minor = kProtocolMinorV1;
-  hello.capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit;
+  hello.capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit | kCapCatchUp;
   hello.client_name = ClientName();
 
   std::vector<uint8_t> payload;
@@ -482,7 +482,8 @@ bool IpcSessionClient::Deactivate(SnapshotResponse& out_snap) {
 
 bool IpcSessionClient::ProcessKey(int32_t keycode,
                                   int32_t modifiers,
-                                  SnapshotResponse& out_snap) {
+                                  SnapshotResponse& out_snap,
+                                  int32_t late_ms) {
   if (!EnsureSession(NowMs())) {
     return false;
   }
@@ -495,7 +496,8 @@ bool IpcSessionClient::ProcessKey(int32_t keycode,
   }
   const uint32_t gen = focus_gen_;
   const uint32_t seq = ++key_seq_;
-  ProcessKeyRequest req{session_id_, gen, seq, keycode, modifiers, edit};
+  ProcessKeyRequest req{session_id_, gen, seq, keycode, modifiers, edit,
+                        CanCatchUp() ? late_ms : 0};
   std::vector<uint8_t> payload;
   if (EncodeProcessKeyRequest(req, payload) != ErrorCode::kOk) {
     return false;
@@ -527,6 +529,14 @@ bool IpcSessionClient::SendCommand(int32_t command,
                                    SnapshotResponse& out_snap) {
   const int32_t edit = FlushBeforeRequest();
   return SendCommandNow(command, arg, out_snap, edit);
+}
+
+bool IpcSessionClient::RefreshCandidates(SnapshotResponse& out_snap) {
+  // 超时会断开连接、放弃正在打的拼音。补排要等模型，慢电脑上可能比一个键的时限久，放宽一些。
+  constexpr int32_t kCmdRefresh = 9;  // SUZU_CMD_REFRESH
+  constexpr uint32_t kRefreshTimeoutMs = 1000;
+  const int32_t edit = FlushBeforeRequest();
+  return SendCommandNow(kCmdRefresh, 0, out_snap, edit, kRefreshTimeoutMs);
 }
 
 void IpcSessionClient::FlushCommitFailure() {
@@ -563,7 +573,8 @@ int32_t IpcSessionClient::FlushBeforeRequest() {
 bool IpcSessionClient::SendCommandNow(int32_t command,
                                       int32_t arg,
                                       SnapshotResponse& out_snap,
-                                      int32_t host_edit) {
+                                      int32_t host_edit,
+                                      uint32_t timeout_ms) {
   if (!IsConnected()) {
     return false;
   }
@@ -576,7 +587,8 @@ bool IpcSessionClient::SendCommandNow(int32_t command,
   }
   Frame reply;
   const bool delivered = Exchange(MessageType::kCommandRequest, payload,
-                                  MessageType::kSnapshotResponse, kKeyTimeoutMs,
+                                  MessageType::kSnapshotResponse,
+                                  timeout_ms != 0 ? timeout_ms : kKeyTimeoutMs,
                                   reply) == ExchangeResult::kOk;
   if (host_edit != 0) SettleCarriedEdit(delivered);
   if (!delivered) {

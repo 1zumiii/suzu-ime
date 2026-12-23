@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -56,6 +58,10 @@ class CoreBridge {
 
   protocol::ErrorCode Command(const protocol::CommandRequest& req,
                               protocol::SnapshotResponse& out_snap);
+
+  // 核心通知候选可以补排（SUZU_EVENT_CANDIDATES_STALE 的令牌），可在任意线程调用。
+  // 留到 TIP 来问时用（Command 收到 arg 为 0 的 SUZU_CMD_REFRESH）。
+  void NoteCandidatesStale(int32_t token) noexcept { stale_token_ = token; }
 
   // 宿主上屏失败的回报。核心没有这个接口时什么也不做。
   protocol::ErrorCode CommitResult(const protocol::CommitResultRequest& req);
@@ -174,6 +180,7 @@ class CoreBridge {
   std::mutex swap_mu_;
   uint64_t next_session_id_ = 1;
   uint64_t last_active_session_id_ = 0;
+  std::atomic<int32_t> stale_token_{0};
   std::unordered_map<uint64_t, SuzuSession*> sessions_;
 };
 

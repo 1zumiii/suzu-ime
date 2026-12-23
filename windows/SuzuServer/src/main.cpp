@@ -873,13 +873,17 @@ int RunServerMain(int argc, wchar_t** argv) {
 
   TrayIcon tray_icon;  // 比核心事件回调活得久
   CoreBridge core_bridge;
+  struct CoreEvents { TrayIcon* tray; CoreBridge* bridge; } core_events{&tray_icon, &core_bridge};
   RunOnCoreQueue(core_queue, "core.start", [&]() {
     core_bridge.Initialize(core_dir_override, shared_dir, core_user_dir,
                            core_state_dir, core_log_dir,
-                           [](void* data, SuzuEventType type, SuzuSession*, const char*) {
+                           [](void* data, SuzuEventType type, SuzuSession*, const char* detail) {
+                             const auto* to = static_cast<CoreEvents*>(data);
                              if (type == SUZU_EVENT_DEPLOY_FAILED)
-                               static_cast<TrayIcon*>(data)->NotifyLoadFailure();
-                           }, &tray_icon);
+                               to->tray->NotifyLoadFailure();
+                             else if (type == SUZU_EVENT_CANDIDATES_STALE && detail != nullptr)
+                               to->bridge->NoteCandidatesStale(std::atoi(detail));
+                           }, &core_events);
   });
   // 候选里画不出的字由 input-core 的字形守卫按 glyph_missing.txt 拦下
   StartGlyphScanIfNeeded(core_user_dir);
@@ -888,7 +892,7 @@ int RunServerMain(int argc, wchar_t** argv) {
   policy.protocol_major = kProtocolMajorV1;
   policy.min_minor = kProtocolMinorV0;
   policy.max_minor = kProtocolMinorV2;
-  policy.input_capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit;
+  policy.input_capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit | kCapCatchUp;
   policy.control_capabilities =
       kCapPing | kCapControlStatus | kCapControlManage;
 

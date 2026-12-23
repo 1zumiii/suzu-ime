@@ -315,7 +315,10 @@ ErrorCode EncodeProcessKeyRequest(const ProcessKeyRequest& msg,
   writer.WriteU32(msg.key_seq);
   writer.WriteU32(static_cast<uint32_t>(msg.keycode));
   writer.WriteU32(static_cast<uint32_t>(msg.modifiers));
-  if (msg.host_edit != 0) writer.WriteU32(static_cast<uint32_t>(msg.host_edit));
+  if (msg.host_edit != 0 || msg.late_ms != 0) {
+    writer.WriteU32(static_cast<uint32_t>(msg.host_edit));
+  }
+  if (msg.late_ms != 0) writer.WriteU32(static_cast<uint32_t>(msg.late_ms));
   return ErrorCode::kOk;
 }
 
@@ -326,16 +329,19 @@ ErrorCode DecodeProcessKeyRequest(const std::vector<uint8_t>& payload,
   uint32_t keycode = 0;
   uint32_t modifiers = 0;
   uint32_t host_edit = 0;
+  uint32_t late_ms = 0;
   if (!reader.ReadU64(msg.session_id) || !reader.ReadU32(msg.focus_gen) ||
       !reader.ReadU32(msg.key_seq) || !reader.ReadU32(keycode) ||
       !reader.ReadU32(modifiers) ||
-      (reader.Remaining() == 4 && !reader.ReadU32(host_edit)) ||
+      (reader.Remaining() != 0 && !reader.ReadU32(host_edit)) ||
+      (reader.Remaining() != 0 && !reader.ReadU32(late_ms)) ||
       reader.Remaining() != 0) {
     return ErrorCode::kMalformedPayload;
   }
   msg.keycode = static_cast<int32_t>(keycode);
   msg.modifiers = static_cast<int32_t>(modifiers);
   msg.host_edit = static_cast<int32_t>(host_edit);
+  msg.late_ms = static_cast<int32_t>(late_ms);
   out_msg = msg;
   return ErrorCode::kOk;
 }

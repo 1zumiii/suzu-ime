@@ -21,6 +21,7 @@
 #include "cursor_swap.h"
 #include "ipc_session_client.h"
 #include "key_flow.h"
+#include "key_lag.h"
 #include "key_translator.h"
 #include "preedit_caret.h"
 
@@ -529,7 +530,8 @@ struct FakeServer {
       } else if (type == MessageType::kProcessKeyRequest) {
         ProcessKeyRequest req;
         DecodeProcessKeyRequest(f.payload, req);
-        Log(req.host_edit != 0 ? "key+edit:" + std::to_string(req.host_edit) : std::string("key"));
+        Log((req.host_edit != 0 ? "key+edit:" + std::to_string(req.host_edit) : std::string("key")) +
+            (req.late_ms != 0 ? "+late:" + std::to_string(req.late_ms) : std::string()));
         const auto mode = static_cast<FakeKeyMode>(key_mode.load());
         if (mode == FakeKeyMode::kStall) {
           continue;  // never answer
@@ -905,7 +907,50 @@ void TestClientReportsCommitFailure() {
   EXPECT(fake.TakeLog() == Log{"key"});
 }
 
+// 前一键还没处理完就按下的才算晚到；时间按 GetTickCount 回绕也要对。
+void TestKeyLag() {
+  for (const uint32_t base : {1000u, 0xFFFFFF80u}) {
+    suzu::win::tip::KeyLag lag;
+    EXPECT(lag.Begin(base, base + 30) == 0);           // 第一键：没有前一键
+    EXPECT(lag.End(base + 230) == 200);                // 等了模型 200 ms
+    EXPECT(lag.Begin(base + 100, base + 231) == 131);  // 等待期间按下的
+    lag.End(base + 240);
+    EXPECT(lag.Begin(base + 300, base + 380) == 0);    // 空闲时按下，应用自己慢，不算排队
+    lag.End(base + 390);
+    lag.Busy(base + 500, base + 700);                  // 停手后的补排
+    EXPECT(lag.Begin(base + 600, base + 700) == 100);
+  }
+  // 宿主转发的按键消息时间一直不变：不拿它算，只看上一键处理得久、刚完就到
+  suzu::win::tip::KeyLag stale;
+  stale.Begin(10, 5000);
+  stale.End(5010);
+  EXPECT(stale.Begin(10, 5011) == 0);
+  stale.End(5200);
+  EXPECT(stale.Begin(10, 5201) == 50);
+}
+
+// 晚到时间随按键送出；旧服务不认，不发。
+void TestClientSendsLateness() {
+  using namespace suzu::win::protocol;
+  using Log = std::vector<std::string>;
+  const std::wstring pipe =
+      L"\\\\.\\pipe\\Suzu.TipUnitTest." + std::to_wstring(GetCurrentProcessId()) + L".late";
+  FakeServer fake(pipe);
+  SnapshotResponse snap;
+  {
+    IpcSessionClient client(pipe);
+    EXPECT(client.ProcessKey('a', 0, snap, 90) && !client.CanCatchUp());
+    EXPECT(fake.TakeLog() == Log{"key"});
+  }
+  fake.caps = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapCatchUp;
+  IpcSessionClient client(pipe);
+  EXPECT(client.ProcessKey('a', 0, snap, 90) && client.CanCatchUp());
+  EXPECT(fake.TakeLog() == Log{"key+late:90"});
+}
+
 int main() {
+  TestKeyLag();
+  TestClientSendsLateness();
   TestKeyTranslator();
   TestKeyFlowTestIsPure();
   TestKeyFlowModifiersAreNeverEaten();
