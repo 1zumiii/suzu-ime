@@ -502,28 +502,25 @@ public sealed class PreviewCanvas : UserControl
         double opacity = selected ? 0.88 : 0.52;
         foreach (CanvasRegion r in _regions)
         {
-            if (r.Target != target) continue;
-            if (r.Part.Id.Kind == ScenePartKind.Ring)
-            {
-                RingMark(r, accent, opacity, handles: selected);
-                continue;
-            }
-            if (r.Element is CanvasElement.Panel or CanvasElement.Highlight or CanvasElement.Background)
-            {
-                // 容器本身有描边和阴影，只在外侧四角画轻巧的取景框，不遮挡四边效果
-                AddCornerBrackets(r, accent, selected ? 1.5 : 1.15, opacity);
-                continue;
-            }
-            AddOutline(r, accent, selected ? 1.25 : 1, opacity, dashed: !selected);
+            if (r.Target == target) AddCornerBrackets(r, accent, selected ? 1.5 : 1.15, opacity);
         }
     }
 
-    /// <summary>外扩四角 L 形取景框，留出完整的边缘和投影。</summary>
+    /// <summary>外扩四角 L 形取景框，不遮挡元素自己的边缘、投影和光环的细线。</summary>
     private void AddCornerBrackets(CanvasRegion r, Brush stroke, double thickness, double opacity)
     {
-        double pad = r.Element == CanvasElement.Highlight ? 4 : 7;
-        double w = r.W * _unit + pad * 2, h = r.H * _unit + pad * 2;
-        double arm = Math.Clamp(Math.Min(w, h) * 0.22, 6, 11);
+        double pad = r.Element switch
+        {
+            CanvasElement.Panel or CanvasElement.Background => 7,
+            CanvasElement.Highlight => 4,
+            _ => 2.5,   // 文字之间挨得近
+        };
+        // 倾斜的光环按转过之后占的范围画
+        double c = Math.Cos(r.Part.Tilt), s = Math.Sin(r.Part.Tilt);
+        double w = Math.Sqrt(r.W * c * r.W * c + r.H * s * r.H * s) * _unit + pad * 2;
+        double h = Math.Sqrt(r.W * s * r.W * s + r.H * c * r.H * c) * _unit + pad * 2;
+        double shortSide = Math.Min(w, h);
+        double arm = Math.Min(Math.Clamp(shortSide * 0.22, 6, 11), shortSide * 0.35);   // 很小的元素也留出缺口
         var geo = new PathGeometry();
         void Corner(Point a, Point m, Point b)
         {
@@ -549,60 +546,9 @@ public sealed class PreviewCanvas : UserControl
             StrokeLineJoin = PenLineJoin.Round,
             Opacity = opacity,
         };
-        Canvas.SetLeft(path, _left + r.X * _unit - pad);
-        Canvas.SetTop(path, _top + r.Y * _unit - pad);
+        Canvas.SetLeft(path, _left + (r.X + r.W / 2) * _unit - w / 2);
+        Canvas.SetTop(path, _top + (r.Y + r.H / 2) * _unit - h / 2);
         _marks.Children.Add(path);
-    }
-
-    /// <summary>光环本身就是一条细线，实线框会把它盖住，看不出颜色和粗细的变化：只画稀疏的虚线和四个端点。</summary>
-    private void RingMark(CanvasRegion r, Brush accent, double opacity, bool handles)
-    {
-        double w = r.W * _unit, h = r.H * _unit, cx = _left + (r.X + r.W / 2) * _unit, cy = _top + (r.Y + r.H / 2) * _unit;
-        var path = new Ellipse
-        {
-            Width = w,
-            Height = h,
-            Stroke = accent,
-            StrokeThickness = 1,
-            StrokeDashArray = new DoubleCollection { 2, 6 },
-            Opacity = opacity,
-            RenderTransformOrigin = new Point(0.5, 0.5),
-            RenderTransform = new RotateTransform { Angle = r.Part.Tilt * 180 / Math.PI },
-        };
-        Canvas.SetLeft(path, cx - w / 2);
-        Canvas.SetTop(path, cy - h / 2);
-        _marks.Children.Add(path);
-        if (!handles) return;
-        double c = Math.Cos(r.Part.Tilt), s = Math.Sin(r.Part.Tilt);
-        foreach (var (x, y) in new[] { (w / 2, 0.0), (-w / 2, 0.0), (0.0, h / 2), (0.0, -h / 2) })
-        {
-            var dot = new Rectangle { Width = 8, Height = 8, RadiusX = 2, RadiusY = 2, Fill = accent, Stroke = new SolidColorBrush(Microsoft.UI.Colors.White), StrokeThickness = 1 };
-            Canvas.SetLeft(dot, cx + x * c - y * s - 4);
-            Canvas.SetTop(dot, cy + x * s + y * c - 4);
-            _marks.Children.Add(dot);
-        }
-    }
-
-    private void AddOutline(CanvasRegion r, Brush stroke, double thickness, double opacity, bool dashed)
-    {
-        double pad = 2.5;
-        // 场景部件是圆或椭圆，光环还带倾斜
-        Shape rect = r.Element == CanvasElement.ScenePart
-            ? new Ellipse
-            {
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = new RotateTransform { Angle = r.Part.Tilt * 180 / Math.PI },
-            }
-            : new Rectangle { RadiusX = 3, RadiusY = 3 };
-        rect.Width = r.W * _unit + pad * 2;
-        rect.Height = r.H * _unit + pad * 2;
-        rect.Stroke = stroke;
-        rect.StrokeThickness = thickness;
-        if (dashed) rect.StrokeDashArray = new DoubleCollection { 3, 3 };
-        rect.Opacity = opacity;
-        Canvas.SetLeft(rect, _left + r.X * _unit - pad);
-        Canvas.SetTop(rect, _top + r.Y * _unit - pad);
-        _marks.Children.Add(rect);
     }
 
     // ---------------------------------------------------------------- 点选和拖动
