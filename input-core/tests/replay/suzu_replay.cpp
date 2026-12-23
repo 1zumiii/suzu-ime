@@ -161,6 +161,8 @@ void usage(const char * prog) {
                  "  --script <path>        执行逐键回放脚本（支持 ctx/keys/select/page_down/page_up/clear/commit/option/sleep/wait_ai）\n"
                  "  --trace <path>         将逐键快照写入 JSONL 文件\n"
                  "  --key-interval-ms <N>  按键间固定间隔毫秒（默认 0）\n"
+                 "  --paced                按键按固定间隔到达，不等上一键处理完；晚到的时间用 SUZU_CMD_KEY_LATE 报告，\n"
+                 "                         此时 JSONL 的 ms 从按下算到出候选\n"
                  "  --full-deploy          启动后执行一次 full_check 部署\n"
                  "  --no-refresh           不响应超时补刷事件（对照用）\n"
                  "  --fast                 快速模式（功能对照用，不能测延迟）：模型请求都等到算完（SUZU_SYNC_AI），\n"
@@ -178,6 +180,7 @@ int main(int argc, char ** argv) {
     std::string script_path;
     std::string trace_path;
     int key_interval_ms = 0;
+    bool paced = false;
     bool full_deploy = false;
     bool refresh_enabled = true;
     bool fast = false;
@@ -198,6 +201,8 @@ int main(int argc, char ** argv) {
             std::string v;
             if (!next_val(v)) return 2;
             key_interval_ms = std::atoi(v.c_str());
+        } else if (a == "--paced") {
+            paced = true;
         } else if (a == "--full-deploy") {
             full_deploy = true;
         } else if (a == "--fast") {
@@ -366,8 +371,15 @@ int main(int argc, char ** argv) {
             }
         } else if (cmd == "keys") {
             auto tokens = parse_key_sequence(arg);
+            const auto first = Clock::now();
             for (size_t i = 0; i < tokens.size(); ++i) {
-                if (key_interval_ms > 0 && i > 0) {
+                const auto due = first + std::chrono::milliseconds(key_interval_ms) * static_cast<int>(i);
+                if (paced) {
+                    wait_with_refresh(due);
+                    const int late = static_cast<int>(elapsed_ms(due, Clock::now()));
+                    if (late > 0 && suzu_session_command(session, SUZU_CMD_KEY_LATE, late, &snap) == SUZU_OK) suzu_snapshot_release(snap);
+                    snap = nullptr;
+                } else if (key_interval_ms > 0 && i > 0) {
                     wait_with_refresh(last_key + std::chrono::milliseconds(key_interval_ms));
                 }
                 auto t0 = Clock::now();
@@ -380,7 +392,7 @@ int main(int argc, char ** argv) {
                 if (i + 1 == tokens.size()) tail_latencies.push_back(dt);
                 if (snap) {
                     if (snap->commit_text) all_commits += snap->commit_text;
-                    if (trace_out) trace_out << snapshot_to_json(snap, "key:" + tokens[i].label, dt) << "\n";
+                    if (trace_out) trace_out << snapshot_to_json(snap, "key:" + tokens[i].label, paced ? elapsed_ms(due, t1) : dt) << "\n";
                     suzu_snapshot_release(snap);
                     snap = nullptr;
                 }

@@ -304,6 +304,8 @@ typedef enum SuzuCommand {
   SUZU_CMD_SET_CARET = 8,            /* arg：输入串内的位置（字节，按 Rime 的 caret_pos） */
   SUZU_CMD_REFRESH = 9,              /* arg：SUZU_EVENT_CANDIDATES_STALE 的令牌。按原输入重算候选；令牌过期、超出时限、
                                         用户已翻页、移动高亮、移动光标或部分选词时不重算，快照的 handled 为 false */
+  SUZU_CMD_KEY_LATE = 11,            /* arg：紧接着的那个按键从按下到现在已过了多少毫秒，在 process_key 之前调用。按键已经排队时，
+                                        核心先不等模型，手停下来后发 SUZU_EVENT_CANDIDATES_STALE 补排。不调用则每个按键都等模型 */
   SUZU_CMD_HOST_EDIT = 10            /* arg：SUZU_HOST_EDIT_ARG(SuzuHostEdit, 次数)。宿主里发生了组字之外的编辑（按键没交给核心，
                                         或前端看到了选区、点击等核心看不到的变化）。核心按它维护会话历史，并让宿主快照作废到
                                         前端推来新快照为止。连续的同类编辑合成一条，只在最后预热一次 */

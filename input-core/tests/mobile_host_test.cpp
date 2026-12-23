@@ -10,6 +10,9 @@
 #include <mutex>
 #include <thread>
 
+#include "api/core_internal.h"
+#include "backend/core_state.h"
+#include "hollow/backend.h"
 #include "logic/t9.h"
 #include "native/ai_link.h"
 #include "session/flat_config.h"
@@ -291,6 +294,76 @@ void test_late(const fs::path & shared, const fs::path & user) {
     g_ai = FakeAi();
 }
 
+// 按键排队时先不等模型：手停下来通知补排，空格上屏前先补排，数字照眼前的候选选
+void test_behind(const fs::path & shared, const fs::path & user) {
+    struct Events {
+        std::mutex mu;
+        std::string token;
+        static void on(void * self, SuzuEventType type, SuzuSession *, const char * detail) {
+            auto & e = *static_cast<Events *>(self);
+            std::lock_guard<std::mutex> lk(e.mu);
+            if (type == SUZU_EVENT_CANDIDATES_STALE) e.token = detail;
+        }
+        int take() { std::lock_guard<std::mutex> lk(mu); return std::atoi(std::exchange(token, {}).c_str()); }
+        int wait() { for (int i = 0; i < 200; i++) { if (const int t = take()) return t; std::this_thread::sleep_for(std::chrono::milliseconds(5)); } return 0; }
+    } events;
+    g_ai.ready = g_ai.done = true;
+    g_ai.favour = "工事";
+    SuzuCore c;
+    c.shared_data_dir = shared.u8string();
+    c.user_data_dir = user.u8string();
+    c.events = std::make_unique<input::EventQueue>(&Events::on, &events);
+    c.rime.reset(new input::RimeCoreState());
+    input::RimeCoreState * st = c.rime.get();
+    st->core = &c;
+    SuzuSession box;
+    const std::string app;
+    const input::hollow::Host host{&box, app, false};
+    input::RimeSessionState ss;
+    input::hollow::start(st);
+    input::hollow::wait_ready(st);
+    input::SnapshotData d;
+    const auto cmd = [&](int32_t what, int32_t arg) {
+        std::lock_guard<std::mutex> lk(st->rime_mu);
+        return input::hollow::command(st, &ss, host, what, nullptr, arg, d) == SUZU_OK && d.handled;
+    };
+    const auto type = [&](const std::string & keys, int late) {
+        for (char k : keys) {
+            if (late) CHECK(cmd(SUZU_CMD_KEY_LATE, late));
+            std::lock_guard<std::mutex> lk(st->rime_mu);
+            d = input::hollow::process_key(st, &ss, host, static_cast<unsigned char>(k), 0);
+        }
+    };
+    const auto top = [&] { return d.candidates.empty() ? std::string() : d.candidates[0].text; };
+    { std::lock_guard<std::mutex> lk(st->rime_mu); CHECK(input::hollow::set_option(st, &ss, "ai_rerank", true, d) == SUZU_OK); }
+
+    type("gongshi", 0);
+    CHECK(top() == "工事" && events.take() == 0);
+    CHECK(cmd(SUZU_CMD_CLEAR_COMPOSITION, 0));
+    type("gongshi", 100);
+    CHECK(top() == "公式");
+    input::rime_core_on_late_result(st);                          // 后台的旧任务算完：还在打，不补排
+    CHECK(events.take() == 0);
+    const int token = events.wait();
+    CHECK(token && !cmd(SUZU_CMD_REFRESH, token + 1) && cmd(SUZU_CMD_REFRESH, token) && top() == "工事");
+    CHECK(!cmd(SUZU_CMD_REFRESH, token) || top() == "工事");
+    CHECK(cmd(SUZU_CMD_CLEAR_COMPOSITION, 0));
+
+    type("gongshi", 100);
+    type(" ", 100);
+    CHECK(d.commit_text && *d.commit_text == "工事");
+    type("gongshi", 100);
+    const std::string seen = d.candidates.size() > 1 ? d.candidates[1].text : "";
+    type("2", 100);
+    CHECK(d.commit_text && *d.commit_text == seen);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(events.take() == 0 || !d.composing);                    // 已经上屏，晚到的通知不起作用
+    CHECK(!cmd(SUZU_CMD_KEY_LATE, -1));
+    input::hollow::shutdown(st);
+    c.events->stop();
+    g_ai = FakeAi();
+}
+
 void test_dictionaries(const fs::path & shared, const fs::path & user) {
     fs::create_directories(user);
     fs::copy(g_fixtures / "mini.userdb", user / "old_name.userdb");
@@ -353,7 +426,7 @@ int main(int argc, char ** argv) {
     std::error_code ec;
     fs::remove_all(root, ec);
     struct Case { const char * name; void (*run)(const fs::path &, const fs::path &); };
-    for (const Case & c : {Case{"basic", test_basic}, {"t9", test_t9}, {"actions", test_actions}, {"late", test_late},
+    for (const Case & c : {Case{"basic", test_basic}, {"t9", test_t9}, {"actions", test_actions}, {"late", test_late}, {"behind", test_behind},
                            {"dictionaries", test_dictionaries}, {"broken", test_broken}}) {
         const int before = g_failures;
         write_shared(root / c.name / "shared");

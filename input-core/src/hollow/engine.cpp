@@ -1,6 +1,7 @@
 #include "hollow/engine.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -476,7 +477,19 @@ void Session::commit_result(uint64_t id, bool ok) {
     s_.receipt(id, ok);
 }
 
-void Session::key(int code, int mods) { settle(); late_ = false; take(s_.key(code, mods)); }
+// 空格、标点会把首选上屏：候选还没经过模型时先补排。数字是照着眼前的候选选的，不能在这时换顺序
+static bool commits_first(int code, int mods) {
+    if (mods & (kRelease | kControl | kAlt)) return false;
+    return code >= 0x20 && code < 0x7f && code != '\'' && !std::isalnum(code);
+}
+
+void Session::key(int code, int mods, bool without_model) {
+    if (unranked_ && commits_first(code, mods)) refresh();
+    settle();
+    late_ = false;
+    take(s_.key(code, mods, without_model));
+    if (!(mods & kRelease)) unranked_ = without_model && composing();
+}
 bool Session::select(uint64_t t, int i) { settle(); return take(s_.select(t, i)); }
 bool Session::highlight(uint64_t t, int i) { return take(s_.highlight(t, i)); }
 bool Session::act(uint64_t t, int i, const std::string & action) { settle(); return take(s_.act(t, i, action)); }
@@ -487,8 +500,9 @@ void Session::set_caret(int pos) {
     take(s_.set_caret(static_cast<uint32_t>(std::max(0, pos - static_cast<int>(last_.raw.size() - last_.rest.size())))));
 }
 bool Session::refresh() {
-    if (!composing() || !last_.picked.empty() || last_.page || last_.highlighted > 0 || last_.caret != last_.rest.size()) return false;
-    late_ = false;
+    if (!composing() || last_.page || last_.highlighted > 0) return false;
+    if (!unranked_ && (!last_.picked.empty() || last_.caret != last_.rest.size())) return false;
+    late_ = unranked_ = false;
     return take(s_.refresh(last_.query_id));
 }
 void Session::host_edit(logic::EditKey kind, int count) {

@@ -365,20 +365,34 @@ SnapshotData deactivate(RimeCoreState * st, RimeSessionState * ss, const SuzuSes
     return ss->hollow->snapshot(false);
 }
 
+static std::chrono::milliseconds since(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t);
+}
+
 SnapshotData process_key(RimeCoreState * st, RimeSessionState * ss, const Host & h, int32_t code, int32_t mods) {
     set_host(ss, h);
     Session * s = session_of(st, ss);
     if (!s) return empty();
     // 在算候选之前登记，后台很快算完的结果才不会认到上一键头上。松开键沿用原来的登记
+    const int32_t late = std::exchange(st->key_late_ms, 0);
+    bool unranked = false;
+    const bool editing = !(mods & kRelease) && ((code >= 'a' && code <= 'z') || code == '\'' || code == kBackspace);
     if (!(mods & kRelease)) {
-        const bool editing = (code >= 'a' && code <= 'z') || code == '\'' || code == kBackspace;
-        note_refreshable_locked(st, h.owner, editing && !h.secure);
+        if (editing) unranked = st->pace.arrive(std::chrono::steady_clock::now(), std::chrono::milliseconds(late)) && !h.secure && s->option("ai_rerank");
+        note_refreshable_locked(st, h.owner, editing && !h.secure, unranked);
     }
     std::vector<std::pair<std::string, bool>> before;
     for (const auto & name : st->hollow->engine->assets().kept) before.push_back({name, s->option(name)});
-    s->key(code, mods);
+    const auto from = std::chrono::steady_clock::now();
+    s->key(code, mods, unranked);
+    if (editing && !unranked) st->pace.ranked(since(from));
     for (const auto & [name, on] : before) if (s->option(name) != on) st->hollow->engine->keep(name, !on);   // 用快捷键切换的
-    if (!s->composing()) note_refreshable_locked(st, h.owner, false);
+    if (!s->composing()) {
+        note_refreshable_locked(st, h.owner, false);
+        st->pace.ranked(std::chrono::milliseconds(0));     // 下一段从短编码打起，排得快
+    } else if (unranked) {
+        refresh_after_locked(st, st->pace.settle());
+    }
     remember_ascii(st, *s);
     return s->snapshot(s->handled());
 }
@@ -396,11 +410,23 @@ SuzuStatus command(RimeCoreState * st, RimeSessionState * ss, const Host & h, in
     if (page_token && !on_page) return SUZU_E_INVALID_ARGUMENT;
     Session * s = session_of(st, ss);
     if (!s) return SUZU_E_NOT_READY;
+    if (cmd == SUZU_CMD_KEY_LATE) {
+        if (arg < 0) return SUZU_E_INVALID_ARGUMENT;
+        st->key_late_ms = arg;
+        out = s->snapshot(true);
+        return SUZU_OK;
+    }
     if (cmd != SUZU_CMD_REFRESH) note_refreshable_locked(st, h.owner, false);   // 用户操作了候选：不再补刷
     const uint64_t token = page_token ? *page_token : s->page_token();
     bool ok = true;
     switch (cmd) {
-        case SUZU_CMD_REFRESH: ok = claim_refresh_locked(st, h.owner, arg) && s->refresh(); break;
+        case SUZU_CMD_REFRESH: {
+            const bool full = s->unranked();
+            const auto from = std::chrono::steady_clock::now();
+            ok = claim_refresh_locked(st, h.owner, arg) && s->refresh();
+            if (ok && full) st->pace.ranked(since(from));
+            break;
+        }
         case SUZU_CMD_SELECT: ok = s->select(token, arg); break;
         case SUZU_CMD_HIGHLIGHT: ok = s->highlight(token, arg); break;
         case SUZU_CMD_FORGET: ok = s->forget(token, arg); break;

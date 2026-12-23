@@ -281,6 +281,13 @@ if(SUZU_INPUT_CORE_TESTS)
   add_test(NAME suzu_installation_test COMMAND suzu_installation_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/installation")
 
   # 前缀树：哈希查子节点与联想候选池共享树的缓存
+  add_executable(suzu_key_pace_test tests/key_pace_test.cpp)
+  suzu_utf8_codepage(suzu_key_pace_test)
+  target_include_directories(suzu_key_pace_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  if(MSVC)
+    target_compile_options(suzu_key_pace_test PRIVATE /utf-8 /Zc:preprocessor)
+  endif()
+  add_test(NAME suzu_key_pace_test COMMAND suzu_key_pace_test)
   add_executable(suzu_prefix_tree_test tests/prefix_tree_test.cpp "${SUZU_REPO_ROOT}/core/model/prefix_tree.cpp")
   target_include_directories(suzu_prefix_tree_test PRIVATE "${SUZU_REPO_ROOT}/core")
   add_test(NAME suzu_prefix_tree_test COMMAND suzu_prefix_tree_test)

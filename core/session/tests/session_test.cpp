@@ -137,6 +137,12 @@ void test_rerank() {
     f.ai.favour = {{"工时", -3}, {"公式", -9}};
     input::Output o = type(s, "gongshi");
     CHECK(top(o) == "工时" && has(o, "公式") && has(o, "攻势"));
+    // 打得太快时这一键先不问模型，之后补排
+    s.key(input::kBackspace, 0);
+    o = s.key('i', 0, true);
+    CHECK(top(o) == "公式" && s.option("ai_rerank"));
+    o = s.refresh(o.view.query_id);
+    CHECK(top(o) == "工时");
     o = s.key(input::kSpace, 0);
     CHECK(o.commit == "工时");
     s.receipt(o.commit_id, true);

@@ -131,7 +131,8 @@ public:
     explicit Session(std::shared_ptr<Engine> engine);
     ~Session();
 
-    void key(int code, int mods);
+    void key(int code, int mods, bool without_model = false);
+    bool unranked() const { return unranked_; }                // 眼前的候选没经过模型，值得用 refresh 补排
     bool select(uint64_t page_token, int index);
     bool highlight(uint64_t page_token, int index);
     bool forget(uint64_t page_token, int index);
@@ -163,6 +164,7 @@ private:
     bool take(Output o);
 
     std::shared_ptr<Engine> engine_;
+    bool unranked_ = false;
     bool late_ = false;                                        // 会话创建时就可能写到
     session::PipelineSession s_;
     Snapshot last_;

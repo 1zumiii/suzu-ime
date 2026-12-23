@@ -265,6 +265,7 @@ struct PipelineSession::Impl final : input::Extension {
         if (n == "ascii_mode") return w.ascii;
         if (n == "ascii_punct") return w.ascii_punct;
         if (n == "full_shape") return w.full_shape;
+        if (without_model && n == "ai_rerank") return false;
         const auto it = options.find(n);
         return it != options.end() && it->second;
     }
@@ -621,7 +622,7 @@ struct PipelineSession::Impl final : input::Extension {
         return o;
     }
 
-    Output key(int code, int mods) {
+    Output key(int code, int mods, bool skip_model) {
         refresh_tools();
         if (auto o = hotkey(code, mods)) return settle(std::move(*o));
         logic::KeyInfo k;
@@ -647,7 +648,9 @@ struct PipelineSession::Impl final : input::Extension {
             });
             if (auto o = apply_tool(r)) return settle(std::move(*o));
         }
+        without_model = skip_model;              // 只管接下来这次查询，上面记上文的部分照常
         Output o = session.key(code, mods);
+        without_model = false;
         if (!o.handled && !(mods & (input::kRelease | kEditModifiers))) {      // 交给应用的键：与 Rime 相同地影响上屏记录
             if (code == input::kBackspace || code == input::kReturn) history.clear();
             else if (code >= 0x20 && code < 0x7f) record(std::string(1, static_cast<char>(code)), "thru");
@@ -676,6 +679,7 @@ struct PipelineSession::Impl final : input::Extension {
     Overlay overlay;
     std::string dict_name;
     std::map<std::string, bool> options;
+    bool without_model = false;          // 正在做一次不问模型的查询
     std::vector<logic::CommitRecord> history;
     std::unique_ptr<CommitAwareHost> host;
     input::Session session;
@@ -727,7 +731,7 @@ PipelineSession::~PipelineSession() {
     if (impl_->state.formula_ctx.owner == impl_->host.get()) impl_->state.formula_ctx.clear();
     impl_.reset();
 }
-Output PipelineSession::key(int code, int mods) { const auto lk = lock(); return impl_->key(code, mods); }
+Output PipelineSession::key(int code, int mods, bool without_model) { const auto lk = lock(); return impl_->key(code, mods, without_model); }
 Output PipelineSession::select(uint64_t t, int i) { const auto lk = lock(); return impl_->settle(impl_->session.select(t, i)); }
 Output PipelineSession::highlight(uint64_t t, int i) { const auto lk = lock(); return impl_->session.highlight(t, i); }
 Output PipelineSession::forget(uint64_t t, int i) { const auto lk = lock(); return impl_->session.forget(t, i); }

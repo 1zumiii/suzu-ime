@@ -37,7 +37,7 @@ int64_t ms_since(std::chrono::steady_clock::time_point t) {
 }  // namespace
 
 // 按键之后登记（或清除）可刷新的组合。调用方已持有 rime_mu
-void note_refreshable_locked(RimeCoreState * st, const SuzuSession * owner, bool composing) {
+void note_refreshable_locked(RimeCoreState * st, const SuzuSession * owner, bool composing, bool unranked) {
     std::lock_guard<std::mutex> lk(st->refresh_mu);
     if (!composing) {
         st->refresh_owner = nullptr;
@@ -47,7 +47,15 @@ void note_refreshable_locked(RimeCoreState * st, const SuzuSession * owner, bool
     st->refresh_token = st->refresh_token >= 0x7fffffff ? 1 : st->refresh_token + 1;
     st->refresh_key_time = std::chrono::steady_clock::now();
     st->refresh_count = 0;
-    st->refresh_posted = false;
+    st->refresh_posted = unranked;
+}
+
+void refresh_after_locked(RimeCoreState * st, std::chrono::milliseconds delay) {
+    if (!st->core || !st->core->events) return;
+    std::lock_guard<std::mutex> lk(st->refresh_mu);
+    if (!st->refresh_owner) return;
+    st->refresh_key_time = std::chrono::steady_clock::now() + delay;   // 补刷的时限从通知时算起
+    st->core->events->post_later(delay, SUZU_EVENT_CANDIDATES_STALE, std::to_string(st->refresh_token));
 }
 
 // 认领一次补刷。令牌过期、超出时限或次数时返回 false

@@ -36,7 +36,7 @@ public:
     PipelineSession(input::Core & core, logic::SessionState & state, Env env);
     ~PipelineSession();
 
-    input::Output key(int code, int mods);
+    input::Output key(int code, int mods, bool without_model = false);   // without_model：这一次查询不问模型，之后用 refresh 补上
     input::Output select(uint64_t page_token, int index);
     input::Output highlight(uint64_t page_token, int index);
     input::Output forget(uint64_t page_token, int index);

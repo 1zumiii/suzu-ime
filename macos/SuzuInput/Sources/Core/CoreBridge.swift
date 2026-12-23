@@ -331,6 +331,11 @@ final class SessionHandle: @unchecked Sendable {
         take { api.pointee.suzu_session_command(raw, Int32(command.rawValue), argument, $0) }
     }
 
+    /// 紧接着的那个按键晚到了多少毫秒
+    func noteLate(_ ms: Int32) {
+        if ms > 0 { _ = command(SUZU_CMD_KEY_LATE, ms) }
+    }
+
     /// 点击候选：带上点击时画面的页令牌，候选已经换过时核心不执行
     func select(_ index: Int32, on page: Snapshot?) -> Snapshot? {
         guard let token = page?.pageToken, token != 0, let call = api.pointee.suzu_session_page_command else {

@@ -20,6 +20,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
     var snapshot: Snapshot?
     var candidates: CandidatePage?
     private var keys = RimeKeyTranslator()
+    private var lag = KeyLag()
     private let inline = InlinePresenter()
     var secure = false
     var anchor: NSRect?
@@ -111,6 +112,8 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
         }
         let prevAscii = snapshot?.asciiMode
         var anyHandled = false
+        let begin = ProcessInfo.processInfo.systemUptime
+        if event.type == .keyDown { session.noteLate(lag.measure(pressed: event.timestamp, now: begin)) }
         for key in rimeKeys {
             let keyInterval = Self.signposter.beginInterval("key_to_panel")
             let coreInterval = Self.signposter.beginInterval("core_process_key")
@@ -122,6 +125,7 @@ final class SuzuInputController: IMKInputController, @unchecked Sendable {
                 if next.handled { anyHandled = true }
             }
         }
+        if event.type == .keyDown { lag.done(from: begin, now: ProcessInfo.processInfo.systemUptime) }
         if let prevAscii, let nextAscii = snapshot?.asciiMode, nextAscii != prevAscii {
             showNotice(nextAscii ? "英" : "中", duration: 0.9)
         } else if event.type == .keyDown, statusMessage != nil {

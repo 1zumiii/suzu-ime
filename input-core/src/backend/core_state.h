@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "backend/core_backend.h"
+#include "backend/key_pace.h"
 #include "backend/snapshot_builder.h"
 
 struct SuzuCore;
@@ -38,6 +39,10 @@ struct RimeCoreState {
     std::chrono::steady_clock::time_point refresh_key_time;
     int refresh_count = 0;                         // 本令牌已刷新的次数
     bool refresh_posted = false;                   // 本令牌已发出事件、还没刷新
+
+    // 打得比模型快时先不等模型（见 KeyPace），由 rime_mu 保护
+    KeyPace pace;
+    int32_t key_late_ms = 0;                       // 前端报告的下一个按键晚到了多久
 };
 
 struct RimeSessionState {
@@ -53,7 +58,9 @@ struct RimeSessionState {
 };
 
 // session_common.cpp
-void note_refreshable_locked(RimeCoreState * st, const SuzuSession * owner, bool composing);
+// unranked：这一键不问模型。后台旧任务算完时不提前补刷，等手停下来
+void note_refreshable_locked(RimeCoreState * st, const SuzuSession * owner, bool composing, bool unranked = false);
+void refresh_after_locked(RimeCoreState * st, std::chrono::milliseconds delay);   // 过一会儿没有新的键就通知补刷
 bool claim_refresh_locked(RimeCoreState * st, const SuzuSession * owner, int32_t token);
 
 }  // namespace suzu::input

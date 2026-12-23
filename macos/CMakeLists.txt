@@ -81,6 +81,7 @@ set(SUZU_INPUT_SOURCES
   SuzuInput/Sources/Input/SchemaSettingsCache.swift
   SuzuInput/Sources/Input/SwapActions.swift
   SuzuInput/Sources/Input/InputActivity.swift
+  SuzuInput/Sources/Input/KeyLag.swift
   SuzuInput/Sources/Input/CaretTracker.swift
   SuzuInput/Sources/Input/CursorSwap.swift
   SuzuInput/Sources/UI/CandidatePanel.swift
@@ -367,10 +368,12 @@ if(SUZU_MAC_FRONTEND_TESTS)
     Tests/FrontendChecks.swift
     Tests/CaretCommitChecks.swift
     Tests/PanelClickChecks.swift
+    Tests/KeyChecks.swift
     SuzuInput/Sources/Core/CoreBridge.swift
     SuzuInput/Sources/Core/CoreRuntime.swift
     SuzuInput/Sources/Core/SuzuCoreApi.c
     SuzuInput/Sources/Input/RimeKey.swift
+    SuzuInput/Sources/Input/KeyLag.swift
     SuzuInput/Sources/Input/InlineComposition.swift
   SuzuInput/Sources/Input/InlineDiag.swift
     SuzuInput/Sources/Input/HostTextEstimate.swift
