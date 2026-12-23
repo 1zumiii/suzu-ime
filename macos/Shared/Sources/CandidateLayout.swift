@@ -44,7 +44,7 @@ struct CandidateLayout: @unchecked Sendable {
 
     let scale: CGFloat
     let size: CGSize               // 候选框大小
-    let texts: [Text]
+    private(set) var texts: [Text]
     let highlight: Highlight?
     var panel = Panel(radius: 0)
     var cards: [Card] = []
@@ -415,6 +415,27 @@ final class CandidateTypesetter {
 }
 
 extension CandidateLayout {
+    /// 提示的字和底色太接近时换成黑或白，不用换时为 nil。看不见提示，用户会以为输入法失效了。规则与 Windows 的 ReadableOn 相同
+    func readable(on under: NSColor?) -> CandidateLayout? {
+        guard isNotice, let string = texts.first?.string, string.length > 0,
+              let bg = under?.usingColorSpace(.sRGB), bg.alphaComponent >= 0.5,     // 底色主要取决于后面的窗口，判断不了
+              let fg = (string.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?.usingColorSpace(.sRGB) else { return nil }
+        func luminance(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGFloat {
+            func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+        let a = fg.alphaComponent, below = luminance(bg.redComponent, bg.greenComponent, bg.blueComponent)
+        func over(_ t: CGFloat, _ b: CGFloat) -> CGFloat { t * a + b * (1 - a) }
+        let text = luminance(over(fg.redComponent, bg.redComponent), over(fg.greenComponent, bg.greenComponent), over(fg.blueComponent, bg.blueComponent))
+        guard (max(text, below) + 0.05) / (min(text, below) + 0.05) < 2 else { return nil }
+        let next = NSMutableAttributedString(attributedString: string)
+        next.addAttribute(.foregroundColor, value: below > 0.18 ? NSColor(white: 0.12, alpha: 1) : .white, range: NSRange(location: 0, length: next.length))
+        let t = texts[0]
+        var out = self
+        out.texts[0] = Text(string: next, origin: t.origin, selected: t.selected, clipped: t.clipped, hasAttachment: t.hasAttachment)
+        return out
+    }
+
     /// 把选中底色与文字画成一张图，四周多留 margin 像素（场景会把选中的文字抬高）
     func drawContent(scene: SceneTheme?, margin: Int = 0) -> CGImage? {
         let w = Int(size.width) + 2 * margin, h = Int(size.height) + 2 * margin

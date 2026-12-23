@@ -58,6 +58,24 @@ enum PanelClickChecks {
         surface.clear()
         try require(surface.action(at: center(0)) == nil && surface.accessibilityChildren()?.isEmpty == true, "Hidden panels keep no candidates")
 
+        // 提示的字和底色太接近时换成看得清的颜色；背景图垫在下面时按画出来的样子判断
+        func notice(_ text: String, on panel: String, image: CGImage? = nil) -> String? {
+            var s = AppearanceSettings()
+            (s.textColorHex, s.panelBackgroundHex) = (text, panel)
+            let surface = CandidateSurface(settings: s)
+            surface.apply(s, decorations: .init(background: image), userDataDir: URL(fileURLWithPath: "/var/empty"))
+            surface.show(page: nil, message: "英", maxWidth: 1000, scale: 2)
+            return (surface.layoutResult?.texts.first?.string.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+                .map(AppearanceSettings.hexString(from:))
+        }
+        let ink = CGContext(data: nil, width: 60, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ink.setFillColor(red: 0.05, green: 0.05, blue: 0.15, alpha: 1)
+        ink.fill(CGRect(x: 0, y: 0, width: 60, height: 40))
+        try require(notice("#FFFFFF", on: "#FCFCFD") == "#1F1F1F" && notice("#202020", on: "#101018") == "#FFFFFF", "Unreadable notices change colour")
+        try require(notice("#333333", on: "#FFFFFF") == "#333333" && notice("#FFFFFF", on: "#FFFFFF20") == "#FFFFFF", "Readable or see-through notices stay")
+        try require(notice("#FFFFFF", on: "#FFFFFF", image: ink.makeImage()) == "#FFFFFF", "Notices are judged on the background image")
+
         // 显示用的窗口不接收鼠标，点击区接收，且不抢焦点
         let clicks = PanelClickWindow()
         try require(CandidatePanel().ignoresMouseEvents && !clicks.ignoresMouseEvents && !clicks.canBecomeKey && !clicks.isVisible,

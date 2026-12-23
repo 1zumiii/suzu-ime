@@ -312,6 +312,33 @@ final class CandidateSurface: NSView {
 
     // MARK: 换帧
 
+    /// 提示中间一块实际画出来的底色：场景，或者底色加背景图和蒙版。没有画出来时为 nil
+    private func colorUnder(_ size: CGSize, _ sceneImage: SceneRenderer.Image?, scale s: CGFloat) -> NSColor? {
+        let n = 16
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        let middle = CGRect(origin: .zero, size: size).insetBy(dx: size.width / 4, dy: size.height / 4)
+        let drawn = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            let all = CGRect(x: 0, y: 0, width: n, height: n)
+            if let sceneImage {
+                let r = CGRect(x: sceneImage.origin.x + middle.minX * s, y: sceneImage.origin.y + middle.minY * s, width: middle.width * s, height: middle.height * s)
+                guard let part = sceneImage.image.cropping(to: r) else { return false }
+                ctx.draw(part, in: all)
+            } else {
+                ctx.scaleBy(x: CGFloat(n) / middle.width, y: CGFloat(n) / middle.height)
+                ctx.translateBy(x: -middle.minX, y: -middle.minY)
+                base.render(in: ctx)
+                if !art.isHidden { art.render(in: ctx) }
+            }
+            return true
+        }
+        guard drawn else { return nil }
+        let sum = stride(from: 0, to: px.count, by: 4).reduce(into: [0.0, 0, 0, 0]) { t, i in for c in 0..<4 { t[c] += Double(px[i + c]) } }
+        guard sum[3] > 0 else { return nil }
+        return NSColor(srgbRed: sum[0] / sum[3], green: sum[1] / sum[3], blue: sum[2] / sum[3], alpha: sum[3] / Double(n * n * 255))
+    }
+
     private func present(_ layout: CandidateLayout, content image: CGImage?, sceneImage: SceneRenderer.Image?, margin: Int) {
         let s = layout.scale
         let size = layout.pointSize
@@ -387,6 +414,12 @@ final class CandidateSurface: NSView {
                 sheenEdge.frame = box.insetBy(dx: 0.5 / s, dy: 0.5 / s)
                 sheenEdge.cornerRadius = max(0, radius - 0.5 / s)
                 sheenEdge.borderWidth = 1 / s
+            }
+
+            var image = image
+            if layout.isNotice, let better = layout.readable(on: colorUnder(size, sceneImage, scale: s)) {
+                layoutResult = better
+                image = better.drawContent(scene: usesScene ? scene : nil, margin: margin)
             }
 
             highlightShadow.isHidden = true
