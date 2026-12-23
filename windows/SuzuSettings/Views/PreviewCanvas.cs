@@ -471,8 +471,8 @@ public sealed class PreviewCanvas : UserControl
                 if (r.IsLight) AddLight(r, vm.PartColorOf(r.Part.Id));
             }
         }
-        if (_hover is { } hover && hover != vm.Selected) Outline(hover, 1, 0.65);
-        Outline(vm.Selected, 2, 1);
+        if (_hover is { } hover && hover != vm.Selected) Outline(hover, selected: false);
+        Outline(vm.Selected, selected: true);
     }
 
     private bool LightsVisible => ViewModel?.SelectedElement is CanvasElement.Scene or CanvasElement.ScenePart;
@@ -494,21 +494,62 @@ public sealed class PreviewCanvas : UserControl
         _marks.Children.Add(mark);
     }
 
-    private void Outline(CanvasTarget target, double thickness, double opacity)
+    private void Outline(CanvasTarget target, bool selected)
     {
         Brush accent = ThemeBrushes.Get("AccentFillColorDefaultBrush", ThemeBrushes.ThemeOf(this));
+        double opacity = selected ? 0.88 : 0.52;
         foreach (CanvasRegion r in _regions)
         {
             if (r.Target != target) continue;
             if (r.Part.Id.Kind == ScenePartKind.Ring)
             {
-                RingMark(r, accent, opacity, handles: thickness > 1);
+                RingMark(r, accent, opacity, handles: selected);
                 continue;
             }
-            // 底下垫一圈半透明黑，浅色和同色的候选框上也看得清
-            AddOutline(r, new SolidColorBrush(Color.FromArgb(0x60, 0, 0, 0)), thickness + 2, 1, opacity);
-            AddOutline(r, accent, thickness, 0, opacity);
+            if (r.Element is CanvasElement.Panel or CanvasElement.Highlight or CanvasElement.Background)
+            {
+                // 容器本身有描边和阴影，只在外侧四角画轻巧的取景框，不遮挡四边效果
+                AddCornerBrackets(r, accent, selected ? 1.5 : 1.15, opacity);
+                continue;
+            }
+            AddOutline(r, accent, selected ? 1.25 : 1, opacity, dashed: !selected);
         }
+    }
+
+    /// <summary>外扩四角 L 形取景框，留出完整的边缘和投影。</summary>
+    private void AddCornerBrackets(CanvasRegion r, Brush stroke, double thickness, double opacity)
+    {
+        double pad = r.Element == CanvasElement.Highlight ? 4 : 7;
+        double w = r.W * _unit + pad * 2, h = r.H * _unit + pad * 2;
+        double arm = Math.Clamp(Math.Min(w, h) * 0.22, 6, 11);
+        var geo = new PathGeometry();
+        void Corner(Point a, Point m, Point b)
+        {
+            var fig = new PathFigure { StartPoint = a, IsClosed = false };
+            fig.Segments.Add(new LineSegment { Point = m });
+            fig.Segments.Add(new LineSegment { Point = b });
+            geo.Figures.Add(fig);
+        }
+        Corner(new Point(0, arm), new Point(0, 0), new Point(arm, 0));
+        Corner(new Point(w - arm, 0), new Point(w, 0), new Point(w, arm));
+        Corner(new Point(w, h - arm), new Point(w, h), new Point(w - arm, h));
+        Corner(new Point(arm, h), new Point(0, h), new Point(0, h - arm));
+
+        var path = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Width = w,
+            Height = h,
+            Data = geo,
+            Stroke = stroke,
+            StrokeThickness = thickness,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            Opacity = opacity,
+        };
+        Canvas.SetLeft(path, _left + r.X * _unit - pad);
+        Canvas.SetTop(path, _top + r.Y * _unit - pad);
+        _marks.Children.Add(path);
     }
 
     /// <summary>光环本身就是一条细线，实线框会把它盖住，看不出颜色和粗细的变化：只画稀疏的虚线和四个端点。</summary>
@@ -540,9 +581,9 @@ public sealed class PreviewCanvas : UserControl
         }
     }
 
-    private void AddOutline(CanvasRegion r, Brush stroke, double thickness, double grow, double opacity)
+    private void AddOutline(CanvasRegion r, Brush stroke, double thickness, double opacity, bool dashed)
     {
-        double pad = 2 + thickness - grow;
+        double pad = 2.5;
         // 场景部件是圆或椭圆，光环还带倾斜
         Shape rect = r.Element == CanvasElement.ScenePart
             ? new Ellipse
@@ -550,11 +591,12 @@ public sealed class PreviewCanvas : UserControl
                 RenderTransformOrigin = new Point(0.5, 0.5),
                 RenderTransform = new RotateTransform { Angle = r.Part.Tilt * 180 / Math.PI },
             }
-            : new Rectangle { RadiusX = 4, RadiusY = 4 };
+            : new Rectangle { RadiusX = 3, RadiusY = 3 };
         rect.Width = r.W * _unit + pad * 2;
         rect.Height = r.H * _unit + pad * 2;
         rect.Stroke = stroke;
         rect.StrokeThickness = thickness;
+        if (dashed) rect.StrokeDashArray = new DoubleCollection { 3, 3 };
         rect.Opacity = opacity;
         Canvas.SetLeft(rect, _left + r.X * _unit - pad);
         Canvas.SetTop(rect, _top + r.Y * _unit - pad);
