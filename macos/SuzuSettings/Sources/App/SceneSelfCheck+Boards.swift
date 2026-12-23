@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 extension SceneSelfCheck {
     private typealias Material = SceneStudio.MaterialField
@@ -20,6 +21,10 @@ extension SceneSelfCheck {
         // 预设：“完整”不改原来的粗细，“底边线”“四角”只留各自的几段
         vm.stroke(.panel).whole()
         try check(!vm.stroke(.panel).parts.segmented && m.store.appearance.borderWidth == 1.5, "完整边框改了粗细")
+        let old = try Machine(root) { ($0.borderPerSide, $0.borderTop, $0.borderRight, $0.borderBottom, $0.borderLeft) = (true, 1, 2, 3, 0) }
+        old.studio.stroke(.panel).whole()
+        try check(!old.store.appearance.borderPerSide && old.store.appearance.borderWidth == 3, "旧的只分四边没收成整圈")
+        try numericField()
         vm.stroke(.highlight).bottomLine()
         try equal([2, 0, 0, 100], [vm.stroke(.highlight).width(.bottom), vm.stroke(.highlight).width(.left), vm.stroke(.highlight).width(.bottomLeft),
                                    vm.stroke(.highlight).span(.bottom)])
@@ -89,5 +94,54 @@ extension SceneSelfCheck {
         try check(vm.outlineMiddle.isEmpty && !vm.outlineCanFlow, "移除色标")
         m.save()
         try equal(1, m.own.count)
+    }
+
+    @MainActor
+    @Observable
+    fileprivate final class FieldValue {
+        var value = 1.0
+        var commits: [Double] = []
+    }
+    private struct FieldHost: View {
+        let model: FieldValue
+        var body: some View {
+            NumericField(title: "粗细", value: model.value, range: 0...8, step: 0.25) { model.value = $0; model.commits.append($0) }
+        }
+    }
+    private final class FieldWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+        override var canBecomeKey: Bool { true }
+        override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
+    }
+
+    /// 数字框：输到一半换边时先写到原来的位置；光标还在框里时值被别处改了，离开时不写回旧数字
+    private static func numericField() throws {
+        func pump() { let end = Date().addingTimeInterval(0.25); while Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) } }
+        func find(_ v: NSView) -> NSTextField? { (v as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? v.subviews.lazy.compactMap(find).first }
+        let model = FieldValue()
+        let win = FieldWindow(contentRect: NSRect(x: -9000, y: -9000, width: 120, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        win.alphaValue = 0
+        let host = NSHostingView(rootView: FieldHost(model: model))
+        win.contentView = host
+        win.orderBack(nil)
+        defer { win.close() }
+        pump()
+        guard let field = find(host), win.makeFirstResponder(field) else { throw Failure(detail: "数字框没有出现", line: #line) }
+        pump()
+        guard let editor = field.currentEditor() as? NSTextView else { throw Failure(detail: "数字框不能输入", line: #line) }
+        editor.selectAll(nil)
+        editor.insertText("7", replacementRange: editor.selectedRange())
+        pump()
+        try check(model.commits.isEmpty, "没输完就生效了")
+        NumericField.commitPending()
+        try equal([7], model.commits)
+        NumericField.commitPending()
+        model.value = 2
+        pump()
+        try check(field.stringValue == "2.0", "光标还在时没跟着换：\(field.stringValue)")
+        win.makeFirstResponder(nil)
+        pump()
+        try check(model.value == 2 && model.commits == [7], "离开时写回了旧数字：\(model.commits)")
     }
 }

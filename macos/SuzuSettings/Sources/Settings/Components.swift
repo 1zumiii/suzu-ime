@@ -185,6 +185,7 @@ struct NumericField: View {
 
     @State private var text = ""
     @FocusState private var focused: Bool
+    @State private var owner = Owner()
 
     var body: some View {
         TextField(title, text: $text, prompt: Text(placeholder))
@@ -198,10 +199,13 @@ struct NumericField: View {
             .onChange(of: focused) { _, isFocused in
                 if !isFocused { apply() }
             }
-            .onChange(of: value) { _, newValue in
-                if !focused { text = Self.format(newValue, step: step) }
+            // 光标还在框里时数值被别处改了（拖滑块、点预设、撤销），也跟着换，免得离开时把旧数字写回去
+            .onChange(of: value) { _, newValue in text = Self.format(newValue, step: step) }
+            .onChange(of: text) { _, typed in
+                if focused, typed != Self.format(value, step: step) { Self.pending = (owner, apply) } else { forget() }
             }
             .onAppear { text = Self.format(value, step: step) }
+            .onDisappear(perform: forget)
             .help(placeholder)
             .accessibilityLabel(title)
             .accessibilityValue(Self.format(value, step: step))
@@ -213,7 +217,10 @@ struct NumericField: View {
         return String(localized: "默认 \(Self.format(defaultValue, step: step))，范围 \(bounds)")
     }
 
+    private func forget() { if Self.pending?.owner === owner { Self.pending = nil } }
+
     private func apply() {
+        forget()
         // 只是点进来看了一眼，不能因为取整改掉原来的值
         guard text != Self.format(value, step: step) else { return }
         let normalized = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "，", with: ".")
@@ -228,6 +235,17 @@ struct NumericField: View {
         }
         text = Self.format(next, step: step)
         if next != value { commit(next) }
+    }
+
+    private final class Owner {}
+    /// 输到一半、还没有生效的那个输入框
+    private static var pending: (owner: Owner, apply: () -> Void)?
+
+    /// 先让输到一半的数字生效。点图标和按钮不会让输入框失去焦点，要换掉输入框之前先调用，不然数字就丢了
+    static func commitPending() {
+        let apply = pending?.apply
+        pending = nil
+        apply?()
     }
 
     static func format(_ value: Double, step: Double) -> String {

@@ -119,6 +119,7 @@ struct StrokeEditor: View {
 
     private func preset(_ title: LocalizedStringKey, help: LocalizedStringKey, select: StrokeModel.Cell, run: @escaping () -> Void) -> some View {
         Button {
+            NumericField.commitPending()
             run()
             cell = select
         } label: {
@@ -163,7 +164,10 @@ struct StrokeCellBar: View {
 
     private func button(_ c: StrokeModel.Cell) -> some View {
         let selected = c == selection, now = info(c), on = now.on
-        return Button { selection = c } label: {
+        return Button {
+            NumericField.commitPending()
+            selection = c
+        } label: {
             ZStack {
                 if c != .all {
                     RoundedRectangle(cornerRadius: 2.5).strokeBorder(.secondary, lineWidth: 1).opacity(0.35).frame(width: 14, height: 14)

@@ -18,7 +18,7 @@ extension AppearanceForm {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(width: 124)
+                    .fixedSize()
                     .tint(SyzygyTheme.accent)
                 }
                 if options.frameMode == SkinFrameMode.pieces.rawValue {
@@ -113,6 +113,7 @@ extension AppearanceForm {
     private var pieceGrid: some View {
         func cell(_ piece: FramePiece) -> some View {
             FrameCell(piece: piece, image: store.skinFrame[piece], selected: selectedPiece == piece) {
+                NumericField.commitPending()
                 selectedPiece = piece
             }
         }
