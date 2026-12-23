@@ -274,7 +274,7 @@ class HostThread {
  public:
   bool Start(HMODULE shell) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    // 软件的主窗口，不显示。线程没有别的顶层窗口时，候选框一销毁系统就停用输入法（见用例 8）。
+    // 软件的主窗口，不显示。线程没有别的顶层窗口时，候选框一销毁系统就停用输入法（见用例 9）。
     main = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, nullptr, nullptr);
     const auto get = reinterpret_cast<HRESULT(STDAPICALLTYPE*)(REFCLSID, REFIID, void**)>(
         reinterpret_cast<void*>(GetProcAddress(shell, "DllGetClassObject")));
@@ -376,6 +376,13 @@ class HostThread {
     if (list != nullptr) list->Release();
     cc->Release();
     return any;
+  }
+  // 软件自己结束组字，例如 Firefox 切走时。
+  void HostTerminate() {
+    ITfContextOwnerCompositionServices* services = nullptr;
+    box[at].ctx->QueryInterface(IID_ITfContextOwnerCompositionServices, reinterpret_cast<void**>(&services));
+    services->TerminateComposition(nullptr);
+    services->Release();
   }
   Store& store() { return box[at].store; }
 
@@ -664,7 +671,29 @@ int Run(int argc, wchar_t** argv) {
   Point(L'd', L'e', true);
   Check(RunSelf(first + L"-") == 0, "两版都坏了，仍能激活，按键交给软件");
 
-  std::printf("[8] 切换途中系统停用输入法\n");
+  std::printf("[8] 打到一半切走，软件自己结束组字\n");
+  Point(L'c', L'b', true);
+  h.Refocus();
+  h.Word("srf");
+  h.HostTerminate();
+  Pump(20);
+  Check(h.store().text.empty() && !h.Composing(), "软件先结束组字", h.store().text);
+  clear();
+  h.Word("srf");
+  h.store().hold = true;
+  h.Refocus();  // 输入法的清除在排队
+  h.store().hold = false;
+  h.HostTerminate();
+  h.store().Unhold();
+  Pump(20);
+  Check(h.store().text.empty() && !h.Composing(), "输入法的清除还在排队，软件就结束了组字", h.store().text);
+  clear();
+  h.Word("nihao");
+  h.Space();
+  Check(h.store().text == word, "切回来接着打字", h.store().text);
+  clear();
+
+  std::printf("[9] 切换途中系统停用输入法\n");
   DestroyWindow(std::exchange(h.main, nullptr));
   h.Word("ni");
   h.Key(VK_ESCAPE);

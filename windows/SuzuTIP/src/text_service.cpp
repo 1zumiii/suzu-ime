@@ -1183,9 +1183,16 @@ STDMETHODIMP TextService::OnPopContext(ITfContext* context) {
 // Called inside the host's edit session: no IPC here. The server is told on
 // the next real key (KeyFlow::TakeClearPending).
 STDMETHODIMP TextService::OnCompositionTerminated(
-    TfEditCookie /*ec_write*/,
+    TfEditCookie ec_write,
     ITfComposition* composition) {
   try {
+    // 切走时有的软件（如 Firefox）先自己结束组字，显示中的拼音会变成正文。与 EndCompositionIfAny
+    // 一样清掉它；那边已经放手、清除还在排队时也会走到这里，所以不要求它仍是当前组字。
+    ITfRange* range = nullptr;
+    if (composition != nullptr && SUCCEEDED(composition->GetRange(&range)) && range != nullptr) {
+      range->SetText(ec_write, 0, L"", 0);
+      range->Release();
+    }
     if (composition_ != nullptr && composition_ == composition) {
       if (composition_closed_) *composition_closed_ = true;
       DropCompositionRef();
