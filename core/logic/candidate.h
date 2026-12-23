@@ -25,6 +25,7 @@ struct Cand {
     std::optional<BaseScore> base = std::nullopt;
     bool pinned = false;    // 置顶候选（pin_cand_filter 按用户配置提到最前的词及其派生候选）：AI 重排不动它们
     bool after_first = false;   // 不占首位（星期、农历等与简拼同码的小工具）：不参与打分，排完后跟在首选后
+    bool exact = false;     // 按拼音一字不差打出来的
     int not_before = 0;     // 降频候选（cold_word_drop）：排完后前面至少留这么多个别的候选，0 为没有降频
 };
 

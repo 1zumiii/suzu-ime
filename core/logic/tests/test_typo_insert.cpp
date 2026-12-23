@@ -81,6 +81,15 @@ TypoOutcome corr(const std::string & text, double cost, std::optional<double> ma
     return o;
 }
 
+// 词典里的词：exact 为按拼音一字不差打出来的，own 为个人词频高出词库的部分
+Cand entry(const std::string & text, size_t end, bool exact, double own = 0, double slip = 0) {
+    Cand c = word(text, end, "");
+    c.comment.clear();
+    c.base = BaseScore{0, slip, own};
+    c.exact = exact;
+    return c;
+}
+
 bool has(const std::vector<std::string> & v, const std::string & s) {
     for (auto & x : v) if (x == s) return true;
     return false;
@@ -159,4 +168,25 @@ TCASE("typo_insert_vs_head") {
     // 后端给不出首位分差（首位含英文等）：退回精确池分差
     auto fallback = run("shiyon", shiyon, corr("是因", 2, 12.0));
     CHECK(!fallback.out.empty() && fallback.out[0] == "是因");
+}
+
+TCASE("typo_yields_to_typed_right") {
+    const auto sure = corr("那几秒", 2, 8.0);   // 4 >= 3，把握够大
+    const auto first = [&](const std::vector<Cand> & c) { return run("hajimi", c, sure).out; };
+    // 首位是打对了的词：纠错只排第二
+    auto exact = first({entry("哈基米", 6, true), entry("哈吉米", 6, true)});
+    CHECK(exact.size() == 3 && exact[0] == "哈基米" && exact[1] == "那几秒");
+    // 常选的词，即使是简拼打的
+    auto own = first({entry("哈基米", 6, false, 2.0)});
+    CHECK(own.size() == 2 && own[0] == "哈基米");
+    // 简拼凑上的词、靠误触得来的词、拼出来的句子：照旧看把握
+    CHECK(first({entry("哈基米", 6, false)})[0] == "那几秒");
+    CHECK(first({entry("哈基米", 6, true, 2.0, -7)})[0] == "那几秒");
+    CHECK(first({sent("哈基米", 6)})[0] == "那几秒");
+    // 给这串编码设过候选映射，就是有意这么打的
+    Cand mapped = word("哈!", 6, "");
+    mapped.type = "emoji_custom_head";
+    mapped.comment.clear();
+    auto keyed = first({sent("哈基米", 6), mapped});
+    CHECK(keyed.size() == 3 && keyed[0] == "哈基米" && keyed[1] == "哈!" && keyed[2] == "那几秒");
 }

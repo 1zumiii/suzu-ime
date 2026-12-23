@@ -14,6 +14,11 @@ struct MappedCand {
     bool head = false;   // 拼音键：插在首选后
 };
 
+// 用户给这串编码设了候选映射
+inline bool mapped_code(const std::vector<MappedCand> & mapped) {
+    return std::any_of(mapped.begin(), mapped.end(), [](const MappedCand & m) { return m.c.type == "emoji_custom_head"; });
+}
+
 // 把候选映射放回排好的候选里：拼音键的放在首选后，词键的放在锚点词后（锚点没了就放到最后）。
 // 同文字的候选已排在目标位置之前就不再放，排在之后的去掉（只留映射的这一个）
 inline std::vector<Cand> place_mapped(std::vector<Cand> cap, const std::vector<MappedCand> & mapped) {

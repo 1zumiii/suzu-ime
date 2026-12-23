@@ -107,6 +107,7 @@ struct PipelineSession::Impl final : input::Extension {
                 k.type = type_of(c.kind);
                 k.end = c.end;
                 k.base = logic::BaseScore{c.score, c.slip, c.own};
+                k.exact = c.exact;
                 out.push_back(std::move(k));
             }
             ok = true;
@@ -320,6 +321,7 @@ struct PipelineSession::Impl final : input::Extension {
         k.start = session.start();
         k.end = c.end;
         k.src = index;
+        k.exact = c.exact;
         k.comment = c.comment;
         using Kind = Candidate::Kind;
         // 自定义短语由用户指定了位置；词典里的英文词正好打完又排在最前时，不让模型造的词挤掉

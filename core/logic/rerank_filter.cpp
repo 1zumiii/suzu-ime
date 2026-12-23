@@ -779,7 +779,7 @@ struct RerankFilter::Impl {
     // ------------------------------------------------ 主流程
     // 键盘误触纠错：输入是小写字母、首位候选覆盖整段时，问后端要最好的纠错整句；
     // 模型分差 / 纠错代价 >= typo_first（精确词图为空时直接）排到首位，>= typo_threshold 排第二，否则不显示
-    std::optional<std::vector<Cand>> typo_insert(const std::vector<Cand> & all, const std::string & input) {
+    std::optional<std::vector<Cand>> typo_insert(const std::vector<Cand> & all, const std::string & input, bool keyed) {
         if (!(cfg.typo && llm && llm->has_typo() && !all.empty())) return std::nullopt;
         if ((int)input.size() < cfg.typo_min_chars) return std::nullopt;
         for (char c : input) if (c < 'a' || c > 'z') return std::nullopt;
@@ -809,7 +809,7 @@ struct RerankFilter::Impl {
             if (!r.ok) dbg("typo: no result " + r.why);
             return std::nullopt;
         }
-        const auto [ratio, at] = typo_place(r, cfg.typo_threshold, cfg.typo_first, !head.empty());
+        const auto [ratio, at] = typo_place(r, cfg.typo_threshold, cfg.typo_first, !head.empty(), keyed || typed_right(all[0]));
         if (!at) return std::nullopt;
         int found = -1;
         for (size_t i = 0; i < all.size(); i++) {
@@ -1291,7 +1291,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         ai_->release_typo();
     } else if (ok && cfg.typo && ai_ && !im.sp && host_.get_option("ai_rerank")) {
         ai_->want_typo();
-        if (auto m = im.typo_insert(cap, host_.input())) {
+        if (auto m = im.typo_insert(cap, host_.input(), mapped_code(mapped))) {
             if (m->front().text != cap.front().text) post_head = SelectInfo::PostHead::Typo;
             cap = *m;
             SUZU_EX(ex_->typo_applied = true; ex_step(ex_, "typo", cap));
