@@ -20,8 +20,8 @@ public sealed partial class AppearanceInspector : UserControl
     public static Visibility Show(CanvasElement selected, string names) =>
         Array.IndexOf(names.Split(' '), selected.ToString()) >= 0 ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>底板和选中框的背景颜色排在基础属性前面，隔开一点。</summary>
-    public static Thickness EditorMargin(CanvasElement selected) => new(0, selected is CanvasElement.Panel or CanvasElement.Highlight ? 11 : 0, 0, 0);
+    /// <summary>候选框、底板和选中框有独立控件排在基础属性前面，隔开一点。</summary>
+    public static Thickness EditorMargin(CanvasElement selected) => new(0, selected is CanvasElement.Overall or CanvasElement.Panel or CanvasElement.Highlight ? 11 : 0, 0, 0);
 
     /// <summary>选中的场景部件属于 names 里的种类时显示。</summary>
     public static Visibility ShowPart(ScenePartKind kind, string names) =>

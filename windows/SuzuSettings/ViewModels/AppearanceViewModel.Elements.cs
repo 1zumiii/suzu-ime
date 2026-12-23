@@ -32,6 +32,9 @@ public sealed class ElementField
     /// <summary>没设时跟着别处变，数值前面写“跟随”。偏移这类没设就是 0 的不写。</summary>
     public bool Follows { get; init; }
 
+    /// <summary>所属分组默认收起（例如独立四边内边距）。</summary>
+    public bool Collapsed { get; init; }
+
     public bool Changed => IsSet?.Invoke() == true;
     public bool Following => Follows && !Changed;
 }
@@ -39,7 +42,7 @@ public sealed class ElementField
 /// <summary>每个元素的基础属性：文字都有字体、字号、字重、颜色、间距和偏移，容器都有内边距和尺寸。</summary>
 public sealed partial class AppearanceViewModel
 {
-    private const string Place = "间距与位置", Padding = "内边距", Size = "尺寸";
+    private const string Place = "间距与位置", LayoutGroup = "排版与间距", Padding = "内边距", FourSides = "独立四边内边距", ItemPadding = "条目内边距", ItemSides = "独立左右内边距", Size = "尺寸";
     private readonly Dictionary<(CanvasElement, bool, bool), IReadOnlyList<ElementField>> _elementFields = new();
 
     /// <summary>选中元素的属性，没有的为空。</summary>
@@ -73,6 +76,16 @@ public sealed partial class AppearanceViewModel
     {
         switch (element)
         {
+            case CanvasElement.Overall:
+                return new ElementField?[]
+                {
+                    Always("行高", 18, 44, 1, "px", () => ItemHeight, v => ItemHeight = v, LayoutGroup),
+                    Always("候选间距", 0, 16, 1, "px", () => ItemSpacing, v => ItemSpacing = v, LayoutGroup),
+                    Number("换行间距", "line_spacing", 0, 24, 1, "px", () => 6, LayoutGroup),
+                    Always("水平（两侧之和）", 0, 28, 1, "px", () => ItemPaddingX, v => ItemPaddingX = v, ItemPadding),
+                    Number("左", "item_padding_left", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, collapsed: true),
+                    Number("右", "item_padding_right", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, collapsed: true),
+                };
             case CanvasElement.Text:
                 return new ElementField?[]
                 {
@@ -150,24 +163,18 @@ public sealed partial class AppearanceViewModel
                 {
                     Always("水平", 0, 24, 1, "px", () => PanelPaddingX, v => PanelPaddingX = v, Padding),
                     Always("垂直", 0, 20, 1, "px", () => PanelPaddingY, v => PanelPaddingY = v, Padding),
-                    Number("左", "panel_padding_left", 0, 60, 1, "px", () => PanelPaddingX, Padding),
-                    Number("上", "panel_padding_top", 0, 60, 1, "px", () => PanelPaddingY, Padding),
-                    Number("右", "panel_padding_right", 0, 60, 1, "px", () => PanelPaddingX, Padding),
-                    Number("下", "panel_padding_bottom", 0, 60, 1, "px", () => PanelPaddingY, Padding),
+                    Number("左", "panel_padding_left", 0, 60, 1, "px", () => PanelPaddingX, FourSides, collapsed: true),
+                    Number("上", "panel_padding_top", 0, 60, 1, "px", () => PanelPaddingY, FourSides, collapsed: true),
+                    Number("右", "panel_padding_right", 0, 60, 1, "px", () => PanelPaddingX, FourSides, collapsed: true),
+                    Number("下", "panel_padding_bottom", 0, 60, 1, "px", () => PanelPaddingY, FourSides, collapsed: true),
                     Number("最小宽度", "panel_min_width", 40, 800, 10, "px", () => 140, Size),
                     Number("最大宽度", "panel_max_width", 200, 1600, 10, "px", () => 960, Size),
                 };
             case CanvasElement.Highlight:
                 return new ElementField?[]
                 {
-                    Always("行高", 18, 44, 1, "px", () => ItemHeight, v => ItemHeight = v),
                     Number("高度", "highlight_height", 8, 60, 1, "px", () => ItemHeight),
                     Number("圆角半径", "highlight_corner_radius", 0, 24, 1, "px", () => CornerRadius),
-                    Always("候选间距", 0, 16, 1, "px", () => ItemSpacing, v => ItemSpacing = v),
-                    Number("换行间距", "line_spacing", 0, 24, 1, "px", () => 6),
-                    Always("水平（两侧之和）", 0, 28, 1, "px", () => ItemPaddingX, v => ItemPaddingX = v, Padding),
-                    Number("左", "item_padding_left", 0, 60, 1, "px", () => ItemPaddingX / 2, Padding),
-                    Number("右", "item_padding_right", 0, 60, 1, "px", () => ItemPaddingX / 2, Padding),
                 };
             default:
                 return Array.Empty<ElementField>();
@@ -188,9 +195,9 @@ public sealed partial class AppearanceViewModel
     };
 
     /// <summary>外观文件里的一个数；follow 是没设时实际用的值，null 表示默认值本身就有意义（偏移）。</summary>
-    private ElementField Number(string title, string key, double min, double max, double step, string unit, Func<double>? follow, string group = "") => new()
+    private ElementField Number(string title, string key, double min, double max, double step, string unit, Func<double>? follow, string group = "", bool collapsed = false) => new()
     {
-        Title = title, Group = group, Minimum = min, Maximum = max, Step = step, Unit = unit, Follows = follow != null,
+        Title = title, Group = group, Minimum = min, Maximum = max, Step = step, Unit = unit, Follows = follow != null, Collapsed = collapsed,
         Get = () => follow == null || IsSet(key) ? N(key) : follow(),
         Set = v => SetNumber(key, (double)v),
         IsSet = () => IsSet(key), Reset = () => ResetKey(key),

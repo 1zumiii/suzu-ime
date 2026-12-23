@@ -106,7 +106,8 @@ public sealed class ElementEditor : UserControl
             if (group.Key.Length > 0)
             {
                 into = new StackPanel { Spacing = 11 };
-                var view = new SettingGroup { Title = group.Key, Body = into, IsExpanded = _expanded.GetValueOrDefault(group.Key, true) };
+                bool defaultExpanded = !group.All(f => f.Collapsed) || group.Any(f => f.Changed);
+                var view = new SettingGroup { Title = group.Key, Body = into, IsExpanded = _expanded.GetValueOrDefault(group.Key, defaultExpanded) };
                 _groups.Add((view, rows));
                 _body.Children.Add(view);
             }

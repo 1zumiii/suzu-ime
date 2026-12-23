@@ -1,8 +1,11 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
+using SuzuSettings.Models;
 using SuzuSettings.Services;
+using Windows.System;
 
 namespace SuzuSettings.Views;
 
@@ -131,14 +134,29 @@ public sealed class SliderRow : UserControl
         VerticalAlignment = VerticalAlignment.Center,
         TextAlignment = TextAlignment.Right,
     };
-    private readonly Border _valuePill = new()
+    private readonly Button _valueButton = new()
     {
         CornerRadius = new CornerRadius(4),
-        Padding = new Thickness(6, 1, 6, 1),
+        Padding = new Thickness(6, 2, 6, 2),
+        MinWidth = 0,
+        MinHeight = 0,
+        BorderThickness = new Thickness(0),
         VerticalAlignment = VerticalAlignment.Center,
     };
+    private readonly TextBox _editor = new()
+    {
+        FontSize = 11.5,
+        FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas, Segoe UI Variable Text"),
+        MinWidth = 62,
+        MaxWidth = 84,
+        MinHeight = 24,
+        Padding = new Thickness(6, 2, 6, 2),
+        TextAlignment = TextAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed,
+    };
     private readonly Button _reset;
-    private bool _syncing;
+    private bool _syncing, _editing;
 
     public SliderRow()
     {
@@ -148,7 +166,11 @@ public sealed class SliderRow : UserControl
             if (_syncing) return;
             Value = e.NewValue;
         };
-        _valuePill.Child = _value;
+        _valueButton.Content = _value;
+        _valueButton.Click += (_, _) => BeginEdit();
+        ToolTipService.SetToolTip(_valueButton, "点击输入数值");
+        _editor.KeyDown += Editor_KeyDown;
+        _editor.LostFocus += (_, _) => CommitEdit();
         var grid = new Grid { ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -157,7 +179,8 @@ public sealed class SliderRow : UserControl
         grid.Children.Add(_title);
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         right.Children.Add(_reset);
-        right.Children.Add(_valuePill);
+        right.Children.Add(_valueButton);
+        right.Children.Add(_editor);
         Grid.SetColumn(right, 1);
         grid.Children.Add(right);
         Grid.SetRow(_slider, 1);
@@ -169,12 +192,58 @@ public sealed class SliderRow : UserControl
         Refresh();
     }
 
+    private void BeginEdit()
+    {
+        if (_editing || !IsEnabled) return;
+        _editing = true;
+        _editor.Text = SliderValueFormat.FormatNumber(Value, Step);
+        _valueButton.Visibility = Visibility.Collapsed;
+        _editor.Visibility = Visibility.Visible;
+        _editor.Focus(FocusState.Programmatic);
+        _editor.SelectAll();
+    }
+
+    private void Editor_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            e.Handled = true;
+            CommitEdit();
+            _valueButton.Focus(FocusState.Programmatic);
+        }
+        else if (e.Key == VirtualKey.Escape)
+        {
+            e.Handled = true;
+            CancelEdit();
+            _valueButton.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private void CommitEdit()
+    {
+        if (!_editing) return;
+        string text = _editor.Text;
+        CancelEdit();
+        if (SliderValueFormat.TryParse(text, Minimum, Maximum, out double parsed))
+        {
+            if (Math.Abs(parsed - Value) > 1e-9) Value = parsed;
+            else Refresh();
+        }
+    }
+
+    private void CancelEdit()
+    {
+        _editing = false;
+        _editor.Visibility = Visibility.Collapsed;
+        _valueButton.Visibility = Visibility.Visible;
+    }
+
     private void ApplyBrushes()
     {
         ElementTheme theme = ThemeBrushes.ThemeOf(this);
         _title.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
         _value.Foreground = ThemeBrushes.Get("TextFillColorPrimaryBrush", theme);
-        _valuePill.Background = ThemeBrushes.Get("StudioBadgeBrush", theme);
+        _valueButton.Background = ThemeBrushes.Get("StudioBadgeBrush", theme);
     }
 
     public string Title
@@ -244,9 +313,11 @@ public sealed class SliderRow : UserControl
         _slider.Value = Math.Clamp(Value, Minimum, Math.Max(Minimum, Maximum));
         _syncing = false;
         _title.Text = Title;
-        string number = Value.ToString(Step < 1 ? "0.#" : "0", System.Globalization.CultureInfo.InvariantCulture);
-        _value.Text = (Following ? "跟随 " : "") + (Unit.Length == 0 ? number : Unit is "%" or "×" ? number + Unit : number + " " + Unit);
+        string formatted = SliderValueFormat.Format(Value, Step, Unit, Following);
+        _value.Text = formatted;
         AutomationProperties.SetName(_slider, Title);
+        AutomationProperties.SetName(_valueButton, $"{Title}，{formatted}，点击输入数值");
+        AutomationProperties.SetName(_editor, $"{Title}数值");
     }
 }
 

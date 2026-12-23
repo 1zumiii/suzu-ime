@@ -108,6 +108,55 @@ public sealed class StrokeModel : ObservableObject
         }
     }
 
+    /// <summary>某条边的长度比例（0～1）；角返回 0。</summary>
+    public double SpanOf(int cell)
+    {
+        int side = Cells[cell].Side;
+        return side >= 0 ? _read().Spans[side] : 0;
+    }
+
     /// <summary>只留左侧一段短竖条。</summary>
-    public void LeftBar() => _leftBar();
+    public void LeftBar()
+    {
+        _leftBar();
+        _selected = 3;
+        Refresh();
+    }
+
+    /// <summary>切回四边统一的完整边框；原本全为 0 时给一个可见的默认粗细。</summary>
+    public void Whole()
+    {
+        if (WidthOf(All) <= 0)
+        {
+            if (!Segmented) _segment(true);
+            _set(Enumerable.Range(0, 4).SelectMany(i => new[] { (Sides, i), (Corners, i) }).ToList(), 1.5);
+        }
+        if (Segmented) _segment(false);
+        _selected = All;
+        Refresh();
+    }
+
+    /// <summary>只留底部一条细线。</summary>
+    public void BottomLine()
+    {
+        if (!Segmented) _segment(true);
+        _set(new[] { (Sides, 0), (Sides, 1), (Sides, 3), (Corners, 0), (Corners, 1), (Corners, 2), (Corners, 3) }, 0);
+        _set(new[] { (Sides, 2) }, 2);
+        _set(new[] { (Spans, 2) }, 1);
+        if (Round) _round(false);
+        _selected = 7;
+        Refresh();
+    }
+
+    /// <summary>只留四个圆角括弧。</summary>
+    public void CornersOnly()
+    {
+        if (!Segmented) _segment(true);
+        _set(Enumerable.Range(0, 4).Select(i => (Sides, i)).ToList(), 0);
+        _set(Enumerable.Range(0, 4).Select(i => (Corners, i)).ToList(), 2);
+        _set(Enumerable.Range(0, 4).Select(i => (Spans, i)).ToList(), 0.7);
+        if (!Round) _round(true);
+        _selected = All;
+        Refresh();
+    }
 }

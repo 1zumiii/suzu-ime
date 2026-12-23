@@ -151,7 +151,7 @@
                         </ui:SettingRow>
                         <StackPanel Spacing="11" Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Ring'), Mode=OneWay}">
                             <ui:SliderRow Title="线宽" Minimum="0.25" Maximum="12" Step="0.25" Unit="px" Value="{x:Bind ViewModel.PartLine, Mode=TwoWay}" />
-                            <ui:SliderRow Title="旋转" Minimum="-90" Maximum="90" Step="1" Unit="°" Value="{x:Bind ViewModel.PartTilt, Mode=TwoWay}" />
+                            <ui:SliderRow Title="旋转角度" Minimum="-90" Maximum="90" Step="1" Unit="°" Value="{x:Bind ViewModel.PartTilt, Mode=TwoWay}" />
                             <ui:SliderRow Title="旋转速度" Minimum="-180" Maximum="180" Step="1" Unit="°/s" Value="{x:Bind ViewModel.PartTurn, Mode=TwoWay}" />
                             <ui:SettingGroup Title="线条样式">
                                 <StackPanel Spacing="11">

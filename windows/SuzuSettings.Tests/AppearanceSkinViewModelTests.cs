@@ -514,6 +514,70 @@ public class AppearanceSkinViewModelTests
         Assert.Null(SkinImageInfo.Parse(new byte[] { 1, 2, 3 }));
     }
 
+    [Fact]
+    public void Slider_value_format_follows_step_precision_and_parses_input()
+    {
+        Assert.Equal("3.75 px", SliderValueFormat.Format(3.75, 0.25, "px", false));
+        Assert.Equal("0.25 px", SliderValueFormat.Format(0.25, 0.25, "px", false));
+        Assert.Equal("3.5 px", SliderValueFormat.Format(3.5, 0.25, "px", false));
+        Assert.Equal("跟随 16 pt", SliderValueFormat.Format(16, 0.5, "pt", true));
+        Assert.Equal("80%", SliderValueFormat.Format(80, 5, "%", false));
+
+        Assert.True(SliderValueFormat.TryParse("3.75", 0, 8, out double v1));
+        Assert.Equal(3.75, v1);
+        Assert.True(SliderValueFormat.TryParse("12 px", 0, 8, out double v2));
+        Assert.Equal(8, v2);
+        Assert.True(SliderValueFormat.TryParse("-5", 0, 8, out double v3));
+        Assert.Equal(0, v3);
+        Assert.False(SliderValueFormat.TryParse("abc", 0, 8, out _));
+    }
+
+    [Fact]
+    public async Task Layout_fields_live_on_overall_and_per_side_padding_starts_collapsed()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"theme":"light"}""");
+        vm.SelectedElement = CanvasElement.Overall;
+        foreach (string title in new[] { "行高", "候选间距", "换行间距", "水平（两侧之和）", "左", "右" })
+        {
+            Assert.Contains(vm.ElementFields, f => f.Title == title);
+        }
+        Assert.True(vm.ElementFields.Single(f => f.Title == "左").Collapsed);
+        Assert.True(vm.ElementFields.Single(f => f.Title == "右").Collapsed);
+        Assert.False(vm.ElementFields.Single(f => f.Title == "行高").Collapsed);
+
+        vm.SelectedElement = CanvasElement.Highlight;
+        Assert.Equal(new[] { "高度", "圆角半径" }, vm.ElementFields.Select(f => f.Title).ToArray());
+
+        vm.SelectedElement = CanvasElement.Panel;
+        foreach (string side in new[] { "左", "上", "右", "下" })
+        {
+            Assert.True(vm.ElementFields.Single(f => f.Title == side).Collapsed);
+        }
+        Assert.False(vm.ElementFields.Single(f => f.Title == "水平").Collapsed);
+    }
+
+    [Fact]
+    public async Task Stroke_presets_update_existing_stroke_model()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"theme":"light"}""");
+        StrokeModel s = vm.PanelStroke;
+
+        s.BottomLine();
+        Assert.True(s.Segmented);
+        Assert.Equal((2.0, 0.0, 0.0, 1.0, false), (s.WidthOf(7), s.WidthOf(1), s.WidthOf(0), s.SpanOf(7), s.Round));
+
+        s.CornersOnly();
+        Assert.True(s.Segmented);
+        Assert.Equal((2.0, 0.0, 0.7, true), (s.WidthOf(0), s.WidthOf(1), s.SpanOf(1), s.Round));
+
+        s.LeftBar();
+        Assert.Equal((3.0, 0.0, 3), (s.WidthOf(3), s.WidthOf(7), s.Selected));
+
+        s.Whole();
+        Assert.False(s.Segmented);
+        Assert.Equal(3.0, vm.BorderWidth);
+    }
+
     /// <summary>开关触发的重新处理在后台跑，等它结束。</summary>
     private static async Task WaitIdleAsync(AppearanceViewModel vm)
     {
