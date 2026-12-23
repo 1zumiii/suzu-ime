@@ -8,7 +8,7 @@ namespace SuzuSettings.Services;
 
 // 用户导入词库（ime-151、ime-152）。词库的解析、合并都在输入核心里（C API suzu_dicts_*），
 // 设置程序经服务的控制通道调用（dicts.* 动作）。改动类调用成功后服务会请求部署：输入核心部署时
-// 装上新词库，验证通过才切换，失败保留上一份。界面按 memdb-docs ime/2026-12-09-dict-page-ui-spec.md。
+// 装上新词库，验证通过才切换，失败保留上一份。
 
 public sealed class DictCounts
 {

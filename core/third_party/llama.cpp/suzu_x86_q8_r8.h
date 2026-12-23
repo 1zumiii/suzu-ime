@@ -1,8 +1,7 @@
 // Included by suzu_q8_r8.h on x86-64, inside the build-tree copy of ggml-cpu/repack.cpp. b11632 has no
 // x86 Q8_0 repack (ime-191). Two kernels, both reading b11632's Q8_0 activations, so outputs differ from
 // the plain path only in float summation order:
-// - AVX-512 VNNI: eight-row interleave adapted from llama.cpp-ng 3544bd0f3 (MIT; memdb-docs
-//   ime/research/inference/r8-repack/patches/01-…patch). Only this code is compiled for AVX-512 and it is
+// - AVX-512 VNNI: eight-row interleave adapted from llama.cpp-ng 3544bd0f3 (MIT). Only this code is compiled for AVX-512 and it is
 //   selected at load time when the CPU and OS support it, so the DLL keeps the AVX2 baseline.
 // - AVX2: Q8_0_R8 layout and maddubs dot product of ik_llama.cpp (MIT, cbccaf35,
 //   iqk_gemm_legacy_quants.cpp mul_mat_q8_0_r8_q8_2_avx2), with b11632's fp16 activation scales instead of

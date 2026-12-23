@@ -8,7 +8,7 @@
 namespace suzu {
 
 namespace {
-// 联想（2026-12-17 离线评测，本机输入日志，见 memdb-docs ime/scripts/2026-12-17-prediction-eval）：
+// 联想（参数由 2026-12-17 的离线评测选定）：
 // 多字词按词频取前 8 万（扩到 20 万命中不变），束宽 16（受 EngineConfig::gen_beam 限制，Android 为 10），排序分加 0.5·ln(词频) 与每字 1 分
 constexpr size_t kPredictMultiWords = 80000;
 constexpr int kPredictBeam = 16;

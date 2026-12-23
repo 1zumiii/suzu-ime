@@ -33,7 +33,7 @@ x64 安装程序：NSIS（`suzu.nsi`）加安装助手 `SuzuSetup.exe`（`window
   3. 卸载期间，旧版服务端不认暂停标记，被拉起时立刻结束它。
 - **旧版的防火墙规则。** 设备同步改走蓝牙，不再监听端口。安装和卸载时删掉旧版留下的入站规则 `Suzu Device Sync`。
 - **不碰用户数据。** 词库、模型、设置都在用户目录，卸载也保留。
-- **卸载入口与清理。** 设置的“状态与诊断”页有“卸载 Suzu”，启动安装目录里的 `uninstall.exe`，“应用和功能”里也能卸载。TSF 的 `UnregisterCategory`、`UnregisterProfile` 只删最里层子项，`DllUnregisterServer` 再调用 `ITfInputProcessorProfiles::Unregister` 删掉整个 `CTF\TIP\{CLSID}`；当前用户的 `HKCU\…\CTF\TIP\{CLSID}` 由 `SuzuSetup uninstall` 删除。被占用的 TIP 和安装目录登记在重启后删除。
+- **卸载入口与清理。** 设置的“高级与诊断”页有“卸载 Suzu”，启动安装目录里的 `uninstall.exe`，“应用和功能”里也能卸载。TSF 的 `UnregisterCategory`、`UnregisterProfile` 只删最里层子项，`DllUnregisterServer` 再调用 `ITfInputProcessorProfiles::Unregister` 删掉整个 `CTF\TIP\{CLSID}`；当前用户的 `HKCU\…\CTF\TIP\{CLSID}` 由 `SuzuSetup uninstall` 删除。被占用的 TIP 和安装目录登记在重启后删除。
 - **安装时下载模型。** 安装前的“下载模型”页列出 AI 排序模型 PG100（12 层，约 94 MB）和语法模型（约 380 MB），默认勾选。用户目录里已有的模型显示为已安装，两个都有时（通常是升级）不显示这一页。静默安装（`/S`）不下载。
   1. 装完并启动服务后，`SuzuSetup run-as-user` 借桌面 explorer 的 Shell 对象（`IShellDispatch2::ShellExecute`）启动 `SuzuSettings.exe --installer-downloads [--model PG100] [--grammar] --progress-file <文件>`。下载程序因此以普通用户身份运行，文件写进该用户的目录，没有窗口。
   2. 下载复用设置程序的下载器（分段并行、选源、校验），装好后启用模型并让输入法换上。
@@ -47,7 +47,7 @@ x64 安装程序：NSIS（`suzu.nsi`）加安装助手 `SuzuSetup.exe`（`window
 
 核心只编译新输入引擎，除 Vulkan SDK 外只需要 llama.cpp（位置见 [input-core/README.md](../../input-core/README.md#依赖)）。升级安装时会删掉旧版随包的 `rime.dll`。
 
-发布构建加 `-DSUZU_VULKAN=ON`，设置里的“GPU 加速”才可用（ime-188）。这一项需要 Vulkan SDK（本机装在 `C:\VulkanSDK\1.4.363.0`，构建前把它的 `Bin` 加进 `PATH`，并设 `VULKAN_SDK`）。`vulkan-1.dll` 是延迟加载的，没有显卡驱动的机器照常加载核心，只是 GPU 加速置灰。不加这一项时设置里没有“GPU 加速”。
+发布构建加 `-DSUZU_VULKAN=ON`，设置里的“GPU 加速”才可用。这一项需要 Vulkan SDK，构建前把它的 `Bin` 加进 `PATH`，并设 `VULKAN_SDK`。`vulkan-1.dll` 是延迟加载的，没有显卡驱动的机器照常加载核心，只是 GPU 加速置灰。不加这一项时设置里没有“GPU 加速”。
 
 ```bat
 cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSUZU_VULKAN=ON

@@ -61,7 +61,7 @@ macOS 前端工程见 [`macos/`](../macos/README.md)，它用 `add_subdirectory`
 - 调用方传入的结构体首个字段是 `struct_size`。以后只在结构体末尾追加字段，主版本 `SUZU_CORE_ABI_VERSION` 不变。
 - 每次按键跨一次边界，返回一份不可变快照 `SuzuSnapshot`。快照是一整块内存，含上屏文字、预编辑、当前页候选和状态，用 `suzu_snapshot_release` 释放。`changed` 标出相对上一份快照变了哪几部分。
 - `SuzuCore` 的函数可在任意线程调用。同一个 `SuzuSession` 同一时刻只能有一个线程调用，`suzu_session_set_host_context` 例外，前端可以在读取宿主上文的后台线程上调用它。
-- 按键路径上只有 AI 重排的同步等待，受 40/70 ms 时限约束。模型加载、下载和读取宿主上文都不在按键路径上。
+- 按键路径上只有 AI 重排的同步等待，受时限约束，见 [推理核心设计说明](../docs/design/core-design.md#22-每个请求都有时限)。模型加载、下载和读取宿主上文都不在按键路径上。
 - 设置函数 `suzu_settings_*` 只读写用户目录里的覆盖文件，不需要核心实例。设置 App 可以直接调用。
 
 ## AI 熔断
@@ -70,7 +70,7 @@ AI 出问题时，核心少发或停发模型请求，按纯 Rime 输入，打�
 
 | 情况 | 判断方法 | 处理 | 恢复 |
 |---|---|---|---|
-| 单次超时 | 一次打分或生成等满时限（40/70 ms） | 这次按键按 Rime 原序，只计数 | 下一次拿到结果就清零 |
+| 单次超时 | 一次请求等满时限 | 这次按键按 Rime 原序，只计数 | 下一次拿到结果就清零 |
 | 机器忙 | 连续 6 次超时，工作线程仍有进展 | 暂停模型请求与预解码，模型留在内存里。状态为 `SUZU_AI_BUSY` | 暂停 5 秒起，连续再忙就翻倍，最长 60 秒。暂停结束后的下一次请求是试探，拿到结果就恢复，又超时就进入下一档 |
 | 疑似停滞 | 超时时，正在算的任务已经 10 秒没有进展 | 关闭故障闸门，新请求立即返回，并取消该任务 | 任务退出后，下一次请求或输入框激活时解除闸门，先按最长一档暂停再试探。任务一直不退出就保持纯 Rime |
 | 崩溃（设置项 `suzu_ai/crash_breaker`，默认关） | 状态目录里的运行标记：AI 开着时写 `A`，关着写 `R`，`suzu_core_destroy` 写 `C`，`suzu_core_mark_planned_exit` 写 `P`。下次启动读到 `A` 记一次崩溃 | 连续 3 次后熔断，状态为 `SUZU_AI_TRIPPED` | 手动恢复，或换了新构建 |
@@ -94,17 +94,11 @@ AI 出问题时，核心少发或停发模型请求，按纯 Rime 输入，打�
 
 ## 设置读写
 
-`src/settings/settings.cpp` 与 rime-suzu 的 `tools/settings/suzu_settings.py` 用同一套文件约定，两边写出的 `suzu_settings.yaml` 逐字节相同，可以交替使用：
+设置由 `src/settings/settings.cpp` 读写：
 
-- 覆盖值写在 `suzu_settings.yaml`，`rime_ice.custom.yaml` 的 patch 末尾用 `__patch: suzu_settings:/patch?` 引用它。没有这一行时自动加上，原文件先备份成 `.bak-before-settings`。
+- 覆盖值写在用户目录的 `suzu_settings.yaml`，由方案直接引用，优先于 `rime_ice.custom.yaml` 里的同名设置。旧版在 `rime_ice.custom.yaml` 里加过的引用行会自动删除，原文件先备份成 `.bak-before-settings`。
 - 当前值依次取覆盖值、编译产物 `build/rime_ice.schema.yaml` 里的生效值、内置默认值。
-- 字段、范围和校验文案与 Python 版一致。写入后自动生效。
-
-过渡期的 Python 设置页可以指向独立客户端的用户目录：
-
-```bash
-python3 tools/settings/suzu_settings.py --rime-dir <用户目录> --deploy-cmd "<部署命令>" --log-dir <日志目录>
-```
+- 写入前校验字段和范围，写入后自动生效。
 
 ## 测试
 
@@ -116,6 +110,6 @@ python3 tools/settings/suzu_settings.py --rime-dir <用户目录> --deploy-cmd "
 | `suzu_breaker_engine_test` | 接真实推理引擎，用故障注入模拟短时尖峰、持续高负载与恢复、可取消的停滞、取消失败且旧任务很晚才退出，以及退出时工作线程仍未返回。需要模型，没有时跳过 |
 
 ```bash
-SUZU_TEST_MODEL=~/Library/Rime/suzu.gguf SUZU_TEST_VOCAB=~/Library/Rime/suzu.vocab.txt \
+SUZU_TEST_MODEL=<模型.gguf> SUZU_TEST_VOCAB=<词表.vocab.txt> \
   ctest --test-dir tmp/build-input-core --output-on-failure
 ```

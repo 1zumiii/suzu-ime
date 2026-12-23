@@ -107,8 +107,7 @@ public sealed partial class DictRowViewModel : ObservableObject
 }
 
 /// <summary>
-/// 词库页（ime-151、ime-152）。结构、控件取舍和文案照 Mac 定稿（memdb-docs ime/2026-12-09-dict-page-ui-spec.md，
-/// Mac 源码 macos/SuzuSettings/Sources/Dicts/DictStore.swift、DictsView.swift）。
+/// 词库页（ime-151、ime-152）。结构、控件取舍和文案与 Mac 版一致（macos/SuzuSettings/Sources/Dicts/DictStore.swift、DictsView.swift）。
 /// </summary>
 public sealed partial class DictsViewModel : PageViewModelBase
 {

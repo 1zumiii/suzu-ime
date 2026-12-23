@@ -1,6 +1,6 @@
 # SuzuSettings
 
-WinUI 3 设置应用（x64 C# / `SuzuSettings.exe`），骨架阶段为空壳窗口，仅通过 `SuzuControl.dll`（P/Invoke）经管理通道与 `SuzuServer.exe` 通信。
+WinUI 3 设置应用（x64 C# / `SuzuSettings.exe`），提供输入设置、外观编辑、主题画廊、模型与词库管理、设备同步和诊断。通过 `SuzuControl.dll`（P/Invoke）经管理通道与 `SuzuServer.exe` 通信。
 
 ## 构建
 

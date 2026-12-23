@@ -13,7 +13,7 @@
 | [SuzuControl/](SuzuControl/README.md) | `SuzuControl.dll`（x64） | 供 WinUI 3 设置端 P/Invoke 的 C ABI 控制桥接库 |
 | [SuzuSettings/](SuzuSettings/README.md) | `SuzuSettings.exe`（x64） | 基于 C# / WinUI 3 的原生设置应用，提供输入设置、外观定制、模型管理、设备同步与数据迁移及状态诊断 |
 | [SuzuSetup/](SuzuSetup/src/main.cpp) | `SuzuSetup.exe`（x64） | 安装程序调用的助手：停服务、迁移旧 MSI 版、替换被占用的 TIP 并注册、加入输入法列表 |
-| [Installer/](Installer/README.md) | `suzu-windows-v*-x64.exe` | NSIS 安装程序，汇集双位数 TIP、服务、控制桥接与设置应用（编译不触发安装） |
+| [Installer/](Installer/README.md) | `suzu-windows-v*-x64.exe` | NSIS 安装程序，汇集 x64 与 x86 的 TIP、服务、控制桥接与设置应用（编译不触发安装） |
 | [tests/](tests/README.md) | `win_ipc_client` 与集成脚本 | x86/x64 跨进程集成测试、脱敏样本与手工实机验收清单 |
 
 ## 从干净 checkout 到生成安装程序的构建顺序

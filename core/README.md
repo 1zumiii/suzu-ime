@@ -2,7 +2,7 @@
 
 本目录包含输入法候选重排的推理核心，仅支持 Suzu 模型。macOS 与 Windows 客户端通过 `input-core` 在进程内使用本核心。Android 同文输入法通过守护进程 `suzud` 或应用内推理服务调用，客户端 `suzu_client` 编进 Trime 的 `libsuzu_jni.so`。三端共用同一份推理与调度代码，以及 `logic/`、`pipeline/`、`addons/` 里的原生候选管线。
 
-设计说明见 [docs/design/core-design.md](../docs/design/core-design.md)，测量报告见 [docs/design/core-measurements.md](../docs/design/core-measurements.md)。
+设计说明见 [docs/design/core-design.md](../docs/design/core-design.md)，测量结果见 [技术报告](../docs/technical-report.md)。
 
 ## 分层
 
@@ -11,7 +11,7 @@
 | 目录 | 职责 | 线程 |
 |---|---|---|
 | `model/` | Suzu 推理：字符词表（`vocab`）、候选前缀树（`prefix_tree`）、llama.cpp 封装与上文缓存（`suzu_model`） | 单线程，无锁 |
-| `lexicon/` | 候选生成用的词典索引与拼音切分：直接读雾凇的 `cn_dicts/base.dict.yaml`、`ext.dict.yaml`（2 到 3 字、所有字都在词表里的词） | 加载后只读，可多线程查询 |
+| `lexicon/` | 候选生成用的词典索引与拼音切分：直接读 `cn_dicts/` 里的 `8105.dict.yaml`、`base.dict.yaml`、`ext.dict.yaml`，以及附加词库和用户导入的词库 | 加载后只读，可多线程查询 |
 | `runtime/` | 调度：独占模型的工作线程与带时限的请求（`engine`）、结果缓存、统计、只含数字的日志 | 一个工作线程 |
 | `logic/` | 业务层：重排、统一排序、个人词对、最近使用、输入记录、上文接入层 | 调用方线程 |
 | `pipeline/` | 候选管线运行器：惰性拉取、翻页续跑、过滤器与翻译器的顺序 | 调用方线程 |

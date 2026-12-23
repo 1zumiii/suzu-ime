@@ -1,7 +1,7 @@
 #pragma once
 
 // 候选框外观（suzu_appearance.json）的解析，不依赖窗口和绘制，单测直接用。
-// 字段约定见 memdb-docs 的 ime/tasks/2026-12-18-windows-appearance-gallery-task.md 附录。
+// 字段约定见 core/render/src/appearance/README.md。
 
 #include <array>
 #include <cstdint>

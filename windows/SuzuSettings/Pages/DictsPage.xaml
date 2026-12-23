@@ -5,7 +5,7 @@
     xmlns:ui="using:SuzuSettings.Views"
     xmlns:vm="using:SuzuSettings.ViewModels">
     <!--
-      词库页（ime-151、ime-152），照 Mac 定稿：memdb-docs ime/2026-12-09-dict-page-ui-spec.md。
+      词库页（ime-151、ime-152），与 Mac 版一致。
       只有启用开关外露；排序策略用无边框下拉；重命名、详情、校对、删除收进“⋯”。
       状态平时一行浅色小字，错误显示在出错的分组下面。
     -->
