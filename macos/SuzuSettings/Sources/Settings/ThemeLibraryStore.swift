@@ -182,10 +182,10 @@ final class ThemeLibraryStore: ObservableObject {
     }
 
     /// 画廊的提示：记在 toast 里（无窗口自检会读），并交给 AppToast 显示
-    func say(_ text: String, _ style: AppToast.Style) {
+    func say(_ text: String, _ style: AppToast.Style, action: AppToast.Action? = nil) {
         toastIsProgress = style == .progress
         toast = text
-        AppToast.shared.show(text, style)
+        AppToast.shared.show(text, style, action: action)
     }
 
     private func showProgress(_ text: String) {
@@ -621,10 +621,12 @@ final class ThemeLibraryStore: ObservableObject {
                 AppearanceSettings.notifyChanged(in: targetDir)
                 activeThemeId = item.id
                 appliedAppearance = applied
+                let theme = AppliedTheme(appearance: applied)
+                settingsStore.appliedTheme = theme
                 settingsStore.pruneSkins()
                 let prefix = toastPrefix ?? String(localized: "已套用主题")
-                say("\(prefix)：\(item.meta.name)", .success)
-                settingsStore.notice(String(localized: "已套用主题：\(item.meta.name)"), .success)
+                settingsStore.appearanceToast = String(localized: "已套用主题：\(item.meta.name)")
+                say("\(prefix)：\(item.meta.name)", .success, action: settingsStore.undoThemeAction(theme))
             } catch {
                 say(String(localized: "套用失败：\(error.localizedDescription)"), .error)
             }

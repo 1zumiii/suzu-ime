@@ -62,6 +62,8 @@ final class SettingsStore: ObservableObject {
     @Published private(set) var isRebuildingIndex = false
     private var rebuildTimeoutTask: Task<Void, Never>?
     @Published var previousAppearance: AppearanceSettings?
+    /// 最近一次套用的主题，恢复之后清空
+    var appliedTheme: AppliedTheme?
 
     @Published var emojiEntries: [SettingsBridge.EmojiEntry] = []
     private var savedEmojiEntries: [SettingsBridge.EmojiEntry] = []

@@ -394,7 +394,24 @@ enum ThemeArchive {
     }
 }
 
+/// 套用一次主题的结果。id 用来认出是哪一次套用
+struct AppliedTheme {
+    let id = UUID()
+    let appearance: AppearanceSettings
+}
+
 extension SettingsStore {
+    /// 外观还是刚套用的主题，没再改过：这时撤销就是回到套用之前
+    var canUndoTheme: Bool { previousAppearance != nil && appliedTheme?.appearance == appearance }
+
+    /// 提示上的“撤销”。提示还在时又换了主题或已经恢复过，就不再起作用
+    func undoThemeAction(_ applied: AppliedTheme) -> AppToast.Action {
+        AppToast.Action(title: String(localized: "撤销")) { [weak self] in
+            guard let self, appliedTheme?.id == applied.id, !skinBusy, !themeBusy else { return }
+            restorePreviousAppearance()
+        }
+    }
+
     func exportTheme() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.zip]
@@ -436,6 +453,7 @@ extension SettingsStore {
             try previousAppearance.save(to: userDataDir)
             appearance = previousAppearance
             self.previousAppearance = nil
+            appliedTheme = nil
             reloadSkinPreview()
             AppearanceSettings.notifyChanged(in: userDataDir)
             pruneSkins()

@@ -309,10 +309,14 @@ final class SceneStudio {
     @ObservationIgnored private var settleItem: DispatchWorkItem?
     private static let maxHistory = 100
 
-    var canUndo: Bool { !undoStack.isEmpty && canChange }
+    var canUndo: Bool { (!undoStack.isEmpty || store.canUndoTheme) && canChange }
     var canRedo: Bool { !redoStack.isEmpty && canChange }
 
-    func undo() { step(\.undoStack, \.redoStack) }
+    /// 自己的改动都撤完了，再撤销就回到套用主题之前
+    func undo() {
+        settle()
+        if undoStack.isEmpty, canChange, store.canUndoTheme { store.restorePreviousAppearance() } else { step(\.undoStack, \.redoStack) }
+    }
     func redo() { step(\.redoStack, \.undoStack) }
 
     private func step(_ from: ReferenceWritableKeyPath<SceneStudio, [Look]>, _ to: ReferenceWritableKeyPath<SceneStudio, [Look]>) {

@@ -99,6 +99,30 @@ extension SceneSelfCheck {
         wait { library.apply(scene, to: m.store) }
         m.store.restorePreviousAppearance()
         try check(!m.studio.sceneActive && m.store.appearance.cornerRadius == 11, "回到最后一次自己调的样子")
+        try check(!m.studio.canUndo, "恢复后没有可撤销的")
+
+        // 套用后又调过：先撤销自己的改动，再撤销才回到套用之前
+        wait { library.apply(plain, to: m.store) }
+        try check(m.studio.canUndo, "刚套用就能撤销")
+        m.store.updateAppearance { $0.cornerRadius = 8 }
+        m.studio.undo()
+        try check(m.store.appearance.cornerRadius == 3 && m.studio.canUndo, "先撤销自己的改动")
+        m.studio.undo()
+        try check(m.store.appearance.cornerRadius == 11 && !m.studio.canUndo && m.onDisk.cornerRadius == 11, "再撤销回到套用之前")
+
+        // 提示上的“撤销”，只对那一次套用起作用
+        func undoButton() throws -> AppToast.Action {
+            guard let action = AppToast.shared.current?.action else { throw Failure(detail: "提示没有带撤销", line: #line) }
+            return action
+        }
+        wait { library.apply(plain, to: m.store) }
+        let first = try undoButton()
+        first.run()
+        try check(m.store.appearance.cornerRadius == 11, "按提示上的撤销")
+        wait { library.apply(plain, to: m.store) }
+        first.run()
+        try check(m.store.appearance.cornerRadius == 3, "旧提示的按钮不再起作用")
+        try undoButton().run()
 
         var off = m.store.appearance
         off.decorationsEnabled.toggle()
