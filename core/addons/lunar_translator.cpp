@@ -89,6 +89,7 @@ public:
             it.cand.text = std::move(text);
             it.cand.comment = std::move(comment);
             it.cand.quality = quality;
+            it.cand.after_first = s == call_prefix_;   // 默认的 nl 也是“能力、努力”等常用词的简拼，不占首位
             it.origin = pipeline::Origin::Tool;
             out.push_back(std::move(it));
         };

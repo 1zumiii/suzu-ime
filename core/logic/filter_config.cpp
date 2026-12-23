@@ -66,6 +66,7 @@ FilterConfig FilterConfig::load(const ConfigReader & sc) {
     }
     if (auto v = sc.get_bool("llm_rerank/typo")) c.typo = *v;
     if (auto v = sc.get_double("llm_rerank/typo_threshold")) c.typo_threshold = *v;
+    if (auto v = sc.get_double("llm_rerank/typo_first")) c.typo_first = *v;
     if (auto v = sc.get_int("llm_rerank/typo_budget_ms")) c.typo_budget_ms = std::max(1, *v);
     if (auto v = sc.get_int("llm_rerank/typo_min_chars")) c.typo_min_chars = std::max(2, *v);
     if (auto v = sc.get_int("llm_rerank/typo_keep")) c.typo_keep = std::max(0, std::min(30, *v));

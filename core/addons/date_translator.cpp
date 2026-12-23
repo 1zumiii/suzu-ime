@@ -72,12 +72,13 @@ std::tm to_local_tm(std::time_t t) {
     return tm_val;
 }
 
-void push_cand(std::vector<pipeline::Item> & out, size_t len, std::string text) {
+void push_cand(std::vector<pipeline::Item> & out, size_t len, std::string text, bool after_first = false) {
     pipeline::Item it;
     it.cand.text = std::move(text);
     it.cand.start = 0;
     it.cand.end = len;
     it.cand.quality = 100.0;
+    it.cand.after_first = after_first;
     it.origin = pipeline::Origin::Tool;
     out.push_back(std::move(it));
 }
@@ -151,11 +152,11 @@ public:
             push_cand(out, len, buf);
             std::snprintf(buf, sizeof(buf), "%02d:%02d %s", h12, min, ampm);
             push_cand(out, len, buf);
-        } else if (s == kw_week_) {
+        } else if (s == kw_week_) {   // 默认的 xq 也是“心情、想起”等常用词的简拼，不占首位
             const char * w = (tm.tm_wday >= 0 && tm.tm_wday < 7) ? kWeekCn[tm.tm_wday] : "日";
-            push_cand(out, len, std::string("星期") + w);
-            push_cand(out, len, std::string("礼拜") + w);
-            push_cand(out, len, std::string("周") + w);
+            push_cand(out, len, std::string("星期") + w, true);
+            push_cand(out, len, std::string("礼拜") + w, true);
+            push_cand(out, len, std::string("周") + w, true);
         } else if (s == kw_datetime_) {
             char tz[16] = {};
             std::strftime(tz, sizeof(tz), "%z", &tm);

@@ -114,6 +114,22 @@ TCASE("放回英文词与中英连写时不越过置顶") {
     CHECK_EQ(texts(out), std::string("小翼,小Yi,校医,效益"));
 }
 
+TCASE("不占首位的候选跟在首选后") {
+    const auto tool = [](const std::string & text) { Cand c = mapped(text, ""); c.quality = 100; c.after_first = true; return c; };
+    // 星期原本排在最前且 quality 很大：不参与打分，几条依次跟在首选后
+    auto week = run({tool("星期三"), tool("周三"), phrase("小姨"), phrase("效益"), phrase("校医")});
+    CHECK(week.size() == 5 && !week[0].after_first && week[1].text == "星期三" && week[2].text == "周三");
+    // 置顶词都在它前面；没有别的候选时它就是首位
+    CHECK_EQ(texts(run({phrase("小翼", true), phrase("小姨", true), tool("星期三"), phrase("效益")})), std::string("小翼,小姨,星期三,效益"));
+    CHECK_EQ(texts(run({tool("星期三"), tool("周三")})), std::string("星期三,周三"));
+}
+
+TCASE("两个字母的英文让出首位") {
+    CHECK(yields_first(2, false, "OCSP") && yields_first(2, true, "阿Q"));
+    CHECK(!yields_first(2, true, "ok") && !yields_first(2, true, "安全") && !yields_first(2, false, "安全"));
+    CHECK(!yields_first(3, false, "OCSP") && !yields_first(6, true, "打call"));
+}
+
 TCASE("mapped_rerank") {
     // 候选映射 xiaoyi→小翼（拼音键）：重排后仍紧跟首选，词表里原有的“小翼”不再重复出现
     auto head = run({phrase("小姨"), mapped("小翼", "emoji_custom_head"), phrase("效益"), phrase("校医"), phrase("小翼")}, 0);

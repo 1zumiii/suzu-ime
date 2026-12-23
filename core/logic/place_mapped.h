@@ -28,7 +28,8 @@ inline std::vector<Cand> place_mapped(std::vector<Cand> cap, const std::vector<M
             pos = static_cast<size_t>(std::find_if_not(cap.begin() + static_cast<std::ptrdiff_t>(pins), cap.end(), held) - cap.begin());
         if (m.head) {
             pos = cap.empty() ? 0 : 1;
-            while (pos < cap.size() && cap[pos].type == "emoji_custom_head") pos++;
+            if (m.c.after_first) while (pos < cap.size() && cap[pos].pinned) pos++;
+            while (pos < cap.size() && (cap[pos].type == "emoji_custom_head" || cap[pos].after_first)) pos++;
         } else {
             for (size_t i = 0; i < cap.size(); i++) {
                 if (cap[i].text == m.anchor) {

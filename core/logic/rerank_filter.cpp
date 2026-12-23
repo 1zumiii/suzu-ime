@@ -31,6 +31,7 @@
 #include "logic/lua_sort.h"
 #include "logic/mixed_preedit.h"
 #include "logic/place_mapped.h"
+#include "logic/typo_place.h"
 #include "logic/ascii_match.h"
 #include "logic/rank_params_json.h"
 #include "logic/rank_unified.h"
@@ -833,7 +834,7 @@ struct RerankFilter::Impl {
 
     // ------------------------------------------------ 主流程
     // 键盘误触纠错：输入是小写字母、首位候选覆盖整段时，问后端要最好的纠错整句；
-    // 模型分差 / 纠错代价 >= typo_threshold（精确词图为空时直接）排到首位，否则不显示
+    // 模型分差 / 纠错代价 >= typo_first（精确词图为空时直接）排到首位，>= typo_threshold 排第二，否则不显示
     std::optional<std::vector<Cand>> typo_insert(const std::vector<Cand> & all, const std::string & input) {
         if (!(cfg.typo && llm && llm->has_typo() && !all.empty())) return std::nullopt;
         if ((int)input.size() < cfg.typo_min_chars) return std::nullopt;
@@ -843,7 +844,6 @@ struct RerankFilter::Impl {
         // 给它整段打分，返回纠错整句相对它的分差（head_margin）。首位可能来自 Rime 的补全、派生拼写或模糊音
         // （shiyon→使用、baoci→保持），不在 Suzu 词典索引里，只和精确池比会拿凑出来的句子当对手。
         // 只和首位比也不行：首位按词频等排上来，模型分常低于精确池首选，打字途中（ruya→儒雅）纠错会频繁顶上来。
-        // 两个分差取小的；只有一个时用它；都没有（精确池为空、首位打不了分）时直接置顶。
         const std::string head = all[0].end == input.size() ? all[0].text : std::string();
         const std::string context = strip_spaces(f.context_text());
         const std::string key = context + "\x01" + input + "\x01" + head;
@@ -865,15 +865,13 @@ struct RerankFilter::Impl {
             if (!r.ok) dbg("typo: no result " + r.why);
             return std::nullopt;
         }
-        std::optional<double> margin = r.margin;
-        if (r.head_margin && (!margin || *r.head_margin < *margin)) margin = r.head_margin;
-        const double ratio = margin ? *margin / r.cost : kInf;
-        if (margin && ratio < cfg.typo_threshold) return std::nullopt;
+        const auto [ratio, at] = typo_place(r, cfg.typo_threshold, cfg.typo_first, !head.empty());
+        if (!at) return std::nullopt;
         int found = -1;
         for (size_t i = 0; i < all.size(); i++) {
             if (all[i].text == r.text) { found = static_cast<int>(i); break; }
         }
-        if (found == 0) return std::nullopt;
+        if (found >= 0 && static_cast<size_t>(found) <= *at) return std::nullopt;
         std::string note;
         if (cfg.typo_debug) {   // t 判定用的分差/代价；h、e 分别是相对首位、相对精确池首选的（没有就不写）
             char b[96];
@@ -889,10 +887,10 @@ struct RerankFilter::Impl {
             cand = new_cand("sentence", 0, input.size(), r.text, note, std::nullopt);
         }
         std::vector<Cand> out;
-        out.push_back(cand);
         for (size_t i = 0; i < all.size(); i++) if (static_cast<int>(i) != found) out.push_back(all[i]);
+        out.insert(out.begin() + static_cast<std::ptrdiff_t>(*at), cand);
         char b[64];
-        std::snprintf(b, sizeof b, "typo: ratio=%.2f", ratio == kInf ? 999.0 : ratio);
+        std::snprintf(b, sizeof b, "typo: pos=%d ratio=%.2f", static_cast<int>(*at) + 1, ratio == kInf ? 999.0 : ratio);
         dbg(b);
         return out;
     }
@@ -1382,7 +1380,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     std::vector<Cand> body;
     for (size_t i = np; i < native.size(); i++) {
         const Cand & c = native[i];
-        const bool head = c.type == "emoji_custom_head";
+        const bool head = c.type == "emoji_custom_head" || c.after_first;
         const bool latin = !head && im.llm && host_.get_option("ai_rerank") && latin_sentence(c);   // 模型打不了分
         if (latin && body.empty()) im.latin.push_back(c);
         if (head || latin || keeps_place(c)) {
@@ -1431,7 +1429,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     } else if (ok && cfg.typo && ai_ && !im.sp && host_.get_option("ai_rerank")) {
         ai_->want_typo();
         if (auto m = im.typo_insert(cap, host_.input())) {
-            post_head = SelectInfo::PostHead::Typo;
+            if (m->front().text != cap.front().text) post_head = SelectInfo::PostHead::Typo;
             cap = *m;
             SUZU_EX(ex_->typo_applied = true; ex_step(ex_, "typo", cap));
         }

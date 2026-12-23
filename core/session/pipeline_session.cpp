@@ -324,7 +324,10 @@ struct PipelineSession::Impl final : input::Extension {
         using Kind = Candidate::Kind;
         // 自定义短语由用户指定了位置；词典里的英文词正好打完又排在最前时，不让模型造的词挤掉
         lead_table = lead_table && (c.kind == Kind::Table || c.kind == Kind::UserTable);
-        k.pinned = lead_table;
+        // 只看排在最前的几个，本来就排在后面的留在原处
+        lead_latin = lead_latin && (c.kind == Kind::Table || c.kind == Kind::TableMore) && logic::has_letter(c.text);
+        k.after_first = lead_latin && logic::yields_first(code_.size(), c.kind == Kind::Table, c.text);
+        k.pinned = lead_table && !k.after_first;
         if (!c.word.code.empty() || c.kind == Kind::Table || c.kind == Kind::TableMore) k.base = logic::BaseScore{c.score, c.slip};
         if (!c.word.code.empty() && c.word.code[0] != '/') {
             if (c.kind != Kind::Sentence) k.comment = "［" + c.word.code + "］";   // 错音错字提示按读音查表，查不到会去掉
@@ -349,6 +352,7 @@ struct PipelineSession::Impl final : input::Extension {
         base_pos = tools_pos = head_pos = 0;
         source.derived.clear();
         lead_table = true;
+        lead_latin = true;
         forms.clear();
         shown.clear();
         texts.clear();
@@ -696,6 +700,7 @@ struct PipelineSession::Impl final : input::Extension {
     std::string code_, compact, segment, tag;     // segment：compact 去掉已选的部分； tag：编码匹配的识别规则；普通拼音为空
     std::vector<Item> forms;
     bool lead_table = true;              // 目前给出的都是文字表里正好打完的词
+    bool lead_latin = true;              // 目前给出的都是含字母的文字表候选
     std::unordered_set<std::string> texts;
     pipeline::RerankLedger ledger;
     std::shared_ptr<logic::RerankFilter> filter;

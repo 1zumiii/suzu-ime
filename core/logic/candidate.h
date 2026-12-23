@@ -23,6 +23,7 @@ struct Cand {
     bool shadow = false;    // 原候选换了注释（ShadowCandidate）：src 有效，comment 为新注释
     std::optional<BaseScore> base = std::nullopt;
     bool pinned = false;    // 置顶候选（pin_cand_filter 按用户配置提到最前的词及其派生候选）：AI 重排不动它们
+    bool after_first = false;   // 不占首位（星期、农历等与简拼同码的小工具）：不参与打分，排完后跟在首选后
     int not_before = 0;     // 降频候选（cold_word_drop）：排完后前面至少留这么多个别的候选，0 为没有降频
 };
 
@@ -33,6 +34,10 @@ struct CommitRecord {
 
 // 不参与打分、排完后放回原处的候选：用户写明位置的映射，以及文字表里汉字与字母混写的词（打call，模型打不了分）。
 // 后者只有不依赖 Rime 的核心会标出基础分
+inline bool has_letter(const std::string & s) {
+    for (char ch : s) if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) return true;
+    return false;
+}
 inline bool mixes_letters(const std::string & s) {
     bool letter = false, other = false;
     for (char ch : s) {
@@ -40,6 +45,10 @@ inline bool mixes_letters(const std::string & s) {
         other = other || static_cast<unsigned char>(ch) >= 0x80;
     }
     return letter && other;
+}
+// 两个字母时多半是简拼：没打完的英文词（oc→OCSP）和中英混写（aq→阿Q）让出首位，正好打完的英文词照旧
+inline bool yields_first(size_t code_len, bool finished, const std::string & text) {
+    return code_len == 2 && (finished ? mixes_letters(text) : has_letter(text));
 }
 inline bool keeps_place(const Cand & c) {
     if (c.type == "emoji_custom") return true;

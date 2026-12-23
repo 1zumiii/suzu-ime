@@ -1,4 +1,4 @@
-// 键盘误触纠错的插入判定：模型分差 / 代价达到阈值才排到首位，否则不显示
+// 键盘误触纠错的插入判定：模型分差 / 代价达到阈值才显示，够大才排到首位
 #include "test_util.h"
 
 #include <memory>
@@ -95,6 +95,12 @@ TCASE("typo_insert") {
     CHECK(!win.out.empty() && win.out[0] == "输入法");
     CHECK(win.post_head == SelectInfo::PostHead::Typo);
     CHECK(has(win.out, "水如酒"));
+    // 把握不够大：放第二位，原来的首位（带 AI 标的）不动
+    auto second = run("shuirujiu", zh, corr("输入法", 3, 6.0));   // 1.85 <= 2 < 3
+    CHECK(second.out.size() == 2 && second.out[0] == "水如酒" && second.out[1] == "输入法");
+    CHECK(second.post_head == SelectInfo::PostHead::Unchanged);
+    auto listed = run("shuirujiu", zh, corr("睡入酒", 3, 6.0));   // 已在第二位
+    CHECK(listed.out.size() == 2 && listed.out[0] == "水如酒" && listed.out[1] == "睡入酒");
     auto lose = run("shuirujiu", zh, corr("输入法", 4, 6.0));  // 1.5 < 1.85
     CHECK(!lose.out.empty() && lose.out[0] == "水如酒");
     CHECK(lose.post_head == SelectInfo::PostHead::Unchanged);

@@ -40,9 +40,10 @@ struct FilterConfig {
     double mixed_lower_first = 8;
     bool mixed_lower_base = true;   // 小写混输的基线取 max(词图纯中文分, 中文首选的模型分)
     bool mixed_debug = false;
-    // 键盘误触纠错：纠错整句的模型分差 / 纠错代价 >= typo_threshold 时排到首位，否则不显示
+    // 键盘误触纠错：纠错整句的模型分差 / 纠错代价 >= typo_threshold 时显示，>= typo_first 时排到首位
     bool typo = true;
     double typo_threshold = 1.85;
+    double typo_first = 3.0;       // 不到这个比值的纠错放第二位，不顶掉原来的首位
     int typo_budget_ms = 60;
     int typo_min_chars = 3;
     int typo_keep = 7;

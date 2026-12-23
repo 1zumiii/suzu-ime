@@ -39,12 +39,14 @@ TCASE("lunar 今日农历与公历转农历及闰月腊月节气边界") {
     CHECK_EQ(out.size(), 1u);
     CHECK_EQ(out[0].cand.text, std::string("甲辰龙年腊月廿一"));
     CHECK_EQ(out[0].cand.comment, std::string("星期一 大寒"));
+    CHECK(out[0].cand.after_first);
 
     // 闰月
     out.clear();
     tr->translate(t::Input("N20250725").view(), out);
     CHECK_EQ(out[0].cand.text, std::string("乙巳蛇年闰六月初一"));
     CHECK_EQ(out[0].cand.comment, std::string("星期五"));
+    CHECK(!out[0].cand.after_first);
 
     // 未满 8 位提示
     out.clear();

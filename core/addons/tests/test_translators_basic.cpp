@@ -37,10 +37,12 @@ TCASE("date_translator 固定时刻各类格式与跨年") {
     out.clear();
     tr->translate(t::Input("sj").view(), out);
     CHECK_EQ(t::join(t::texts(out)), std::string("08:05,08:05:09,早上 08:05,08:05 AM"));
+    CHECK(!out.empty() && !out[0].cand.after_first);
 
     out.clear();
     tr->translate(t::Input("xq").view(), out);
     CHECK_EQ(t::join(t::texts(out)), std::string("星期一,礼拜一,周一"));
+    for (const auto & it : out) CHECK(it.cand.after_first);   // 与“心情、想起”同码，不占首位
 
     out.clear();
     tr->translate(t::Input("rqzh").view(), out);
