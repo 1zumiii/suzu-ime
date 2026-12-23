@@ -132,8 +132,8 @@ struct AppearanceForm: View {
             valueRow(String(localized: "候选间距"), \.itemSpacing, range: 0...12)
             valueRow(String(localized: "条目水平内边距"), \.itemPaddingX, range: 4...24)
             fold(String(localized: "独立左右内边距"), changed([\.itemPaddingLeft, \.itemPaddingRight])) {
-                ownRow(String(localized: "左"), \.itemPaddingLeft, AppearanceSettings.ownPaddingRange) { $0.itemPaddingX / 2 }
-                ownRow(String(localized: "右"), \.itemPaddingRight, AppearanceSettings.ownPaddingRange) { $0.itemPaddingX / 2 }
+                paddingSides([(.left, String(localized: "左"), \.itemPaddingLeft, { $0.itemPaddingX / 2 }),
+                              (.right, String(localized: "右"), \.itemPaddingRight, { $0.itemPaddingX / 2 })])
             }
         }
     }
@@ -141,6 +141,23 @@ struct AppearanceForm: View {
     /// 折叠着的几项里有单独设过的，在标题右边写明
     private func changed(_ keys: [KeyPath<AppearanceSettings, Double?>]) -> String {
         keys.contains { store.appearance[keyPath: $0] != nil } ? String(localized: "已修改") : ""
+    }
+
+    private typealias PaddingSide = (cell: StrokeModel.Cell, title: String, key: WritableKeyPath<AppearanceSettings, Double?>,
+                                     follow: (AppearanceSettings) -> Double)
+
+    /// 独立内边距：图标选边，单独设过的边带小圆点
+    private func paddingSides(_ sides: [PaddingSide]) -> some View {
+        SideSliders(sides: {
+            let a = store.appearance
+            return sides.map { s in
+                SideSliders.Side(cell: s.cell, title: s.title, on: a[keyPath: s.key] != nil,
+                                 value: "\(NumericField.format(a[keyPath: s.key] ?? s.follow(a), step: 1)) pt")
+            }
+        }) { side in
+            guard let s = sides.first(where: { $0.cell == side.cell }) else { return AnyView(EmptyView()) }
+            return AnyView(ownRow(s.title, s.key, AppearanceSettings.ownPaddingRange, follow: s.follow))
+        }
     }
 
     private var fontPicker: some View {
@@ -167,10 +184,10 @@ struct AppearanceForm: View {
             }
             fold(String(localized: "独立四边内边距"),
                  changed([\.panelPaddingLeft, \.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom])) {
-                ownRow(String(localized: "左"), \.panelPaddingLeft, AppearanceSettings.ownPaddingRange) { $0.panelPaddingX }
-                ownRow(String(localized: "上"), \.panelPaddingTop, AppearanceSettings.ownPaddingRange) { $0.panelPaddingY }
-                ownRow(String(localized: "右"), \.panelPaddingRight, AppearanceSettings.ownPaddingRange) { $0.panelPaddingX }
-                ownRow(String(localized: "下"), \.panelPaddingBottom, AppearanceSettings.ownPaddingRange) { $0.panelPaddingY }
+                paddingSides([(.top, String(localized: "上"), \.panelPaddingTop, { $0.panelPaddingY }),
+                              (.right, String(localized: "右"), \.panelPaddingRight, { $0.panelPaddingX }),
+                              (.bottom, String(localized: "下"), \.panelPaddingBottom, { $0.panelPaddingY }),
+                              (.left, String(localized: "左"), \.panelPaddingLeft, { $0.panelPaddingX })])
             }
             fold(String(localized: "尺寸")) {
                 ownRow(String(localized: "最小宽度"), \.panelMinWidth, AppearanceSettings.panelMinWidthRange, step: 10) { _ in 60 }
@@ -313,14 +330,27 @@ struct AppearanceForm: View {
             colorRow(String(localized: "描边颜色"), hex: \.borderColorHex)
             // 旧样式只分四边粗细，这里只让已有的外观还能调
             if options.borderPerSide, !options.borderSegmented {
-                borderRow(String(localized: "上边"), \.borderTop)
-                borderRow(String(localized: "右边"), \.borderRight)
-                borderRow(String(localized: "下边"), \.borderBottom)
-                borderRow(String(localized: "左边"), \.borderLeft)
+                borderSides
             } else if !options.borderSegmented {
                 borderRow(String(localized: "粗细"), \.borderWidth)
             }
             strokeEditor(studio.stroke(.panel))
+        }
+    }
+
+    private var borderSides: some View {
+        let keys: [(cell: StrokeModel.Cell, key: WritableKeyPath<AppearanceSettings, Double>)] =
+            [(.top, \.borderTop), (.right, \.borderRight), (.bottom, \.borderBottom), (.left, \.borderLeft)]
+        return SideSliders(sides: {
+            let a = store.appearance
+            return keys.map { k in
+                let v = a[keyPath: k.key]
+                return SideSliders.Side(cell: k.cell, title: k.cell.title, on: v > 0,
+                                        value: v > 0 ? "\(NumericField.format(v, step: 0.5)) pt" : String(localized: "不画"))
+            }
+        }) { side in
+            guard let k = keys.first(where: { $0.cell == side.cell }) else { return AnyView(EmptyView()) }
+            return AnyView(borderRow(side.title, k.key))
         }
     }
 

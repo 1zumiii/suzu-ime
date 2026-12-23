@@ -105,9 +105,13 @@ struct StrokeEditor: View {
         .controlSize(.small)
         if model.parts.segmented {
             bar
-            slider(String(localized: "\(cell.title)粗细"), Binding(get: { model.width(cell) }, set: { model.setWidth(cell, $0) }), 0...8, 0.25, "pt")
-            if cell.corner == nil {
-                slider(String(localized: "长度"), Binding(get: { model.span(cell) }, set: { model.setSpan(cell, $0) }), 0...100, 5, "%")
+            // 换位置就换一个新的输入框，免得没提交的数字写到另一处
+            let at = cell
+            slider(String(localized: "\(at.title)粗细"), Binding(get: { model.width(at) }, set: { model.setWidth(at, $0) }), 0...8, 0.25, "pt")
+                .id("width-\(at.rawValue)")
+            if at.corner == nil {
+                slider(String(localized: "长度"), Binding(get: { model.span(at) }, set: { model.setSpan(at, $0) }), 0...100, 5, "%")
+                    .id("span-\(at.rawValue)")
             }
             Toggle("圆头端点", isOn: Binding(get: { model.parts.round }, set: { if $0 != model.parts.round { model.round($0) } }))
         }
@@ -124,10 +128,33 @@ struct StrokeEditor: View {
     }
 
     private var bar: some View {
+        StrokeCellBar(groups: Self.order, selection: $cell) { c in
+            let on = model.width(c) > 0
+            let value = on ? "\(NumericField.format(model.width(c), step: 0.25)) pt" : String(localized: "不画")
+            return StrokeCellBar.Info(title: c.title, on: on, value: value, detail: on && c.side != nil ? "\(value) · \(Int(model.span(c)))%" : value)
+        }
+    }
+}
+
+/// 一排图标选边或角，“全部”是整圈。有设置的位置下面点一个小圆点
+struct StrokeCellBar: View {
+    struct Info {
+        let title: String
+        let on: Bool
+        let value: String
+        /// 悬停提示里写的，比 value 详细
+        let detail: String
+    }
+
+    let groups: [[StrokeModel.Cell]]
+    @Binding var selection: StrokeModel.Cell
+    let info: (StrokeModel.Cell) -> Info
+
+    var body: some View {
         HStack(spacing: 2) {
-            ForEach(Self.order.indices, id: \.self) { i in
+            ForEach(groups.indices, id: \.self) { i in
                 if i > 0 { Divider().frame(height: 16).padding(.horizontal, 2) }
-                ForEach(Self.order[i], id: \.self) { button($0) }
+                ForEach(groups[i], id: \.self) { button($0) }
             }
         }
         .padding(3)
@@ -135,9 +162,8 @@ struct StrokeEditor: View {
     }
 
     private func button(_ c: StrokeModel.Cell) -> some View {
-        let selected = c == cell, on = model.width(c) > 0
-        let value = on ? "\(NumericField.format(model.width(c), step: 0.25)) pt" : String(localized: "不画")
-        return Button { cell = c } label: {
+        let selected = c == selection, now = info(c), on = now.on
+        return Button { selection = c } label: {
             ZStack {
                 if c != .all {
                     RoundedRectangle(cornerRadius: 2.5).strokeBorder(.secondary, lineWidth: 1).opacity(0.35).frame(width: 14, height: 14)
@@ -150,7 +176,6 @@ struct StrokeEditor: View {
             }
             .frame(maxWidth: .infinity, minHeight: 28)
             .overlay(alignment: .bottom) {
-                // 有描边的位置下面点一个小圆点
                 if on, c != .all { Circle().fill(.tint).frame(width: 3.5, height: 3.5).padding(.bottom, 1.5) }
             }
             .background { if selected { RoundedRectangle(cornerRadius: 5).fill(.quaternary) } }
@@ -158,10 +183,37 @@ struct StrokeEditor: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(Text(verbatim: on && c.side != nil ? "\(c.title) · \(value) · \(Int(model.span(c)))%" : "\(c.title) · \(value)"))
-        .accessibilityLabel(c.title)
-        .accessibilityValue(value)
+        .help(Text(verbatim: "\(now.title) · \(now.detail)"))
+        .accessibilityLabel(now.title)
+        .accessibilityValue(now.value)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// 几条边各有一个数时用：一排图标选边，下面只放选中那条边的滑块
+struct SideSliders: View {
+    struct Side {
+        let cell: StrokeModel.Cell
+        let title: String
+        let on: Bool
+        let value: String
+    }
+
+    /// 用到时再读，外观改了只刷新这一组，不带着整张表单
+    let sides: () -> [Side]
+    let row: (Side) -> AnyView
+    @State private var picked: StrokeModel.Cell?
+
+    var body: some View {
+        let sides = self.sides()
+        if let now = sides.first(where: { $0.cell == picked }) ?? sides.first {
+            StrokeCellBar(groups: [sides.map(\.cell)], selection: Binding(get: { now.cell }, set: { picked = $0 })) { c in
+                let s = sides.first { $0.cell == c } ?? now
+                return StrokeCellBar.Info(title: s.title, on: s.on, value: s.value, detail: s.value)
+            }
+            // 换边就换一个新的输入框，免得没提交的数字写到另一条边上
+            row(now).id(now.cell)
+        }
     }
 }
 

@@ -301,8 +301,8 @@ public sealed partial class AppearanceViewModel
 
     public double PartSize
     {
-        get => Math.Round(PartNumber("size", 24));
-        set => SetPartNumber(PartSize, value, "size");
+        get => PartKind == ScenePartKind.Model ? Math.Round(PartNumber("size", 24)) : 24;
+        set => SetPartNumber(PartKind == ScenePartKind.Model ? PartSize : value, value, "size");
     }
 
     /// <summary>光环在画面里倾斜；模型前后倾。</summary>
@@ -338,17 +338,20 @@ public sealed partial class AppearanceViewModel
     public double PartScaleX
     {
         get => PartScale(0);
-        set => SetPartItem(PartScaleX, value, "size", 0, 0.01, 1, 1);
+        set => SetPartItem(PartScales ? PartScaleX : value, value, "size", 0, 0.01, 1, 1);
     }
 
     public double PartScaleY
     {
         get => PartScale(1);
-        set => SetPartItem(PartScaleY, value, "size", 1, 0.01, 1, 1);
+        set => SetPartItem(PartScales ? PartScaleY : value, value, "size", 1, 0.01, 1, 1);
     }
 
+    /// <summary>灯光和模型的 size 是另一回事，不能按百分比读写。</summary>
+    private bool PartScales => PartKind is ScenePartKind.Ring or ScenePartKind.Halo;
+
     private double PartScale(int index) =>
-        PartKind is ScenePartKind.Ring or ScenePartKind.Halo ? Math.Round(PartNumber("size", 1, index) * 100) : 100;
+        PartScales ? Math.Round(PartNumber("size", 1, index) * 100) : 100;
 
     /// <summary>光晕是固定大小，不随候选框变。</summary>
     public bool PartFixedSize

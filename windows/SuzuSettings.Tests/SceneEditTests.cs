@@ -96,6 +96,16 @@ public sealed class SceneEditTests : IDisposable
         vm.SelectedElementIndex = scene + 3;
         Assert.Equal(new CanvasTarget(CanvasElement.ScenePart, Gem), vm.Selected);
         Assert.Equal((ScenePartKind.Model, 30, 40), (vm.PartKind, vm.PartSize, vm.PartTurn));
+
+        // 灯光的 size 是发光面，不能当成模型大小或光环比例来读写
+        vm.SelectedElementIndex = scene + 1;
+        vm.PartLightWidth = 30;
+        Assert.Equal((ScenePartKind.Light, 24, 100), (vm.PartKind, vm.PartSize, vm.PartScaleX));
+        vm.PartSize = 50;
+        vm.PartScaleX = 150;
+        Assert.Equal(30, vm.PartLightWidth);
+
+        vm.SelectedElementIndex = scene + 3;
         vm.SceneExpanded = false;
         Assert.Equal("装饰", vm.ElementNames[scene + 1]);
         Assert.Equal(CanvasElement.Scene, vm.SelectedElement);

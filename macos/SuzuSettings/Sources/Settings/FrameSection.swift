@@ -49,10 +49,7 @@ extension AppearanceForm {
                                 .controlSize(.small)
                         }
                     }
-                    sliceRow(String(localized: "距顶部"), \.frameSliceTop)
-                    sliceRow(String(localized: "距右侧"), \.frameSliceRight)
-                    sliceRow(String(localized: "距底部"), \.frameSliceBottom)
-                    sliceRow(String(localized: "距左侧"), \.frameSliceLeft)
+                    sliceSides
                     Picker("边缘填充", selection: Binding(
                         get: { SkinFrameEdge(rawValue: options.frameEdge) ?? .tile },
                         set: { v in store.updateAppearance { $0.frameEdge = v.rawValue } }
@@ -233,6 +230,24 @@ extension AppearanceForm {
                                  set: { v in store.updatePart(piece) { $0[keyPath: key] = v } }),
                   range: FramePart.offsetRange, step: 0.5, unit: "pt", compact: true)
             .id("\(piece.rawValue)-\(title)")
+    }
+
+    /// 切片位置：图标选边，下面调这条边
+    private var sliceSides: some View {
+        let keys: [(cell: StrokeModel.Cell, title: String, key: WritableKeyPath<AppearanceSettings, Double>)] = [
+            (.top, String(localized: "距顶部"), \.frameSliceTop), (.right, String(localized: "距右侧"), \.frameSliceRight),
+            (.bottom, String(localized: "距底部"), \.frameSliceBottom), (.left, String(localized: "距左侧"), \.frameSliceLeft),
+        ]
+        return SideSliders(sides: {
+            let a = store.appearance
+            return keys.map { k in
+                let v = a[keyPath: k.key]
+                return SideSliders.Side(cell: k.cell, title: k.title, on: v > 0, value: "\(NumericField.format(v, step: 1)) px")
+            }
+        }) { side in
+            guard let k = keys.first(where: { $0.cell == side.cell }) else { return AnyView(EmptyView()) }
+            return AnyView(sliceRow(k.title, k.key))
+        }
     }
 
     private func sliceRow(_ title: String, _ kp: WritableKeyPath<AppearanceSettings, Double>) -> some View {
