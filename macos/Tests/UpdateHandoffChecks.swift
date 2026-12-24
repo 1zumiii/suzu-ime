@@ -25,6 +25,14 @@ enum UpdateHandoffChecks {
         try check(UpdateHandoff.Request(arguments: ["SuzuUpdater"] + request.arguments) == request, "Arguments round trip")
         try check(UpdateHandoff.Request(arguments: ["SuzuUpdater", "--package", "/a.pkg", "--app"]) == nil, "Incomplete arguments")
 
+        // 换新时留下的旧应用包：还在用的留着，别的进程留下的删掉
+        let kept = root.appendingPathComponent(".running")
+        for pid in ["31", "314"] { try fm.createDirectory(at: kept.appendingPathComponent("\(pid)/Suzu.app"), withIntermediateDirectories: true) }
+        RunningBundle.cleanup(in: root, executable: kept.path + "/314/Suzu.app/Contents/MacOS/Suzu")
+        try check(try fm.contentsOfDirectory(atPath: kept.path) == ["314"], "Keep the bundle in use")
+        RunningBundle.cleanup(in: root, executable: "/Applications/Suzu.app/Contents/MacOS/Suzu")
+        try check(try fm.contentsOfDirectory(atPath: kept.path).isEmpty, "Remove bundles left by other processes")
+
         let child = Process()
         child.executableURL = URL(fileURLWithPath: "/usr/bin/true")
         try child.run()

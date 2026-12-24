@@ -71,6 +71,7 @@ set(SUZU_FRONTEND_SOURCES
   SuzuInput/Sources/App/SyncLink.swift
   SuzuInput/Sources/App/SyncMacFinder.swift
   SuzuInput/Sources/App/Maintenance.swift
+  SuzuInput/Sources/App/RunningBundle.swift
   SuzuInput/Sources/Core/CoreBridge.swift
   SuzuInput/Sources/Core/CoreRuntime.swift
   SuzuInput/Sources/Core/SuzuCoreApi.c
@@ -406,6 +407,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
     Tests/MirrorChecks.swift
     Tests/SandboxCacheChecks.swift
     Tests/UpdateHandoffChecks.swift
+    SuzuInput/Sources/App/RunningBundle.swift
     Shared/Sources/UpdateHandoff.swift
     InputSourceTool/SandboxInputSourceCache.swift
     InputSourceTool/IndexPrebuilder.swift

@@ -81,6 +81,7 @@ enum Frontend {
         UpdateNotifier.shared.start(userDataDir: support)
         UserDictControlServer.shared.start(userDataDir: support, handler: answer)
         CoreSwap.start(info: info, rollback: rollback)
+        RunningBundle.cleanup(in: support)
         return true
     }
 

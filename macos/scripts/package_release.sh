@@ -101,10 +101,10 @@ for bin in "${DYLIBS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app" "$STAG
 done
 echo "TeamIdentifier 校验通过：$APP_TEAM"
 
-# 两个组件包的脚本。stop_or_swap.sh 与开发安装脚本共用，pkg_location.sh 判断装在哪个位置、以哪个用户执行
+# 两个组件包的脚本。keep_running.sh、stop_or_swap.sh 与开发安装脚本共用，pkg_location.sh 判断装在哪个位置、以哪个用户执行
 cp "$SCRIPT_DIR/pkg_preinstall.sh" "$OUT_DIR/scripts/preinstall"
 cp "$SCRIPT_DIR/pkg_postinstall.sh" "$OUT_DIR/scripts/postinstall"
-cp "$SCRIPT_DIR/pkg_location.sh" "$SCRIPT_DIR/stop_or_swap.sh" "$OUT_DIR/scripts/"
+cp "$SCRIPT_DIR/pkg_location.sh" "$SCRIPT_DIR/keep_running.sh" "$SCRIPT_DIR/stop_or_swap.sh" "$OUT_DIR/scripts/"
 
 PKG_ID="izumiii.suzu.inputmethod.Suzu.pkg"
 

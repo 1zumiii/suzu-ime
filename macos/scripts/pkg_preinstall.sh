@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
+# 安装包本体的 preinstall：给正在运行的进程留住旧应用包，再由安装器写入新版。
 # 另一个位置已经有 Suzu.app 时说明原因并停下，这时还没有写入任何文件。
 # 选位置那一步拦不住：Distribution 的 volume-check 拿到的目标总是 /，分不出用户选了哪一项。
 # 不替用户换位置：系统的输入法进程、沙盒应用的缓存和已打开的应用都记着旧位置，换了会打不了字，要注销才恢复。
 DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$DIR/pkg_location.sh" || exit 0
-[[ -d "$OTHER" ]] || exit 0
+if [[ ! -d "$OTHER" ]]; then
+  run /bin/bash -s -- "$APP" < "$DIR/keep_running.sh" || true
+  exit 0
+fi
 
 if [[ "$OTHER" == "$SYSTEM_APP" ]]; then
   PLACE="为所有用户安装"

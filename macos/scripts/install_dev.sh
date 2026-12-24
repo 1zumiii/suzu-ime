@@ -80,6 +80,7 @@ sign_target "$STAGE_APP"
 codesign --verify --deep --strict "$STAGE_APP"
 
 echo "[3/4] 原子换入 $DST_APP ..."
+"$SCRIPT_DIR/keep_running.sh" "$DST_APP"
 if [[ -d "$DST_APP" ]]; then
   mv "$DST_APP" "$BACKUP_APP"
 fi
