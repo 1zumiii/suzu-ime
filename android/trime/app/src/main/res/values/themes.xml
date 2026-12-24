@@ -50,6 +50,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <item name="bottomSheetDialogTheme">@style/ThemeOverlay.Trime.BottomSheetDialog</item>
         <item name="suzuCardColor">@color/m3_card</item>
         <item name="suzuCardStroke">@android:color/transparent</item>
+        <item name="suzuSectionColor">?attr/colorPrimary</item>
     </style>
 
     <!-- 组合推理（Pleroma）开启时的设置界面：布局不变，只换配色。活动会同时强制深色 -->
@@ -87,6 +88,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <item name="colorOnBackground">@color/pleroma_onSurface</item>
         <item name="suzuCardColor">@color/pleroma_card</item>
         <item name="suzuCardStroke">@color/pleroma_listCardStroke</item>
+        <item name="suzuSectionColor">@color/pleroma_onSurface</item>
     </style>
 
     <!-- 对话框：确认按钮用实心按钮 -->

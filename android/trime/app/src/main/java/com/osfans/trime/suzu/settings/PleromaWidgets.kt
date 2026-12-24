@@ -68,26 +68,27 @@ class InferenceModePreference(
         root.clipToPadding = !pleroma
         root.setPadding(ctx.dpx(16), ctx.dpx(8), ctx.dpx(16), ctx.dpx(8))
         root.addView(ctx.inferenceModeToggle(labels, selected, fusedIcon, onPick),
-                     FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.inferenceToggleHeight()))
+                     FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.inferenceToggleHeight(fusedIcon)))
     }
 }
 
-/** 推理方式切换胶囊的高度 */
-fun Context.inferenceToggleHeight() = dpx(54)
+/** 推理方式切换胶囊的高度；普通的分栏切换矮一些 */
+fun Context.inferenceToggleHeight(capsule: Boolean = true) = dpx(if (capsule) 54 else 46)
 
-/** 推理方式切换胶囊：模型页顶部和引导页共用。第二段是组合推理，带交叠圆环标识 */
+/** 推理方式切换胶囊：模型页顶部和引导页共用，第二段是组合推理，带交叠圆环标识。[fusedIcon] 为 false 时是普通的分栏切换 */
 fun Context.inferenceModeToggle(labels: List<CharSequence>, selected: Int, fusedIcon: Boolean = true, onPick: (Int) -> Unit): View {
     val ctx = this
     val density = ctx.resources.displayMetrics.density
     val pleroma = PleromaTheme.active()
-    val h = ctx.inferenceToggleHeight()
+    val h = ctx.inferenceToggleHeight(fusedIcon)
+    val radius = if (pleroma && !fusedIcon) ctx.dpx(11).toFloat() else h / 2f
     val pad = if (pleroma) ctx.dpx(3) else ctx.dpx(4)
     val row = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         clipChildren = !pleroma
         clipToPadding = !pleroma
         background = if (pleroma) {
-            InferenceToggleTrackDrawable(density)
+            ToggleTrackDrawable(density, radius)
         } else {
             pill(ctx.themeColor(R.attr.suzuCardColor), h / 2f)
         }
@@ -96,7 +97,7 @@ fun Context.inferenceModeToggle(labels: List<CharSequence>, selected: Int, fused
     labels.forEachIndexed { i, label ->
         val on = i == selected
         val fg = if (pleroma) {
-            if (on) 0xFFF5F1FF.toInt() else 0xFFB4ACCE.toInt()
+            if (on) 0xFFFFFFFF.toInt() else ctx.themeColor(MR.attr.colorOnSurfaceVariant)
         } else {
             ctx.themeColor(if (on) MR.attr.colorOnPrimaryContainer else MR.attr.colorOnSurfaceVariant)
         }
@@ -108,17 +109,18 @@ fun Context.inferenceModeToggle(labels: List<CharSequence>, selected: Int, fused
             isFocusable = true
             contentDescription = label
             if (on) {
-                background = if (pleroma) {
-                    InferenceToggleSelectedDrawable(density)
-                } else {
-                    pill(ctx.themeColor(MR.attr.colorPrimaryContainer), h / 2f)
+                background = when {
+                    !pleroma -> pill(ctx.themeColor(MR.attr.colorPrimaryContainer), h / 2f)
+                    !fusedIcon -> pill(ctx.themeColor(androidx.appcompat.R.attr.colorPrimary), radius - pad)
+                    i == InferenceModePreference.FUSED -> FusedToggleDrawable(density)
+                    else -> pill(0x29FFFFFF, h / 2f)
                 }
             } else {
                 val ripple = if (pleroma) 0x24DFD4FF else ctx.themeColor(android.R.attr.colorControlHighlight)
                 background = RippleDrawable(
                     ColorStateList.valueOf(ripple),
                     null,
-                    pill(0xFFFFFFFF.toInt(), h / 2f),
+                    pill(0xFFFFFFFF.toInt(), if (radius < h / 2f) radius - pad else h / 2f),
                 )
                 setOnClickListener { onPick(i) }
             }
@@ -201,7 +203,7 @@ class PleromaCardPreference(
         (holder.findViewById(R.id.pleroma_card_right) as TextView).text = right
         (holder.findViewById(R.id.pleroma_card_weight) as LinearProgressIndicator).apply {
             setIndicatorColor(ctx.getColor(R.color.pleroma_primary))
-            trackColor = (ctx.getColor(R.color.pleroma_aeon) and 0x00FFFFFF) or 0x66000000
+            trackColor = ctx.getColor(R.color.pleroma_track)
             progress = weightA
         }
         (holder.findViewById(R.id.pleroma_card_action) as TextView).apply {

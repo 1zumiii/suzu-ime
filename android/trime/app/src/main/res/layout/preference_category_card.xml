@@ -17,7 +17,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:textAppearance="?attr/textAppearanceTitleSmall"
-        android:textColor="?attr/colorPrimary"
+        android:textColor="?attr/suzuSectionColor"
         android:textStyle="bold" />
     <TextView
         android:id="@android:id/summary"

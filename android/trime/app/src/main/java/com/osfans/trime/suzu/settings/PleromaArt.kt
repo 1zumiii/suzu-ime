@@ -13,6 +13,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
@@ -148,7 +149,7 @@ class PartnerModelIconDrawable(color: Int, size: Int) : LineIconDrawable(color, 
 }
 
 /**
- * 组合卡片背景：深紫灰底色上，三条极细圆弧在右上偏右的交汇点构成“朔望日食”光效。
+ * 组合卡片背景：中性深灰底色上，三条极细圆弧在右上偏右的交汇点构成“朔望日食”光效。
  * 背后两段细弧与暖香槟金日冕光晕被前景主天体暗色剪影自然遮挡，只在天体边缘上方透出柔和晕光；
  * 前景弧线在交汇点呈奶白香槟金高光，向两侧平滑过渡为幽微淡紫灰并完全隐入暗部，不干扰左侧文字阅读。
  * 三个圆均以交汇点为锚点按卡片高度定半径，不同屏幕与宽高比下交汇关系始终严丝合缝。
@@ -186,14 +187,14 @@ class PleromaCardDrawable(
         val w = rect.width()
         val h = rect.height()
 
-        // 1. 底色：与深靛紫背景和谐统一的深靛暮紫渐变，右上叠一层淡紫提亮
+        // 1. 底色：与其他卡片相同的中性深灰，右上叠一层淡紫提亮
         fill.shader = LinearGradient(
             l,
             t,
             l + w * 0.18f,
             t + h,
-            intArrayOf(0xFF1F1C36.toInt(), 0xFF262242.toInt(), 0xFF352E56.toInt()),
-            floatArrayOf(0f, 0.52f, 1f),
+            intArrayOf(start, end),
+            null,
             Shader.TileMode.CLAMP,
         )
         canvas.drawRoundRect(rect, radius, radius, fill)
@@ -207,7 +208,7 @@ class PleromaCardDrawable(
             l + w * 0.84f,
             t + h * 0.16f,
             h * 0.88f,
-            intArrayOf(0x66403763, 0x00403763),
+            intArrayOf(0x3D6A55B8, 0x006A55B8),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP,
         )
@@ -295,7 +296,7 @@ class PleromaCardDrawable(
             fx - h * 0.06f,
             fy + h * 0.14f,
             h * 0.62f,
-            intArrayOf(0xF0201C36.toInt(), 0xCC24203D.toInt(), 0x592C2748, 0x00342E54),
+            intArrayOf(0xF02B2A33.toInt(), 0xCC2C2B34.toInt(), 0x592E2C37, 0x0032303C),
             floatArrayOf(0f, 0.40f, 0.75f, 1f),
             Shader.TileMode.CLAMP,
         )
@@ -422,239 +423,27 @@ class PleromaCardDrawable(
     override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
-/**
- * Pleroma 主题的页面背景，铺在窗口上，不随列表滚动：
- * 深靛紫色底，叠加柔和的靛紫层次雾光与若隐若现的大尺度几何圆弧纹理；
- * 底部以一抹极克制的双弧暖香槟金微光与顶部 Syzygy 卡片遥相呼应，让整个页面的层次自然来自背景。
- */
-class PleromaPageDrawable(ctx: Context) : Drawable() {
-    private val density = ctx.resources.displayMetrics.density
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { isDither = true }
-    private val haze = Paint(Paint.ANTI_ALIAS_FLAG).apply { isDither = true }
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val shadowClip = Path()
-    private val matrix = android.graphics.Matrix()
-
-    override fun draw(canvas: Canvas) {
-        val b = bounds
-        if (b.isEmpty) return
-        val w = b.width().toFloat()
-        val h = b.height().toFloat()
-        val l = b.left.toFloat()
-        val t = b.top.toFloat()
-
-        // 1. 深靛紫底色渐变
-        fill.shader = LinearGradient(
-            l,
-            t,
-            l,
-            t + h,
-            intArrayOf(0xFF111022.toInt(), 0xFF16152F.toInt(), 0xFF191734.toInt(), 0xFF15142C.toInt()),
-            floatArrayOf(0f, 0.35f, 0.72f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(b, fill)
-
-        // 2. 柔和的靛紫空间雾光：让前景微透明哑光卡片自然浮出层次
-        haze.shader = RadialGradient(
-            l + w * 0.88f,
-            t + h * 0.14f,
-            w * 0.95f,
-            intArrayOf(0x6B2F2A56, 0x002F2A56),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(b, haze)
-
-        haze.shader = RadialGradient(
-            l + w * 0.08f,
-            t + h * 0.48f,
-            w * 0.85f,
-            intArrayOf(0x75282452, 0x00282452),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(b, haze)
-
-        haze.shader = RadialGradient(
-            l + w * 0.12f,
-            t + h * 0.84f,
-            w * 0.95f,
-            intArrayOf(0x85373162.toInt(), 0x2E252147, 0x00191734),
-            floatArrayOf(0f, 0.50f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(b, haze)
-
-        haze.shader = RadialGradient(
-            l + w * 0.52f,
-            t + h * 0.72f,
-            w * 0.65f,
-            intArrayOf(0x383B3468, 0x003B3468),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(b, haze)
-
-        // 3. 若隐若现的大尺度几何圆弧纹理（穿过半透明卡片背后，提供通透纵深）
-        line.shader = null
-        line.strokeWidth = density * 0.75f
-        line.color = 0x1CB8AEEC
-        canvas.drawCircle(l + w * 0.62f, t + h * 0.32f, w * 0.58f, line)
-
-        line.color = 0x179E95D8
-        canvas.drawCircle(l + w * 1.15f, t + h * 0.56f, w * 1.18f, line)
-
-        line.color = 0x14A69CE0
-        canvas.drawCircle(l - w * 0.42f, t + h * 0.76f, w * 1.05f, line)
-
-        // 4. 底部双弧日食微光呼应（极克制，避免抢前景控件的戏）
-        val bfx = l + w * 0.46f
-        val bfy = t + h * 0.93f
-        val br1 = w * 1.42f
-        val bang1Deg = -110f
-        val bang1 = Math.toRadians(bang1Deg.toDouble())
-        val bc1x = bfx - br1 * kotlin.math.cos(bang1).toFloat()
-        val bc1y = bfy - br1 * kotlin.math.sin(bang1).toFloat()
-
-        val br2 = w * 0.74f
-        val bang2Deg = -76f
-        val bang2 = Math.toRadians(bang2Deg.toDouble())
-        val bc2x = bfx - br2 * kotlin.math.cos(bang2).toFloat()
-        val bc2y = bfy - br2 * kotlin.math.sin(bang2).toFloat()
-
-        // 底部交点背后的微弱暖晕
-        haze.shader = RadialGradient(
-            bfx,
-            bfy - density * 4f,
-            w * 0.34f,
-            intArrayOf(0x38D4A282, 0x147B5E78, 0x00181632),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(b, haze)
-
-        // 底部背景淡弧
-        line.strokeWidth = density * 0.7f
-        line.shader = pageArcSweep(bc2x, bc2y, bang2Deg, 52f, 30f, 0x38A89EDB, 0x1CA89EDB, 0x00A89EDB)
-        canvas.drawCircle(bc2x, bc2y, br2, line)
-
-        // 底部主弧暗部剪影遮挡下半光晕
-        canvas.save()
-        shadowClip.reset()
-        shadowClip.addCircle(bc1x, bc1y, br1, Path.Direction.CW)
-        canvas.clipPath(shadowClip)
-        haze.shader = RadialGradient(
-            bfx,
-            bfy + density * 24f,
-            w * 0.65f,
-            intArrayOf(0xD9141228.toInt(), 0x7316142C, 0x0016142C),
-            floatArrayOf(0f, 0.5f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(b, haze)
-        canvas.restore()
-
-        // 底部主弧暖香槟金细边高光
-        line.strokeWidth = density * 2.6f
-        line.shader = pageArcSweep(bc1x, bc1y, bang1Deg, 26f, 24f, 0x3DE8B48A, 0x14E8B48A, 0x00E8B48A)
-        canvas.drawCircle(bc1x, bc1y, br1, line)
-
-        line.strokeWidth = density * 0.85f
-        line.shader = pageArcSweep(bc1x, bc1y, bang1Deg, 36f, 36f, 0xE0FFE6CA.toInt(), 0x70C6A8B8, 0x1A8E86B8)
-        canvas.drawCircle(bc1x, bc1y, br1, line)
-    }
-
-    private fun pageArcSweep(
-        cx: Float,
-        cy: Float,
-        peakDeg: Float,
-        spreadLeft: Float,
-        spreadRight: Float,
-        peakColor: Int,
-        midColor: Int,
-        tailColor: Int,
-    ): Shader {
-        val fl = spreadLeft / 360f
-        val fr = spreadRight / 360f
-        val transparent = tailColor and 0x00FFFFFF
-        val g = android.graphics.SweepGradient(
-            cx,
-            cy,
-            intArrayOf(
-                transparent,
-                transparent,
-                tailColor,
-                midColor,
-                peakColor,
-                midColor,
-                tailColor,
-                transparent,
-                transparent,
-            ),
-            floatArrayOf(
-                0f,
-                (0.5f - fl).coerceAtLeast(0.001f),
-                0.5f - fl * 0.55f,
-                0.5f - fl * 0.22f,
-                0.5f,
-                0.5f + fr * 0.22f,
-                0.5f + fr * 0.55f,
-                (0.5f + fr).coerceAtMost(0.999f),
-                1f,
-            ),
-        )
-        matrix.setRotate(peakDeg - 180f, cx, cy)
-        g.setLocalMatrix(matrix)
-        return g
-    }
-
-    override fun setAlpha(alpha: Int) {
-        fill.alpha = alpha
-    }
-
-    override fun setColorFilter(colorFilter: ColorFilter?) {
-        fill.colorFilter = colorFilter
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun getOpacity() = PixelFormat.OPAQUE
-}
-
-/**
- * Pleroma 主题下推理方式切换按钮的外层胶囊轨道：深靛紫微透明哑光材质 + 克制淡紫细边。
- */
-class InferenceToggleTrackDrawable(
+/** 切换控件的外层轨道：微亮的哑光底和细边，与桌面端一致 */
+class ToggleTrackDrawable(
     private val density: Float,
+    private val radius: Float,
 ) : Drawable() {
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = 0xB81E1D36.toInt()
-    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x14FFFFFF }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = 0x2EA69CD8
+        color = 0x1FFFFFFF
     }
     private val rect = RectF()
 
     override fun draw(canvas: Canvas) {
-        val b = bounds
-        if (b.isEmpty) return
-        rect.set(b)
-        val r = rect.height() / 2f
-        canvas.drawRoundRect(rect, r, r, fill)
+        rect.set(bounds)
+        canvas.drawRoundRect(rect, radius, radius, fill)
         stroke.strokeWidth = density
-        val inset = density / 2f
-        rect.inset(inset, inset)
-        canvas.drawRoundRect(rect, r - inset, r - inset, stroke)
+        rect.inset(density / 2f, density / 2f)
+        canvas.drawRoundRect(rect, radius - density / 2f, radius - density / 2f, stroke)
     }
 
-    override fun setAlpha(alpha: Int) {
-        fill.alpha = alpha
-    }
+    override fun setAlpha(alpha: Int) = Unit
 
     override fun setColorFilter(colorFilter: ColorFilter?) {
         fill.colorFilter = colorFilter
@@ -664,68 +453,42 @@ class InferenceToggleTrackDrawable(
     override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
-/**
- * Pleroma 主题下推理方式切换按钮的选中段胶囊：轻盈柔散的紫色光晕 + 微透明暮紫渐变 + 柔和淡紫边线。
- */
-class InferenceToggleSelectedDrawable(
+/** 选中“联合推理”的胶囊：自上而下的紫色渐变、浅色细边和一圈柔光，与桌面端一致 */
+class FusedToggleDrawable(
     private val density: Float,
 ) : Drawable() {
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        isDither = true
-    }
-    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { isDither = true }
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
+        color = 0x61FFFFFF
     }
     private val rect = RectF()
 
-    override fun draw(canvas: Canvas) {
-        val b = bounds
-        if (b.isEmpty) return
-        rect.set(b)
-        val r = rect.height() / 2f
-
-        // 1. 轻盈柔散的紫色外光晕（多级低透明度过渡，边缘无硬阶梯）
-        val glowLayers = arrayOf(
-            floatArrayOf(10f, 0x08.toFloat()),
-            floatArrayOf(7f, 0x0F.toFloat()),
-            floatArrayOf(4.5f, 0x17.toFloat()),
-            floatArrayOf(2.4f, 0x20.toFloat()),
+    override fun onBoundsChange(bounds: Rect) {
+        fill.shader = LinearGradient(
+            0f,
+            bounds.top.toFloat(),
+            0f,
+            bounds.bottom.toFloat(),
+            0xFF9B7BF7.toInt(),
+            0xFF613BC7.toInt(),
+            Shader.TileMode.CLAMP,
         )
-        for (layer in glowLayers) {
-            glow.color = withAlpha(0xA892F2, layer[1].toInt())
-            glow.strokeWidth = density * layer[0]
+    }
+
+    override fun draw(canvas: Canvas) {
+        rect.set(bounds)
+        val r = rect.height() / 2f
+        for (i in GLOW.indices step 2) {
+            glow.color = withAlpha(0x9B7BF7, GLOW[i + 1])
+            glow.strokeWidth = density * GLOW[i]
             canvas.drawRoundRect(rect, r, r, glow)
         }
-
-        // 2. 微透明暮紫柔和渐变填充（通透不死板）
-        fill.shader = LinearGradient(
-            rect.left,
-            rect.top,
-            rect.left,
-            rect.bottom,
-            intArrayOf(0xB85F5094.toInt(), 0xA842376E.toInt(), 0xB44E4382.toInt()),
-            floatArrayOf(0f, 0.50f, 1f),
-            Shader.TileMode.CLAMP,
-        )
         canvas.drawRoundRect(rect, r, r, fill)
-
-        // 3. 柔和渐变的淡紫细描边（上微亮、下更淡，不生硬）
-        rim.strokeWidth = density
+        rim.strokeWidth = density * 0.8f
         val inset = rim.strokeWidth / 2f
         rect.inset(inset, inset)
-        rim.shader = LinearGradient(
-            rect.left,
-            rect.top,
-            rect.left,
-            rect.bottom,
-            intArrayOf(0x88E2D8FF.toInt(), 0x4CB8ABE8, 0x68D2C6FA),
-            floatArrayOf(0f, 0.5f, 1f),
-            Shader.TileMode.CLAMP,
-        )
         canvas.drawRoundRect(rect, r - inset, r - inset, rim)
     }
 
@@ -739,4 +502,9 @@ class InferenceToggleSelectedDrawable(
 
     @Deprecated("Deprecated in Java")
     override fun getOpacity() = PixelFormat.TRANSLUCENT
+
+    private companion object {
+        /** 由宽到窄的描边宽度（dp）与不透明度，叠出柔光 */
+        val GLOW = intArrayOf(10, 14, 7, 22, 4, 34)
+    }
 }

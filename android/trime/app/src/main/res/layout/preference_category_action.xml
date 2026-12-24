@@ -19,7 +19,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:textAppearance="?attr/textAppearanceTitleSmall"
-        android:textColor="?attr/colorPrimary"
+        android:textColor="?attr/suzuSectionColor"
         android:textStyle="bold" />
     <FrameLayout
         android:id="@+id/category_badge"
