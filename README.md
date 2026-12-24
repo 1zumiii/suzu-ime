@@ -10,7 +10,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/fangcun-hero.gif" width="395" alt="方寸绘境：樱下小憩、奶油画室与星夜初雪外观预览">
+  <img src="docs/fangcun-alchemy.webp" width="600" alt="方寸绘境外观“炼金工坊”：换选时药液流进新选中的候选，文字随液面变色"><br>
+  不必让灵感与创意局限于贴图。<br>
+  <sub>由方寸绘境自研引擎实时渲染 · 浸染功能将于下个版本上线</sub>
 </p>
 
 Suzu 是开源的本地 AI 拼音输入法，支持 Android、macOS 与 Windows。通过语言模型理解输入语境，让简拼、整句输入和候选排序更加智能。
@@ -48,8 +50,7 @@ Suzu 通过 **Syzygy 联合推理**，将通用模型与基于自研 DiffLM V2 �
 </p>
 
 <p align="center">
-  <sub>五套场景预设，也可自由搭配模型与权重。</sub><br>
-  <sub>（图中的万象因与同事不和，<a href="EPITAPH.md">已被开除</a>。）</sub><br>
+  <sub>五套场景预设，也可自由搭配模型与权重。（图中的万象因与同事不和，<a href="EPITAPH.md">已被开除</a>。）</sub><br>
   <sub><i>另有一位未被列入名册的 Aeon，名为 Sige。祂本为言语而生，最终却归于沉默。</i></sub>
 </p>
 
