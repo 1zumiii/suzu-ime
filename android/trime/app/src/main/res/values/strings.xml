@@ -917,7 +917,7 @@
     <string name="suzu_personal_words">Personal Vocabulary</string>
     <string name="suzu_learned_tab_auto">Learned</string>
     <string name="suzu_learned_switch">Learn words automatically</string>
-    <string name="suzu_learned_switch_summary">Learns the phrases you often type, so text you used to enter in pieces can be typed in one go. Learned words stay on this device.</string>
+    <string name="suzu_learned_switch_summary">Remembers words you often type together. Stays on this device.</string>
     <string name="suzu_learned_words">Learned words</string>
     <string name="suzu_learned_manage">View and manage words</string>
     <string name="suzu_learned_count_today">Today</string>

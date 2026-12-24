@@ -916,7 +916,7 @@
     <string name="suzu_personal_words">个人词汇系统</string>
     <string name="suzu_learned_tab_auto">自动学习</string>
     <string name="suzu_learned_switch">动态个人词汇系统</string>
-    <string name="suzu_learned_switch_summary">自动学习你的常用表达与输入习惯，让原本需要分段输入的内容也能一次打出。学习数据仅保存在本机。</string>
+    <string name="suzu_learned_switch_summary">自动记住常连着打的词，仅存本机。</string>
     <string name="suzu_learned_words">已学习词汇</string>
     <string name="suzu_learned_manage">查看与管理词汇</string>
     <string name="suzu_learned_count_today">今天学习次数</string>

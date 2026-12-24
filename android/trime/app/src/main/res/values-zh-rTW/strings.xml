@@ -907,7 +907,7 @@
     <string name="suzu_personal_words">個人詞彙系統</string>
     <string name="suzu_learned_tab_auto">自動學習</string>
     <string name="suzu_learned_switch">動態個人詞彙系統</string>
-    <string name="suzu_learned_switch_summary">自動學習你的常用表達與輸入習慣，讓原本需要分段輸入的內容也能一次打出。學習資料僅儲存在本機。</string>
+    <string name="suzu_learned_switch_summary">自動記住常連著打的詞，僅存本機。</string>
     <string name="suzu_learned_words">已學習詞彙</string>
     <string name="suzu_learned_manage">檢視與管理詞彙</string>
     <string name="suzu_learned_count_today">今天學習次數</string>
