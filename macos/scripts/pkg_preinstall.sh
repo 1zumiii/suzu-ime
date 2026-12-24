@@ -6,6 +6,7 @@
 DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$DIR/pkg_location.sh" || exit 0
 if [[ ! -d "$OTHER" ]]; then
+  /bin/rm -rf "$STAGE"   # 上次没装完留下的
   run /bin/bash -s -- "$APP" < "$DIR/keep_running.sh" || true
   exit 0
 fi

@@ -6,6 +6,7 @@
 // macOS 26.5 起 TISEnableInputSource 对输入模式返回 noErr 却不写启用列表（rime/squirrel#1212），这里如实记录结果。
 // 安装包不下载模型。首次安装结束时打开设置引导，由引导完成添加输入法、辅助功能和下载模型。
 // prebuild-index 在换上新版之前建好它的词库索引（见 IndexPrebuilder）。
+// replace 把工具所在的 Suzu.app 换到目标位置，和旧的一步互换，中间没有空档（见 BundleReplacer）。
 // install-launcher 把设置启动器复制到 /Applications（不可写时用 ~/Applications），没有输入框聚焦时也能从 Spotlight 打开设置。
 import Carbon
 import CoreServices
@@ -24,8 +25,9 @@ enum InstallerTasks {
         case "select-if-requested": return InputSourceInstaller().selectIfRequestedByInstaller() ? 0 : 1
         case "install-launcher": return LauncherInstaller().install()
         case "prebuild-index": return prebuildIndex()
+        case "replace" where arguments.count == 2: return BundleReplacer.replace(arguments[1])
         default:
-            fputs("用法：suzu-input-source install | finish | enabled | select-if-requested | install-launcher | prebuild-index\n", stderr)
+            fputs("用法：suzu-input-source install | finish | enabled | select-if-requested | install-launcher | prebuild-index | replace <Suzu.app>\n", stderr)
             return 2
         }
     }
@@ -241,6 +243,26 @@ struct InputSourceInstaller {
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
         return condition()
+    }
+}
+
+// MARK: - 换入新版
+
+/// 系统安装器升级时先删旧包再放新包，中间有一秒多 Suzu 不在原处。这时只要有程序读输入法列表，
+/// 系统就把 Suzu 从菜单栏的显示名单里去掉，放回来也不补：菜单里没有 Suzu 和 ABC，要移除再添加才恢复。
+/// 所以安装包把新版放在旁边，由这里和旧版互换。
+enum BundleReplacer {
+    static func replace(_ target: String) -> Int32 {
+        let source = InputSourceInstaller().bundleURL.path, fm = FileManager.default
+        try? fm.createDirectory(atPath: (target as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        let upgrade = fm.fileExists(atPath: target)
+        guard renamex_np(source, target, UInt32(upgrade ? RENAME_SWAP : RENAME_EXCL)) == 0 else {
+            InstallerTasks.log("could not replace \(target): \(String(cString: strerror(errno)))")
+            return 1
+        }
+        if upgrade { try? fm.removeItem(atPath: source) }   // 互换后这里是旧版
+        InstallerTasks.log("\(upgrade ? "replaced" : "placed") \(target)")
+        return 0
     }
 }
 

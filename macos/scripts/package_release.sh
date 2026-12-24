@@ -120,10 +120,17 @@ pkgbuild --nopayload --scripts "$FINISH_SCRIPTS" --identifier "$PKG_ID.finish" -
 COMPONENT_PKG="$OUT_DIR/components/Suzu-component.pkg"
 PKG_PATH="$OUT_DIR/Suzu-${VERSION}.pkg"
 echo "[4/5] 生成安装包：${PKG_PATH}..."
-# 选“仅为我安装”时，安装位置按用户家目录解析：/Library/Input Methods 落到 ~/Library/Input Methods
+# 装到临时位置，由 postinstall 换入 Input Methods（原因见 suzu-input-source 的 BundleReplacer）。
+# 选“仅为我安装”时，安装位置按用户家目录解析：/Library 落到 ~/Library
+# 不许重定位，否则安装器会按包 ID 找到已装的 Suzu.app，直接覆盖它
+BUNDLES="$OUT_DIR/components/bundles.plist"
+pkgbuild --analyze --root "$OUT_DIR/payload" "$BUNDLES" >/dev/null
+plutil -replace 0.BundleIsRelocatable -bool NO "$BUNDLES"
+plutil -replace 0.BundleIsVersionChecked -bool NO "$BUNDLES"
 pkgbuild \
-  --component "$STAGED_APP" \
-  --install-location "/Library/Input Methods" \
+  --root "$OUT_DIR/payload" \
+  --component-plist "$BUNDLES" \
+  --install-location "/Library/Application Support/SuzuInstaller" \
   --scripts "$OUT_DIR/scripts" \
   --identifier "$PKG_ID" \
   --version "$VERSION" \

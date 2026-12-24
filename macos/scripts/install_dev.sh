@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Suzu macOS 客户端开发期安装脚本：
 # 1. 优先使用固定本地开发证书签名（避免 ad-hoc 重签改变 cdhash 导致辅助功能 AX 授权失效）；
-# 2. 同目录原子换包（ditto -> .Suzu.app.new -> 签名校验 -> mv 换入 Suzu.app）；
+# 2. 同目录原子换包（ditto -> .Suzu.app.new -> 签名校验 -> 与旧包互换）；
 # 3. 与正式版 postinstall 共用 stop_or_swap.sh：进程能在进程内换新就不结束；否则结束进程，由系统按需拉起。
 #    不切换输入源：跨进程 TISSelectInputSource 从键盘布局切入输入法会让 IMK 停止送键（rime/squirrel#1162）。
 #
@@ -18,7 +18,6 @@ SRC_APP="${1:-$REPO_ROOT/tmp/build-macos/Suzu.app}"
 DST_DIR="$HOME/Library/Input Methods"
 DST_APP="$DST_DIR/Suzu.app"
 STAGE_APP="$DST_DIR/.Suzu.app.new"
-BACKUP_APP="$DST_DIR/.Suzu.app.old"
 DEFAULT_CERT="Suzu Local Dev Signing"
 
 if [[ -d "/Library/Input Methods/Suzu.app" ]]; then
@@ -54,7 +53,7 @@ if [[ -z "$SIGN_ID" ]]; then
 fi
 
 mkdir -p "$DST_DIR"
-rm -rf "$STAGE_APP" "$BACKUP_APP"
+rm -rf "$STAGE_APP"
 
 echo "[1/4] 暂存应用包到 $STAGE_APP ..."
 ditto "$SRC_APP" "$STAGE_APP"
@@ -81,18 +80,8 @@ codesign --verify --deep --strict "$STAGE_APP"
 
 echo "[3/4] 原子换入 $DST_APP ..."
 "$SCRIPT_DIR/keep_running.sh" "$DST_APP"
-if [[ -d "$DST_APP" ]]; then
-  mv "$DST_APP" "$BACKUP_APP"
-fi
-
-if ! mv "$STAGE_APP" "$DST_APP"; then
-  echo "错误：换入失败，正在回滚旧包 ..." >&2
-  if [[ -d "$BACKUP_APP" ]]; then
-    mv "$BACKUP_APP" "$DST_APP"
-  fi
-  exit 1
-fi
-rm -rf "$BACKUP_APP"
+# 与正式版 postinstall 相同：和旧包一步互换，失败时旧包原样不动
+"$STAGE_APP/Contents/Helpers/suzu-input-source" replace "$DST_APP"
 
 echo "[4/4] 在进程内换新或结束旧进程（不切换输入源，不手动 open）..."
 killall SuzuSettings 2>/dev/null || true

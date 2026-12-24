@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # 安装包本体的 postinstall
 DIR="$(cd "$(dirname "$0")" && pwd)"
-source "$DIR/pkg_location.sh" || { echo "Suzu installer: 没有登录的用户，跳过注册"; exit 0; }
+source "$DIR/pkg_location.sh"; LOGGED_IN=$?
+
+# 换入新版。不直接装到 APP：安装器会先删旧的再放新的，见 suzu-input-source 的 BundleReplacer
+"$STAGE/Suzu.app/Contents/Helpers/suzu-input-source" replace "$APP" || { /bin/rm -rf "$STAGE"; exit 1; }
+/bin/rm -rf "$STAGE"
+[[ "$LOGGED_IN" == 0 ]] || { echo "Suzu installer: 没有登录的用户，跳过注册"; exit 0; }
 
 # 旧版还在运行时先建好新版的词库索引，建不成也照常安装
 run "$TOOL" prebuild-index || true
