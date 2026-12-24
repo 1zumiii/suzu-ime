@@ -8,7 +8,7 @@ IN MEMORIAM
 
 ---
 
-## 🪦 Lua
+### 🪦 Lua
 
 <sub>曾经的候选处理层 · 1.3.0 退役</sub>
 
@@ -18,7 +18,7 @@ IN MEMORIAM
 
 ---
 
-## 🪦 librime
+### 🪦 librime
 
 <sub>曾经的输入引擎 · 3.0.0 退役</sub>
 
@@ -28,7 +28,7 @@ IN MEMORIAM
 
 ---
 
-## 🪦 万象语法模型
+### 🪦 万象语法模型
 
 <sub>398 MB 的旧日荣光 · 3.2.0 退役</sub>
 
@@ -38,7 +38,7 @@ IN MEMORIAM
 
 ---
 
-## 🪦 局域网同步
+### 🪦 局域网同步
 
 <sub>曾经的跨设备通信方式 · 3.0.0 退役</sub>
 
@@ -48,7 +48,7 @@ IN MEMORIAM
 
 ---
 
-## 🦙 Project Epitaph
+### 🦙 Project Epitaph
 
 <sub>此处预留，尚未入住。</sub>
 
