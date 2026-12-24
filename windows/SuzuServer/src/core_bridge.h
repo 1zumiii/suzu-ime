@@ -125,6 +125,11 @@ class CoreBridge {
     // 用户词库误删词查询与恢复（ime-199），旧核心没有时为空
     decltype(&suzu_core_deleted_words_list_json) deleted_words_list_json = nullptr;
     decltype(&suzu_core_deleted_word_restore_json) deleted_word_restore_json = nullptr;
+    // 动态个人词汇（ime-265），旧核心没有时为空
+    decltype(&suzu_core_phrases_list_json) phrases_list_json = nullptr;
+    decltype(&suzu_core_phrases_remove) phrases_remove = nullptr;
+    decltype(&suzu_core_phrases_remove_matching) phrases_remove_matching = nullptr;
+    decltype(&suzu_core_phrases_clear) phrases_clear = nullptr;
     // 设备同步（ime-201），旧核心没有时为空
     decltype(&suzu_sync_create) sync_create = nullptr;
     decltype(&suzu_sync_destroy) sync_destroy = nullptr;

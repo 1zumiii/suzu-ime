@@ -83,7 +83,7 @@ bool ControlDispatcher::IsOffQueueAction(const std::string& action) noexcept {
          action == "models.list" || action == "models.install_staged" ||
          action == "migration.preview" || action == "migration.execute" ||
          action.rfind("dicts.", 0) == 0 || action.rfind("pleroma.", 0) == 0 ||
-         action.rfind("user_dict.deleted.", 0) == 0 || action.rfind("sync.", 0) == 0;
+         action.rfind("user_dict.", 0) == 0 || action.rfind("sync.", 0) == 0;
 }
 
 void ControlDispatcher::TriggerSyncUserData() const {
@@ -99,6 +99,58 @@ void ControlDispatcher::TriggerDeployAsync() const {
   SuzuCore* core = bridge_.raw_core();
   if (core != nullptr && api != nullptr && api->deploy != nullptr) {
     (void)api->deploy(core, false);
+  }
+}
+
+// 动态个人词汇（ime-265）。参数与 Mac 的 user_dict.phrases.* 相同；核心用 rime_mu 串行化访问，不进 CoreQueue。
+void ControlDispatcher::DispatchPhrases(const std::string& action, const JsonKVList& kv,
+                                        uint32_t& out_status, std::string& out_result_json) const {
+  const auto* api = bridge_.management_api();
+  SuzuCore* core = bridge_.raw_core();
+  if (api == nullptr || core == nullptr) {
+    out_status = SUZU_E_NOT_READY;
+    out_result_json = "{\"error\":\"输入核心尚未就绪\"}";
+    return;
+  }
+  if (!api->phrases_list_json || !api->phrases_remove || !api->phrases_remove_matching || !api->phrases_clear) {
+    out_status = SUZU_E_NOT_IMPLEMENTED;
+    out_result_json = "{\"error\":\"输入核心版本太旧，不支持管理个人词汇\"}";
+    return;
+  }
+
+  const std::string query = GetStringField(kv, "query");
+  SuzuPhraseFilter filter{};
+  filter.struct_size = sizeof(filter);
+  filter.query = query.c_str();
+  filter.day_from = static_cast<int32_t>(GetNumberField(kv, "day_from", 0));
+  filter.day_to = static_cast<int32_t>(GetNumberField(kv, "day_to", 0));
+  filter.sort = static_cast<int32_t>(GetNumberField(kv, "sort", SUZU_PHRASE_SORT_RECENT));
+
+  if (action == "user_dict.phrases.list") {
+    char* j = nullptr;
+    out_status = static_cast<uint32_t>(api->phrases_list_json(
+        core, &filter, static_cast<int32_t>(GetNumberField(kv, "offset", 0)),
+        static_cast<int32_t>(GetNumberField(kv, "limit", 100)), &j));
+    if (j) out_result_json = TakeCoreString(api->string_free, j);
+  } else if (!ctx_.is_writer) {
+    out_status = SUZU_E_IO;
+    out_result_json = "{\"error\":\"当前会话为只读实例，无法修改个人词汇\"}";
+    return;
+  } else if (action == "user_dict.phrases.remove") {
+    out_status = static_cast<uint32_t>(
+        api->phrases_remove(core, GetStringField(kv, "items").c_str(), nullptr));
+  } else if (action == "user_dict.phrases.remove_matching") {
+    out_status = static_cast<uint32_t>(api->phrases_remove_matching(
+        core, &filter, GetStringField(kv, "items").c_str(), nullptr));
+  } else if (action == "user_dict.phrases.clear") {
+    out_status = static_cast<uint32_t>(api->phrases_clear(core));
+  } else {
+    out_status = SUZU_E_NOT_FOUND;
+    out_result_json = "{\"error\":\"unknown off-queue control action\"}";
+    return;
+  }
+  if (out_status == SUZU_E_NOT_READY) {
+    out_result_json = "{\"error\":\"正在部署或同步词库，请稍后重试\"}";
   }
 }
 
@@ -279,6 +331,11 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
     } else if (out_status == SUZU_E_NOT_READY) {
       out_result_json = "{\"restored\":false,\"readonly\":false,\"error\":\"正在部署或同步词库，请稍后重试\"}";
     }
+    return;
+  }
+
+  if (action.rfind("user_dict.phrases.", 0) == 0) {
+    DispatchPhrases(action, kv, out_status, out_result_json);
     return;
   }
 

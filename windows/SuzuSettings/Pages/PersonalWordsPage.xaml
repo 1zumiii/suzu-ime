@@ -1,0 +1,146 @@
+<Page
+    x:Class="SuzuSettings.Pages.PersonalWordsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="using:SuzuSettings.Views">
+    <!--
+      个人词汇系统，照 Mac 定稿 PersonalWordsView.swift：“自动学习”“候选映射”两栏。
+      主页面只有数字和图表，不露出学到的词；词汇在 LearnedWordsDialog 里看和管理。
+    -->
+    <Page.Resources>
+        <Style x:Key="WordsCardStyle" TargetType="Border" BasedOn="{StaticResource SettingsCardStyle}">
+            <Setter Property="CornerRadius" Value="12" />
+        </Style>
+        <Style x:Key="FigureLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style x:Key="HighlightValueStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="20" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </Page.Resources>
+
+    <StackPanel Spacing="14">
+        <Border Style="{StaticResource SegmentTrackStyle}" HorizontalAlignment="Left">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+                <RadioButton x:Name="LearnedTab" Content="自动学习" GroupName="PersonalWordsTabs" IsChecked="True"
+                             Style="{StaticResource SegmentRadioButtonStyle}" Checked="OnTabChecked" />
+                <RadioButton x:Name="MappingTab" Content="候选映射" GroupName="PersonalWordsTabs"
+                             Style="{StaticResource SegmentRadioButtonStyle}" Checked="OnTabChecked" />
+            </StackPanel>
+        </Border>
+
+        <StackPanel x:Name="LearnedPanel" Spacing="14">
+            <Border Style="{StaticResource WordsCardStyle}"
+                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasSwitch), Mode=OneWay, FallbackValue=Collapsed}">
+                <StackPanel Spacing="6">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{x:Bind ViewModel.Switch.Label, Mode=OneWay}" Style="{StaticResource CardTitleStyle}" />
+                            <TextBlock Text="{x:Bind ViewModel.Switch.Help, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
+                        </StackPanel>
+                        <ToggleSwitch Grid.Column="1" MinWidth="0" OnContent="" OffContent="" VerticalAlignment="Center"
+                                      IsOn="{x:Bind ViewModel.Switch.ShownOn, Mode=TwoWay}"
+                                      IsEnabled="{x:Bind ViewModel.Switch.CanEdit, Mode=OneWay}"
+                                      AutomationProperties.Name="{x:Bind ViewModel.Switch.Label, Mode=OneWay}"
+                                      AutomationProperties.HelpText="{x:Bind ViewModel.Switch.Help, Mode=OneWay}" />
+                    </Grid>
+                    <TextBlock Text="{x:Bind ViewModel.Switch.ErrorMessage, Mode=OneWay}" FontSize="12" TextWrapping="Wrap"
+                               Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                               Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Switch.HasError), Mode=OneWay, FallbackValue=Collapsed}" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource WordsCardStyle}" Padding="18">
+                <StackPanel Spacing="18">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="20">
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="TotalText" Text="0" FontSize="30" FontWeight="SemiBold" />
+                                <TextBlock Text="已学习词汇" Style="{StaticResource FigureLabelStyle}" />
+                            </StackPanel>
+                            <Rectangle Width="1" Height="32" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="TodayText" Text="0" FontSize="18" FontWeight="Medium" />
+                                <TextBlock Text="今天学习次数" Style="{StaticResource FigureLabelStyle}" />
+                            </StackPanel>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="WeekText" Text="0" FontSize="18" FontWeight="Medium" />
+                                <TextBlock Text="最近 7 天学习次数" Style="{StaticResource FigureLabelStyle}" />
+                            </StackPanel>
+                        </StackPanel>
+                        <Button Grid.Column="1" VerticalAlignment="Center" Click="OnManageClick">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="查看与管理词汇" />
+                                <FontIcon Glyph="&#xE76C;" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                    <ui:LearnedActivityChart x:Name="Chart" DayClick="OnDayClick" />
+                </StackPanel>
+            </Border>
+
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Style="{StaticResource WordsCardStyle}" Padding="16,13">
+                    <StackPanel Spacing="4">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xECAD;" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                            <TextBlock Text="连续活跃" Style="{StaticResource FigureLabelStyle}" />
+                        </StackPanel>
+                        <TextBlock x:Name="StreakText" Style="{StaticResource HighlightValueStyle}" />
+                        <TextBlock x:Name="StreakDetail" Style="{StaticResource FigureLabelStyle}" />
+                    </StackPanel>
+                </Border>
+                <!-- 这天还有词可看时才能点 -->
+                <Button x:Name="PeakCard" Grid.Column="1" Padding="16,13" CornerRadius="12" Click="OnPeakClick"
+                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                    <StackPanel Spacing="4">
+                        <Grid>
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE735;" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                <TextBlock Text="单日峰值" Style="{StaticResource FigureLabelStyle}" />
+                            </StackPanel>
+                            <FontIcon x:Name="PeakArrow" Glyph="&#xE76C;" FontSize="10" HorizontalAlignment="Right"
+                                      Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        </Grid>
+                        <TextBlock x:Name="PeakText" Style="{StaticResource HighlightValueStyle}" />
+                        <TextBlock x:Name="PeakDetail" Style="{StaticResource FigureLabelStyle}" />
+                    </StackPanel>
+                </Button>
+                <Border Grid.Column="2" Style="{StaticResource WordsCardStyle}" Padding="16,13">
+                    <StackPanel Spacing="4">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE9D2;" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                            <TextBlock Text="活跃日均" Style="{StaticResource FigureLabelStyle}" />
+                        </StackPanel>
+                        <TextBlock x:Name="AverageText" Style="{StaticResource HighlightValueStyle}" />
+                        <TextBlock x:Name="AverageDetail" Style="{StaticResource FigureLabelStyle}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <TextBlock x:Name="ErrorLabel" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"
+                       Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+        </StackPanel>
+
+        <ui:CandidateMappingView x:Name="MappingPanel" Visibility="Collapsed" />
+    </StackPanel>
+</Page>

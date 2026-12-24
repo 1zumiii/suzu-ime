@@ -155,7 +155,8 @@ public partial class App : Application
                 "features",
                 "输入功能",
                 "",
-                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, excludeGroup: ShortcutsGroup, snapshots: snapshots)),
+                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, excludeGroup: ShortcutsGroup, snapshots: snapshots,
+                    excludePath: PersonalWordsViewModel.SwitchPath)),
             new NavSection(
                 "shortcuts",
                 "快捷键",
@@ -166,9 +167,16 @@ public partial class App : Application
                 }),
             new NavSection(
                 "mapping",
-                "候选映射",
+                "个人词汇系统",
                 "",
-                new CandidateMappingViewModel(shell, shell, shell)),
+                new PersonalWordsViewModel(shell, shell,
+                    new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, snapshots: snapshots,
+                        onlyPath: PersonalWordsViewModel.SwitchPath),
+                    new LearnedWordsViewModel(new LearnedWordsService(Program.CustomControlPipe)),
+                    new CandidateMappingViewModel(shell, shell, shell)))
+            {
+                TitleNote = "Mneme",
+            },
             new NavSection(
                 "workshop",
                 "造词工坊",

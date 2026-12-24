@@ -3,33 +3,33 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Navigation;
 using SuzuSettings.ViewModels;
 
 using SuzuSettings.Services;
 
-namespace SuzuSettings.Pages;
+namespace SuzuSettings.Views;
 
-/// <summary>候选映射页。业务逻辑都在 <see cref="CandidateMappingViewModel"/>。</summary>
-public sealed partial class CandidateMappingPage : Page
+/// <summary>个人词汇系统页的“候选映射”一栏。业务逻辑都在 <see cref="CandidateMappingViewModel"/>。</summary>
+public sealed partial class CandidateMappingView : UserControl
 {
-    public CandidateMappingPage()
+    public CandidateMappingView()
     {
         InitializeComponent();
     }
 
     public CandidateMappingViewModel? ViewModel { get; private set; }
 
-    protected override void OnNavigatedTo(NavigationEventArgs e)
+    /// <summary>所在页面打开时调用。</summary>
+    public void Attach(CandidateMappingViewModel viewModel)
     {
-        base.OnNavigatedTo(e);
-        ViewModel = e.Parameter as CandidateMappingViewModel;
-        if (ViewModel != null) ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        ViewModel = viewModel;
+        ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         Bindings.Update();
         UpdateStatusStyle();
     }
 
-    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    /// <summary>所在页面离开时调用：正在编辑的一行填全了就保存，否则放弃。</summary>
+    public void Detach()
     {
         if (ViewModel != null)
         {
@@ -39,7 +39,6 @@ public sealed partial class CandidateMappingPage : Page
         Bindings.StopTracking();
         // 同造词工坊页：视图模型缓存复用，离开时断开列表数据源，免得旧页面收到 Rows 的集合通知时抛异常
         RowsRepeater.ItemsSource = null;
-        base.OnNavigatedFrom(e);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)

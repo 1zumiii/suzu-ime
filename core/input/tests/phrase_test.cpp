@@ -225,7 +225,7 @@ void test_trim(const fs::path & dir) {   // 只留最近见过的，重开后一
         UserWords w;
         CHECK(w.open(path, &err));
         for (int i = 0; i < 110; i++) w.learn({"a", std::to_string(i)}, {});
-        w.forget({"a", "1"});
+        w.forget(WordKey{"a", "1"});
         w.trim(100);
         CHECK(w.size() == 110);                  // 多得不多，先不整理
         w.learn({"a", "0"}, {});

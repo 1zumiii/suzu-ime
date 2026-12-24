@@ -17,6 +17,9 @@ public static class UiConverters
 
     public static bool Not(bool value) => !value;
 
+    /// <summary>页面标题同行的小字，前面空一格。</summary>
+    public static string TitleNote(string note) => note.Length > 0 ? "  " + note : "";
+
     /// <summary>图片行的按钮文字：没图时“选择图片…”，有图时“更换…”（与 Mac 相同）。</summary>
     public static string PickImageText(bool hasImage) => hasImage ? "更换…" : "选择图片…";
 

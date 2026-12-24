@@ -158,6 +158,17 @@ try {
   }
 
   Write-Host "1. Starting primary SuzuServer (writer)..."
+  # 4a3 用：预置三条学过的短语（末列是核心写的 FNV-1a 校验）
+  $phraseDir = Join-Path $dataDir "rime\suzu"
+  New-Item -ItemType Directory -Force -Path $phraseDir | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $phraseDir "rime_ice.phrases.tsv"), (@(
+    "# suzu-user-words 1"
+    "#day`t20261223`t0`t0`t1`tf6448e2b"
+    "sha zi xiao o`t傻子小o`t3`t3`t2`tfe0baf11"
+    "#day`t20261224`t0`t0`t3`teb57f10c"
+    "jin tian chi mian`t今天吃面`t2`t2`t4`td57db4c8"
+    "yi qi zou`t一起走`t2`t2`t5`t6f94a34b"
+  ) -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
   $srv1 = Start-TestServer -InputPipe $inPipe1 -ControlPipe $ctlPipe1 -MutexName $mutex1 -DataDir $dataDir `
     -ReadyEventName "Local\SuzuReady.$tag.1" -StopEventName "Local\SuzuStop.$tag.1" `
     -LogFile (Join-Path $WorkDir "srv1.log")
@@ -273,7 +284,7 @@ try {
       $null = $proc.Handle
       if (-not $proc.WaitForExit(30000)) { try { $proc.Kill() } catch {}; throw "$Label timed out" }
       $proc.Refresh()
-      $text = if (Test-Path $outFile) { Get-Content $outFile -Raw } else { "" }
+      $text = if (Test-Path $outFile) { Get-Content $outFile -Raw -Encoding UTF8 } else { "" }
       $obj = $null
       $brace = $text.IndexOf("{")
       if ($brace -ge 0) { try { $obj = $text.Substring($brace) | ConvertFrom-Json } catch {} }
@@ -343,6 +354,33 @@ try {
     $reset = Invoke-TestControl "appearance.write" "{}" "gallery_reset"
     if ($reset.Exit -ne 0) { throw "appearance.write reset failed: $($reset.Text)" }
     Write-Host "   Appearance gallery control actions OK"
+
+    Write-Host "4a3. Personal vocabulary: user_dict.phrases.list / remove / remove_matching / clear..."
+    function Get-Phrases($Filter, [string]$Label) {
+      $res = Invoke-TestControl "user_dict.phrases.list" $Filter $Label
+      if ($res.Exit -ne 0 -or -not $res.Json) { throw "phrases.list ($Label) failed: $($res.Text)" }
+      return $res.Json
+    }
+    function Assert-Phrases([string]$Want, [string]$Label) {
+      $left = Get-Phrases @{ offset = 0; limit = 100 } $Label
+      $got = (@($left.entries) | ForEach-Object { $_.text }) -join ","
+      if ($got -ne $Want) { throw "phrases after ${Label}: expected '$Want', got '$got'" }
+    }
+    Assert-Phrases "一起走,今天吃面,傻子小o" "phrases_all"
+    $one = Get-Phrases @{ query = ""; day_from = 20261223; day_to = 20261223; sort = 1; offset = 0; limit = 100 } "phrases_day"
+    if ($one.total -ne 1 -or $one.all_total -ne 3 -or @($one.days).Count -ne 2) { throw "phrases day filter is wrong: $($one | ConvertTo-Json -Compress -Depth 4)" }
+    # 一次删很多条时请求会很长：夹在大量不存在的条目里，也要能删掉
+    $many = ((1..12000 | ForEach-Object { "bu cun zai de ci $_`t不存在的词$_" }) + "yi qi zou`t一起走") -join "`n"
+    $rm1 = Invoke-TestControl "user_dict.phrases.remove" @{ items = $many } "phrases_remove"
+    if ($rm1.Exit -ne 0) { throw "phrases.remove failed: $($rm1.Text)" }
+    Assert-Phrases "今天吃面,傻子小o" "phrases_removed"
+    $rm2 = Invoke-TestControl "user_dict.phrases.remove_matching" @{ query = ""; items = "sha zi xiao o`t傻子小o" } "phrases_remove_matching"
+    if ($rm2.Exit -ne 0) { throw "phrases.remove_matching failed: $($rm2.Text)" }
+    Assert-Phrases "傻子小o" "phrases_matched"
+    $clr = Invoke-TestControl "user_dict.phrases.clear" "{}" "phrases_clear"
+    if ($clr.Exit -ne 0) { throw "phrases.clear failed: $($clr.Text)" }
+    Assert-Phrases "" "phrases_cleared"
+    Write-Host "   Personal vocabulary control actions OK"
 
     Write-Host "4b. Negative test: rogue copy of SuzuSettings.exe outside install dir MUST be rejected..."
     $rogueDir = Join-Path $WorkDir "rogue_settings"

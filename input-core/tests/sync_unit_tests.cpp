@@ -675,7 +675,7 @@ void test_sync_delta() {
     a.type("新词", 3);
     a.cold = "cold2";
     b.type("甲7", 2);
-    b.words.forget({"ci", "乙3"});
+    b.words.forget(WordKey{"ci", "乙3"});
     r = sync_words(a, b);
     CHECK(r.a.ok && r.b.ok && r.a.userdb_partial && r.b.userdb_partial && r.bytes < 2500 && r.bytes * 4 < first);
     CHECK(a.counts() == b.counts() && a.counts()["乙3"] == -2 && b.counts()["新词"] == 3 && a.counts()["甲7"] == 3);

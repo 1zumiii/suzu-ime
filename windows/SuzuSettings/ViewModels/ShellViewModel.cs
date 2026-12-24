@@ -6,7 +6,11 @@ using SuzuSettings.Services;
 namespace SuzuSettings.ViewModels;
 
 /// <summary>导航分区：标签、页眉文案和对应的页面视图模型。</summary>
-public sealed record NavSection(string Tag, string Title, string Subtitle, PageViewModelBase Page);
+public sealed record NavSection(string Tag, string Title, string Subtitle, PageViewModelBase Page)
+{
+    /// <summary>标题同行的小字；没有时为空。</summary>
+    public string TitleNote { get; init; } = "";
+}
 
 /// <summary>
 /// 窗口壳层视图模型：持有忙碌状态、反馈条、服务状态与当前页面，
@@ -29,6 +33,10 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
 
     [ObservableProperty]
     private string _pageTitle = "方寸绘境";
+
+    /// <summary>标题同行的小字（个人词汇系统的“Mneme”）。</summary>
+    [ObservableProperty]
+    private string _pageTitleNote = "";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPageSubtitle))]
@@ -238,6 +246,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
         if (!_sections.TryGetValue(key, out NavSection? section))
         {
             PageTitle = "设置";
+            PageTitleNote = "";
             PageSubtitle = "";
             return;
         }
@@ -252,6 +261,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
         else IsFeedbackOpen = false;
         RefreshUpdateBadge();
         PageTitle = section.Title;
+        PageTitleNote = section.TitleNote;
         PageSubtitle = section.Subtitle;
         CurrentPage = section.Page;
         await section.Page.ActivateAsync(cts.Token);

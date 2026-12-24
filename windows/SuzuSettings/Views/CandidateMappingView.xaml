@@ -1,5 +1,5 @@
-<Page
-    x:Class="SuzuSettings.Pages.CandidateMappingPage"
+<UserControl
+    x:Class="SuzuSettings.Views.CandidateMappingView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="using:SuzuSettings.Views"
@@ -153,4 +153,4 @@
             </Button>
         </Grid>
     </Grid>
-</Page>
+</UserControl>

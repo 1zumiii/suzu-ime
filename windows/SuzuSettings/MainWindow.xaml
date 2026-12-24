@@ -65,7 +65,7 @@
                         <FontIcon Glyph="&#xE92E;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavMapping" Content="候选映射" Tag="mapping">
+                <NavigationViewItem x:Name="NavMapping" Content="个人词汇系统" Tag="mapping">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8AB;" />
                     </NavigationViewItem.Icon>
@@ -183,10 +183,9 @@
                         <StackPanel Spacing="2">
                             <TextBlock
                                 x:Name="PageTitleBlock"
-                                Text="{x:Bind ViewModel.PageTitle, Mode=OneWay}"
                                 FontSize="26"
                                 FontWeight="SemiBold"
-                                AutomationProperties.HeadingLevel="Level1" />
+                                AutomationProperties.HeadingLevel="Level1"><Run Text="{x:Bind ViewModel.PageTitle, Mode=OneWay}" /><Run Text="{x:Bind ui:UiConverters.TitleNote(ViewModel.PageTitleNote), Mode=OneWay}" FontSize="18" FontWeight="Normal" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></TextBlock>
                             <TextBlock
                                 x:Name="PageSubtitleBlock"
                                 Text="{x:Bind ViewModel.PageSubtitle, Mode=OneWay}"
