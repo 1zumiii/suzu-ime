@@ -81,17 +81,91 @@ private struct SplitHandle: View {
         Divider()
             .opacity(vertical ? 0.7 : 0.3)
             .overlay {
-                Color.clear
+                SplitGrip(vertical: vertical, move: move, reset: reset)
                     .frame(width: vertical ? 9 : nil, height: vertical ? nil : 9)
-                    .contentShape(Rectangle())
-                    .pointerStyle(vertical ? .columnResize : .rowResize)
-                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                        .onChanged { move(vertical ? $0.translation.width : $0.translation.height, false) }
-                        .onEnded { move(vertical ? $0.translation.width : $0.translation.height, true) })
-                    .simultaneousGesture(TapGesture(count: 2).onEnded(reset))
                     .accessibilityLabel(Text(label))
             }
             .zIndex(1)
+    }
+}
+
+/// 分隔线上接鼠标的部分。不用 SwiftUI 的 pointerStyle：换到别的页面后它可能还留着，一滚动又变回调整大小的光标
+private struct SplitGrip: NSViewRepresentable {
+    let vertical: Bool
+    let move: (_ delta: Double, _ ended: Bool) -> Void
+    let reset: () -> Void
+
+    func makeNSView(context: Context) -> Grip { Grip() }
+
+    func updateNSView(_ view: Grip, context: Context) {
+        (view.vertical, view.move, view.reset) = (vertical, move, reset)
+        view.enabled = context.environment.isEnabled
+    }
+
+    final class Grip: NSView {
+        var vertical = false
+        var enabled = true
+        var move: (Double, Bool) -> Void = { _, _ in }
+        var reset: () -> Void = {}
+        private var start: NSPoint?
+        private var dragged = false
+        private var inside = false
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self))
+        }
+
+        private func showCursor() {
+            guard enabled else { return }
+            inside = true
+            (vertical ? NSCursor.columnResize : .rowResize).set()
+        }
+
+        private func restoreCursor() {
+            guard inside else { return }
+            inside = false
+            NSCursor.arrow.set()
+        }
+
+        override func cursorUpdate(with e: NSEvent) { showCursor() }
+        override func mouseEntered(with e: NSEvent) { showCursor() }
+        override func mouseMoved(with e: NSEvent) { showCursor() }
+        override func mouseExited(with e: NSEvent) { if start == nil { restoreCursor() } }
+
+        override func viewWillMove(toWindow new: NSWindow?) {
+            super.viewWillMove(toWindow: new)
+            if new == nil { restoreCursor() }
+        }
+
+        override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with e: NSEvent) {
+            guard enabled else { return }
+            if e.clickCount == 2 { return reset() }
+            (start, dragged) = (e.locationInWindow, false)
+        }
+
+        override func mouseDragged(with e: NSEvent) {
+            guard start != nil else { return }
+            dragged = true
+            move(delta(e), false)
+            showCursor()
+        }
+
+        override func mouseUp(with e: NSEvent) {
+            guard start != nil else { return }
+            if dragged { move(delta(e), true) }
+            start = nil
+            if !bounds.contains(convert(e.locationInWindow, from: nil)) { restoreCursor() }
+        }
+
+        /// 往右、往下为正
+        private func delta(_ e: NSEvent) -> Double {
+            guard let start else { return 0 }
+            return vertical ? e.locationInWindow.x - start.x : start.y - e.locationInWindow.y
+        }
     }
 }
 
