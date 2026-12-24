@@ -553,6 +553,41 @@ SUZU_CORE_API SuzuStatus suzu_core_deleted_word_restore_json(SuzuCore *core, con
                                                              const char *raw_code, const char *text,
                                                              char **out_json);
 
+/* ------------------------------------------------------------------ 动态个人词汇（ABI v1 追加） */
+
+/* 连续上屏的几段拼成的短语，只存在本机。日期写成 20261224 这样的整数，取最近一次学到的那天。 */
+typedef enum SuzuPhraseSort {
+    SUZU_PHRASE_SORT_RECENT = 0,   /* 最近学到的在前 */
+    SUZU_PHRASE_SORT_COUNT = 1     /* 次数多的在前 */
+} SuzuPhraseSort;
+
+typedef struct SuzuPhraseFilter {
+    uint32_t struct_size;
+    const char *query;             /* 文字或拼音；空串与 NULL 不筛 */
+    int32_t day_from, day_to;      /* 含两端；0 为不限。不知道日期的算作第 0 天 */
+    int32_t sort;                  /* SuzuPhraseSort；有 query 时先按匹配程度排 */
+} SuzuPhraseFilter;
+
+/* filter 为 NULL 时列出全部，分页同 suzu_core_deleted_words_list_json。返回 JSON：
+ * {"entries": [{"code", "pinyin", "text", "count", "day"}], "days": [{"day", "count"}],
+ *  "activity": [{"day", "count"}], "total", "all_total"}。
+ * code 供删除时传回，pinyin 用于显示；days 是符合 query 的每天有几条，不受日期范围影响，新的在前。
+ * activity 是每天学了多少次，不受筛选影响，词后来被清理掉的也算，旧的在前。
+ * 引擎还没准备好时返回 SUZU_E_NOT_READY。结果由 suzu_string_free 释放。 */
+SUZU_CORE_API SuzuStatus suzu_core_phrases_list_json(SuzuCore *core, const SuzuPhraseFilter *filter,
+                                                     int32_t offset, int32_t limit, char **out_json);
+
+/* 删除若干条，以后拼到也不再学。items 每行一条“code<Tab>text”，已经没有的跳过。
+ * out_removed 可为 NULL。写不进磁盘返回 SUZU_E_IO，本次运行里已经生效。 */
+SUZU_CORE_API SuzuStatus suzu_core_phrases_remove(SuzuCore *core, const char *items, int32_t *out_removed);
+
+/* 删除符合 filter 的全部，keep 里的除外（格式同 items，可为 NULL）。用于全选。 */
+SUZU_CORE_API SuzuStatus suzu_core_phrases_remove_matching(SuzuCore *core, const SuzuPhraseFilter *filter,
+                                                           const char *keep, int32_t *out_removed);
+
+/* 全部清空，连同删除过的记录，之后重新学起。 */
+SUZU_CORE_API SuzuStatus suzu_core_phrases_clear(SuzuCore *core);
+
 /* ------------------------------------------------------------------ 设备同步（ime-201，ABI v1 追加） */
 
 /* 已配对的设备之间经蓝牙同步：词频（Rime 用户词典）双向合并；配置从主机单向整份覆盖连接方。

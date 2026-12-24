@@ -77,6 +77,8 @@ object RankSettings {
         CursorSwap("suzu_fix/cursor_swap"),
         /** 联想（试验，只在 Android） */
         Predict("suzu_fix/predict"),
+        /** 动态个人词汇系统，开关在“个人词汇系统”页 */
+        Phrases("suzu_personal/phrases"),
         Recent("suzu_personal/recent"),
         Pairs("suzu_personal/pairs"),
         Corr("suzu_personal/corr"),

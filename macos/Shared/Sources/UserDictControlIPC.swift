@@ -23,6 +23,11 @@ enum UserDictControlIPC {
         var dict: String?
         var raw_code: String?
         var text: String?
+        // 动态个人词汇（user_dict.phrases.*）
+        var day_from: Int32?
+        var day_to: Int32?
+        var sort: Int32?
+        var items: String?
         // 设备同步（sync.*）
         var peer: String?
         var accept: Bool?
@@ -213,7 +218,7 @@ final class UserDictControlServer: @unchecked Sendable {
             let n = Darwin.read(clientFD, &buf, buf.count)
             if n > 0 {
                 data.append(buf, count: n)
-                if data.contains(0x0A) || data.count > 64 * 1024 { break }
+                if buf[..<n].contains(0x0A) || data.count > 1024 * 1024 { break }   // 批量删除时一次会带上很多条
             } else {
                 break
             }

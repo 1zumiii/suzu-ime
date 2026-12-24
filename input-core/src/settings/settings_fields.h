@@ -96,6 +96,8 @@ const Field kFields[] = {
      "数值越大，常用的前后词搭配越靠前。0 为关闭。"},
     {"个人习惯", "llm_rerank/unified/fb", Type::Float, 0, 5, 0.1, 0, "词频系数",
      "数值越大，本次会话中使用过的词语越容易排在前面。0 为关闭。"},
+    {"个人习惯", "suzu_personal/phrases", Type::Bool, 0, 0, 0, 1, "动态个人词汇系统",
+     "自动学习你的常用表达与输入习惯，让原本需要分段输入的内容也能一次打出。学习数据仅保存在本机。", true},
     {"个人习惯", "suzu_personal/recent", Type::Bool, 0, 0, 0, 1, "最近使用优先",
      "关闭后不再记录最近用过的词。", true},
     {"个人习惯", "suzu_personal/pairs", Type::Bool, 0, 0, 0, 1, "个人词对",

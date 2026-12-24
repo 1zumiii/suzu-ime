@@ -914,4 +914,78 @@
     <string name="suzu_sync_config_host_summary">This device is the host. Its settings replace those on %1$s</string>
     <string name="suzu_sync_config_client_summary">Decided by the host %1$s. When on, its settings replace this device\'s</string>
     <string name="suzu_sync_not_nearby">The other device is not nearby. Both devices need Suzu 3.0 or later with the sync page open</string>
+    <string name="suzu_personal_words">Personal Vocabulary</string>
+    <string name="suzu_learned_tab_auto">Learned</string>
+    <string name="suzu_learned_switch">Learn words automatically</string>
+    <string name="suzu_learned_switch_summary">Learns the phrases you often type, so text you used to enter in pieces can be typed in one go. Learned words stay on this device.</string>
+    <string name="suzu_learned_words">Learned words</string>
+    <string name="suzu_learned_manage">View and manage words</string>
+    <string name="suzu_learned_count_today">Today</string>
+    <string name="suzu_learned_count_week">Last 7 days</string>
+    <string name="suzu_learned_trend">Last 30 days</string>
+    <string name="suzu_learned_calendar">Calendar</string>
+    <string name="suzu_learned_chart">Times learned per day</string>
+    <string name="suzu_learned_chart_hint">Tap a day to see its words</string>
+    <string name="suzu_learned_times">learned %1$s times</string>
+    <string name="suzu_learned_no_record">no records</string>
+    <string name="suzu_learned_streak">Streak</string>
+    <string name="suzu_learned_peak">Best day</string>
+    <string name="suzu_learned_average">Daily average</string>
+    <string name="suzu_learned_n_days">%1$d days</string>
+    <string name="suzu_learned_n_times">%1$s</string>
+    <string name="suzu_learned_active_days">%1$d active days</string>
+    <string name="suzu_learned_total">%1$s in total</string>
+    <string name="suzu_learned_empty_short">No records</string>
+    <string name="suzu_learned_today">Today</string>
+    <string name="suzu_learned_yesterday">Yesterday</string>
+    <string name="suzu_learned_day_unknown">Date unknown</string>
+    <string name="suzu_learned_month_day">%1$d/%2$d</string>
+    <string name="suzu_learned_year_month_day">%1$d/%2$d/%3$d</string>
+    <string name="suzu_learned_all_days">All dates</string>
+    <string name="suzu_learned_recent_days">Last %1$d days</string>
+    <string name="suzu_learned_day_with_count">%1$s (%2$s)</string>
+    <string name="suzu_learned_search">Search words or pinyin</string>
+    <string name="suzu_learned_filter_date">Learned on</string>
+    <string name="suzu_learned_sort">Sort by</string>
+    <string name="suzu_learned_sort_recent">Recent</string>
+    <string name="suzu_learned_sort_count">Times learned</string>
+    <string name="suzu_learned_select">Select</string>
+    <string name="suzu_learned_select_all">Select all</string>
+    <string name="suzu_learned_selected">%1$s selected</string>
+    <string name="suzu_learned_delete">Delete</string>
+    <string name="suzu_learned_delete_selected">Delete selected</string>
+    <string name="suzu_learned_delete_n">Delete %1$s words?</string>
+    <string name="suzu_learned_delete_message">Deleted words no longer appear and will not be learned again.</string>
+    <string name="suzu_learned_clear">Clear all words…</string>
+    <string name="suzu_learned_clear_title">Clear all learned words?</string>
+    <string name="suzu_learned_clear_message">The learning history is cleared too. This cannot be undone, and learning starts over. Candidate mappings are not affected.</string>
+    <string name="suzu_learned_clear_confirm">Clear</string>
+    <string name="suzu_learned_change_failed">Could not save the change</string>
+    <string name="suzu_learned_load_failed">Could not read learned words</string>
+    <string name="suzu_learned_empty">Nothing learned yet. Words you often type together will appear here.</string>
+    <string name="suzu_learned_no_match">No matching words</string>
+    <string name="suzu_learned_replaced">Words from this day have been replaced by newer ones.</string>
+    <string-array name="suzu_learned_weekdays">
+        <item>Mon</item>
+        <item>Tue</item>
+        <item>Wed</item>
+        <item>Thu</item>
+        <item>Fri</item>
+        <item>Sat</item>
+        <item>Sun</item>
+    </string-array>
+    <string-array name="suzu_learned_months">
+        <item>Jan</item>
+        <item>Feb</item>
+        <item>Mar</item>
+        <item>Apr</item>
+        <item>May</item>
+        <item>Jun</item>
+        <item>Jul</item>
+        <item>Aug</item>
+        <item>Sep</item>
+        <item>Oct</item>
+        <item>Nov</item>
+        <item>Dec</item>
+    </string-array>
 </resources>

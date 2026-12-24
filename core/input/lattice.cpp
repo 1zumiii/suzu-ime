@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace suzu::input {
+
+namespace { char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; } }
 
 float Dictionary::prior(uint32_t w) const {
     return std::log(std::max(static_cast<float>(lex_.word_freq(w)), opt_.min_freq)) - opt_.log_total;
@@ -19,9 +22,10 @@ std::string Dictionary::code(const std::vector<uint16_t> & syllables) const {
 }
 
 std::string Dictionary::code(const WordGroup & g, std::string_view text) const {
+    if (!g.code.empty()) return g.code;
     if (!g.syllables.empty()) return code(g.syllables);
     std::string s = "/" + std::string(text);
-    for (char & c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    for (char & c : s) c = lower(c);
     return s;
 }
 
@@ -35,6 +39,7 @@ Typed Dictionary::typed(const WordGroup & g) const {
 
 struct Dictionary::Walk {
     const SyllableGraph & g;
+    const std::string & raw;
     const LatticeOptions & opt;
     Lattice & lat;
     uint32_t begin = 0;
@@ -44,6 +49,7 @@ struct Dictionary::Walk {
 };
 
 void Dictionary::walk(Walk & w, uint32_t at, WordIndex::Range r, bool in_user, float cost, float slip, Match match, uint32_t pairs) const {
+    if (in_user) letters(w, at, cost, slip, match, pairs);
     WordIndex::SyllableSet after;
     const bool known = lex_.next_syllables(r, &after);
     for (const auto & e : w.g.out[at]) {
@@ -88,10 +94,14 @@ void Dictionary::walk(Walk & w, uint32_t at, WordIndex::Range r, bool in_user, f
                 x.match = worst;
                 x.pairs = pairs | e.pairs;
                 x.repaired = w.repairs > 0;
+                if (w.code.find('/') != std::string::npos) { x.code = w.code; w.lat.lettered = true; }
                 w.lat.out[w.begin].push_back(std::move(x));
             }
             if (e.end < w.g.reach) walk(w, e.end, next, user, cost + e.cost, slips, worst, pairs | e.pairs);
-            else if (w.begin == w.g.start && !w.repairs) extend(w, next, user, cost + e.cost, slips, worst);
+            else {
+                if (user) letters(w, e.end, cost + e.cost, slips, worst, pairs | e.pairs);
+                if (w.begin == w.g.start && !w.repairs) extend(w, next, user, cost + e.cost, slips, worst);
+            }
         };
         for (uint16_t s : e.syllables) {
             if (!in_user && known && !(after[s / 64] >> (s % 64) & 1)) continue;   // 词库里没有接这个音节的
@@ -100,6 +110,39 @@ void Dictionary::walk(Walk & w, uint32_t at, WordIndex::Range r, bool in_user, f
         }
         w.repairs -= e.match == Match::Repair;
     }
+}
+
+// 短语接下来是一段字母（傻子小 o）：与原码逐个字母对
+void Dictionary::letters(Walk & w, uint32_t at, float cost, float slip, Match match, uint32_t pairs) const {
+    if (!phrases_ || at >= w.raw.size()) return;
+    const std::string head = w.code.empty() ? "/" : w.code + " /";
+    phrases_->next(head, [&](const std::string & part) {
+        if (part.empty() || part.size() > w.raw.size() - at) return;
+        for (size_t i = 0; i < part.size(); i++) if (lower(w.raw[at + i]) != part[i]) return;
+        uint32_t end = at + static_cast<uint32_t>(part.size());
+        while (end < w.raw.size() && w.raw[end] == '\'') end++;
+        if (end > w.g.reach) return;
+        const size_t mark = w.code.size();
+        w.code = head + part;
+        WordGroup x;
+        phrases_->lookup(w.code, &x.user);
+        if (!x.user.empty() && !w.syls.empty()) {
+            x.begin = w.begin;
+            x.end = end;
+            x.syllables = w.syls;
+            x.cost = cost;
+            x.slip = slip;
+            x.match = match;
+            x.pairs = pairs;
+            x.repaired = w.repairs > 0;
+            x.code = w.code;
+            w.lat.lettered = true;
+            w.lat.out[w.begin].push_back(std::move(x));
+        }
+        if (end < w.g.reach) walk(w, end, {}, true, cost, slip, match, pairs);
+        else letters(w, end, cost, slip, match, pairs);
+        w.code.resize(mark);
+    });
 }
 
 void Dictionary::extend(Walk & w, WordIndex::Range r, bool in_user, float cost, float slip, Match match) const {
@@ -138,13 +181,55 @@ void Dictionary::extend(Walk & w, WordIndex::Range r, bool in_user, float cost, 
         });
 }
 
-Lattice Dictionary::build(SyllableGraph graph, const LatticeOptions & opt) const {
+std::vector<Latin> Dictionary::letters(const std::string & raw, uint32_t from, const Spelling & spelling) const {
+    std::vector<Latin> found;
+    std::string low = raw;
+    for (char & c : low) c = lower(c);
+    if (!phrases_ || !phrases_->lettered_in(low, from)) return found;
+    const auto syllables = spelling.whole(raw);
+    if (syllables.empty()) return found;
+    const auto & codes = phrases_->lettered();
+    const auto starts = [&](const std::string & head) {
+        const auto it = codes.lower_bound(head);
+        return it != codes.end() && it->compare(0, head.size(), head) == 0;
+    };
+    std::string code;
+    const std::function<void(uint32_t)> go = [&](uint32_t at) {
+        const size_t mark = code.size();
+        const std::string gap = mark ? " " : "";
+        for (const auto & e : syllables[at])
+            for (uint16_t s : e.syllables) {
+                code += gap + lex_.syllable(s) + " ";
+                const bool on = starts(code);
+                code.pop_back();
+                if (on) go(e.end);
+                code.resize(mark);
+            }
+        const std::string head = code + gap + "/";
+        for (auto it = codes.lower_bound(head); it != codes.end() && it->compare(0, head.size(), head) == 0;) {
+            const std::string part = it->substr(head.size(), it->find(' ', head.size()) - head.size());
+            uint32_t end = at + static_cast<uint32_t>(part.size());
+            if (low.compare(at, part.size(), part) == 0) {
+                while (end < raw.size() && raw[end] == '\'') end++;
+                if (std::none_of(found.begin(), found.end(), [&](const Latin & l) { return l.begin == at && l.end == end; })) found.push_back({at, end, {}, 0.f, false});
+                code = head + part;
+                go(end);
+                code.resize(mark);
+            }
+            it = codes.lower_bound(head + part + '!');
+        }
+    };
+    for (uint32_t p = from; p < raw.size(); p++) go(p);
+    return found;
+}
+
+Lattice Dictionary::build(SyllableGraph graph, const std::string & raw, const LatticeOptions & opt) const {
     Lattice lat;
     lat.graph = std::move(graph);
     lat.out.resize(lat.graph.out.size());
-    Walk w{lat.graph, opt, lat, 0, {}, {}};
-    for (uint32_t p = lat.graph.start; p < lat.graph.reach; p++) {
-        if (lat.graph.out[p].empty()) continue;
+    Walk w{lat.graph, raw, opt, lat, 0, {}, {}};
+    for (uint32_t p = lat.graph.start; p <= lat.graph.reach; p++) {
+        if (lat.graph.out[p].empty() && p < lat.graph.reach) continue;
         w.begin = p;
         walk(w, p, lex_.all_codes(), true, 0.f, 0.f, Match::Exact, 0);
     }

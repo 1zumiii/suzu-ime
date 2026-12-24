@@ -285,6 +285,20 @@ std::string Host::restore_deleted(const std::string & dict, const std::string & 
     return take_json([&](char ** out) { return rime_core_deleted_word_restore_json(impl_->st(), dict.c_str(), raw_code.c_str(), text.c_str(), out); });
 }
 
+std::string Host::phrases(const SuzuPhraseFilter & filter, int offset, int limit) {
+    if (impl_->running()) hollow::wait_ready(impl_->st());
+    return take_json([&](char ** out) { return rime_core_phrases_list_json(impl_->st(), &filter, offset, limit, out); });
+}
+int Host::remove_phrases(const std::string & items) {
+    int32_t n = 0;
+    return rime_core_phrases_remove(impl_->st(), items.c_str(), &n) == SUZU_OK ? n : -1;
+}
+int Host::remove_phrases_matching(const SuzuPhraseFilter & filter, const std::string & keep) {
+    int32_t n = 0;
+    return rime_core_phrases_remove_matching(impl_->st(), &filter, keep.c_str(), &n) == SUZU_OK ? n : -1;
+}
+bool Host::clear_phrases() { return rime_core_phrases_clear(impl_->st()) == SUZU_OK; }
+
 std::vector<std::string> Host::dictionaries() {
     return impl_->on_engine([](hollow::Engine & e) {
         std::vector<std::string> v;

@@ -40,7 +40,7 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)43);
+    CHECK_EQ(n, (size_t)44);
     // 每页候选数由 Windows 外观页改，能写、不列出
     CHECK(d.find("menu/page_size") == std::string::npos);
     {
@@ -61,7 +61,7 @@ void test_settings_describe_and_read() {
         const std::string a = settings::describe_json({}, settings::kAndroid);
         size_t na = 0;
         for (size_t p = a.find("\"key\":"); p != std::string::npos; p = a.find("\"key\":", p + 1)) na++;
-        CHECK_EQ(na, (size_t)32);
+        CHECK_EQ(na, (size_t)33);
         CHECK(a.find("llm_rerank/mixed_") == std::string::npos && a.find("key_binder/") == std::string::npos);
         CHECK(a.find("suzu_ai/crash_breaker") == std::string::npos && a.find(settings::kHwAccelPath) == std::string::npos);
         CHECK(a.find(R"("key":"suzu_fix/hint","group":"输入编辑","type":"bool")") != std::string::npos);
@@ -69,7 +69,7 @@ void test_settings_describe_and_read() {
         CHECK(d.find("suzu_fix/hint") == std::string::npos);
         CHECK(d.find("suzu_fix/predict") == std::string::npos);   // 联想只在 Android，是实验功能
         CHECK(a.find(R"(点按即可上屏。","default":true,"experimental":true,"safe":true})") != std::string::npos);
-        for (const char * k : {"llm_rerank/generate", "suzu_personal/recent", "suzu_personal/pairs", "suzu_personal/corr",
+        for (const char * k : {"llm_rerank/generate", "suzu_personal/phrases", "suzu_personal/recent", "suzu_personal/pairs", "suzu_personal/corr",
                                "llm_rerank/unified/top_gate"}) {
             const std::string key = std::string("\"key\":\"") + k + "\"";
             CHECK(a.find(key) != std::string::npos);

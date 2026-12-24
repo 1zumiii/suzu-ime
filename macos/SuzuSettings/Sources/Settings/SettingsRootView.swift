@@ -8,7 +8,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case shortcuts = "快捷键与工具"
     case aiAndRanking = "AI 与排序"
     case models = "模型"
-    case emojiMapping = "候选映射"
+    case personalWords = "个人词汇系统"
     case formulaWorkshop = "造词工坊"
     case dicts = "词库"
     case sync = "同步与迁移"
@@ -25,7 +25,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .shortcuts: return String(localized: "快捷键与工具")
         case .aiAndRanking: return String(localized: "AI 与排序")
         case .models: return String(localized: "模型与推理")
-        case .emojiMapping: return String(localized: "候选映射")
+        case .personalWords: return String(localized: "个人词汇系统")
         case .formulaWorkshop: return String(localized: "造词工坊")
         case .dicts: return String(localized: "词库")
         case .sync: return String(localized: "同步与迁移")
@@ -42,7 +42,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .shortcuts: return "command"
         case .aiAndRanking: return "sparkles"
         case .models: return "cpu"
-        case .emojiMapping: return "text.badge.plus"
+        case .personalWords: return "text.badge.plus"
         case .formulaWorkshop: return "sparkle"
         case .dicts: return "books.vertical"
         case .sync: return "arrow.triangle.2.circlepath"
@@ -109,7 +109,7 @@ struct SettingsRootView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     sidebarGroup("输入体验", sections: [
-                        .appearance, .gallery, .inputFeatures, .shortcuts, .emojiMapping, .formulaWorkshop, .dicts
+                        .appearance, .gallery, .inputFeatures, .shortcuts, .personalWords, .formulaWorkshop, .dicts
                     ])
                     sidebarGroup("本地 AI", sections: [
                         .aiAndRanking, .models
@@ -201,8 +201,8 @@ struct SettingsRootView: View {
                         ParametersView(store: store)
                     case .models:
                         ModelSettingsView(store: models, pleroma: pleroma)
-                    case .emojiMapping:
-                        EmojiMappingView(store: store)
+                    case .personalWords:
+                        PersonalWordsView(store: store)
                     case .formulaWorkshop:
                         FormulaWorkshopView(store: store)
                     case .dicts:
@@ -440,9 +440,14 @@ struct SettingsRootView: View {
         HStack(spacing: 12) {
             SettingsSymbol(name: section.symbol)
             VStack(alignment: .leading, spacing: 4) {
-                Text(section.title)
-                    .font(.title2.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(section.title)
+                        .font(.title2.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    if section == .personalWords {
+                        Text(verbatim: "Mneme").font(.title3).foregroundStyle(.secondary)
+                    }
+                }
                 if !section.subtitle.isEmpty {
                     Text(section.subtitle)
                         .font(.subheadline)
@@ -465,11 +470,20 @@ struct SettingsRootView: View {
                         Button("恢复换主题前的样子") { store.restorePreviousAppearance() }
                     }
                 } label: {
-                    Label("主题操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 26)
+                        .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.primary.opacity(0.09), lineWidth: 1))
+                        .contentShape(Rectangle())
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(gallery.busy || store.skinBusy || store.themeBusy)
                 .help("主题操作")
+                .accessibilityLabel("主题操作")
             }
         }
         .frame(maxWidth: section == .appearance ? .infinity : 840)

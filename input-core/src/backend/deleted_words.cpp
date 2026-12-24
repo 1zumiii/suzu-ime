@@ -1,8 +1,12 @@
-// 用户词库误删词（次数为负的词条）的查询与精确恢复，供设置页的“小黑屋”使用。
+// 设置页管理学到的词：用户词库误删词（次数为负的词条）的查询与精确恢复（小黑屋），动态个人词汇的查询与删除。
 
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
+#include <functional>
+#include <map>
+#include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -72,26 +76,24 @@ std::string trim_spaces(const std::string & s) {
 }
 
 // 命中优先级：0=精确匹配，1=前缀匹配，2=子串匹配，-1=不匹配
-int match_deleted_entry(const DeletedWord & e,
-                        const std::string & q_trim,
-                        const std::string & q_lower,
-                        const std::string & q_compact) {
+int match_entry(const std::string & text, const std::string & code,
+                const std::string & q_trim, const std::string & q_lower, const std::string & q_compact) {
     if (q_trim.empty()) return 0;
 
-    const std::string text_lower = ascii_lower_collapse_spaces(e.text);
-    const std::string code_lower = ascii_lower_collapse_spaces(e.code);
-    const std::string code_compact = ascii_lower_compact(e.code);
+    const std::string text_lower = ascii_lower_collapse_spaces(text);
+    const std::string code_lower = ascii_lower_collapse_spaces(code);
+    const std::string code_compact = ascii_lower_compact(code);
 
-    if (e.text == q_trim || text_lower == q_lower ||
+    if (text == q_trim || text_lower == q_lower ||
         code_lower == q_lower || (!q_compact.empty() && code_compact == q_compact)) {
         return 0;
     }
-    if (e.text.rfind(q_trim, 0) == 0 || text_lower.rfind(q_lower, 0) == 0 ||
+    if (text.rfind(q_trim, 0) == 0 || text_lower.rfind(q_lower, 0) == 0 ||
         code_lower.rfind(q_lower, 0) == 0 ||
         (!q_compact.empty() && code_compact.rfind(q_compact, 0) == 0)) {
         return 1;
     }
-    if (e.text.find(q_trim) != std::string::npos || text_lower.find(q_lower) != std::string::npos ||
+    if (text.find(q_trim) != std::string::npos || text_lower.find(q_lower) != std::string::npos ||
         code_lower.find(q_lower) != std::string::npos ||
         (!q_compact.empty() && code_compact.find(q_compact) != std::string::npos)) {
         return 2;
@@ -159,7 +161,7 @@ SuzuStatus rime_core_deleted_words_list_json(RimeCoreState * state, const char *
         else any_writable = true;
         all_total += s.entries.size();
         for (const auto & e : s.entries) {
-            const int r = match_deleted_entry(e, q_trim, q_lower, q_compact);
+            const int r = match_entry(e.text, e.code, q_trim, q_lower, q_compact);
             if (r >= 0) {
                 matched.push_back({r, &e, s.readonly || !s.readable});
             }
@@ -270,6 +272,104 @@ SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState * state, const char
     }
 
     return SUZU_E_NOT_READY;
+}
+
+namespace {
+
+struct FoundPhrases {
+    std::vector<hollow::Phrase> all;
+    std::vector<size_t> matched;                 // 排好的下标
+    std::map<int, int, std::greater<int>> days;  // 只按 query 筛过的每天条数
+    std::map<int, uint64_t> activity;
+};
+
+std::string shown_code(std::string code) {       // 字母段不带标记
+    code.erase(std::remove(code.begin(), code.end(), '/'), code.end());
+    return code;
+}
+
+bool find_phrases(RimeCoreState * state, const SuzuPhraseFilter * filter, FoundPhrases * f) {
+    if (!state->hollow || !hollow::phrases(state, &f->all, &f->activity)) return false;
+    const std::string q = trim_spaces(filter && filter->query ? filter->query : ""), lower = ascii_lower_collapse_spaces(q), compact = ascii_lower_compact(q);
+    const int from = filter ? filter->day_from : 0, to = filter ? filter->day_to : 0;
+    std::vector<int> rank(f->all.size());
+    for (size_t i = 0; i < f->all.size(); i++) {
+        const auto & p = f->all[i];
+        rank[i] = match_entry(p.text, shown_code(p.code), q, lower, compact);
+        if (rank[i] < 0) continue;
+        f->days[p.day]++;
+        if (p.day >= from && (to <= 0 || p.day <= to)) f->matched.push_back(i);
+    }
+    const bool most = filter && filter->sort == SUZU_PHRASE_SORT_COUNT;
+    std::stable_sort(f->matched.begin(), f->matched.end(), [&](size_t a, size_t b) {
+        return rank[a] != rank[b] ? rank[a] < rank[b] : most && f->all[a].count > f->all[b].count;
+    });
+    return true;
+}
+
+std::vector<std::pair<std::string, std::string>> phrase_lines(const char * items) {
+    std::vector<std::pair<std::string, std::string>> out;
+    std::istringstream in(items ? items : "");
+    for (std::string line; std::getline(in, line);)
+        if (const size_t tab = line.find('\t'); tab != std::string::npos && tab > 0) out.push_back({line.substr(0, tab), line.substr(tab + 1)});
+    return out;
+}
+
+SuzuStatus remove_all(RimeCoreState * state, const std::vector<std::pair<std::string, std::string>> & items, int32_t * out_removed) {
+    size_t n = 0;
+    const SuzuStatus st = hollow::remove_phrases(state, items, &n);
+    if (out_removed) *out_removed = static_cast<int32_t>(n);
+    return st;
+}
+
+}  // namespace
+
+SuzuStatus rime_core_phrases_list_json(RimeCoreState * state, const SuzuPhraseFilter * filter, int32_t offset, int32_t limit, char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    if (!state || !state->core || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    FoundPhrases f;
+    if (!find_phrases(state, filter, &f)) return SUZU_E_NOT_READY;
+    const size_t start = std::min(f.matched.size(), static_cast<size_t>(std::max(offset, 0)));
+    const size_t end = std::min(f.matched.size(), start + static_cast<size_t>(limit <= 0 ? 200 : std::min(limit, 1000)));
+    std::string out = "{\"entries\":[";
+    for (size_t i = start; i < end; i++) {
+        const hollow::Phrase & p = f.all[f.matched[i]];
+        out += (i > start ? ",{\"code\":" : "{\"code\":") + json::quote(p.code) + ",\"pinyin\":" + json::quote(shown_code(p.code)) + ",\"text\":" + json::quote(p.text) +
+               ",\"count\":" + std::to_string(p.count) + ",\"day\":" + std::to_string(p.day) + "}";
+    }
+    out += "],\"days\":[";
+    for (auto it = f.days.begin(); it != f.days.end(); ++it)
+        out += (it == f.days.begin() ? "{\"day\":" : ",{\"day\":") + std::to_string(it->first) + ",\"count\":" + std::to_string(it->second) + "}";
+    out += "],\"activity\":[";
+    for (auto it = f.activity.begin(); it != f.activity.end(); ++it)
+        out += (it == f.activity.begin() ? "{\"day\":" : ",{\"day\":") + std::to_string(it->first) + ",\"count\":" + std::to_string(it->second) + "}";
+    out += "],\"total\":" + std::to_string(f.matched.size()) + ",\"all_total\":" + std::to_string(f.all.size()) + "}";
+    *out_json = json::dup(out);
+    return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
+}
+
+SuzuStatus rime_core_phrases_remove(RimeCoreState * state, const char * items, int32_t * out_removed) {
+    if (out_removed) *out_removed = 0;
+    if (!state || !state->core || !items) return SUZU_E_INVALID_ARGUMENT;
+    return state->hollow ? remove_all(state, phrase_lines(items), out_removed) : SUZU_E_NOT_READY;
+}
+
+SuzuStatus rime_core_phrases_remove_matching(RimeCoreState * state, const SuzuPhraseFilter * filter, const char * keep, int32_t * out_removed) {
+    if (out_removed) *out_removed = 0;
+    if (!state || !state->core || !filter) return SUZU_E_INVALID_ARGUMENT;
+    FoundPhrases f;
+    if (!find_phrases(state, filter, &f)) return SUZU_E_NOT_READY;
+    const auto lines = phrase_lines(keep);
+    const std::set<std::pair<std::string, std::string>> kept(lines.begin(), lines.end());
+    std::vector<std::pair<std::string, std::string>> items;
+    for (size_t i : f.matched)
+        if (std::pair<std::string, std::string> p{f.all[i].code, f.all[i].text}; !kept.count(p)) items.push_back(std::move(p));
+    return remove_all(state, items, out_removed);
+}
+
+SuzuStatus rime_core_phrases_clear(RimeCoreState * state) {
+    if (!state || !state->core) return SUZU_E_INVALID_ARGUMENT;
+    return state->hollow ? hollow::clear_phrases(state) : SUZU_E_NOT_READY;
 }
 
 }  // namespace suzu::input

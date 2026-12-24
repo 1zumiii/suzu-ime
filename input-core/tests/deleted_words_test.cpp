@@ -265,8 +265,102 @@ std::string list_deleted(SuzuCore * core, const char * query = "") {
     return s;
 }
 
+SuzuPhraseFilter phrase_filter(const char * query, int from = 0, int to = 0, int sort = SUZU_PHRASE_SORT_RECENT) {
+    SuzuPhraseFilter f;
+    SUZU_STRUCT_INIT(SuzuPhraseFilter, f);
+    f.query = query; f.day_from = from; f.day_to = to; f.sort = sort;
+    return f;
+}
+
+std::string list_phrases(SuzuCore * core, const char * query = "", int offset = 0, int limit = 200, int from = 0, int to = 0, int sort = SUZU_PHRASE_SORT_RECENT) {
+    char * out = nullptr;
+    const SuzuPhraseFilter f = phrase_filter(query, from, to, sort);
+    CHECK(suzu_core_phrases_list_json(core, &f, offset, limit, &out) == SUZU_OK);
+    std::string s = out ? out : "";
+    suzu_string_free(out);
+    return s;
+}
+
+SuzuSession * open_session(SuzuCore * core) {
+    SuzuSession * sess = nullptr;
+    CHECK(suzu_session_create(core, &sess) == SUZU_OK);
+    const SuzuSnapshot * act = nullptr;
+    SuzuHostInfo host;
+    SUZU_STRUCT_INIT(SuzuHostInfo, host);
+    CHECK(suzu_session_activate(sess, &host, &act) == SUZU_OK);
+    suzu_snapshot_release(act);
+    return sess;
+}
+
 bool contains(const std::string & haystack, const std::string & needle) {
     return haystack.find(needle) != std::string::npos;
+}
+
+// 动态个人词汇：列表、搜索、删除、清空，以及设置里的开关
+void test_phrases(const fs::path & root) {
+    const fs::path shared_dir = root / "phrase-shared", user_dir = root / "phrase-user";
+    setup_test_rime_data(shared_dir, user_dir);
+    const auto offered = [](SuzuSession * s, const char * keys, const char * text) {
+        const SuzuSnapshot * snap = type_pinyin(s, keys);
+        const bool found = find_candidate(snap, text) >= 0;
+        suzu_snapshot_release(snap);
+        suzu_snapshot_release(send_key(s, kKeyEscape, 0));
+        return found;
+    };
+    SuzuCore * core = create_core(shared_dir, user_dir);
+    SuzuSession * sess = open_session(core);
+    CHECK(contains(list_phrases(core), "\"entries\":[],\"days\":[],\"activity\":[],\"total\":0,\"all_total\":0"));
+    learn_word(sess, "yun", "云"); learn_word(sess, "lan", "蓝"); learn_word(sess, "jing", "鲸");
+    suzu_snapshot_release(send_key(sess, 'k', 0));
+    suzu_snapshot_release(send_key(sess, 0xff0d, 0));                   // 回车原样上屏
+    suzu_snapshot_release(send_key(sess, kKeyEscape, 0));
+    const std::string all = list_phrases(core);
+    CHECK(contains(all, R"({"code":"jing /k","pinyin":"jing k","text":"鲸k","count":1,"day":)") && contains(all, R"("text":"云蓝鲸")") && contains(all, "\"all_total\":5"));
+    CHECK(all.find("鲸k") < all.find("云蓝\""));                          // 最近的在前
+    CHECK(contains(list_phrases(core, "lanjing", 0, 1), "\"total\":3") && contains(list_phrases(core, "云蓝"), "\"total\":2"));
+    CHECK(offered(sess, "yunlanjing", "云蓝鲸"));
+    CHECK(offered(sess, "jingk", "鲸k") && offered(sess, "lanjingk", "蓝鲸k"));
+
+    // 日期：都是今天学的
+    const int today = std::atoi(all.c_str() + all.find("\"day\":") + 6);
+    CHECK(today > 20260000 && contains(all, "\"days\":[{\"day\":" + std::to_string(today) + ",\"count\":5}],\"activity\":[{\"day\":" + std::to_string(today) + ",\"count\":5}]"));
+    CHECK(contains(list_phrases(core, "", 0, 200, today, today), "\"total\":5") && contains(list_phrases(core, "", 0, 200, 0, today - 1), "\"total\":0"));
+    learn_word(sess, "yun", "云"); learn_word(sess, "lan", "蓝");        // “云蓝”又见一次
+    suzu_snapshot_release(send_key(sess, kKeyEscape, 0));               // 最后一次上屏到下一个动作才算数
+    CHECK(contains(list_phrases(core, "", 0, 1, 0, 0, SUZU_PHRASE_SORT_COUNT), R"("text":"云蓝","count":2)"));
+
+    int32_t n = 0;
+    CHECK(suzu_core_phrases_remove(core, "yun lan jing\t云蓝鲸\njing /k\t鲸k\nwu\t无\n", &n) == SUZU_OK && n == 2);
+    CHECK(suzu_core_phrases_remove(core, "jing /k\t鲸k", &n) == SUZU_OK && n == 0);
+    CHECK(suzu_core_phrases_remove(core, nullptr, &n) == SUZU_E_INVALID_ARGUMENT);
+    CHECK(!offered(sess, "jingk", "鲸k"));
+    learn_word(sess, "jing", "鲸");
+    suzu_snapshot_release(send_key(sess, 'k', 0));
+    suzu_snapshot_release(send_key(sess, 0xff0d, 0));
+    CHECK(!contains(list_phrases(core), "\"text\":\"鲸k\""));           // 删过的不再学
+    // 全选后留下两条
+    const SuzuPhraseFilter none = phrase_filter("", 0, today - 1), every = phrase_filter("", today, today);
+    CHECK(suzu_core_phrases_remove_matching(core, &none, nullptr, &n) == SUZU_OK && n == 0);
+    CHECK(suzu_core_phrases_remove_matching(core, &every, "yun lan\t云蓝\nlan jing /k\t蓝鲸k", &n) == SUZU_OK && n > 0);
+    CHECK(contains(list_phrases(core), "\"all_total\":2"));
+
+    const auto turn = [&](bool on) {
+        write_text(user_dir / "mini_del.custom.yaml", std::string("patch:\n  suzu_personal/phrases: ") + (on ? "true\n" : "false\n"));
+        suzu_session_destroy(sess);
+        suzu_core_destroy(core);
+        core = create_core(shared_dir, user_dir);
+        sess = open_session(core);
+    };
+    turn(false);                                                         // 关掉：不再给出，学过的还在
+    CHECK(!offered(sess, "lanjingk", "蓝鲸k") && contains(list_phrases(core), "\"all_total\":2"));
+    learn_word(sess, "yun", "云"); learn_word(sess, "he", "河");
+    CHECK(contains(list_phrases(core), "\"all_total\":2"));
+    turn(true);
+    CHECK(offered(sess, "lanjingk", "蓝鲸k"));
+    CHECK(suzu_core_phrases_clear(core) == SUZU_OK && contains(list_phrases(core), "\"all_total\":0"));
+    CHECK(!offered(sess, "lanjingk", "蓝鲸k"));
+    suzu_session_destroy(sess);
+    suzu_core_destroy(core);
 }
 
 }  // namespace
@@ -550,6 +644,7 @@ int main(int argc, char ** argv) {
     }
 #endif
 
+    test_phrases(root);
     fs::remove_all(root, ec);
     if (g_failures == 0) {
         std::printf("suzu_deleted_words_test: 全部通过\n");

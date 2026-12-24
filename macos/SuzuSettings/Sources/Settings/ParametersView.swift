@@ -129,7 +129,8 @@ struct InputFeaturesView: View {
                 let shuangpin = section.items.first { $0.key == SettingField.shuangpinKey }
                     .map { store.value(for: $0).boolValue } ?? false
                 Section(section.group) {
-                    ForEach(section.items.filter { !$0.isFuzzyPair }) { field in
+                    // 动态个人词汇的开关在“个人词汇系统”页
+                    ForEach(section.items.filter { !$0.isFuzzyPair && $0.key != SettingField.phrasesKey }) { field in
                         if field.key == SettingField.shuangpinKey {
                             ShuangpinRow(field: field, store: store)
                         } else if field.key == SettingField.shuangpinRawPreeditKey {

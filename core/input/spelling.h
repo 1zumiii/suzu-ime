@@ -30,7 +30,7 @@ struct SyllableEdge {
 // 编码里的一段可能是英文（nihaohello 的 hello）
 struct Latin {
     uint32_t begin = 0, end = 0;
-    std::string text;
+    std::string text;                 // 为空：学过的短语里的字母段，与简拼等别的读法一起留着，不分主次
     float score = 0.f;                // 与拼音词同一口径
     bool sure = false;                // 带大写，几乎一定是英文
 };
@@ -49,6 +49,8 @@ public:
     // 模糊音的代价由 pairs 给出，随个人习惯变化
     // latin 是可能为英文的各段，前后接得上拼音的才留下
     virtual SyllableGraph parse(const std::string & raw, uint32_t from, const PairCosts & pairs, std::vector<Latin> latin = {}) const = 0;
+    // 从每个位置起能拼成的完整音节，不管前后接不接得上；没有简拼与猜出来的手误，代价不填
+    virtual std::vector<std::vector<SyllableEdge>> whole(const std::string & raw) const { (void)raw; return {}; }
     // 方案用到的按键；其余字符不进入拼写
     virtual bool is_key(char c) const = 0;
     virtual uint32_t pairs() const { return 0; }   // 开着哪几种模糊音
@@ -83,6 +85,7 @@ public:
     };
     RuleSpelling(const std::vector<std::string> & syllables, const std::vector<std::string> & rules, Options opt);
     SyllableGraph parse(const std::string & raw, uint32_t from, const PairCosts & pairs, std::vector<Latin> latin = {}) const override;
+    std::vector<std::vector<SyllableEdge>> whole(const std::string & raw) const override;
     uint32_t pairs() const override { return pairs_; }
     bool is_key(char c) const override { return keys_.find(c) != std::string::npos; }
     std::vector<std::vector<std::string>> spellings() const override;

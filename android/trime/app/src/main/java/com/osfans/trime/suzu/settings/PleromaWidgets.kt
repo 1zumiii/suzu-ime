@@ -38,6 +38,8 @@ private fun pill(color: Int, radius: Float, stroke: Int = 0, strokeColor: Int = 
 class InferenceModePreference(
     context: Context,
     private val labels: List<CharSequence>,
+    /** 第二段带交叠圆环标识；同一种切换用在别处时关掉 */
+    private val fusedIcon: Boolean = true,
     private val onPick: (Int) -> Unit,
 ) : Preference(context),
     FullBleed {
@@ -65,7 +67,7 @@ class InferenceModePreference(
         root.clipChildren = !pleroma
         root.clipToPadding = !pleroma
         root.setPadding(ctx.dpx(16), ctx.dpx(8), ctx.dpx(16), ctx.dpx(8))
-        root.addView(ctx.inferenceModeToggle(labels, selected, onPick),
+        root.addView(ctx.inferenceModeToggle(labels, selected, fusedIcon, onPick),
                      FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.inferenceToggleHeight()))
     }
 }
@@ -74,7 +76,7 @@ class InferenceModePreference(
 fun Context.inferenceToggleHeight() = dpx(54)
 
 /** 推理方式切换胶囊：模型页顶部和引导页共用。第二段是组合推理，带交叠圆环标识 */
-fun Context.inferenceModeToggle(labels: List<CharSequence>, selected: Int, onPick: (Int) -> Unit): View {
+fun Context.inferenceModeToggle(labels: List<CharSequence>, selected: Int, fusedIcon: Boolean = true, onPick: (Int) -> Unit): View {
     val ctx = this
     val density = ctx.resources.displayMetrics.density
     val pleroma = PleromaTheme.active()
@@ -121,7 +123,7 @@ fun Context.inferenceModeToggle(labels: List<CharSequence>, selected: Int, onPic
                 setOnClickListener { onPick(i) }
             }
         }
-        if (i == InferenceModePreference.FUSED) {
+        if (fusedIcon && i == InferenceModePreference.FUSED) {
             val sz = ctx.dpx(22)
             seg.addView(
                 ImageView(ctx).apply {

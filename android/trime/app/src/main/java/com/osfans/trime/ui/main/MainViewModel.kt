@@ -10,7 +10,7 @@ import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.daemon.RimeSession
 
 class MainViewModel : ViewModel() {
-    val toolbarTitle = MutableLiveData<String>()
+    val toolbarTitle = MutableLiveData<CharSequence>()
 
     val topOptionsMenu = MutableLiveData<Boolean>()
 
@@ -23,7 +23,7 @@ class MainViewModel : ViewModel() {
 
     val toolbarDeleteButtonOnClickListener = MutableLiveData<(() -> Unit)?>()
 
-    fun setToolbarTitle(title: String) {
+    fun setToolbarTitle(title: CharSequence) {
         toolbarTitle.value = title
     }
 

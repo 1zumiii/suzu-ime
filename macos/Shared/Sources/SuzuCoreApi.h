@@ -39,6 +39,10 @@ typedef struct SuzuCoreApi {
   __typeof__(&suzu_core_rebuild_index) _Nullable suzu_core_rebuild_index;
   __typeof__(&suzu_core_deleted_words_list_json) _Nullable suzu_core_deleted_words_list_json;
   __typeof__(&suzu_core_deleted_word_restore_json) _Nullable suzu_core_deleted_word_restore_json;
+  __typeof__(&suzu_core_phrases_list_json) _Nullable suzu_core_phrases_list_json;
+  __typeof__(&suzu_core_phrases_remove) _Nullable suzu_core_phrases_remove;
+  __typeof__(&suzu_core_phrases_remove_matching) _Nullable suzu_core_phrases_remove_matching;
+  __typeof__(&suzu_core_phrases_clear) _Nullable suzu_core_phrases_clear;
   /* 带页令牌的候选操作（ime-136） */
   __typeof__(&suzu_session_page_command) _Nullable suzu_session_page_command;
   /* 设备同步（ime-201） */

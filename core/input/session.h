@@ -71,6 +71,7 @@ struct Output {
 
 struct Candidate {
     // Table：短语、英文等文字表里的词，UserTable 为用过的，TableMore 为还没打完的；Symbol：符号表；Other：工具与后处理新造、对不上读音的
+    //（选了 Emoji 时 word 是它跟着的那个词，屏幕上并没有这个词）
     enum class Kind { Word, UserWord, Sentence, Completion, Table, UserTable, TableMore, Symbol, Other };
     std::string text;
     uint32_t end = 0;                     // 消耗到原码的哪里
@@ -137,6 +138,7 @@ struct Options {
     float extra_more_score = -14.f;       // 同上，还没打完的英文词
     // 每次查询开始时调用，返回“是否已超时”的判断；为空表示不限时
     std::function<std::function<bool()>()> deadline;
+    std::function<int()> today;           // 今天的日期，形如 20261224；为空时用系统的本地时间
     std::function<int64_t()> clock;       // 毫秒，只用来比先后两次上屏隔了多久；为空时用系统的单调时钟
 };
 
@@ -145,31 +147,41 @@ public:
     Core(std::shared_ptr<const WordIndex> lex, std::shared_ptr<const Spelling> spelling, Options opt = {});
 
     UserWords & words() { return words_; }
-    UserWords & phrases() { return phrases_; }   // 拼出来的短语，只存在本机
+    UserWords & phrases() { return phrases_; }   // 拼出来的短语，只存在本机。编码里以“/”开头的一段是字母
+    void use_phrases(bool on) { phrases_on_ = on; }   // 关掉后不学也不出，学过的留着
+    // 不再出现，也不会再学回来。没有这条时返回 false
+    bool forget_phrase(const WordKey & key);
+    size_t forget_phrases(std::vector<WordKey> keys);   // 成批删，不逐条列进已删除的词；返回删掉几条
+    bool phrase_shown(const WordKey & key, const UserWords::Record & r) const;   // 没被删掉的
     SpellingHabits & habits() { return habits_; }
     void set_scorer(std::shared_ptr<PathScorer> s) { scorer_ = std::move(s); }   // 下一次查询起生效
     const WordIndex & lexicon() const { return *lex_; }
     const Options & options() const { return opt_; }
 
+    static bool letters(const WordKey & key);    // 照着字母原样打出来的一段：编码是“/”加这些字母
     void receipt(uint64_t commit_id, bool ok);   // 宿主回执；重复或不认识的提交号忽略
 
 private:
     friend class Session;
+    // 学到哪里：用户词；短语（夹着字母的整串）；不学，只用来与前后拼接（单独的一段字母）
+    enum class Into { Words, Phrases, Nowhere };
     struct Commit {
         enum State { Waiting, Learned, Closed } state = Waiting;
         WordKey word;                    // text 为空表示不学习
         std::vector<WordKey> parts;
         UserWords::Undo undo;
         Typed typed;
+        Into into = Into::Words;
         uint64_t after = 0;              // 紧接着哪一次上屏；0 表示不接
         UserWords::Undo phrases, joined; // 与前面几段拼成的：新短语、词库里本来就有的词
     };
-    uint64_t record(WordKey word, std::vector<WordKey> parts, Typed typed);
+    uint64_t record(WordKey word, std::vector<WordKey> parts, Typed typed, Into into);
     void assemble(Commit & c);       // 与紧挨着的前几段拼成短语
     bool in_lexicon(const WordKey & k) const;
-    Dictionary dictionary() const { return {*lex_, words_, opt_.score, &phrases_}; }
+    Dictionary dictionary() const { return {*lex_, words_, opt_.score, phrases_on_ ? &phrases_ : nullptr}; }
     void undo(uint64_t commit_id);
     int64_t now() const;
+    int today() const;
 
     std::shared_ptr<const WordIndex> lex_;
     std::shared_ptr<const Spelling> spelling_;
@@ -177,6 +189,7 @@ private:
     std::string extra_keys_;
     Options opt_;
     UserWords words_, phrases_;
+    bool phrases_on_ = true;
     SpellingHabits habits_;
     std::map<uint64_t, Commit> commits_;     // 只留最近若干次
     uint64_t next_commit_, next_query_ = 0;
@@ -250,6 +263,7 @@ public:
 
 private:
     struct Picked { Candidate cand; uint32_t begin; };
+    static bool derived(const Picked & p) { return p.cand.kind == Candidate::Kind::Other; }
 
     // 一次查询的基础候选：先整段（词、整句、没打完的词），再逐个展开更短的前缀
     struct Query {
@@ -258,7 +272,8 @@ private:
         std::vector<uint32_t> ends;       // 还没展开的前缀的结束位置，从长到短
         size_t next_end = 0;
     };
-    SyllableGraph graph(const std::string & code, uint32_t from) const;
+    SyllableGraph graph(const std::string & code, uint32_t from, std::vector<Latin> latin = {}) const;
+    Lattice lattice(const std::string & code, uint32_t from) const;
     Query run(const std::string & code, uint32_t from, const std::string & context) const;
     void place(std::vector<Candidate> & cands, std::vector<Extra> extras) const;
     size_t spelled() const;               // 编码里辅码之前的长度
@@ -271,8 +286,10 @@ private:
     size_t page_size() const { return static_cast<size_t>(core_.opt_.page_size); }
     uint64_t token(size_t page) const { return query_ << 20 | static_cast<uint64_t>(page); }
     Output pick(size_t index);
-    Output finish(std::string text, WordKey word, std::vector<WordKey> parts, Typed typed = {});
+    Output finish(std::string text, WordKey word, std::vector<WordKey> parts, Typed typed = {}, Core::Into into = Core::Into::Words);
     Output finish_raw();
+    // 依次选中的各段加上原样上屏的 raw 合成一个词；学不了时文字为空
+    WordKey whole(const std::string & raw, Core::Into * into) const;
     Output confirm_all();                 // 从高亮的候选起一路选到底
     Output punct(char c);
     Output begin(char c, Output committed);   // 接着 committed 的上屏开始新的组合

@@ -33,6 +33,7 @@ struct StudioCanvas: NSViewRepresentable {
     }
 
     func updateNSView(_ v: StudioCanvasView, context: Context) {
+        v.accent = context.environment.syzygyActive ? SyzygyTheme.accentNSColor : .controlAccentColor
         v.update(appearance: appearance, draft: draft, dark: dark,
                  decorations: .init(background: store.skinBackground, widget: store.skinWidget, frame: store.skinFrame))
     }
@@ -48,6 +49,10 @@ final class StudioCanvasView: NSView {
     private let grid = Grid()
     private let holder: SurfaceHolder
     private let marks = Marks()
+    var accent: NSColor {
+        get { marks.accent }
+        set { if marks.accent != newValue { marks.accent = newValue; marks.needsDisplay = true } }
+    }
     var surface: CandidateSurface { holder.surface }
 
     private var viewport = CanvasViewport()
@@ -413,6 +418,7 @@ final class StudioCanvasView: NSView {
             var kind: Kind
         }
         weak var owner: StudioCanvasView?
+        var accent = NSColor.controlAccentColor
         var items: [Item] = []
 
         override var isFlipped: Bool { true }
@@ -472,7 +478,6 @@ final class StudioCanvasView: NSView {
         }
 
         override func draw(_ dirty: NSRect) {
-            let accent = NSColor.controlAccentColor
             func stroke(_ path: NSBezierPath, _ color: NSColor, _ width: CGFloat) { color.setStroke(); path.lineWidth = width; path.stroke() }
             for item in items {
                 switch item.kind {

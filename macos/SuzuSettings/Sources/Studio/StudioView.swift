@@ -65,10 +65,10 @@ struct StudioStage: View {
         }
         .overlay(alignment: .bottomLeading) {
             Text("单击选中 · 再次单击选中下层 · 滚轮缩放 · 拖动空白处平移")
-                .font(.caption)
-                .foregroundStyle(dark ? Color.white.opacity(0.5) : Color.black.opacity(0.45))
+                .font(.system(size: 10.5))
+                .foregroundStyle(dark ? Color.white.opacity(0.32) : Color.black.opacity(0.35))
                 .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.vertical, 8)
                 .allowsHitTesting(false)
         }
         .clipShape(shape)

@@ -34,6 +34,12 @@ std::string line_of(const WordKey & k, const UserWords::Record * r) {   // r 为
     return s + buf;
 }
 
+constexpr char kDay[] = "#day";                  // 这样的行不是词：第二列是日期，时刻是这天的开头
+std::string line_of_day(uint64_t t, int day) {
+    const UserWords::Record r{0, 0, t};
+    return line_of({kDay, std::to_string(day)}, &r);
+}
+
 double cooled(double d, uint64_t now, uint64_t then) {
     return now > then ? d * std::exp(-static_cast<double>(now - then) / 200) : d;
 }
@@ -53,6 +59,8 @@ bool storable(const WordKey & k) {
 
 bool UserWords::open(const std::string & path, std::string * err) {
     words_.clear();
+    days_.clear();
+    note_all();
     path_.clear();
     tick_ = 0;
     lines_ = skipped_ = 0;
@@ -95,11 +103,13 @@ bool UserWords::open(const std::string & path, std::string * err) {
             if (f[2] == "-") { words_.erase(k); continue; }
             Record r{std::atoi(f[2].c_str()), std::strtod(f[3].c_str(), nullptr), std::strtoull(f[4].c_str(), nullptr, 10)};
             tick_ = std::max(tick_, r.t);
-            words_[k] = r;
+            if (k.code == kDay) days_[r.t] = std::atoi(k.text.c_str());
+            else words_[k] = r;
         }
     } else if (ec) {
         return fail("用户词文件无法访问");
     }
+    note_all();
     path_ = path;
     if (skipped_) {   // 有坏行：先留一份原样，再整理
         fs::copy_file(file, fs::u8path(path + ".damaged"), fs::copy_options::overwrite_existing, ec);
@@ -117,6 +127,7 @@ bool UserWords::compact(std::string * err) {
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         out << kHeader << '\n';
+        for (const auto & [t, day] : days_) out << line_of_day(t, day);
         for (const auto & [k, r] : words_) out << line_of(k, &r);
         out.flush();
         out.close();
@@ -124,7 +135,7 @@ bool UserWords::compact(std::string * err) {
     }
     fs::rename(tmp, file, ec);
     if (ec) { std::error_code ignored; fs::remove(tmp, ignored); if (err) *err = "用户词文件替换失败"; return false; }
-    lines_ = words_.size();
+    lines_ = words_.size() + days_.size();
     return true;
 }
 
@@ -151,7 +162,27 @@ bool UserWords::save() {
     return saved();
 }
 
-void UserWords::put(const WordKey & k, const Record & r) { words_[k] = r; append(line_of(k, &r)); }
+void UserWords::note(const WordKey & k) {
+    if (k.code.find(' ') == std::string::npos || k.code.find('/') == std::string::npos) return;
+    lettered_.insert(k.code);
+    for (size_t b = 0; b < k.code.size();) {
+        const size_t e = std::min(k.code.find(' ', b), k.code.size());
+        if (k.code[b] == '/') letters_.insert(k.code.substr(b + 1, e - b - 1));
+        b = e + 1;
+    }
+}
+
+void UserWords::note_all() {
+    lettered_.clear();
+    letters_.clear();
+    for (const auto & [k, r] : words_) if (r.c >= 0) note(k);
+}
+
+bool UserWords::lettered_in(const std::string & text, size_t from) const {
+    return std::any_of(letters_.begin(), letters_.end(), [&](const std::string & s) { return text.find(s, from) != std::string::npos; });
+}
+
+void UserWords::put(const WordKey & k, const Record & r) { note(k); words_[k] = r; append(line_of(k, &r)); }
 void UserWords::erase(const WordKey & k) { words_.erase(k); append(line_of(k, nullptr)); }
 
 UserWords::Record UserWords::touch(const WordKey & k, int commits, Undo * u) {
@@ -177,6 +208,7 @@ UserWords::Undo UserWords::learn(const WordKey & whole, const std::vector<WordKe
     auto add = [&](const WordKey & k, int commits) {
         const Record r = touch(k, commits, &u);
         words_[k] = r;
+        note(k);
         lines += line_of(k, &r);
     };
     if (warm) for (const auto & k : parts) if (storable(k)) {
@@ -191,11 +223,41 @@ UserWords::Undo UserWords::learn(const WordKey & whole, const std::vector<WordKe
 void UserWords::trim(size_t keep) {
     if (words_.size() <= keep + keep / 10) return;
     std::vector<uint64_t> at;
-    for (const auto & [k, r] : words_) at.push_back(r.t);
+    for (const auto & [k, r] : words_) if (r.c >= 0) at.push_back(r.t);
+    if (at.size() <= keep) return;
     const auto cut = at.begin() + static_cast<std::ptrdiff_t>(at.size() - keep);
     std::nth_element(at.begin(), cut, at.end());
     const uint64_t oldest = *cut;
-    for (auto it = words_.begin(); it != words_.end();) it = it->second.t < oldest ? words_.erase(it) : std::next(it);
+    for (auto it = words_.begin(); it != words_.end();) it = it->second.c >= 0 && it->second.t < oldest ? words_.erase(it) : std::next(it);
+    note_all();
+    if (!path_.empty()) { unsaved_ = true; save(); }
+}
+
+void UserWords::on(int day) {
+    if (!days_.empty() && days_.rbegin()->second == day) return;
+    days_[tick_ + 1] = day;
+    append(line_of_day(tick_ + 1, day));
+}
+
+int UserWords::day_of(uint64_t t) const {
+    const auto it = days_.upper_bound(t);
+    return it == days_.begin() ? 0 : std::prev(it)->second;
+}
+
+std::map<int, uint64_t> UserWords::activity() const {
+    std::map<int, uint64_t> out;
+    for (auto it = days_.begin(); it != days_.end(); ++it) {
+        const auto next = std::next(it);
+        const uint64_t end = next == days_.end() ? tick_ + 1 : next->first;
+        if (end > it->first) out[it->second] += end - it->first;
+    }
+    return out;
+}
+
+void UserWords::clear() {
+    words_.clear();
+    days_.clear();
+    note_all();
     if (!path_.empty()) { unsaved_ = true; save(); }
 }
 
@@ -220,16 +282,21 @@ void UserWords::revert(const Undo & u) {
     }
 }
 
-bool UserWords::forget(const WordKey & k) {
-    auto it = words_.find(k);
-    if (it == words_.end() || it->second.c < 0) return false;
-    Record r = it->second;
-    tick_++;
-    r.c = -(std::abs(r.c) + 1);                  // 次数加一，合并时才压得过别的设备上同次数的旧状态
-    r.d = cooled(r.d, tick_, r.t);
-    r.t = tick_;
-    put(k, r);
-    return true;
+size_t UserWords::forget(const std::vector<WordKey> & keys) {
+    std::string lines;
+    size_t n = 0;
+    for (const auto & k : keys) {
+        const auto it = words_.find(k);
+        if (it == words_.end() || it->second.c < 0) continue;
+        Record & r = it->second;
+        if (n++ == 0) tick_++;                   // 一批只走一步，不当成学了很多次
+        r.c = -(std::abs(r.c) + 1);              // 次数加一，合并时才压得过别的设备上同次数的旧状态
+        r.d = cooled(r.d, tick_, r.t);
+        r.t = tick_;
+        lines += line_of(k, &r);
+    }
+    if (n) append(lines);
+    return n;
 }
 
 bool UserWords::restore(const WordKey & k) {
@@ -273,6 +340,7 @@ void UserWords::merge(const std::vector<Entry> & entries, uint64_t tick) {
             changed = changed || more || hotter;
         }
     }
+    note_all();
     if (changed && !path_.empty()) { unsaved_ = true; save(); }
 }
 
@@ -293,6 +361,14 @@ bool UserWords::has_prefix(const std::string & code) const {
 void UserWords::lookup(const std::string & code, std::vector<Hit> * out) const {
     for (auto it = words_.lower_bound({code, ""}); it != words_.end() && it->first.code == code; ++it)
         if (it->second.c >= 0) out->push_back({it->first.text, weight(it->second)});
+}
+
+void UserWords::next(const std::string & head, const std::function<void(const std::string &)> & f) const {
+    for (auto it = words_.lower_bound({head, ""}); it != words_.end() && it->first.code.compare(0, head.size(), head) == 0;) {
+        const std::string part = it->first.code.substr(head.size(), it->first.code.find(' ', head.size()) - head.size());
+        f(part);
+        it = words_.lower_bound({head + part + '!', ""});   // 空格之后的第一个字符：跳过同一段的
+    }
 }
 
 void UserWords::extend(const std::string & code, const std::function<void(const WordKey &, double)> & f) const {

@@ -26,6 +26,7 @@ struct Cand {
     bool pinned = false;    // 置顶候选（pin_cand_filter 按用户配置提到最前的词及其派生候选）：AI 重排不动它们
     bool after_first = false;   // 不占首位（星期、农历等与简拼同码的小工具）：不参与打分，排完后跟在首选后
     bool exact = false;     // 按拼音一字不差打出来的
+    bool verbatim = false;  // 学来的、夹着字母的短语（傻子小o）：照用户打过的样子给出，不加空格；模型打不了分，排完放回原处
     int not_before = 0;     // 降频候选（cold_word_drop）：排完后前面至少留这么多个别的候选，0 为没有降频
 };
 
@@ -53,7 +54,7 @@ inline bool yields_first(size_t code_len, bool finished, const std::string & tex
     return code_len == 2 && (finished ? mixes_letters(text) : has_letter(text));
 }
 inline bool keeps_place(const Cand & c) {
-    if (c.type == "emoji_custom") return true;
+    if (c.type == "emoji_custom" || c.verbatim) return true;
     return c.base && (c.type == "table" || c.type == "user_table" || c.type == "completion") && mixes_letters(c.text);
 }
 // 不依赖 Rime 的核心在词图里认出英文的整句（你好Hello）

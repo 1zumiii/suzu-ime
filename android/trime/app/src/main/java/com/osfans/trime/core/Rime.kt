@@ -282,6 +282,16 @@ class Rime :
         restoreDeletedWordJson(dict, rawCode, text)
     }
 
+    override suspend fun listPhrases(query: String, from: Int, to: Int, byCount: Boolean, offset: Int, limit: Int): String =
+        withRimeContext { listPhrasesJson(query, from, to, byCount, offset, limit) }
+
+    override suspend fun removePhrases(items: String): Int = withRimeContext { removeRimePhrases(items) }
+
+    override suspend fun removePhrasesMatching(query: String, from: Int, to: Int, keep: String): Int =
+        withRimeContext { removeRimePhrasesMatching(query, from, to, keep) }
+
+    override suspend fun clearPhrases(): Boolean = withRimeContext { clearRimePhrases() }
+
     private fun startRime() {
         gate.close()
         DataManager.sync()
@@ -631,6 +641,30 @@ class Rime :
             rawCode: String,
             text: String,
         ): String
+
+        @JvmStatic
+        external fun listPhrasesJson(
+            query: String,
+            from: Int,
+            to: Int,
+            byCount: Boolean,
+            offset: Int,
+            limit: Int,
+        ): String
+
+        @JvmStatic
+        external fun removeRimePhrases(items: String): Int
+
+        @JvmStatic
+        external fun removeRimePhrasesMatching(
+            query: String,
+            from: Int,
+            to: Int,
+            keep: String,
+        ): Int
+
+        @JvmStatic
+        external fun clearRimePhrases(): Boolean
 
         @JvmStatic
         fun handleRimeMessage(

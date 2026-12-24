@@ -58,6 +58,10 @@ const SuzuCoreApi *suzu_core_api_load(const char *path, char *error_buf, unsigne
   *(void **)&api->suzu_core_rebuild_index = dlsym(lib, "suzu_core_rebuild_index");
   *(void **)&api->suzu_core_deleted_words_list_json = dlsym(lib, "suzu_core_deleted_words_list_json");
   *(void **)&api->suzu_core_deleted_word_restore_json = dlsym(lib, "suzu_core_deleted_word_restore_json");
+  *(void **)&api->suzu_core_phrases_list_json = dlsym(lib, "suzu_core_phrases_list_json");
+  *(void **)&api->suzu_core_phrases_remove = dlsym(lib, "suzu_core_phrases_remove");
+  *(void **)&api->suzu_core_phrases_remove_matching = dlsym(lib, "suzu_core_phrases_remove_matching");
+  *(void **)&api->suzu_core_phrases_clear = dlsym(lib, "suzu_core_phrases_clear");
   *(void **)&api->suzu_session_page_command = dlsym(lib, "suzu_session_page_command");
   *(void **)&api->suzu_sync_create = dlsym(lib, "suzu_sync_create");
   *(void **)&api->suzu_sync_destroy = dlsym(lib, "suzu_sync_destroy");

@@ -904,4 +904,78 @@
     <string name="suzu_sync_config_host_summary">本機是主機，本機的設定會整份覆蓋 %1$s</string>
     <string name="suzu_sync_config_client_summary">由主機 %1$s 決定，開啟時它的設定會覆蓋本機</string>
     <string name="suzu_sync_not_nearby">對方不在附近，請確認兩台裝置都是 3.0 或更高版本，並開啟了同步頁面</string>
+    <string name="suzu_personal_words">個人詞彙系統</string>
+    <string name="suzu_learned_tab_auto">自動學習</string>
+    <string name="suzu_learned_switch">動態個人詞彙系統</string>
+    <string name="suzu_learned_switch_summary">自動學習你的常用表達與輸入習慣，讓原本需要分段輸入的內容也能一次打出。學習資料僅儲存在本機。</string>
+    <string name="suzu_learned_words">已學習詞彙</string>
+    <string name="suzu_learned_manage">檢視與管理詞彙</string>
+    <string name="suzu_learned_count_today">今天學習次數</string>
+    <string name="suzu_learned_count_week">最近 7 天次數</string>
+    <string name="suzu_learned_trend">近 30 天學習趨勢</string>
+    <string name="suzu_learned_calendar">學習日曆</string>
+    <string name="suzu_learned_chart">每天的學習次數</string>
+    <string name="suzu_learned_chart_hint">點選某一天，檢視當天學習的詞彙</string>
+    <string name="suzu_learned_times">學習 %1$s 次</string>
+    <string name="suzu_learned_no_record">無記錄</string>
+    <string name="suzu_learned_streak">連續活躍</string>
+    <string name="suzu_learned_peak">單日峰值</string>
+    <string name="suzu_learned_average">活躍日均</string>
+    <string name="suzu_learned_n_days">%1$d 天</string>
+    <string name="suzu_learned_n_times">%1$s 次</string>
+    <string name="suzu_learned_active_days">累計活躍 %1$d 天</string>
+    <string name="suzu_learned_total">累計 %1$s 次</string>
+    <string name="suzu_learned_empty_short">暫無學習記錄</string>
+    <string name="suzu_learned_today">今天</string>
+    <string name="suzu_learned_yesterday">昨天</string>
+    <string name="suzu_learned_day_unknown">日期未知</string>
+    <string name="suzu_learned_month_day">%1$d月%2$d日</string>
+    <string name="suzu_learned_year_month_day">%1$d年%2$d月%3$d日</string>
+    <string name="suzu_learned_all_days">全部日期</string>
+    <string name="suzu_learned_recent_days">最近 %1$d 天</string>
+    <string name="suzu_learned_day_with_count">%1$s（%2$s 條）</string>
+    <string name="suzu_learned_search">搜尋詞彙或拼音</string>
+    <string name="suzu_learned_filter_date">按日期篩選</string>
+    <string name="suzu_learned_sort">排序方式</string>
+    <string name="suzu_learned_sort_recent">最近學習</string>
+    <string name="suzu_learned_sort_count">學習次數</string>
+    <string name="suzu_learned_select">多選</string>
+    <string name="suzu_learned_select_all">全選</string>
+    <string name="suzu_learned_selected">已選 %1$s 條</string>
+    <string name="suzu_learned_delete">刪除</string>
+    <string name="suzu_learned_delete_selected">刪除所選</string>
+    <string name="suzu_learned_delete_n">刪除 %1$s 條詞彙？</string>
+    <string name="suzu_learned_delete_message">刪除後不再出現，也不會再自動學習。</string>
+    <string name="suzu_learned_clear">清空詞彙…</string>
+    <string name="suzu_learned_clear_title">清空已學習詞彙？</string>
+    <string name="suzu_learned_clear_message">學習記錄也會一併清空，無法復原，之後會重新學習。候選映射不受影響。</string>
+    <string name="suzu_learned_clear_confirm">清空</string>
+    <string name="suzu_learned_change_failed">變更沒有儲存成功</string>
+    <string name="suzu_learned_load_failed">讀取已學習詞彙失敗</string>
+    <string name="suzu_learned_empty">還沒有學到詞彙。經常連著打的內容會出現在這裡。</string>
+    <string name="suzu_learned_no_match">沒有找到相符的詞彙</string>
+    <string name="suzu_learned_replaced">這一天只保留了學習次數，詞彙已被後來學習的內容取代。</string>
+    <string-array name="suzu_learned_weekdays">
+        <item>一</item>
+        <item>二</item>
+        <item>三</item>
+        <item>四</item>
+        <item>五</item>
+        <item>六</item>
+        <item>日</item>
+    </string-array>
+    <string-array name="suzu_learned_months">
+        <item>1月</item>
+        <item>2月</item>
+        <item>3月</item>
+        <item>4月</item>
+        <item>5月</item>
+        <item>6月</item>
+        <item>7月</item>
+        <item>8月</item>
+        <item>9月</item>
+        <item>10月</item>
+        <item>11月</item>
+        <item>12月</item>
+    </string-array>
 </resources>

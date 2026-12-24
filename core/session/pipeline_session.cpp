@@ -326,6 +326,7 @@ struct PipelineSession::Impl final : input::Extension {
         k.exact = c.exact;
         k.comment = c.comment;
         using Kind = Candidate::Kind;
+        k.verbatim = c.kind == Kind::UserWord && c.word.code.find('/') != std::string::npos;
         // 自定义短语由用户指定了位置；词典里的英文词正好打完又排在最前时，不让模型造的词挤掉
         lead_table = lead_table && (c.kind == Kind::Table || c.kind == Kind::UserTable);
         // 只看排在最前的几个，本来就排在后面的留在原处
@@ -333,7 +334,7 @@ struct PipelineSession::Impl final : input::Extension {
         k.after_first = lead_latin && logic::yields_first(code_.size(), c.kind == Kind::Table, c.text);
         k.pinned = lead_table && !k.after_first;
         if (!c.word.code.empty() || c.kind == Kind::Table || c.kind == Kind::TableMore) k.base = logic::BaseScore{c.score, c.slip, c.own};
-        if (!c.word.code.empty() && c.word.code[0] != '/') {
+        if (!k.verbatim && !c.word.code.empty() && c.word.code[0] != '/') {
             if (c.kind != Kind::Sentence) k.comment = "［" + c.word.code + "］";   // 错音错字提示按读音查表，查不到会去掉
         }
         const std::string & code = code_;

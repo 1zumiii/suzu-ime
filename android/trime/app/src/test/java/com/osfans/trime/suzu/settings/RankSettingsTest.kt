@@ -179,6 +179,7 @@ class RankSettingsTest {
             {"key":"suzu_fix/hint_pause","group":"输入编辑","type":"float","label":"","help":"","default":1.5,"safe":true,"min":0.5,"max":5,"step":0.5},
             {"key":"suzu_fix/cursor_swap","group":"输入编辑","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"suzu_fix/predict","group":"输入编辑","type":"bool","label":"","help":"","default":true,"safe":true},
+            {"key":"suzu_personal/phrases","group":"个人习惯","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"suzu_personal/recent","group":"个人习惯","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"suzu_personal/pairs","group":"个人习惯","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"suzu_personal/corr","group":"个人习惯","type":"bool","label":"","help":"","default":true,"safe":true},

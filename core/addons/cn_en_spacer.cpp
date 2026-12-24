@@ -37,7 +37,7 @@ public:
     void push(pipeline::Item && it, pipeline::Sink & out) override {
         const std::string & s = it.cand.text;
         // 工具排在 Rime 的 simplifier 之后：emoji 按原词查表（例如“开party”的 🥳 能查到），这里只给混排文字加空格
-        if (is_mixed(s)) {
+        if (!it.cand.verbatim && is_mixed(s)) {
             buf_.clear();
             buf_.reserve(s.size() + 8);
             // 线性单次扫描，严格等价于 Lua 两步 gsub:

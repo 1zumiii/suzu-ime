@@ -31,7 +31,7 @@ struct StudioPanel: View {
             .controlSize(.small)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            Divider()
+            Divider().opacity(0.6)
             ZStack {
                 if tab == .structure {
                     StructureList(store: store, studio: studio)
@@ -104,17 +104,20 @@ private struct AddMenu: View {
 private struct StructureList: View {
     @ObservedObject var store: SettingsStore
     let studio: SceneStudio
+    @State private var hoveredTarget: CanvasTarget?
+    /// 行的样式是自己画的，没有用 List 的选择，方向键与删除键由这里接
+    @FocusState private var focused: Bool
 
     var body: some View {
         let groups = studio.structureGroups
         let group = groups.first { $0.contains(studio.selected) } ?? groups[0]
         HStack(spacing: 0) {
             ScrollView {
-                VStack(spacing: 2) { ForEach(groups) { groupRow($0.head, lit: $0.id == group.id) } }
+                VStack(spacing: 3) { ForEach(groups) { groupRow($0.head, lit: $0.id == group.id) } }
                     .padding(8)
             }
-            .frame(width: 150)
-            Divider()
+            .frame(width: 172)
+            Divider().opacity(0.6)
             if group.items.isEmpty {
                 Text("可以添加灯光、光环或 3D 模型。")
                     .font(.callout)
@@ -125,40 +128,98 @@ private struct StructureList: View {
                 children(group).id(group.id)     // 换了组就从头显示
             }
         }
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
         .onDeleteCommand { studio.deletePart() }
+        .onMoveCommand { move($0, in: group) }
+    }
+
+    private func pick(_ target: CanvasTarget) {
+        studio.select(target)
+        focused = true
+    }
+
+    private func move(_ direction: MoveCommandDirection, in group: StructureGroup) {
+        let items = group.items.filter { !$0.isDivider }
+        guard direction == .up || direction == .down, !items.isEmpty else { return }
+        let at = items.firstIndex { $0.target == studio.selected }
+        let next = at.map { $0 + (direction == .down ? 1 : -1) } ?? (direction == .down ? 0 : items.count - 1)
+        if items.indices.contains(next) { studio.select(items[next].target) }
     }
 
     /// 组用按钮而不用 List：选着子元素时组已经亮着，再点它要能回到组本身，List 不报告对已选中行的点击
     private func groupRow(_ item: StructureItem, lit: Bool) -> some View {
-        HStack(spacing: 8) {
-            Button { studio.select(item.target) } label: {
-                title(item).frame(maxWidth: .infinity, minHeight: 26, alignment: .leading).contentShape(Rectangle())
+        let hovered = hoveredTarget == item.target
+        return HStack(spacing: 8) {
+            Button { pick(item.target) } label: {
+                title(item, active: lit)
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(lit ? .isSelected : [])
-            eye(item)
+            eye(item, emphasized: lit || hovered)
         }
         .padding(.horizontal, 8)
-        .background(lit ? Color(nsColor: .unemphasizedSelectedContentBackgroundColor) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .background(
+            lit
+                ? AnyShapeStyle(.tint.opacity(0.18))
+                : (hovered ? AnyShapeStyle(Color.primary.opacity(0.05)) : AnyShapeStyle(.clear)),
+            in: RoundedRectangle(cornerRadius: 7)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .stroke(lit ? AnyShapeStyle(.tint.opacity(0.28)) : AnyShapeStyle(.clear), lineWidth: 1)
+        )
+        .onHover { isOver in
+            hoveredTarget = isOver ? item.target : (hoveredTarget == item.target ? nil : hoveredTarget)
+        }
         .contextMenu { LayerMenuItems(actions: studio.layerActions(item.target)) }
     }
 
     private func children(_ group: StructureGroup) -> some View {
         ScrollViewReader { reader in
-            List(selection: Binding(get: { studio.selected as CanvasTarget? }, set: { t in
-                if let t, group.contains(t) { studio.select(t) }
-            })) {
+            List {
                 ForEach(group.items) { item in
+                    let isSelected = !item.isDivider && studio.selected == item.target
+                    let isHovered = !item.isDivider && hoveredTarget == item.target
                     HStack(spacing: 8) {
-                        title(item)
+                        title(item, active: isSelected)
                         Spacer(minLength: 4)
-                        eye(item)
+                        eye(item, emphasized: isSelected || isHovered)
+                    }
+                    .frame(minHeight: 22)      // 有没有小眼睛都一样高
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        isSelected
+                            ? AnyShapeStyle(.tint.opacity(0.20))
+                            : (isHovered ? AnyShapeStyle(Color.primary.opacity(0.045)) : AnyShapeStyle(.clear)),
+                        in: RoundedRectangle(cornerRadius: 7)
+                    )
+                    .overlay(alignment: .leading) {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(.tint)
+                                .frame(width: 2.5, height: 14)
+                                .padding(.leading, 2)
+                        }
                     }
                     .contentShape(Rectangle())
+                    .onTapGesture {
+                        if !item.isDivider { pick(item.target) }
+                    }
+                    .onHover { isOver in
+                        guard !item.isDivider else { return }
+                        hoveredTarget = isOver ? item.target : (hoveredTarget == item.target ? nil : hoveredTarget)
+                    }
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                     .contextMenu { LayerMenuItems(actions: item.isDivider ? [] : studio.layerActions(item.target)) }
-                    .tag(item.target)
+                    .id(item.target)
                     .listRowSeparator(.hidden)
-                    .selectionDisabled(item.isDivider)
+                    .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+                    .listRowBackground(Color.clear)
                     .moveDisabled(!item.canDrag || !studio.editable)
                     .foregroundStyle(item.isDivider ? .secondary : .primary)
                 }
@@ -166,7 +227,7 @@ private struct StructureList: View {
                     if let i = from.first { studio.dropLayer(group.items, from: i, to: to) }
                 }
             }
-            .listStyle(.inset)
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 26)
             .onAppear { reader.scrollTo(studio.selected) }
@@ -174,13 +235,14 @@ private struct StructureList: View {
         }
     }
 
-    private func title(_ item: StructureItem) -> some View {
+    private func title(_ item: StructureItem, active: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: item.symbol)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 12.5))
+                .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 .frame(width: 18)
             Text(item.name)
-                .fontWeight(item.isGroup ? .semibold : .regular)
+                .fontWeight(item.isGroup || active ? .semibold : .regular)
                 .opacity(item.shown == false ? 0.45 : 1)
                 .lineLimit(1)
                 .layoutPriority(1)
@@ -192,10 +254,16 @@ private struct StructureList: View {
     }
 
     @ViewBuilder
-    private func eye(_ item: StructureItem) -> some View {
+    private func eye(_ item: StructureItem, emphasized: Bool) -> some View {
         if let shown = item.shown {
             Button { studio.setShown(item.target, !shown) } label: {
-                Label(shown ? "隐藏" : "显示", systemImage: shown ? "eye" : "eye.slash").labelStyle(.iconOnly).frame(width: 20)
+                Label(shown ? "隐藏" : "显示", systemImage: shown ? "eye" : "eye.slash")
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 12))
+                    .foregroundStyle(shown ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                    .opacity(shown ? (emphasized ? 0.8 : 0.2) : 0.9)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .help(shown ? "隐藏" : "显示")

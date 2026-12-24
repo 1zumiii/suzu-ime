@@ -150,6 +150,10 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/ParametersView.swift
   SuzuSettings/Sources/Settings/ShuangpinRow.swift
   SuzuSettings/Sources/Settings/EmojiMappingView.swift
+  SuzuSettings/Sources/Settings/PersonalWordsView.swift
+  SuzuSettings/Sources/Settings/LearnedWordsStore.swift
+  SuzuSettings/Sources/Settings/LearnedWordsSheet.swift
+  SuzuSettings/Sources/Settings/LearnedHeatmap.swift
   SuzuSettings/Sources/Settings/FormulaWorkshopView.swift
   SuzuSettings/Sources/Dicts/DictStore.swift
   SuzuSettings/Sources/Dicts/DictsView.swift

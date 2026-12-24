@@ -152,6 +152,17 @@ enum Frontend {
             let text = req.text ?? ""
             let (st, json) = core.restoreDeletedWordJSON(dict: dict, rawCode: rawCode, text: text)
             return UserDictControlIPC.Response(status: Int32(st.rawValue), json: json)
+        case "user_dict.phrases.list", "user_dict.phrases.remove", "user_dict.phrases.remove_matching", "user_dict.phrases.clear":
+            let query = CoreHandle.PhraseQuery(text: req.query ?? "", dayFrom: req.day_from ?? 0, dayTo: req.day_to ?? 0, sort: req.sort ?? 0)
+            let st: SuzuStatus
+            var json = "{}"
+            switch req.action {
+            case "user_dict.phrases.list": (st, json) = core.phrasesJSON(query, offset: req.offset ?? 0, limit: req.limit ?? 100)
+            case "user_dict.phrases.remove": st = core.removePhrases(req.items ?? "")
+            case "user_dict.phrases.remove_matching": st = core.removePhrases(req.items ?? "", matching: query)
+            default: st = core.clearPhrases()
+            }
+            return UserDictControlIPC.Response(status: Int32(st.rawValue), json: json)
         default:
             return UserDictControlIPC.Response(status: Int32(SUZU_E_NOT_FOUND.rawValue),
                                                json: "{\"error\":\"未知的控制动作\"}")

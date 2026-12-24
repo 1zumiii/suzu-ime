@@ -78,6 +78,7 @@ struct SettingField: Identifiable, Decodable {
     static let fuzzyPreferenceKey = "llm_rerank/unified/fp"
     static let mixedModeKey = "llm_rerank/mixed_mode"
     static let shuangpinKey = "suzu_shuangpin/scheme"
+    static let phrasesKey = "suzu_personal/phrases"
     /// 双拼时输入码显示按键字母：换编码显示规则，双拼下要重新部署
     static let shuangpinRawPreeditKey = "suzu_shuangpin/raw_preedit"
     static let mixedAmbiguousKey = "llm_rerank/mixed_ambiguous"

@@ -30,6 +30,7 @@ struct WordGroup {
     bool repaired = false;                  // 含猜出来的手误
     WordIndex::WordRange words;
     std::vector<UserWords::Hit> user;       // 英文段的文字也放在这里，此时 syllables 为空
+    std::string code = {};                  // 夹着字母的短语：整个词的读音，字母段前面带“/”。其余为空
 };
 
 // 编码打完后还能接着打下去的词（zhonghuarenmin → 中华人民共和国）
@@ -43,6 +44,7 @@ struct Lattice {
     SyllableGraph graph;
     std::vector<std::vector<WordGroup>> out;   // 下标为起点
     std::vector<Continuation> more;            // 从起点打到末尾、词还没完的，按词频降序
+    bool lettered = false;                     // 放进了夹着字母的短语
 };
 
 struct LatticeOptions {
@@ -55,7 +57,10 @@ public:
     // phrases 是从连着上屏的几段拼出来的短语，与用户词一样参与查找，用户词里删掉的不出
     Dictionary(const WordIndex & lex, const UserWords & user, ScoreOptions opt, const UserWords * phrases = nullptr)
         : lex_(lex), user_(user), phrases_(phrases), opt_(opt) {}
-    Lattice build(SyllableGraph graph, const LatticeOptions & opt = {}) const;
+    // 原码里哪些字母是短语里的字母段。它们拼不成音节，或会被当成手误，切分时要先告诉拼写层
+    std::vector<Latin> letters(const std::string & raw, uint32_t from, const Spelling & spelling) const;
+    // raw 是切分用的原码，用来对短语里的字母
+    Lattice build(SyllableGraph graph, const std::string & raw = {}, const LatticeOptions & opt = {}) const;
     float prior(uint32_t word) const;
     std::string code(const std::vector<uint16_t> & syllables) const;
     std::string code(const WordGroup & g, std::string_view text) const;   // 英文段为“/”加小写的文字，与读音分开
@@ -66,6 +71,7 @@ public:
 private:
     struct Walk;
     void walk(Walk & w, uint32_t at, WordIndex::Range r, bool in_user, float cost, float slip, Match match, uint32_t pairs) const;
+    void letters(Walk & w, uint32_t at, float cost, float slip, Match match, uint32_t pairs) const;
     void extend(Walk & w, WordIndex::Range r, bool in_user, float cost, float slip, Match match) const;
     const WordIndex & lex_;
     const UserWords & user_;

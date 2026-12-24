@@ -55,6 +55,12 @@ SuzuStatus rime_core_deleted_words_list_json(RimeCoreState * state, const char *
 SuzuStatus rime_core_deleted_word_restore_json(RimeCoreState * state, const char * dict_name,
                                                const char * raw_code, const char * text, char ** out_json);
 
+// 动态个人词汇的列表、删除与清空，见 suzu_core.h 的同名接口
+SuzuStatus rime_core_phrases_list_json(RimeCoreState * state, const SuzuPhraseFilter * filter, int32_t offset, int32_t limit, char ** out_json);
+SuzuStatus rime_core_phrases_remove(RimeCoreState * state, const char * items, int32_t * out_removed);
+SuzuStatus rime_core_phrases_remove_matching(RimeCoreState * state, const SuzuPhraseFilter * filter, const char * keep, int32_t * out_removed);
+SuzuStatus rime_core_phrases_clear(RimeCoreState * state);
+
 // 超时补刷：引擎在后台算完超时的任务后调用（任意线程）。最近一次按键留下的组合仍可刷新时，发出 SUZU_EVENT_CANDIDATES_STALE
 void rime_core_on_late_result(RimeCoreState * state);
 

@@ -183,6 +183,7 @@ Engine::Engine(std::shared_ptr<const Assets> assets, logic::SessionState & state
     if (!core_.words().open(file(assets_->dict + ".words.tsv"), &error_)) error_ = error_.empty() ? "用户词文件不可用" : error_;
     else if (core_.words().skipped_lines()) error_ = "用户词文件有损坏，只用了读得出的部分";
     std::string ignored;                         // 短语读不了时照常输入，只是记不住新的
+    core_.use_phrases(assets_->config->get_bool("suzu_personal/phrases").value_or(true));
     core_.phrases().open(file(assets_->dict + ".phrases.tsv"), &ignored);
     core_.habits().open(file("spelling_habits.tsv"));
     for (const auto & [name, on] : assets_->old_kept) kept_[name] = on;

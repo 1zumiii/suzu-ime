@@ -12,9 +12,6 @@ namespace suzu::input {
 
 namespace {
 constexpr int kModifiers = kControl | kAlt | kSuper;
-constexpr size_t kKeepCommits = 64;
-constexpr size_t kKeepPhrases = 16000;           // 约 1 MB，够记住最近一两周拼过的短语
-constexpr double kPhraseFloor = -13.8;           // 相当于词库里词频 100 的词：再久没用也翻得到，又排在常用的同音词后面
 bool is_letter(int k) { return k >= 'a' && k <= 'z'; }
 bool is_digit(int k) { return k >= '0' && k <= '9'; }
 bool is_shift(int k) { return k == kShiftL || k == kShiftR; }
@@ -64,95 +61,6 @@ bool decide_key(const KeyPolicy & p, int key, int mods) {
     }
     if (mods & (kModifiers | kLock)) return false;
     return (is_letter(key) && !(mods & kShift)) || (key >= 0x20 && key < 0x7f && p.keys.find(static_cast<char>(key)) != std::string::npos);
-}
-
-// ---------------------------------------------------------------- Core
-
-Core::Core(std::shared_ptr<const WordIndex> lex, std::shared_ptr<const Spelling> spelling, Options opt)
-    : lex_(std::move(lex)), spelling_(std::move(spelling)), opt_(std::move(opt)) {
-    std::random_device rd;                       // 重启后旧回执不会对上新的提交号
-    next_commit_ = (uint64_t{rd()} << 32) + 1;
-    phrases_.set_floor(kPhraseFloor);
-    opt_.page_size = std::max(1, opt_.page_size);
-    for (int k = '!'; k < 0x7f; k++)
-        if (!is_letter(k) && k != '\'' && spelling_->is_key(static_cast<char>(k))) extra_keys_ += static_cast<char>(k);
-}
-
-uint64_t Core::record(WordKey word, std::vector<WordKey> parts, Typed typed) {
-    const uint64_t id = next_commit_++;
-    Commit & c = commits_[id];
-    c.word = std::move(word);
-    c.parts = std::move(parts);
-    c.typed = std::move(typed);
-    if (commits_.size() > kKeepCommits) commits_.erase(commits_.begin());
-    return id;
-}
-
-void Core::receipt(uint64_t id, bool ok) {
-    auto it = commits_.find(id);
-    if (it == commits_.end() || it->second.state != Commit::Waiting) return;
-    Commit & c = it->second;
-    c.state = Commit::Closed;
-    if (!ok || c.word.text.empty() || c.word.code.empty()) return;
-    c.undo = words_.learn(c.word, c.parts);
-    habits_.learn(c.typed, spelling_->pairs());
-    c.state = Commit::Learned;
-    assemble(c);
-}
-
-bool Core::in_lexicon(const WordKey & k) const {
-    WordIndex::Range at = lex_->all_codes();
-    for (size_t b = 0; b < k.code.size() && !at.empty();) {
-        const size_t e = std::min(k.code.find(' ', b), k.code.size());
-        const int s = lex_->syllable_id(k.code.substr(b, e - b));
-        at = s < 0 ? WordIndex::Range{} : lex_->descend(at, static_cast<uint16_t>(s));
-        b = e + 1;
-    }
-    const WordIndex::WordRange same = at.empty() ? WordIndex::WordRange{} : lex_->words(at);
-    for (uint32_t i = 0; i < same.count; i++) if (lex_->word_text(same.begin + i) == k.text) return true;
-    return false;
-}
-
-// 以每次上屏为一段，拼上紧挨着的前一段、前两段。见一次就记下：同样的编码再来时，十有八九还是它
-void Core::assemble(Commit & c) {
-    constexpr int kParts = 3;                    // 四段以上很少再出现第二次
-    constexpr size_t kSyllables = 8;
-    WordKey k = c.word;
-    uint64_t after = c.after;
-    for (int n = 1; n < kParts; n++) {
-        const auto it = commits_.find(after);
-        if (it == commits_.end() || it->second.state != Commit::Learned) break;
-        k = {it->second.word.code + " " + k.code, it->second.word.text + k.text};
-        after = it->second.after;
-        const size_t syllables = static_cast<size_t>(std::count(k.code.begin(), k.code.end(), ' ')) + 1;
-        if (syllables > kSyllables) break;
-        const auto * own = words_.find(k);
-        if (own && own->c < 0) continue;         // 删过的不因此回来
-        // 逐字打出词库里就有的两字词，算用过一次。更长的常是词频太低才没排上来，当作短语记
-        const bool word = syllables == 2 && in_lexicon(k);
-        if (!word && own && own->c > 0) continue;   // 整串打过，已经是用户词
-        auto undo = word ? words_.learn(k, {}) : phrases_.learn(k, {});
-        auto & to = word ? c.joined : c.phrases;
-        to.items.insert(to.items.end(), undo.items.begin(), undo.items.end());
-    }
-    phrases_.trim(kKeepPhrases);
-}
-
-int64_t Core::now() const {
-    using namespace std::chrono;
-    return opt_.clock ? opt_.clock() : duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
-}
-
-void Core::undo(uint64_t id) {
-    auto it = commits_.find(id);
-    if (it == commits_.end()) return;
-    if (it->second.state == Commit::Learned) {
-        phrases_.revert(it->second.phrases);
-        words_.revert(it->second.joined);
-        words_.revert(it->second.undo);
-        habits_.learn(it->second.typed, spelling_->pairs(), -1);
-    }
-    it->second.state = Commit::Closed;           // 回执还没到的，到了也不再学习
 }
 
 // ---------------------------------------------------------------- Session
@@ -320,30 +228,26 @@ Output Session::pick(size_t index) {
         query();
         return out(true);
     }
-    WordKey whole;
+    Core::Into into;
+    WordKey word = whole({}, &into);
     std::vector<WordKey> parts;
     std::vector<Extension::Segment> segments;
     Typed typed;
-    bool learn = true;
     std::string text = picked_text();            // 工具可能改写过文字（中英间加空格）；学习用改写前的词
     for (const auto & p : picked_) {
-        learn = learn && !p.cand.word.code.empty() && p.cand.word.code.find('/', picked_.size() == 1) == std::string::npos;
-        whole.code += (whole.code.empty() ? "" : " ") + p.cand.word.code;
-        whole.text += p.cand.word.text;
         parts.insert(parts.end(), p.cand.parts.begin(), p.cand.parts.end());
         typed.add(p.cand.typed);
         segments.push_back({p.cand.text, p.cand.kind, p.cand.plain});
     }
     if (ext_) ext_->committing(segments, {});
-    if (!learn) whole = {};
-    return finish(std::move(text), std::move(whole), std::move(parts), std::move(typed));
+    return finish(std::move(text), std::move(word), std::move(parts), std::move(typed), into);
 }
 
-Output Session::finish(std::string text, WordKey word, std::vector<WordKey> parts, Typed typed) {
+Output Session::finish(std::string text, WordKey word, std::vector<WordKey> parts, Typed typed, Core::Into into) {
     if (!learning_) { word = {}; parts.clear(); typed = {}; }
     constexpr int64_t kApart = 5000;             // 隔得更久的不算连着
-    const bool chains = !word.code.empty() && word.code[0] != '/';
-    const uint64_t id = core_.record(std::move(word), std::move(parts), std::move(typed));
+    const bool chains = !word.code.empty() && std::none_of(picked_.begin(), picked_.end(), derived) && (into != Core::Into::Words || word.code[0] != '/' || Core::letters(word));
+    const uint64_t id = core_.record(std::move(word), std::move(parts), std::move(typed), into);
     const Run last = std::exchange(run_, {});
     if (chains) {
         run_ = {id, core_.now()};
@@ -365,7 +269,9 @@ Output Session::finish_raw() {
         ext_->committing(segments, rest);
     }
     after_digit_ = !text.empty() && is_digit(text.back());
-    return finish(text, {}, {});
+    Core::Into into;
+    WordKey word = whole(rest, &into);
+    return finish(text, std::move(word), {}, {}, into);
 }
 
 Output Session::confirm_all() {
@@ -414,6 +320,7 @@ Output Session::punct(char c) {
         return begin(c, {});
     }
     Output o = confirm_all();                    // 先上屏首选，同一次把标点接在后面
+    break_run();
     if (choose) {
         mode_ = Mode::Choose;
         return begin(c, std::move(o));
@@ -722,11 +629,15 @@ Output Session::commit_text(std::string text, const std::string & rest) {
 }
 
 Output Session::set_switches(const Switches & s) {
-    if (s.ascii) break_run();
     const bool commit = s.ascii && !switches_.ascii && !raw_.empty();
     switches_ = s;
     if (!s.ascii) caps_ = false;                 // 大写期间切回了中文：之后再进英文就不算大写带来的
-    if (commit) return finish_raw();
+    if (commit) {                                // 原样上屏的字母还接着前面的，之后直接打的就看不见了
+        Output o = finish_raw();
+        break_run();
+        return o;
+    }
+    if (s.ascii) break_run();
     if (raw_.empty()) query();                   // 归输入法的键变了，换一个版本号
     else if (mode_ != Mode::Spell && mode_ != Mode::Inline) clear();   // 标点表换了，选到一半的标点作废
     return out(false);
@@ -749,9 +660,7 @@ Output Session::select(uint64_t t, int index) {
 Output Session::forget(uint64_t t, int index) {
     const Candidate * c = at(t, index);
     if (!c || c->word.code.empty()) return out(false);
-    const auto * r = core_.phrases_.find(c->word);
-    if (r && r->c >= 0) core_.words_.ban(c->word);
-    else if (!core_.words_.forget(c->word)) return out(false);
+    if (!core_.forget_phrase(c->word) && !core_.words_.forget(c->word)) return out(false);
     query();
     return out(true);
 }

@@ -17,7 +17,8 @@ import com.osfans.trime.ui.main.settings.KeyboardSettingsFragment
 import com.osfans.trime.ui.main.settings.ProfileSettingsFragment
 import com.osfans.trime.suzu.dict.DeletedWordsFragment
 import com.osfans.trime.suzu.dict.DictPackFragment
-import com.osfans.trime.suzu.settings.EmojiCustomFragment
+import com.osfans.trime.suzu.dict.LearnedWordsFragment
+import com.osfans.trime.suzu.dict.PersonalWordsFragment
 import com.osfans.trime.suzu.settings.FormulaWorkshopFragment
 import com.osfans.trime.suzu.settings.ModelFragment
 import com.osfans.trime.suzu.settings.RankSettingsFragment
@@ -46,7 +47,11 @@ sealed class NavigationRoute : Parcelable {
     data object DeletedWords : NavigationRoute()
 
     @Serializable
-    data object EmojiCustom : NavigationRoute()
+    data object PersonalWords : NavigationRoute()
+
+    /** [day] 是 20261224 这样的整数，只看这一天学的词；-1 为不限 */
+    @Serializable
+    data class LearnedWords(val day: Int) : NavigationRoute()
 
     @Serializable
     data object FormulaWorkshop : NavigationRoute()
@@ -104,8 +109,11 @@ sealed class NavigationRoute : Parcelable {
             fragment<DeletedWordsFragment, DeletedWords> {
                 label = ctx.getString(R.string.suzu_deleted_words_title)
             }
-            fragment<EmojiCustomFragment, EmojiCustom> {
-                label = ctx.getString(R.string.emoji_custom)
+            fragment<PersonalWordsFragment, PersonalWords> {
+                label = ctx.getString(R.string.suzu_personal_words)
+            }
+            fragment<LearnedWordsFragment, LearnedWords> {
+                label = ctx.getString(R.string.suzu_learned_words)
             }
             fragment<FormulaWorkshopFragment, FormulaWorkshop> {
                 label = ctx.getString(R.string.suzu_formula_workshop)

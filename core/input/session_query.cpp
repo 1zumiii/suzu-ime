@@ -9,25 +9,44 @@
 
 namespace suzu::input {
 
-SyllableGraph Session::graph(const std::string & code, uint32_t from) const {
-    std::vector<Latin> latin;
+SyllableGraph Session::graph(const std::string & code, uint32_t from, std::vector<Latin> latin) const {
     const int mode = ext_ ? ext_->latin() : 1;
-    if (core_.opt_.latin && mode > 0) latin = core_.opt_.latin(code, from, mode > 1);
+    if (core_.opt_.latin && mode > 0)
+        for (auto & s : core_.opt_.latin(code, from, mode > 1)) latin.push_back(std::move(s));
     return core_.spelling_->parse(code, from, core_.habits_.costs(), std::move(latin));
+}
+
+Lattice Session::lattice(const std::string & code, uint32_t from) const {
+    const Dictionary dict = core_.dictionary();
+    const auto build = [&](std::vector<Latin> letters) {
+        Lattice l = dict.build(graph(code, from, std::move(letters)), code);
+        for (const auto & s : l.graph.latin) {
+            if (s.text.empty()) continue;        // 短语里的字母段，已经连着整条短语放进去了
+            WordGroup w;
+            w.begin = s.begin;
+            w.end = s.end;
+            w.user.push_back({s.text, s.score});
+            l.out[s.begin].push_back(std::move(w));
+        }
+        return l;
+    };
+    if (auto letters = dict.letters(code, from, *core_.spelling_); !letters.empty()) {
+        // 整条短语对不上时，这样切会走不到头，用回原来的切法
+        Lattice l = build(std::move(letters));
+        std::vector<char> seen(l.out.size(), 0);
+        seen[l.graph.start] = 1;
+        for (uint32_t p = l.graph.start; p < l.graph.reach; p++)
+            if (seen[p]) for (const auto & w : l.out[p]) seen[w.end] = 1;
+        if (l.lettered && seen[l.graph.reach]) return l;
+    }
+    return build({});
 }
 
 Session::Query Session::run(const std::string & code, uint32_t from, const std::string & context) const {
     Query q;
     const auto & opt = core_.opt_;
     const Dictionary dict = core_.dictionary();
-    q.lattice = dict.build(graph(code, from));
-    for (const auto & s : q.lattice.graph.latin) {
-        WordGroup w;
-        w.begin = s.begin;
-        w.end = s.end;
-        w.user.push_back({s.text, s.score});
-        q.lattice.out[s.begin].push_back(std::move(w));
-    }
+    q.lattice = lattice(code, from);
     const auto & g = q.lattice.graph;
     const auto & first = q.lattice.out[g.start];
     for (const auto & w : first) q.ends.push_back(w.end);
@@ -182,8 +201,8 @@ std::vector<Candidate> Session::words_at(const Lattice & lat, uint32_t end) cons
         std::string text = i.user ? *i.user : dict.lexicon().word_text(i.word);
         if (!seen.insert(text).second) continue;
         const WordKey k{dict.code(*i.group, text), text};
-        out.push_back({std::move(text), end, k, {k}, k.code[0] == '/' ? Candidate::Kind::Table : i.user ? Candidate::Kind::UserWord : Candidate::Kind::Word, static_cast<float>(i.score), i.group->slip, {}});
-        if (i.user && k.code[0] != '/') out.back().own = static_cast<float>(std::max(0.0, i.score - known.at(*i.user)));
+        out.push_back({std::move(text), end, k, {k}, i.group->syllables.empty() ? Candidate::Kind::Table : i.user ? Candidate::Kind::UserWord : Candidate::Kind::Word, static_cast<float>(i.score), i.group->slip, {}});
+        if (i.user && !i.group->syllables.empty()) out.back().own = static_cast<float>(std::max(0.0, i.score - known.at(*i.user)));
         out.back().exact = i.group->match == Match::Exact;
         out.back().repaired = i.group->repaired;
         out.back().typed = dict.typed(*i.group);

@@ -70,6 +70,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
             try checkStarLayers()
             try checkInputFeatures(in: dirURL)
             try checkInputScheme(in: dirURL)
+            try checkLearnedWords()
             try checkReleaseNotes(in: dirURL)
             try checkSettingsMenu()
             try checkPleromaChoices(in: dirURL)
@@ -129,6 +130,34 @@ private func checkSettingsMenu() throws {
         context: nil, characters: "q", charactersIgnoringModifiers: "q", isARepeat: false, keyCode: 12
     ), app.mainMenu?.performKeyEquivalent(with: event) == true, probe.received else {
         throw NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "⌘Q 未到达退出命令"])
+    }
+}
+
+private func checkLearnedWords() throws {
+    struct CheckFailure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+    typealias A = LearnedActivityLayout
+    let activity: [LearnedDay] = [.init(day: 20261224, count: 5), .init(day: 20261130, count: 1)]
+    let bars = A.recentBars(activity, today: 20261224)
+    guard bars.count == 30, bars.first?.day == 20261125, bars.last == .init(day: 20261224, count: 5, isToday: true),
+          bars.first(where: { $0.day == 20261130 })?.count == 1 else { throw CheckFailure(message: "learning bars are wrong") }
+    let grid = A.weekGrid(activity, weeks: 16, today: 20261224)   // 星期四；跨年、跨月照排
+    guard grid.weeks == 16, grid.cells.count == 112, grid.cells.contains(.init(day: 20261224, column: 15, row: 3, count: 5, future: false)),
+          grid.cells.contains(.init(day: 20261130, column: 12, row: 0, count: 1, future: false)), grid.cells.last?.future == true,
+          A.weekGrid(activity, weeks: 16, today: 20270105).cells.contains(.init(day: 20270101, column: 14, row: 4, count: 0, future: false)),
+          A.discreteTier(0, max: 5) == 0, A.discreteTier(1, max: 100) == 1, A.discreteTier(5, max: 5) == 4 else {
+        throw CheckFailure(message: "learning calendar is wrong")
+    }
+    var picked = LearnedSelection()
+    picked.set(["a", "b"], true)
+    picked.set(["a"], false)
+    guard picked.contains("b"), !picked.contains("a"), picked.count(total: 9) == 1 else { throw CheckFailure(message: "selection is wrong") }
+    picked.setAll(true)
+    picked.set(["b"], false)
+    guard picked.contains("z"), !picked.contains("b"), picked.count(total: 9) == 8, picked.marked == ["b"] else {
+        throw CheckFailure(message: "select all is wrong")
     }
 }
 

@@ -79,6 +79,7 @@ private struct SplitHandle: View {
 
     var body: some View {
         Divider()
+            .opacity(vertical ? 0.7 : 0.3)
             .overlay {
                 Color.clear
                     .frame(width: vertical ? 9 : nil, height: vertical ? nil : 9)

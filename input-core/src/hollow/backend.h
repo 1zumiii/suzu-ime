@@ -1,6 +1,7 @@
 // 输入引擎的后端：准备与换上引擎，管理各输入框的会话。
 #pragma once
 #include <memory>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,12 @@ struct DeletedWord { std::string dict, code, raw_code, text; };
 struct DeletedDict { std::string name; std::vector<DeletedWord> words; };
 std::vector<DeletedDict> deleted_words(RimeCoreState * st);
 SuzuStatus restore_word(RimeCoreState * st, const std::string & dict, const std::string & raw_code, const std::string & text, std::string * code, bool * already);
+
+// 动态个人词汇：连着上屏的几段拼成的短语，最近用过的在前
+struct Phrase { std::string code, text; int count = 0, day = 0; };   // day 是最近一次学到的日期，不知道时为 0
+bool phrases(RimeCoreState * st, std::vector<Phrase> * out, std::map<int, uint64_t> * activity);   // 最近的在前；activity 是每天学了多少次。引擎还没准备好时返回 false
+SuzuStatus remove_phrases(RimeCoreState * st, const std::vector<std::pair<std::string, std::string>> & items, size_t * removed);   // 读音与文字；以后不再学
+SuzuStatus clear_phrases(RimeCoreState * st);                        // 全部清空，重新学起
 
 // suzu_core_config_get_json 与 suzu_core_schema_list_json
 SuzuStatus config_json(RimeCoreState * st, const std::string & config_id, const std::string & key, std::string * out);

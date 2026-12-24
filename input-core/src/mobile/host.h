@@ -75,6 +75,12 @@ public:
     std::string deleted_words(const std::string & query, int offset, int limit);
     std::string restore_deleted(const std::string & dict, const std::string & raw_code, const std::string & text);
 
+    // ---- 动态个人词汇，同上
+    std::string phrases(const SuzuPhraseFilter & filter, int offset, int limit);
+    int remove_phrases(const std::string & items);   // 返回删掉几条，失败为 -1；下同
+    int remove_phrases_matching(const SuzuPhraseFilter & filter, const std::string & keep);
+    bool clear_phrases();
+
     // ---- 用户词典管理。返回词条数，失败为 -1
     std::vector<std::string> dictionaries();
     bool backup(const std::string & dict);      // 写到同步目录里本机的位置

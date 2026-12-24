@@ -230,6 +230,40 @@ final class CoreHandle: @unchecked Sendable {
         return (st, json)
     }
 
+    /// 动态个人词汇的筛选条件；日期形如 20261224，0 为不限
+    struct PhraseQuery {
+        var text = "", dayFrom: Int32 = 0, dayTo: Int32 = 0, sort: Int32 = 0
+
+        func with<T>(_ body: (UnsafePointer<SuzuPhraseFilter>) -> T) -> T {
+            text.withCString { q in
+                var f = SuzuPhraseFilter()
+                f.struct_size = UInt32(MemoryLayout<SuzuPhraseFilter>.size)
+                f.query = q
+                f.day_from = dayFrom
+                f.day_to = dayTo
+                f.sort = sort
+                return withUnsafePointer(to: &f, body)
+            }
+        }
+    }
+
+    func phrasesJSON(_ query: PhraseQuery, offset: Int32, limit: Int32) -> (status: SuzuStatus, json: String) {
+        guard let fn = api.pointee.suzu_core_phrases_list_json else { return (SUZU_E_NOT_IMPLEMENTED, "{}") }
+        var out: UnsafeMutablePointer<CChar>?
+        let st = query.with { fn(raw, $0, offset, limit, &out) }
+        defer { if let out { api.pointee.suzu_string_free(out) } }
+        return (st, out.map { String(cString: $0) } ?? "{}")
+    }
+
+    /// items 每行一条“编码<Tab>文字”。给了 matching 就删符合它的全部，items 里的留下
+    func removePhrases(_ items: String, matching query: PhraseQuery? = nil) -> SuzuStatus {
+        guard let query else { return api.pointee.suzu_core_phrases_remove?(raw, items, nil) ?? SUZU_E_NOT_IMPLEMENTED }
+        guard let fn = api.pointee.suzu_core_phrases_remove_matching else { return SUZU_E_NOT_IMPLEMENTED }
+        return query.with { fn(raw, $0, items, nil) }
+    }
+
+    func clearPhrases() -> SuzuStatus { api.pointee.suzu_core_phrases_clear?(raw) ?? SUZU_E_NOT_IMPLEMENTED }
+
     /// 方案配置里的字符串项；读不到时返回 nil
     func schemaString(_ key: String) -> String? {
         let text = key.withCString { cKey in

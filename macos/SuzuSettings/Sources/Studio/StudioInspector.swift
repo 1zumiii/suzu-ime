@@ -645,9 +645,10 @@ struct AppearanceSlider: View {
                     field
                 }
             } else {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         Text(title)
+                            .font(.callout)
                         Spacer(minLength: 8)
                         field
                     }

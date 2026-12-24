@@ -65,11 +65,14 @@ enum SyzygyTheme {
         }
     }
 
-    /// Syzygy 联合推理模式主题色：浅色 #4F80CF（与官网暖纸亮色一致），深色 #9B7BF7
-    static let accent = dynamicColor(
+    /// Syzygy 联合推理模式主题色（NSColor 版，供 AppKit 自绘使用）
+    static let accentNSColor = dynamicNSColor(
         light: (0x4F / 255.0, 0x80 / 255.0, 0xCF / 255.0, 1.0),
         dark: { NSColor(srgbRed: 0x9B / 255.0, green: 0x7B / 255.0, blue: 0xF7 / 255.0, alpha: 1.0) }
     )
+
+    /// Syzygy 联合推理模式主题色：浅色 #4F80CF（与官网暖纸亮色一致），深色 #9B7BF7
+    static let accent = Color(nsColor: accentNSColor)
 
     /// 胶囊渐变深色端：浅色 #3D6CB8，深色 #613BC7
     static let accentDeep = dynamicColor(
@@ -183,17 +186,30 @@ struct NumericField: View {
     var defaultValue: Double?
     let commit: (Double) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var text = ""
     @FocusState private var focused: Bool
     @State private var owner = Owner()
 
     var body: some View {
+        let fill: Color = colorScheme == .dark ? Color.primary.opacity(0.065) : Color.white.opacity(0.82)
+        let border: Color = colorScheme == .dark ? Color.primary.opacity(0.09) : Color.black.opacity(0.11)
         TextField(title, text: $text, prompt: Text(placeholder))
             .labelsHidden()
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.plain)
+            .font(.callout.monospacedDigit())
             .multilineTextAlignment(.trailing)
-            .monospacedDigit()
-            .frame(width: 64)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .frame(width: 60)
+            .background(fill, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(
+                        focused ? AnyShapeStyle(.tint.opacity(0.65)) : AnyShapeStyle(border),
+                        lineWidth: 1
+                    )
+            )
             .focused($focused)
             .onSubmit(apply)
             .onChange(of: focused) { _, isFocused in

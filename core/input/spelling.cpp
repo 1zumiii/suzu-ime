@@ -58,6 +58,19 @@ std::shared_ptr<const RuleSpelling> shuangpin(const std::vector<std::string> & s
     return std::make_shared<RuleSpelling>(syllables, rules, opt);
 }
 
+std::vector<std::vector<SyllableEdge>> RuleSpelling::whole(const std::string & raw) const {
+    std::vector<std::vector<SyllableEdge>> out(raw.size() + 1);
+    for (size_t p = 0; p < raw.size(); p++)
+        for (size_t e = p + 1; e <= raw.size() && e - p <= max_len_ && raw[e - 1] != '\''; e++) {
+            const auto it = full_.find(raw.substr(p, e - p));
+            if (it == full_.end()) continue;
+            size_t end = e;
+            while (end < raw.size() && raw[end] == '\'') end++;
+            for (const auto & r : it->second) if (r.match <= Match::Fuzzy) out[p].push_back({static_cast<uint32_t>(end), r.syllables, r.match, 0.f, r.pairs});
+        }
+    return out;
+}
+
 SyllableGraph RuleSpelling::parse(const std::string & raw, uint32_t from, const PairCosts & pairs, std::vector<Latin> latin) const {
     const uint32_t n = static_cast<uint32_t>(raw.size());
     auto skip = [&](uint32_t p) { while (p < n && raw[p] == '\'') p++; return p; };
@@ -146,7 +159,7 @@ SyllableGraph RuleSpelling::parse(const std::string & raw, uint32_t from, const 
         }
         if (initials || ((spelled || ended) && !brief)) break;
         // 全小写的英文，前后要不靠简拼就能一直接到末尾，否则不认
-        const auto sure = std::stable_partition(latin.begin(), latin.end(), [](const Latin & s) { return !s.sure; });
+        const auto sure = std::stable_partition(latin.begin(), latin.end(), [](const Latin & s) { return !s.sure && !s.text.empty(); });
         const bool maybe = sure != latin.begin();
         std::vector<Latin> rest(sure, latin.end());
         latin.erase(sure, latin.end());

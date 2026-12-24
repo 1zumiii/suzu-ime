@@ -14,7 +14,7 @@ endif()
 option(SUZU_INPUT_TESTS "构建 core/input 的测试" ${_suzu_input_top})
 set(_core "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
-add_library(suzu_input STATIC mapped_file.cpp section_file.cpp text_table.cpp word_index.cpp spelling.cpp spelling_repair.cpp spelling_habits.cpp grammar.cpp user_words.cpp lattice.cpp session.cpp session_query.cpp)
+add_library(suzu_input STATIC mapped_file.cpp section_file.cpp text_table.cpp word_index.cpp spelling.cpp spelling_repair.cpp spelling_habits.cpp grammar.cpp user_words.cpp lattice.cpp session.cpp session_query.cpp learning.cpp)
 target_compile_features(suzu_input PUBLIC cxx_std_17)
 target_include_directories(suzu_input PUBLIC "${_core}")
 set_target_properties(suzu_input PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)

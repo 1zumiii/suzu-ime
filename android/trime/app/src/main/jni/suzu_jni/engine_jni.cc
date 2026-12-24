@@ -297,6 +297,17 @@ RIME_JNI(jstring, validateFormulaYaml)(JNIEnv* env, jclass, jstring yaml) {
   return jstr(env, yaml ? suzu::logic::formula_validate_json(utf8(env, yaml)) : "{}");
 }
 
+// query 只借用，调用期间须保留
+static SuzuPhraseFilter phrase_filter(const std::string& query, jint from, jint to, bool by_count) {
+  SuzuPhraseFilter f{};
+  f.struct_size = sizeof f;
+  f.query = query.c_str();
+  f.day_from = from;
+  f.day_to = to;
+  f.sort = by_count ? SUZU_PHRASE_SORT_COUNT : SUZU_PHRASE_SORT_RECENT;
+  return f;
+}
+
 RIME_JNI(jstring, listDeletedWordsJson)(JNIEnv* env, jclass, jstring query, jint offset, jint limit) {
   auto h = host();
   return jstr(env, h ? h->deleted_words(utf8(env, query), offset, limit) : "{}");
@@ -305,6 +316,28 @@ RIME_JNI(jstring, listDeletedWordsJson)(JNIEnv* env, jclass, jstring query, jint
 RIME_JNI(jstring, restoreDeletedWordJson)(JNIEnv* env, jclass, jstring dict_name, jstring raw_code, jstring text) {
   auto h = host();
   return jstr(env, h ? h->restore_deleted(utf8(env, dict_name), utf8(env, raw_code), utf8(env, text)) : "{}");
+}
+
+RIME_JNI(jstring, listPhrasesJson)(JNIEnv* env, jclass, jstring query, jint from, jint to, jboolean by_count, jint offset, jint limit) {
+  auto h = host();
+  const std::string q = utf8(env, query);
+  return jstr(env, h ? h->phrases(phrase_filter(q, from, to, by_count == JNI_TRUE), offset, limit) : "{}");
+}
+
+RIME_JNI(jint, removeRimePhrases)(JNIEnv* env, jclass, jstring items) {
+  auto h = host();
+  return h ? h->remove_phrases(utf8(env, items)) : -1;
+}
+
+RIME_JNI(jint, removeRimePhrasesMatching)(JNIEnv* env, jclass, jstring query, jint from, jint to, jstring keep) {
+  auto h = host();
+  const std::string q = utf8(env, query);
+  return h ? h->remove_phrases_matching(phrase_filter(q, from, to, false), utf8(env, keep)) : -1;
+}
+
+RIME_JNI(jboolean, clearRimePhrases)(JNIEnv*, jclass) {
+  auto h = host();
+  return h && h->clear_phrases() ? JNI_TRUE : JNI_FALSE;
 }
 
 // ---------------------------------------------------------------- 配置。peer 指向一份 shared_ptr，0 表示没有

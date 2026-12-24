@@ -6,12 +6,12 @@
 package com.osfans.trime.suzu.settings
 
 import com.osfans.trime.R
-import android.os.Bundle
+import android.content.Context
 import android.widget.LinearLayout
+import androidx.preference.PreferenceScreen
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.osfans.trime.data.base.DataManager
 import com.osfans.trime.ui.common.LabeledField
-import com.osfans.trime.ui.common.PaddingPreferenceFragment
 import com.osfans.trime.ui.common.SheetButton
 import com.osfans.trime.ui.common.dialogActionRow
 import com.osfans.trime.ui.common.mdiIcon
@@ -104,84 +104,72 @@ object EmojiCustom {
     }
 }
 
-class EmojiCustomFragment : PaddingPreferenceFragment() {
-    override fun onCreatePreferences(
-        savedInstanceState: Bundle?,
-        rootKey: String?,
-    ) {
-        build()
-    }
-
-    private fun build() {
-        val ctx = requireContext()
-        val list = EmojiCustom.load()
-        preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
-            addCategory(getString(R.string.suzu_cat_custom_candidates)) {
-                for ((i, e) in list.withIndex()) {
-                    addPreference("${e.key} → ${e.emoji}") { edit(list, i) }
-                }
-                addPreference(getString(R.string.suzu_add_mapping)) { edit(list, null) }
-                getPreference(preferenceCount - 1).mdiIcon("plus")
-            }
+/** “个人词汇系统”页的“候选映射”：列出已有的，点开编辑。改完调用 [rebuild] 重建页面 */
+internal fun PreferenceScreen.addMappings(ctx: Context, rebuild: () -> Unit) {
+    val list = EmojiCustom.load()
+    addCategory(ctx.getString(R.string.suzu_cat_custom_candidates)) {
+        for ((i, e) in list.withIndex()) {
+            addPreference("${e.key} → ${e.emoji}") { ctx.editMapping(list, i, rebuild) }
         }
+        addPreference(ctx.getString(R.string.suzu_add_mapping)) { ctx.editMapping(list, null, rebuild) }
+        getPreference(preferenceCount - 1).mdiIcon("plus")
     }
+}
 
-    private fun edit(list: List<EmojiCustom.Entry>, index: Int?) {
-        val ctx = requireContext()
-        val old = index?.let { list[it] }
-        val key = LabeledField(ctx, getString(R.string.suzu_mapping_key), old?.key.orEmpty(), getString(R.string.suzu_mapping_key_hint))
-        val emoji = LabeledField(ctx, getString(R.string.suzu_mapping_value), old?.emoji.orEmpty(), helper = getString(R.string.suzu_mapping_value_helper))
-        val pad = (24 * ctx.resources.displayMetrics.density).toInt()
-        lateinit var dialog: BottomSheetDialog
-        val box = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(key.view)
-            addView(
-                emoji.view,
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = pad * 2 / 3
-                },
-            )
-            if (index != null) {
-                addView(
-                    ctx.dialogActionRow("delete_outline", getString(R.string.suzu_delete_mapping)) {
-                        dialog.dismiss()
-                        change(old, null)
-                    },
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = pad / 2
-                    },
-                )
-            }
-        }
-        fun keyValue() = EmojiCustom.normalizeKey(key.input.text.toString())
-        fun candidateValue() = EmojiCustom.normalizeEmoji(emoji.input.text.toString())
-        dialog = ctx.settingsSheet(
-            icon = "emoticon_outline",
-            title = getString(if (old == null) R.string.suzu_add_mapping else R.string.suzu_edit_mapping),
-            message = getString(R.string.suzu_mapping_message),
-            body = box,
-            confirm = SheetButton(getString(R.string.suzu_save)) {
-                val k = keyValue() ?: return@SheetButton
-                val e = candidateValue() ?: return@SheetButton
-                change(old, EmojiCustom.Entry(k, e))
-            },
-            cancel = getString(android.R.string.cancel),
-            configureConfirm = { button ->
-                fun refresh() {
-                    button.isEnabled = keyValue() != null && candidateValue() != null
-                }
-                key.input.onTextChanged(::refresh)
-                emoji.input.onTextChanged(::refresh)
-                refresh()
+private fun Context.editMapping(list: List<EmojiCustom.Entry>, index: Int?, rebuild: () -> Unit) {
+    val ctx = this
+    val old = index?.let { list[it] }
+    fun change(from: EmojiCustom.Entry?, next: EmojiCustom.Entry?) {
+        runCatching { EmojiCustom.change(from, next) }
+            .onFailure { toast(getString(R.string.suzu_save_failed, it.message)) }
+        rebuild()
+    }
+    val key = LabeledField(ctx, getString(R.string.suzu_mapping_key), old?.key.orEmpty(), getString(R.string.suzu_mapping_key_hint))
+    val emoji = LabeledField(ctx, getString(R.string.suzu_mapping_value), old?.emoji.orEmpty(), helper = getString(R.string.suzu_mapping_value_helper))
+    val pad = (24 * ctx.resources.displayMetrics.density).toInt()
+    lateinit var dialog: BottomSheetDialog
+    val box = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(key.view)
+        addView(
+            emoji.view,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = pad * 2 / 3
             },
         )
-        dialog.show()
+        if (index != null) {
+            addView(
+                ctx.dialogActionRow("delete_outline", getString(R.string.suzu_delete_mapping)) {
+                    dialog.dismiss()
+                    change(old, null)
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = pad / 2
+                },
+            )
+        }
     }
-
-    private fun change(old: EmojiCustom.Entry?, next: EmojiCustom.Entry?) {
-        runCatching { EmojiCustom.change(old, next) }
-            .onFailure { context?.let { c -> c.toast(c.getString(R.string.suzu_save_failed, it.message)) } }
-        build()
-    }
+    fun keyValue() = EmojiCustom.normalizeKey(key.input.text.toString())
+    fun candidateValue() = EmojiCustom.normalizeEmoji(emoji.input.text.toString())
+    dialog = ctx.settingsSheet(
+        icon = "emoticon_outline",
+        title = getString(if (old == null) R.string.suzu_add_mapping else R.string.suzu_edit_mapping),
+        message = getString(R.string.suzu_mapping_message),
+        body = box,
+        confirm = SheetButton(getString(R.string.suzu_save)) {
+            val k = keyValue() ?: return@SheetButton
+            val e = candidateValue() ?: return@SheetButton
+            change(old, EmojiCustom.Entry(k, e))
+        },
+        cancel = getString(android.R.string.cancel),
+        configureConfirm = { button ->
+            fun refresh() {
+                button.isEnabled = keyValue() != null && candidateValue() != null
+            }
+            key.input.onTextChanged(::refresh)
+            emoji.input.onTextChanged(::refresh)
+            refresh()
+        },
+    )
+    dialog.show()
 }

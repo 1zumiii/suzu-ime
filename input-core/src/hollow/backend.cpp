@@ -577,6 +577,40 @@ SuzuStatus restore_word(RimeCoreState * st, const std::string & dict, const std:
     return words.save() ? SUZU_OK : SUZU_E_IO;      // 已经恢复过的也算成功；上次没写进去的再写一次
 }
 
+bool phrases(RimeCoreState * st, std::vector<Phrase> * out, std::map<int, uint64_t> * activity) {
+    std::lock_guard<std::mutex> lk(st->rime_mu);
+    Backend & b = *st->hollow;
+    if (!b.engine) return false;
+    std::vector<std::pair<uint64_t, Phrase>> found;
+    Core & core = b.engine->core();
+    core.phrases().each([&](const WordKey & k, const UserWords::Record & r) {
+        if (core.phrase_shown(k, r)) found.push_back({r.t, {k.code, k.text, r.c, core.phrases().day_of(r.t)}});
+    });
+    std::sort(found.begin(), found.end(), [](const auto & x, const auto & y) { return x.first > y.first; });
+    for (auto & f : found) out->push_back(std::move(f.second));
+    *activity = core.phrases().activity();
+    return true;
+}
+
+SuzuStatus remove_phrases(RimeCoreState * st, const std::vector<std::pair<std::string, std::string>> & items, size_t * removed) {
+    std::lock_guard<std::mutex> lk(st->rime_mu);
+    Backend & b = *st->hollow;
+    if (!b.engine) return SUZU_E_NOT_READY;
+    Core & core = b.engine->core();
+    std::vector<WordKey> keys;
+    for (const auto & [code, text] : items) keys.push_back({code, text});
+    *removed = core.forget_phrases(std::move(keys));
+    return core.phrases().saved() && core.words().saved() ? SUZU_OK : SUZU_E_IO;
+}
+
+SuzuStatus clear_phrases(RimeCoreState * st) {
+    std::lock_guard<std::mutex> lk(st->rime_mu);
+    Backend & b = *st->hollow;
+    if (!b.engine) return SUZU_E_NOT_READY;
+    b.engine->core().phrases().clear();
+    return b.engine->core().phrases().saved() ? SUZU_OK : SUZU_E_IO;
+}
+
 std::shared_ptr<const session::FlatConfig> schema_config(RimeCoreState * st, const std::string & id) {
     std::lock_guard<std::mutex> lk(st->rime_mu);
     const Backend & b = *st->hollow;

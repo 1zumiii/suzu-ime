@@ -728,6 +728,42 @@ extern "C" SuzuStatus suzu_migration_execute_json(const char * source_dir,
     }
 }
 
+extern "C" SuzuStatus suzu_core_phrases_list_json(SuzuCore * core, const SuzuPhraseFilter * filter, int32_t offset, int32_t limit, char ** out_json) {
+    if (!core || !core->rime || !out_json || (filter && !SUZU_HAS_FIELD(filter, SuzuPhraseFilter, sort))) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        return suzu::input::rime_core_phrases_list_json(core->rime.get(), filter, offset, limit, out_json);
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_core_phrases_remove(SuzuCore * core, const char * items, int32_t * out_removed) {
+    if (!core || !core->rime) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        return suzu::input::rime_core_phrases_remove(core->rime.get(), items, out_removed);
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_core_phrases_remove_matching(SuzuCore * core, const SuzuPhraseFilter * filter, const char * keep, int32_t * out_removed) {
+    if (!core || !core->rime || (filter && !SUZU_HAS_FIELD(filter, SuzuPhraseFilter, sort))) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        return suzu::input::rime_core_phrases_remove_matching(core->rime.get(), filter, keep, out_removed);
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
+extern "C" SuzuStatus suzu_core_phrases_clear(SuzuCore * core) {
+    if (!core || !core->rime) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        return suzu::input::rime_core_phrases_clear(core->rime.get());
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
+}
+
 extern "C" SuzuStatus suzu_core_deleted_words_list_json(SuzuCore * core, const char * query,
                                                         int32_t offset, int32_t limit,
                                                         char ** out_json) {
