@@ -784,4 +784,6 @@ void RunSceneTests() {
   TestSceneThemeStrictAndBinding();
   TestSceneDepth();
   TestSceneCApi();
+  RunSceneGlowTests();
+  RunPixelTests();
 }

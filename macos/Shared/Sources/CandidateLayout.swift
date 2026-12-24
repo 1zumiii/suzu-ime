@@ -29,6 +29,7 @@ struct CandidateLayout: @unchecked Sendable {
         let hasAttachment: Bool
         var part: Part?            // 注释和标记分成两份，各自平移
         var rect = CGRect.zero     // 分成两份的各占哪里，点选用
+        var dry: NSAttributedString?, wet: NSAttributedString?   // 候选没选中、选中时的样子，场景接管文字时才有
     }
     enum Part { case comment, marker }
     struct Highlight {
@@ -54,6 +55,7 @@ struct CandidateLayout: @unchecked Sendable {
     let list: RenderList
     let isNotice: Bool
     var pager = Pager()
+    var glow: TextGlow?, selectedGlow: TextGlow?   // 没选中、选中的候选文字背后的光
     /// 翻页格的宽度和两格的间距（pt）。箭头变大时格子一起变大
     struct Pager { var cell: CGFloat = 12; var spacing: CGFloat = 2 }
     var pointSize: CGSize { CGSize(width: size.width / scale, height: size.height / scale) }
@@ -103,6 +105,7 @@ struct CandidateStyle: @unchecked Sendable {
     let marker: SuzuRenderRgba, pagerColor: SuzuRenderRgba
     let selectedMarker: SuzuRenderRgba?   // 没有单独设时同选中的注释
     let pager: CandidateLayout.Pager
+    let glow: TextGlow?, selectedGlow: TextGlow?
     let pagerLift: CGFloat          // 箭头按行高居中时字号越大越往下沉，抬高这么多（pt）与默认大小持平
 
     init(_ s: AppearanceSettings, scene: SceneTheme?) {
@@ -113,6 +116,8 @@ struct CandidateStyle: @unchecked Sendable {
         labelFont = s.resolvedLabelFont()
         commentFont = s.resolvedCommentFont()
         pagerFont = s.resolvedPagerFont()
+        glow = TextGlow(hex: s.textGlowColorHex, size: s.textGlowSize, strength: s.textGlowStrength)
+        selectedGlow = TextGlow(hex: s.highlightTextGlowColorHex, size: s.highlightTextGlowSize, strength: s.highlightTextGlowStrength)
         pagerLift = Self.drop(pagerFont) - Self.drop(.systemFont(ofSize: 14, weight: .medium))
         pager = .init(cell: CGFloat(s.pagerFontSize) * 12 / 14, spacing: CGFloat(s.pagerSpacing))
 
@@ -306,14 +311,24 @@ final class CandidateTypesetter {
             let role = Role(rawValue: cmd.text_role) ?? .candidate
             let out = attributed(string, role: role, selected: selected, color: color,
                                  marker: selected ? (style.selectedMarker.map { NSColor($0) } ?? color) : NSColor(style.marker))
+            var inks: (dry: NSAttributedString, wet: NSAttributedString)?
+            if style.scene?.takesText == true, role == .label || role == .candidate || role == .comment {
+                let plain = NSColor(role == .label ? c.label_color : role == .comment ? c.comment_color : c.text_color), lit = NSColor(c.hl_fg_color), mark = NSColor(style.marker)
+                let own: SuzuRenderRgba? = role == .label && c.has_hl_label_color != 0 ? c.hl_label_color : role == .comment && c.has_hl_comment_color != 0 ? c.hl_comment_color : nil
+                let soft = own.map { NSColor($0) } ?? (role != .comment ? lit : lit.withAlphaComponent(lit.alphaComponent * 0.72))
+                inks = (attributed(string, role: role, selected: selected, color: plain, marker: plain),   // AI 标平时也只是一道刻痕，泡到才亮
+                        attributed(string, role: role, selected: selected, color: soft, marker: style.selectedMarker.map { NSColor($0) } ?? mark))
+            }
             let isRow = role == .label || role == .candidate || role == .comment
             // 提示行和翻页箭头沿用原来系统控件里文字的位置
             let nudge = role == .preedit ? CGPoint(x: 2 * scale, y: 1.5 * scale) : role == .pager ? CGPoint(x: -0.25 * scale, y: style.pagerLift * scale) : .zero
             // 基线落在整像素上，半像素时靠上
             let y = (CGFloat(cmd.rect.top) + m.ascent * scale - nudge.y - 0.01).rounded()
             let origin = CGPoint(x: CGFloat(cmd.rect.left) + nudge.x, y: y)
-            func add(_ s: NSAttributedString, _ at: CGPoint, _ part: CandidateLayout.Part?, _ rect: CGRect) {
-                texts.append(.init(string: s, origin: at, selected: selected, clipped: isRow, hasAttachment: Self.hasAttachment(s), part: part, rect: rect))
+            func add(_ s: NSAttributedString, _ at: CGPoint, _ part: CandidateLayout.Part?, _ rect: CGRect, _ range: NSRange? = nil) {
+                func cut(_ t: NSAttributedString?) -> NSAttributedString? { range.flatMap { t?.attributedSubstring(from: $0) } ?? t }
+                texts.append(.init(string: s, origin: at, selected: selected, clipped: isRow, hasAttachment: Self.hasAttachment(s), part: part, rect: rect,
+                                   dry: cut(inks?.dry), wet: cut(inks?.wet)))
             }
             let rect = CGRect(cmd.rect)
             guard role == .comment, let start = BadgeGlyph.markStart(string: out.string) else {
@@ -323,16 +338,16 @@ final class CandidateTypesetter {
             // 标记不跟着注释平移，用自己的偏移
             let cut = CGFloat(CTLineGetOffsetForStringIndex(CTLineCreateWithAttributedString(out), start, nil)) * scale
             let words = out.attributedSubstring(from: NSRange(location: 0, length: start))
-            if !words.string.allSatisfy(\.isWhitespace) { add(words, origin, .comment, CGRect(x: rect.minX, y: rect.minY, width: cut, height: rect.height)) }
+            if !words.string.allSatisfy(\.isWhitespace) { add(words, origin, .comment, CGRect(x: rect.minX, y: rect.minY, width: cut, height: rect.height), NSRange(location: 0, length: start)) }
             let own = style.settings
             let dx = CGFloat((own.badgeShiftX ?? 0) - (own.commentOffsetX ?? 0)) * scale, dy = CGFloat(own.commentOffsetY ?? 0) * scale
             add(out.attributedSubstring(from: NSRange(location: start, length: out.length - start)), CGPoint(x: origin.x + cut + dx, y: (y + dy).rounded()),
-                .marker, CGRect(x: rect.minX + cut + dx, y: rect.minY + dy - CGFloat(own.badgeOffsetY) * scale, width: rect.width - cut, height: rect.height))
+                .marker, CGRect(x: rect.minX + cut + dx, y: rect.minY + dy - CGFloat(own.badgeOffsetY) * scale, width: rect.width - cut, height: rect.height), NSRange(location: start, length: out.length - start))
         }
         return CandidateLayout(scale: scale, size: CGSize(width: Int(view.panel_w), height: Int(view.panel_h)), texts: texts,
                                highlight: highlight, panel: panel, cards: cards, viewport: CGRect(view.viewport), rowsWidth: CGFloat(view.rows_w),
                                cells: UnsafeBufferPointer(start: view.cells, count: view.cell_count).map { CGRect($0) },
-                               list: RenderList(list), isNotice: false, pager: style.pager)
+                               list: RenderList(list), isNotice: false, pager: style.pager, glow: style.glow, selectedGlow: style.selectedGlow)
     }
 
     private var scale: CGFloat = 1
@@ -346,7 +361,8 @@ final class CandidateTypesetter {
         let font = single ? NSFont.systemFont(ofSize: 15, weight: .semibold) : NSFont.systemFont(ofSize: 13, weight: .medium)
         let asSelected = style.scene?.hasPanel == false
         let color: SuzuRenderRgba = asSelected ? style.config.hl_fg_color : style.config.text_color
-        let string = NSAttributedString(string: message, attributes: [.font: font, .foregroundColor: NSColor(color)])
+        func written(_ color: SuzuRenderRgba) -> NSAttributedString { NSAttributedString(string: message, attributes: [.font: font, .foregroundColor: NSColor(color)]) }
+        let string = written(color)
         let m = Self.bounds(string)
         let size = CGSize(width: single ? 32 : max(32, m.width.rounded(.up) + 22), height: 32)
         let px = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
@@ -358,8 +374,9 @@ final class CandidateTypesetter {
         let origin = CGPoint(x: (size.width - m.width) / 2, y: baselineY)
         return CandidateLayout(scale: scale, size: px,
                                texts: [.init(string: string, origin: CGPoint(x: origin.x * scale, y: origin.y * scale), selected: asSelected,
-                                             clipped: false, hasAttachment: false)],
-                               highlight: nil, viewport: .zero, rowsWidth: 0, cells: [], list: RenderList(list), isNotice: true)
+                                             clipped: false, hasAttachment: false,
+                                             dry: written(style.config.text_color), wet: written(style.config.hl_fg_color))],
+                               highlight: nil, viewport: .zero, rowsWidth: 0, cells: [], list: RenderList(list), isNotice: true, glow: style.glow, selectedGlow: style.selectedGlow)
     }
 
     // MARK: 文字
@@ -437,7 +454,7 @@ extension CandidateLayout {
     }
 
     /// 把选中底色与文字画成一张图，四周多留 margin 像素（场景会把选中的文字抬高）
-    func drawContent(scene: SceneTheme?, margin: Int = 0) -> CGImage? {
+    func drawContent(scene: SceneTheme?, margin: Int = 0, _ pick: (Text) -> (NSAttributedString, lit: Bool) = { ($0.string, $0.selected) }) -> CGImage? {
         let w = Int(size.width) + 2 * margin, h = Int(size.height) + 2 * margin
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -498,15 +515,29 @@ extension CandidateLayout {
             let lift = scene?.lift(selected: t.selected, scale: scale) ?? 0
             ctx.translateBy(x: t.origin.x, y: size.height - t.origin.y + lift)
             ctx.scaleBy(x: scale, y: scale)
-            if t.hasAttachment {
-                t.string.draw(with: .zero, options: [], context: nil)
-            } else {
-                ctx.textPosition = .zero
-                CTLineDraw(CTLineCreateWithAttributedString(t.string), ctx)
+            let (string, lit) = pick(t)
+            func draw() {
+                if t.hasAttachment {
+                    string.draw(with: .zero, options: [], context: nil)
+                } else {
+                    ctx.textPosition = .zero
+                    CTLineDraw(CTLineCreateWithAttributedString(string), ctx)
+                }
             }
+            if t.clipped || isNotice { (lit ? selectedGlow : glow)?.draw(in: ctx, scale: scale, width: CGFloat(w), draw) }
+            draw()
             ctx.restoreGState()
         }
         return ctx.makeImage()
+    }
+
+    /// 交给场景画的文字：同样的排版画两份，一份全用没选中的颜色，一份全用选中的
+    func ink(scene: SceneTheme, margin: Int) -> SceneRenderer.Ink? {
+        guard scene.takesText, let a = drawContent(scene: scene, margin: margin, { ($0.dry ?? $0.string, false) }),
+              let b = drawContent(scene: scene, margin: margin, { ($0.wet ?? $0.string, true) }),
+              let dry = a.dataProvider?.data as Data?, let wet = b.dataProvider?.data as Data?, a.bytesPerRow == b.bytesPerRow,
+              dry.count >= a.bytesPerRow * a.height, wet.count >= a.bytesPerRow * a.height else { return nil }
+        return .init(dry: dry, wet: wet, width: a.width, height: a.height, stride: a.bytesPerRow, margin: margin)
     }
 
     /// 点（候选框内，pt，y 向上）落在哪

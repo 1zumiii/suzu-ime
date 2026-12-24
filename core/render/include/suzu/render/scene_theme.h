@@ -53,6 +53,13 @@ struct SceneThemeLight {
   int source = 0;  // 在主题文件列表里的序号；隐藏的不读入，所以可能不连续
 };
 
+// 模型或流星自带的灯，跟着它走
+struct SceneThemeGlow {
+  LinearColor color{0.0f, 0.0f, 0.0f};  // 黑色为没有
+  float height = 14.0f;                 // 离表面的高度，dp；越高照得越散
+  ScenePulse pulse{};
+};
+
 struct SceneThemeModel {
   std::shared_ptr<const Mesh> mesh;
   SceneAnchor anchor = SceneAnchor::kPanel;
@@ -63,6 +70,10 @@ struct SceneThemeModel {
   Vec3 spin{};           // 弧度/秒
   float z = kModelFrontDepth;
   SceneMotion motion{};  // 摆幅为 dp
+  SceneThemeGlow light{};
+  float shadow = 0.0f;   // 投影浓度 [0, 1]
+  float gem = 0.0f;
+  float bloom = 0.0f;
   int source = 0;
 };
 
@@ -74,6 +85,8 @@ struct SceneThemeRing {
   SceneRing ring{};
   float speed = 0.0f;  // 弧度/秒
   float z = kRingDepth;
+  SceneThemeGlow light{};  // 在每段的起点（流星的头），转到后面时渐渐熄灭
+  float shadow = 0.0f;
   int source = 0;
 };
 
@@ -112,16 +125,21 @@ struct SceneTheme {
   std::vector<SceneThemeHalo> halos;
   LinearColor ambient{};
   float glare = 0.0f;
+  float frost = 0.0f;  // 底板透出多少背后模糊过的画面，见 ShowBackdrop
   Rgba panel_color{}, selected_color{};  // 主题自己的底板色与选中色，不透明度在 a
   Rgba header_color{};
   // 颜色跟随用户的配色和深浅色：平台总是用当前配色调用 Adjust。此时上面两种颜色的 a 恒为 255，
   // 材质的不透明度与用户颜色的不透明度相乘
   bool user_colors = false;
   std::map<std::string, Rgba> text;  // 键同 Palette 里的文字颜色字段
+  std::shared_ptr<const PixelTheme> pixel;  // 像素装置，没有时为空
+  SceneLayout layout{};
 
   // 没有任何运动时，平台只需在内容变化时重画，不必开定时器
   bool Animated() const noexcept;
   void ApplyTextColors(Palette& palette) const;
+  // 把间距放大到主题要求的大小，在排版之前调用
+  void ApplyLayout(Appearance& appearance) const noexcept;
   // 颜色与主题自己的相同时保持原样；换了颜色的材质不再有渐变，颜色跟随用户的主题除外
   void Adjust(const SceneAdjust& a);
 };
@@ -142,7 +160,12 @@ struct SceneFrame {
   Scene scene;
   int origin_x = 0, origin_y = 0;  // DisplayList 画布原点在场景画布中的位置
   bool clipped = false;            // 外扩放不下，四周被裁掉一些
+  int panel = -1;                  // 底板在 elements 里的下标，没有时为 -1
 };
+
+// 平台已在底板后面垫好模糊的背景时，在 BuildScene 之后调用，让底板按主题的 frost 变透。
+// 平台做不到时不要调用，底板保持主题写的不透明度。
+void ShowBackdrop(const SceneTheme& theme, SceneFrame& frame) noexcept;
 
 // 画布大小不随 elapsed_s 变化。平台的画布有上限时传 max_pixels：超出时裁外扩，内容本身不动；0 为不限
 bool BuildScene(const DisplayList& list, const SceneTheme& theme, float dpi_scale,

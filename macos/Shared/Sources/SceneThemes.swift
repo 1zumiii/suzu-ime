@@ -69,6 +69,9 @@ final class SceneTheme: @unchecked Sendable {
     let template: UInt8?      // 主题指定的排版模板
     let userColors: Bool
     let hasPanel: Bool
+    let takesText: Bool       // 文字交给场景画，见 CandidateLayout.ink
+    let frosted: Bool         // 底板想透出背后模糊过的画面
+    let darkPanel: Bool
 
     private init(_ handle: OpaquePointer) {
         self.handle = handle
@@ -80,6 +83,9 @@ final class SceneTheme: @unchecked Sendable {
         template = info.has_template != 0 ? info.template_kind : nil
         userColors = info.user_colors != 0
         hasPanel = info.has_panel != 0
+        takesText = info.takes_text != 0
+        frosted = info.frost > 0
+        darkPanel = Int(info.panel_color.r) * 3 + Int(info.panel_color.g) * 6 + Int(info.panel_color.b) < 1280
     }
 
     deinit { suzu_render_scene_destroy(handle) }

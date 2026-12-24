@@ -287,7 +287,7 @@ private struct LayerMenuItems: View {
 // MARK: 资源库
 
 /// “我的主题”是自己存的，“主题包”是下载和导入的，不分静态、动态还是带 3D。
-/// 点一个就把它整套复制到画布上，之后改的是画布，和这个主题无关，所以不标哪个选中
+/// “我的主题”点开后改的就是它，自动保存；主题包只读，改动放在临时画布，另存才成为一张卡片
 private struct LibraryView: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var library: ThemeLibraryStore
@@ -300,38 +300,59 @@ private struct LibraryView: View {
                 HStack {
                     Text("我的主题").font(.headline)
                     Spacer()
-                    Button("保存当前主题…") { saving = true }.controlSize(.small)
+                    Button("另存为我的主题…") { saving = true }.controlSize(.small)
                 }
-                cards(.custom, empty: "调好样式后保存，就会出现在这里。")
+                cards(.custom)
                 Divider()
-                Text("主题包").font(.headline)
-                cards(.imported, empty: "可以从方寸画廊下载，或导入 ZIP 主题包。")
+                HStack(alignment: .firstTextBaseline) {
+                    Text("主题包").font(.headline)
+                    Text("只读，改动放在临时画布").font(.caption).foregroundStyle(.secondary)
+                }
+                cards(.imported)
             }
             .padding(12)
         }
         .disabled(library.busy || store.skinBusy || store.themeBusy)
-        .task(id: library.items.map(\.id)) { await library.prepareCards(library.items) }
+        .task(id: library.items.map(\.id) + [library.scratch.map { "\($0.meta.updatedAt)" } ?? ""]) {
+            await library.prepareCards(library.items + (library.scratch.map { [$0] } ?? []))
+        }
         .saveThemeSheet($saving, library, store)
         .themeTasks($task, library, store)
     }
 
     /// 每行放得下几张就放几张，平分整行
     @ViewBuilder
-    private func cards(_ filter: GalleryFilter, empty: LocalizedStringKey) -> some View {
+    private func cards(_ filter: GalleryFilter) -> some View {
         let items = library.filteredItems(for: filter)
-        if items.isEmpty {
-            Text(empty).font(.callout).foregroundStyle(.secondary)
+        if items.isEmpty, filter != .custom {
+            Text("可以从方寸画廊下载，或导入 ZIP 主题包。").font(.callout).foregroundStyle(.secondary)
         } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 8)], spacing: 8) { ForEach(items) { card($0) } }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 8)], spacing: 8) {
+                // 第一格固定是临时画布
+                if filter == .custom { if let scratch = library.scratch { card(scratch) } else { emptyScratch } }
+                ForEach(items) { card($0) }
+            }
         }
     }
 
+    private var emptyScratch: some View {
+        VStack(spacing: 5) {
+            Text("改动主题包后出现在这里").font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity).frame(height: 72)
+                .background(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            Text("临时画布").font(.callout).foregroundStyle(.secondary)
+        }
+        .padding(6)
+        .accessibilityElement(children: .combine)
+    }
+
     private func card(_ item: GalleryThemeItem) -> some View {
-        let media = library.previewCache[item.id] ?? GalleryPreviewMedia()
+        let media = library.previewCache[item.id] ?? GalleryPreviewMedia(), active = library.activeThemeId == item.id
         return Button { library.apply(item, to: store) } label: {
             VStack(spacing: 5) {
                 CandidateThumbnail(settings: item.settings, background: media.background, widget: media.widget,
                                    frame: media.frame, userDataDir: item.folderURL)
+                    .id(item.meta.updatedAt)   // 只改了场景内容时，设置和路径都没变，也要重画
                     .frame(height: 72)
                     .background(SyzygyTheme.previewWell, in: RoundedRectangle(cornerRadius: 6))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -339,21 +360,30 @@ private struct LibraryView: View {
             }
             .padding(6)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.separator, lineWidth: 0.5))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator), lineWidth: active ? 1.5 : 0.5))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu {
-            // 自己存的可以更新和改名，主题包只能导出和删除
-            if item.meta.source == .custom {
-                Button("用当前样式更新…") { task = .update(item) }
+            // 主题包只能导出和删除
+            if item.id == ThemeLibraryStore.scratchID {
+                if active { Button("另存为我的主题…") { saving = true } }
+            } else if item.meta.source == .custom {
+                if active {
+                    Button("恢复到打开时的样子") { library.revert(item) }.disabled(!library.canRevert(item))
+                } else {
+                    Button("用当前样式更新…") { task = .update(item) }
+                }
                 Button("重命名…") { task = .rename(item) }
             }
             Button("导出…") { library.export(item) }
-            Divider()
-            Button("删除…", role: .destructive) { task = .delete(item) }
+            if item.id != ThemeLibraryStore.scratchID {
+                Divider()
+                Button("删除…", role: .destructive) { task = .delete(item) }
+            }
         }
         .accessibilityLabel(item.meta.name)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 

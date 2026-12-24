@@ -303,14 +303,17 @@ typedef struct SuzuRenderSceneInfo {
   uint8_t template_kind;   // 取值同 SuzuRenderBuildConfig::template_kind
   uint8_t user_colors;     // 颜色跟随用户：总是用当前配色调用 suzu_render_scene_adjust
   uint8_t has_panel;       // 有整块底板
-  uint8_t reserved0[3];
+  uint8_t takes_text;      // 文字要交给场景画，见 suzu_render_scene_canvas_set_text
+  uint8_t reserved0[2];
   SuzuRenderRgba panel_color;  // 主题自己的底板色与选中色
   SuzuRenderRgba selected_color;
   const char* name_utf8;   // 显示名，与 scene 同寿命
+  float frost;             // 大于 0 时底板想透出背后模糊过的画面，见 suzu_render_scene_canvas_set_backdrop
 } SuzuRenderSceneInfo;
 int suzu_render_scene_info(const SuzuRenderScene* scene, SuzuRenderSceneInfo* out_info);
 
 // 把主题指定的文字颜色写进配色，没有指定的不动。写入 text、hl_fg、preedit、label、comment、marker、badge
+// 主题要求的间距比配置里的大时，也一并放大
 int suzu_render_scene_text_colors(const SuzuRenderScene* scene, SuzuRenderBuildConfig* config);
 
 typedef struct SuzuRenderSceneAdjust {
@@ -334,6 +337,12 @@ void suzu_render_list_destroy(SuzuRenderList* list);
 
 SuzuRenderSceneCanvas* suzu_render_scene_canvas_create(void);
 void suzu_render_scene_canvas_destroy(SuzuRenderSceneCanvas* canvas);
+// 平台在底板后面垫好了模糊的背景，之后画的底板按主题变透。默认为 0：底板保持不透
+void suzu_render_scene_canvas_set_backdrop(SuzuRenderSceneCanvas* canvas, int ready);
+// 主题的 takes_text 不为 0 时，把整块文字交给场景，平台自己不再画。两张图都是预乘 BGRA，大小相同，四周比排版画布多 margin 像素。
+// dry 里所有候选都用没选中的颜色，wet 里都用选中的颜色，场景按液面逐像素取用。内容会复制，之后每一帧都用它；传空指针清除
+int suzu_render_scene_canvas_set_text(SuzuRenderSceneCanvas* canvas, const uint8_t* dry, const uint8_t* wet,
+                                      int32_t width, int32_t height, int32_t stride, int32_t margin);
 
 typedef struct SuzuRenderSceneImage {
   uint32_t struct_size;
@@ -345,6 +354,7 @@ typedef struct SuzuRenderSceneImage {
   uint8_t reserved0[3];
   const uint8_t* pbgra;  // sRGB 预乘 BGRA，行间无空隙；下一次绘制或销毁 canvas 之前有效
   size_t pbgra_size;
+  SuzuRenderRectF solid;  // 不该压住光标的范围，不含光晕，原点同排版画布。与候选框一样大时为空
 } SuzuRenderSceneImage;
 // 画一帧。max_pixels 为 0 时不限大小
 int suzu_render_scene_draw(SuzuRenderSceneCanvas* canvas,

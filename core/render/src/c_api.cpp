@@ -31,6 +31,7 @@ struct SuzuRenderSceneCanvas {
   suzu::render::SceneRenderer renderer;
   suzu::render::SceneFrame frame;
   std::vector<uint8_t> pixels;
+  bool backdrop = false;
 };
 
 struct SuzuRenderBytes {
@@ -465,9 +466,11 @@ int suzu_render_scene_info(const SuzuRenderScene* scene, SuzuRenderSceneInfo* ou
   info.template_kind = static_cast<uint8_t>(t.layout_template);
   info.user_colors = t.user_colors ? 1 : 0;
   info.has_panel = t.panel.enabled ? 1 : 0;
+  info.takes_text = t.pixel != nullptr ? 1 : 0;
   info.panel_color = FromRgba(t.panel_color);
   info.selected_color = FromRgba(t.selected_color);
   info.name_utf8 = t.name.c_str();
+  info.frost = t.panel.enabled ? t.frost : 0.0f;
   return WriteOut(info, out_info);
 }
 
@@ -490,6 +493,16 @@ int suzu_render_scene_text_colors(const SuzuRenderScene* scene, SuzuRenderBuildC
     config->comment_color = FromRgba(p.comment);
     config->marker_color = FromRgba(p.marker);
     config->badge_color = FromRgba(p.badge);
+    suzu::render::Appearance ap;
+    ap.orientation = config->vertical != 0 ? suzu::render::LayoutOrientation::kVertical : suzu::render::LayoutOrientation::kHorizontal;
+    const std::pair<float*, float*> spaces[] = {
+        {&config->item_gap_pt, &ap.item_gap},         {&config->item_height_pt, &ap.item_height},
+        {&config->item_padding_x_pt, &ap.item_padding_x}, {&config->item_padding_left_pt, &ap.item_padding_left},
+        {&config->item_padding_right_pt, &ap.item_padding_right}, {&config->row_gap_pt, &ap.row_gap},
+        {&config->line_gap_pt, &ap.line_gap},         {&config->pager_offset_x_pt, &ap.pager_offset_x}};
+    for (const auto& [from, to] : spaces) *to = *from;
+    scene->theme.ApplyLayout(ap);
+    for (const auto& [from, to] : spaces) *from = *to;
     return 1;
   } catch (...) {
     return 0;
@@ -548,14 +561,35 @@ void suzu_render_scene_canvas_destroy(SuzuRenderSceneCanvas* canvas) {
   delete canvas;
 }
 
+void suzu_render_scene_canvas_set_backdrop(SuzuRenderSceneCanvas* canvas, int ready) {
+  if (canvas != nullptr) canvas->backdrop = ready != 0;
+}
+
+int suzu_render_scene_canvas_set_text(SuzuRenderSceneCanvas* canvas, const uint8_t* dry, const uint8_t* wet, int32_t width,
+                                      int32_t height, int32_t stride, int32_t margin) {
+  if (canvas == nullptr) return 0;
+  try {
+    suzu::render::PixelInk ink;
+    if (dry != nullptr && wet != nullptr) {
+      if (width <= 0 || height <= 0 || margin < 0 || stride < width * 4) return 0;
+      const size_t n = static_cast<size_t>(stride) * static_cast<size_t>(height);
+      ink.dry.assign(dry, dry + n), ink.wet.assign(wet, wet + n);
+      ink.width = width, ink.height = height, ink.stride = stride, ink.margin = margin;
+    }
+    canvas->renderer.SetInk(std::move(ink));
+    return 1;
+  } catch (...) {
+    return 0;
+  }
+}
+
 int suzu_render_scene_draw(SuzuRenderSceneCanvas* canvas, const SuzuRenderList* list, const SuzuRenderScene* scene,
                            float dpi_scale, double elapsed_s, size_t max_pixels, SuzuRenderSceneImage* out_image) {
   if (canvas == nullptr || list == nullptr || scene == nullptr || out_image == nullptr) return 0;
   try {
-    if (!suzu::render::BuildScene(list->list, scene->theme, dpi_scale, elapsed_s, canvas->frame, max_pixels) ||
-        !canvas->renderer.Render(canvas->frame.scene, canvas->pixels)) {
-      return 0;
-    }
+    if (!suzu::render::BuildScene(list->list, scene->theme, dpi_scale, elapsed_s, canvas->frame, max_pixels)) return 0;
+    if (canvas->backdrop) suzu::render::ShowBackdrop(scene->theme, canvas->frame);
+    if (!canvas->renderer.Render(canvas->frame.scene, canvas->pixels)) return 0;
     SuzuRenderSceneImage image{};
     image.width = canvas->frame.scene.width;
     image.height = canvas->frame.scene.height;
@@ -564,6 +598,7 @@ int suzu_render_scene_draw(SuzuRenderSceneCanvas* canvas, const SuzuRenderList* 
     image.clipped = canvas->frame.clipped ? 1 : 0;
     image.pbgra = canvas->pixels.data();
     image.pbgra_size = canvas->pixels.size();
+    if (const auto& pixel = canvas->frame.scene.pixel; pixel != nullptr) image.solid = {pixel->solid.left, pixel->solid.top, pixel->solid.right, pixel->solid.bottom};
     return WriteOut(image, out_image);
   } catch (...) {
     return 0;

@@ -91,7 +91,7 @@ struct SettingsRootView: View {
         _models = StateObject(wrappedValue: ModelStore(userDataDir: store.userDataDir))
         _dicts = StateObject(wrappedValue: DictStore(userDataDir: store.userDataDir))
         _pleroma = StateObject(wrappedValue: PleromaStore(userDataDir: store.userDataDir))
-        _gallery = StateObject(wrappedValue: ThemeLibraryStore(userDataDir: store.userDataDir))
+        _gallery = StateObject(wrappedValue: ThemeLibraryStore(userDataDir: store.userDataDir).attached(to: store))
     }
 
     private var pleromaActive: Bool { pleroma.isSyzygy }
@@ -463,7 +463,7 @@ struct SettingsRootView: View {
                 Menu {
                     Button("去方寸画廊找主题") { selection = .gallery }
                     Divider()
-                    Button("保存当前主题…") { showSaveToGallery = true }
+                    Button("另存为我的主题…") { showSaveToGallery = true }
                     Button("导入主题包…") { gallery.chooseAndImport(applyAfter: true, to: store) }
                     Button("导出主题包…") { store.exportTheme() }
                     if store.previousAppearance != nil {

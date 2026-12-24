@@ -163,11 +163,27 @@ enum ThemeArchive {
         }
     }
 
-    /// 把画廊文件夹里的外观用到 target：复制图片，场景另存成自己的一份，再写外观文件。写失败时删掉新写的场景
-    static func apply(_ settings: AppearanceSettings, from dir: URL, into target: URL, keepingOtherStyleOf current: AppearanceSettings) throws -> AppearanceSettings {
+    /// 把画廊文件夹里的外观用到 target：复制图片，再写场景和外观文件。
+    /// slot 是这张卡片在本机固定的场景编号后缀：一张卡片只有一份场景，再套用就换成卡片里的，不会越存越多。写失败时还原
+    static func apply(_ settings: AppearanceSettings, from dir: URL, into target: URL, keepingOtherStyleOf current: AppearanceSettings,
+                      slot: String) throws -> AppearanceSettings {
+        let scene = try PackagedScene.collect(id: settings.sceneTheme, in: dir) ?? PackagedScene.builtin(id: settings.sceneTheme, in: target)
+        var next = try cloneImages(settings, from: dir, into: target).adoptingOtherStyle(from: current)
+        let placed = try scene?.place(in: target, slot: slot)
+        if let placed { next.sceneTheme = placed.id }
+        do { try next.save(to: target) } catch {
+            placed?.undo()
+            throw error
+        }
+        return next
+    }
+
+    /// 反过来，把画布上的外观存进主题库的文件夹
+    static func store(_ settings: AppearanceSettings, from dir: URL, in folder: URL) throws {
         let scene = try PackagedScene.collect(id: settings.sceneTheme, in: dir)
-        let next = try cloneImages(settings, from: dir, into: target).adoptingOtherStyle(from: current)
-        return try installScene(scene, into: target, settings: next) { try $0.save(to: target) }
+        let next = try cloneImages(settings, from: dir, into: folder)
+        if let scene { try write(scene, in: folder) }
+        try next.save(to: folder)
     }
 
     private static func installScene(_ scene: PackagedScene?, into target: URL, settings: AppearanceSettings,
@@ -449,15 +465,22 @@ extension SettingsStore {
 
     func restorePreviousAppearance() {
         guard let previousAppearance else { return }
+        let canvas = previousCanvas
         do {
+            // 同一张卡片再套用过的话，场景文件已换成卡片里的，先写回来
+            if let canvas, !canvas.look.scene.isEmpty, let doc = SceneDocument(id: previousAppearance.sceneTheme, text: canvas.look.scene) {
+                try doc.write(in: SceneFiles.directory(in: userDataDir))
+            }
             try previousAppearance.save(to: userDataDir)
             appearance = previousAppearance
             self.previousAppearance = nil
+            previousCanvas = nil
             appliedTheme = nil
             reloadSkinPreview()
             AppearanceSettings.notifyChanged(in: userDataDir)
             pruneSkins()
             appearanceToast = nil
+            themes?.returned(to: canvas?.themeID)
         } catch {
             notice(String(localized: "恢复失败：\(error.localizedDescription)"), .error)
         }

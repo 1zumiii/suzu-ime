@@ -280,6 +280,7 @@ struct AppearanceForm: View {
                     weightRow(\.fontWeight) { $0.fontWeight = $1 }
                 }
             }
+            TextGlowRows(studio: studio, store: store, highlighted: highlighted)
             Section("全部候选") {
                 fontPicker
                 valueRow(String(localized: "候选字号"), \.fontSize, range: 12...24, step: 0.5)

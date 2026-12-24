@@ -18,7 +18,7 @@ enum GalleryEntry: Identifiable {
 /// 本地与在线外观合在一个列表里，位置在本次打开期间保持稳定：
 /// - slots 是上一次显示的顺序，每个位置记着具体是哪一项；
 /// - 在线外观下载后、画廊外观删除后（又变回在线外观）都留在原位；
-/// - 新导入、新保存的本地外观（slots 里没有）排在最前，新出现的在线外观排在最后；
+/// - 新导入、新保存的本地外观（slots 里没有）排在最前，新出现的在线外观排在最后，新发布的在前；
 /// - 拖拽排序由 ThemeLibraryStore.moveItem 同步改 slots。
 enum GalleryOrdering {
     static func key(_ item: GalleryThemeItem) -> String {
@@ -52,7 +52,9 @@ enum GalleryOrdering {
                 placed.insert(k)
             }
         }
-        out.append(contentsOf: remote.filter { !placed.contains("G:" + $0.id) }.map { .online($0) })
+        let rest = remote.filter { !placed.contains("G:" + $0.id) }.enumerated()
+            .sorted { ($1.element.publishedAt, $0.offset) < ($0.element.publishedAt, $1.offset) }
+        out.append(contentsOf: rest.map { .online($0.element) })
         return out
     }
 }

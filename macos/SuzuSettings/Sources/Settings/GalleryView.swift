@@ -77,7 +77,8 @@ struct GalleryView: View {
                                     onApply: { library.apply(item, to: store) },
                                     onToggleFavorite: { library.toggleFavorite(item) },
                                     onRename: { task = .rename(item) },
-                                    onOverwrite: { library.overwrite(item, from: store) },
+                                    onOverwrite: { task = .update(item) },
+                                    onRevert: library.canRevert(item) ? { library.revert(item) } : nil,
                                     onExport: { library.export(item) },
                                     onReveal: { library.revealInFinder(item) },
                                     onDelete: { task = .delete(item) },
@@ -135,13 +136,12 @@ struct GalleryView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 16)
         }
+        .modifier(GalleryRefresh(online: online, enabled: onlineMode))
         .onAppear {
             library.refresh()
-            library.appearanceChanged(to: store.appearance)
-
         }
         .onChange(of: mergedKeys(), initial: true) { _, keys in
-            // 记下这次的顺序；下载后在线外观占回的位置也写进排序文件，下次打开还在原处
+            // 记下这次的顺序；下载后在线外观占回原来的位置
             guard filter == .all else { return }
             library.displaySlots = keys
             library.adoptOrder(keys)
@@ -165,7 +165,6 @@ struct GalleryView: View {
                 }
             }
         }
-        .onChange(of: store.appearance) { _, now in library.appearanceChanged(to: now) }
         .task(id: onlineMode) {
             if onlineMode && online.phase == .idle { await online.load() }
         }
@@ -250,7 +249,7 @@ struct GalleryView: View {
             Button {
                 showSaveSheet = true
             } label: {
-                Label("保存当前主题", systemImage: "square.and.arrow.down")
+                Label("另存为我的主题", systemImage: "square.and.arrow.down")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -281,7 +280,7 @@ struct GalleryView: View {
                     .multilineTextAlignment(.center)
             }
             HStack(spacing: 10) {
-                Button("保存当前主题") { showSaveSheet = true }
+                Button("另存为我的主题") { showSaveSheet = true }
                     .buttonStyle(.bordered)
                 Button("导入主题包") { library.chooseAndImport(applyAfter: true, to: store) }
                     .buttonStyle(.borderedProminent)
@@ -367,7 +366,7 @@ struct GalleryView: View {
 
     private var emptySubtitle: String {
         switch filter {
-        case .all: return String(localized: "导入 ZIP 主题包，或保存当前主题。")
+        case .all: return String(localized: "导入 ZIP 主题包，或把调好的样式另存为我的主题。")
         case .official: return String(localized: "可从在线画廊下载。")
         case .scene: return String(localized: "可从在线画廊下载，或在方寸绘境添加场景效果。")
         case .favorites: return String(localized: "点卡片上的星标收藏。")
@@ -421,6 +420,8 @@ private struct GalleryThemeCard: View {
     let onToggleFavorite: () -> Void
     let onRename: () -> Void
     let onOverwrite: () -> Void
+    /// 正在用的“我的主题”改过之后才有
+    let onRevert: (() -> Void)?
     let onExport: () -> Void
     let onReveal: () -> Void
     let onDelete: () -> Void
@@ -515,9 +516,16 @@ private struct GalleryThemeCard: View {
                 }
                 Spacer(minLength: 0)
                 Menu {
-                    Button("重命名…", action: onRename)
-                    Button("用当前样式更新", action: onOverwrite)
-                    Divider()
+                    // 主题包只读
+                    if item.meta.source == .custom {
+                        Button("重命名…", action: onRename)
+                        if isActive {
+                            Button("恢复到打开时的样子") { onRevert?() }.disabled(onRevert == nil)
+                        } else {
+                            Button("用当前样式更新…", action: onOverwrite)
+                        }
+                        Divider()
+                    }
                     Button("导出主题包…", action: onExport)
                     if item.meta.source == .custom {
                         // 自制外观：打开画廊仓库，按投稿说明分享
@@ -621,7 +629,7 @@ private struct SaveThemeSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("保存为我的主题")
                 .font(.headline)
-            Text("之后在方寸绘境里再调，不影响已保存的主题。")
+            Text("之后的改动会自动存进这个主题。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 8) {

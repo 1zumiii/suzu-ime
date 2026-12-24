@@ -196,6 +196,13 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var highlightHeight: Double?
     var panelMinWidth: Double?
     var panelMaxWidth: Double?
+    // 文字背后的光：颜色没设就是不发光，强度 1 以上光更实。选中的候选用自己的一组
+    var textGlowColorHex: String?
+    var textGlowSize: Double?
+    var textGlowStrength: Double?
+    var highlightTextGlowColorHex: String?
+    var highlightTextGlowSize: Double?
+    var highlightTextGlowStrength: Double?
     var labelFontFamily: String?
     var commentFontFamily: String?
     var pagerFontFamily: String?
@@ -240,6 +247,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     static let highlightHeightRange: ClosedRange<Double> = 8...60
     static let panelMinWidthRange: ClosedRange<Double> = 40...800
     static let panelMaxWidthRange: ClosedRange<Double> = 200...1600
+    static let glowSizeRange: ClosedRange<Double> = 1...12
+    static let glowStrengthRange: ClosedRange<Double> = 0.1...2
+    static let glowSizeDefault = 4.0
     static let badgeStrokeRange: ClosedRange<Double> = 0.5...3
     /// 底色较亮：玻璃高光换成浅色底的画法，与 Windows 一致
     var lightPanel: Bool {
@@ -390,6 +400,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.panelMaxWidth, &panelMaxWidth); read(.labelFontFamily, &labelFontFamily); read(.commentFontFamily, &commentFontFamily)
         read(.pagerFontFamily, &pagerFontFamily); read(.markerColorHex, &markerColorHex); read(.highlightLabelColorHex, &highlightLabelColorHex)
         read(.highlightCommentColorHex, &highlightCommentColorHex); read(.highlightMarkerColorHex, &highlightMarkerColorHex)
+        read(.textGlowColorHex, &textGlowColorHex); read(.textGlowSize, &textGlowSize); read(.textGlowStrength, &textGlowStrength)
+        read(.highlightTextGlowColorHex, &highlightTextGlowColorHex); read(.highlightTextGlowSize, &highlightTextGlowSize)
+        read(.highlightTextGlowStrength, &highlightTextGlowStrength)
         read(.renderTemplate, &renderTemplate); read(.panelGradientEndHex, &panelGradientEndHex); read(.panelGradientAngle, &panelGradientAngle)
         read(.highlightGradientEndHex, &highlightGradientEndHex); read(.highlightGradientAngle, &highlightGradientAngle); read(.glassSheen, &glassSheen)
         read(.lineSpacing, &lineSpacing); read(.preeditFontSize, &preeditFontSize); read(.preeditFontWeight, &preeditFontWeight)
@@ -574,6 +587,8 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         own([\.panelMinWidth], Self.panelMinWidthRange) { $0 <= 0 }
         own([\.panelMaxWidth], Self.panelMaxWidthRange) { $0 <= 0 }
         own([\.badgeStroke], Self.badgeStrokeRange) { $0 == 1 }
+        own([\.textGlowSize, \.highlightTextGlowSize], Self.glowSizeRange) { $0 == Self.glowSizeDefault }
+        own([\.textGlowStrength, \.highlightTextGlowStrength], Self.glowStrengthRange) { $0 == 1 }
         own([\.labelSpacing, \.commentSpacing, \.lineSpacing, \.preeditSpacing], Self.ownSpacingRange) { $0 < 0 }
         own([\.highlightCornerRadius], Self.ownSpacingRange) { $0 < 0 }
         own([\.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom, \.panelPaddingLeft, \.itemPaddingLeft, \.itemPaddingRight],
@@ -586,6 +601,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         if CandidateTemplate(rawValue: c.renderTemplate ?? "") ?? .classic == .classic { c.renderTemplate = nil }
         for kp in [\AppearanceSettings.labelFontFamily, \.commentFontFamily, \.pagerFontFamily, \.markerColorHex,
                    \.highlightLabelColorHex, \.highlightCommentColorHex, \.highlightMarkerColorHex, \.panelGradientEndHex, \.highlightGradientEndHex,
+                   \.textGlowColorHex, \.highlightTextGlowColorHex,
                    \.preeditFontFamily, \.preeditColorHex, \.aiBadgeFontFamily, \.aiBadgeColorHex] where c[keyPath: kp]?.isEmpty == true {
             c[keyPath: kp] = nil
         }

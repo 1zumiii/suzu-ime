@@ -95,6 +95,12 @@ struct BasicStyle: Codable, Equatable, Sendable {
     var highlightHeight: Double?
     var panelMinWidth: Double?
     var panelMaxWidth: Double?
+    var textGlowColorHex: String?
+    var textGlowSize: Double?
+    var textGlowStrength: Double?
+    var highlightTextGlowColorHex: String?
+    var highlightTextGlowSize: Double?
+    var highlightTextGlowStrength: Double?
     var labelFontFamily: String?
     var commentFontFamily: String?
     var pagerFontFamily: String?
@@ -170,6 +176,9 @@ struct BasicStyle: Codable, Equatable, Sendable {
         textOffsetX = s.textOffsetX; textOffsetY = s.textOffsetY
         commentOffsetX = s.commentOffsetX; commentOffsetY = s.commentOffsetY
         highlightFontSize = s.highlightFontSize; commentFontSize = s.commentFontSize; commentFontWeight = s.commentFontWeight
+        textGlowColorHex = s.textGlowColorHex; textGlowSize = s.textGlowSize; textGlowStrength = s.textGlowStrength
+        highlightTextGlowColorHex = s.highlightTextGlowColorHex; highlightTextGlowSize = s.highlightTextGlowSize
+        highlightTextGlowStrength = s.highlightTextGlowStrength
         badgeStroke = s.badgeStroke; badgeShiftX = s.badgeShiftX; pagerOffsetX = s.pagerOffsetX
         pagerOffsetY = s.pagerOffsetY; labelSpacing = s.labelSpacing; commentSpacing = s.commentSpacing
         panelPaddingTop = s.panelPaddingTop; panelPaddingRight = s.panelPaddingRight; panelPaddingBottom = s.panelPaddingBottom
@@ -231,6 +240,9 @@ struct BasicStyle: Codable, Equatable, Sendable {
         s.textOffsetX = textOffsetX; s.textOffsetY = textOffsetY
         s.commentOffsetX = commentOffsetX; s.commentOffsetY = commentOffsetY
         s.highlightFontSize = highlightFontSize; s.commentFontSize = commentFontSize; s.commentFontWeight = commentFontWeight
+        s.textGlowColorHex = textGlowColorHex; s.textGlowSize = textGlowSize; s.textGlowStrength = textGlowStrength
+        s.highlightTextGlowColorHex = highlightTextGlowColorHex; s.highlightTextGlowSize = highlightTextGlowSize
+        s.highlightTextGlowStrength = highlightTextGlowStrength
         s.badgeStroke = badgeStroke; s.badgeShiftX = badgeShiftX; s.pagerOffsetX = pagerOffsetX
         s.pagerOffsetY = pagerOffsetY; s.labelSpacing = labelSpacing; s.commentSpacing = commentSpacing
         s.panelPaddingTop = panelPaddingTop; s.panelPaddingRight = panelPaddingRight; s.panelPaddingBottom = panelPaddingBottom

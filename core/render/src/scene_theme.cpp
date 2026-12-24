@@ -7,6 +7,8 @@
 #include <initializer_list>
 
 #include "json_reader.h"
+#include "pixel_theme.h"
+#include "scene_glow.h"
 
 namespace suzu::render {
 namespace {
@@ -19,8 +21,6 @@ constexpr size_t kMaxRings = 8;
 constexpr size_t kMaxHalos = 8;
 constexpr double kTurn = 6.283185307179586;
 
-bool Moving(const SceneMotion& m) noexcept { return m.period_s > 0.0f && (m.x != 0.0f || m.y != 0.0f || m.z != 0.0f); }
-bool Moving(const ScenePulse& p) noexcept { return p.period_s > 0.0f && p.amount > 0.0f; }
 float Wave(double t, float period, float phase) noexcept {
   return static_cast<float>(std::sin(std::fmod(t / period, 1.0) * kTurn + phase));
 }
@@ -60,10 +60,10 @@ class ThemeReader {
   bool Read(const Value& root, SceneTheme& t) {
     float version = 0.0f;
     if (!Keys(root, "theme", {"version", "name", "template", "colors", "materials", "slots", "lights", "models", "rings", "halos",
-                             "ambient", "glare", "text"}) ||
+                             "ambient", "glare", "frost", "text", "pixel", "layout"}) || !Num(root, "theme", "frost", 0, 0.9f, t.frost) ||
         !Num(root, "theme", "version", 1, 1, version, true) || !Str(root, "theme", "name", t.name, true) ||
         !Template(root, t) || !Choice(root, "theme", "colors", "theme", "user", t.user_colors) ||
-        !Num(root, "theme", "glare", 0, 1, t.glare) || !Materials(root, t.user_colors) || !Slots(root, t)) {
+        !Num(root, "theme", "glare", 0, 1, t.glare) || !Pixel(root, t) || ((t.pixel == nullptr || root.Find("materials") != nullptr) && !Materials(root, t.user_colors)) || !Slots(root, t)) {
       return false;
     }
     if (const Value* a = root.Find("ambient")) {
@@ -228,7 +228,7 @@ class ThemeReader {
     SceneOutline& line = slot.outline;
     line.width = 1.0f;
     const Value* colors = v->Find("colors");
-    if (!Keys(*v, at, {"width", "opacity", "colors", "angle", "speed", "segments"}) || !Num(*v, at, "width", 0, 8, line.width) ||
+    if (!Keys(*v, at, {"width", "opacity", "colors", "angle", "speed", "segments", "bloom"}) || !Num(*v, at, "bloom", 0, 8, line.bloom) || !Num(*v, at, "width", 0, 8, line.width) ||
         !Num(*v, at, "opacity", 0, 1, line.opacity) || !Deg(*v, at, "angle", line.angle) ||
         !Deg(*v, at, "speed", slot.outline_speed) || !Segments(*v, at, line)) {
       return false;
@@ -249,7 +249,7 @@ class ThemeReader {
     for (const auto& [name, v] : all->object) {
       const std::string at = "materials." + name;
       SurfaceMaterial m{};
-      if (!Keys(v, at, {"base", "opacity", "roughness", "thickness", "grain", "metal", "emission", "gradient", "dots"})) return false;
+      if (!Keys(v, at, {"base", "opacity", "roughness", "thickness", "grain", "metal", "reflect", "emission", "gradient", "dots"})) return false;
       const Value* base = v.Find("base");
       Rgba c{};
       if (base == nullptr) return Fail(at, "missing 'base'");
@@ -257,7 +257,7 @@ class ThemeReader {
       m.base = ToLinear(c);
       if (!Num(v, at, "opacity", 0, 1, m.opacity) || !Num(v, at, "roughness", 0, 1, m.roughness) ||
           !Num(v, at, "thickness", 0, 40, m.thickness) || !Num(v, at, "grain", 0, 1, m.grain) ||
-          !Num(v, at, "metal", 0, 1, m.metal)) {
+          !Num(v, at, "metal", 0, 1, m.metal) || !Num(v, at, "reflect", 0, 1, m.reflect)) {
         return false;
       }
       if (const Value* e = v.Find("emission")) {
@@ -296,9 +296,19 @@ class ThemeReader {
     return true;
   }
 
+  bool Pixel(const Value& root, SceneTheme& t) {
+    const Value *p = root.Find("pixel"), *l = root.Find("layout");
+    if (p != nullptr && !ReadPixelTheme(*p, t.pixel, error_)) return false;
+    if (t.pixel != nullptr) {
+      t.panel_color = t.pixel->ramps[static_cast<size_t>(t.pixel->wall)].colors[1];
+      t.selected_color = t.pixel->ramps[static_cast<size_t>(t.pixel->liquid)].colors[4];
+    }
+    return l == nullptr || ReadSceneLayout(*l, t.layout, error_);
+  }
+
   bool Slots(const Value& root, SceneTheme& t) {
     const Value* all = root.Find("slots");
-    if (all == nullptr) return Fail("theme", "missing 'slots'");
+    if (all == nullptr) return t.pixel != nullptr || Fail("theme", "missing 'slots'");
     if (!Keys(*all, "slots", {"panel", "header", "item", "selected"})) return false;
     for (const auto& [name, v] : all->object) {
       const std::string at = "slots." + name;
@@ -371,6 +381,13 @@ class ThemeReader {
     return true;
   }
 
+  bool Glow(const Value& o, const std::string& where, SceneThemeGlow& out) {
+    const Value* v = o.Find("light");
+    const std::string at = where + ".light";
+    return v == nullptr || (Keys(*v, at, {"color", "intensity", "height", "pulse"}) && Light(*v, at, out.color) &&
+                            Num(*v, at, "height", 1, 200, out.height) && Pulse(*v, at, out.pulse));
+  }
+
   bool Models(const Value& root, SceneTheme& t) {
     const Value* all = nullptr;
     if (!List(root, "models", kMaxModels, all)) return false;
@@ -381,7 +398,8 @@ class ThemeReader {
       SceneThemeModel m{};
       std::string file;
       bool hidden = false, back = false;
-      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "z", "motion"}) ||
+      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "z", "motion", "light", "shadow", "gem", "bloom"}) || !Num(v, at, "bloom", 0, 8, m.bloom) ||
+          !Glow(v, at, m.light) || !Num(v, at, "shadow", 0, 1, m.shadow) || !Num(v, at, "gem", 0, 1, m.gem) ||
           !Label(v, at, hidden) ||
           !Motion(v, at, 400, m.motion, true) ||
           !Str(v, at, "file", file, true) || !Anchor(v, at, m.anchor) ||
@@ -428,7 +446,8 @@ class ThemeReader {
       float width = 1.0f, height = 1.0f, count = 1.0f, arc = 360.0f;
       bool trail = false, hidden = false;
       if (!Keys(v, at, {"name", "hidden", "anchor", "position", "size", "tilt", "width", "color", "opacity", "count", "start", "arc", "trail",
-                        "ticks", "glow", "speed", "z"}) ||
+                        "ticks", "glow", "speed", "z", "light", "shadow", "bloom", "depth"}) || !Num(v, at, "bloom", 0, 8, r.bloom) || !Num(v, at, "depth", 0, 1, r.depth) ||
+          !Glow(v, at, o.light) || !Num(v, at, "shadow", 0, 1, o.shadow) ||
           !Label(v, at, hidden) || !Depth(v, at, o.z) ||
           !Anchor(v, at, o.anchor) || !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&o.u, &o.v}) ||
           !Nums<2>(v, at, "size", {{{0.05f, 4}, {0.05f, 4}}}, {&width, &height}, true) || !Deg(v, at, "tilt", r.tilt) ||
@@ -524,79 +543,7 @@ struct Anchors {
   }
 };
 
-bool SameColor(const Rgba& a, const Rgba& b) noexcept {
-  return a.r == b.r && a.g == b.g && a.b == b.b && std::abs(a.a - b.a) <= 1;
-}
-
-// 换成 to，明暗关系照旧：底色与发光各自相对主色的亮度不变。opacity 是颜色之外另有的不透明度
-// keep_gradient：渐变的另一端是用户自己挑的颜色，照写的留着
-void Recolor(SurfaceMaterial& m, const Rgba& from, const Rgba& to, float opacity, bool keep_gradient) noexcept {
-  const LinearColor a = ToLinear(from), b = ToLinear(to);
-  auto peak = [](const LinearColor& c) { return std::max({c.r, c.g, c.b}); };
-  auto scaled = [&](const LinearColor& old, float limit) {
-    const float k = std::min(limit, peak(old) / std::max(1e-3f, peak(a)));
-    return LinearColor{b.r * k, b.g * k, b.b * k};
-  };
-  // 主色是黑的就没有比例可言，直接换成新颜色
-  m.base = peak(a) > 1e-3f ? scaled(m.base, 1.0f) : b;
-  const LinearColor glow = m.emission;
-  m.emission = scaled(m.emission, 8.0f);
-  m.opacity = opacity * to.a / 255.0f;
-  m.gradient = m.gradient && keep_gradient;
-  // 另一端没有单独写发光时，跟着这一端
-  if (m.emission_end.r == glow.r && m.emission_end.g == glow.g && m.emission_end.b == glow.b) m.emission_end = m.emission;
-}
-
 }  // namespace
-
-bool SceneAdjust::operator==(const SceneAdjust& o) const noexcept {
-  return light == o.light && shadow == o.shadow && speed == o.speed && recolor == o.recolor &&
-         (!recolor || (SameColor(panel, o.panel) && panel.a == o.panel.a && SameColor(selected, o.selected) &&
-                       selected.a == o.selected.a));
-}
-
-void SceneTheme::Adjust(const SceneAdjust& a) {
-  for (SceneThemeLight& l : lights) {
-    l.color = LinearColor{l.color.r * a.light, l.color.g * a.light, l.color.b * a.light};
-  }
-  for (SceneSlot* s : {&panel, &header, &item, &selected}) {
-    s->elevation *= a.shadow;
-    s->outline_speed *= a.speed;
-  }
-  auto pace = [&](float& period) { period = a.speed > 0.0f ? period / a.speed : 0.0f; };
-  for (SceneThemeLight& l : lights) pace(l.motion.period_s), pace(l.pulse.period_s);
-  for (SceneThemeModel& m : models) {
-    m.spin = Vec3{m.spin.x * a.speed, m.spin.y * a.speed, m.spin.z * a.speed};
-    pace(m.motion.period_s);
-  }
-  for (SceneThemeRing& r : rings) r.speed *= a.speed;
-  for (SceneThemeHalo& h : halos) pace(h.motion.period_s), pace(h.pulse.period_s);
-  if (!a.recolor) return;
-  auto recolor = [this](SceneSlot& slot, const Rgba& from, const Rgba& to) {
-    Recolor(slot.material, from, to, user_colors ? slot.material.opacity : 1.0f, user_colors);
-  };
-  if (!SameColor(a.panel, panel_color)) {
-    if (panel.enabled) {
-      recolor(panel, panel_color, a.panel);
-    } else {
-      recolor(item, panel_color, a.panel);
-      // 跟随用户配色的场景里，输入码底板与卡片颜色不同就是单独挑的，照写的留着
-      if (!user_colors || SameColor(header_color, panel_color)) recolor(header, panel_color, a.panel);
-    }
-  }
-  if (!SameColor(a.selected, selected_color)) recolor(selected, selected_color, a.selected);
-}
-
-bool SceneTheme::Animated() const noexcept {
-  return std::any_of(lights.begin(), lights.end(), [](const SceneThemeLight& l) { return Moving(l.motion) || Moving(l.pulse); }) ||
-         std::any_of(models.begin(), models.end(), [](const SceneThemeModel& m) {
-           return m.spin.x != 0.0f || m.spin.y != 0.0f || m.spin.z != 0.0f || Moving(m.motion);
-         }) ||
-         std::any_of(rings.begin(), rings.end(), [](const SceneThemeRing& r) { return r.speed != 0.0f; }) ||
-         std::any_of(halos.begin(), halos.end(), [](const SceneThemeHalo& h) { return Moving(h.motion) || Moving(h.pulse); }) ||
-         panel.outline_speed != 0.0f || header.outline_speed != 0.0f || item.outline_speed != 0.0f ||
-         selected.outline_speed != 0.0f;
-}
 
 void SceneTheme::ApplyTextColors(Palette& palette) const {
   for (const TextField& f : kTextFields) {
@@ -612,16 +559,6 @@ bool LoadSceneTheme(std::string_view text, const SceneAssetLoader& loader, Scene
   if (!ThemeReader(loader, error).Read(root, t)) return false;
   out = std::move(t);
   return true;
-}
-
-bool SceneConsumes(const DrawCommand& cmd) noexcept {
-  return cmd.kind == DrawOpKind::kDrawShadow ||
-         ((cmd.kind == DrawOpKind::kFillRoundedRect || cmd.kind == DrawOpKind::kStrokeRoundedRect) &&
-          cmd.layer != RenderLayer::kBackgroundArt);
-}
-
-float SceneTextLift(const SceneTheme& theme, const DrawCommand& cmd, float s) noexcept {
-  return cmd.selected && theme.selected.enabled ? std::round(theme.selected.lift * s) : 0.0f;
 }
 
 std::vector<ScenePart> CollectSceneParts(const DisplayList& list, const SceneTheme& theme, float s) {
@@ -675,33 +612,13 @@ std::vector<ScenePart> CollectSceneParts(const DisplayList& list, const SceneThe
   return out;
 }
 
-bool FitMargins(int width, int height, size_t max_pixels, CanvasMargins& m) noexcept {
-  constexpr int kMaxSide = 8192;
-  auto fits = [&](const CanvasMargins& c) {
-    const int64_t w = int64_t{width} + c.left + c.right, h = int64_t{height} + c.top + c.bottom;
-    return w <= kMaxSide && h <= kMaxSide && static_cast<uint64_t>(w * h) <= max_pixels;
-  };
-  if (fits(m)) return false;
-  CanvasMargins best{};
-  float lo = 0.0f, hi = 1.0f;
-  for (int i = 0; i < 16; ++i) {
-    const float k = (lo + hi) * 0.5f;
-    const CanvasMargins c{static_cast<int>(m.left * k), static_cast<int>(m.top * k), static_cast<int>(m.right * k),
-                          static_cast<int>(m.bottom * k)};
-    if (fits(c)) lo = k, best = c;
-    else hi = k;
-  }
-  m = best;
-  return true;
-}
-
 bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, double elapsed_s, SceneFrame& out,
                 size_t max_pixels) {
   out = SceneFrame{};
   if (!(s > 0.0f) || list.canvas_w <= 0 || list.canvas_h <= 0) return false;
   Scene& sc = out.scene;
   sc.ambient = theme.ambient;
-  sc.glare = theme.glare;
+  sc.glare = theme.glare, sc.bloom_unit = s;
 
   const Anchors anchors(list, theme, s);
   auto add = [&](const SceneSlot& slot, const RectF& rect, float corner) {
@@ -729,6 +646,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     const bool panel = c.layer == RenderLayer::kPanelFill;
     if (!panel && c.layer != RenderLayer::kHighlight) continue;
     if (panel) {
+      if (theme.panel.enabled) out.panel = static_cast<int>(sc.elements.size());
       add(theme.panel, c.rect, c.radius);
       if (header.bottom > header.top) {
         add(theme.header, RectF{std::round(c.rect.left + 8.0f * s), std::round(header.top - 4.5f * s),
@@ -770,6 +688,8 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     o.radius = m.size * s * 0.5f;
     o.rotation = Vec3{turn(m.rotation.x, m.spin.x), turn(m.rotation.y, m.spin.y), turn(m.rotation.z, m.spin.z)};
     o.z = m.z + Swing(m.motion, elapsed_s);
+    o.shadow = m.shadow, o.lift = kModelLift * s, o.gem = m.gem, o.bloom = m.bloom * Brightness(m.light.pulse, elapsed_s);
+    AddModelGlow(m.light, o, s, Brightness(m.light.pulse, elapsed_s), sc.glows);
     sc.models.push_back(o);
   }
 
@@ -784,6 +704,8 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     r.glow *= s;
     r.start = Turned(r.start, t.speed, elapsed_s);
     r.z = t.z;
+    r.shadow = t.shadow, r.lift = kRingReach * s;
+    AddRingGlows(t.light, r, s, Brightness(t.light.pulse, elapsed_s), !sc.models.empty(), sc.glows);
     sc.rings.push_back(r);
   }
   for (const SceneThemeHalo& t : theme.halos) {
@@ -816,7 +738,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   for (const SceneThemeModel& m : theme.models) {
     float x = 0.0f, y = 0.0f;
     if (!place(m.anchor, m.u, m.v, x, y)) continue;
-    const float r = m.size * 0.5f, ax = std::fabs(m.motion.x) + r, ay = std::fabs(m.motion.y) + r;
+    const float r = m.size * 0.5f + (m.bloom > 0.0f ? kBloomSpill : 0.0f), ax = std::fabs(m.motion.x) + r, ay = std::fabs(m.motion.y) + r;
     include(x + (m.offset_x - ax) * s, y + (m.offset_y - ay) * s, x + (m.offset_x + ax) * s, y + (m.offset_y + ay) * s);
   }
   for (const SceneThemeHalo& t : theme.halos) {
@@ -834,6 +756,11 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     SceneRingExtent(r, w, h);
     include(r.x - w, r.y - h, r.x + w, r.y + h);
   }
+  std::shared_ptr<PixelFrame> pixel = theme.pixel != nullptr ? BuildPixelFrame(list, theme.pixel, s, elapsed_s) : nullptr;
+  if (pixel != nullptr) {
+    const float c = static_cast<float>(pixel->cell);
+    include(pixel->x0 * c, pixel->y0 * c, pixel->x1 * c, pixel->y1 * c);
+  }
   CanvasMargins edge{static_cast<int>(std::ceil(-box.left)), static_cast<int>(std::ceil(-box.top)),
                      static_cast<int>(std::ceil(box.right)) - list.canvas_w, static_cast<int>(std::ceil(box.bottom)) - list.canvas_h};
   if (max_pixels > 0) out.clipped = FitMargins(list.canvas_w, list.canvas_h, max_pixels, edge);
@@ -842,12 +769,18 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   sc.width = edge.left + list.canvas_w + edge.right;
   sc.height = edge.top + list.canvas_h + edge.bottom;
   const float ox = static_cast<float>(out.origin_x), oy = static_cast<float>(out.origin_y);
+  if (pixel != nullptr) pixel->origin_x = out.origin_x, pixel->origin_y = out.origin_y, sc.pixel = pixel;
   for (SceneElement& e : sc.elements) {
     e.rect = RectF{e.rect.left + ox, e.rect.top + oy, e.rect.right + ox, e.rect.bottom + oy};
   }
   for (SceneLight& l : sc.lights) {
     l.position.x += ox;
     l.position.y += oy;
+  }
+  for (SceneGlow& g : sc.glows) {
+    g.position.x += ox;
+    g.position.y += oy;
+    for (SceneGlow::Point& p : g.tail) p.x += ox, p.y += oy;
   }
   for (SceneModel& m : sc.models) {
     m.x += ox;

@@ -22,10 +22,11 @@ struct SceneThemeInfo: Equatable, Identifiable, Sendable {
         guard let root = SceneJSON.parse(text) else { return }
         if let n = root["name"]?.string, !n.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { name = n }
         followsUserColors = root["colors"]?.string == "user"
-        moves = Self.moves(root)
+        moves = root["pixel"] != nil || Self.moves(root)
         guard !followsUserColors else { return }
         func label(_ key: String) -> String? { SceneHex.normalize(root["text"]?[key]?.string) }
-        colors = Colors(panel: Self.mainColor(root, .panel) ?? Self.mainColor(root, .item), selected: Self.mainColor(root, .selected),
+        colors = Colors(panel: Self.mainColor(root, .panel) ?? Self.mainColor(root, .item) ?? Self.pixelColor(root, "wall", 1),
+                        selected: Self.mainColor(root, .selected) ?? Self.pixelColor(root, "liquid", 4),
                         text: label("text"), selectedText: label("selected"), label: label("label"), comment: label("comment"))
     }
 
@@ -36,6 +37,12 @@ struct SceneThemeInfo: Equatable, Identifiable, Sendable {
         guard let hex, hex.count == 7 else { return hex }
         let opacity = (m["opacity"]?.double ?? 1).clamped(to: 0...1)
         return SceneHex.normalize(hex + String(format: "%02X", Int(opacity * 255 + 0.5)))
+    }
+
+    /// 像素装置没有材质，取容器所用色阶里的一级，与 scene_theme.cpp 相同
+    private static func pixelColor(_ root: SceneJSON, _ role: String, _ step: Int) -> String? {
+        guard let pixel = root["pixel"], let name = pixel["vessel"]?[role]?.string, let colors = pixel["ramps"]?[name]?["colors"]?.items, colors.indices.contains(step) else { return nil }
+        return SceneHex.normalize(colors[step].string)
     }
 
     private static func moves(_ e: SceneJSON) -> Bool {
@@ -133,17 +140,9 @@ struct PackagedScene: Sendable {
     /// 装进用户目录，返回编号。总是存成自己的一份，不会盖掉内置的或已有的场景；已经有内容相同的（只是改过名也算）就直接用，
     /// 反复应用同一个外观不会越存越多。created 是这次新写的场景文件，供后续步骤失败时清理
     func install(in userDataDir: URL) throws -> (id: String, created: URL?) {
-        guard var scene = SceneDocument(id: id, text: text) else { throw Failure.invalid }
-        if scene.owner == .original, isInstalled(scene, in: userDataDir) { return (id, nil) }
-        let dir = SceneFiles.directory(in: userDataDir)
-        for part in scene.parts where part.kind == .model {
-            let name = scene.string(part, "file")
-            if let data = models[name] {
-                scene.set(part, "file", try SceneModels.save(data, in: dir))
-            } else if SceneFiles.find(name, in: SceneFiles.directories(userDataDir)) == nil {
-                throw Failure.missingModel
-            }
-        }
+        guard let packed = SceneDocument(id: id, text: text) else { throw Failure.invalid }
+        if packed.owner == .original, isInstalled(packed, in: userDataDir) { return (id, nil) }
+        let dir = SceneFiles.directory(in: userDataDir), scene = try localized(packed, in: userDataDir)
         let content = scene.textWithoutName
         let prefix = "my-\(scene.baseID)-", draft = "draft-\(scene.baseID).json"
         for file in ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).sorted()
@@ -156,6 +155,42 @@ struct PackagedScene: Sendable {
         }
         let own = scene.saved(as: SceneDocument.uniqueName(scene.name, taken: SceneThemeInfo.list(userDataDir: userDataDir).map(\.name)))
         return (own.id, try own.write(in: dir))
+    }
+
+    /// 模型存进用户目录，场景里换成存下的文件名
+    private func localized(_ packed: SceneDocument, in userDataDir: URL) throws -> SceneDocument {
+        var scene = packed
+        for part in scene.parts where part.kind == .model {
+            let name = scene.string(part, "file")
+            if let data = models[name] {
+                scene.set(part, "file", try SceneModels.save(data, in: SceneFiles.directory(in: userDataDir)))
+            } else if SceneFiles.find(name, in: SceneFiles.directories(userDataDir)) == nil {
+                throw Failure.missingModel
+            }
+        }
+        return scene
+    }
+
+    /// 主题库的卡片用：总是写在同一个编号下，已有的直接换掉。undo 还原成写之前
+    func place(in userDataDir: URL, slot: String) throws -> (id: String, undo: () -> Void) {
+        guard let packed = SceneDocument(id: id, text: text) else { throw Failure.invalid }
+        let dir = SceneFiles.directory(in: userDataDir), scene = try localized(packed, in: userDataDir)
+        let target = scene.saved(as: scene.name, slot: slot).id
+        let taken = SceneThemeInfo.list(userDataDir: userDataDir).filter { $0.id != target }.map(\.name)
+        let own = scene.saved(as: SceneDocument.uniqueName(scene.name, taken: taken), slot: slot)
+        let url = dir.appendingPathComponent(target + ".json"), old = try? Data(contentsOf: url)
+        try own.write(in: dir)
+        return (target, {
+            if let old { try? old.write(to: url, options: .atomic) } else { try? FileManager.default.removeItem(at: url) }
+        })
+    }
+
+    /// 卡片引用的内置场景：也放进卡片自己的那份里，改起来不会动到共用的草稿
+    static func builtin(id: String, in userDataDir: URL) -> PackagedScene? {
+        guard !id.isEmpty, let raw = SceneFiles.find(id + ".json", in: SceneFiles.directories(userDataDir))
+            .flatMap({ SceneFiles.read($0, limit: SceneFiles.maxThemeBytes) }),
+            SceneDocument(id: id, text: String(decoding: raw, as: UTF8.self)) != nil else { return nil }
+        return PackagedScene(id: id, raw: raw, models: [:])
     }
 
     /// 本机已有同编号的只读场景，内容和模型都一样：直接用它，不再存一份

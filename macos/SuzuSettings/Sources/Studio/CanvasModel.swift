@@ -28,7 +28,8 @@ enum CanvasTarget: Hashable, Sendable {
                  \.panelGradientAngle]
         case .overall: [\.itemPaddingLeft, \.itemPaddingRight]
         case .highlight: [\.highlightHeight, \.highlightCornerRadius, \.highlightGradientAngle]
-        case .highlightText: [\.highlightFontSize]
+        case .text: [\.textGlowSize, \.textGlowStrength]
+        case .highlightText: [\.highlightFontSize, \.highlightTextGlowSize, \.highlightTextGlowStrength]
         case .label: [\.labelSpacing]
         case .comment: [\.commentFontSize, \.commentFontWeight, \.commentSpacing]
         case .marker: [\.badgeStroke]
@@ -40,6 +41,8 @@ enum CanvasTarget: Hashable, Sendable {
     var ownStrings: [WritableKeyPath<AppearanceSettings, String?>] {
         switch self {
         case .overall: [\.renderTemplate]
+        case .text: [\.textGlowColorHex]
+        case .highlightText: [\.highlightTextGlowColorHex]
         case .panel: [\.panelGradientEndHex]
         case .highlight: [\.highlightGradientEndHex]
         case .label: [\.labelFontFamily, \.highlightLabelColorHex]

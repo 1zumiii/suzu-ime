@@ -13,7 +13,7 @@ struct FrontendChecks {
         try check(arguments.count == 2, "Expected a scratch directory")
         let root = URL(fileURLWithPath: arguments[1]).appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        try keys(); try keyLag(); try refusedKeys(); try geometry(); try MirrorChecks.run(); try CaretCommitChecks.run(); try PanelClickChecks.run(); try calmMotion(in: root)
+        try keys(); try keyLag(); try refusedKeys(); try geometry(); try glow(); try dipped(); try MirrorChecks.run(); try CaretCommitChecks.run(); try PanelClickChecks.run(); try calmMotion(in: root)
         try SkinChecks.run(in: root.appendingPathComponent("skin"))
         try SandboxCacheChecks.run(in: root.appendingPathComponent("sandbox-cache")); try UpdateHandoffChecks.run(in: root.appendingPathComponent("update-handoff")); try composition()
         try hostEstimate()
@@ -35,20 +35,6 @@ struct FrontendChecks {
 
     static func check(_ condition: Bool, _ detail: String) throws {
         if !condition { throw Failure(detail: detail) }
-    }
-
-    private static func geometry() throws {
-        let left = NSRect(x: -1280, y: -140, width: 1280, height: 900)
-        let right = NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let anchor = NSRect(x: -16, y: -120, width: 2, height: 18)
-        let size = NSSize(width: 260, height: 188)
-        let above = PanelPlacement.frame(size: size, anchor: anchor, visible: left, scale: 2)
-        try check(PanelPlacement.screenIndex(for: anchor, frames: [left, right]) == 0, "Secondary display")
-        try check(left.contains(above) && above.minY > anchor.maxY, "Flip above and clamp at the right edge")
-        let top = NSRect(x: 43.2, y: 800, width: 2, height: 18)
-        let below = PanelPlacement.frame(size: size, anchor: top, visible: right, scale: 2)
-        try check(right.contains(below) && below.maxY < top.minY && below.minX * 2 == 86, "Place below and pixel-align")
-        try check(PanelPlacement.screenIndex(for: .zero, frames: [left, right]) == nil, "Invalid host anchor")
     }
 
     @MainActor

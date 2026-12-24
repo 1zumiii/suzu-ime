@@ -107,8 +107,9 @@ struct SceneDocument: Sendable {
     var draft: SceneDocument { SceneDocument(id: identity.draftID, text: text, view: view)! }
 
     /// 另存成自己的一份
-    func saved(as name: String) -> SceneDocument {
-        let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(6)
+    /// slot 是固定的编号后缀（6 位十六进制），不给就随机起一个
+    func saved(as name: String, slot: String? = nil) -> SceneDocument {
+        let suffix = slot ?? String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(6))
         var out = SceneDocument(id: identity.ownPrefix + suffix, text: text, view: view)!
         out.name = name
         return out

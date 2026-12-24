@@ -34,6 +34,8 @@ struct GalleryCatalog: Decodable, Sendable {
         let author: String
         let version: String
         let minAppVersion: String
+        /// 首次上架的日期（2026-12-25），旧索引没有时为空
+        let publishedAt: String
         let tags: [String]
         let description: String
         let package: Package
@@ -50,7 +52,7 @@ struct GalleryCatalog: Decodable, Sendable {
 
         enum CodingKeys: String, CodingKey {
             case id, name, author, version, minAppVersion, tags, description, package, packageDigest, contentDigest, signature
-            case previews, appearance, animated
+            case previews, appearance, animated, publishedAt
         }
 
         init(from decoder: Decoder) throws {
@@ -60,6 +62,7 @@ struct GalleryCatalog: Decodable, Sendable {
             author = String(try c.decode(String.self, forKey: .author).prefix(40))
             version = try c.decode(String.self, forKey: .version)
             minAppVersion = try c.decodeIfPresent(String.self, forKey: .minAppVersion) ?? "0.0.0"
+            publishedAt = try c.decodeIfPresent(String.self, forKey: .publishedAt) ?? ""
             tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
             description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
             package = try c.decode(Package.self, forKey: .package)
@@ -126,6 +129,9 @@ final class OnlineGallery: ObservableObject {
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var themes: [GalleryCatalog.Theme] = []
+    @Published private(set) var refreshing = false
+    /// 刷新失败时短暂显示，列表保持原样
+    @Published private(set) var refreshError: String?
     @Published private(set) var downloading: Set<String> = []
     @Published private var media: [String: GalleryPreviewMedia] = [:]
     @Published private(set) var catalogURL: URL
@@ -168,19 +174,48 @@ final class OnlineGallery: ObservableObject {
     func load() async {
         phase = .loading
         do {
-            // 延迟竞速：先读官方源（GitHub），1 秒还没结果再加读 Cloudflare、EdgeOne，失败就立刻读下一个，先拿到有效索引的就用。
-            // 返回拦截页、错误页的同样算失败。
-            // 外观包照样核对哈希和官方签名
-            let sources = isCustomSource
-                ? [catalogURL]
-                : NetworkRoutes.shared.orderedResourceURLs(github: catalogURL, mirror: Self.mirrorCatalogURL)
-            let (catalog, base) = try await firstCatalog(sources)
-            contentBase = base
-            themes = catalog.themes
-            phase = .loaded
+            try await readCatalog()
         } catch {
             phase = .failed(error.localizedDescription)
         }
+    }
+
+    /// 重新读索引。读的时候和读失败时，已有的列表都留着
+    func refresh() async {
+        guard !refreshing, phase != .loading else { return }
+        guard phase == .loaded else { return await load() }
+        refreshing = true
+        refreshError = nil
+        do {
+            try await readCatalog()
+            refreshing = false
+        } catch {
+            refreshing = false
+            refreshError = String(localized: "刷新失败，请稍后再试")
+            try? await Task.sleep(for: .seconds(3))
+            refreshError = nil
+        }
+    }
+
+    private func readCatalog() async throws {
+        // 延迟竞速：先读官方源（GitHub），1 秒还没结果再加读 Cloudflare、EdgeOne，失败就立刻读下一个，先拿到有效索引的就用。
+        // 返回拦截页、错误页的同样算失败。
+        // 外观包照样核对哈希和官方签名
+        let source = catalogURL
+        let sources = isCustomSource
+            ? [source]
+            : NetworkRoutes.shared.orderedResourceURLs(github: source, mirror: Self.mirrorCatalogURL)
+        let (catalog, base) = try await firstCatalog(sources)
+        guard source == catalogURL else { return }     // 读的时候换了下载源，由新的那次读取接手
+        // 换了版本的，预览图重新取
+        let known = Dictionary(themes.map { ($0.id, $0.version) }, uniquingKeysWith: { a, _ in a })
+        for t in catalog.themes where known[t.id] != nil && known[t.id] != t.version {
+            media[t.id] = nil
+            mediaTasks.remove(t.id)
+        }
+        contentBase = base
+        themes = catalog.themes
+        phase = .loaded
     }
 
     func isDownloading(_ theme: GalleryCatalog.Theme) -> Bool { downloading.contains(theme.id) }

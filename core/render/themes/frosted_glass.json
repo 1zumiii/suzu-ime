@@ -1,25 +1,29 @@
 {
   "version": 1,
-  "name": "磨砂玻璃",
+  "name": "深海琉璃",
   "materials": {
-    "glass": { "base": "#3A4150", "roughness": 0.42, "thickness": 5, "grain": 0.35 },
+    "glass": { "base": "#3A4150", "roughness": 0.58, "thickness": 8, "grain": 0.6 },
     "lamp": {
-      "base": "#0E3A48", "roughness": 0.35, "thickness": 9,
-      "emission": { "color": "#35CDF7", "intensity": 1.15 }
+      "base": "#0E3A48", "roughness": 0.6, "thickness": 7, "grain": 0.15,
+      "emission": { "color": "#46D9FF", "intensity": 2.55 },
+      "gradient": { "base": "#0B3A4C", "angle": 90, "emission": { "color": "#1FB4E6", "intensity": 2.55 } }
     }
   },
   "slots": {
-    "panel": { "material": "glass", "elevation": 7 },
-    "selected": { "material": "lamp", "elevation": 0 }
+    "panel": { "material": "glass", "elevation": 4 },
+    "selected": {
+      "material": "lamp", "elevation": 0,
+      "outline": { "width": 0.8, "opacity": 0.35, "colors": ["#D9F8FF", "#5FDDFB", "#1C9CC6"], "angle": 90 }
+    }
   },
   "lights": [
     {
-      "name": "主灯", "position": [0.5, -0.5, 80], "size": [120, 0], "color": "#FFF1DE", "intensity": 0.45,
+      "name": "主灯", "position": [0.5, -0.5, 80], "size": [120, 0], "color": "#FFF1DE", "intensity": 0.5,
       "motion": { "amplitude": [0.45, 0], "period": 12 }
     }
   ],
   "ambient": { "color": "#C9D6F2", "intensity": 0.28 },
-  "glare": 0.16,
+  "glare": 0.12,
   "text": {
     "text": "#F2F5FA", "selected": "#041019", "preedit": "#C6D2E4",
     "label": "#A9B8D0", "comment": "#A9B8D0", "marker": "#8FDCF5", "badge": "#8FDCF5"

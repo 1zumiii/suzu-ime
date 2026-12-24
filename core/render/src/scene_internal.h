@@ -1,0 +1,279 @@
+#pragma once
+
+// 场景渲染各部分共用的小工具：噪声、色调、投影、比较与叠加。只供 scene_*.cpp 使用。
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+#include "scene_blur.h"
+#include "simd4.h"
+#include "suzu/render/scene.h"
+
+namespace suzu::render {
+
+inline constexpr int kMaxSide = 8192;
+// 网格每轴超采样数：模型合计占的像素多时少取几个，免得每帧太久
+inline constexpr int kModelSamples = 3;
+inline constexpr float kFineModelPixels = 200e3f, kFairModelPixels = 600e3f;
+// 一帧里所有光环加起来最多算多少次像素距离，超出时收窄柔光
+inline constexpr float kRingBudget = 16e6f;
+inline constexpr float kShoulder = 0.8f; // 超过此亮度开始压缩高光
+
+// 高度 h 的朗伯面光源照到平面上的核 h²/(π(d²+h²)²) 恰好是高斯核的指数混合：
+// ∫ h² e^{-t h²} · G(σ²=1/2t) dt。取四个等权分位点，σ = h / sqrt(-2 ln(1-u))。
+inline constexpr std::array<float, 4> kLambertSigma{1.9350f, 1.0314f, 0.7140f, 0.4904f};
+inline constexpr float kGlareSigma = 2.5f;
+
+inline float Sat(float v) noexcept { return std::clamp(v, 0.0f, 1.0f); }
+inline float Luma(const LinearColor& c) noexcept { return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b; }
+// 像素噪声，[-1, 1)。查表比逐像素算散列快，256 像素的周期在这种幅度下看不出来
+inline constexpr int kNoiseSide = 256;
+inline const std::vector<float>& NoiseTable() {
+  static const std::vector<float> table = [] {
+    std::vector<float> t(static_cast<size_t>(kNoiseSide) * kNoiseSide);
+    for (size_t i = 0; i < t.size(); ++i) {
+      uint32_t h = static_cast<uint32_t>(i % kNoiseSide) * 374761393u + static_cast<uint32_t>(i / kNoiseSide) * 668265263u;
+      h = (h ^ (h >> 13)) * 1274126177u;
+      h ^= h >> 16;
+      t[i] = static_cast<float>(h & 0xFFFFu) / 32768.0f - 1.0f;
+    }
+    return t;
+  }();
+  return table;
+}
+inline const float* NoiseRow(int y) noexcept { return &NoiseTable()[static_cast<size_t>(y & (kNoiseSide - 1)) * kNoiseSide]; }
+
+inline const std::vector<float>& EncodeTable() {
+  static const std::vector<float> table = [] {
+    std::vector<float> t(4097);
+    for (int i = 0; i <= 4096; ++i) {
+      const float l = static_cast<float>(i) / 4096.0f;
+      t[static_cast<size_t>(i)] =
+          (l <= 0.0031308f ? 12.92f * l : 1.055f * std::pow(l, 1.0f / 2.4f) - 0.055f);
+    }
+    return t;
+  }();
+  return table;
+}
+
+inline F4 ToneMap(F4 v) noexcept {
+  constexpr float room = 1.0f - kShoulder;
+  if (!AnyGt(v, kShoulder)) return Max(v, 0.0f);
+  const F4 x = (v - kShoulder) / room;
+  return SelectGt(v, kShoulder, F4(kShoulder) + F4(room) * x / (F4(1.0f) + x), Max(v, 0.0f));
+}
+
+inline float ShapeDistance(const SceneElement& e, float px, float py) noexcept {
+  const float hw = e.rect.Width() * 0.5f, hh = e.rect.Height() * 0.5f;
+  const float c = std::clamp(e.corner, 0.0f, std::min(hw, hh));
+  const float ax = std::fabs(px - (e.rect.left + hw)), ay = std::fabs(py - (e.rect.top + hh));
+  if (e.shape == ShapeKind::kChamferRect) {
+    return std::max({ax - hw, ay - hh, (ax + ay - (hw + hh - c)) * 0.70710678f});
+  }
+  const float qx = ax - (hw - c), qy = ay - (hh - c);
+  const float ox = std::max(qx, 0.0f), oy = std::max(qy, 0.0f);
+  return std::sqrt(ox * ox + oy * oy) + std::min(std::max(qx, qy), 0.0f) - c;
+}
+
+// 金属的底色随高度变化：t 从上到下 0 到 1，streak 为这一行的拉丝噪声。
+// 深色也要看得出反光，所以除了按比例变化，还按底色的色相加一点亮度
+inline LinearColor Metal(const LinearColor& c, float metal, float t, float streak) noexcept {
+  const float sky = 0.5f + 0.5f * std::cos(3.14159265f * Sat(t));
+  const float mul = 1.0f + metal * (0.7f * sky - 0.35f + 0.08f * streak);
+  const float add = metal * (0.045f * sky + 0.006f * (1.0f + streak)) / std::max({c.r, c.g, c.b, 1e-3f});
+  return LinearColor{c.r * (mul + add), c.g * (mul + add), c.b * (mul + add)};
+}
+
+// 抛光金属映出周围：上半映着天光，中线偏下是压暗的地平线，再往下是一点反弹光
+inline LinearColor Polish(const LinearColor& c, float amount, float t) noexcept {
+  const auto ease = [](float v) { v = Sat(v); return v * v * (3.0f - 2.0f * v); };
+  const float sky = 1.0f - ease((t - 0.12f) / 0.4f), bounce = ease((t - 0.62f) / 0.38f);
+  const float mul = 1.0f + amount * (0.95f * sky + 0.35f * bounce - 0.45f);
+  return LinearColor{c.r * mul, c.g * mul, c.b * mul};
+}
+
+// 宝石的一个切面，n 为朝向（y 向下）。光从左上来：迎光面亮，背光面深，正对反射方向时整面闪一下，
+// 透进去的光从对面的下方露出来一些
+inline LinearColor Facet(const LinearColor& c, float gem, float nx, float ny) noexcept {
+  const float nz = std::sqrt(std::max(0.0f, 1.0f - nx * nx - ny * ny));
+  const float lit = std::max(0.0f, -0.52f * nx - 0.62f * ny + 0.59f * nz);
+  const float through = std::max(0.0f, 0.60f * nx + 0.66f * ny + 0.45f * nz);
+  const float half = std::max(0.0f, -0.29f * nx - 0.35f * ny + 0.89f * nz);
+  const float shade = 0.22f + 1.25f * lit * lit + 0.45f * through * through * through;
+  const float flash = 0.5f * std::pow(half, 60.0f);
+  const auto deep = [](float v) { return v * v * std::sqrt(std::max(v, 0.0f)) * 2.1f; };  // 光在里面走得远，颜色更浓
+  LinearColor d{deep(c.r), deep(c.g), deep(c.b)};
+  const float most = std::max({d.r, d.g, d.b, 1e-4f}), grey = Luma(d);
+  const float vivid = 1.9f - 0.9f * (most - std::min({d.r, d.g, d.b})) / most;            // 越淡的颜色加得越多
+  const auto one = [&](float v, float x) { return v + (std::max(0.0f, grey + (x - grey) * vivid) * shade + flash - v) * gem; };
+  return LinearColor{one(c.r, d.r), one(c.g, d.g), one(c.b, d.b)};
+}
+
+// 光源越大、离得越近，投影越软
+inline float ShadowSoftness(const SceneLight& l) noexcept {
+  return std::clamp((l.half_w + l.half_h) * 0.5f / std::max(1.0f, l.position.z), 0.4f, 1.0f);
+}
+inline constexpr float kMaxSlope = 0.6f;
+
+struct Shadow {
+  float dx = 0.0f, dy = 0.0f, sigma = 1.0f;
+  RectF bounds{};
+};
+
+// 没有灯时的投影：正上方偏后的一大片柔光
+inline constexpr float kSkySlope = 0.3f, kSkySoftness = 1.0f, kSkyShare = 0.3f;
+
+// light 为空表示没有灯
+inline Shadow MakeShadow(const SceneElement& e, const SceneLight* light) noexcept {
+  Shadow s;
+  if (light == nullptr) {
+    s.dy = kSkySlope * e.elevation;
+    s.sigma = std::max(0.5f, e.elevation * kSkySoftness);
+  } else {
+    const SceneLight& l = *light;
+    const float z = std::max(1.0f, l.position.z);
+    const float cx = (e.rect.left + e.rect.right) * 0.5f, cy = (e.rect.top + e.rect.bottom) * 0.5f;
+    s.dx = std::clamp((cx - l.position.x) / z, -kMaxSlope, kMaxSlope) * e.elevation;
+    s.dy = std::clamp((cy - l.position.y) / z, -kMaxSlope, kMaxSlope) * e.elevation;
+    s.sigma = std::max(0.5f, e.elevation * ShadowSoftness(l));
+  }
+  const float r = 2.0f * s.sigma;
+  s.bounds = RectF{e.rect.left + s.dx - r, e.rect.top + s.dy - r,
+                   e.rect.right + s.dx + r, e.rect.bottom + s.dy + r};
+  return s;
+}
+
+// 同一行上相邻四个像素的投影浓度，式子与 ShapeDistance 相同
+inline F4 ShadowAt(const SceneElement& e, const Shadow& s, F4 px, float py) noexcept {
+  const float hw = e.rect.Width() * 0.5f, hh = e.rect.Height() * 0.5f;
+  const float c = std::clamp(e.corner, 0.0f, std::min(hw, hh));
+  const F4 ax = Abs(px - (s.dx + e.rect.left + hw));
+  const float ay = std::fabs(py - s.dy - (e.rect.top + hh));
+  F4 d = 0.0f;
+  if (e.shape == ShapeKind::kChamferRect) {
+    d = Max(Max(ax - hw, ay - hh), (ax + (ay - (hw + hh - c))) * 0.70710678f);
+  } else {
+    const F4 qx = ax - (hw - c);
+    const float qy = ay - (hh - c), oy = std::max(qy, 0.0f);
+    const F4 ox = Max(qx, 0.0f);
+    d = Sqrt(ox * ox + oy * oy) + Min(Max(qx, qy), 0.0f) - c;
+  }
+  const F4 t = Clamp(F4(0.5f) - d / (4.0f * s.sigma), 0.0f, 1.0f);
+  return t * t * (F4(3.0f) - t * 2.0f);
+}
+
+
+inline bool Same(const LinearColor& a, const LinearColor& b) noexcept {
+  return a.r == b.r && a.g == b.g && a.b == b.b;
+}
+inline bool Same(const SurfaceMaterial& a, const SurfaceMaterial& b) noexcept {
+  return a.gradient == b.gradient && a.gradient_angle == b.gradient_angle && Same(a.base_end, b.base_end) &&
+         Same(a.emission_end, b.emission_end) && a.dot_spacing == b.dot_spacing && a.dot_radius == b.dot_radius &&
+         a.dot_strength == b.dot_strength && Same(a.base, b.base) && a.opacity == b.opacity && a.roughness == b.roughness &&
+         Same(a.emission, b.emission) && a.thickness == b.thickness && a.grain == b.grain && a.metal == b.metal && a.reflect == b.reflect;
+}
+inline bool Same(const SceneElement& a, const SceneElement& b) noexcept {
+  return a.shape == b.shape && a.rect.left == b.rect.left && a.rect.top == b.rect.top &&
+         a.rect.right == b.rect.right && a.rect.bottom == b.rect.bottom && a.corner == b.corner &&
+         Same(a.material, b.material);
+}
+inline bool Same(const SceneModel& a, const SceneModel& b) noexcept {
+  return a.mesh == b.mesh && a.x == b.x && a.y == b.y && a.radius == b.radius &&
+         a.rotation.x == b.rotation.x && a.rotation.y == b.rotation.y &&
+         a.rotation.z == b.rotation.z && a.gem == b.gem;
+}
+inline bool Same(const SceneHalo& a, const SceneHalo& b) noexcept {
+  return a.x == b.x && a.y == b.y && a.rx == b.rx && a.ry == b.ry && a.opacity == b.opacity &&
+         a.color.r == b.color.r && a.color.g == b.color.g && a.color.b == b.color.b;
+}
+template <class T>
+inline bool Same(const std::vector<T>& a, const std::vector<T>& b) noexcept {
+  return a.size() == b.size() &&
+         std::equal(a.begin(), a.end(), b.begin(), [](const T& x, const T& y) { return Same(x, y); });
+}
+
+inline bool Glows(const SceneModel& m) noexcept {
+  return m.mesh != nullptr && std::any_of(m.mesh->parts.begin(), m.mesh->parts.end(), [](const Mesh::Part& p) {
+           return Luma(p.material.emission) > 0.0f;
+         });
+}
+
+// 渐变在一点的位置 [0, 1]
+struct Ramp {
+  float ax = 0.0f, ay = 0.0f, c = 0.0f;
+  Ramp(const RectF& r, float angle) noexcept {
+    const float dx = std::cos(angle) * r.Width() * 0.5f, dy = std::sin(angle) * r.Height() * 0.5f;
+    const float k = 0.5f / std::max(1e-3f, dx * dx + dy * dy);
+    ax = dx * k, ay = dy * k;
+    c = 0.5f - ax * (r.left + r.right) * 0.5f - ay * (r.top + r.bottom) * 0.5f;
+  }
+  float At(float x, float y) const noexcept { return Sat(ax * x + ay * y + c); }
+};
+inline LinearColor Mix(const LinearColor& a, const LinearColor& b, float t) noexcept {
+  return LinearColor{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+}
+
+// 叠加层直接在 8 位输出上按显示空间混合，与平台后端画文字的方式一致。bias 为 [0, 1) 抖动
+inline void BlendOver(uint8_t* o, const Rgba& c, float k, float bias) noexcept {
+  const float keep = 1.0f - k, a = k * 255.0f;
+  o[0] = static_cast<uint8_t>(std::min(255.0f, o[0] * keep + c.b * k + bias));
+  o[1] = static_cast<uint8_t>(std::min(255.0f, o[1] * keep + c.g * k + bias));
+  o[2] = static_cast<uint8_t>(std::min(255.0f, o[2] * keep + c.r * k + bias));
+  o[3] = static_cast<uint8_t>(std::min(255.0f, o[3] * keep + a + bias));
+  for (int i = 0; i < 3; ++i) o[i] = std::min(o[i], o[3]);
+}
+inline void BlendUnder(uint8_t* o, const Rgba& c, float k, float bias) noexcept {
+  const float room = (255 - o[3]) / 255.0f * k;
+  if (room <= 0.0f) return;
+  o[3] = static_cast<uint8_t>(std::min(255.0f, o[3] + room * 255.0f + bias));
+  o[0] = static_cast<uint8_t>(std::min<float>(o[3], o[0] + c.b * room + bias));
+  o[1] = static_cast<uint8_t>(std::min<float>(o[3], o[1] + c.g * room + bias));
+  o[2] = static_cast<uint8_t>(std::min<float>(o[3], o[2] + c.r * room + bias));
+}
+
+// 画在两层表面之间：below 是这个像素里位于它下面的表面还露出的比例。
+// 为 0 时等于垫在后面，等于 o 的不透明度时等于盖在上面
+inline void BlendBetween(uint8_t* o, const Rgba& c, float k, float below, float bias) noexcept {
+  const float t = o[3] / 255.0f, b = std::clamp(below, 0.0f, t);
+  const float keep = t > 0.0f ? 1.0f - k * b / t : 1.0f, room = (1.0f - t + b) * k;
+  if (room <= 0.0f) return;
+  o[3] = static_cast<uint8_t>(std::min(255.0f, o[3] * keep + room * 255.0f + bias));
+  o[0] = static_cast<uint8_t>(std::min<float>(o[3], o[0] * keep + c.b * room + bias));
+  o[1] = static_cast<uint8_t>(std::min<float>(o[3], o[1] * keep + c.g * room + bias));
+  o[2] = static_cast<uint8_t>(std::min<float>(o[3], o[2] * keep + c.r * room + bias));
+}
+
+inline Vec3 Rotate(Vec3 v, const Vec3& cs_x, const Vec3& cs_y, const Vec3& cs_z) noexcept {
+  v = Vec3{v.x, v.y * cs_x.x - v.z * cs_x.y, v.y * cs_x.y + v.z * cs_x.x};
+  v = Vec3{v.x * cs_y.x + v.z * cs_y.y, v.y, -v.x * cs_y.y + v.z * cs_y.x};
+  return Vec3{v.x * cs_z.x - v.y * cs_z.y, v.x * cs_z.y + v.y * cs_z.x, v.z};
+}
+
+// 光环每一段怎么走：步长随线的粗细放宽，但折线偏离圆弧不超过 0.1 像素
+struct RingSteps {
+  int per_segment = 1;  // 每段弧分成几步
+  int drawn = 1;        // 实际画几步：一段长过相邻两段的间隔时，后面的部分被下一段盖住，不必画
+};
+inline RingSteps PlanRing(const SceneRing& r, float glow) noexcept {
+  const float radius = std::max(r.rx, r.ry), length = r.arc * radius;
+  const float pad = r.width * 0.5f + 0.5f + glow;
+  const float step = std::max(6.0f, std::min(pad * 0.5f, std::sqrt(0.8f * radius)));
+  int n = static_cast<int>(std::min(length / step, 255.0f)) + 1;
+  // 拖尾逐步变淡，步数太少看得出台阶
+  if (r.trail != 0.0f) n = std::max(n, std::min(48, static_cast<int>(std::min(length / 6.0f, 255.0f)) + 1));
+  const float share = 6.2831853f / (static_cast<float>(r.count) * std::max(1e-3f, r.arc));
+  return RingSteps{n, share < 1.0f ? std::min(n, static_cast<int>(std::ceil(n * share)) + 1) : n};
+}
+// 画这个环大约要算多少次像素距离
+inline float RingWork(const SceneRing& r, float glow) noexcept {
+  const float pad = 2.0f * (r.width * 0.5f + 0.5f + glow) + 1.0f;
+  const RingSteps steps = PlanRing(r, glow);
+  const float reach = r.radial > 0.0f ? r.radial : r.arc * std::max(r.rx, r.ry) / static_cast<float>(steps.per_segment);
+  const float strokes = static_cast<float>(r.count) * static_cast<float>(r.radial > 0.0f ? 1 : steps.drawn);
+  return strokes * (pad + reach) * (pad + reach);
+}
+
+}  // namespace suzu::render

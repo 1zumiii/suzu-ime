@@ -16,6 +16,12 @@ func runGallerySync(catalog: String, userDataDir: String) async -> Int32 {
     }
     let library = ThemeLibraryStore(userDataDir: dir)
     var failed = 0
+    let ids = online.themes.map(\.id)
+    await online.refresh()
+    if online.phase != .loaded || online.refreshing || online.refreshError != nil || online.themes.map(\.id) != ids {
+        print("✗ 刷新后列表不对")
+        failed += 1
+    }
     for theme in online.themes {
         let before = online.status(of: theme, in: library)
         guard let first = await library.installOnline(theme, from: online) else {

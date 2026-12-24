@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "suzu/render/pixel_rig.h"
 #include "suzu/render/stroke.h"
 #include "suzu/render/types.h"
 
@@ -40,6 +41,7 @@ struct SurfaceMaterial {
   LinearColor emission{};   // 可大于 1；有自发光的表面自动成为面光源
   float thickness = 0.0f;   // 决定边缘倒角宽度，以及自发光离底面的高度（越厚扩散越远）
   float grain = 0.0f;       // 表面微起伏 [0, 1]：磨砂、纸纹
+  float reflect = 0.0f;     // [0, 1]：正对着时映出 SceneGlow 的强弱，像釉面或抛光金属；0 为普通表面，仅参数化形状
   float metal = 0.0f;       // [0, 1]：上亮下暗的反光和横向拉丝，仅参数化形状
   // 线性渐变：沿 gradient_angle 从 base / emission 过渡到 *_end
   bool gradient = false;
@@ -58,6 +60,7 @@ struct SceneOutline {
   std::array<Rgba, 4> colors{};
   bool segmented = false;    // 边和角分别设置，粗细取 stroke，不看 width
   SegmentedStroke stroke{};
+  float bloom = 0.0f;        // 向四周散出多少光，1 为按描边自己的亮度
 };
 
 enum class ShapeKind : uint8_t {
@@ -88,6 +91,9 @@ struct SceneRing {
   float start = 0.0f, arc = 6.2831853f;
   float trail = 0.0f;      // ±1：从 start 起反向变细变淡的拖尾；0 为均匀
   float z = kRingDepth;
+  float shadow = 0.0f, lift = 0.0f;  // 前半圈落在下方形状上的软影：浓度 [0, 1]、离表面的高度
+  float bloom = 0.0f;      // 同 SceneOutline
+  float depth = 0.0f;      // [0, 1]：越远越细，并在 back 与 front 之间连续变淡；0 为两半圈各自均匀
 };
 
 // 椭圆柔光斑，默认垫在最后
@@ -119,6 +125,9 @@ struct SceneModel {
   float radius = 0.0f;
   Vec3 rotation{};                   // 弧度，依次绕 x、y、z
   float z = kModelFrontDepth;        // 小于 0 时在所有形状之后（被遮住）
+  float shadow = 0.0f, lift = 0.0f;  // 同 SceneRing
+  float gem = 0.0f;                  // [0, 1]：像宝石，各切面随朝向明暗分明、颜色更浓，转到合适角度时闪光
+  float bloom = 0.0f;                // 按打完光之后的亮度散出多少光，亮的切面多，暗的几乎没有
 };
 
 struct SceneLight {
@@ -127,16 +136,36 @@ struct SceneLight {
   LinearColor color{};                 // 已乘强度；1 表示正下方白色表面恰好为 1
 };
 
+// 模型、流星带着走的小灯：照亮附近的形状，流星的还照亮模型，不产生投影
+struct SceneGlow {
+  Vec3 position{};
+  LinearColor color{};   // 含义同 SceneLight
+  float reach = 0.0f;    // 到这么远平滑地减到零
+  // 拖尾：从 position 起依次连成折线，整条都发光。k 为该点的亮度，折线上按比例过渡
+  struct Point {
+    float x = 0.0f, y = 0.0f, k = 0.0f;
+    float around = 0.0f;  // 照模型时的亮度：绕到形状后面也照得到
+  };
+  float k = 1.0f;        // position 处的亮度
+  float around = 0.0f;   // 同 Point；0 为不照模型
+  int tail_count = 0;
+  std::array<Point, 6> tail{};
+};
+
 struct Scene {
   int width = 0, height = 0;
   std::vector<SceneElement> elements;  // 自下而上
   std::vector<SceneModel> models;
   // 可以没有灯：表面按环境光原色显示，不压缩亮部，投影按正上方的柔光算
   std::vector<SceneLight> lights;
+  std::vector<SceneGlow> glows;
   std::vector<SceneHalo> halos;        // 深度相同时由远及近，光环和模型也是
   std::vector<SceneRing> rings;
   LinearColor ambient{};
   float glare = 0.0f;  // 强光在镜头里的泛光
+  float see_through = 0.0f;  // 底板透出背后的比例，大于 0 时底板底下不画它自己的投影
+  float bloom_unit = 1.0f;  // 泛光的 1 dp 合多少像素
+  std::shared_ptr<const PixelFrame> pixel;  // 像素装置，叠在其余内容之上
 };
 
 // 环（含倾斜、柔光、刻度）的半宽与半高
@@ -188,7 +217,7 @@ class SceneRenderer {
   void Resolve(const Scene& s, Box area);
   void SaveBehindModels(const Scene& s);
   bool RepaintModels(const Scene& s);
-  void DrawOutline(const Scene& s, int index, std::vector<uint8_t>& out) const;
+  void DrawOutline(const Scene& s, int index, std::vector<uint8_t>& out);
   // 谁在前谁在后。models 从后到前；separate 标出可以单独重画的模型：在最前面，且不照亮别处
   struct Order {
     std::vector<int> models;
@@ -207,6 +236,13 @@ class SceneRenderer {
   static void DrawHalo(const SceneHalo& h, int w, int ht, const Overlay& how, std::vector<uint8_t>& out);
   static void Blend(const Overlay& how, size_t at, uint8_t* o, const Rgba& c, float k, float bias) noexcept;
   void DrawOverlays(const Scene& s, float glow, std::vector<uint8_t>& out);
+  void CastSoftShadows(const Scene& s);
+  void CoverRow(const Scene& s, int y, std::vector<float>& row) const;
+  bool StartBloom(const Scene& s);
+  void AddBright(int x, int y, const LinearColor& c, float k) noexcept;
+  void AddBrightModel(int x, int y, const LinearColor& lit, float k) noexcept;
+  bool BloomRow(const Scene& s, int y, std::vector<float>& row) const;
+  void AddBloom(const Scene& s, std::vector<uint8_t>& out);
   bool Mixed(const Scene& s, float depth, std::vector<float>& mask) const;
 
   Scene baked_;
@@ -217,6 +253,9 @@ class SceneRenderer {
     std::vector<float> k;
   };
   std::vector<ModelCover> model_cover_;
+  std::vector<LinearColor> soft_shadow_;  // 模型与光环的投影，1/4 分辨率，只用 r；没有时为空
+  std::vector<LinearColor> bright_;       // 发亮的地方，1/4 分辨率，线性；没有泛光时为空
+  int bright_w_ = 0;
   bool valid_ = false;
   bool rebaked_ = false;
   int stride_ = 0;
@@ -237,6 +276,10 @@ class SceneRenderer {
   std::vector<float> coverage_;
   std::vector<std::pair<int, int>> spans_;  // 光环在每一行碰到的列
   int samples_ = 3;                         // 网格每轴超采样数
+  PixelPainter pixel_;
+
+ public:
+  void SetInk(PixelInk ink) { pixel_.SetInk(std::move(ink)); }
 };
 
 }  // namespace suzu::render

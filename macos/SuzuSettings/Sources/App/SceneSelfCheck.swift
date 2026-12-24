@@ -111,11 +111,13 @@ enum SceneSelfCheck {
         try boards(root)
         try boardsAndTexture(root)
         try details(root)
-        for t in samples { try rebuild(t, root) }
+        // 像素装置只能写文件，绘境里没有对应的控件
+        for t in samples where SceneJSON.parse(t.text)?["pixel"] == nil { try rebuild(t, root) }
         try canvas()
         try viewport()
         try packages(root)
         try themes(root)
+        try autosave(root)
         try badPackages(root)
     }
 
@@ -175,12 +177,13 @@ enum SceneSelfCheck {
             try FileManager.default.copyItem(at: source.appendingPathComponent(name), to: dir.appendingPathComponent(name))
         }
         let list = SceneThemeInfo.list(userDataDir: root)
-        try equal(["celestial_orrery", "crystal", "frosted_glass", "liquid_prism", "paper_light"], list.map(\.id).sorted())
+        try equal(["alchemy", "celestial_orrery", "crystal", "frosted_glass", "liquid_prism", "paper_light"], list.map(\.id).sorted())
         for t in list {
             try check(t.name != t.id && t.colors.panel != nil && t.colors.text != nil, "主题 \(t.id) 读不出名称或颜色")
             try check(try PackagedScene.collect(id: t.id, in: root) != nil, "主题 \(t.id) 没有打进包")
         }
         try check(list.first { $0.id == "celestial_orrery" }?.moves == true, "天界仪轨会动")
+        try check(list.first { $0.id == "alchemy" }?.moves == true, "炼金工坊会动")
         return try list.map { ($0.id, try String(contentsOf: dir.appendingPathComponent($0.id + ".json"), encoding: .utf8)) }
     }
 
@@ -376,7 +379,11 @@ enum SceneSelfCheck {
 
     /// 天界仪轨：线、两种刻度和两颗流星在同一条轨道上，另有一条外环
     private static func linkedRings(_ root: URL, _ samples: [(id: String, text: String)]) throws {
-        let m = try Machine(root, scene: samples.first { $0.id == "celestial_orrery" }), vm = m.studio
+        // 主题自己没有跟着晶体的光晕，补一团来查联动
+        let text = samples.first { $0.id == "celestial_orrery" }!.text.replacingOccurrences(of: "\"halos\": [", with: """
+            "halos": [{ "name": "晶体光晕", "position": [0.5, 0], "offset": [0, -6], "diameter": 62, "color": "#FBE3A7" },
+            """)
+        let m = try Machine(root, scene: ("celestial_orrery", text)), vm = m.studio
         func r(_ i: Int) -> ScenePartID { .init(kind: .ring, index: i) }
         let parts = (1...5).map { CanvasPart(id: r($0), center: CGPoint(x: 150, y: 50), half: CGSize(width: 140, height: 30), sparse: vm.isSparse(r($0))) }
         let hits = CanvasHit.at(CanvasHit.compose(native: [], box: CGSize(width: 250, height: 30), parts: parts), CGPoint(x: 290, y: 50), slop: 3)
@@ -408,7 +415,7 @@ enum SceneSelfCheck {
         vm.select(.part(gem))
         try check(vm.linkSummary.contains("晶体光晕"), "晶体和光晕应联动")
         vm.movePart(gem, to: CGPoint(x: 320, y: -10), in: CGSize(width: 300, height: 60))
-        let halo = ScenePartID(kind: .halo, index: 3)
+        let halo = ScenePartID(kind: .halo, index: 0)
         try equal([1, 20, -10], [vm.scene!.number(halo, "position", 0, index: 0), vm.scene!.number(halo, "offset", 0, index: 0),
                                  vm.scene!.number(halo, "offset", 0, index: 1)])
     }

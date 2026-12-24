@@ -50,6 +50,7 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/SceneThemes.swift
   Shared/Sources/SceneRenderer.swift
   Shared/Sources/CandidateLayout.swift
+  Shared/Sources/TextGlow.swift
   Shared/Sources/CandidateSurface.swift
   Shared/Sources/CalmMotion.swift
   Shared/Sources/AppUpdater.swift
@@ -128,6 +129,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/StudioView.swift
   SuzuSettings/Sources/Studio/ColorSwatch.swift
   SuzuSettings/Sources/Studio/StudioInspector.swift
+  SuzuSettings/Sources/Studio/TextGlowRows.swift
   SuzuSettings/Sources/Studio/StudioInspector+Scene.swift
   SuzuSettings/Sources/Studio/StudioPanel.swift
   SuzuSettings/Sources/Settings/SkinImport.swift
@@ -135,6 +137,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/ThemeArchive.swift
   SuzuSettings/Sources/Settings/DefaultThemeInstall.swift
   SuzuSettings/Sources/Settings/ThemeLibraryStore.swift
+  SuzuSettings/Sources/Settings/ThemeAutosave.swift
   SuzuSettings/Sources/Settings/ThemeVerification.swift
   SuzuSettings/Sources/Settings/GalleryView.swift
   SuzuSettings/Sources/Settings/GalleryOnlineStore.swift
@@ -142,6 +145,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/GallerySelfTest.swift
   SuzuSettings/Sources/Settings/GalleryCardPrep.swift
   SuzuSettings/Sources/Settings/GalleryOrdering.swift
+  SuzuSettings/Sources/Settings/GalleryRefresh.swift
   SuzuSettings/Sources/Settings/GalleryMiniPreview.swift
   SuzuSettings/Sources/Settings/AppToast.swift
   SuzuSettings/Sources/Settings/SkinSections.swift
@@ -393,6 +397,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
     Tests/CaretCommitChecks.swift
     Tests/CoreSwapChecks.swift
     Tests/PanelClickChecks.swift
+    Tests/PlacementChecks.swift
     Tests/KeyChecks.swift
     SuzuInput/Sources/Core/CoreBridge.swift
     SuzuInput/Sources/Core/CoreRuntime.swift

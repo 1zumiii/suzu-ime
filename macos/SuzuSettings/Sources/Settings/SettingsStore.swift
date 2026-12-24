@@ -62,6 +62,9 @@ final class SettingsStore: ObservableObject {
     @Published private(set) var isRebuildingIndex = false
     private var rebuildTimeoutTask: Task<Void, Never>?
     @Published var previousAppearance: AppearanceSettings?
+    var previousCanvas: PreviousCanvas?
+    /// 主题库。画布存盘后告诉它，由它存回“我的主题”，见 ThemeAutosave
+    weak var themes: ThemeLibraryStore?
     /// 最近一次套用的主题，恢复之后清空
     var appliedTheme: AppliedTheme?
 
@@ -231,6 +234,7 @@ final class SettingsStore: ObservableObject {
             loadedStudio?.finishSave()
             AppearanceSettings.notifyChanged(in: userDataDir)
             if appearanceToast != nil { appearanceToast = nil }
+            themes?.canvasSaved()
             return true
         } catch {
             notice(String(localized: "保存外观失败：\(error.localizedDescription)"), .error)
@@ -455,12 +459,14 @@ final class SettingsStore: ObservableObject {
         alert.addButton(withTitle: String(localized: "取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         do {
+            themes?.saveCard()
             let summary = try SettingsBackup.apply(contents, userDataDir: userDataDir)
             reload()
             reloadEmoji()
             appearance = AppearanceSettings.load(from: userDataDir)
             AppearanceSettings.notifyChanged(in: userDataDir)
             reloadSkinPreview()
+            themes?.identify()
             if summary.fuzzyRulesChanged { SettingsBridge.notifyDeploy(fuzzyPairsChanged: true) }
             else { SettingsBridge.notifySettingsChanged() }
             refreshStatus()

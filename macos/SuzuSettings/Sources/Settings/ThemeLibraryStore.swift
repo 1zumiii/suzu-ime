@@ -153,18 +153,16 @@ final class ThemeLibraryStore: ObservableObject {
     var digestCache: [String: String] = [:]
     /// 后台准备卡片的任务；切换页面或刷新时不重复启动
     var prepTask: Task<Void, Never>?
-    /// 最近一次从画廊应用的外观；当前外观与它不同时，“当前使用”标记随之消失
-    var appliedAppearance: AppearanceSettings?
-
-    /// 外观在别处被改动（方寸绘境里调整、菜单导入、恢复上一次）时清掉“当前使用”
-    func appearanceChanged(to appearance: AppearanceSettings) {
-        guard activeThemeId != nil else { return }
-        if let applied = appliedAppearance {
-            if applied != appearance { activeThemeId = nil }
-        } else {
-            appliedAppearance = appearance   // 刚启动：以当前外观为准
-        }
-    }
+    /// 最近一次套用之后画布的样子
+    var appliedLook: CanvasLook?
+    /// 以下见 ThemeAutosave。临时画布，没改过主题包时为空
+    @Published var scratch: GalleryThemeItem?
+    weak var canvas: SettingsStore?
+    /// 当前“我的主题”或临时画布里存着的样子；刚套用的主题包原来的样子
+    var cardLook: CanvasLook?
+    var packageLook: (id: String, look: CanvasLook)?
+    var autosave: DispatchWorkItem?
+    var quitObserver: NSObjectProtocol?
     let userDataDir: URL
 
     var themesRoot: URL {
@@ -206,9 +204,10 @@ final class ThemeLibraryStore: ObservableObject {
         }
     }
 
+    /// 手动拖过才有的排序文件，没有就从新到旧排。旧的 order.json 是自动写的，不代表用户排过，不再读
     private var orderFileURL: URL {
         userDataDir.appendingPathComponent("gallery", isDirectory: true)
-            .appendingPathComponent("order.json")
+            .appendingPathComponent("custom-order.json")
     }
 
     private func loadOrder() -> [String] {
@@ -279,13 +278,14 @@ final class ThemeLibraryStore: ObservableObject {
             return
         }
 
+        scratch = readScratch()
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         var loaded: [GalleryThemeItem] = []
         var seenIds = Set<String>()
 
         // 按文件夹名排序后去重：在 Finder 里复制主题文件夹会得到 meta.id 相同的两份，只保留一份，
-        // 否则 ForEach 出现重复 id，拖拽排序后 order.json 也会写入重复 id。
+        // 否则 ForEach 出现重复 id，拖拽排序后排序文件里也会写入重复 id。
         for dir in dirs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             guard (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
             let metaURL = dir.appendingPathComponent(GalleryThemeMeta.fileName)
@@ -301,7 +301,7 @@ final class ThemeLibraryStore: ObservableObject {
         }
 
         let savedOrder = loadOrder()
-        // order.json 可能被手工改过或含重复 id，uniqueKeysWithValues 遇到重复键会直接崩溃
+        // 排序文件可能被手工改过或含重复 id，uniqueKeysWithValues 遇到重复键会直接崩溃
         let orderIndex = Dictionary(savedOrder.enumerated().map { ($0.element, $0.offset) },
                                     uniquingKeysWith: { first, _ in first })
         loaded.sort { lhs, rhs in
@@ -310,18 +310,15 @@ final class ThemeLibraryStore: ObservableObject {
             case (_?, nil): return false // 新导入/新保存的置前
             case (nil, _?): return true
             case (nil, nil):
-                if lhs.meta.updatedAt != rhs.meta.updatedAt {
-                    return lhs.meta.updatedAt > rhs.meta.updatedAt
+                // 按加入的时间，改内容或改名不会让它跳到前面
+                if lhs.meta.createdAt != rhs.meta.createdAt {
+                    return lhs.meta.createdAt > rhs.meta.createdAt
                 }
                 return lhs.meta.name.localizedStandardCompare(rhs.meta.name) == .orderedAscending
             }
         }
         items = loaded
-        // 还没有排序文件时按当前顺序写一份，之后重命名、更新不会让外观跑到最前
-        if !loaded.isEmpty, !FileManager.default.fileExists(atPath: orderFileURL.path) {
-            saveOrder(loaded.map(\.id))
-        }
-        let validIds = Set(loaded.map(\.id))
+        let validIds = Set(loaded.map(\.id) + [Self.scratchID])
         previewCache = previewCache.filter { validIds.contains($0.key) }
         verifiedCache = verifiedCache.filter { validIds.contains($0.key) }
         if let active = activeThemeId, !validIds.contains(active) {
@@ -341,8 +338,8 @@ final class ThemeLibraryStore: ObservableObject {
     func saveCurrent(name: String, author: String = "", from settingsStore: SettingsStore) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else { return }
-        settingsStore.flushPendingAppearance()
-        let current = settingsStore.appearance
+        saveCard()   // 从自己的主题另存：原来那张先存完
+        let look = settingsStore.savedLook, current = look.settings
         let srcDir = settingsStore.userDataDir
         let root = themesRoot
         let cleanAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -379,10 +376,11 @@ final class ThemeLibraryStore: ObservableObject {
                         throw error
                     }
                 }.value
-                activeThemeId = id
                 previewCache[id] = nil
                 verifiedCache[id] = nil
                 refresh()
+                if activeThemeId == Self.scratchID { clearScratch() }
+                opened(id, look)
                 say(String(localized: "已保存到我的主题：\(trimmed)"), .success)
             } catch {
                 say(String(localized: "保存失败：\(error.localizedDescription)"), .error)
@@ -393,8 +391,8 @@ final class ThemeLibraryStore: ObservableObject {
     /// 用当前「方寸绘境」外观覆盖更新一个已有画廊主题。
     func overwrite(_ item: GalleryThemeItem, from settingsStore: SettingsStore) {
         guard !busy, !settingsStore.skinBusy, !settingsStore.themeBusy else { return }
-        settingsStore.flushPendingAppearance()
-        let current = settingsStore.appearance
+        saveCard()
+        let look = settingsStore.savedLook, current = look.settings
         let srcDir = settingsStore.userDataDir
         let root = themesRoot
         let dest = item.folderURL
@@ -438,10 +436,10 @@ final class ThemeLibraryStore: ObservableObject {
                         throw error
                     }
                 }.value
-                activeThemeId = item.id
                 previewCache[item.id] = nil
                 verifiedCache[item.id] = nil
                 refresh()
+                opened(item.id, look)
                 say(String(localized: "主题已更新：\(item.meta.name)"), .success)
             } catch {
                 say(String(localized: "更新失败：\(error.localizedDescription)"), .error)
@@ -596,7 +594,9 @@ final class ThemeLibraryStore: ObservableObject {
     /// 将画廊中的外观独立拷贝到当前运行目录并立即热生效。
     func apply(_ item: GalleryThemeItem, to settingsStore: SettingsStore, toastPrefix: String? = nil) {
         guard !settingsStore.skinBusy, !settingsStore.themeBusy else { return }
-        let current = settingsStore.appearance
+        saveCard()   // 当前是自己的主题：先存完再换，改动不丢
+        let item = items.first { $0.id == item.id } ?? item
+        let before = settingsStore.savedLook, current = before.settings, beforeID = activeThemeId
         let targetDir = settingsStore.userDataDir
         settingsStore.themeBusy = true
         showProgress(String(localized: "正在套用主题…"))
@@ -606,7 +606,7 @@ final class ThemeLibraryStore: ObservableObject {
             do {
                 let applied = try await Task.detached(priority: .userInitiated) {
                     // 画廊里的图片导入时已校验过：直接克隆文件（APFS 上不占额外空间），不再整包读进内存逐帧校验
-                    try ThemeArchive.apply(item.settings, from: item.folderURL, into: targetDir, keepingOtherStyleOf: current)
+                    try ThemeArchive.apply(item.settings, from: item.folderURL, into: targetDir, keepingOtherStyleOf: current, slot: String(item.id.prefix(6)))
                 }.value
                 guard settingsStore.appearance == current else {
                     // 复制期间外观已被改动：install 已写了 appearance.json，写回内存里的当前值，避免两边不一致
@@ -615,12 +615,16 @@ final class ThemeLibraryStore: ObservableObject {
                     return
                 }
                 // 连着换几个主题看看时，仍能回到最后一次自己调过的样子
-                if settingsStore.previousAppearance == nil || current != appliedAppearance { settingsStore.previousAppearance = current }
+                if settingsStore.previousAppearance == nil || before != appliedLook {
+                    settingsStore.previousAppearance = current
+                    settingsStore.previousCanvas = PreviousCanvas(look: before, themeID: beforeID)
+                }
                 settingsStore.appearance = applied
                 settingsStore.reloadSkinPreview()
                 AppearanceSettings.notifyChanged(in: targetDir)
-                activeThemeId = item.id
-                appliedAppearance = applied
+                let look = settingsStore.savedLook
+                opened(item.id, look)
+                appliedLook = look
                 let theme = AppliedTheme(appearance: applied)
                 settingsStore.appliedTheme = theme
                 settingsStore.pruneSkins()
@@ -649,6 +653,8 @@ final class ThemeLibraryStore: ObservableObject {
     }
 
     func export(_ item: GalleryThemeItem) {
+        saveCard()
+        let item = items.first { $0.id == item.id } ?? item
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.zip]
         panel.nameFieldStringValue = "\(item.meta.name).zip"
@@ -715,13 +721,15 @@ final class ThemeLibraryStore: ObservableObject {
     /// 画廊页“全部”上一次显示的顺序（位置键，见 GalleryOrdering），只在本次打开期间有效
     var displaySlots: [String] = []
 
-    /// 按界面上的合并顺序调整本地顺序（在线外观下载后占回原位），与当前不同时才写排序文件
+    private var hasCustomOrder: Bool { FileManager.default.fileExists(atPath: orderFileURL.path) }
+
+    /// 按界面上的合并顺序调整本地顺序（在线外观下载后占回原位）。手动排过的才写进排序文件
     func adoptOrder(_ keys: [String]) {
         let byKey = Dictionary(zip(GalleryOrdering.keys(items), items).map { ($0.0, $0.1) }, uniquingKeysWith: { a, _ in a })
         let reordered = keys.compactMap { byKey[$0] }
         guard reordered.count == items.count, reordered.map(\.id) != items.map(\.id) else { return }
         items = reordered
-        saveOrder(reordered.map(\.id))
+        if hasCustomOrder { saveOrder(reordered.map(\.id)) }
     }
 
     /// 拖拽排序松手时写一次排序文件（拖动途中只改内存）
@@ -734,10 +742,10 @@ final class ThemeLibraryStore: ObservableObject {
             try FileManager.default.removeItem(at: item.folderURL)
             previewCache[item.id] = nil
             verifiedCache[item.id] = nil
-            if activeThemeId == item.id { activeThemeId = nil }
             items.removeAll { $0.id == item.id }
-            saveOrder(items.map(\.id))
+            if hasCustomOrder { saveOrder(items.map(\.id)) }
             refresh()
+            removed(item.id)
             say(String(localized: "已删除：\(item.meta.name)"), .success)
         } catch {
             say(String(localized: "删除失败：\(error.localizedDescription)"), .error)

@@ -6,22 +6,48 @@ final class SceneRenderer: @unchecked Sendable {
         let image: CGImage
         let origin: CGPoint      // 候选框左上角在图里的位置（像素，y 向下）
         let clipped: Bool
+        var solid = CGRect.zero  // 不该压住光标的范围（像素，y 向下，原点同候选框），与候选框一样大时为空
     }
+
+    /// 交给场景画的文字，见 suzu_render_scene_canvas_set_text
+    struct Ink: Sendable { let dry: Data, wet: Data; let width: Int, height: Int, stride: Int, margin: Int }
 
     /// 场景画布的像素上限，与 Windows 相同。大光晕放不下时裁掉外圈，候选框本体不受影响
     static let maxPixels = 2048 * 1024
 
     private let queue = DispatchQueue(label: "izumiii.suzu.scene-renderer", qos: .userInteractive)
     private var canvas: OpaquePointer?   // 只在 queue 上访问
+    private var ink: Ink?                // 同上。画布重建后要再交一次
 
     deinit { if let canvas { suzu_render_scene_canvas_destroy(canvas) } }
 
     func async(_ work: @escaping @Sendable () -> Void) { queue.async(execute: work) }
 
+    /// 换了文字时在画之前调用，nil 为平台自己画。只能在 async 的工作里调用
+    func setInk(_ next: Ink?) {
+        guard next != nil || ink != nil else { return }
+        ink = next
+        if canvas != nil { giveInk() }
+    }
+
+    private func giveInk() {
+        guard let ink else { suzu_render_scene_canvas_set_text(canvas, nil, nil, 0, 0, 0, 0); return }
+        ink.dry.withUnsafeBytes { d in
+            ink.wet.withUnsafeBytes { w in
+                _ = suzu_render_scene_canvas_set_text(canvas, d.bindMemory(to: UInt8.self).baseAddress, w.bindMemory(to: UInt8.self).baseAddress,
+                                                      Int32(ink.width), Int32(ink.height), Int32(ink.stride), Int32(ink.margin))
+            }
+        }
+    }
+
     /// 只能在 async 的工作里调用
-    func draw(_ list: RenderList, scene: SceneTheme, scale: CGFloat, elapsed: Double) -> Image? {
-        if canvas == nil { canvas = suzu_render_scene_canvas_create() }
+    func draw(_ list: RenderList, scene: SceneTheme, scale: CGFloat, elapsed: Double, backdrop: Bool = false) -> Image? {
+        if canvas == nil {
+            canvas = suzu_render_scene_canvas_create()
+            if ink != nil { giveInk() }
+        }
         guard let canvas else { return nil }
+        suzu_render_scene_canvas_set_backdrop(canvas, backdrop ? 1 : 0)
         var out = SuzuRenderSceneImage()
         out.struct_size = UInt32(MemoryLayout<SuzuRenderSceneImage>.size)
         guard suzu_render_scene_draw(canvas, list.handle, scene.handle, Float(scale), elapsed, Self.maxPixels, &out) != 0,
@@ -30,7 +56,9 @@ final class SceneRenderer: @unchecked Sendable {
                                   bytesPerRow: Int(out.width) * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
-        return Image(image: image, origin: CGPoint(x: Int(out.origin_x), y: Int(out.origin_y)), clipped: out.clipped != 0)
+        return Image(image: image, origin: CGPoint(x: Int(out.origin_x), y: Int(out.origin_y)), clipped: out.clipped != 0,
+                     solid: CGRect(x: CGFloat(out.solid.left), y: CGFloat(out.solid.top), width: CGFloat(out.solid.right - out.solid.left),
+                                   height: CGFloat(out.solid.bottom - out.solid.top)))
     }
 
     /// 释放几何缓存与像素缓冲

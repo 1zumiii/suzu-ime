@@ -15,6 +15,13 @@ add_library(suzu_render_core STATIC
   src/glb_loader.cpp
   src/scene_theme.cpp
   src/scene_renderer.cpp
+  src/scene_overlays.cpp
+  src/scene_adjust.cpp
+  src/scene_glow.cpp
+  src/scene_bloom.cpp
+  src/pixel_theme.cpp
+  src/pixel_place.cpp
+  src/pixel_paint.cpp
   src/stroke.cpp
   src/appearance/json_edit.cpp
   src/appearance/schema.cpp
@@ -43,6 +50,8 @@ if(SUZU_RENDER_BUILD_TESTS)
   add_executable(suzu_render_tests
     tests/render_core_tests.cpp
     tests/scene_tests.cpp
+    tests/scene_glow_tests.cpp
+    tests/pixel_tests.cpp
     tests/stroke_tests.cpp
     tests/appearance_tests.cpp
   )
@@ -86,7 +95,7 @@ if(SUZU_RENDER_BUILD_TESTS)
   endforeach()
 
   # 场景主题：引擎代码不含主题名，每份主题只是 themes/ 下的数据
-  foreach(_theme IN ITEMS frosted_glass paper_light crystal celestial_orrery liquid_prism)
+  foreach(_theme IN ITEMS frosted_glass paper_light crystal celestial_orrery liquid_prism alchemy)
     add_test(
       NAME "suzu_render_golden_scene_${_theme}"
       COMMAND suzu_render_headless

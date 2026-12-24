@@ -23,6 +23,7 @@ final class CandidateSurface: NSView {
         let canvas: CGRect
         let usesScene: Bool
         var flat = false       // 极简模板没有阴影
+        let solid: CGRect      // 不该压住光标的范围，以候选框左下角为原点
     }
 
     var onPresent: ((Presented) -> Void)?
@@ -40,6 +41,8 @@ final class CandidateSurface: NSView {
         }
     }
     var isAnimating: Bool { timer != nil }
+    /// 场景想要时，在底板后面垫一层系统的背景模糊。只有直接浮在别的窗口上的候选窗用得上
+    var blursBehind = false
     /// 设置里的预览会缩放显示，放大时平滑过渡
     var smoothScaling = false {
         didSet { for l in [sceneLayer, content] { l.magnificationFilter = smoothScaling ? .linear : .nearest } }
@@ -68,6 +71,8 @@ final class CandidateSurface: NSView {
     private var timer: Timer?
     private var nextTick: CFTimeInterval = 0     // 动画的下一帧不早于这时
 
+    private let glass = NSVisualEffectView()
+    private var glassRadius: CGFloat = -1
     private let sceneLayer = CALayer()
     private let shadowLayer = CALayer()
     private let body = CALayer()             // 候选框本体。底色画在子图层上，由它统一裁一次圆角：
@@ -100,6 +105,13 @@ final class CandidateSurface: NSView {
         sheenShade.startPoint = CGPoint(x: 0.5, y: 1); sheenShade.endPoint = CGPoint(x: 0.5, y: 0)
         sheenEdge.borderColor = CGColor(srgbRed: 0.82, green: 0.92, blue: 1, alpha: 0.28)
         widgetView.wantsLayer = true
+        glass.blendingMode = .behindWindow
+        glass.material = .hudWindow
+        glass.state = .active       // 候选窗从不成为主窗口，默认会当成失去焦点而不模糊
+        glass.isHidden = true
+        glass.wantsLayer = true
+        glass.layer?.zPosition = -1
+        addSubview(glass)
         addSubview(frameView)
         addSubview(widgetView)
         setAccessibilityElement(false)
@@ -259,12 +271,14 @@ final class CandidateSurface: NSView {
         guard !busy else { pending = job; return }
         busy = true
         let elapsed = holdsStill ? 0 : CACurrentMediaTime() - epoch     // 静止时每次都画同一刻，打字时不会跳
-        let margin = Int(Self.sceneMargin * job.layout.scale)
+        let margin = Int(Self.sceneMargin * job.layout.scale), backdrop = blursBehind
         renderer.async { [renderer, weak self] in
+            let ink = job.drawsContent ? job.layout.ink(scene: job.scene, margin: margin) : nil
+            if job.drawsContent { renderer.setInk(ink) }
             let begin = CACurrentMediaTime()
-            let image = renderer.draw(job.layout.list, scene: job.scene, scale: job.layout.scale, elapsed: elapsed)
+            let image = renderer.draw(job.layout.list, scene: job.scene, scale: job.layout.scale, elapsed: elapsed, backdrop: backdrop)
             let cost = CACurrentMediaTime() - begin
-            let content = job.drawsContent ? job.layout.drawContent(scene: job.scene, margin: margin) : nil
+            let content = job.drawsContent && ink == nil ? job.layout.drawContent(scene: job.scene, margin: margin) : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self?.nextTick = Self.nextFrame(after: CACurrentMediaTime(), cost: cost)
@@ -350,6 +364,19 @@ final class CandidateSurface: NSView {
         return NSColor(srgbRed: sum[0] / sum[3], green: sum[1] / sum[3], blue: sum[2] / sum[3], alpha: sum[3] / Double(n * n * 255))
     }
 
+    /// 圆角矩形，四角不拉伸
+    private static func mask(radius r: CGFloat) -> NSImage {
+        let side = r * 2 + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+        image.resizingMode = .stretch
+        return image
+    }
+
     private func present(_ layout: CandidateLayout, content image: CGImage?, sceneImage: SceneRenderer.Image?, margin: Int) {
         let s = layout.scale
         let size = layout.pointSize
@@ -384,6 +411,13 @@ final class CandidateSurface: NSView {
         func place(_ r: CGRect) -> CGRect { r.offsetBy(dx: -canvas.minX, dy: -canvas.minY) }
 
         withoutActions {
+            glass.isHidden = !(usesScene && blursBehind && scene?.frosted == true)
+            if !glass.isHidden {
+                glass.appearance = NSAppearance(named: scene?.darkPanel == true ? .darkAqua : .aqua)
+                glass.frame = place(box)
+                if glassRadius != radius { glass.maskImage = Self.mask(radius: radius); glassRadius = radius }
+            }
+
             sceneLayer.isHidden = !usesScene
             sceneLayer.contents = sceneImage?.image
             sceneLayer.frame = place(sceneRect)
@@ -430,7 +464,7 @@ final class CandidateSurface: NSView {
             }
 
             var image = image
-            if layout.isNotice, let better = layout.readable(on: colorUnder(size, sceneImage, scale: s)) {
+            if layout.isNotice, image != nil, let better = layout.readable(on: colorUnder(size, sceneImage, scale: s)) {
                 layoutResult = better
                 image = better.drawContent(scene: usesScene ? scene : nil, margin: margin)
             }
@@ -469,7 +503,11 @@ final class CandidateSurface: NSView {
             widgetView.isHidden = widgetRect == nil
             if let widgetRect { widgetView.frame = place(widgetRect) }
 
-            onPresent?(Presented(box: size, canvas: canvas, usesScene: usesScene, flat: flat))
+            var solid = box
+            if let r = sceneImage?.solid, !r.isEmpty {
+                solid = box.union(CGRect(x: r.minX / s, y: size.height - r.maxY / s, width: r.width / s, height: r.height / s))
+            }
+            onPresent?(Presented(box: size, canvas: canvas, usesScene: usesScene, flat: flat, solid: solid))
         }
         updateTimer()
         updateElements(layout, box: place(box))

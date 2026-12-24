@@ -21,6 +21,15 @@ enum PanelPlacement {
 
     static func usable(_ visible: NSRect) -> NSRect { visible.insetBy(dx: 6, dy: 6) }
 
+    /// solid 是连同伸出去的部件在内的范围，以候选框左下角为原点。整体避开光标，也整体留在屏幕内；左边仍是候选框对齐光标
+    static func frame(size: NSSize, solid: NSRect, anchor: NSRect, visible: NSRect, scale: CGFloat) -> NSRect {
+        let box = NSRect(origin: .zero, size: size)
+        guard solid != box else { return frame(size: size, anchor: anchor, visible: visible, scale: scale) }
+        let all = frame(size: solid.size, anchor: anchor.offsetBy(dx: solid.minX, dy: 0), visible: visible, scale: scale)
+        func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
+        return NSRect(x: snap(all.minX - solid.minX), y: snap(all.minY - solid.minY), width: size.width, height: size.height)
+    }
+
     static func frame(size: NSSize, anchor: NSRect, visible: NSRect, scale: CGFloat) -> NSRect {
         let usable = usable(visible)
         let width = min(size.width, usable.width)
@@ -63,6 +72,7 @@ final class CandidatePanel: NSPanel {
         ignoresMouseEvents = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
         contentView = surface
+        surface.blursBehind = true
         surface.onPresent = { [weak self] in self?.place($0) }
         surface.onAction = { [weak self] in self?.onAction?($0) }
         clicks.area.action = { [weak surface] in surface?.action(at: $0) }
@@ -118,7 +128,7 @@ final class CandidatePanel: NSPanel {
     /// 新的一帧换上时调整窗口。有场景时是在后台画好之后才走到这里，窗口与内容同时变
     private func place(_ frame: CandidateSurface.Presented) {
         guard let placement else { return }
-        let box = PanelPlacement.frame(size: frame.box, anchor: placement.anchor, visible: placement.screen.visibleFrame,
+        let box = PanelPlacement.frame(size: frame.box, solid: frame.solid, anchor: placement.anchor, visible: placement.screen.visibleFrame,
                                        scale: placement.screen.backingScaleFactor)
         let nextLevel = NSWindow.Level(rawValue: max(NSWindow.Level.popUpMenu.rawValue, placement.hostLevel + 1))
         if level != nextLevel { level = nextLevel }

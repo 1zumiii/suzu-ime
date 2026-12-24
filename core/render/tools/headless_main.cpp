@@ -632,6 +632,7 @@ int main(int argc, char** argv) {
       return 3;
     }
     theme.ApplyTextColors(ap.palette);
+    theme.ApplyLayout(ap);
     if (theme.has_layout_template) pipe.render_template.kind = theme.layout_template;
     ap.widget_asset_id = 0;
     ap.shadow_mode = ShadowMode::kNone;  // 投影由场景灯光决定
