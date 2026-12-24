@@ -319,7 +319,7 @@ struct AppearanceForm: View {
         }
     }
 
-    /// AI 标记（◇、❖）
+    /// AI 标记（◈、❖）
     private var marker: some View {
         Section {
             Toggle("显示", isOn: Binding(get: { options.showModelBadge },
@@ -342,7 +342,7 @@ struct AppearanceForm: View {
             }
             .disabled(!options.showModelBadge)
         } footer: {
-            Text("◇ 表示 AI 模型参与，❖ 表示语法模型参与。")
+            Text("◈ 表示 AI 模型参与，❖ 表示语法模型参与。")
         }
     }
 

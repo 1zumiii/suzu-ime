@@ -1,5 +1,30 @@
 import SwiftUI
 
+/// 拼音方式的读写，设置页与引导页共用。设置值是一个字段：0 全拼，1 起为各双拼方案，顺序同核心 kSchemes
+extension SettingsStore {
+    private static let lastSchemeKey = "suzu.lastShuangpinScheme"
+
+    var shuangpinField: SettingField? { fields.first { $0.key == SettingField.shuangpinKey } }
+
+    func shuangpinScheme(_ field: SettingField) -> Int {
+        min(max(Int(value(for: field).doubleValue.rounded()), 0), max((field.options ?? []).count - 1, 0))
+    }
+
+    func setShuangpinScheme(_ field: SettingField, _ v: Int) {
+        // 切回全拼前记下当前方案：值可能来自旧版设置页、备份恢复或其他设备同步，不一定经过这里
+        let current = shuangpinScheme(field)
+        if v > 0 || current > 0 { UserDefaults.standard.set(v > 0 ? v : current, forKey: Self.lastSchemeKey) }
+        setNumber(field, Double(v))
+    }
+
+    /// 在全拼与双拼之间切换。切回双拼时恢复上次选的方案
+    func useShuangpin(_ field: SettingField, _ on: Bool) {
+        guard on != (shuangpinScheme(field) > 0) else { return }
+        let last = UserDefaults.standard.integer(forKey: Self.lastSchemeKey)
+        setShuangpinScheme(field, !on ? 0 : (last > 0 && (field.options ?? []).indices.contains(last) ? last : 1))
+    }
+}
+
 /// “拼音方式”行：右侧下拉框选全拼或双拼，选了双拼时左侧再出一个下拉框选具体方案。
 /// 设置值仍是一个字段（0 全拼，1 起为各双拼方案，顺序同核心 kSchemes）；保存后输入法在后台换上新的拼写规则，
 /// 还没换好时显示“正在切换方案”。
@@ -8,13 +33,9 @@ struct ShuangpinRow: View {
     @ObservedObject var store: SettingsStore
     /// 输入法正在用的方案（它换好后写进 build/rime_ice.schema.yaml）；读不到时为 nil，不提示
     @State private var compiled: Int?
-    /// 从双拼切回全拼再切回来时，恢复上次选的双拼方案
-    @AppStorage("suzu.lastShuangpinScheme") private var lastScheme = 1
 
     private var options: [String] { field.options ?? [] }
-    private var current: Int {
-        min(max(Int(store.value(for: field).doubleValue.rounded()), 0), max(options.count - 1, 0))
-    }
+    private var current: Int { store.shuangpinScheme(field) }
     private var pending: Bool { compiled.map { $0 != current } ?? false }
 
     var body: some View {
@@ -24,7 +45,7 @@ struct ShuangpinRow: View {
                     if current > 0 {
                         Picker(String(localized: "双拼方案"), selection: Binding(
                             get: { current },
-                            set: { set($0) }
+                            set: { store.setShuangpinScheme(field, $0) }
                         )) {
                             ForEach(options.indices.dropFirst(), id: \.self) { i in
                                 Text(options[i]).tag(i)
@@ -36,7 +57,7 @@ struct ShuangpinRow: View {
                     }
                     Picker(field.label, selection: Binding(
                         get: { current > 0 ? 1 : 0 },
-                        set: { set($0 == 0 ? 0 : (options.indices.contains(lastScheme) && lastScheme > 0 ? lastScheme : 1)) }
+                        set: { store.useShuangpin(field, $0 == 1) }
                     )) {
                         Text("全拼").tag(0)
                         Text("双拼").tag(1)
@@ -76,13 +97,6 @@ struct ShuangpinRow: View {
     private var help: String {
         guard let helps = field.optionHelp, helps.indices.contains(current) else { return field.helpText }
         return helps[current]
-    }
-
-    private func set(_ v: Int) {
-        // 切回全拼前记下当前方案：值可能来自旧版设置页、备份恢复或其他设备同步，不一定经过这里
-        if v == 0, current > 0 { lastScheme = current }
-        if v > 0 { lastScheme = v }
-        store.setNumber(field, Double(v))
     }
 
     /// 读正在用的方案里的 suzu_shuangpin/scheme（来自设置补丁；没有这一项说明是全拼）

@@ -16,10 +16,13 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * 组合标记：Suzu 模型（◇）和万象语法模型（❖）都参与了同一个候选时，画成 ◇ 里套一个 ❖，只占一个标记的位置。
+ * AI 标记：Suzu 模型的标记在注释里写作 ◇，画成 logo 里的 ◈（空心菱形套实心小菱形）。
+ * 它和万象语法模型（❖）都参与了同一个候选时，画成 ◇ 里套一个 ❖，只占一个标记的位置（[combo]）。
  * 大小和位置取画笔里 ◇ 的字形，颜色和透明度跟随画笔，暗标记照常变淡。与 Mac 的 BadgeGlyph 画法相同。
  */
-class ComboBadgeSpan : ReplacementSpan() {
+class BadgeSpan(
+    val combo: Boolean,
+) : ReplacementSpan() {
     override fun getSize(
         paint: Paint,
         text: CharSequence?,
@@ -49,7 +52,7 @@ class ComboBadgeSpan : ReplacementSpan() {
         val cx = x + width / 2
         val cy = if (ink.height() > 0) y + ink.exactCenterY() else y - side / 2
         val stroke = max(1f, paint.textSize * 0.055f)
-        val r = side / 2 - stroke / 2
+        val r = side / 2 - stroke * 0.71f // 尖角沿对角线伸出 √2/2 倍线宽
 
         val oldStyle = paint.style
         val oldWidth = paint.strokeWidth
@@ -58,13 +61,17 @@ class ComboBadgeSpan : ReplacementSpan() {
         paint.strokeWidth = stroke
         paint.strokeJoin = Paint.Join.MITER
         canvas.drawPath(diamond(cx, cy, r), paint)
-        // 里面的 ❖：半径为外框的一半，四瓣各是一个小菱形，瓣间留缝
         paint.style = Paint.Style.FILL
-        val petal = r * 0.5f / 2
-        val gap = max(0.5f, stroke * 0.45f)
-        val pr = max(0.5f, petal - gap / 2)
-        for ((dx, dy) in PETALS) {
-            canvas.drawPath(diamond(cx + dx * petal, cy + dy * petal, pr), paint)
+        if (combo) {
+            // 里面的 ❖：半径为外框的一半，四瓣各是一个小菱形，瓣间留缝
+            val petal = r * 0.5f / 2
+            val gap = max(0.5f, stroke * 0.45f)
+            val pr = max(0.5f, petal - gap / 2)
+            for ((dx, dy) in PETALS) {
+                canvas.drawPath(diamond(cx + dx * petal, cy + dy * petal, pr), paint)
+            }
+        } else {
+            canvas.drawPath(diamond(cx, cy, r * 0.45f), paint)
         }
         paint.style = oldStyle
         paint.strokeWidth = oldWidth
@@ -86,15 +93,15 @@ class ComboBadgeSpan : ReplacementSpan() {
     companion object {
         private const val OUTER = "◇"
         private val PETALS = listOf(1f to 0f, -1f to 0f, 0f to 1f, 0f to -1f)
-        private val COMBO = Regex("❖\\s*◇")
+        private val MARKS = Regex("❖\\s*[◇◈]|[◇◈]")
 
-        /** 把注释里相邻的 ❖ 与 ◇ 换成组合标记；没有组合时原样返回 */
+        /** 把注释里的 ◇、◈ 以及相邻的 ❖ 与 ◇ 换成画好的标记；都没有时原样返回 */
         fun apply(comment: String): CharSequence {
-            val matches = COMBO.findAll(comment).toList()
+            val matches = MARKS.findAll(comment).toList()
             if (matches.isEmpty()) return comment
             val s = SpannableString(comment)
             for (m in matches) {
-                s.setSpan(ComboBadgeSpan(), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                s.setSpan(BadgeSpan(combo = '❖' in m.value), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             return s
         }

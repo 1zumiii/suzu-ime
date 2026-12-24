@@ -37,13 +37,14 @@ enum AccessibilityStatus {
 }
 
 private enum SetupStep: Int, CaseIterable, Identifiable {
-    case enable, permissions, model
+    case enable, pinyin, permissions, model
 
     var id: Int { rawValue }
 
     var label: String {
         switch self {
         case .enable: return String(localized: "添加输入法")
+        case .pinyin: return String(localized: "输入方案")
         case .permissions: return String(localized: "辅助功能")
         case .model: return String(localized: "推理模式")
         }
@@ -52,6 +53,7 @@ private enum SetupStep: Int, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .enable: return String(localized: "把 Suzu 添加到输入法")
+        case .pinyin: return String(localized: "选择输入方案")
         case .permissions: return String(localized: "允许读取输入上下文")
         case .model: return String(localized: "选择推理模式")
         }
@@ -60,6 +62,7 @@ private enum SetupStep: Int, CaseIterable, Identifiable {
     var summary: String {
         switch self {
         case .enable: return String(localized: "添加后，就可以在菜单栏或用 Control-空格键切换到 Suzu。")
+        case .pinyin: return String(localized: "之后也可以在设置的“输入功能”页更改。")
         case .permissions: return String(localized: "参考光标前的文字给候选排序。可以跳过，不影响输入。")
         case .model: return String(localized: "模型都在本机运行，不下载也能输入。")
         }
@@ -83,6 +86,7 @@ enum InferenceIntro {
 }
 
 struct SetupGuideView: View {
+    @ObservedObject var store: SettingsStore
     @ObservedObject var models: ModelStore
     @ObservedObject var pleroma: PleromaStore
     let finish: () -> Void
@@ -90,8 +94,9 @@ struct SetupGuideView: View {
 
     @State private var step: SetupStep
 
-    init(models: ModelStore, pleroma: PleromaStore, startAtInference: Bool = false,
+    init(store: SettingsStore, models: ModelStore, pleroma: PleromaStore, startAtInference: Bool = false,
          finish: @escaping () -> Void, showModels: @escaping () -> Void) {
+        self.store = store
         self.models = models
         self.pleroma = pleroma
         self.finish = finish
@@ -226,6 +231,7 @@ struct SetupGuideView: View {
     private func isDone(_ item: SetupStep) -> Bool {
         switch item {
         case .enable: return inputEnabled
+        case .pinyin: return inputEnabled && store.shuangpinField != nil   // 默认全拼，添加后就能用
         case .permissions: return axTrusted == true
         case .model:
             if pleroma.isSyzygy, let combination = pleroma.combination {
@@ -238,6 +244,7 @@ struct SetupGuideView: View {
     private func stepStatus(_ item: SetupStep) -> String {
         switch item {
         case .enable: return inputEnabled ? String(localized: "已添加") : String(localized: "必需")
+        case .pinyin: return schemeName
         case .permissions: return axTrusted == true ? String(localized: "已允许") : String(localized: "可选")
         case .model: return isDone(.model) ? String(localized: "已就绪") : String(localized: "可选")
         }
@@ -264,6 +271,7 @@ struct SetupGuideView: View {
     private var stepContent: some View {
         switch step {
         case .enable: enableContent
+        case .pinyin: pinyinContent
         case .permissions: permissionsContent
         case .model: modelContent
         }
@@ -291,6 +299,24 @@ struct SetupGuideView: View {
                     String(localized: "在“简体中文”里选择 Suzu，点按“添加”。添加后这里会自动更新。"),
                 ])
             }
+        }
+    }
+
+    private var schemeName: String {
+        guard let field = store.shuangpinField, let options = field.options else { return String(localized: "可选") }
+        let current = store.shuangpinScheme(field)
+        return options.indices.contains(current) ? options[current] : String(localized: "全拼")
+    }
+
+    @ViewBuilder
+    private var pinyinContent: some View {
+        if let field = store.shuangpinField {
+            SetupPinyinCard(field: field, store: store)
+        }
+        if let error = store.featureErrorText {
+            Label(error, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(Color(nsColor: .systemRed))
+                .padding(.top, 12)
         }
     }
 
@@ -421,7 +447,7 @@ struct SetupGuideView: View {
         guard enabled else { return }
         // 用户刚添加好就进入下一步。首次安装时安装包留了标记，同时切到 Suzu。
         Self.inputSourceTool("select-if-requested")
-        if step == .enable { step = .permissions }
+        if step == .enable { step = .pinyin }
     }
 
     /// 调用 Suzu.app/Contents/Helpers/suzu-input-source。它在新进程里读系统的启用列表，
@@ -531,6 +557,73 @@ private struct FactLine: View {
             Text(text)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// 引导页里的输入方案：全拼、双拼二选一，选了双拼再选具体方案。点选后立即写入
+private struct SetupPinyinCard: View {
+    let field: SettingField
+    @ObservedObject var store: SettingsStore
+
+    private var options: [String] { field.options ?? [] }
+    private var current: Int { store.shuangpinScheme(field) }
+
+    var body: some View {
+        SetupCard(padding: 0) {
+            VStack(spacing: 0) {
+                row(String(localized: "全拼"), help(0), selected: current == 0) { store.useShuangpin(field, false) }
+                Divider().padding(.leading, 46)
+                HStack(spacing: 0) {
+                    row(String(localized: "双拼"),
+                        current > 0 ? help(current) : String(localized: "每个音节只按两个键，支持小鹤、自然码、微软等方案。"),
+                        selected: current > 0) { store.useShuangpin(field, true) }
+                    if current > 0 {
+                        Picker(String(localized: "双拼方案"), selection: Binding(
+                            get: { current },
+                            set: { store.setShuangpinScheme(field, $0) }
+                        )) {
+                            ForEach(options.indices.dropFirst(), id: \.self) { i in
+                                Text(options[i]).tag(i)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                        .padding(.trailing, 16)
+                    }
+                }
+            }
+        }
+    }
+
+    private func help(_ index: Int) -> String {
+        guard let helps = field.optionHelp, helps.indices.contains(index) else { return "" }
+        return helps[index]
+    }
+
+    private func row(_ title: String, _ detail: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 16))
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.body.weight(.medium))
+                    Text(detail)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

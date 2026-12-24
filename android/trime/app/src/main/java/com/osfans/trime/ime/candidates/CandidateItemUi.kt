@@ -8,7 +8,6 @@ package com.osfans.trime.ime.candidates
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
-import android.graphics.Paint
 import android.view.View
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.graphics.ColorUtils
@@ -179,8 +178,8 @@ class CandidateItemUi(
         val badge = commentText.isNotBlank() && commentText.all { it in BADGES || it == DIM_MARK || it == ' ' }
         // 标记后跟 U+FE0E 表示模型参与了但没改首位：去掉这个不可见字符，标记画成半透明
         val dim = badge && DIM_MARK in commentText
-        // ❖ 与 ◇ 同时出现时画成一个组合标记（ComboBadgeSpan）
-        comment.text = ComboBadgeSpan.apply(if (dim) commentText.replace(DIM_MARK.toString(), "") else commentText)
+        // ◇ 与组合标记自己画（BadgeSpan）
+        comment.text = BadgeSpan.apply(if (dim) commentText.replace(DIM_MARK.toString(), "") else commentText)
         comment.setTextColor(
             when {
                 dim -> ColorUtils.setAlphaComponent(tColor, (Color.alpha(tColor) * DIM_BADGE_ALPHA).toInt())
@@ -189,10 +188,6 @@ class CandidateItemUi(
             },
         )
         comment.textSize = if (badge) commentSize * BADGE_SCALE else commentSize
-        // 空心的 ◇ 线条细，描边加粗；行视图会复用，其他注释要恢复成普通填充
-        val hollow = badge && HOLLOW_BADGE in commentText
-        comment.paint.style = if (hollow) Paint.Style.FILL_AND_STROKE else Paint.Style.FILL
-        comment.paint.strokeWidth = if (hollow) ctx.dp(HOLLOW_BADGE_STROKE_DP) else 0f
         comment.isVisible = commentText.isNotEmpty()
     }
 
@@ -201,7 +196,5 @@ class CandidateItemUi(
         const val DIM_MARK = '\uFE0E'
         const val DIM_BADGE_ALPHA = 0.35f
         const val BADGE_SCALE = 1.25f
-        const val HOLLOW_BADGE = '◇'
-        const val HOLLOW_BADGE_STROKE_DP = 0.5f
     }
 }

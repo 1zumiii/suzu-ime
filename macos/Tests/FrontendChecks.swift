@@ -122,8 +122,8 @@ struct FrontendChecks {
                   "Grammar and Suzu badges merge into one glyph")
         let dim = BadgeGlyph.attributed("❖ ◇\u{FE0E}", font: font, color: .black)
         try check(attachments(dim) == 1 && dim.length == 1, "Dim marker is consumed with the merged glyph")
-        let single = BadgeGlyph.attributed(" ◇", font: font, color: .black)
-        try check(attachments(single) == 1 && single.string == " \u{FFFC}", "A single badge is drawn too")
+        let singles = ["◇", "◈", "◇\u{FE0E}"].map { BadgeGlyph.attributed(" " + $0, font: font, color: .black) }
+        try check(singles.allSatisfy { attachments($0) == 1 && $0.string == " \u{FFFC}" }, "A single badge is drawn too")
         try check(BadgeGlyph.markStart(string: " 注 \u{FFFC}") == 3 && BadgeGlyph.markStart(string: " 注") == nil
                   && BadgeGlyph.markStart(string: "\u{FFFC} 注") == nil && BadgeGlyph.markStart(string: " a ✦", custom: ["✦"]) == 3,
                   "Marks are split off only at the end")

@@ -69,6 +69,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
             try checkMappingSync(in: dirURL)
             try checkStarLayers()
             try checkInputFeatures(in: dirURL)
+            try checkInputScheme(in: dirURL)
             try checkReleaseNotes(in: dirURL)
             try checkSettingsMenu()
             try checkPleromaChoices(in: dirURL)
@@ -236,6 +237,30 @@ private func checkInputFeatures(in parent: URL) throws {
     store.setBool(ai, true)
     guard store.featureErrorText != nil, store.value(for: ai) == .bool(false),
           notifications.count == 8 else { throw failure }
+}
+
+/// 设置页与引导页共用的拼音方式：切回双拼时恢复上次的方案，每次点选立即写入
+@MainActor
+private func checkInputScheme(in parent: URL) throws {
+    let dir = parent.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let key = "suzu.lastShuangpinScheme", before = UserDefaults.standard.object(forKey: key)
+    UserDefaults.standard.removeObject(forKey: key)
+    defer { UserDefaults.standard.set(before, forKey: key) }
+    let store = SettingsStore(userDataDir: dir, rimeDir: dir.appendingPathComponent("Rime")) { _ in }
+    func check(_ expected: Int) throws {
+        guard let field = store.shuangpinField, store.shuangpinScheme(field) == expected,
+              try SettingsBridge.readValues(userDataDir: dir)[field.key] == .number(Double(expected)) else {
+            throw NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "拼音方式切换异常，应为 \(expected)"])
+        }
+    }
+    try check(0)
+    guard let field = store.shuangpinField else { return }
+    store.useShuangpin(field, true); try check(1)
+    store.setShuangpinScheme(field, 3); try check(3)
+    store.useShuangpin(field, true); try check(3)
+    store.useShuangpin(field, false); try check(0)
+    store.useShuangpin(field, true); try check(3)
 }
 
 /// 更新说明：解析 v1.8.0 原文的各类块，应用内截掉“下载”一节；预览数据不下载、不写更新状态

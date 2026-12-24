@@ -1,13 +1,13 @@
 import AppKit
 import CoreText
 
-/// AI 标记：◇、❖ 自己画，线宽可调。Suzu 模型（◇）和万象语法模型（❖）都参与了同一个候选时，画成 ◇ 里套一个 ❖，只占一个标记的位置。
-/// Rime 侧仍输出“❖ ◇”两个字符，鼠须管、小狼毫照常显示两个字符，只有 Suzu 的候选窗换成组合标记。
+/// AI 标记：自己画，线宽可调。Suzu 模型的标记在注释里写作 ◇，画成 logo 里的 ◈（空心菱形套实心小菱形）。
+/// 它和万象语法模型（❖）都参与了同一个候选时，画成 ◇ 里套一个 ❖，只占一个标记的位置。
 enum BadgeGlyph {
-    /// 注释里相邻的 ❖ 与 ◇（中间可有空格，◇ 后可跟表示“暗标记”的 U+FE0E），或单独的一个
-    private static let pattern = try! NSRegularExpression(pattern: "❖\\s*◇\u{FE0E}?|◇\u{FE0E}?|❖")
+    /// 注释里相邻的 ❖ 与 ◇（中间可有空格，◇ 后可跟表示“暗标记”的 U+FE0E），或单独的一个。◈ 与 ◇ 同样处理
+    private static let pattern = try! NSRegularExpression(pattern: "❖\\s*[◇◈]\u{FE0E}?|[◇◈]\u{FE0E}?|❖")
 
-    enum Mark { case hollow, petals, combo }
+    enum Mark { case nested, petals, combo }
 
     /// 把注释转成带组合标记的富文本，并按外观设置移动标记：offset.x 加大标记前的间距，offset.y 为正时上移
     /// scale 放大或缩小标记，标记的中心高度保持不变；stroke 是线宽相对默认的倍数；badgeColor 为空时标记与文字同色
@@ -111,7 +111,7 @@ enum BadgeGlyph {
                 out.append(NSAttributedString(string: head, attributes: attrs))
             }
             let text = ns.substring(with: m.range)
-            let mark: Mark = !text.contains("❖") ? .hollow : text.contains("◇") ? .combo : .petals
+            let mark: Mark = !text.contains("❖") ? .nested : text.contains("◇") || text.contains("◈") ? .combo : .petals
             out.append(attachment(mark, font: badgeFont, color: badgeColor, stroke: stroke))
             cursor = m.range.location + m.range.length
         }
@@ -174,14 +174,14 @@ enum BadgeGlyph {
         return NSRect(x: 0, y: 0, width: h * 1.1, height: h)
     }
 
-    /// ◇ 是空心菱形，❖ 是四瓣（实心菱形去掉一个 X），组合标记是 ◇ 里套一个 ❖。thin 是默认的线宽。
+    /// ◈ 是空心菱形套实心小菱形，❖ 是四瓣（实心菱形去掉一个 X），组合标记是 ◇ 里套一个 ❖。thin 是默认的线宽。
     /// 四瓣没有线，越粗瓣间的缝越窄。与 Windows 的 DrawMarker 相同
     static func image(_ mark: Mark, size: NSSize, color: NSColor, thin: CGFloat, stroke: CGFloat) -> NSImage {
         NSImage(size: size, flipped: false) { _ in
             let side = min(size.width, size.height)
             let c = NSPoint(x: size.width / 2, y: size.height / 2)
             let lineWidth = min(thin * stroke, side * 0.3)
-            let r = side / 2 - lineWidth / 2
+            let r = side / 2 - lineWidth * 0.71   // 尖角沿对角线伸出 √2/2 倍线宽，留够才不会被裁平
             color.set()
             if mark != .petals {
                 let outer = diamond(center: c, radius: r)
@@ -189,7 +189,11 @@ enum BadgeGlyph {
                 outer.lineJoinStyle = .miter
                 outer.stroke()
             }
-            if mark != .hollow {
+            if mark == .nested {
+                // 小菱形约为外框的 0.45；线加粗时让出至少一条缝，不与外框连成一片
+                let inside = r - lineWidth * 0.71 - max(0.5, thin * 0.7)
+                diamond(center: c, radius: max(0.5, min(r * 0.45, inside))).fill()
+            } else {
                 // 组合标记里 ❖ 的半径约为外框的一半；每瓣是一个小菱形
                 let petal = mark == .petals ? side / 4 : r / 4
                 let gap = max(0.5, thin * 0.45) / stroke

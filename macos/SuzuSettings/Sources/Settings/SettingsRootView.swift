@@ -322,7 +322,7 @@ struct SettingsRootView: View {
             didDismissSetupGuide = true
             InferenceIntro.markSeen(userDataDir: store.userDataDir)
         }) {
-            SetupGuideView(models: models, pleroma: pleroma, startAtInference: guideAtInference,
+            SetupGuideView(store: store, models: models, pleroma: pleroma, startAtInference: guideAtInference,
                            finish: { showGuide = false }) {
                 selection = .models
                 showGuide = false
