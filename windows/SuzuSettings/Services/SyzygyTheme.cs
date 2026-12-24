@@ -133,6 +133,10 @@ public static class SyzygyTheme
     private static readonly Brushes LightBrushes = new();
     private static readonly Brushes DarkBrushes = new();
 
+    /// <summary>渐变的深色端。深色的 Syzygy 用 #613BC7，同 Mac 的 SyzygyTheme.accentDeep；其余与按下色相同。</summary>
+    public static Color AccentDeep(bool dark) =>
+        dark ? Active ? Rgb(0x61, 0x3B, 0xC7) : NormalDark.Pressed : SyzygyLight.Pressed;
+
     /// <summary>Syzygy 主题是否启用。</summary>
     public static bool Active { get; private set; }
 

@@ -199,7 +199,7 @@ public sealed class LearnedActivityChart : UserControl
         ElementTheme theme = ThemeBrushes.ThemeOf(this);
         var fill = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
         fill.GradientStops.Add(new GradientStop { Color = ((SolidColorBrush)ThemeBrushes.Get("AccentFillColorDefaultBrush", theme)).Color, Offset = 0 });
-        fill.GradientStops.Add(new GradientStop { Color = ((SolidColorBrush)ThemeBrushes.Get("AccentFillColorTertiaryBrush", theme)).Color, Offset = 1 });
+        fill.GradientStops.Add(new GradientStop { Color = SyzygyTheme.AccentDeep(theme == ElementTheme.Dark), Offset = 1 });
 
         for (int i = 0; i < bars.Count; i++)
         {
