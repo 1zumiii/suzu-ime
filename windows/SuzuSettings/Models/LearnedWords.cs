@@ -82,6 +82,9 @@ public sealed class LearnedSelection
 
     public int Count(int total) => All ? Math.Max(0, total - _marked.Count) : _marked.Count;
 
+    /// <summary>没加筛选又一条不留，就是要清空重来。不能当成逐条删除：删过的词以后不再学习。</summary>
+    public bool IsEverything(LearnedFilter filter) => All && _marked.Count == 0 && filter.SameWords(LearnedFilter.Default);
+
     public void Set(IEnumerable<string> ids, bool on)
     {
         if (on != All) _marked.UnionWith(ids);

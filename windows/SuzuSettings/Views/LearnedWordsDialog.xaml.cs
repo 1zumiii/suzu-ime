@@ -74,7 +74,7 @@ public sealed partial class LearnedWordsDialog : ContentDialog
         SortRecent.IsChecked = f.Sort == LearnedSort.Recent;
         SortCount.IsChecked = f.Sort == LearnedSort.Count;
         SelectButton.IsEnabled = _vm.Total > 0;
-        ClearItem.IsEnabled = _vm.AllTotal > 0 && idle;
+        ClearItem.IsEnabled = _vm.CanClear;
         SelectedLabel.Text = $"已选 {_vm.SelectedCount} 条";
         DeleteButton.IsEnabled = _vm.SelectedCount > 0 && idle;
         AllCheck.IsEnabled = _vm.Total > 0;
@@ -217,11 +217,16 @@ public sealed partial class LearnedWordsDialog : ContentDialog
 
     // ---------------------------------------------------------------- 批量删除。对话框里不能再开对话框，用弹出层确认
 
-    private void OnDeleteSelectedClick(object sender, RoutedEventArgs e) =>
-        Confirm(DeleteButton, $"删除选中的 {_vm.SelectedCount} 条词汇？", "删除后不再出现，也不会再自动学习。", "删除", _vm.RemoveSelectedAsync);
+    private void OnDeleteSelectedClick(object sender, RoutedEventArgs e)
+    {
+        if (_vm.SelectedEverything) ConfirmClear(DeleteButton);
+        else Confirm(DeleteButton, $"删除选中的 {_vm.SelectedCount} 条词汇？", "删除后不再出现，也不会再自动学习。", "删除", _vm.RemoveSelectedAsync);
+    }
 
-    private void OnClearClick(object sender, RoutedEventArgs e) =>
-        Confirm(MoreButton, "清空全部已学习词汇？", "学习记录也会一并清空，无法恢复，之后会重新学习。候选映射不受影响。", "清空", _vm.ClearAsync);
+    private void OnClearClick(object sender, RoutedEventArgs e) => ConfirmClear(MoreButton);
+
+    private void ConfirmClear(FrameworkElement at) =>
+        Confirm(at, "清空全部已学习词汇？", "学习记录也会一并清空，无法恢复，之后会重新学习。候选映射不受影响。", "清空", _vm.ClearAsync);
 
     private static void Confirm(FrameworkElement at, string title, string message, string action, Func<Task> run)
     {

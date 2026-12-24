@@ -107,6 +107,10 @@ public sealed partial class LearnedWordsViewModel : ObservableObject
     public bool HasMore => Rows.Count < Total;
     public int SelectedCount => _selection.Count(Total);
     public bool AllSelected => Total > 0 && SelectedCount == Total;
+    public bool SelectedEverything => _selection.IsEverything(Filter);
+
+    /// <summary>词删光了也可能还有学习记录和“不再学习”的词，仍然可以清空。</summary>
+    public bool CanClear => !IsBusy && (AllTotal > 0 || Activity.Count > 0);
 
     /// <summary>数据、筛选、选中或忙碌状态变了，一次变化只触发一次。界面据此整体刷新。</summary>
     public event Action? Updated;

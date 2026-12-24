@@ -319,6 +319,7 @@ class LearnedWordsFragment() : Fragment() {
     private fun confirmSelected() {
         val count = selection.count(page.total)
         if (count == 0) return
+        if (selection.isEverything(filter)) return confirmClear()
         val query = filter
         val all = selection.all
         val marked = selection.marked.joinToString("\n")
@@ -363,7 +364,7 @@ class LearnedWordsFragment() : Fragment() {
             isEnabled = !busy && selection.count(page.total) > 0
             icon?.alpha = if (isEnabled) 255 else 97
         }
-        m.findItem(R.string.suzu_learned_clear)?.isVisible = !selecting && page.allTotal > 0
+        m.findItem(R.string.suzu_learned_clear)?.isVisible = !selecting && (page.allTotal > 0 || page.activity.isNotEmpty())
     }
 
     private fun render() {

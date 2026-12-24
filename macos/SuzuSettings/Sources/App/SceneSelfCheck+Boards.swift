@@ -24,7 +24,7 @@ extension SceneSelfCheck {
         let old = try Machine(root) { ($0.borderPerSide, $0.borderTop, $0.borderRight, $0.borderBottom, $0.borderLeft) = (true, 1, 2, 3, 0) }
         old.studio.stroke(.panel).whole()
         try check(!old.store.appearance.borderPerSide && old.store.appearance.borderWidth == 3, "旧的只分四边没收成整圈")
-        try numericField()
+        try numericField(vm)
         vm.stroke(.highlight).bottomLine()
         try equal([2, 0, 0, 100], [vm.stroke(.highlight).width(.bottom), vm.stroke(.highlight).width(.left), vm.stroke(.highlight).width(.bottomLeft),
                                    vm.stroke(.highlight).span(.bottom)])
@@ -114,8 +114,8 @@ extension SceneSelfCheck {
         override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
     }
 
-    /// 数字框：输到一半换边时先写到原来的位置；光标还在框里时值被别处改了，离开时不写回旧数字
-    private static func numericField() throws {
+    /// 数字框：输到一半换边、换元素时先写到原来的位置；光标还在框里时值被别处改了，离开时不写回旧数字
+    private static func numericField(_ vm: SceneStudio) throws {
         func pump() { let end = Date().addingTimeInterval(0.25); while Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) } }
         func find(_ v: NSView) -> NSTextField? { (v as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? v.subviews.lazy.compactMap(find).first }
         let model = FieldValue()
@@ -134,7 +134,7 @@ extension SceneSelfCheck {
         editor.insertText("7", replacementRange: editor.selectedRange())
         pump()
         try check(model.commits.isEmpty, "没输完就生效了")
-        NumericField.commitPending()
+        vm.select(vm.selected == .panel ? .highlight : .panel)
         try equal([7], model.commits)
         NumericField.commitPending()
         model.value = 2

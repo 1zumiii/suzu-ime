@@ -73,7 +73,10 @@ struct LearnedWordsSheet: View {
             if !Task.isCancelled { store.load(filter) }
         }
         .confirmationDialog("清空全部已学习词汇？", isPresented: $clearing) {
-            Button("清空", role: .destructive) { store.clear() }
+            Button("清空", role: .destructive) {
+                store.clear()
+                selecting = false
+            }
         } message: {
             Text("学习记录也会一并清空，无法恢复，之后会重新学习。候选映射不受影响。")
         }
@@ -140,7 +143,7 @@ struct LearnedWordsSheet: View {
                 Spacer()
 
                 Button {
-                    deleting = true
+                    if store.selectedEverything { clearing = true } else { deleting = true }
                 } label: {
                     Label("删除所选…", systemImage: "trash")
                         .font(.callout.weight(.medium))
@@ -256,7 +259,7 @@ struct LearnedWordsSheet: View {
                 // 更多操作（收纳高危“清空词汇”，避免误触与视觉喧宾夺主）
                 Menu {
                     Button("清空词汇…", role: .destructive) { clearing = true }
-                        .disabled(store.allTotal == 0 || store.busy)
+                        .disabled(!store.canClear)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 13, weight: .medium))

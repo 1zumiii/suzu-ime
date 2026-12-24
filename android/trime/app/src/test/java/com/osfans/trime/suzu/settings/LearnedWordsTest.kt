@@ -21,6 +21,7 @@ import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.suzu.dict.LearnedActivity
 import com.osfans.trime.suzu.dict.LearnedDate
 import com.osfans.trime.suzu.dict.LearnedDay
+import com.osfans.trime.suzu.dict.LearnedFilter
 import com.osfans.trime.suzu.dict.LearnedPage
 import com.osfans.trime.suzu.dict.LearnedRange
 import com.osfans.trime.suzu.dict.LearnedSelection
@@ -98,7 +99,10 @@ class LearnedWordsTest {
         s.set("a", true)
         assertTrue("a" in s && "b" !in s && s.count(9) == 1)
         s.setAll(true)
+        assertTrue(s.isEverything(LearnedFilter(byCount = true)))
+        assertFalse(s.isEverything(LearnedFilter("a")) || s.isEverything(LearnedFilter(range = LearnedRange.Recent(7))))
         s.set("b", false)
+        assertFalse(s.isEverything(LearnedFilter()))
         assertTrue("z" in s && "b" !in s && s.count(9) == 8 && s.marked == setOf("b"))
     }
 

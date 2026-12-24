@@ -152,6 +152,20 @@ public sealed class LearnedWordsTests
     }
 
     [Fact]
+    public async Task SelectAll_WithoutFilterMeansClear()
+    {
+        var (_, vm) = Create(3);
+        await vm.LoadAsync(LearnedFilter.Default);
+        vm.SelectAll(true);
+        Assert.True(vm.SelectedEverything);
+        vm.Toggle(vm.Rows[0], range: false);
+        Assert.False(vm.SelectedEverything);
+        await vm.LoadAsync(LearnedFilter.Default with { Query = "词" });
+        vm.SelectAll(true);
+        Assert.False(vm.SelectedEverything);
+    }
+
+    [Fact]
     public async Task ShiftRange_AndFilterChangeClearsSelection()
     {
         var (_, vm) = Create(20);

@@ -155,8 +155,10 @@ private func checkLearnedWords() throws {
     picked.set(["a"], false)
     guard picked.contains("b"), !picked.contains("a"), picked.count(total: 9) == 1 else { throw CheckFailure(message: "selection is wrong") }
     picked.setAll(true)
+    guard picked.isEverything(in: LearnedFilter(sort: .count)), !picked.isEverything(in: LearnedFilter(query: "a")),
+          !picked.isEverything(in: LearnedFilter(range: .recent(7))) else { throw CheckFailure(message: "select everything is wrong") }
     picked.set(["b"], false)
-    guard picked.contains("z"), !picked.contains("b"), picked.count(total: 9) == 8, picked.marked == ["b"] else {
+    guard !picked.isEverything(in: LearnedFilter()), picked.contains("z"), !picked.contains("b"), picked.count(total: 9) == 8, picked.marked == ["b"] else {
         throw CheckFailure(message: "select all is wrong")
     }
 }

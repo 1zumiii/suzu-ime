@@ -125,6 +125,9 @@ class LearnedSelection {
 
     fun count(total: Int) = if (all) (total - mutableMarked.size).coerceAtLeast(0) else mutableMarked.size
 
+    /** 没加筛选又一条不留，就是要清空重来。不能当成逐条删除：删过的词以后不再学习 */
+    fun isEverything(filter: LearnedFilter) = all && mutableMarked.isEmpty() && filter.sameWords(LearnedFilter())
+
     fun set(id: String, on: Boolean) {
         if (on != all) mutableMarked += id else mutableMarked -= id
     }

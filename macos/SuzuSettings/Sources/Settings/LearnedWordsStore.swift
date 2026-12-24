@@ -73,6 +73,8 @@ struct LearnedSelection: Equatable {
 
     func contains(_ id: String) -> Bool { marked.contains(id) != all }
     func count(total: Int) -> Int { all ? max(0, total - marked.count) : marked.count }
+    /// 没加筛选又一条不留，就是要清空重来。不能当成逐条删除：删过的词以后不再学习
+    func isEverything(in filter: LearnedFilter) -> Bool { all && marked.isEmpty && filter.sameWords(LearnedFilter()) }
 
     mutating func set(_ ids: some Sequence<String>, _ on: Bool) {
         if on != all { marked.formUnion(ids) } else { marked.subtract(ids) }
@@ -113,6 +115,9 @@ final class LearnedWordsStore: ObservableObject {
 
     var hasMore: Bool { entries.count < total }
     var selectedCount: Int { selection.count(total: total) }
+    var selectedEverything: Bool { selection.isEverything(in: filter) }
+    /// 词删光了也可能还有学习记录和“不再学习”的词，仍然可以清空
+    var canClear: Bool { !busy && (allTotal > 0 || !activity.isEmpty) }
 
     func load(_ next: LearnedFilter) {
         if !next.sameWords(filter) { selection = LearnedSelection() }

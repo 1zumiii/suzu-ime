@@ -246,6 +246,7 @@ final class SceneStudio {
 
     func select(_ target: CanvasTarget) {
         guard target != selected else { return }
+        NumericField.commitPending()   // 输到一半的数字属于原来的元素
         selected = target
         addedLight = nil
         if target.part != nil { linked = true }
