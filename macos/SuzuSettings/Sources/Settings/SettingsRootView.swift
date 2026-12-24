@@ -88,7 +88,7 @@ struct SettingsRootView: View {
 
     init(store: SettingsStore) {
         self.store = store
-        _models = StateObject(wrappedValue: ModelStore(userDataDir: store.userDataDir, rimeDir: store.rimeDir))
+        _models = StateObject(wrappedValue: ModelStore(userDataDir: store.userDataDir))
         _dicts = StateObject(wrappedValue: DictStore(userDataDir: store.userDataDir))
         _pleroma = StateObject(wrappedValue: PleromaStore(userDataDir: store.userDataDir))
         _gallery = StateObject(wrappedValue: ThemeLibraryStore(userDataDir: store.userDataDir))

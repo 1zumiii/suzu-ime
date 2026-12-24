@@ -270,15 +270,10 @@ class ModuleStatusActivity : Activity() {
             out += Item.Row(GREEN, s(R.string.suzu_ms_generation), s(R.string.suzu_ms_generation_value, gen.optInt("ok"), gen.optInt("timeout")))
         }
         val gram = dir.resolve("wanxiang-lts-zh-hans.gram")
-        out += Item.Row(
-            if (gram.exists() && SuzuAssets.isGrammarEnabled()) GREEN else GRAY,
-            s(R.string.suzu_grammar_short),
-            when {
-                !gram.exists() -> s(R.string.suzu_ms_none)
-                !SuzuAssets.isGrammarEnabled() -> s(R.string.suzu_ms_off)
-                else -> "${gram.length() / 1048576} MB"
-            },
-        )
+        if (gram.exists()) {
+            val on = SuzuAssets.isGrammarEnabled()
+            out += Item.Row(if (on) GREEN else GRAY, s(R.string.suzu_grammar_short), if (on) "${gram.length() / 1048576} MB" else s(R.string.suzu_ms_off))
+        }
         val weird = lines(dir.resolve("weird_words.tsv"))
         out += Item.Row(GRAY, s(R.string.suzu_ms_lowered), s(R.string.suzu_ms_count, weird))
 

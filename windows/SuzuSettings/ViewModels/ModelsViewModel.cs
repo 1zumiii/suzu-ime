@@ -166,45 +166,27 @@ public sealed partial class ModelsViewModel : PageViewModelBase
     [ObservableProperty]
     private bool _isCatalogUnavailable;
 
+    // 万象语法模型不再提供下载。装了才显示：先提示可以移除，选了保留才是开关和删除
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(GrammarStatusText))]
-    [NotifyPropertyChangedFor(nameof(GrammarDetail))]
-    [NotifyPropertyChangedFor(nameof(ShowGrammarDownloadButton))]
+    [NotifyPropertyChangedFor(nameof(ShowGrammarNotice))]
     [NotifyPropertyChangedFor(nameof(ShowGrammarSwitch))]
     private bool _grammarInstalled;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowGrammarNotice))]
+    [NotifyPropertyChangedFor(nameof(ShowGrammarSwitch))]
+    private bool _grammarKept;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(GrammarDetail))]
     private long _grammarSizeBytes;
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(GrammarDetail))]
-    [NotifyPropertyChangedFor(nameof(ShowGrammarDownloadButton))]
-    [NotifyPropertyChangedFor(nameof(ShowGrammarSwitch))]
-    [NotifyCanExecuteChangedFor(nameof(DownloadGrammarCommand))]
-    [NotifyCanExecuteChangedFor(nameof(ImportGrammarCommand))]
-    private bool _isGrammarDownloading;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(GrammarDetail))]
-    [NotifyPropertyChangedFor(nameof(GrammarDownloadPercent))]
-    private double _grammarDownloadProgress;
-
-    public double GrammarDownloadPercent => GrammarDownloadProgress * 100.0;
-
-    public string GrammarStatusText => GrammarInstalled ? "已安装" : "未下载";
-
     /// <summary>名称下面的一行：大小 · 状态。</summary>
-    public string GrammarDetail => IsGrammarDownloading
-        ? $"正在下载 {(int)Math.Round(GrammarDownloadPercent)}%"
-        : GrammarInstalled
-            ? $"{GrammarSizeBytes / (1024.0 * 1024.0):F1} MB · {(GrammarEnabled ? "已启用" : "已停用")}"
-            : "约 380 MB · 未下载";
+    public string GrammarDetail => $"{GrammarSizeBytes / (1024.0 * 1024.0):F1} MB · {(GrammarEnabled ? "已启用" : "已停用")}";
 
-    public bool ShowGrammarDownloadButton => !GrammarInstalled && !IsGrammarDownloading;
+    public bool ShowGrammarNotice => GrammarInstalled && !GrammarKept;
 
-    /// <summary>语法模型已装好时显示开关（同 Mac / 安卓）。</summary>
-    public bool ShowGrammarSwitch => GrammarInstalled && !IsGrammarDownloading;
+    public bool ShowGrammarSwitch => GrammarInstalled && GrammarKept;
 
     private bool _grammarEnabled = true;
 
@@ -258,6 +240,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
         if (_downloader == null) return;
         GrammarStatusInfo info = _downloader.GetGrammarStatus(ResolveUserDir());
         GrammarInstalled = info.Installed;
+        GrammarKept = GrammarSwitch.IsKept(ResolveUserDir());
         GrammarSizeBytes = info.SizeBytes;
         _suppressGrammarSwitch = true;
         try { GrammarEnabled = GrammarSwitch.IsEnabled(ResolveUserDir()); }
@@ -414,80 +397,43 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             }
         });
 
-    private bool CanOperateGrammar() => !IsGrammarDownloading;
-
-    [RelayCommand(CanExecute = nameof(CanOperateGrammar))]
-    private Task DownloadGrammarAsync() =>
-        GuardedAsync(async () =>
+    [RelayCommand]
+    private Task KeepGrammarAsync() =>
+        GuardedAsync(() =>
         {
-            if (_downloader == null)
-            {
-                Feedback.Show(FeedbackSeverity.Warning, "不支持在线下载，请从文件导入", "");
-                return;
-            }
-
-            IsGrammarDownloading = true;
-            GrammarDownloadProgress = 0;
-            try
-            {
-                using (Busy.Begin())
-                {
-                    var progress = new ThrottledProgress(p => GrammarDownloadProgress = p);
-                    // 下载不绑定页面切换 token，切页时后台继续。
-                    string userDir = ResolveUserDir();
-                    GrammarStatusInfo info = await Task.Run(() => _downloader.DownloadGrammarAsync(userDir, progress, CancellationToken.None));
-                    GrammarInstalled = info.Installed;
-                    GrammarSizeBytes = info.SizeBytes;
-                    await _service.TriggerDeployAsync();
-                    Feedback.Show(
-                        FeedbackSeverity.Success,
-                        "已下载语法模型",
-                        "");
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                // 页面切换取消
-            }
-            finally
-            {
-                IsGrammarDownloading = false;
-            }
+            GrammarSwitch.Keep(ResolveUserDir());
+            GrammarKept = true;
+            return Task.CompletedTask;
         });
 
-    [RelayCommand(CanExecute = nameof(CanOperateGrammar))]
-    private Task ImportGrammarAsync() =>
-        GuardedAsync(async () =>
+    [RelayCommand]
+    private Task RemoveGrammarAsync() =>
+        BusyAsync(async () =>
         {
-            if (_downloader == null)
-            {
-                Feedback.Show(FeedbackSeverity.Warning, "无法导入", "这个版本不支持导入语法模型。");
-                return;
-            }
-
-            string? path = await _pickers.PickGrammarFileAsync();
-            if (path == null) return;
-
-            // 导入期间和下载一样锁住两个按钮，免得两边同时写同一个模型文件；
-            // 也不绑定页面切换 token，切到别的页面时导入继续完成。
-            IsGrammarDownloading = true;
+            if (_downloader == null) return;
+            string userDir = ResolveUserDir();
+            bool wasEnabled = GrammarSwitch.IsEnabled(userDir);
             try
             {
-                using (Busy.Begin())
+                // 先停用，让引擎放开文件再删
+                if (wasEnabled)
                 {
-                    GrammarStatusInfo info = await _downloader.ImportGrammarFileAsync(path, ResolveUserDir(), CancellationToken.None);
-                    GrammarInstalled = info.Installed;
-                    GrammarSizeBytes = info.SizeBytes;
+                    GrammarSwitch.SetEnabled(userDir, false);
                     await _service.TriggerDeployAsync();
-                    Feedback.Show(
-                        FeedbackSeverity.Success,
-                        "已导入语法模型",
-                        "");
                 }
+                await _downloader.RemoveGrammarAsync(userDir);
+                GrammarSwitch.MarkRemoved(userDir);
+                Feedback.Show(FeedbackSeverity.Success, "已移除语法模型", "");
             }
-            finally
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                IsGrammarDownloading = false;
+                if (wasEnabled)
+                {
+                    GrammarSwitch.SetEnabled(userDir, true);
+                    await _service.TriggerDeployAsync();
+                }
+                Feedback.Show(FeedbackSeverity.Error, "没能移除语法模型", ex.Message);
             }
+            RefreshGrammarStatus();
         });
 }

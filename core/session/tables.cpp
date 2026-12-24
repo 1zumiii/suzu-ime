@@ -202,6 +202,17 @@ std::vector<std::string> mixed_keys(const std::string & text, const std::string 
     return walk(0, 0) ? combine(seq) : std::vector<std::string>{code};
 }
 
+// 中英混合词的编码里，汉字的拼音到哪里为止。英文开头的为 0
+size_t latin_at(std::string_view key, std::string_view text) {
+    size_t b = 0;
+    while (b < text.size() && static_cast<unsigned char>(text[b]) >= 0x80) b++;
+    if (b == 0 || b == text.size()) return 0;
+    size_t e = b;
+    while (e < text.size() && is_alnum(text[e])) e++;
+    const size_t at = lower(std::string(key)).find(lower(std::string(text.substr(b, e - b))), 1);
+    return at == std::string::npos ? 0 : at;
+}
+
 // OpenCC 的配置只用到 conversion_chain：数组里每一项是一组词典，取出其中的 file
 std::vector<std::vector<std::string>> conversion_chain(const std::string & json) {
     std::vector<std::vector<std::string>> chain;
@@ -579,7 +590,7 @@ std::vector<Extra> Tables::extras(const std::string & code, const std::string & 
     }
     const std::string folded = lower(code);
     const auto word = [&](const TextTable & t, uint32_t i, Extra::Place place, bool learn) {
-        auto * c = add(std::string(t.value(i)), place == Extra::Place::Tail ? Candidate::Kind::TableMore : Candidate::Kind::Table, place);
+        auto * c = add(std::string(t.value(i)), place == Extra::Place::Exact ? Candidate::Kind::Table : Candidate::Kind::TableMore, place);
         if (!c || !learn) return;
         c->word = {"/" + std::string(t.key(i)), c->text};
         c->parts = {c->word};
@@ -593,7 +604,11 @@ std::vector<Extra> Tables::extras(const std::string & code, const std::string & 
                     const auto r = t->equal(key);
                     for (uint32_t i = r.begin; i < r.end; i++) word(*t, i, place, learn);
                 } else {
-                    for (uint32_t i : best(*t, key, kCompletions, true)) word(*t, i, place, learn);
+                    for (uint32_t i : best(*t, key, kCompletions, true)) {
+                        // 英文部分还一个字母都没打：只是读音开头相同，不能抢在拼音词前面
+                        const bool late = t == mixed_ && key.size() <= latin_at(t->key(i), t->value(i));
+                        word(*t, i, late ? Extra::Place::Late : place, learn);
+                    }
                 }
                 if (code == folded) break;
             }

@@ -22,6 +22,20 @@ public static class GrammarSwitch
     /// </summary>
     public const string AutoMarker = "# suzu: auto (grammar model not installed)";
 
+    /// <summary>用户在提示里选了保留：不再提示，显示开关。</summary>
+    public const string KeepFileName = "suzu_grammar.keep";
+
+    public static bool IsKept(string userDir) => File.Exists(Path.Combine(userDir, KeepFileName));
+
+    public static void Keep(string userDir) => File.WriteAllText(Path.Combine(userDir, KeepFileName), "");
+
+    /// <summary>模型已删除：把补丁改成“未安装”，与核心自动写的一致。</summary>
+    public static void MarkRemoved(string userDir)
+    {
+        File.WriteAllText(Path.Combine(userDir, PatchFileName), AutoMarker + "\n" + OffPatch);
+        File.Delete(Path.Combine(userDir, KeepFileName));
+    }
+
     public static bool IsEnabled(string userDir)
     {
         if (string.IsNullOrWhiteSpace(userDir)) return true;

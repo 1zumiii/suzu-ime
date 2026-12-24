@@ -10,7 +10,6 @@ import com.osfans.trime.suzu.SuzuAssets
 import com.osfans.trime.suzu.SuzuModels
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.R
@@ -38,12 +37,8 @@ import kotlinx.coroutines.launch
 class ModelFragment : PaddingPreferenceFragment() {
     private val viewModel: MainViewModel by activityViewModels()
 
-    private val pickGrammar = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(SuzuAssets::importGrammar)
-    }
-
     private var card: ModelCardPreference? = null
-    private var grammarPref: AssetPreference? = null
+    private var grammarNotice: GrammarNoticePreference? = null
     private var grammarSwitch: SwitchPreferenceCompat? = null
     private var storagePref: Preference? = null
     private var pleroma: PleromaPrefs? = null
@@ -124,39 +119,26 @@ class ModelFragment : PaddingPreferenceFragment() {
                     },
                 )
             }
-            addCategory(getString(R.string.suzu_cat_grammar)) {
-                // 已下载时是开关（删除统一在“存储”里），没下载时点按下载或导入
-                if (SuzuAssets.isInstalled(SuzuAsset.Grammar)) {
-                    grammarPref = null
-                    grammarSwitch = SwitchPreferenceCompat(ctx).apply {
-                        isPersistent = false
-                        title = getString(R.string.suzu_grammar_title)
-                        isSingleLineTitle = false
-                        mdiIcon("file_document_outline")
-                        setOnPreferenceChangeListener { _, value ->
-                            if (SettingsDeploy.running.value) return@setOnPreferenceChangeListener false
-                            if (!SuzuAssets.setGrammarEnabled(value as Boolean)) {
-                                Toast.makeText(ctx, R.string.suzu_grammar_switch_failed, Toast.LENGTH_SHORT).show()
-                                return@setOnPreferenceChangeListener false
-                            }
-                            // 部署期间开关不可用，部署结束（或超时）后恢复，见 SettingsDeploy
-                            SettingsDeploy.start(viewModel.rime) { ok ->
-                                if (!ok) Toast.makeText(ctx.applicationContext, R.string.suzu_redeploy_failed, Toast.LENGTH_LONG).show()
-                            }
-                            true
-                        }
-                    }.also(::addPreference)
-                } else {
-                    grammarSwitch = null
-                    grammarPref = AssetPreference(ctx).apply {
-                        title = getString(R.string.suzu_grammar_title)
-                        isSingleLineTitle = false
-                        mdiIcon("file_document_outline")
-                        setOnPreferenceClickListener {
-                            onGrammarClick()
-                            true
-                        }
-                    }.also(::addPreference)
+            // 语法模型已不提供下载，装了才显示：先提示可以移除，选了保留才是开关（删除在“存储”里）
+            grammarNotice = null
+            grammarSwitch = null
+            if (SuzuAssets.isInstalled(SuzuAsset.Grammar)) {
+                addCategory(getString(R.string.suzu_cat_grammar)) {
+                    if (SuzuAssets.keepsGrammar) {
+                        grammarSwitch = grammarSwitch().also(::addPreference)
+                    } else {
+                        grammarNotice = GrammarNoticePreference(
+                            ctx,
+                            onKeep = {
+                                SuzuAssets.keepsGrammar = true
+                                build()
+                            },
+                            onRemove = {
+                                SuzuAssets.delete(SuzuAsset.Grammar)
+                                render()
+                            },
+                        ).also(::addPreference)
+                    }
                 }
             }
             addCategory(getString(R.string.suzu_cat_storage)) {
@@ -172,6 +154,28 @@ class ModelFragment : PaddingPreferenceFragment() {
         }
         render()
         pl.render()
+    }
+
+    private fun grammarSwitch(): SwitchPreferenceCompat {
+        val ctx = requireContext()
+        return SwitchPreferenceCompat(ctx).apply {
+            isPersistent = false
+            title = getString(R.string.suzu_grammar_title)
+            isSingleLineTitle = false
+            mdiIcon("file_document_outline")
+            setOnPreferenceChangeListener { _, value ->
+                if (SettingsDeploy.running.value) return@setOnPreferenceChangeListener false
+                if (!SuzuAssets.setGrammarEnabled(value as Boolean)) {
+                    Toast.makeText(ctx, R.string.suzu_grammar_switch_failed, Toast.LENGTH_SHORT).show()
+                    return@setOnPreferenceChangeListener false
+                }
+                // 部署期间开关不可用，部署结束（或超时）后恢复，见 SettingsDeploy
+                SettingsDeploy.start(viewModel.rime) { ok ->
+                    if (!ok) Toast.makeText(ctx.applicationContext, R.string.suzu_redeploy_failed, Toast.LENGTH_LONG).show()
+                }
+                true
+            }
+        }
     }
 
     private fun render() {
@@ -202,26 +206,20 @@ class ModelFragment : PaddingPreferenceFragment() {
             }
             update()
         }
-        // 下载完成或在“存储”里删除后，开关和下载项要互换
-        if (SuzuAssets.isInstalled(SuzuAsset.Grammar) != (grammarSwitch != null)) {
+        // 移除或在“存储”里删除后，整组不再显示
+        if (SuzuAssets.isInstalled(SuzuAsset.Grammar) != (grammarSwitch != null || grammarNotice != null)) {
             build()
             return
         }
         grammarSwitch?.apply {
             isEnabled = !SettingsDeploy.running.value
             isChecked = SuzuAssets.isGrammarEnabled()
-            summary = getString(R.string.suzu_grammar_switch_summary)
+            summary = SuzuAssets.installedGrammarDescription(requireContext())
         }
-        grammarPref?.apply {
-            val g = SuzuAssets.state(SuzuAsset.Grammar)
-            percent = (g as? SuzuAssets.State.Downloading)?.percent
-            summary = when {
-                g is SuzuAssets.State.Downloading -> getString(R.string.suzu_downloading_tap_cancel, g.percent, g.doneMb, g.totalMb)
-                SuzuAssets.isInstalled(SuzuAsset.Grammar) -> SuzuAssets.installedGrammarDescription(requireContext())
-                g is SuzuAssets.State.Failed -> getString(R.string.suzu_download_failed_retry, g.message)
-                else -> getString(R.string.suzu_grammar_available, SuzuAsset.Grammar.sizeMb)
-            }
-        }
+        grammarNotice?.state = getString(
+            if (SuzuAssets.isGrammarEnabled()) R.string.suzu_grammar_enabled_size else R.string.suzu_grammar_disabled_size,
+            SuzuAssets.grammarSizeMb(),
+        )
         val partial = SuzuAssets.leftovers().size
         val downloadedCount = SuzuAsset.entries.count(SuzuAssets::isInstalled) + SuzuAssets.cachedModels().size +
             (pleroma?.storageCount ?: 0)
@@ -257,30 +255,6 @@ class ModelFragment : PaddingPreferenceFragment() {
         }
     }
 
-    private fun onGrammarClick() {
-        val asset = SuzuAsset.Grammar
-        when {
-            SuzuAssets.state(asset) is SuzuAssets.State.Downloading -> SuzuAssets.cancel(asset)
-            SuzuAssets.isInstalled(asset) -> return
-            else ->
-                requireContext().actionSheet(
-                    icon = "file_document_outline",
-                    title = getString(R.string.suzu_grammar_title),
-                    actions = listOf(
-                        SheetAction(getString(R.string.suzu_grammar_download_lts, asset.sizeMb), leadingIcon = "download_outline") {
-                            SuzuAssets.start(asset)
-                            render()
-                        },
-                        SheetAction(getString(R.string.suzu_choose_downloaded_file), leadingIcon = "folder_open_outline") {
-                            pickGrammar.launch(arrayOf("*/*"))
-                        },
-                    ),
-                    closeLabel = getString(android.R.string.cancel),
-                )
-        }
-        render()
-    }
-
     /** 从模型列表里选一个，已下载的直接切换，未下载的下载后换用 */
     private fun chooseModel() {
         val models = SuzuModels.list.value
@@ -310,7 +284,7 @@ class ModelFragment : PaddingPreferenceFragment() {
                 getString(if (cached[which]) R.string.suzu_use_model else R.string.suzu_download_and_use)
             },
         ) { which ->
-            SuzuAssets.start(SuzuAsset.Model, models[which])
+            SuzuAssets.start(models[which])
             if (isAdded) render()
         }
     }

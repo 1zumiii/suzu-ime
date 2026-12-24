@@ -427,20 +427,10 @@ func checkModelLibrary(in parent: URL) throws {
               "disabling grammar removed the model file")
     try library.setGrammarEnabled(true)
     try check(library.grammarEnabled, "grammar model could not be enabled again")
+    try library.setGrammarEnabled(false)
     try library.removeGrammar()
-    try check(library.grammarSize == nil && !library.grammarEnabled, "grammar model was not removed")
-
-    let picked = isolated.appendingPathComponent("picked.gram")
-    try Data(count: 1_048_576).write(to: picked)
-    try library.importGrammar(from: picked)
-    try check(library.grammarSize == 1_048_576 && fm.fileExists(atPath: picked.path),
-              "picked grammar file was not copied")
-    let wrong = isolated.appendingPathComponent("picked.txt")
-    try Data(count: 1_048_576).write(to: wrong)
-    do {
-        try library.importGrammar(from: wrong)
-        throw CheckFailure(message: "a non-.gram file was accepted as the grammar model")
-    } catch ModelLibrary.Failure.grammarFile {}
+    try check(library.grammarSize == nil && !fm.fileExists(atPath: userDataDir.appendingPathComponent("suzu_grammar.yaml").path),
+              "grammar model was not removed")
 }
 
 /// 假的下载服务器：按 Range 返回 206，可以让指定起点的一段第一次只发一半就断开，也可以不支持 Range。

@@ -327,12 +327,7 @@
     <string name="suzu_setup_optional_step">Step %1$d (optional)</string>
     <string name="suzu_setup_model_hint">Suzu ranks candidates using the preceding text. Download from Hugging Face, about %1$d MB.</string>
     <string name="suzu_setup_model_picker">Scoring model</string>
-    <string name="suzu_setup_grammar_hint">Wanxiang LTS helps select characters when typing sentences. Download about %1$d MB, preferably over Wi-Fi.</string>
     <string name="suzu_grammar_lts_name">Wanxiang LTS</string>
-    <string name="suzu_grammar_available">Tap to download Wanxiang LTS (about %1$d MB) or import a local file.</string>
-    <string name="suzu_grammar_installed">Current model: %1$s\nTap to remove.</string>
-    <string name="suzu_grammar_download_lts">Download Wanxiang LTS (about %1$d MB)</string>
-    <string name="suzu_grammar_metadata_unavailable">Could not get the grammar model download info. Try again or choose a downloaded file.</string>
     <string name="suzu_setup_ai_needs_model">Download the Suzu model before starting the AI service.</string>
     <string name="suzu_setup_ai_app">Tap below to start the AI service. Shizuku is not required.</string>
     <string name="suzu_setup_ai_ready">Shizuku is ready. Tap below to start the AI service. After restarting the phone, start Shizuku again first.</string>
@@ -373,7 +368,6 @@
     <string name="suzu_start_ai">Start AI service</string>
     <string name="suzu_grant_permission">Allow access</string>
     <string name="suzu_open_shizuku">Open Shizuku</string>
-    <string name="suzu_choose_downloaded_file">Choose a downloaded file</string>
     <string name="suzu_current_color">Colors: %1$s</string>
     <string name="suzu_features">AI &amp; ranking</string>
     <string name="suzu_fuzzy">Fuzzy pinyin</string>
@@ -406,9 +400,6 @@
     <string name="suzu_unmark_word">Undo candidate lowering</string>
     <string name="suzu_word_marked">Will rank last in its candidate group: %1$s</string>
     <string name="suzu_word_unmarked">Candidate lowering removed: %1$s</string>
-    <string name="suzu_file_unreadable">Cannot read this file. Please select it again.</string>
-    <string name="suzu_grammar_file_required">Select a grammar model file with the .gram extension.</string>
-    <string name="suzu_grammar_file_too_small">This file is too small to be a grammar model. Please select a complete file.</string>
     <string name="suzu_file_save_failed">Cannot save the file. Check available storage and try again.</string>
     <string name="suzu_download_http_error">Download request failed (HTTP %1$d). Please try again later.</string>
     <string name="suzu_file_checksum_failed">The downloaded file is incomplete. Download it again.</string>
@@ -475,7 +466,6 @@
     <string name="setup_pinyin_hint">Tap Shuangpin to choose a scheme. You can change your selection later in %1$s.</string>
     <string name="setup_pinyin_retry">Could not load input options. Tap to retry.</string>
     <string name="setup_title_model">Choose an inference mode</string>
-    <string name="setup_title_grammar">Download the grammar model</string>
     <string name="setup_title_ai">Start the AI service</string>
     <string name="suzu_backend_app">In-app inference</string>
     <string name="suzu_backend_app_summary">Default. No Shizuku needed. The system manages the inference process.</string>
@@ -520,6 +510,11 @@
     <string name="suzu_ai_inference_mode">AI inference mode</string>
     <string name="suzu_cat_grammar">Grammar model</string>
     <string name="suzu_grammar_title">Wanxiang grammar model</string>
+    <string name="suzu_grammar_enabled_size">%1$d MB · On</string>
+    <string name="suzu_grammar_disabled_size">%1$d MB · Off</string>
+    <string name="suzu_grammar_retired">Our tests found that Wanxiang no longer benefits Suzu. It can be safely removed.</string>
+    <string name="suzu_grammar_keep">Keep</string>
+    <string name="suzu_grammar_remove">Remove</string>
     <string name="suzu_grammar_switch_failed">Could not switch the grammar model. Try again later.</string>
     <string name="suzu_redeploy_failed">Could not apply changes.</string>
     <string name="suzu_cat_storage">Storage</string>
@@ -534,9 +529,6 @@
     <string name="suzu_model_card_missing">Suzu model · not installed, AI reranking is off</string>
     <string name="suzu_model_none">No model selected</string>
     <string name="suzu_choose_model_download">Choose and download a model</string>
-    <string name="suzu_grammar_switch_summary">Works with any inference mode</string>
-    <string name="suzu_downloading_tap_cancel">Downloading %1$d%% (%2$d / %3$d MB). Tap to cancel.</string>
-    <string name="suzu_download_failed_retry">Download failed: %1$s\nTap to retry.</string>
     <string name="suzu_no_models">No models downloaded yet</string>
     <string name="suzu_models_count">%1$d models</string>
     <string name="suzu_models_partial">%1$s, %2$d incomplete</string>
@@ -553,7 +545,7 @@
     <string name="suzu_no_models_period">No models downloaded yet.</string>
     <string name="suzu_delete_title">Delete %1$s?</string>
     <string name="suzu_delete_model_message">AI reranking will be turned off.</string>
-    <string name="suzu_delete_grammar_message">Sentence-level selection will stop using the grammar model.</string>
+    <string name="suzu_delete_grammar_message">Suzu no longer offers this model for download.</string>
     <string name="suzu_delete">Delete</string>
     <string name="suzu_f_generate">AI candidate generation</string>
     <string name="suzu_f_generate_summary">Adds missing words when you type abbreviations.</string>

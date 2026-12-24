@@ -1,6 +1,6 @@
 # 技术报告：实测结果
 
-本文记录 Suzu 三端客户端的准确率、推理延迟和内存占用。当前发布的通用模型为 [Suzu-UER6-PG200](https://huggingface.co/IzumiThe3rd/Suzu-UER6-PG200) 和 [Suzu-UER12-PG100](https://huggingface.co/IzumiThe3rd/Suzu-UER12-PG100)，联合推理（Syzygy）默认使用“综合增强”组合（PG200 40% + [Suzu-Pleroma-Sophia](https://huggingface.co/IzumiThe3rd/Suzu-Pleroma) 60%）。离线模型评测见各模型卡，推理核心设计与测量见 [设计文档](design/README.md)。
+本文记录 Suzu 三端客户端的准确率、推理延迟和内存占用。已退役组件的对照数据见[万象语法模型](retired/wanxiang-grammar.md)和 [librime](retired/librime.md)。当前发布的通用模型为 [Suzu-UER6-PG200](https://huggingface.co/IzumiThe3rd/Suzu-UER6-PG200) 和 [Suzu-UER12-PG100](https://huggingface.co/IzumiThe3rd/Suzu-UER12-PG100)，联合推理（Syzygy）默认使用“综合增强”组合（PG200 40% + [Suzu-Pleroma-Sophia](https://huggingface.co/IzumiThe3rd/Suzu-Pleroma) 60%）。离线模型评测见各模型卡，推理核心设计与测量见 [设计文档](design/README.md)。
 
 ## 最近一次实测（2026-12-15，Android 1.8.0 / macOS 0.5.0 / Windows 0.4.0）
 
@@ -31,7 +31,7 @@ macOS 的端到端准确率与打分延迟已于 2026-12-23 用 3.0.0 重测，�
 
 ### 默认组合的输入准确率（综合增强，3.1.0）
 
-2026-12-24 在 macOS 上测量。用 `suzu_replay --fast` 驱动完整输入核心，带上文逐键输入，等模型算完再取候选。使用随包词库、语法模型和空用户目录，混输模式为 1。
+2026-12-24 在 macOS 上测量。用 `suzu_replay --fast` 驱动完整输入核心，带上文逐键输入，等模型算完再取候选。使用随包词库、万象语法模型和空用户目录，混输模式为 1。
 
 | 输入方式 | 题数 | 首选：关闭 AI | 首选：综合增强 | 前五：关闭 AI | 前五：综合增强 | 改对 / 改错 |
 |---|---:|---:|---:|---:|---:|---:|

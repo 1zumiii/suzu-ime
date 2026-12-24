@@ -1,69 +1,13 @@
-using System.Net.Http;
-using System.Security.Cryptography;
-using System.Text.Json;
 using SuzuSettings.Models;
 
 namespace SuzuSettings.Services;
 
-/// <summary>万象语法模型的下载、导入与状态（从 ModelDownloadService.cs 拆出）。</summary>
+/// <summary>万象语法模型的状态与移除（不再提供下载，只管理已经装了的）。</summary>
 public sealed partial class ModelDownloadService
 {
+    public const string GrammarFileName = "wanxiang-lts-zh-hans.gram";
+
     private static bool IsSha256(string s) => s.Length == 64 && s.All(Uri.IsHexDigit);
-
-    /// <summary>GitHub 发布信息里的语法模型地址、大小和哈希；拿不到哈希时算失败。</summary>
-    private static async Task<(string, long, string?)> GitHubGrammarAsync(CancellationToken cancellationToken)
-    {
-        using var req = new HttpRequestMessage(HttpMethod.Get, GrammarReleaseApiUrl);
-        req.Headers.Accept.ParseAdd("application/vnd.github+json");
-        using HttpResponseMessage metaResp = await Http.SendAsync(req, cancellationToken);
-        metaResp.EnsureSuccessStatusCode();
-        using JsonDocument doc = JsonDocument.Parse(await metaResp.Content.ReadAsStringAsync(cancellationToken));
-        if (doc.RootElement.TryGetProperty("assets", out JsonElement assets) && assets.ValueKind == JsonValueKind.Array)
-        {
-            foreach (JsonElement asset in assets.EnumerateArray())
-            {
-                if (!(asset.TryGetProperty("name", out var n) && n.GetString() == GrammarFileName)) continue;
-                string url = asset.TryGetProperty("browser_download_url", out var u) && !string.IsNullOrEmpty(u.GetString())
-                    ? u.GetString()! : GrammarDirectUrl;
-                long size = asset.TryGetProperty("size", out var sz) && sz.TryGetInt64(out long s) && s > 0 ? s : GrammarKnownSize;
-                if (asset.TryGetProperty("digest", out var dg) && dg.GetString() is { } d &&
-                    d.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
-                {
-                    return (url, size, d.Substring(7).ToLowerInvariant());
-                }
-                break;
-            }
-        }
-        throw new InvalidDataException("暂时读不到语法模型的下载信息");
-    }
-
-    /// <summary>镜像上的 catalog/grammar.json（Sync Catalog Mirror 工作流按 GitHub 发布信息写的）；读不到返回 null。</summary>
-    private static async Task<(long Size, string Sha256)?> ReadMirroredGrammarAsync(string url, CancellationToken cancellationToken)
-    {
-        try
-        {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(15));
-            using HttpResponseMessage resp = await Http.GetAsync(url, timeout.Token);
-            if (!resp.IsSuccessStatusCode) return null;
-            using JsonDocument doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(timeout.Token));
-            JsonElement r = doc.RootElement;
-            return r.ValueKind == JsonValueKind.Object &&
-                   r.TryGetProperty("name", out JsonElement n) && n.ValueKind == JsonValueKind.String && n.GetString() == GrammarFileName &&
-                   r.TryGetProperty("size", out JsonElement s) && s.TryGetInt64(out long size) && size > 1_048_576 &&
-                   r.TryGetProperty("sha256", out JsonElement h) && h.ValueKind == JsonValueKind.String &&
-                   h.GetString() is { Length: 64 } sha && sha.All(Uri.IsHexDigit)
-                ? (size, sha.ToLowerInvariant())
-                : null;
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is HttpRequestException or JsonException or TaskCanceledException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>语法模型参考大小：拿不到发布信息时用于进度和兜底的体积检查，安装程序也用它显示大小。</summary>
-    public const long GrammarKnownSize = 398_357_548;
 
     public GrammarStatusInfo GetGrammarStatus(string userDir)
     {
@@ -90,128 +34,22 @@ public sealed partial class ModelDownloadService
         return new GrammarStatusInfo(false, 0, target);
     }
 
-    public async Task<GrammarStatusInfo> DownloadGrammarAsync(
-        string userDir,
-        IProgress<double>? progress,
-        CancellationToken cancellationToken)
+    /// <summary>
+    /// 删除语法模型。引擎把文件映射在内存里，停用并重新部署后才放开，所以占用时稍等再试。
+    /// </summary>
+    public async Task RemoveGrammarAsync(string userDir)
     {
-        if (string.IsNullOrWhiteSpace(userDir))
-        {
-            throw new InvalidOperationException("没有连上输入法服务，请稍后重试。");
-        }
-
-        const long knownSize = GrammarKnownSize;
-        // 按应用级资源线路在 GitHub API 与 Suzu 镜像间延迟竞速；都拿不到时用固定地址和参考大小
-        (string downloadUrl, long expectedSize, string? expectedSha256) meta;
-        try
-        {
-            meta = await ReleaseMirror.HedgedResourceAsync(
-                GitHubGrammarAsync,
-                c => ReleaseMirror.FirstOfAsync(ReleaseMirror.Alternates(ReleaseMirror.CatalogUrl("grammar.json")), async url =>
-                    await ReadMirroredGrammarAsync(url, c) is { } m
-                        ? (GrammarDirectUrl, m.Size, (string?)m.Sha256)
-                        : throw new HttpRequestException("镜像上的语法模型信息读取失败"), c),
-                cancellationToken);
-        }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            meta = (GrammarDirectUrl, knownSize, null);
-        }
-        var (downloadUrl, expectedSize, expectedSha256) = meta;
-
-        Directory.CreateDirectory(userDir);
-        string targetPath = Path.Combine(userDir, GrammarFileName);
-        string tmpPath = targetPath + ".download.tmp";
-
-        try
-        {
-            string[] downloadUrls = expectedSha256 != null
-                ? NetworkRoutes.Shared.OrderedResourceUrls(downloadUrl, ReleaseMirror.BlobUrl(expectedSha256))
-                : new[] { downloadUrl };
-            await ReleaseMirror.FirstOfAsync(downloadUrls, async url =>
-            {
-                await DownloadFileAsync(
-                    url,
-                    tmpPath,
-                    expectedSize,
-                    bytes => progress?.Report(Math.Clamp((double)bytes / Math.Max(1, expectedSize), 0, 1.0)),
-                    cancellationToken);
-                return true;
-            }, cancellationToken);
-
-            if (!string.IsNullOrEmpty(expectedSha256))
-            {
-                string actualSha = await ComputeSha256Async(tmpPath, cancellationToken);
-                if (!string.Equals(actualSha, expectedSha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidOperationException("下载的语法模型不完整，请重新下载。");
-                }
-            }
-            else
-            {
-                // GitHub 接口限流或离线时拿不到哈希。DownloadFileAsync 已核对 Content-Length，
-                // 这里再挡住明显不对的文件（错误页、被截断的半截文件），不让它覆盖现有模型。
-                long got = new FileInfo(tmpPath).Length;
-                if (got < knownSize / 2)
-                {
-                    throw new InvalidOperationException("下载到的语法模型大小不对，已放弃，现有模型没有改动。请稍后重试。");
-                }
-            }
-
-            File.Move(tmpPath, targetPath, overwrite: true);
-            progress?.Report(1.0);
-            return GetGrammarStatus(userDir);
-        }
-        finally
+        string target = Path.Combine(userDir, GrammarFileName);
+        for (int attempt = 1; ; attempt++)
         {
             try
             {
-                if (File.Exists(tmpPath)) File.Delete(tmpPath);
+                File.Delete(target);
+                return;
             }
-            catch
+            catch (Exception ex) when (attempt < 40 && (ex is IOException or UnauthorizedAccessException))
             {
-                // ignore cleanup error
-            }
-        }
-    }
-
-    public async Task<GrammarStatusInfo> ImportGrammarFileAsync(
-        string sourcePath,
-        string userDir,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(userDir))
-        {
-            throw new InvalidOperationException("没有连上输入法服务，请稍后重试。");
-        }
-        if (!File.Exists(sourcePath))
-        {
-            throw new FileNotFoundException("所选语法模型文件不存在。", sourcePath);
-        }
-
-        Directory.CreateDirectory(userDir);
-        string targetPath = Path.Combine(userDir, GrammarFileName);
-        string tmpPath = targetPath + ".import.tmp";
-
-        try
-        {
-            await using (var src = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, useAsync: true))
-            await using (var dst = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024, useAsync: true))
-            {
-                await src.CopyToAsync(dst, cancellationToken);
-            }
-            File.Move(tmpPath, targetPath, overwrite: true);
-            return GetGrammarStatus(userDir);
-        }
-        finally
-        {
-            try
-            {
-                if (File.Exists(tmpPath)) File.Delete(tmpPath);
-            }
-            catch
-            {
-                // ignore cleanup error
+                await Task.Delay(250);
             }
         }
     }

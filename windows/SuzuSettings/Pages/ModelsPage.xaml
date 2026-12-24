@@ -415,11 +415,36 @@
                 </ItemsRepeater>
             </StackPanel>
 
-            <!-- ================= 语法模型 ================= -->
-            <TextBlock Text="语法模型" Style="{StaticResource SectionTitleStyle}" Margin="0,20,0,6" AutomationProperties.HeadingLevel="Level2" />
+            <!-- ================= 语法模型（不再提供下载，装了才显示） ================= -->
+            <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.GrammarInstalled), Mode=OneWay}">
+                <TextBlock Text="语法模型" Style="{StaticResource SectionTitleStyle}" Margin="0,20,0,6" AutomationProperties.HeadingLevel="Level2" />
 
-            <Border Style="{StaticResource SettingsCardStyle}">
-                <StackPanel Spacing="8">
+                <!-- 黄色提示：已无收益，可保留或移除 -->
+                <Border Style="{StaticResource SettingsCardStyle}" Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowGrammarNotice), Mode=OneWay}">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Glyph="&#xE8D2;" FontSize="18" VerticalAlignment="Center"
+                                  Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="万象 LTS 简体中文" Style="{StaticResource CardTitleStyle}" />
+                            <TextBlock Text="{x:Bind ViewModel.GrammarDetail, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
+                            <TextBlock Text="经过实验发现，万象对于 Suzu 来说已无收益，可安全移除。" Style="{StaticResource CardDescriptionStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button Content="保留" Command="{x:Bind ViewModel.KeepGrammarCommand}" />
+                            <Button Content="移除" Command="{x:Bind ViewModel.RemoveGrammarCommand}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- 选了保留：开关和删除 -->
+                <Border Style="{StaticResource SettingsCardStyle}"
+                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowGrammarSwitch), Mode=OneWay}">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -433,42 +458,32 @@
                             <TextBlock Text="{x:Bind ViewModel.GrammarDetail, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <!-- 已安装时是开关（同 Mac / 安卓），没下载时是下载按钮 -->
                             <ToggleSwitch
                                 IsOn="{x:Bind ViewModel.GrammarEnabled, Mode=TwoWay}"
                                 OnContent="" OffContent="" MinWidth="0"
-                                AutomationProperties.Name="启用语法模型"
-                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowGrammarSwitch), Mode=OneWay}" />
-                            <Button
-                                Content="下载"
-                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowGrammarDownloadButton), Mode=OneWay}"
-                                Command="{x:Bind ViewModel.DownloadGrammarCommand}" />
+                                AutomationProperties.Name="启用语法模型" />
                             <Button
                                 Style="{StaticResource SubtleButtonStyle}"
                                 Padding="8"
-                                AutomationProperties.Name="更多操作"
-                                ToolTipService.ToolTip="更多操作">
-                                <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                AutomationProperties.Name="删除语法模型"
+                                ToolTipService.ToolTip="删除">
+                                <FontIcon Glyph="&#xE74D;" FontSize="14" />
                                 <Button.Flyout>
                                     <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                        <MenuFlyoutItem
-                                            Text="重新下载"
-                                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.GrammarInstalled), Mode=OneWay}"
-                                            Command="{x:Bind ViewModel.DownloadGrammarCommand}" />
-                                        <MenuFlyoutItem Text="从文件导入…" Command="{x:Bind ViewModel.ImportGrammarCommand}" />
+                                        <MenuFlyoutItem Text="Suzu 不再提供这个模型的下载。" IsEnabled="False" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="删除" Command="{x:Bind ViewModel.RemoveGrammarCommand}">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE74D;" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
                                     </MenuFlyout>
                                 </Button.Flyout>
                             </Button>
                         </StackPanel>
                     </Grid>
-                    <ProgressBar
-                        Minimum="0"
-                        Maximum="100"
-                        Value="{x:Bind ViewModel.GrammarDownloadPercent, Mode=OneWay}"
-                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsGrammarDownloading), Mode=OneWay}" />
-                </StackPanel>
-            </Border>
-            <TextBlock Text="可与任意 AI 推理模式同时使用。" Style="{StaticResource FooterTextStyle}" />
+                </Border>
+            </StackPanel>
 
             <!-- ================= 存储 ================= -->
             <TextBlock Text="存储" Style="{StaticResource SectionTitleStyle}" Margin="0,20,0,6" AutomationProperties.HeadingLevel="Level2" />

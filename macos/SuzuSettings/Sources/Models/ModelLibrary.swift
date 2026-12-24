@@ -62,13 +62,11 @@ struct ModelLibrary: Sendable {
     }
 
     enum Failure: LocalizedError {
-        case catalog, grammarMetadata, grammarFile, response(Int), integrity, missing, inUse
+        case catalog, response(Int), integrity, missing, inUse
 
         var errorDescription: String? {
             switch self {
             case .catalog: return String(localized: "无法读取可下载模型的列表。")
-            case .grammarMetadata: return String(localized: "无法获取语法模型的下载信息，请稍后重试。")
-            case .grammarFile: return String(localized: "请选择万象语法模型文件（.gram）。")
             case .response(let status): return String(localized: "模型服务器暂时无法访问（\(status)），请稍后重试。")
             case .integrity: return String(localized: "下载的文件不完整，请重新下载。")
             case .missing: return String(localized: "模型文件或词表缺失。")
@@ -78,123 +76,23 @@ struct ModelLibrary: Sendable {
     }
 
     let userDataDir: URL
-    let rimeDir: URL?
 
-    init(userDataDir: URL, rimeDir: URL? = nil) {
+    init(userDataDir: URL) {
         self.userDataDir = userDataDir
-        self.rimeDir = rimeDir
     }
 
+    /// 万象语法模型不再提供下载，只管理已经装了的
     private static let grammarFilename = "wanxiang-lts-zh-hans.gram"
     /// 模型的下载源：HuggingFace 和 hf-mirror，按测速结果排序。
     private static let modelHosts = [URL(string: "https://huggingface.co")!, URL(string: "https://hf-mirror.com")!]
-    private static let grammarRelease = URL(string: "https://api.github.com/repos/amzxyz/rime-wanxiang-data/releases/tags/LTS")!
-    private static let grammarDownload = URL(string: "https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/\(grammarFilename)")!
     var root: URL { userDataDir.appendingPathComponent(".suzu-models", isDirectory: true) }
     private var selectionURL: URL { root.appendingPathComponent("selection") }
     var legacyFiles: Files { Files(directory: userDataDir) }
     private var grammarFile: URL { userDataDir.appendingPathComponent(Self.grammarFilename) }
     private var grammarPatch: URL { userDataDir.appendingPathComponent("suzu_grammar.yaml") }
     var grammarSize: Int64? { Files.fileSize(grammarFile) }
-    /// 语法模型约 400 MB，下载前用于显示大小。
-    static let grammarApproxSize: Int64 = 398_357_548
-
     var grammarEnabled: Bool {
         (grammarSize ?? 0) > 0 && !FileManager.default.fileExists(atPath: grammarPatch.path)
-    }
-
-    private struct GrammarRelease: Decodable {
-        struct Asset: Decodable {
-            let name: String
-            let size: Int64
-            let digest: String?
-            let browser_download_url: URL
-        }
-
-        let assets: [Asset]
-    }
-
-    /// 镜像上的 catalog/grammar.json（Sync Catalog Mirror 工作流按 GitHub 发布信息写的）
-    private struct MirroredGrammar: Decodable {
-        let name: String
-        let size: Int64
-        let sha256: String
-    }
-
-    private static func isSHA256(_ s: Substring) -> Bool {
-        s.utf8.count == 64 && s.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-    }
-
-    /// 语法模型的大小和哈希：先问 GitHub，连不上时读 Suzu 镜像记下的
-    private struct GrammarMeta: Sendable {
-        let size: Int64
-        let sha256: String
-    }
-
-    /// 语法模型的大小和哈希。按应用级资源线路在 GitHub 与 Suzu 镜像间延迟竞速
-    private func grammarMetadata() async throws -> (size: Int64, sha256: String) {
-        let meta = try await ReleaseMirror.hedgedResource(
-            github: { try await Self.githubGrammar() },
-            mirror: {
-                try await ReleaseMirror.firstSuccess(ReleaseMirror.alternates(ReleaseMirror.catalogURL("grammar.json"))) { url in
-                    try await Self.mirroredGrammar(url)
-                }
-            }
-        )
-        return (meta.size, meta.sha256)
-    }
-
-    private nonisolated static func githubGrammar() async throws -> GrammarMeta {
-        var request = URLRequest(url: grammarRelease)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        try checkHTTP(response)
-        let release = try JSONDecoder().decode(GrammarRelease.self, from: data)
-        guard let asset = release.assets.first(where: {
-            $0.name == grammarFilename && $0.browser_download_url == grammarDownload
-        }), let digest = asset.digest, digest.hasPrefix("sha256:"), isSHA256(digest.dropFirst(7)),
-            (1_048_576...10_000_000_000).contains(asset.size) else {
-            throw Failure.grammarMetadata
-        }
-        return GrammarMeta(size: asset.size, sha256: String(digest.dropFirst(7)))
-    }
-
-    private nonisolated static func mirroredGrammar(_ url: URL) async throws -> GrammarMeta {
-        let m = try JSONDecoder().decode(MirroredGrammar.self, from: try await ReleaseMirror.fetchSmall(url))
-        guard m.name == grammarFilename, isSHA256(Substring(m.sha256)), (1_048_576...10_000_000_000).contains(m.size) else {
-            throw Failure.grammarMetadata
-        }
-        return GrammarMeta(size: m.size, sha256: m.sha256)
-    }
-
-    func prepareGrammar(progress: @escaping @Sendable (Double) -> Void) async throws {
-        let asset = try await grammarMetadata()
-
-        let fm = FileManager.default
-        let staging = root.appendingPathComponent(".download-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: staging) }
-        let file = staging.appendingPathComponent(Self.grammarFilename)
-        // 按应用级资源线路依次尝试下载
-        let sources = NetworkRoutes.shared.orderedResourceURLs(
-            github: Self.grammarDownload,
-            mirror: ReleaseMirror.blobURL(sha256: asset.sha256)
-        )
-        for (i, url) in sources.enumerated() {
-            do {
-                try await download(url, to: file, maxSize: asset.size) {
-                    progress(Double($0) / Double(asset.size))
-                }
-                break
-            } catch {
-                try Task.checkCancellation()
-                guard i + 1 < sources.count else { throw error }
-                try? fm.removeItem(at: file)
-            }
-        }
-        try Self.verify(file, size: asset.size, sha256: asset.sha256)
-        try Task.checkCancellation()
-        try fm.moveItem(at: file, to: grammarFile)
     }
 
     func setGrammarEnabled(_ enabled: Bool) throws {
@@ -221,24 +119,7 @@ struct ModelLibrary: Sendable {
             || (try? fm.destinationOfSymbolicLink(atPath: grammarFile.path)) != nil {
             try fm.removeItem(at: grammarFile)
         }
-    }
-
-    /// 把用户选的万象语法模型复制进 Suzu 目录。只复制，不链接，原文件删掉后照常可用。
-    func importGrammar(from source: URL) throws {
-        let resolved = source.resolvingSymlinksInPath()
-        guard resolved.pathExtension.lowercased() == "gram",
-              let size = Files.fileSize(resolved), (1_048_576...10_000_000_000).contains(size) else {
-            throw Failure.grammarFile
-        }
-        let fm = FileManager.default
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        let staging = root.appendingPathComponent(".import-\(UUID().uuidString).gram")
-        defer { try? fm.removeItem(at: staging) }
-        try fm.copyItem(at: resolved, to: staging)
-        if (try? fm.destinationOfSymbolicLink(atPath: grammarFile.path)) != nil || fm.fileExists(atPath: grammarFile.path) {
-            try fm.removeItem(at: grammarFile)
-        }
-        try fm.moveItem(at: staging, to: grammarFile)
+        if fm.fileExists(atPath: grammarPatch.path) { try fm.removeItem(at: grammarPatch) }
     }
 
     func identifyLegacy(in catalog: [CatalogModel]) async -> CatalogModel? {

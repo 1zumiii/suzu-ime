@@ -75,9 +75,7 @@ enum SquirrelMigrator {
             return fm.fileExists(atPath: p)
         }
 
-        let hasModel = ["suzu.gguf", "wanxiang-lts-zh-hans.gram"].contains {
-            fm.fileExists(atPath: rimeDir.appendingPathComponent($0).path)
-        }
+        let hasModel = fm.fileExists(atPath: rimeDir.appendingPathComponent("suzu.gguf").path)
         let hasVocab = fm.fileExists(atPath: rimeDir.appendingPathComponent("suzu.vocab.txt").path)
         let targetHasModel = fm.fileExists(atPath: suzuDir.appendingPathComponent("suzu.gguf").path)
         let targetHasUserDB = fm.fileExists(atPath: suzuDir.appendingPathComponent("rime_ice.userdb").path)
@@ -198,7 +196,7 @@ enum SquirrelMigrator {
     }
 
     /// 模型文件复制进 Suzu 目录，删掉鼠须管后仍可使用。之前留下的指向鼠须管的软链换成实体文件。
-    static let modelFileNames = ["suzu.gguf", "suzu.vocab.txt", "wanxiang-lts-zh-hans.gram"]
+    static let modelFileNames = ["suzu.gguf", "suzu.vocab.txt"]
 
     private static func migrateModelFiles(
         fm: FileManager,

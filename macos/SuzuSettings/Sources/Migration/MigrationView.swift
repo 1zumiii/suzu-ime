@@ -47,7 +47,7 @@ struct MigrationSections: View {
                         Divider()
                         Toggle(isOn: $store.migrationOptions.linkModel) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("AI 模型和语法模型")
+                                Text("AI 模型")
                                 Text(modelSubtitle)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)

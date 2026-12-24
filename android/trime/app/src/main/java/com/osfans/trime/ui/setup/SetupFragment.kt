@@ -17,7 +17,6 @@ import android.widget.Toast
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.R
@@ -51,10 +50,6 @@ class SetupFragment : Fragment() {
         /** 推理模式一步的选择：默认联合推理和“综合增强”，翻页、转屏后保留 */
         private var fused = true
         private var presetId: String? = null
-    }
-
-    private val pickGrammar = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(SuzuAssets::importGrammar)
     }
 
     override fun onCreateView(
@@ -182,9 +177,7 @@ class SetupFragment : Fragment() {
             val percent = page.downloadPercent()
             progressBar.visibility = if (percent != null) View.VISIBLE else View.GONE
             progressBar.progress = percent ?: 0
-            secondaryButton.visibility = if (page.canImportFile && !done && SuzuAssets.state(SuzuAsset.Grammar) !is SuzuAssets.State.Downloading) View.VISIBLE else View.GONE
-            secondaryButton.text = getString(R.string.suzu_choose_downloaded_file)
-            secondaryButton.setOnClickListener { pickGrammar.launch(arrayOf("*/*")) }
+            secondaryButton.visibility = View.GONE
             doneRow.visibility = if (done) View.VISIBLE else View.GONE
             doneIcon.setImageDrawable(ctx.mdi("check_circle", ctx.themeColor(androidx.appcompat.R.attr.colorPrimary)))
         }

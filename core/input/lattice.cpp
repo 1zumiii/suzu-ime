@@ -58,7 +58,7 @@ void Dictionary::walk(Walk & w, uint32_t at, WordIndex::Range r, bool in_user, f
             if (from_user) {
                 if (!w.code.empty()) w.code += ' ';
                 w.code += lex_.syllable(s);
-                user = user_.has_prefix(w.code);
+                user = user_.has_prefix(w.code) || (phrases_ && phrases_->has_prefix(w.code));
             }
             if (!next.empty() || user) {
                 w.syls.push_back(s);
@@ -71,6 +71,14 @@ void Dictionary::walk(Walk & w, uint32_t at, WordIndex::Range r, bool in_user, f
             WordGroup x;
             x.words = lex_.words(next);
             if (user) user_.lookup(w.code, &x.user);
+            if (user && phrases_) {
+                std::vector<UserWords::Hit> more;
+                phrases_->lookup(w.code, &more);
+                for (auto & h : more) {
+                    const auto * own = user_.find({w.code, h.text});
+                    if (!own || own->c >= 0) x.user.push_back(std::move(h));
+                }
+            }
             if (x.words.count || !x.user.empty()) {
                 x.begin = w.begin;
                 x.end = e.end;

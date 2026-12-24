@@ -6,15 +6,11 @@ using SuzuSettings.Models;
 namespace SuzuSettings.Services;
 
 /// <summary>
-/// 负责 AI 模型（HuggingFace 与 hf-mirror，先测速选快的）与万象语法模型（GitHub Releases）的流式下载与原子落盘。
+/// 负责 AI 模型（HuggingFace 与 hf-mirror，先测速选快的）的流式下载与原子落盘。
 /// AI 模型下载到暂存目录后仍交由 SuzuServer 执行 SHA-256 完整性校验并原子安装。
 /// </summary>
 public sealed partial class ModelDownloadService : IModelDownloadService
 {
-    public const string GrammarFileName = "wanxiang-lts-zh-hans.gram";
-    public const string GrammarReleaseApiUrl = "https://api.github.com/repos/amzxyz/rime-wanxiang-data/releases/tags/LTS";
-    public const string GrammarDirectUrl = "https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.gram";
-
     private static readonly HttpClient Http = CreateHttpClient();
 
     private static HttpClient CreateHttpClient()

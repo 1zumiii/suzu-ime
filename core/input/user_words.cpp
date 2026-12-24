@@ -188,6 +188,22 @@ UserWords::Undo UserWords::learn(const WordKey & whole, const std::vector<WordKe
     return u;
 }
 
+void UserWords::trim(size_t keep) {
+    if (words_.size() <= keep + keep / 10) return;
+    std::vector<uint64_t> at;
+    for (const auto & [k, r] : words_) at.push_back(r.t);
+    const auto cut = at.begin() + static_cast<std::ptrdiff_t>(at.size() - keep);
+    std::nth_element(at.begin(), cut, at.end());
+    const uint64_t oldest = *cut;
+    for (auto it = words_.begin(); it != words_.end();) it = it->second.t < oldest ? words_.erase(it) : std::next(it);
+    if (!path_.empty()) { unsaved_ = true; save(); }
+}
+
+void UserWords::ban(const WordKey & k) {
+    if (forget(k) || !storable(k) || words_.count(k)) return;
+    put(k, {-1, 0, ++tick_});
+}
+
 void UserWords::revert(const Undo & u) {
     for (auto i = u.items.rbegin(); i != u.items.rend(); ++i) {
         auto it = words_.find(i->key);
@@ -288,7 +304,7 @@ void UserWords::extend(const std::string & code, const std::function<void(const 
 double UserWords::weight(const Record & r) const {
     const double now = static_cast<double>(std::max<uint64_t>(tick_, 1));
     const double p = probability(r.c / now, now, cooled(r.d, tick_, r.t));
-    return std::log(p > 0 ? p : DBL_EPSILON);
+    return std::max(floor_, std::log(p > 0 ? p : DBL_EPSILON));
 }
 
 }  // namespace suzu::input

@@ -240,9 +240,7 @@ internal sealed class FakePickers : IPickerService
 {
     public string? Folder { get; set; }
     public string? ModelFile { get; set; }
-    public string? GrammarFile { get; set; }
     public Task<string?> PickModelFileAsync() => Task.FromResult(ModelFile);
-    public Task<string?> PickGrammarFileAsync() => Task.FromResult(GrammarFile);
     public Task<string?> PickFolderAsync() => Task.FromResult(Folder);
     public string? DictFile { get; set; }
     public Task<string?> PickDictFileAsync() => Task.FromResult(DictFile);
@@ -253,8 +251,7 @@ internal sealed class FakeModelDownloadService : IModelDownloadService
     public (string ModelPath, string VocabPath) DownloadedModel { get; set; } = ("C:\\staged\\m.gguf", "C:\\staged\\m.vocab.txt");
     public GrammarStatusInfo GrammarStatus { get; set; } = new(false, 0, "C:\\user\\wanxiang-lts-zh-hans.gram");
     public int DownloadModelCalls { get; private set; }
-    public int DownloadGrammarCalls { get; private set; }
-    public int ImportGrammarCalls { get; private set; }
+    public Exception? RemoveGrammarError { get; set; }
     public Func<CancellationToken, Task>? ModelDownloadBlocker { get; set; }
 
     public async Task<(string ModelPath, string VocabPath)> DownloadAiModelAsync(
@@ -268,20 +265,10 @@ internal sealed class FakeModelDownloadService : IModelDownloadService
 
     public GrammarStatusInfo GetGrammarStatus(string userDir) => GrammarStatus;
 
-    public Task<GrammarStatusInfo> DownloadGrammarAsync(
-        string userDir, IProgress<double>? progress, CancellationToken cancellationToken)
+    public Task RemoveGrammarAsync(string userDir)
     {
-        DownloadGrammarCalls++;
-        progress?.Report(1.0);
-        GrammarStatus = new(true, 398_000_000, Path.Combine(userDir, "wanxiang-lts-zh-hans.gram"));
-        return Task.FromResult(GrammarStatus);
-    }
-
-    public Task<GrammarStatusInfo> ImportGrammarFileAsync(
-        string sourcePath, string userDir, CancellationToken cancellationToken)
-    {
-        ImportGrammarCalls++;
-        GrammarStatus = new(true, 123_456, Path.Combine(userDir, "wanxiang-lts-zh-hans.gram"));
-        return Task.FromResult(GrammarStatus);
+        if (RemoveGrammarError != null) return Task.FromException(RemoveGrammarError);
+        GrammarStatus = new(false, 0, GrammarStatus.FilePath);
+        return Task.CompletedTask;
     }
 }

@@ -1,6 +1,7 @@
 #include "input/session.h"
 
 #include <algorithm>
+#include <chrono>
 #include <random>
 #include <unordered_set>
 #include <utility>
@@ -12,6 +13,8 @@ namespace suzu::input {
 namespace {
 constexpr int kModifiers = kControl | kAlt | kSuper;
 constexpr size_t kKeepCommits = 64;
+constexpr size_t kKeepPhrases = 16000;           // 约 1 MB，够记住最近一两周拼过的短语
+constexpr double kPhraseFloor = -13.8;           // 相当于词库里词频 100 的词：再久没用也翻得到，又排在常用的同音词后面
 bool is_letter(int k) { return k >= 'a' && k <= 'z'; }
 bool is_digit(int k) { return k >= '0' && k <= '9'; }
 bool is_shift(int k) { return k == kShiftL || k == kShiftR; }
@@ -69,6 +72,7 @@ Core::Core(std::shared_ptr<const WordIndex> lex, std::shared_ptr<const Spelling>
     : lex_(std::move(lex)), spelling_(std::move(spelling)), opt_(std::move(opt)) {
     std::random_device rd;                       // 重启后旧回执不会对上新的提交号
     next_commit_ = (uint64_t{rd()} << 32) + 1;
+    phrases_.set_floor(kPhraseFloor);
     opt_.page_size = std::max(1, opt_.page_size);
     for (int k = '!'; k < 0x7f; k++)
         if (!is_letter(k) && k != '\'' && spelling_->is_key(static_cast<char>(k))) extra_keys_ += static_cast<char>(k);
@@ -93,12 +97,58 @@ void Core::receipt(uint64_t id, bool ok) {
     c.undo = words_.learn(c.word, c.parts);
     habits_.learn(c.typed, spelling_->pairs());
     c.state = Commit::Learned;
+    assemble(c);
+}
+
+bool Core::in_lexicon(const WordKey & k) const {
+    WordIndex::Range at = lex_->all_codes();
+    for (size_t b = 0; b < k.code.size() && !at.empty();) {
+        const size_t e = std::min(k.code.find(' ', b), k.code.size());
+        const int s = lex_->syllable_id(k.code.substr(b, e - b));
+        at = s < 0 ? WordIndex::Range{} : lex_->descend(at, static_cast<uint16_t>(s));
+        b = e + 1;
+    }
+    const WordIndex::WordRange same = at.empty() ? WordIndex::WordRange{} : lex_->words(at);
+    for (uint32_t i = 0; i < same.count; i++) if (lex_->word_text(same.begin + i) == k.text) return true;
+    return false;
+}
+
+// 以每次上屏为一段，拼上紧挨着的前一段、前两段。见一次就记下：同样的编码再来时，十有八九还是它
+void Core::assemble(Commit & c) {
+    constexpr int kParts = 3;                    // 四段以上很少再出现第二次
+    constexpr size_t kSyllables = 8;
+    WordKey k = c.word;
+    uint64_t after = c.after;
+    for (int n = 1; n < kParts; n++) {
+        const auto it = commits_.find(after);
+        if (it == commits_.end() || it->second.state != Commit::Learned) break;
+        k = {it->second.word.code + " " + k.code, it->second.word.text + k.text};
+        after = it->second.after;
+        const size_t syllables = static_cast<size_t>(std::count(k.code.begin(), k.code.end(), ' ')) + 1;
+        if (syllables > kSyllables) break;
+        const auto * own = words_.find(k);
+        if (own && own->c < 0) continue;         // 删过的不因此回来
+        // 逐字打出词库里就有的两字词，算用过一次。更长的常是词频太低才没排上来，当作短语记
+        const bool word = syllables == 2 && in_lexicon(k);
+        if (!word && own && own->c > 0) continue;   // 整串打过，已经是用户词
+        auto undo = word ? words_.learn(k, {}) : phrases_.learn(k, {});
+        auto & to = word ? c.joined : c.phrases;
+        to.items.insert(to.items.end(), undo.items.begin(), undo.items.end());
+    }
+    phrases_.trim(kKeepPhrases);
+}
+
+int64_t Core::now() const {
+    using namespace std::chrono;
+    return opt_.clock ? opt_.clock() : duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
 void Core::undo(uint64_t id) {
     auto it = commits_.find(id);
     if (it == commits_.end()) return;
     if (it->second.state == Commit::Learned) {
+        phrases_.revert(it->second.phrases);
+        words_.revert(it->second.joined);
         words_.revert(it->second.undo);
         habits_.learn(it->second.typed, spelling_->pairs(), -1);
     }
@@ -291,7 +341,14 @@ Output Session::pick(size_t index) {
 
 Output Session::finish(std::string text, WordKey word, std::vector<WordKey> parts, Typed typed) {
     if (!learning_) { word = {}; parts.clear(); typed = {}; }
+    constexpr int64_t kApart = 5000;             // 隔得更久的不算连着
+    const bool chains = !word.code.empty() && word.code[0] != '/';
     const uint64_t id = core_.record(std::move(word), std::move(parts), std::move(typed));
+    const Run last = std::exchange(run_, {});
+    if (chains) {
+        run_ = {id, core_.now()};
+        if (last.id && run_.at - last.at <= kApart) core_.commits_[id].after = last.id;
+    }
     clear();
     undoable_ = id;
     Output o = out(true);
@@ -438,6 +495,7 @@ Output Session::key(int code, int mods) {
     const uint64_t undoable = std::exchange(undoable_, 0);
     const bool after_digit = std::exchange(after_digit_, false);
     if (!decide_key(policy(), code, mods)) {
+        if (code < kShiftL || code > 0xffee) break_run();   // 单独按修饰键不算
         if (code == kBackspace && !(mods & kModifiers) && undoable) {
             core_.undo(undoable);
             if (ext_) ext_->undone(undoable);
@@ -664,6 +722,7 @@ Output Session::commit_text(std::string text, const std::string & rest) {
 }
 
 Output Session::set_switches(const Switches & s) {
+    if (s.ascii) break_run();
     const bool commit = s.ascii && !switches_.ascii && !raw_.empty();
     switches_ = s;
     if (!s.ascii) caps_ = false;                 // 大写期间切回了中文：之后再进英文就不算大写带来的
@@ -676,6 +735,7 @@ Output Session::set_switches(const Switches & s) {
 void Session::set_learning(bool on) {
     if (on == learning_) return;
     learning_ = on;
+    break_run();
     undoable_ = 0;                               // 换了输入框，这里的退格不再是撤回那边的词
 }
 
@@ -688,18 +748,23 @@ Output Session::select(uint64_t t, int index) {
 
 Output Session::forget(uint64_t t, int index) {
     const Candidate * c = at(t, index);
-    if (!c || c->word.code.empty() || !core_.words_.forget(c->word)) return out(false);
+    if (!c || c->word.code.empty()) return out(false);
+    const auto * r = core_.phrases_.find(c->word);
+    if (r && r->c >= 0) core_.words_.ban(c->word);
+    else if (!core_.words_.forget(c->word)) return out(false);
     query();
     return out(true);
 }
 
 Output Session::blur(Blur how) {
     shift_alone_ = false;
+    break_run();
     undoable_ = 0;
     if (raw_.empty()) return out(false);
     if (how != Blur::Discard) {
         Output o = how == Blur::Commit && mode_ != Mode::Hold ? confirm_all() : finish_raw();
         undoable_ = 0;                           // 已离开这个输入框，之后的退格与它无关
+        break_run();
         return o;
     }
     clear();

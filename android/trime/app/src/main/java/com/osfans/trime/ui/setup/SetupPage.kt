@@ -30,14 +30,12 @@ enum class SetupPage(val required: Boolean) {
     Select(true),
     Pinyin(false),
     Model(false),
-    Grammar(false),
     Ai(false),
     ;
 
     private val asset: SuzuAsset?
         get() = when (this) {
             Model -> SuzuAsset.Model
-            Grammar -> SuzuAsset.Grammar
             else -> null
         }
 
@@ -48,7 +46,6 @@ enum class SetupPage(val required: Boolean) {
             Select -> R.string.setup_title_select
             Pinyin -> R.string.setup_title_pinyin
             Model -> R.string.setup_title_model
-            Grammar -> R.string.setup_title_grammar
             Ai -> R.string.setup_title_ai
         },
     )
@@ -60,7 +57,6 @@ enum class SetupPage(val required: Boolean) {
             Select -> "keyboard_settings_outline"
             Pinyin -> "keyboard_outline"
             Model -> "chip"
-            Grammar -> "file_document_outline"
             Ai -> "auto_fix"
         }
 
@@ -75,7 +71,6 @@ enum class SetupPage(val required: Boolean) {
         Select -> context.getText(R.string.setup__select_ime_hint)
         Pinyin -> context.getString(R.string.setup_pinyin_hint, context.getString(R.string.general))
         Model -> context.getString(R.string.suzu_setup_model_hint, model.sizeMb) + stateText(context, SuzuAsset.Model)
-        Grammar -> context.getString(R.string.suzu_setup_grammar_hint, SuzuAsset.Grammar.sizeMb) + stateText(context, SuzuAsset.Grammar)
         Ai -> when {
             !inferenceReady() -> context.getString(R.string.suzu_setup_ai_needs_model)
             AiBackends.current(context).isAppService -> context.getString(R.string.suzu_setup_ai_app)
@@ -97,7 +92,7 @@ enum class SetupPage(val required: Boolean) {
         Enable -> context.getText(R.string.setup__enable_ime)
         Select -> context.getText(R.string.setup__select_ime)
         Pinyin -> ""
-        Model, Grammar -> context.getText(if (SuzuAssets.state(asset!!) is SuzuAssets.State.Downloading) R.string.suzu_cancel_download else R.string.suzu_download)
+        Model -> context.getText(if (SuzuAssets.state(asset!!) is SuzuAssets.State.Downloading) R.string.suzu_cancel_download else R.string.suzu_download)
         Ai -> if (AiBackends.current(context).isAppService) context.getText(R.string.suzu_start_ai) else when (AiDaemonLauncher.availability()) {
             AiDaemonLauncher.Availability.READY -> context.getText(R.string.suzu_start_ai)
             AiDaemonLauncher.Availability.NEEDS_PERMISSION -> context.getText(R.string.suzu_grant_permission)
@@ -111,20 +106,17 @@ enum class SetupPage(val required: Boolean) {
     /** AI 服务要先有模型 */
     fun isActionAvailable() = this != Ai || inferenceReady()
 
-    /** 语法模型较大，也可以选自己下载好的文件 */
-    val canImportFile: Boolean get() = this == Grammar
-
     fun getButtonAction(activity: FragmentActivity, model: SuzuModel) {
         when (this) {
             Enable -> InputMethodUtils.showImeEnablerActivity(activity)
             Select -> InputMethodUtils.showImePicker()
             Pinyin -> Unit // 直接点选卡片，无单独的操作按钮
-            Model, Grammar -> {
+            Model -> {
                 val downloadAsset = requireNotNull(asset)
                 if (SuzuAssets.state(downloadAsset) is SuzuAssets.State.Downloading) {
                     SuzuAssets.cancel(downloadAsset)
                 } else {
-                    SuzuAssets.start(downloadAsset, model)
+                    SuzuAssets.start(model)
                 }
             }
             Ai -> if (AiBackends.current(activity).isAppService) startAi(activity) else when (AiDaemonLauncher.availability()) {
@@ -169,7 +161,6 @@ enum class SetupPage(val required: Boolean) {
         Select -> InputMethodUtils.checkIsTrimeSelected()
         Pinyin -> false // 手动重开引导时，已启用输入法的用户可直接调整输入方案
         Model -> inferenceReady()
-        Grammar -> SuzuAssets.isInstalled(asset!!)
         Ai -> aiStarted
     }
 

@@ -94,25 +94,20 @@ Function LaunchSettings
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\settings\SuzuSettings.exe"'
 FunctionEnd
 
-; 安装时可选下载的模型。大小与 share\models.json、ModelDownloadService.GrammarKnownSize 一致。
+; 安装时可选下载的模型。大小与 share\models.json 一致。
 !define AI_MODEL_ID "PG100"
 !define AI_MODEL_TEXT "AI 排序模型 Suzu-UER12-PG100（约 94 MB，推荐）"
-!define GRAMMAR_TEXT "语法模型 万象 LTS（约 380 MB）"
 !define DOWNLOAD_PROGRESS "$TEMP\SuzuSetup-download.txt"
 
 Var HaveModel      ; 1 = 用户目录里已经有 AI 模型
-Var HaveGrammar    ; 1 = 用户目录里已经有语法模型
 Var WantModel      ; 1 = 装完下载 AI 模型
-Var WantGrammar    ; 1 = 装完下载语法模型
 Var ModelBox
-Var GrammarBox
 Var DownloadLabel  ; 进度条下方显示下载进度的文字
 Var DownloadArgs   ; 传给下载程序的参数
 
 Function ModelsPage
   ${If} $HaveModel == 1
-  ${AndIf} $HaveGrammar == 1
-    Abort   ; 都有了，不显示这一页
+    Abort   ; 已经有了，不显示这一页
   ${EndIf}
   !insertmacro MUI_HEADER_TEXT "下载模型" "选择安装完成后要下载的模型"
   nsDialogs::Create 1018
@@ -120,23 +115,12 @@ Function ModelsPage
   ${If} $0 == error
     Abort
   ${EndIf}
-  ${NSD_CreateLabel} 0 0 100% 28u "Suzu 用本地模型给候选排序，用语法模型改进整句输入。勾选的模型会在安装完成后下载，下载失败不影响安装。"
+  ${NSD_CreateLabel} 0 0 100% 28u "Suzu 用本地模型给候选排序。勾选后会在安装完成后下载，下载失败不影响安装。"
   Pop $0
   ${NSD_CreateCheckbox} 0 34u 100% 12u "${AI_MODEL_TEXT}"
   Pop $ModelBox
   ${NSD_Check} $ModelBox
-  ${If} $HaveModel == 1
-    ${NSD_SetText} $ModelBox "${AI_MODEL_TEXT}（已安装）"
-    EnableWindow $ModelBox 0
-  ${EndIf}
-  ${NSD_CreateCheckbox} 0 50u 100% 12u "${GRAMMAR_TEXT}"
-  Pop $GrammarBox
-  ${NSD_Check} $GrammarBox
-  ${If} $HaveGrammar == 1
-    ${NSD_SetText} $GrammarBox "${GRAMMAR_TEXT}（已安装）"
-    EnableWindow $GrammarBox 0
-  ${EndIf}
-  ${NSD_CreateLabel} 0 72u 100% 24u "不勾选的模型可以以后在 Suzu 设置的“模型”页下载。"
+  ${NSD_CreateLabel} 0 56u 100% 24u "不勾选也可以以后在 Suzu 设置的“模型”页下载。"
   Pop $0
   GetDlgItem $0 $HWNDPARENT 1
   SendMessage $0 ${WM_SETTEXT} 0 "STR:安装(&I)"
@@ -145,17 +129,10 @@ FunctionEnd
 
 Function ModelsPageLeave
   StrCpy $WantModel 0
-  StrCpy $WantGrammar 0
   ${If} $HaveModel != 1
     ${NSD_GetState} $ModelBox $0
     ${If} $0 == ${BST_CHECKED}
       StrCpy $WantModel 1
-    ${EndIf}
-  ${EndIf}
-  ${If} $HaveGrammar != 1
-    ${NSD_GetState} $GrammarBox $0
-    ${If} $0 == ${BST_CHECKED}
-      StrCpy $WantGrammar 1
     ${EndIf}
   ${EndIf}
 FunctionEnd
@@ -189,16 +166,9 @@ FunctionEnd
 ; 进度文件两分钟没有变化视为下载程序没有响应。
 Function DownloadModels
   ${If} $WantModel != 1
-  ${AndIf} $WantGrammar != 1
     Return
   ${EndIf}
-  StrCpy $DownloadArgs ""
-  ${If} $WantModel == 1
-    StrCpy $DownloadArgs "--model ${AI_MODEL_ID}"
-  ${EndIf}
-  ${If} $WantGrammar == 1
-    StrCpy $DownloadArgs "$DownloadArgs --grammar"
-  ${EndIf}
+  StrCpy $DownloadArgs "--model ${AI_MODEL_ID}"
   DetailPrint "正在下载模型…"
   Call CreateDownloadLabel
 
@@ -280,16 +250,11 @@ Function .onInit
   ${EndIf}
   ; 用户目录里已有的模型不再列出（升级时通常都有，直接跳过模型页）
   StrCpy $HaveModel 0
-  StrCpy $HaveGrammar 0
   ${If} ${FileExists} "$LOCALAPPDATA\Suzu\models\*.gguf"
     StrCpy $HaveModel 1
   ${EndIf}
-  ${If} ${FileExists} "$LOCALAPPDATA\Suzu\rime\wanxiang-lts-zh-hans.gram"
-    StrCpy $HaveGrammar 1
-  ${EndIf}
   ; 静默安装不下载模型
   StrCpy $WantModel 0
-  StrCpy $WantGrammar 0
 FunctionEnd
 
 Section "Install"

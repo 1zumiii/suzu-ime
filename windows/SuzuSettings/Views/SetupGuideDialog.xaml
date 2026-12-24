@@ -332,30 +332,38 @@
                                     <TextBlock Text="没有读到模型列表。确认输入法服务在运行后，重新打开引导。" Style="{StaticResource CardDescriptionStyle}"
                                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.NoFeaturedModel), Mode=OneWay}" />
                                 </StackPanel>
-                                <Border Style="{StaticResource RowDividerStyle}" />
-
-                                <!-- 语法模型 -->
-                                <StackPanel Padding="16,12" Spacing="10">
-                                    <Grid ColumnSpacing="12">
+                                <!-- 语法模型：不再提供下载，装了才显示 -->
+                                <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Models.GrammarInstalled), Mode=OneWay, FallbackValue=Collapsed}">
+                                    <Border Style="{StaticResource RowDividerStyle}" />
+                                    <Grid Padding="16,12" ColumnSpacing="12" Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                                          Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Models.ShowGrammarNotice), Mode=OneWay, FallbackValue=Collapsed}">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="语法模型" Style="{StaticResource CardTitleStyle}" />
+                                            <TextBlock Text="万象语法模型" Style="{StaticResource CardTitleStyle}" />
                                             <TextBlock Text="{x:Bind ViewModel.Models.GrammarDetail, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
+                                            <TextBlock Text="经过实验发现，万象对于 Suzu 来说已无收益，可安全移除。" Style="{StaticResource CardDescriptionStyle}" TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                            <ToggleSwitch OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="语法模型"
-                                                          IsOn="{x:Bind ViewModel.Models.GrammarEnabled, Mode=TwoWay}"
-                                                          Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Models.ShowGrammarSwitch), Mode=OneWay, FallbackValue=Collapsed}" />
-                                            <Button Content="下载" Command="{x:Bind ViewModel.Models.DownloadGrammarCommand, Mode=OneWay}"
-                                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Models.ShowGrammarDownloadButton), Mode=OneWay, FallbackValue=Collapsed}" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Button Content="保留" Command="{x:Bind ViewModel.Models.KeepGrammarCommand, Mode=OneWay}" />
+                                            <Button Content="移除" Command="{x:Bind ViewModel.Models.RemoveGrammarCommand, Mode=OneWay}" />
                                         </StackPanel>
                                     </Grid>
-                                    <ProgressBar Maximum="100" AutomationProperties.Name="语法模型下载进度"
-                                                 Value="{x:Bind ViewModel.Models.GrammarDownloadPercent, Mode=OneWay}"
-                                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Models.IsGrammarDownloading), Mode=OneWay, FallbackValue=Collapsed}" />
+                                    <Grid Padding="16,12" ColumnSpacing="12"
+                                          Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Models.ShowGrammarSwitch), Mode=OneWay, FallbackValue=Collapsed}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="万象语法模型" Style="{StaticResource CardTitleStyle}" />
+                                            <TextBlock Text="{x:Bind ViewModel.Models.GrammarDetail, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="语法模型"
+                                                      IsOn="{x:Bind ViewModel.Models.GrammarEnabled, Mode=TwoWay}" />
+                                    </Grid>
                                 </StackPanel>
                             </StackPanel>
                         </Border>

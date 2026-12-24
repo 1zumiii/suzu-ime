@@ -335,6 +335,7 @@ Suzu 将语言模型作为词库排序的补充，同时保留用户输入习惯
 | [Windows](windows/README.md) | Windows 原生输入法的架构、构建与安装包 |
 | [推理核心](core/README.md) | 推理核心的构建与接口 |
 | [场景主题格式](core/render/themes/README.md) | 方寸绘境场景的文件格式、模型要求与预览方法 |
+| [墓志铭](EPITAPH.md) | 已退役的组件、辞世俳句与退役原因 |
 
 ## 仓库结构
 

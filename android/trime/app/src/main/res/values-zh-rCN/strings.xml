@@ -326,12 +326,7 @@
     <string name="suzu_setup_optional_step">第 %1$d 步（可选）</string>
     <string name="suzu_setup_model_hint">Suzu 模型根据上文调整候选顺序。从 Hugging Face 下载，约 %1$d MB。</string>
     <string name="suzu_setup_model_picker">打分模型</string>
-    <string name="suzu_setup_grammar_hint">万象 LTS 语法模型帮助整句选字。下载约 %1$d MB，建议使用 Wi-Fi。</string>
     <string name="suzu_grammar_lts_name">万象 LTS</string>
-    <string name="suzu_grammar_available">点按下载万象 LTS（约 %1$d MB），或导入本地文件。</string>
-    <string name="suzu_grammar_installed">当前模型：%1$s\n点按可删除。</string>
-    <string name="suzu_grammar_download_lts">下载万象 LTS（约 %1$d MB）</string>
-    <string name="suzu_grammar_metadata_unavailable">无法获取语法模型的下载信息。请重试，或选择已下载的文件。</string>
     <string name="suzu_setup_ai_needs_model">启动 AI 服务前需下载 Suzu 模型。</string>
     <string name="suzu_setup_ai_app">点按下方按钮启动 AI 服务，无需 Shizuku。</string>
     <string name="suzu_setup_ai_ready">Shizuku 已就绪，点按下方按钮启动 AI 服务。手机重启后，需先重新启动 Shizuku。</string>
@@ -372,7 +367,6 @@
     <string name="suzu_start_ai">启动 AI 服务</string>
     <string name="suzu_grant_permission">授予权限</string>
     <string name="suzu_open_shizuku">打开 Shizuku</string>
-    <string name="suzu_choose_downloaded_file">选择已下载的文件</string>
     <string name="suzu_current_color">配色：%1$s</string>
     <string name="suzu_features">AI 与排序</string>
     <string name="suzu_fuzzy">模糊音</string>
@@ -405,9 +399,6 @@
     <string name="suzu_unmark_word">取消降低排序</string>
     <string name="suzu_word_marked">之后排在同组候选末尾：%1$s</string>
     <string name="suzu_word_unmarked">已取消降低排序：%1$s</string>
-    <string name="suzu_file_unreadable">无法读取文件，请重新选择。</string>
-    <string name="suzu_grammar_file_required">请选择扩展名为 .gram 的语法模型文件。</string>
-    <string name="suzu_grammar_file_too_small">文件过小，无法作为语法模型使用，请选择完整文件。</string>
     <string name="suzu_file_save_failed">无法保存文件，请检查存储空间后重试。</string>
     <string name="suzu_download_http_error">下载请求失败（HTTP %1$d），请稍后重试。</string>
     <string name="suzu_file_checksum_failed">下载的文件不完整，请重新下载。</string>
@@ -474,7 +465,6 @@
     <string name="setup_pinyin_hint">点按“双拼”可选择具体方案。之后也可以在“%1$s”中更改。</string>
     <string name="setup_pinyin_retry">无法加载输入方案，点按重试。</string>
     <string name="setup_title_model">选择推理模式</string>
-    <string name="setup_title_grammar">下载语法模型</string>
     <string name="setup_title_ai">启动 AI 服务</string>
     <string name="suzu_backend_app">应用内推理</string>
     <string name="suzu_backend_app_summary">默认方式，无需 Shizuku，由系统管理推理进程</string>
@@ -519,6 +509,11 @@
     <string name="suzu_ai_inference_mode">AI 推理方式</string>
     <string name="suzu_cat_grammar">语法模型</string>
     <string name="suzu_grammar_title">万象语法模型</string>
+    <string name="suzu_grammar_enabled_size">%1$d MB · 已启用</string>
+    <string name="suzu_grammar_disabled_size">%1$d MB · 已停用</string>
+    <string name="suzu_grammar_retired">经过实验发现，万象对于 Suzu 来说已无收益，可安全移除。</string>
+    <string name="suzu_grammar_keep">保留</string>
+    <string name="suzu_grammar_remove">移除</string>
     <string name="suzu_grammar_switch_failed">无法切换语法模型，请稍后重试</string>
     <string name="suzu_redeploy_failed">更改未生效</string>
     <string name="suzu_cat_storage">存储</string>
@@ -533,9 +528,6 @@
     <string name="suzu_model_card_missing">Suzu 模型 · 未安装，AI 重排已关闭</string>
     <string name="suzu_model_none">尚未选择模型</string>
     <string name="suzu_choose_model_download">选择模型并下载</string>
-    <string name="suzu_grammar_switch_summary">可与任意推理模式同时使用</string>
-    <string name="suzu_downloading_tap_cancel">正在下载 %1$d%%（%2$d / %3$d MB），点按取消</string>
-    <string name="suzu_download_failed_retry">下载失败：%1$s\n点按重试</string>
     <string name="suzu_no_models">还没有下载模型</string>
     <string name="suzu_models_count">%1$d 个模型</string>
     <string name="suzu_models_partial">%1$s，%2$d 项未下载完</string>
@@ -552,7 +544,7 @@
     <string name="suzu_no_models_period">还没有下载模型。</string>
     <string name="suzu_delete_title">删除 %1$s？</string>
     <string name="suzu_delete_model_message">删除后将关闭 AI 重排。</string>
-    <string name="suzu_delete_grammar_message">删除后，整句选字将停用语法模型。</string>
+    <string name="suzu_delete_grammar_message">Suzu 不再提供这个模型的下载。</string>
     <string name="suzu_delete">删除</string>
     <string name="suzu_f_generate">AI 候选生成</string>
     <string name="suzu_f_generate_summary">输入简拼时，补充候选里没有的词。</string>

@@ -279,6 +279,7 @@ struct PipelineSession::Impl final : input::Extension {
         } else {
             options[n] = v;
             if (n == "ai_no_log") session.set_learning(!v);
+            if (n == "ai_ctx_reset" && v) session.break_run();
         }
         if (changed) guarded([&] {
             if (proc) proc->on_option(n);
@@ -748,6 +749,7 @@ bool PipelineSession::ascii_by_caps() const { const auto lk = lock(); return imp
 Output PipelineSession::set_option(const std::string & n, bool v) { const auto lk = lock(); return impl_->change_option(n, v); }
 void PipelineSession::host_edit(logic::EditKey kind, int count) {
     const auto lk = lock();
+    impl_->session.break_run();
     Impl::guarded([&] {
         if (impl_->proc) impl_->proc->host_edit(kind, count);
         if (impl_->app) impl_->app->on_edit();

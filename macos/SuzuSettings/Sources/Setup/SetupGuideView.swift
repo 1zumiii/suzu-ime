@@ -361,10 +361,10 @@ struct SetupGuideView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    Divider().padding(.leading, 16)
-                    GrammarModelRow(store: models)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
+                    if models.grammarInstalled {
+                        Divider().padding(.leading, 16)
+                        GrammarModelRow(store: models, inForm: false)
+                    }
                 }
             }
             ModelStatusMessage(store: models)

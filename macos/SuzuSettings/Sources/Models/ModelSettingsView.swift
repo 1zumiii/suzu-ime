@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - 模型页
 
@@ -67,12 +66,12 @@ struct ModelSettingsView: View {
                     Text("AI 排序模型")
                 }
             }
-            Section {
-                GrammarModelRow(store: store)
-            } header: {
-                Text("语法模型")
-            } footer: {
-                Text("可与任意 AI 推理模式同时使用。")
+            if store.grammarInstalled {
+                Section {
+                    GrammarModelRow(store: store)
+                } header: {
+                    Text("语法模型")
+                }
             }
             Section {
                 Button {
@@ -483,14 +482,31 @@ private struct CustomModelRow: View {
     }
 }
 
+/// 万象语法模型已不提供下载，只在装了的时候显示：先用黄色卡片提示可以移除，选了保留才显示开关。
 struct GrammarModelRow: View {
     @ObservedObject var store: ModelStore
+    /// 引导页的卡片不是表单行，自己留边距、画底色
+    var inForm = true
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("models.keepsGrammar") private var keeps = false
     @State private var confirmsRemoval = false
 
     var body: some View {
+        if inForm {
+            // 表单行不支持自定底色，画一块铺满整张卡片的：10 是分组表单行的内边距
+            row.background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(notice).padding(-10))
+        } else {
+            row.padding(.horizontal, 16).padding(.vertical, 10)
+                .background(notice, in: UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12))
+        }
+    }
+
+    private var notice: Color { keeps ? .clear : Color.yellow.opacity(colorScheme == .dark ? 0.16 : 0.24) }
+
+    private var row: some View {
         ModelRowLayout(store: store, target: ModelStore.grammarTarget, title: String(localized: "万象 LTS 简体中文"), detail: detail) {
             HStack(spacing: 8) {
-                if store.grammarInstalled {
+                if keeps {
                     Button {
                         confirmsRemoval = true
                     } label: {
@@ -506,8 +522,11 @@ struct GrammarModelRow: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                 } else {
-                    Button("从文件选择…") { pickGrammarFile() }
-                    Button("下载") { store.downloadGrammar() }
+                    Group {
+                        Button("保留") { keeps = true }
+                        Button("移除") { store.removeGrammar() }
+                    }
+                    .tint(colorScheme == .dark ? .yellow : Color(red: 0.55, green: 0.38, blue: 0))
                 }
             }
             .disabled(store.isBusy)
@@ -515,30 +534,14 @@ struct GrammarModelRow: View {
         .confirmationDialog("删除语法模型？", isPresented: $confirmsRemoval, titleVisibility: .visible) {
             Button("删除", role: .destructive) { store.removeGrammar() }
         } message: {
-            Text("再次使用时需要重新下载。")
+            Text("Suzu 不再提供这个模型的下载。")
         }
-    }
-
-    /// 已有万象语法模型文件（比如鼠须管目录里那份）时，选中它复制进来，不必重新下载。
-    private func pickGrammarFile() {
-        let panel = NSOpenPanel()
-        panel.title = String(localized: "选择万象语法模型")
-        panel.message = String(localized: "选择 wanxiang-lts-zh-hans.gram。文件会复制到 Suzu 的目录，原文件不变。")
-        panel.allowedContentTypes = [UTType(filenameExtension: "gram") ?? .data]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.directoryURL = store.grammarPickerDirectory
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        store.importGrammar(from: url)
     }
 
     private var detail: String {
-        if let size = store.grammarSize {
-            let text = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
-            return store.grammarEnabled ? String(localized: "\(text) · 已启用") : String(localized: "\(text) · 已停用")
-        }
-        let text = ByteCountFormatter.string(fromByteCount: ModelLibrary.grammarApproxSize, countStyle: .file)
-        return String(localized: "约 \(text) · 未下载")
+        let size = ByteCountFormatter.string(fromByteCount: store.grammarSize ?? 0, countStyle: .file)
+        let state = store.grammarEnabled ? String(localized: "\(size) · 已启用") : String(localized: "\(size) · 已停用")
+        return keeps ? state : state + "\n" + String(localized: "经过实验发现，万象对于 Suzu 来说已无收益，可安全移除。")
     }
 }
 

@@ -52,7 +52,9 @@ struct LatticeOptions {
 
 class Dictionary {   // 系统词与用户词合在一起的只读视图
 public:
-    Dictionary(const WordIndex & lex, const UserWords & user, ScoreOptions opt) : lex_(lex), user_(user), opt_(opt) {}
+    // phrases 是从连着上屏的几段拼出来的短语，与用户词一样参与查找，用户词里删掉的不出
+    Dictionary(const WordIndex & lex, const UserWords & user, ScoreOptions opt, const UserWords * phrases = nullptr)
+        : lex_(lex), user_(user), phrases_(phrases), opt_(opt) {}
     Lattice build(SyllableGraph graph, const LatticeOptions & opt = {}) const;
     float prior(uint32_t word) const;
     std::string code(const std::vector<uint16_t> & syllables) const;
@@ -67,6 +69,7 @@ private:
     void extend(Walk & w, WordIndex::Range r, bool in_user, float cost, float slip, Match match) const;
     const WordIndex & lex_;
     const UserWords & user_;
+    const UserWords * phrases_;
     ScoreOptions opt_;
 };
 

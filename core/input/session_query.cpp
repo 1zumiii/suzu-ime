@@ -19,7 +19,7 @@ SyllableGraph Session::graph(const std::string & code, uint32_t from) const {
 Session::Query Session::run(const std::string & code, uint32_t from, const std::string & context) const {
     Query q;
     const auto & opt = core_.opt_;
-    const Dictionary dict(*core_.lex_, core_.words_, opt.score);
+    const Dictionary dict = core_.dictionary();
     q.lattice = dict.build(graph(code, from));
     for (const auto & s : q.lattice.graph.latin) {
         WordGroup w;
@@ -105,6 +105,9 @@ void Session::place(std::vector<Candidate> & cands, std::vector<Extra> extras) c
     constexpr size_t kMoreShown = 3;
     size_t words = std::max(exact, tail);        // 最后一个覆盖全部编码的拼音词之后
     for (size_t i = words; i < full; i++) if (cands[i].kind != Kind::Sentence) words = i + 1;
+    constexpr size_t kLateAfter = 8;             // 同音的简拼可能有几百个，不必都排完
+    size_t late = std::max(exact, tail);
+    for (size_t i = 0, seen = 0; i < full && seen < kLateAfter; i++) if (cands[i].kind != Kind::Sentence && ++seen) late = std::max(late, i + 1);
     const std::vector<Candidate> pinyin = std::exchange(cands, {});
     size_t added = 0;
     const auto put = [&](auto && here) {
@@ -116,7 +119,7 @@ void Session::place(std::vector<Candidate> & cands, std::vector<Extra> extras) c
         for (auto & e : extras) {
             if (e.cand.text.empty() || !here(e)) continue;
             e.cand.end = upto();
-            e.cand.score = e.place == Extra::Place::Tail ? below : std::max(below, std::min(above, below + kLead));
+            e.cand.score = e.place == Extra::Place::Tail || e.place == Extra::Place::Late ? below : std::max(below, std::min(above, below + kLead));
             added++;
             cands.push_back(std::move(e.cand));
             e.cand.text.clear();
@@ -136,14 +139,15 @@ void Session::place(std::vector<Candidate> & cands, std::vector<Extra> extras) c
         if (i == exact) put([](const Extra & e) { return e.place == Extra::Place::Exact; });
         // 后面还有拼音词时先放几个，其余的让到它们后面
         size_t more = i == words ? extras.size() : kMoreShown;
-        if (i == std::max(exact, tail) || i == words) put([&](const Extra &) { return more && more--; });
+        if (i == std::max(exact, tail) || i == words) put([&](const Extra & e) { return e.place != Extra::Place::Late && more && more--; });
+        if (i == late) put([one = 1](const Extra & e) mutable { return e.place == Extra::Place::Late && one-- > 0; });
         if (i < pinyin.size()) cands.push_back(pinyin[i]);
     }
 }
 
 // 从起点到 end 的全部词，按分数排好；同样的文字只留分数最高的读音
 std::vector<Candidate> Session::words_at(const Lattice & lat, uint32_t end) const {
-    const Dictionary dict(*core_.lex_, core_.words_, core_.opt_.score);
+    const Dictionary dict = core_.dictionary();
     struct Item { double score; const WordGroup * group; const std::string * user; uint32_t word; };
     std::vector<Item> items;
     for (const auto & w : lat.out[lat.graph.start]) {
@@ -190,7 +194,7 @@ std::vector<Candidate> Session::words_at(const Lattice & lat, uint32_t end) cons
 std::optional<Candidate> Session::resolve(const std::string & text) const {
     const Lattice & lat = q_.lattice;
     if (text.empty() || lat.out.empty() || lat.graph.reach <= lat.graph.start) return std::nullopt;
-    const Dictionary dict(*core_.lex_, core_.words_, core_.opt_.score);
+    const Dictionary dict = core_.dictionary();
     struct Node { double score; uint32_t prev; const WordGroup * group; std::string text; };   // 走到（原码位置，文字长度）的最好走法
     std::map<std::pair<uint32_t, size_t>, Node> best;                                          // 按位置从小到大处理
     const uint32_t from = lat.graph.start;

@@ -33,7 +33,7 @@
 
 - 默认词库来自白霜拼音 [rime-frost](https://github.com/gaboolic/rime-frost)（GPL-3.0），随安装包分发。
 - 可选下载的词库，来源与许可证见 [dicts.json](dicts.json)。
-- 可选下载的万象语法模型来自 [rime-wanxiang-data](https://github.com/amzxyz/rime-wanxiang-data)（作者 amzxyz，CC BY 4.0），未作修改。
+- 3.1.0 及更早版本可选下载的万象语法模型（现已不再提供）来自 [rime-wanxiang-data](https://github.com/amzxyz/rime-wanxiang-data)（作者 amzxyz，CC BY 4.0），未作修改。
 
 ## 模型
 

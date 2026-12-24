@@ -10,8 +10,8 @@ import com.osfans.trime.suzu.ai.PleromaCore
 import androidx.annotation.StringRes
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.provider.OpenableColumns
+import androidx.core.content.edit
+import androidx.preference.PreferenceManager
 import com.osfans.trime.R
 import com.osfans.trime.receiver.RimeIntentReceiver
 import com.osfans.trime.data.base.DataManager
@@ -37,18 +37,17 @@ import kotlin.coroutines.coroutineContext
 
 /** 下载到用户目录的文件：先写 .part，可断点续传，校验 sha256 后才改成正式文件名 */
 /**
- * 不打进 APK 的可选资源。文件在就算启用：没有模型时 AI 不启动，没有语法模型时 Rime 不用它，
- * 所以取消下载或删除文件就等于关闭对应的功能。
+ * 不打进 APK 的可选资源。文件在就算启用，删除文件就等于关闭对应的功能。
+ * 万象语法模型不再提供下载，只管理已经装了的。
  */
-enum class SuzuAsset(@StringRes private val titleRes: Int, val fileNames: List<String>, val sizeMb: Long) {
-    Model(R.string.suzu_model_name, SuzuModels.BUILTIN.first().files.map { it.name }, SuzuModels.BUILTIN.first().sizeMb),
-    Grammar(R.string.suzu_grammar_short, listOf(GRAMMAR_FILE), 400),
+enum class SuzuAsset(@StringRes private val titleRes: Int, val fileNames: List<String>) {
+    Model(R.string.suzu_model_name, SuzuModels.BUILTIN.first().files.map { it.name }),
+    Grammar(R.string.suzu_grammar_short, listOf(GRAMMAR_FILE)),
     ;
 
     val title: String get() = appContext.getString(titleRes)
 }
 
-private const val MIN_GRAMMAR_BYTES = 1_048_576L
 private const val GRAMMAR_FILE = "wanxiang-lts-zh-hans.gram"
 private const val GRAMMAR_INFO = "wanxiang.grammar.json"
 // 关闭语法模型时写入用户目录的补丁（方案末尾以 suzu_grammar:/patch? 引用），打开时删除。
@@ -60,9 +59,7 @@ private const val GRAMMAR_OFF_PATCH = """patch:
   model_badge_filter/badge: ""
 """
 private const val GRAMMAR_PART_DIGEST = "$GRAMMAR_FILE.part.sha256"
-private const val GRAMMAR_REPO = "amzxyz/rime-wanxiang-data"
-private const val GRAMMAR_RELEASE_API = "https://api.github.com/repos/$GRAMMAR_REPO/releases/tags/LTS"
-private const val GRAMMAR_DOWNLOAD = "https://github.com/$GRAMMAR_REPO/releases/download/LTS/$GRAMMAR_FILE"
+private const val KEEPS_GRAMMAR = "suzu_keeps_grammar"
 private val SHA256_HEX = Regex("[0-9a-f]{64}")
 private const val MODEL_PATCH = "suzu_model.yaml"
 private const val MODEL_DOWNLOADS = ".suzu-model-downloads"
@@ -139,6 +136,13 @@ object SuzuAssets {
             .getOrDefault(false)
     }
 
+    fun grammarSizeMb(): Long = (userDir.resolve(GRAMMAR_FILE).length() + 500_000) / 1_000_000
+
+    /** 用户在提示里选了保留：不再提示，显示开关 */
+    var keepsGrammar: Boolean
+        get() = PreferenceManager.getDefaultSharedPreferences(appContext).getBoolean(KEEPS_GRAMMAR, false)
+        set(value) = PreferenceManager.getDefaultSharedPreferences(appContext).edit { putBoolean(KEEPS_GRAMMAR, value) }
+
     fun installedGrammarDescription(context: Context): String {
         val target = userDir.resolve(GRAMMAR_FILE)
         val info = runCatching { JSONObject(userDir.resolve(GRAMMAR_INFO).readText()) }.getOrNull()
@@ -160,23 +164,19 @@ object SuzuAssets {
 
     /** 在后台下载或切换已缓存模型，离开页面也继续。重复调用不会重复启动 */
     @Synchronized
-    fun start(asset: SuzuAsset, model: SuzuModel = SuzuModels.default) {
+    fun start(model: SuzuModel = SuzuModels.default) {
+        val asset = SuzuAsset.Model
         if (jobs[asset]?.isCompleted == false) return
         // 模型已装时只有换成另一个模型才切换或下载
-        if (isInstalled(asset) && (asset != SuzuAsset.Model || installedModelTitle() == model.title)) return
-        val selectedModel = model.takeIf { asset == SuzuAsset.Model }
-        val estimatedTotal = selectedModel?.files?.sumOf { it.size } ?: asset.sizeMb * 1_048_576
-        val cached = selectedModel != null && isModelCached(selectedModel)
+        if (isInstalled(asset) && installedModelTitle() == model.title) return
+        val estimatedTotal = model.files.sumOf { it.size }
+        val cached = isModelCached(model)
         if (!cached) {
-            set(asset, State.Downloading(0, estimatedTotal, selectedModel))
+            set(asset, State.Downloading(0, estimatedTotal, model))
         }
         jobs[asset] = scope.launch {
             runCatching {
-                when {
-                    selectedModel == null -> downloadGrammar()
-                    cached -> activateOrDownloadModel(selectedModel, estimatedTotal)
-                    else -> downloadModel(selectedModel, estimatedTotal)
-                }
+                if (cached) activateOrDownloadModel(model, estimatedTotal) else downloadModel(model, estimatedTotal)
                 requestDeploy()
             }.onSuccess {
                 set(asset, State.Idle)
@@ -224,89 +224,6 @@ object SuzuAssets {
         }
         coroutineContext.ensureActive()
         installModel(model, dir)
-    }
-
-    private suspend fun downloadGrammar() {
-        // 延迟竞速：先问 GitHub API，1 秒还没结果再加读 Suzu 镜像记下的大小和哈希；文件也会在 GitHub 下载失败时改从镜像取
-        val (digest, size, date) = ReleaseMirror.hedged(
-            listOf<() -> Triple<String, Long, String>>({ githubGrammar() }) +
-                ReleaseMirror.catalogUrls("grammar.json").map { url -> { mirroredGrammarFrom(url) } },
-        )
-        coroutineContext.ensureActive()
-        userDir.mkdirs()
-        val partDigest = userDir.resolve(GRAMMAR_PART_DIGEST)
-        if (!partDigest.isFile || partDigest.readText() != digest) {
-            val part = userDir.resolve("$GRAMMAR_FILE.part")
-            check(!part.exists() || part.delete()) { appContext.getString(R.string.suzu_file_save_failed) }
-            partDigest.writeText(digest)
-        }
-        val target = userDir.resolve(GRAMMAR_FILE)
-        set(SuzuAsset.Grammar, State.Downloading(0, size))
-        download(RemoteFile(GRAMMAR_FILE, GRAMMAR_DOWNLOAD, digest, size), target) { done ->
-            set(SuzuAsset.Grammar, State.Downloading(done, size))
-        }
-        writeGrammarInfo(target, "", date, digest)
-        partDigest.delete()
-    }
-
-    private fun mirroredGrammarFrom(url: String): Triple<String, Long, String> {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
-        }
-        val o = try {
-            check(conn.responseCode == HttpURLConnection.HTTP_OK)
-            conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
-        } finally {
-            conn.disconnect()
-        }
-        val digest = o.optString("sha256")
-        val size = o.optLong("size")
-        check(o.optString("name") == GRAMMAR_FILE && SHA256_HEX.matches(digest) && size >= MIN_GRAMMAR_BYTES)
-        return Triple(digest, size, o.optString("updated_at").take(10))
-    }
-
-    /** 摘要、大小、更新日期 */
-    private fun githubGrammar(): Triple<String, Long, String> {
-        val conn = (URL(GRAMMAR_RELEASE_API).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "Suzu-IME")
-        }
-        val release = try {
-            val code = conn.responseCode
-            check(code == HttpURLConnection.HTTP_OK) { appContext.getString(R.string.suzu_download_http_error, code) }
-            conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
-        } finally {
-            conn.disconnect()
-        }
-        val assets = release.optJSONArray("assets")
-        val asset = (0 until (assets?.length() ?: 0)).mapNotNull { assets?.optJSONObject(it) }
-            .firstOrNull { it.optString("name") == GRAMMAR_FILE && it.optString("browser_download_url") == GRAMMAR_DOWNLOAD }
-        val checksum = asset?.optString("digest").orEmpty()
-        val digest = checksum.removePrefix("sha256:")
-        val size = asset?.optLong("size") ?: 0
-        check(checksum.startsWith("sha256:") && SHA256_HEX.matches(digest) && size >= MIN_GRAMMAR_BYTES) {
-            appContext.getString(R.string.suzu_grammar_metadata_unavailable)
-        }
-        return Triple(digest, size, asset?.optString("updated_at").orEmpty().take(10))
-    }
-
-    private fun writeGrammarInfo(target: File, name: String, date: String, digest: String) {
-        // 刚下载或导入的模型默认打开
-        userDir.resolve(GRAMMAR_PATCH).delete()
-        runCatching {
-            userDir.resolve(GRAMMAR_INFO).writeText(
-                JSONObject()
-                    .put("name", name)
-                    .put("date", date)
-                    .put("sha256", digest)
-                    .put("size", target.length())
-                    .put("modified", target.lastModified())
-                    .toString(),
-            )
-        }.onFailure { Timber.w(it, "Failed to save grammar model information") }
     }
 
     private fun moveFile(src: File, dst: File): Boolean {
@@ -389,60 +306,6 @@ object SuzuAssets {
             runCatching { userDir.resolve("suzu.name").readLines().firstOrNull()?.trim() }.getOrNull()?.ifBlank { null }
         }
 
-    /** 用用户自己下载的语法模型：检查扩展名和大小，不校验 sha256，因为可能是作者更新过的版本 */
-    @Synchronized
-    fun importGrammar(uri: Uri) {
-        val asset = SuzuAsset.Grammar
-        if (jobs[asset]?.isCompleted == false) return
-        jobs[asset] = scope.launch {
-            val resolver = appContext.contentResolver
-            val target = userDir.resolve(GRAMMAR_FILE)
-            val part = userDir.resolve("$GRAMMAR_FILE.import")
-            runCatching {
-                val (name, size) = resolver.query(uri, null, null, null, null)?.use { c ->
-                    check(c.moveToFirst()) { appContext.getString(R.string.suzu_file_unreadable) }
-                    // 有的云盘、文件管理器不给 SIZE 或给 0：这时不预先判断大小，复制完再按实际长度检查
-                    val sizeCol = c.getColumnIndex(OpenableColumns.SIZE)
-                    c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) to
-                        (if (sizeCol >= 0 && !c.isNull(sizeCol)) c.getLong(sizeCol) else 0L)
-                } ?: error(appContext.getString(R.string.suzu_file_unreadable))
-                check(name.endsWith(".gram")) { appContext.getString(R.string.suzu_grammar_file_required) }
-                check(size <= 0 || size >= MIN_GRAMMAR_BYTES) { appContext.getString(R.string.suzu_grammar_file_too_small) }
-                userDir.mkdirs()
-                set(asset, State.Downloading(0, size))
-                resolver.openInputStream(uri)!!.use { input ->
-                    part.outputStream().use { out ->
-                        val buf = ByteArray(64 * 1024)
-                        var done = 0L
-                        var reported = 0L
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            done += n
-                            if (done - reported >= 1048576) {
-                                set(asset, State.Downloading(done, size))
-                                reported = done
-                            }
-                        }
-                    }
-                }
-                check(part.length() >= MIN_GRAMMAR_BYTES) { appContext.getString(R.string.suzu_grammar_file_too_small) }
-                val digest = sha256(part)
-                coroutineContext.ensureActive()
-                check(part.renameTo(target)) { appContext.getString(R.string.suzu_file_save_failed) }
-                writeGrammarInfo(target, name, "", digest)
-                requestDeploy()
-            }.onSuccess {
-                set(asset, State.Idle)
-            }.onFailure {
-                part.delete()
-                set(asset, if (it is kotlinx.coroutines.CancellationException) State.Idle else State.Failed(it.message ?: it.toString()))
-            }
-        }
-    }
-
     @Synchronized
     fun cancel(asset: SuzuAsset) {
         jobs[asset]?.cancel()
@@ -459,12 +322,11 @@ object SuzuAssets {
             val bytes = dir.walk().filter { it.isFile }.sumOf { it.length() }
             if (bytes > 0) out += Leftover(SuzuModels.byId(dir.name)?.title ?: dir.name, bytes, listOf(dir))
         }
-        if (state(SuzuAsset.Grammar) !is State.Downloading) {
-            val parts = listOf(userDir.resolve("$GRAMMAR_FILE.part"), userDir.resolve("$GRAMMAR_FILE.import"), userDir.resolve(GRAMMAR_PART_DIGEST))
-                .filter { it.isFile }
-            val bytes = parts.sumOf { it.length() }
-            if (bytes > 0) out += Leftover(appContext.getString(R.string.suzu_grammar_title), bytes, parts)
-        }
+        // 旧版没下完的语法模型
+        val parts = listOf(userDir.resolve("$GRAMMAR_FILE.part"), userDir.resolve("$GRAMMAR_FILE.import"), userDir.resolve(GRAMMAR_PART_DIGEST))
+            .filter { it.isFile }
+        val bytes = parts.sumOf { it.length() }
+        if (bytes > 0) out += Leftover(appContext.getString(R.string.suzu_grammar_title), bytes, parts)
         return out
     }
 
@@ -507,7 +369,6 @@ object SuzuAssets {
             userDir.resolve(GRAMMAR_INFO).delete()
             userDir.resolve(GRAMMAR_PART_DIGEST).delete()
             userDir.resolve("$GRAMMAR_FILE.import").delete()
-            // 删掉模型时开关也复位，以后重新下载就是开着的
             userDir.resolve(GRAMMAR_PATCH).delete()
         }
         _revision.update { it + 1 }

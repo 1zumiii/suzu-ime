@@ -32,8 +32,8 @@ final class ModelStore: ObservableObject {
     private let library: ModelLibrary
     var userDataDir: URL { library.userDataDir }
 
-    init(userDataDir: URL, rimeDir: URL? = nil) {
-        library = ModelLibrary(userDataDir: userDataDir, rimeDir: rimeDir)
+    init(userDataDir: URL) {
+        library = ModelLibrary(userDataDir: userDataDir)
         do {
             models = try ModelLibrary.loadCatalog()
             catalogError = nil
@@ -119,11 +119,6 @@ final class ModelStore: ObservableObject {
     }
 
     var grammarInstalled: Bool { grammarSize != nil }
-    /// 选择语法模型文件时先打开的目录：鼠须管目录存在就从那里开始。
-    var grammarPickerDirectory: URL? {
-        guard let rimeDir = library.rimeDir, FileManager.default.fileExists(atPath: rimeDir.path) else { return nil }
-        return rimeDir
-    }
 
     func use(_ model: CatalogModel) {
         if legacyModelID == model.id && !cached.contains(model.id) {
@@ -149,15 +144,6 @@ final class ModelStore: ObservableObject {
         }
     }
 
-    func downloadGrammar() {
-        let library = library
-        start(title: String(localized: "万象语法模型"), target: Self.grammarTarget, downloading: true) { progress in
-            try await library.prepareGrammar(progress: progress)
-        } finish: { store in
-            store.didChangeGrammar(String(localized: "已下载并启用语法模型。"))
-        }
-    }
-
     func setGrammarEnabled(_ enabled: Bool) {
         guard !isBusy else { return }
         grammarChange(enabled ? String(localized: "已启用语法模型。") : String(localized: "已停用语法模型。")) {
@@ -169,16 +155,6 @@ final class ModelStore: ObservableObject {
         guard !isBusy else { return }
         grammarChange(String(localized: "已删除语法模型。")) {
             try library.removeGrammar()
-        }
-    }
-
-    func importGrammar(from url: URL) {
-        let library = library
-        start(title: String(localized: "万象语法模型"), target: Self.grammarTarget, downloading: false) { _ in
-            try library.importGrammar(from: url)
-            try library.setGrammarEnabled(true)
-        } finish: { store in
-            store.didChangeGrammar(String(localized: "已复制并启用语法模型。"))
         }
     }
 

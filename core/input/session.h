@@ -91,7 +91,8 @@ struct Candidate {
 struct Extra {
     // Front：最前。Exact：在一字不差的拼音词之后、整句之前；用过的提到没用过的拼音词之前。
     // Tail：在词与通顺的整句之后、勉强拼出的整句之前；用过的与 Exact 相同，但不越过一字不差的拼音词
-    enum class Place { Front, Exact, Tail };
+    // Late：只对上了拼音部分的中英混合词（zhin → 智能 ABC）。让到打出来的拼音词之后，只留一个
+    enum class Place { Front, Exact, Tail, Late };
     Candidate cand;
     Place place = Place::Front;
 };
@@ -136,6 +137,7 @@ struct Options {
     float extra_more_score = -14.f;       // 同上，还没打完的英文词
     // 每次查询开始时调用，返回“是否已超时”的判断；为空表示不限时
     std::function<std::function<bool()>()> deadline;
+    std::function<int64_t()> clock;       // 毫秒，只用来比先后两次上屏隔了多久；为空时用系统的单调时钟
 };
 
 class Core {
@@ -143,6 +145,7 @@ public:
     Core(std::shared_ptr<const WordIndex> lex, std::shared_ptr<const Spelling> spelling, Options opt = {});
 
     UserWords & words() { return words_; }
+    UserWords & phrases() { return phrases_; }   // 拼出来的短语，只存在本机
     SpellingHabits & habits() { return habits_; }
     void set_scorer(std::shared_ptr<PathScorer> s) { scorer_ = std::move(s); }   // 下一次查询起生效
     const WordIndex & lexicon() const { return *lex_; }
@@ -158,16 +161,22 @@ private:
         std::vector<WordKey> parts;
         UserWords::Undo undo;
         Typed typed;
+        uint64_t after = 0;              // 紧接着哪一次上屏；0 表示不接
+        UserWords::Undo phrases, joined; // 与前面几段拼成的：新短语、词库里本来就有的词
     };
     uint64_t record(WordKey word, std::vector<WordKey> parts, Typed typed);
+    void assemble(Commit & c);       // 与紧挨着的前几段拼成短语
+    bool in_lexicon(const WordKey & k) const;
+    Dictionary dictionary() const { return {*lex_, words_, opt_.score, &phrases_}; }
     void undo(uint64_t commit_id);
+    int64_t now() const;
 
     std::shared_ptr<const WordIndex> lex_;
     std::shared_ptr<const Spelling> spelling_;
     std::shared_ptr<PathScorer> scorer_;
     std::string extra_keys_;
     Options opt_;
-    UserWords words_;
+    UserWords words_, phrases_;
     SpellingHabits habits_;
     std::map<uint64_t, Commit> commits_;     // 只留最近若干次
     uint64_t next_commit_, next_query_ = 0;
@@ -237,6 +246,7 @@ public:
     // 关掉后上屏的词都不学习（密码框、无痕窗口）。以上屏那一刻为准，与回执何时到无关
     void set_learning(bool on);
     void rekey() { if (raw_.empty()) query(); }      // 归输入法的键变了：换一个版本号
+    void break_run() { run_ = {}; }                  // 光标动过或文字改过：之后上屏的不与前面的拼成短语
 
 private:
     struct Picked { Candidate cand; uint32_t begin; };
@@ -297,6 +307,7 @@ private:
     bool paged_ = false;                  // 这批候选翻过页
     bool just_picked_ = false;            // 上一个操作是选词：退格先撤销它
     uint64_t undoable_ = 0;               // 刚上屏的提交号；按过别的键后清零
+    struct Run { uint64_t id = 0; int64_t at = 0; } run_;   // 上一次上屏的提交号与时刻
 
     uint64_t query_ = 0;
     Query q_;

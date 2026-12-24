@@ -41,6 +41,12 @@ public:
 
     // whole 是整次上屏的词；parts 是它的各段，多字的段略微加热
     Undo learn(const WordKey & whole, const std::vector<WordKey> & parts);
+    // 只留最近见过的 keep 条。多出一成才整理一次，免得每次上屏都重写文件
+    void trim(size_t keep);
+    void set_floor(double w) { floor_ = w; }     // 再久没用，权重也不低于它
+    // 标成已删除，没有这条时补一条
+    void ban(const WordKey & key);
+    const Record * find(const WordKey & key) const { const auto it = words_.find(key); return it == words_.end() ? nullptr : &it->second; }
     void revert(const Undo & u);
     // 删除与恢复都让次数的绝对值加一，这样合并时较新的一次说了算。没有这条或已删除时返回 false
     bool forget(const WordKey & key);
@@ -66,6 +72,7 @@ public:
 
 private:
     double weight(const Record & r) const;
+    double floor_ = -1e9;
     Record touch(const WordKey & key, int commits, Undo * u);
     void put(const WordKey & key, const Record & r);
     void erase(const WordKey & key);

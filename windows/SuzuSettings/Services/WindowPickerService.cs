@@ -20,9 +20,6 @@ public sealed class WindowPickerService : IPickerService
     public Task<string?> PickModelFileAsync() =>
         OpenAsync("选择模型", "model", ("GGUF 模型", new[] { ".gguf" }), ("所有文件", new[] { "*" }));
 
-    public Task<string?> PickGrammarFileAsync() =>
-        OpenAsync("选择语法模型", "grammar", ("语法模型", new[] { ".gram" }), ("所有文件", new[] { "*" }));
-
     public Task<string?> PickDictFileAsync() =>
         OpenAsync("导入词库", "dict", ("词库文件", new[] { ".yaml", ".scel", ".txt" }));
 

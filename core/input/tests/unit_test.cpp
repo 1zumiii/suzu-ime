@@ -547,6 +547,7 @@ void test_extras() {   // 拼音之外的候选：位置、学习、辅码、上
             add("短语", Extra::Place::Front, Candidate::Kind::Symbol, "");
         }
         if (code == "nih") add("nihil", Extra::Place::Tail, Candidate::Kind::Table, "");
+        if (code == "xiangq") for (const char * t : {"想去 A", "想去 B"}) add(t, Extra::Place::Late, Candidate::Kind::TableMore, "");
         return v;
     };
     Core core(lexicon(), pinyin(), o);
@@ -559,6 +560,15 @@ void test_extras() {   // 拼音之外的候选：位置、学习、辅码、上
     };
     type(s, "nihao");
     CHECK(at("短语") == 0 && at("你好") == 1 && at("Nihao") == 2 && at("nihaos") == 3);
+    s.key(kEscape, 0);
+    type(s, "xiangq");                                                 // 混合词的英文还没打到：在拼音词之后，只留一个
+    {
+        const auto v = s.list(0, 200);
+        const auto of = [&](const char * t) { return std::find_if(v.begin(), v.end(), [&](const auto & c) { return c.first == t; }) - v.begin(); };
+        CHECK(of("想去") == 0 && of("想去 A") > 0 && of("想去 A") < static_cast<std::ptrdiff_t>(v.size()) && of("想去 B") == static_cast<std::ptrdiff_t>(v.size()));
+    }
+    s.key(kEscape, 0);
+    type(s, "nihao");
     Output r = s.select(s.view().view.page_token, 2);
     CHECK(r.commit == "Nihao");
     core.receipt(r.commit_id, true);
