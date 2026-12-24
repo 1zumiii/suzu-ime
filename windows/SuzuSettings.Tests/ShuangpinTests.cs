@@ -114,6 +114,40 @@ public sealed class ShuangpinTests : IDisposable
     }
 
     [Fact]
+    public async Task Guide_picks_the_scheme_and_saves_it()
+    {
+        ServerReports(0);
+        var input = await LoadAsync(0);
+        var vm = new SetupGuideViewModel(null, () => true, () => true, input: input);
+        Assert.True(vm.IsSchemeStep);
+        Assert.True(vm is { HasScheme: true, SchemeDone: true, UseFullPinyin: true, UseShuangpin: false, SchemeIndex: -1 });
+        Assert.Equal("全拼", vm.SchemeRailStatus);
+
+        vm.SetPinyinMode(true);
+        Assert.True(vm is { UseFullPinyin: false, UseShuangpin: true, SchemeIndex: 0 });
+        vm.SchemeIndex = 2;
+        Assert.Equal("微软双拼", vm.SchemeRailStatus);
+        vm.SchemeIndex = -1;   // 下拉框换列表时的短暂取值，不当成选择
+        Assert.Equal(3, input.ShuangpinField!.SelectedIndex);
+        await input.PendingSave;
+        Assert.Equal(3L, _service.SavedChanges!["suzu_shuangpin/scheme"]);
+
+        vm.SetPinyinMode(false);
+        Assert.True(vm.UseFullPinyin);
+        vm.SetPinyinMode(true);
+        Assert.Equal(2, vm.SchemeIndex);   // 恢复上次的方案
+        await input.PendingSave;
+
+        _service.SettingsSaveResult = new(false, "只读会话", new());   // 主窗口的提示被对话框挡住，引导里也要看得到
+        vm.SetPinyinMode(false);
+        await input.PendingSave;
+        Assert.Equal("只读会话", vm.SchemeError);
+        vm.Detach();
+        ServerReports(0);
+        await input.ShuangpinWatch;
+    }
+
+    [Fact]
     public async Task Raw_preedit_card_is_shown_only_for_shuangpin()
     {
         ServerReports(0);

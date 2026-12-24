@@ -25,10 +25,14 @@ public class SetupGuideTests
         SetupGuideViewModel vm = Create();
 
         Assert.True(vm.IsInputStep);
-        Assert.Equal("第 1 步，共 2 步", vm.StepCaption);
+        Assert.Equal("第 1 步，共 3 步", vm.StepCaption);
         Assert.Equal("继续", vm.PrimaryButtonText);
         Assert.Equal("", vm.SecondaryButtonText);   // 第一步不显示“上一步”
         Assert.Equal("必需", vm.InputRailStatus);
+
+        Assert.True(vm.Advance());
+        Assert.True(vm.IsSchemeStep);
+        Assert.Equal("继续", vm.PrimaryButtonText);
 
         Assert.True(vm.Advance());
         Assert.True(vm.IsModelStep);
@@ -37,16 +41,18 @@ public class SetupGuideTests
         Assert.False(vm.Advance());   // 最后一步：主按钮关闭对话框
 
         vm.Back();
+        Assert.True(vm.IsSchemeStep);
+        vm.Back();
         Assert.True(vm.IsInputStep);
     }
 
     [Fact]
-    public void Already_listed_opens_on_inference_mode()
+    public void Already_listed_opens_on_input_scheme()
     {
-        _listed = true;
+        _listed = true;   // 全新安装时安装程序已经添加好
         SetupGuideViewModel vm = Create();
 
-        Assert.True(vm.IsModelStep);
+        Assert.True(vm.IsSchemeStep);
         Assert.Equal("已添加", vm.InputRailStatus);
     }
 
@@ -65,7 +71,7 @@ public class SetupGuideTests
         Assert.Equal(2, _addCalls);
         Assert.True(vm.InputListed);
         Assert.False(vm.HasAddError);
-        Assert.True(vm.IsModelStep);
+        Assert.True(vm.IsSchemeStep);
     }
 
     [Fact]
@@ -76,7 +82,7 @@ public class SetupGuideTests
         await vm.PollAsync();
 
         Assert.True(vm.InputListed);
-        Assert.True(vm.IsModelStep);
+        Assert.True(vm.IsSchemeStep);
     }
 
     [Fact]

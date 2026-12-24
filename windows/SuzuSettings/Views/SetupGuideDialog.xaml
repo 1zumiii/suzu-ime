@@ -14,7 +14,7 @@
     <!--
       布局与 Mac 的 SetupGuideView 对齐：左侧欢迎语和步骤栏（每步显示必需/可选/已完成），
       右侧“第 N 步”、大标题、说明和本步的卡片。按钮用系统对话框的按钮行：继续/完成、上一步、稍后设置。
-      Windows 只有两步：添加输入法、选择推理模式（Mac 的辅助功能步骤 Windows 不需要）。
+      Windows 有三步：添加输入法、选择输入方案、选择推理模式（Mac 的辅助功能步骤 Windows 不需要）。
     -->
     <ContentDialog.Resources>
         <x:Double x:Key="ContentDialogMaxWidth">880</x:Double>
@@ -115,6 +115,41 @@
                     <!-- 第 2 步 -->
                     <Button Style="{StaticResource GuideStepButtonStyle}"
                             Command="{x:Bind ViewModel.GoToStepCommand}" CommandParameter="1"
+                            AutomationProperties.Name="{x:Bind ViewModel.SchemeStepName, Mode=OneWay}">
+                        <Grid>
+                            <Border CornerRadius="6" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.14"
+                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSchemeStep), Mode=OneWay}" />
+                            <Grid Padding="8,8,10,8" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid Width="24" Height="24" VerticalAlignment="Center">
+                                    <Ellipse Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                             Visibility="{x:Bind ui:GuideVisuals.Filled(ViewModel.IsSchemeStep, ViewModel.SchemeDone), Mode=OneWay}" />
+                                    <Ellipse Stroke="{ThemeResource ControlStrongStrokeColorDefaultBrush}" StrokeThickness="1.5"
+                                             Visibility="{x:Bind ui:GuideVisuals.Hollow(ViewModel.IsSchemeStep, ViewModel.SchemeDone), Mode=OneWay}" />
+                                    <FontIcon Glyph="&#xE73E;" FontSize="12" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                              Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SchemeDone), Mode=OneWay}" />
+                                    <TextBlock Text="2" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                               Visibility="{x:Bind ui:GuideVisuals.CurrentNumber(ViewModel.IsSchemeStep, ViewModel.SchemeDone), Mode=OneWay}" />
+                                    <TextBlock Text="2" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               Visibility="{x:Bind ui:GuideVisuals.Hollow(ViewModel.IsSchemeStep, ViewModel.SchemeDone), Mode=OneWay}" />
+                                </Grid>
+                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                    <TextBlock Text="输入方案" Style="{StaticResource StepLabelStyle}"
+                                               FontWeight="{x:Bind ui:GuideVisuals.Weight(ViewModel.IsSchemeStep), Mode=OneWay}" />
+                                    <TextBlock Text="{x:Bind ViewModel.SchemeRailStatus, Mode=OneWay}" Style="{StaticResource StepStatusStyle}" />
+                                </StackPanel>
+                            </Grid>
+                        </Grid>
+                    </Button>
+
+                    <!-- 第 3 步 -->
+                    <Button Style="{StaticResource GuideStepButtonStyle}"
+                            Command="{x:Bind ViewModel.GoToStepCommand}" CommandParameter="2"
                             AutomationProperties.Name="{x:Bind ViewModel.ModelStepName, Mode=OneWay}">
                         <Grid>
                             <Border CornerRadius="6" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.14"
@@ -131,10 +166,10 @@
                                              Visibility="{x:Bind ui:GuideVisuals.Hollow(ViewModel.IsModelStep, ViewModel.ModelReady), Mode=OneWay}" />
                                     <FontIcon Glyph="&#xE73E;" FontSize="12" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
                                               Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ModelReady), Mode=OneWay}" />
-                                    <TextBlock Text="2" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    <TextBlock Text="3" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
                                                Visibility="{x:Bind ui:GuideVisuals.CurrentNumber(ViewModel.IsModelStep, ViewModel.ModelReady), Mode=OneWay}" />
-                                    <TextBlock Text="2" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    <TextBlock Text="3" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                Visibility="{x:Bind ui:GuideVisuals.Hollow(ViewModel.IsModelStep, ViewModel.ModelReady), Mode=OneWay}" />
                                 </Grid>
@@ -225,7 +260,50 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- 第 2 步：推理模式 -->
+                    <!-- 第 2 步：输入方案。全拼、双拼二选一，选了双拼再选具体方案 -->
+                    <StackPanel Spacing="12" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSchemeStep), Mode=OneWay}">
+                        <Border Style="{StaticResource SettingsCardStyle}" Padding="0"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasScheme), Mode=OneWay}">
+                            <StackPanel>
+                                <Border Padding="16,14">
+                                    <RadioButton GroupName="GuidePinyinMode" Padding="12,0,0,0" MinHeight="0"
+                                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+                                                 AutomationProperties.Name="全拼"
+                                                 IsChecked="{x:Bind ViewModel.UseFullPinyin, Mode=OneWay}" Checked="OnFullPinyinChecked">
+                                        <StackPanel>
+                                            <TextBlock Text="全拼" Style="{StaticResource CardTitleStyle}" />
+                                            <TextBlock Text="{x:Bind ViewModel.FullPinyinDetail, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </RadioButton>
+                                </Border>
+                                <Border Style="{StaticResource RowDividerStyle}" />
+                                <Grid Padding="16,14" ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <RadioButton GroupName="GuidePinyinMode" Padding="12,0,0,0" MinHeight="0"
+                                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+                                                 AutomationProperties.Name="双拼"
+                                                 IsChecked="{x:Bind ViewModel.UseShuangpin, Mode=OneWay}" Checked="OnShuangpinChecked">
+                                        <StackPanel>
+                                            <TextBlock Text="双拼" Style="{StaticResource CardTitleStyle}" />
+                                            <TextBlock Text="{x:Bind ViewModel.ShuangpinDetail, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </RadioButton>
+                                    <ComboBox Grid.Column="1" MinWidth="150" VerticalAlignment="Center" AutomationProperties.Name="双拼方案"
+                                              ItemsSource="{x:Bind ViewModel.SchemeChoices, Mode=OneWay}"
+                                              SelectedIndex="{x:Bind ViewModel.SchemeIndex, Mode=TwoWay}"
+                                              Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.UseShuangpin), Mode=OneWay}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="{x:Bind ViewModel.SchemeError, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                   Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasSchemeError), Mode=OneWay}" />
+                    </StackPanel>
+
+                    <!-- 第 3 步：推理模式 -->
                     <StackPanel Spacing="12" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsModelStep), Mode=OneWay}">
                         <Border Style="{StaticResource SettingsCardStyle}" Padding="0">
                             <StackPanel>

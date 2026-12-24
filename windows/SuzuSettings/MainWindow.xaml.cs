@@ -371,10 +371,12 @@ public sealed partial class MainWindow : Window
         {
             // 启动时（安装后 --page guide、升级后自动弹出）窗口刚激活，界面还没加载，XamlRoot 为空：等加载完再开
             XamlRoot root = await LoadedXamlRootAsync();
-            // 推理模式那一步借用“模型”页的视图模型：先读一遍模型和组合，不等读完就打开对话框
+            // 推理模式、输入方案借用“模型”页和“输入功能”页的视图模型：先读一遍，不等读完就打开对话框
             var models = ViewModel.PageFor("models") as ModelsViewModel;
             if (models != null) _ = models.ActivateAsync(CancellationToken.None);
-            var guide = new SetupGuideDialog(root, models, startStep);
+            var input = ViewModel.PageFor("features") as DynamicSettingsViewModel;
+            if (input != null) _ = input.ActivateAsync(CancellationToken.None);
+            var guide = new SetupGuideDialog(root, models, input, startStep);
             _guideState.MarkShown();
             await AppDialog.ShowAsync(guide, queue: true);
             if (guide.OpenModels) SelectPage("models");

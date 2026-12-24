@@ -84,7 +84,7 @@ public sealed partial class AppearanceViewModel
 
     public string ElementNote => SelectedElement switch
     {
-        CanvasElement.Marker => "◇ 表示 Suzu 模型参与，❖ 表示万象语法模型参与。",
+        CanvasElement.Marker => "◈ 表示 Suzu 模型参与，❖ 表示万象语法模型参与。",
         CanvasElement.AiBadge when ShowAiBadge && !ShowPreedit => "需先显示拼音串。",
         CanvasElement.Preedit when !ShowPreedit => "关闭后拼音只在输入处显示。",
         _ => "",

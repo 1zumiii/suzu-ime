@@ -8,56 +8,74 @@ namespace SuzuSettings.ViewModels;
 
 /// <summary>
 /// 使用引导（首次安装后打开，或从导航栏“使用引导”打开）。步骤、文案与 Mac 的 SetupGuideView 对齐：
-/// 添加输入法 → 选择推理模式。Mac 的“辅助功能”步骤 Windows 不需要：TSF 直接提供光标前的文字。
-/// 推理模式借用“模型”页的视图模型，选择、下载和启用的逻辑与模型页是同一份。
+/// 添加输入法 → 选择输入方案 → 选择推理模式。Mac 的“辅助功能”步骤 Windows 不需要：TSF 直接提供光标前的文字。
+/// 输入方案、推理模式分别借用“输入功能”页和“模型”页的视图模型，读写、下载和启用的逻辑与设置页是同一份。
 /// </summary>
 public sealed partial class SetupGuideViewModel : ObservableObject
 {
     public const int InputStep = 0;
-    public const int ModelStep = 1;
-    private const int StepCount = 2;
+    public const int SchemeStep = 1;
+    public const int ModelStep = 2;
+    private const int StepCount = 3;
 
     private readonly Func<bool> _isListed;
     private readonly Func<bool> _addSuzu;
     private List<PleromaPreset> _presets = new();
 
-    /// <param name="startStep">从哪一步开始；不给时没添加输入法从第 1 步开始，已添加（重新打开引导）直接到推理模式，同 Mac。
+    /// <param name="startStep">从哪一步开始；不给时没添加输入法从第 1 步开始；已添加（安装程序会自动添加）从输入方案开始。
     /// 升级后自动弹出时给 <see cref="ModelStep"/>，只介绍推理模式。</param>
-    public SetupGuideViewModel(ModelsViewModel? models, Func<bool>? isListed = null, Func<bool>? addSuzu = null, int? startStep = null)
+    public SetupGuideViewModel(ModelsViewModel? models, Func<bool>? isListed = null, Func<bool>? addSuzu = null, int? startStep = null,
+        DynamicSettingsViewModel? input = null)
     {
         Models = models;
+        Input = input;
         _isListed = isListed ?? InputMethodList.IsSuzuListed;
         _addSuzu = addSuzu ?? InputMethodList.TryAddSuzu;
         _inputListed = _isListed();
-        _stepIndex = startStep ?? (_inputListed ? ModelStep : InputStep);
+        _stepIndex = startStep ?? (_inputListed ? SchemeStep : InputStep);
         // 同 Mac：默认展示联合推理（引导页要介绍新功能），只是展示，点“使用”才生效
         _useSyzygy = HasPleroma;
         if (models != null) models.PropertyChanged += OnModelsChanged;
         RefreshModels();
+        if (input != null) input.PropertyChanged += OnInputChanged;
+        RefreshScheme();
     }
 
     public ModelsViewModel? Models { get; }
+
+    /// <summary>“输入功能”页的视图模型，拼音方式在里面。</summary>
+    public DynamicSettingsViewModel? Input { get; }
 
     public bool HasPleroma => Models?.HasPleroma == true;
 
     // ---- 步骤
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsInputStep), nameof(IsModelStep), nameof(StepCaption), nameof(StepTitle),
+    [NotifyPropertyChangedFor(nameof(IsInputStep), nameof(IsSchemeStep), nameof(IsModelStep), nameof(StepCaption), nameof(StepTitle),
         nameof(StepSummary), nameof(PrimaryButtonText), nameof(SecondaryButtonText))]
     private int _stepIndex;
 
     public bool IsInputStep => StepIndex == InputStep;
 
+    public bool IsSchemeStep => StepIndex == SchemeStep;
+
     public bool IsModelStep => StepIndex == ModelStep;
 
     public string StepCaption => $"第 {StepIndex + 1} 步，共 {StepCount} 步";
 
-    public string StepTitle => IsInputStep ? "把 Suzu 添加到输入法" : "选择推理模式";
+    public string StepTitle => StepIndex switch
+    {
+        InputStep => "把 Suzu 添加到输入法",
+        SchemeStep => "选择输入方案",
+        _ => "选择推理模式",
+    };
 
-    public string StepSummary => IsInputStep
-        ? "添加后，按 Win + 空格就能切换到 Suzu。"
-        : "模型都在本机运行，不下载也能输入。";
+    public string StepSummary => StepIndex switch
+    {
+        InputStep => "添加后，按 Win + 空格就能切换到 Suzu。",
+        SchemeStep => "之后也可以在设置的“输入功能”页更改。",
+        _ => "模型都在本机运行，不下载也能输入。",
+    };
 
     public string PrimaryButtonText => StepIndex == StepCount - 1 ? "完成" : "继续";
 
@@ -83,7 +101,7 @@ public sealed partial class SetupGuideViewModel : ObservableObject
     // ---- 第 1 步：添加输入法
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(InputStatusText), nameof(InputRailStatus), nameof(InputNotListed), nameof(InputStepName))]
+    [NotifyPropertyChangedFor(nameof(InputStatusText), nameof(InputRailStatus), nameof(InputNotListed), nameof(InputStepName), nameof(SchemeDone))]
     private bool _inputListed;
 
     public bool InputNotListed => !InputListed;
@@ -117,17 +135,87 @@ public sealed partial class SetupGuideViewModel : ObservableObject
     {
         if (value) AddError = "";
         // 用户刚添加好（在这里或在系统设置里）：进入下一步，同 Mac
-        if (value && IsInputStep) StepIndex = ModelStep;
+        if (value && IsInputStep) StepIndex = SchemeStep;
     }
 
     /// <summary>对话框开着时定时调用：用户可能在系统设置里添加或移除，模型也可能在下载。</summary>
     public async Task PollAsync()
     {
         InputListed = _isListed();
+        // 刚装好时服务可能还没启动，没读到设置就再读一次
+        if (Input is { ShuangpinField: null, IsLoading: false }) await Input.ActivateAsync(CancellationToken.None);
         if (Models != null) await Models.PollAsync();
     }
 
-    // ---- 第 2 步：推理模式
+    // ---- 第 2 步：输入方案。点选后立即保存
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SchemeDone))]
+    private bool _hasScheme;
+
+    /// <summary>默认全拼，添加输入法后就能用。</summary>
+    public bool SchemeDone => InputListed && HasScheme;
+
+    [ObservableProperty]
+    private bool _useFullPinyin;
+
+    [ObservableProperty]
+    private bool _useShuangpin;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SchemeStepName))]
+    private string _schemeRailStatus = "可选";
+
+    public string SchemeStepName => $"第 2 步，输入方案，{SchemeRailStatus}";
+
+    [ObservableProperty]
+    private string _fullPinyinDetail = "";
+
+    [ObservableProperty]
+    private string _shuangpinDetail = "";
+
+    [ObservableProperty]
+    private IReadOnlyList<string> _schemeChoices = Array.Empty<string>();
+
+    /// <summary><see cref="SchemeChoices"/> 里的下标；全拼时为 -1。</summary>
+    [ObservableProperty]
+    private int _schemeIndex = -1;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSchemeError))]
+    private string _schemeError = "";
+
+    public bool HasSchemeError => SchemeError.Length > 0;
+
+    public void SetPinyinMode(bool shuangpin) => Input?.SetPinyinMode(shuangpin);
+
+    // 换选项列表时下拉框会短暂给出 -1，SetShuangpinScheme 不理会
+    partial void OnSchemeIndexChanged(int value) => Input?.SetShuangpinScheme(value);
+
+    private void OnInputChanged(object? sender, PropertyChangedEventArgs e) => RefreshScheme();
+
+    private void RefreshScheme()
+    {
+        if (Input?.ShuangpinField is not { } f)
+        {
+            HasScheme = false;
+            SchemeError = Input?.LoadError ?? "";
+            return;
+        }
+        int current = Math.Max(0, f.SelectedIndex);
+        string Help(int i) => f.Meta.OptionHelp is { } h && i < h.Count ? h[i] : "";
+        FullPinyinDetail = Help(0);
+        ShuangpinDetail = current > 0 ? Help(current) : "每个音节只按两个键，支持小鹤、自然码、微软等方案。";
+        if (!SchemeChoices.SequenceEqual(Input.ShuangpinSchemes)) SchemeChoices = Input.ShuangpinSchemes;
+        SchemeIndex = current - 1;
+        UseFullPinyin = current == 0;
+        UseShuangpin = current > 0;
+        SchemeRailStatus = f.Options[current];
+        SchemeError = Input.SaveError;
+        HasScheme = true;
+    }
+
+    // ---- 第 3 步：推理模式
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(UseSingle), nameof(ModeSubtitle), nameof(ShowPresetRow), nameof(ShowSingleRow))]
@@ -139,7 +227,7 @@ public sealed partial class SetupGuideViewModel : ObservableObject
 
     public string ModelRailStatus => ModelReady ? "已就绪" : "可选";
 
-    public string ModelStepName => $"第 2 步，推理模式，{ModelRailStatus}";
+    public string ModelStepName => $"第 3 步，推理模式，{ModelRailStatus}";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ModelRailStatus), nameof(ModelStepName))]
@@ -272,9 +360,10 @@ public sealed partial class SetupGuideViewModel : ObservableObject
         ShowPresetDownload = !PresetIsCurrent && missing.Count > 0 && !busy;
     }
 
-    /// <summary>对话框关闭时调用：不再跟着模型页的变化刷新。</summary>
+    /// <summary>对话框关闭时调用：不再跟着设置页的变化刷新。</summary>
     public void Detach()
     {
         if (Models != null) Models.PropertyChanged -= OnModelsChanged;
+        if (Input != null) Input.PropertyChanged -= OnInputChanged;
     }
 }

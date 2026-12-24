@@ -88,6 +88,10 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
 
     public bool HasLoadError => LoadError.Length > 0;
 
+    /// <summary>最近一次保存失败的原因，保存成功后清空。使用引导的对话框挡住主窗口的提示，在引导里显示它。</summary>
+    [ObservableProperty]
+    private string _saveError = "";
+
     /// <summary>还没有任何数据、正在读取时显示骨架屏。有快照时直接显示快照，不显示骨架屏。</summary>
     public bool ShowSkeleton => IsLoading && Fields.Count == 0;
 
@@ -263,6 +267,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         if (changes.Count == 0) return;
 
         SaveResult res = await _service.SaveSettingsAsync(changes);
+        SaveError = res.Ok ? "" : ErrorLog.FirstLine(res.FieldErrors.Values.FirstOrDefault() ?? res.ErrorMessage ?? "输入法服务没有响应。");
         if (res.Ok)
         {
             foreach (var kv in changes) _saved[kv.Key] = kv.Value;

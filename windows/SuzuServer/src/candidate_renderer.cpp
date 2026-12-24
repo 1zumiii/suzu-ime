@@ -640,7 +640,7 @@ void CandidateRenderer::DrawMarker(const suzu::render::DrawCommand& cmd,
   const float stroke = std::min(thin * appearance_.badge_stroke, side * 0.3f);
   const float cx = (cmd.rect.left + ox) + side * 0.5f;
   const float cy = (cmd.rect.top + oy) + side * 0.5f;
-  const float outer = side * 0.5f - stroke * 0.5f;
+  const float outer = side * 0.5f - stroke * 0.71f;   // 尖角沿对角线伸出 √2/2 倍线宽，留够才不会被裁平
   const float old_opacity = brush->GetOpacity();
   brush->SetOpacity(cmd.opacity);
 
@@ -676,13 +676,15 @@ void CandidateRenderer::DrawMarker(const suzu::render::DrawCommand& cmd,
   // 实心的四瓣没有线，越粗瓣间的缝越窄
   const float gap = std::max(0.5f * scale_, thin * 0.45f) / appearance_.badge_stroke;
   switch (cmd.marker_kind) {
+    // 注释里的 ◇ 也画成应用图标里的 ◈，画法同 Mac 的 BadgeGlyph
     case suzu::render::MarkerKind::kHollow:
+    case suzu::render::MarkerKind::kNested: {
       diamond(cx, cy, outer, false);
+      // 小菱形约为外框的 0.45；线加粗时让出至少一条缝，不与外框连成一片
+      const float inside = outer - stroke * 0.71f - std::max(0.5f * scale_, thin * 0.7f);
+      diamond(cx, cy, std::max(0.5f, std::min(outer * 0.45f, inside)), true);
       break;
-    case suzu::render::MarkerKind::kNested:
-      diamond(cx, cy, outer, false);
-      diamond(cx, cy, outer * 0.45f, true);
-      break;
+    }
     case suzu::render::MarkerKind::kPetals: {
       const float full = side * 0.5f;
       const float off = full * 0.5f;

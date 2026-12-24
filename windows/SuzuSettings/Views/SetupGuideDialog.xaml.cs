@@ -17,9 +17,9 @@ public sealed partial class SetupGuideDialog : ContentDialog
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1.5) };
     private bool _polling;
 
-    public SetupGuideDialog(XamlRoot root, ModelsViewModel? models, int? startStep = null)
+    public SetupGuideDialog(XamlRoot root, ModelsViewModel? models, DynamicSettingsViewModel? input, int? startStep = null)
     {
-        ViewModel = new SetupGuideViewModel(models, startStep: startStep);
+        ViewModel = new SetupGuideViewModel(models, startStep: startStep, input: input);
         InitializeComponent();
         XamlRoot = root;
         // 弹出层不继承窗口内容的主题：跟随左下角切换的浅色/深色
@@ -68,6 +68,10 @@ public sealed partial class SetupGuideDialog : ContentDialog
         args.Cancel = true;
         ViewModel.Back();
     }
+
+    private void OnFullPinyinChecked(object sender, RoutedEventArgs e) => ViewModel.SetPinyinMode(false);
+
+    private void OnShuangpinChecked(object sender, RoutedEventArgs e) => ViewModel.SetPinyinMode(true);
 
     private void OnSingleModeChecked(object sender, RoutedEventArgs e) => ViewModel.UseSyzygy = false;
 
