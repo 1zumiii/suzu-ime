@@ -598,3 +598,93 @@ public class ModelsPleromaTests
         }
     }
 }
+
+/// <summary>安装程序勾选的综合增强：补齐缺的模型，都到位后才启用组合。</summary>
+public sealed class InstallPresetTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("suzu-preset-").FullName;
+    private readonly FakePleromaService _pleroma = new();
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    /// <summary>每次下载给一份新的暂存文件；装好后把库里对应的模型标成已下载，同核心重新读目录。</summary>
+    private sealed class StagingDownloader(string root, FakePleromaService pleroma) : IModelDownloadService
+    {
+        public List<string> Ids { get; } = new();
+        public string? FailId { get; init; }
+
+        public Task<(string ModelPath, string VocabPath)> DownloadAiModelAsync(
+            ModelCatalogItem item, IProgress<double>? progress, CancellationToken cancellationToken)
+        {
+            Ids.Add(item.Id);
+            if (item.Id == FailId) throw new HttpRequestException("断网");
+            string dir = Directory.CreateDirectory(Path.Combine(root, "staged-" + item.Id)).FullName;
+            string model = Path.Combine(dir, "m"), vocab = Path.Combine(dir, "v");
+            File.WriteAllText(model, item.Id);
+            File.WriteAllText(vocab, "v");
+            progress?.Report(1.0);
+            int i = pleroma.Library.Models.FindIndex(m => m.Id == item.Id);
+            pleroma.Library.Models[i] = Model(item.Id, available: true);
+            return Task.FromResult((model, vocab));
+        }
+
+        public GrammarStatusInfo GetGrammarStatus(string userDir) => new(false, 0, "");
+        public Task RemoveGrammarAsync(string userDir) => Task.CompletedTask;
+    }
+
+    private static PleromaModel Model(string id, bool available) => new()
+    {
+        Id = id, Title = id, Available = available, File = id + ".gguf", Vocab = id + ".vocab.txt",
+        Repo = "r", Revision = "1", SizeBytes = 100, VocabSizeBytes = 10,
+    };
+
+    private void Library(bool a, bool b) => _pleroma.Library = new PleromaLibrary
+    {
+        Dir = Path.Combine(_dir, "pleroma"),
+        Models = { Model("pg200", a), Model("sophia", b) },
+        Presets = { new PleromaPreset { Id = "general", A = "pg200", B = "sophia", WeightA = 0.4 } },
+    };
+
+    private Task Run(IModelDownloadService d, Action<long, long>? report = null) =>
+        PleromaDownloads.InstallPresetAsync(_pleroma, d, "general", report, CancellationToken.None);
+
+    [Fact]
+    public async Task FreshInstall_DownloadsBothAndEnables()
+    {
+        Library(false, false);
+        var d = new StagingDownloader(_dir, _pleroma);
+        var totals = new System.Collections.Concurrent.ConcurrentBag<long>();
+        await Run(d, (_, total) => totals.Add(total));
+
+        Assert.Equal(new[] { "pg200", "sophia" }, d.Ids);
+        Assert.Equal("sophia", File.ReadAllText(Path.Combine(_dir, "pleroma", "sophia.gguf")));
+        Assert.True(File.Exists(Path.Combine(_dir, "pleroma", "pg200.gguf")));
+        Assert.True(_pleroma is { Enabled: true, Mode: "fused", IdA: "pg200", IdB: "sophia", WeightA: 0.4 });
+        Assert.All(totals, t => Assert.Equal(220, t));
+    }
+
+    [Fact]
+    public async Task Retry_OnlyDownloadsTheMissingOne()
+    {
+        Library(true, false);
+        var d = new StagingDownloader(_dir, _pleroma);
+        await Run(d);
+        Assert.Equal(new[] { "sophia" }, d.Ids);
+        Assert.True(_pleroma.Enabled);
+    }
+
+    [Fact]
+    public async Task DownloadFailure_DoesNotEnable()
+    {
+        Library(false, false);
+        await Assert.ThrowsAsync<HttpRequestException>(() => Run(new StagingDownloader(_dir, _pleroma) { FailId = "sophia" }));
+        Assert.Empty(_pleroma.Writes);
+    }
+
+    [Fact]
+    public async Task MissingLibrary_Throws()
+    {
+        _pleroma.LibraryAvailable = false;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run(new FakeModelDownloadService()));
+    }
+}

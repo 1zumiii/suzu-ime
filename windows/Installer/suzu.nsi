@@ -94,9 +94,9 @@ Function LaunchSettings
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\settings\SuzuSettings.exe"'
 FunctionEnd
 
-; 安装时可选下载的模型。大小与 share\models.json 一致。
-!define AI_MODEL_ID "PG100"
-!define AI_MODEL_TEXT "AI 排序模型 Suzu-UER12-PG100（约 94 MB，推荐）"
+; 安装时可选下载的组合推理预设（两个模型）。名称与大小同 share\pleroma.json。
+!define AI_PRESET_ID "general"
+!define AI_PRESET_TEXT "AI 模型：综合增强（约 103 MB，推荐）"
 !define DOWNLOAD_PROGRESS "$TEMP\SuzuSetup-download.txt"
 
 Var HaveModel      ; 1 = 用户目录里已经有 AI 模型
@@ -117,7 +117,7 @@ Function ModelsPage
   ${EndIf}
   ${NSD_CreateLabel} 0 0 100% 28u "Suzu 用本地模型给候选排序。勾选后会在安装完成后下载，下载失败不影响安装。"
   Pop $0
-  ${NSD_CreateCheckbox} 0 34u 100% 12u "${AI_MODEL_TEXT}"
+  ${NSD_CreateCheckbox} 0 34u 100% 12u "${AI_PRESET_TEXT}"
   Pop $ModelBox
   ${NSD_Check} $ModelBox
   ${NSD_CreateLabel} 0 56u 100% 24u "不勾选也可以以后在 Suzu 设置的“模型”页下载。"
@@ -168,7 +168,7 @@ Function DownloadModels
   ${If} $WantModel != 1
     Return
   ${EndIf}
-  StrCpy $DownloadArgs "--model ${AI_MODEL_ID}"
+  StrCpy $DownloadArgs "--preset ${AI_PRESET_ID}"
   DetailPrint "正在下载模型…"
   Call CreateDownloadLabel
 
@@ -251,6 +251,7 @@ Function .onInit
   ; 用户目录里已有的模型不再列出（升级时通常都有，直接跳过模型页）
   StrCpy $HaveModel 0
   ${If} ${FileExists} "$LOCALAPPDATA\Suzu\models\*.gguf"
+  ${OrIf} ${FileExists} "$LOCALAPPDATA\Suzu\rime\pleroma\*.gguf"
     StrCpy $HaveModel 1
   ${EndIf}
   ; 静默安装不下载模型

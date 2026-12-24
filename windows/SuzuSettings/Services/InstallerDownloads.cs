@@ -3,7 +3,7 @@ using SuzuSettings.Models;
 namespace SuzuSettings.Services;
 
 /// <summary>
-/// 安装程序勾选的模型下载：SuzuSettings.exe --installer-downloads [--model &lt;id&gt;] --progress-file &lt;路径&gt;。
+/// 安装程序勾选的模型下载：SuzuSettings.exe --installer-downloads [--preset &lt;组合推理预设 id&gt;] --progress-file &lt;路径&gt;。
 /// 由安装程序以当前普通用户身份启动，不开窗口，复用设置程序的下载器（分段并行、测速选源、SHA-256 校验）。
 /// 进度写进一个单行 UTF-16 LE 文本文件（无 BOM，NSIS 用 FileReadUTF16LE 读），安装程序把它显示在进度条下方：
 /// <c>run|已下载字节|总字节|说明</c>，结束时 <c>done|说明</c> 或 <c>error|原因</c>。
@@ -12,44 +12,21 @@ public static class InstallerDownloads
 {
     public static async Task<int> RunAsync(string[] args)
     {
-        string? modelId = Arg(args, "--model");
+        string? presetId = Arg(args, "--preset");
         string? progressFile = Arg(args, "--progress-file");
         var report = new ProgressFile(progressFile);
         try
         {
             ISettingsService service = new SettingsService(null);
-            var downloader = new ModelDownloadService();
 
             report.Write("run|0|0|正在连接 Suzu 服务…");
             await WaitForServerAsync(service);
 
-            ModelCatalogItem? model = null;
-            if (!string.IsNullOrEmpty(modelId))
+            if (!string.IsNullOrEmpty(presetId))
             {
-                List<ModelCatalogItem> catalog = await service.ListModelsAsync() ?? new();
-                model = catalog.FirstOrDefault(m => m.Id == modelId);
-                if (model == null) throw new InvalidOperationException($"模型名录里没有 {modelId}");
-                if (model.Installed) model = null;
-            }
-
-            long modelBytes = model == null ? 0 : model.SizeBytes + model.VocabSizeBytes;
-
-            if (model != null)
-            {
-                var progress = new Progress<double>(p =>
-                    report.Write($"run|{(long)(p * modelBytes)}|{modelBytes}|正在下载 AI 排序模型 {Mb(p * modelBytes)} / {Mb(modelBytes)} MB"));
-                var (modelPath, vocabPath) = await downloader.DownloadAiModelAsync(model, progress, CancellationToken.None);
-                report.Write($"run|{modelBytes}|{modelBytes}|正在安装 AI 排序模型…");
-                var (ok, error) = await service.InstallStagedModelAsync(model.Id, modelPath, vocabPath);
-                if (!ok) throw new InvalidOperationException(error ?? "模型没有装上");
-                // 全新安装还没有选用的模型：用刚下载的这个
-                List<ModelCatalogItem>? after = await service.ListModelsAsync();
-                if (after != null && !after.Any(m => m.Active))
-                {
-                    var (activated, activateError) = await service.ActivateModelAsync(model.Id);
-                    if (!activated) throw new InvalidOperationException(activateError ?? "没能启用模型");
-                }
-                await service.TriggerDeployAsync();
+                await PleromaDownloads.InstallPresetAsync(new PleromaService(null), new ModelDownloadService(), presetId,
+                    (bytes, total) => report.Write($"run|{bytes}|{total}|正在下载模型 {Mb(bytes)} / {Mb(total)} MB"),
+                    CancellationToken.None);
             }
 
             report.Write("done|模型已下载");

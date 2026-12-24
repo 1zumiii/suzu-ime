@@ -343,6 +343,44 @@ public static class PleromaDownloads
         }
     }
 
+    /// <summary>
+    /// 安装时用：补齐一个预设缺的模型并启用这个组合。已经下好的不重复下载，全部到位后才写选择。
+    /// report 收到（已下载字节，总字节），只算缺的部分。
+    /// </summary>
+    public static async Task InstallPresetAsync(
+        IPleromaService pleroma, IModelDownloadService downloader, string presetId,
+        Action<long, long>? report, CancellationToken cancellationToken)
+    {
+        PleromaLibrary library = await pleroma.LibraryAsync() ?? throw new InvalidOperationException("没有读到模型列表");
+        PleromaPreset preset = library.Presets.FirstOrDefault(p => p.Id == presetId)
+            ?? throw new InvalidOperationException($"模型列表里没有 {presetId}");
+        List<PleromaModel> missing = new[] { preset.A, preset.B }
+            .Select(id => library.Models.FirstOrDefault(m => m.Id == id)
+                ?? throw new InvalidOperationException($"模型列表里没有 {id}"))
+            .Where(m => !m.Available).ToList();
+
+        long total = missing.Sum(TotalBytes), done = 0;
+        foreach (PleromaModel m in missing)
+        {
+            long start = done, size = TotalBytes(m);
+            var progress = new Progress<double>(p => report?.Invoke(start + (long)(p * size), total));
+            await InstallAsync(downloader, m, library.Dir, progress, cancellationToken);
+            done += size;
+        }
+
+        PleromaWriteResult written = await pleroma.WriteAsync(new Dictionary<string, object>
+        {
+            ["enabled"] = true, ["mode"] = "fused",
+            ["id_a"] = preset.A, ["id_b"] = preset.B, ["weight_a"] = preset.WeightA,
+        });
+        if (!written.Ok)
+        {
+            throw new InvalidOperationException(written.Message ?? written.Errors.Values.FirstOrDefault() ?? "没能启用模型");
+        }
+    }
+
+    private static long TotalBytes(PleromaModel m) => m.SizeBytes + m.VocabSizeBytes;
+
     /// <summary>交给下载器的条目（与“模型”页同一套下载、暂存与续传）。</summary>
     public static ModelCatalogItem ToCatalogItem(PleromaModel m) =>
         new(m.Id, m.Title, m.File, m.SizeBytes, false, false, m.Repo, m.Revision,
