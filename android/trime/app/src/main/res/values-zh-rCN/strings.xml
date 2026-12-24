@@ -52,7 +52,7 @@
     <string name="clipboard_suggestion_timeout">剪贴板提示超时</string>
     <string name="system_default">系统默认</string>
     <string name="key_swipe_travel">触发按键滑动手势的距离</string>
-    <string name="trime_app_slogan">基于同文输入法</string>
+    <string name="ime_subtype_label">中文拼音</string>
     <string name="custom_sound_effect_name">自定义按键音效</string>
     <string name="setup__next">下一步</string>
     <string name="done">完成</string>

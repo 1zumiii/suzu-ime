@@ -53,7 +53,6 @@ class MainFragment : PaddingPreferenceFragment() {
                 object : Preference(ctx), FullBleed {}.apply {
                     layoutResource = R.layout.preference_app_header
                     title = getString(R.string.trime_app_name)
-                    summary = getString(R.string.trime_app_slogan)
                     isSelectable = false
                 },
             )

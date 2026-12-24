@@ -56,7 +56,7 @@
     <string name="open_source_licenses">Open Source Licenses</string>
     <string name="system_default">System default</string>
     <string name="key_swipe_travel">Min travel for gesture</string>
-    <string name="trime_app_slogan">Based on Trime</string>
+    <string name="ime_subtype_label">Chinese Pinyin</string>
     <string name="custom_sound_effect_name">Custom key Sound Effect</string>
     <string name="setup__next">Next</string>
     <string name="done">Done</string>
