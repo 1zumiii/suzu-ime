@@ -26,6 +26,7 @@ struct SelectInfo {
     int n = 0;
     std::string s1 = "-", s2 = "-";
     std::string ft, of;                       // 最终首位、原首位
+    std::string raw_top;                      // 让位之前的首位；首位不是排序得出的（置顶、映射）时为空
     // 回放字段 post_head：回填后由哪一步换了首位。置顶还原另见 rp.pinned。
     enum class PostHead { Unchanged = 0, Mixed = 1, Typo = 2 };
     PostHead post_head = PostHead::Unchanged;

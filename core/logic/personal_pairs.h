@@ -14,6 +14,8 @@
 #include <string>
 #include <unordered_map>
 
+#include "logic/yield_memory.h"
+
 namespace suzu::logic {
 
 class PersonalPairs {
@@ -27,6 +29,12 @@ public:
     // 记一次选择；w 为权重（选了非首位 2.0，首位 0.5）
     void record_choice(const std::string & prev, const std::string & input, const std::string & word, double w,
                        std::optional<int64_t> ts = std::nullopt);
+
+    // 选词那一刻调用：有前一个词时记选择；raw_top（引擎原来的首选）不为空时另记让位（见 yield_memory.h）。
+    // 两者共用一个编号、一起撤回
+    void record_selection(const std::optional<std::string> & prev, const std::string & input, const std::string & word,
+                          double w, const std::string & raw_top);
+    std::optional<YieldRival> rival(const std::string & input, const std::string & top) const;
 
     // 撤回最近一次上屏记的词对与最近一次选择（选词后立刻退格时调用）：只撤回所记的词等于 word、
     // 且记下不超过 max_age 秒的那条；内存里恢复成记之前的值，文件里删掉那一行。每条只撤回一次
@@ -74,6 +82,7 @@ private:
     int64_t prev_ts_ = 0;
     std::optional<Undo> undo_pair_, undo_choice_;
     uint64_t choice_seq_ = 0;
+    YieldMemory yields_;
 };
 
 // 只记含中文、不含 Tab 与换行、不超过 8 个字的词

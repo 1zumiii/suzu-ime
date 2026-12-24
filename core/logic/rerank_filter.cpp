@@ -38,6 +38,7 @@
 #include "logic/rerank_text.h"
 #include "logic/shuangpin.h"
 #include "logic/utf8.h"
+#include "logic/yield_top.h"
 
 // 排序解释的观察点：只在 SUZU_RANK_EXPLAIN=1 的离线工具构建里编译，接收器为空时不记录。
 // 观察点只读取已经算出的量，不改变候选、分数、顺序、门控、学习与日志。
@@ -1066,6 +1067,7 @@ struct RerankFilter::Impl {
         }
         rs.score_input = input;
         rs.scores.clear();
+        rs.score_lam = lam;
         for (const auto & x : feats) if (x.f.s) rs.scores[x.t] = *x.f.s;
         std::vector<Feat> fv;
         for (size_t i = 0; i < feats.size(); i++) { fv.push_back(feats[i].f); fv.back().id = static_cast<int>(i); fv.back().composed = feats[i].ty == "sentence"; }
@@ -1308,6 +1310,8 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         SUZU_EX(ex_step(ex_, "pin_restore", cap));
     }
     cap = keep_demoted(std::move(cap), native);
+    const Yielded yielded = yield_top(cap, host_.input(), cfg.badge, st_, !host_.get_option("suzu_corr_off"));
+    const std::string lead = cap.empty() ? "" : cap[0].text;
     if (!mapped.empty()) { cap = place_mapped(std::move(cap), mapped); SUZU_EX(ex_step(ex_, "mapped", cap)); }
     input_now_ = host_.input();
     long_seen_ = 0;
@@ -1337,6 +1341,8 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         info->n = static_cast<int>(native.size());
         info->s1 = im.flags.s1.empty() ? "-" : im.flags.s1;
         info->ft = cap.empty() ? "" : cap[0].text;
+        if (info->ft == lead) info->raw_top = yielded.raw_top;
+        if (yielded.moved && im.flags.rp) im.flags.rp->set("yd", JValue::str(yielded.raw_top));
         info->post_head = post_head;
         info->of = native.empty() ? "" : native[0].text;
         info->mg = im.flags.mg;
@@ -1370,13 +1376,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         const std::string rec = b;
         sh.diag_ring[sh.diag_next] = rec;
         sh.diag_next = (sh.diag_next + 1) % 16;
-        bool plain = input.size() >= 2 && input.size() <= 12;
-        if (plain) {
-            const char c0 = input[0];
-            plain = c0 >= 'a' && c0 <= 'z' && c0 != 'i' && c0 != 'u' && c0 != 'v';
-            for (size_t i = 1; plain && i < input.size(); i++) plain = (input[i] >= 'a' && input[i] <= 'z') || input[i] == '\'';
-        }
-        if (plain) {
+        if (short_pinyin(input)) {
             const char * why = nullptr;
             if (diag_stuck) why = "stuck";
             else if (native.size() < 3) why = "native";

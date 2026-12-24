@@ -9,6 +9,8 @@ if(NOT TARGET suzu_logic)
     rank_unified.cpp
     glyph_guard.cpp
     personal_pairs.cpp
+    yield_memory.cpp
+    yield_top.cpp
     recent_words.cpp
     select_info.cpp
     context_text.cpp

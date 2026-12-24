@@ -622,8 +622,7 @@ void RerankProcessor::choice_memory(const SelectQuery & q) {
     if (!s || !s->whole || !is_lower_alpha(s->input)) return;
     // 整段上屏时上屏已先发生，要用过滤器在上屏前记下的“前一个词”
     std::optional<std::string> prev = s->filled ? s->info->prev : shared().pairs.prev();
-    if (!prev) return;
-    shared().pairs.record_choice(*prev, s->input, s->text, s->sel > 1 ? 2.0 : 0.5);
+    shared().pairs.record_selection(prev, s->input, s->text, s->sel > 1 ? 2.0 : 0.5, s->info ? s->info->raw_top : "");
 }
 
 void RerankProcessor::select_stats(const SelectQuery & q) {

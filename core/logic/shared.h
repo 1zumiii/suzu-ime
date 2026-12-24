@@ -85,6 +85,7 @@ struct RerankState {
     // 本次输入各候选的模型分（重排时算的，与混输词图同一模型、同一上文），小写混输拿中文首选的分当基线
     std::string score_input;
     std::unordered_map<std::string, double> scores;
+    double score_lam = 0;       // 这次打分的模型权重 λ
     std::string no_ctx_input;   // 这次输入因上文不足没有打分（小写混输据此判断基线是否可信）
 };
 

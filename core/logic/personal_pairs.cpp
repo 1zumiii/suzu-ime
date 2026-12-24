@@ -180,6 +180,7 @@ void PersonalPairs::init(const std::string & file_path) {
     };
     choice_path_ = with_name("recent_choices.tsv");
     load_choices();
+    if (choice_path_ != path_) yields_.init(with_name("recent_yields.tsv"));
     load_base(with_name("personal_pairs_base.tsv"));
     std::vector<std::string> lines;
     if (!read_lines(path_, lines)) return;
@@ -222,6 +223,7 @@ void PersonalPairs::record_choice(const std::string & prev, const std::string & 
     if (!(pairs_usable(prev) && pairs_usable(word))) return;
     const std::string key = prev + "\1" + input;
     const std::string line = std::to_string(ts - ts % 60) + "\t" + prev + "\t" + input + "\t" + word + "\t" + fmt_g(w);
+    yields_.seal();
     undo_choice_ = Undo{key, word, line, lookup(choices_, key, word), ts};
     choice_seq_++;
     bump(choices_, key, word, w, ts, kChoiceTau);
@@ -283,6 +285,22 @@ void PersonalPairs::undo_last(const std::string & word, int64_t max_age, std::op
     const int64_t n = now ? *now : now_sec();
     undo_one(tbl_, undo_pair_, path_, word, max_age, n);
     undo_one(choices_, undo_choice_, choice_path_, word, max_age, n);
+    yields_.undo_last(word, max_age, n);
+}
+
+void PersonalPairs::record_selection(const std::optional<std::string> & prev, const std::string & input,
+                                     const std::string & word, double w, const std::string & raw_top) {
+    const uint64_t before = choice_seq();
+    if (prev) record_choice(*prev, input, word, w);
+    std::lock_guard<std::mutex> lk(mu_);
+    if (raw_top.empty() || !yields_.record(input, raw_top, word, now_sec()) || choice_seq_ != before) return;
+    choice_seq_++;
+    undo_choice_.reset();                        // 是更早一次选词的，不能跟着这一次撤回
+}
+
+std::optional<YieldRival> PersonalPairs::rival(const std::string & input, const std::string & top) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return yields_.rival(input, top);
 }
 
 uint64_t PersonalPairs::choice_seq() const {
@@ -292,7 +310,9 @@ uint64_t PersonalPairs::choice_seq() const {
 
 void PersonalPairs::undo_choice(uint64_t seq) {
     std::lock_guard<std::mutex> lk(mu_);
-    if (!undo_choice_ || seq != choice_seq_) return;
+    if (seq != choice_seq_) return;
+    yields_.undo();
+    if (!undo_choice_) return;
     const std::string word = undo_choice_->word;
     undo_one(choices_, undo_choice_, choice_path_, word, 0, undo_choice_->ts);
 }
@@ -315,6 +335,7 @@ void PersonalPairs::reset(bool discard_undo) {
     if (discard_undo) {
         undo_pair_.reset();
         undo_choice_.reset();
+        yields_.seal();
     }
 }
 
@@ -345,6 +366,7 @@ void PersonalPairs::reset_all() {
     choice_path_.clear();
     undo_pair_.reset();
     undo_choice_.reset();
+    yields_.clear();
 }
 
 }  // namespace suzu::logic
