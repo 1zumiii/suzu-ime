@@ -12,7 +12,7 @@
 <p align="center">
   <img src="docs/fangcun-alchemy.webp" width="600" alt="方寸绘境外观“炼金工坊”：换选时药液流进新选中的候选，文字随液面变色"><br>
   不必让灵感与创意局限于贴图。<br>
-  <sub>由方寸绘境自研引擎实时渲染 · 浸染功能将于下个版本上线</sub>
+  <sub>由方寸绘境自研引擎实时渲染 · 主题“炼金工坊”可在方寸画廊下载</sub>
 </p>
 
 Suzu 是开源的本地 AI 拼音输入法，支持 Android、macOS 与 Windows。通过语言模型理解输入语境，让简拼、整句输入和候选排序更加智能。
