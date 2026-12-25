@@ -61,6 +61,7 @@ void SceneTheme::Adjust(const SceneAdjust& a) {
     own->light *= a.light, own->speed *= a.speed;
     pixel = std::move(own);
   }
+  transitions.speed *= a.speed;
   auto pace = [&](float& period) { period = a.speed > 0.0f ? period / a.speed : 0.0f; };
   for (SceneThemeLight& l : lights) pace(l.motion.period_s), pace(l.pulse.period_s);
   for (SceneThemeModel& m : models) {

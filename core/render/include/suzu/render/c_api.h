@@ -339,6 +339,8 @@ SuzuRenderSceneCanvas* suzu_render_scene_canvas_create(void);
 void suzu_render_scene_canvas_destroy(SuzuRenderSceneCanvas* canvas);
 // 平台在底板后面垫好了模糊的背景，之后画的底板按主题变透。默认为 0：底板保持不透
 void suzu_render_scene_canvas_set_backdrop(SuzuRenderSceneCanvas* canvas, int ready);
+// 系统要求减少动态效果时设为 1，换选过渡直接到位。默认为 0
+void suzu_render_scene_canvas_set_reduced_motion(SuzuRenderSceneCanvas* canvas, int reduced);
 // 主题的 takes_text 不为 0 时，把整块文字交给场景，平台自己不再画。两张图都是预乘 BGRA，大小相同，四周比排版画布多 margin 像素。
 // dry 里所有候选都用没选中的颜色，wet 里都用选中的颜色，场景按液面逐像素取用。内容会复制，之后每一帧都用它；传空指针清除
 int suzu_render_scene_canvas_set_text(SuzuRenderSceneCanvas* canvas, const uint8_t* dry, const uint8_t* wet,
@@ -351,7 +353,8 @@ typedef struct SuzuRenderSceneImage {
   int32_t origin_x;  // 排版画布的原点在这张图里的位置
   int32_t origin_y;
   uint8_t clipped;   // 外圈放不下 max_pixels，被裁掉一些
-  uint8_t reserved0[3];
+  uint8_t settling;  // 换选过渡仍在进行，到位前需继续定时重画
+  uint8_t reserved0[2];
   const uint8_t* pbgra;  // sRGB 预乘 BGRA，行间无空隙；下一次绘制或销毁 canvas 之前有效
   size_t pbgra_size;
   SuzuRenderRectF solid;  // 不该压住光标的范围，不含光晕，原点同排版画布。与候选框一样大时为空

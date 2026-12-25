@@ -163,6 +163,7 @@ final class ThemeLibraryStore: ObservableObject {
     var packageLook: (id: String, look: CanvasLook)?
     var autosave: DispatchWorkItem?
     var quitObserver: NSObjectProtocol?
+    var folderWatch: ThemeFolderWatch?
     let userDataDir: URL
 
     var themesRoot: URL {

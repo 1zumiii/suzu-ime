@@ -871,6 +871,8 @@ void TestPlatformMetrics() {
 
 }  // namespace
 
+void RunSceneMotionTests();
+
 int main() {
   TestCommentSplitAndInvalidUtf8();
   TestSkinGeom();
@@ -888,6 +890,7 @@ int main() {
   TestElementStyles();
   TestPlatformMetrics();
   RunSceneTests();
+  RunSceneMotionTests();
   RunStrokeTests();
   RunAppearanceTests();
   if (g_failed == 0) {

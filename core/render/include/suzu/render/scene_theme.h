@@ -134,6 +134,7 @@ struct SceneTheme {
   std::map<std::string, Rgba> text;  // 键同 Palette 里的文字颜色字段
   std::shared_ptr<const PixelTheme> pixel;  // 像素装置，没有时为空
   SceneLayout layout{};
+  SceneTransitions transitions{};
 
   // 没有任何运动时，平台只需在内容变化时重画，不必开定时器
   bool Animated() const noexcept;
@@ -161,6 +162,7 @@ struct SceneFrame {
   int origin_x = 0, origin_y = 0;  // DisplayList 画布原点在场景画布中的位置
   bool clipped = false;            // 外扩放不下，四周被裁掉一些
   int panel = -1;                  // 底板在 elements 里的下标，没有时为 -1
+  bool settling = false;           // 换选过渡仍在进行，到位前需继续重画
 };
 
 // 平台已在底板后面垫好模糊的背景时，在 BuildScene 之后调用，让底板按主题的 frost 变透。

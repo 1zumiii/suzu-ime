@@ -68,6 +68,16 @@ struct PixelPart {
   float height = 8.0f, reach = 12.0f, power = 1.0f, spread = 0.0f, flicker = 0.0f, halo = 0.0f;  // 灯
 };
 
+// 换选时药液怎么动，秒
+struct PixelPour {
+  float rise = 0.3f;    // 注入新选中的容器
+  float flow = 0.27f;   // 药液从旧容器流到新容器
+  float drain = 0.3f;   // 旧容器消退到只剩薄薄一层
+  float linger = 1.2f;  // 最后那层的余韵
+  float stir = 1.0f;    // 晃动的幅度，0 为不晃
+  float calm = 1.3f;    // 晃动后恢复平静
+};
+
 struct PixelTheme {
   float cell = 1.5f;  // dp
   std::vector<PixelRamp> ramps;
@@ -79,6 +89,7 @@ struct PixelTheme {
   Rgba halo{};
   float halo_opacity = 0.0f;
   float speed = 1.0f, light = 1.0f;
+  PixelPour pour{};
   std::vector<PixelPart> parts;
 };
 

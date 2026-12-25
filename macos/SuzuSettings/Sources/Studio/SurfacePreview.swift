@@ -20,8 +20,8 @@ final class SurfaceHolder: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     /// 预览用的示例候选
-    static func sample(_ texts: [(String, String?)]) -> CandidatePage {
-        CandidatePage(rows: texts.map { .init(text: $0.0, comment: $0.1, label: nil) }, highlighted: 0, number: 0, last: false)
+    static func sample(_ texts: [(String, String?)], highlighted: Int = 0) -> CandidatePage {
+        CandidatePage(rows: texts.map { .init(text: $0.0, comment: $0.1, label: nil) }, highlighted: highlighted, number: 0, last: false)
     }
 
     /// 让候选框左上角落在 origin（y 向下），整体放大 zoom 倍

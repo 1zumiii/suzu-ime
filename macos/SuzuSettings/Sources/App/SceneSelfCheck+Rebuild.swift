@@ -102,6 +102,29 @@ extension SceneSelfCheck {
             vm.partLightEnabled = true
             vm.select(.panel)
             try check(!vm.needsPartLight, "光环开自带灯后反光提示消失")
+            // 换选动效：从空白调出“滑过去 + 边缘亮一下”和“原地亮起 + 残辉”
+            let tr = try Machine(root), tv = tr.studio
+            tv.newScene()
+            tv.select(.highlight)
+            tv.selectStyle = "slide"
+            tv.selectFeel = "bounce"
+            tv.set(.duration, 0.18)
+            tv.selectPulseEnabled = true
+            tv.set(.pulseBloom, 120)
+            tv.set(.pulseScale, 4)
+            try same(tv.scene!.minAppVersion, "3.3.0", "换选动效最低版本")
+            try same(tv.selectStyle, "slide", "换选方式滑过去")
+            try same([tv.value(.duration), tv.value(.pulseBloom), tv.value(.pulseScale)], [0.18, 120, 4], "滑动与亮一下读数")
+            _ = try SceneTheme.load(tv.scene!.data) { _ in nil }
+            tv.selectStyle = "glow"
+            tv.set(.rise, 0.05)
+            tv.set(.fade, 0.35)
+            tv.selectPulseEnabled = false
+            try same([tv.value(.rise), tv.value(.fade)], [0.05, 0.35], "原地亮起读数")
+            _ = try SceneTheme.load(tv.scene!.data) { _ in nil }
+            try check(!tv.pours, "普通场景不出现药液设置")
+            tv.selectStyle = "jump"
+            _ = try SceneTheme.load(tv.scene!.data) { _ in nil }
         }
     }
 }

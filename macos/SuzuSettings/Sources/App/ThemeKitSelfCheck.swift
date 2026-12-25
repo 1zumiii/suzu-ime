@@ -66,7 +66,30 @@ enum ThemeKitSelfCheck {
         try ThemeLibraryStore.writeMeta(edited, to: card.folder)
         try check(!call("save", theme).text.contains("已更新") && shop.library().count == 3, "用户改过的卡片不能盖掉")
         try check(!call("new", ["theme": .string("照着改"), "from": .string("成品")]).failed && call("show", ["theme": .string("照着改")]).text.contains("\"thickness\": 6"), "照着卡片改")
+        try MainActor.assumeIsolated { try appears(data, shop) }
         try connect(data)
+    }
+
+    /// 设置程序开着时，外面存进来的主题要自己出现，更新和删除也一样
+    @MainActor private static func appears(_ data: URL, _ shop: ThemeWorkshop) throws {
+        let library = ThemeLibraryStore(userDataDir: data)
+        library.watchFolder()
+        func wait(_ what: String, _ ok: () -> Bool) throws {
+            let end = Date().addingTimeInterval(5)
+            while !ok() {
+                guard Date() < end else { throw Failure(errorDescription: "主题工具：\(what)") }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+        }
+        let count = library.items.count
+        var draft = try shop.open("照着改")
+        let id = try shop.save(draft, name: "外面来的", author: "").id
+        try wait("外面存进来的主题没有自己出现") { library.items.count == count + 1 && library.items.contains { $0.id == id } }
+        draft.settings.fontSize = 21
+        guard try shop.save(draft, name: "外面来的", author: "").updated else { throw Failure(errorDescription: "主题工具：应更新原来的卡片") }
+        try wait("更新后的主题没有换上") { library.items.first { $0.id == id }?.settings.fontSize == 21 }
+        try FileManager.default.removeItem(at: data.appendingPathComponent("gallery/themes/\(id)"))
+        try wait("删掉的主题还在列表里") { library.items.count == count }
     }
 
     /// 接入别的 AI 应用：配置文件只动自己那一条，链接和安装包读得回来

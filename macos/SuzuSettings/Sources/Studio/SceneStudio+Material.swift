@@ -249,4 +249,86 @@ extension SceneStudio {
     var partLightSummary: String {
         partLightEnabled ? String(localized: "已开启") : String(localized: "无")
     }
+
+    // MARK: 换选动效
+
+    var selectStyle: String {
+        get { scene?.selectStyle ?? "jump" }
+        set {
+            guard editable, newValue != selectStyle else { return }
+            edit { $0.selectStyle = newValue }
+        }
+    }
+
+    var selectFeel: String {
+        get { scene?.selectFeel ?? "smooth" }
+        set {
+            guard editable, newValue != selectFeel else { return }
+            edit { $0.selectFeel = newValue }
+        }
+    }
+
+    enum SelectField: CaseIterable {
+        case duration, rise, fade, pulseDuration, pulseBloom, pulseGlow, pulseScale
+    }
+
+    func value(_ f: SelectField) -> Double {
+        guard let d = scene else { return 0 }
+        switch f {
+        case .duration: return (d.selectNumber("duration", 0.18) * 100).rounded() / 100
+        case .rise: return (d.selectNumber("rise", 0.05) * 100).rounded() / 100
+        case .fade: return (d.selectNumber("fade", 0.35) * 100).rounded() / 100
+        case .pulseDuration: return (d.selectPulseNumber("duration", 0.25) * 100).rounded() / 100
+        case .pulseBloom: return (d.selectPulseNumber("outline_bloom", 0) * 100).rounded()
+        case .pulseGlow: return (d.selectPulseNumber("glow", 0) * 100).rounded()
+        case .pulseScale: return (d.selectPulseNumber("scale", 0) * 100).rounded()
+        }
+    }
+
+    func set(_ f: SelectField, _ v: Double) {
+        guard v.isFinite, v != value(f), editable else { return }
+        let ratio = (v * 100).rounded() / 10000
+        switch f {
+        case .duration: edit { $0.setSelectNumber("duration", v.clamped(to: 0.01...2)) }
+        case .rise: edit { $0.setSelectNumber("rise", v.clamped(to: 0.01...2)) }
+        case .fade: edit { $0.setSelectNumber("fade", v.clamped(to: 0.01...2)) }
+        case .pulseDuration: edit { $0.setSelectPulse("duration", v.clamped(to: 0.01...2)) }
+        case .pulseBloom: edit { $0.setSelectPulse("outline_bloom", ratio.clamped(to: 0...8)) }
+        case .pulseGlow: edit { $0.setSelectPulse("glow", ratio.clamped(to: 0...8)) }
+        case .pulseScale: edit { $0.setSelectPulse("scale", ratio.clamped(to: 0...0.25)) }
+        }
+    }
+
+    var selectPulseEnabled: Bool {
+        get { value(.pulseBloom) > 0 || value(.pulseGlow) > 0 || value(.pulseScale) > 0 }
+        set {
+            guard editable, newValue != selectPulseEnabled else { return }
+            if newValue {
+                edit { $0.setSelectPulse("outline_bloom", 1.2) }
+            } else {
+                edit {
+                    $0.setSelectPulse("outline_bloom", 0)
+                    $0.setSelectPulse("glow", 0)
+                    $0.setSelectPulse("scale", 0)
+                }
+            }
+        }
+    }
+
+    // MARK: 药液
+
+    /// 像素装置由药液表示选中，换选设置只有药液这一组
+    var pours: Bool { scene?.pourNumber("rise") != nil }
+
+    enum PourField: String, CaseIterable { case fill = "rise", flow, drain, linger, stir, calm }
+
+    func value(_ f: PourField) -> Double {
+        let v = scene?.pourNumber(f.rawValue) ?? 0
+        return f == .stir ? (v * 100).rounded() : (v * 100).rounded() / 100
+    }
+
+    func set(_ f: PourField, _ v: Double) {
+        guard v.isFinite, v != value(f), editable else { return }
+        edit { $0.setPour(f.rawValue, f == .stir ? v / 100 : v) }
+    }
 }

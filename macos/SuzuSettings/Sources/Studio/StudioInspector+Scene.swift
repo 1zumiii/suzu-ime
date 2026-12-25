@@ -239,4 +239,54 @@ extension AppearanceForm {
     private func layoutRow(_ title: String, _ f: SceneStudio.LayoutField, _ range: ClosedRange<Double>) -> some View {
         sliderRow(title: title, value: Binding(get: { studio.value(f) }, set: { studio.set(f, $0) }), range: range, step: 0.5, unit: "pt")
     }
+
+    @ViewBuilder
+    var selectTransitionGroup: some View {
+        if studio.pours {
+            Section("换选时") {
+                pourRow(String(localized: "注入"), .fill, 0.05...2)
+                pourRow(String(localized: "流动"), .flow, 0.05...2)
+                pourRow(String(localized: "消退"), .drain, 0.05...2)
+                pourRow(String(localized: "余韵"), .linger, 0.05...4)
+                pourRow(String(localized: "晃动"), .stir, 0...200, step: 5, unit: "%")
+                if studio.value(.stir) > 0 { pourRow(String(localized: "平静"), .calm, 0.05...4) }
+            }
+            .disabled(!studio.editable)
+        } else if studio.scene != nil {
+            Section("换选时") {
+                Picker("方式", selection: Binding(get: { studio.selectStyle }, set: { studio.selectStyle = $0 })) {
+                    Text("直接跳过去").tag("jump")
+                    Text("滑过去").tag("slide")
+                    Text("原地亮起").tag("glow")
+                }
+                if studio.selectStyle == "slide" {
+                    selectRow(String(localized: "时长"), .duration, 0.05...1.0, step: 0.01, unit: "s")
+                    Picker("手感", selection: Binding(get: { studio.selectFeel }, set: { studio.selectFeel = $0 })) {
+                        Text("顺滑").tag("smooth")
+                        Text("轻弹").tag("bounce")
+                        Text("干脆").tag("snappy")
+                    }
+                } else if studio.selectStyle == "glow" {
+                    selectRow(String(localized: "点亮时长"), .rise, 0.02...0.5, step: 0.01, unit: "s")
+                    selectRow(String(localized: "残辉时长"), .fade, 0.05...1.5, step: 0.05, unit: "s")
+                }
+                Toggle("亮一下", isOn: Binding(get: { studio.selectPulseEnabled }, set: { studio.selectPulseEnabled = $0 }))
+                if studio.selectPulseEnabled {
+                    selectRow(String(localized: "持续时长"), .pulseDuration, 0.05...1.0, step: 0.01, unit: "s")
+                    selectRow(String(localized: "描边泛光"), .pulseBloom, 0...400, step: 5, unit: "%")
+                    selectRow(String(localized: "自发光"), .pulseGlow, 0...300, step: 5, unit: "%")
+                    selectRow(String(localized: "轻弹缩放"), .pulseScale, 0...25, step: 1, unit: "%")
+                }
+            }
+            .disabled(!studio.editable)
+        }
+    }
+
+    private func pourRow(_ title: String, _ f: SceneStudio.PourField, _ range: ClosedRange<Double>, step: Double = 0.01, unit: String = "s") -> some View {
+        sliderRow(title: title, value: Binding(get: { studio.value(f) }, set: { studio.set(f, $0) }), range: range, step: step, unit: unit)
+    }
+
+    private func selectRow(_ title: String, _ f: SceneStudio.SelectField, _ range: ClosedRange<Double>, step: Double, unit: String) -> some View {
+        sliderRow(title: title, value: Binding(get: { studio.value(f) }, set: { studio.set(f, $0) }), range: range, step: step, unit: unit)
+    }
 }

@@ -607,6 +607,7 @@ Value Scene::View() const {
   return Object({{"name", String(Trim(StringOf(&root_, "name")))}, {"follows_user", Bool(colors == "user")}, {"template", String(StringOf(&root_, "template"))},
                  {"ambient_color", String(light.empty() ? "#FFFFFF" : light)}, {"ambient", Number(ambient != nullptr ? NumberOf(ambient, "intensity", 1) : 0)},
                  {"glare", Number(NumberOf(&root_, "glare", 0))}, {"lit", Bool(Count(kLight) > 0)}, {"part_lit", Bool(HasPartLight(root_))}, {"layout", LayoutView(root_)},
+                 {"transitions", TransitionsView(root_)}, {"pour", PourView(root_)},
                  {"slots", std::move(slots)}, {"parts", std::move(parts)}, {"layers", std::move(layers)},
                  // 用到了旧版不认识的键
                  {"needs", String(NeedsRecentScene(root_) ? kRecentSceneSince : (segmented || Deep() ? kStrokesSince : ""))}});
@@ -907,6 +908,11 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
     (*t)["layout"] = [text, num](Scene&, Value& root, const Value& op, auto&) {
       return SetLayoutNumber(root, text(op, "key"), num(op));
     };
+    (*t)["select.style"] = [text](Scene&, Value& root, const Value& op, auto&) { return SetSelectStyle(root, text(op, "style")); };
+    (*t)["select.feel"] = [text](Scene&, Value& root, const Value& op, auto&) { return SetSelectFeel(root, text(op, "feel")); };
+    (*t)["select.number"] = [text, num](Scene&, Value& root, const Value& op, auto&) { return SetSelectNumber(root, text(op, "key"), num(op)); };
+    (*t)["select.pulse"] = [text, num](Scene&, Value& root, const Value& op, auto&) { return SetSelectPulse(root, text(op, "key"), num(op)); };
+    (*t)["pour.number"] = [text, num](Scene&, Value& root, const Value& op, auto&) { return SetPourNumber(root, text(op, "key"), num(op)); };
     // 不给颜色时去掉，跟随用户的配色
     (*t)["text_color"] = [text](Scene&, Value& root, const Value& op, auto&) {
       const std::string key = text(op, "key"), hex = Opaque(text(op, "color"));

@@ -6,6 +6,7 @@ final class SceneRenderer: @unchecked Sendable {
         let image: CGImage
         let origin: CGPoint      // 候选框左上角在图里的位置（像素，y 向下）
         let clipped: Bool
+        var settling = false     // 换选过渡仍在进行，到位后自动停掉定时器
         var solid = CGRect.zero  // 不该压住光标的范围（像素，y 向下，原点同候选框），与候选框一样大时为空
     }
 
@@ -41,13 +42,14 @@ final class SceneRenderer: @unchecked Sendable {
     }
 
     /// 只能在 async 的工作里调用
-    func draw(_ list: RenderList, scene: SceneTheme, scale: CGFloat, elapsed: Double, backdrop: Bool = false) -> Image? {
+    func draw(_ list: RenderList, scene: SceneTheme, scale: CGFloat, elapsed: Double, backdrop: Bool = false, reducedMotion: Bool = false) -> Image? {
         if canvas == nil {
             canvas = suzu_render_scene_canvas_create()
             if ink != nil { giveInk() }
         }
         guard let canvas else { return nil }
         suzu_render_scene_canvas_set_backdrop(canvas, backdrop ? 1 : 0)
+        suzu_render_scene_canvas_set_reduced_motion(canvas, reducedMotion ? 1 : 0)
         var out = SuzuRenderSceneImage()
         out.struct_size = UInt32(MemoryLayout<SuzuRenderSceneImage>.size)
         guard suzu_render_scene_draw(canvas, list.handle, scene.handle, Float(scale), elapsed, Self.maxPixels, &out) != 0,
@@ -57,6 +59,7 @@ final class SceneRenderer: @unchecked Sendable {
                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
         return Image(image: image, origin: CGPoint(x: Int(out.origin_x), y: Int(out.origin_y)), clipped: out.clipped != 0,
+                     settling: out.settling != 0,
                      solid: CGRect(x: CGFloat(out.solid.left), y: CGFloat(out.solid.top), width: CGFloat(out.solid.right - out.solid.left),
                                    height: CGFloat(out.solid.bottom - out.solid.top)))
     }

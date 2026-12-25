@@ -50,6 +50,7 @@
 | `cell` | 一格的大小，dp，1–6 |
 | `ramps.<名称>`（最多 8 种） | `colors`（8 个颜色，由暗到亮）、`shine`（高光强弱）、`sharp`（高光集中程度，2 的幂）、`dither`（相邻两级的交错）、`through`（透光，背着光的一面也能照亮） |
 | `vessel` | 候选容器用的色阶：`wall`、`liquid`、`cap`，以及选中时的亮度 `power` |
+| `pour` | 换选时药液怎么动，都可省略。`rise` 注入新容器、`flow` 流动、`drain` 旧容器消退、`linger` 最后一层的余韵、`calm` 恢复平静，单位为秒；`stir` 晃动幅度 [0, 2] |
 | `sky`、`halo` | 天光强弱。光源周围空气的 `color` 与 `opacity`，只加亮背后，不遮挡 |
 | `parts[]`（最多 48 个） | `kind` 为 `pipe`（沿 `points` 折线的圆管）、`collar`（接头）、`orb`（装着液体的球形容器）、`sprite`（用 `rows` 与 `keys` 写成的贴图，`fire` 处是跳动的火）、`channel`（装着液体的横向玻璃管）、`hanger`（把拼音行挂在候选下面的吊杆）或 `light` |
 

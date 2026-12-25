@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "suzu/render/pixel_rig.h"
+#include "suzu/render/scene_motion.h"
 #include "suzu/render/stroke.h"
 #include "suzu/render/types.h"
 
@@ -75,6 +76,7 @@ struct SceneElement {
   float elevation = 0.0f;  // 高出下方表面的距离，决定投影的偏移与软硬
   SurfaceMaterial material{};
   SceneOutline outline{};
+  float presence = 1.0f;   // [0, 1]：正在亮起或熄灭时小于 1，下面形状的描边按余下的比例透出来
 };
 
 // 倾斜的椭圆环：上半圈在后，下半圈在前。画法与描边相同，不受光照影响。
@@ -166,6 +168,7 @@ struct Scene {
   float see_through = 0.0f;  // 底板透出背后的比例，大于 0 时底板底下不画它自己的投影
   float bloom_unit = 1.0f;  // 泛光的 1 dp 合多少像素
   std::shared_ptr<const PixelFrame> pixel;  // 像素装置，叠在其余内容之上
+  SceneTextSlide text_slide{};              // 换选滑动时按选中框给文字分色
 };
 
 // 环（含倾斜、柔光、刻度）的半宽与半高
@@ -277,9 +280,13 @@ class SceneRenderer {
   std::vector<std::pair<int, int>> spans_;  // 光环在每一行碰到的列
   int samples_ = 3;                         // 网格每轴超采样数
   PixelPainter pixel_;
+  PixelInk ink_;
 
  public:
-  void SetInk(PixelInk ink) { pixel_.SetInk(std::move(ink)); }
+  void SetInk(PixelInk ink) {
+    ink_ = ink;
+    pixel_.SetInk(std::move(ink));
+  }
 };
 
 }  // namespace suzu::render

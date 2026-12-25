@@ -149,6 +149,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/DefaultThemeInstall.swift
   SuzuSettings/Sources/Settings/ThemeLibraryStore.swift
   SuzuSettings/Sources/Settings/ThemeAutosave.swift
+  SuzuSettings/Sources/Settings/ThemeFolderWatch.swift
   SuzuSettings/Sources/Settings/ThemeVerification.swift
   SuzuSettings/Sources/Settings/GalleryView.swift
   SuzuSettings/Sources/Settings/GalleryOnlineStore.swift

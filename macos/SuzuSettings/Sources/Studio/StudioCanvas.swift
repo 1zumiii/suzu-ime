@@ -25,6 +25,7 @@ struct StudioCanvas: NSViewRepresentable {
     let appearance: AppearanceSettings
     let draft: Data?
     let selected: CanvasTarget
+    let highlighted: Int
 
     func makeNSView(context: Context) -> StudioCanvasView {
         let v = StudioCanvasView(store: store, studio: studio, state: state)
@@ -34,7 +35,7 @@ struct StudioCanvas: NSViewRepresentable {
 
     func updateNSView(_ v: StudioCanvasView, context: Context) {
         v.accent = context.environment.syzygyActive ? SyzygyTheme.accentNSColor : .controlAccentColor
-        v.update(appearance: appearance, draft: draft, dark: dark,
+        v.update(appearance: appearance, draft: draft, dark: dark, highlighted: highlighted,
                  decorations: .init(background: store.skinBackground, widget: store.skinWidget, frame: store.skinFrame))
     }
 
@@ -62,8 +63,9 @@ final class StudioCanvasView: NSView {
     private var shown: [CanvasRegion] = []       // 画布外的灯光标记挪到边上之后的
     private var hover: CanvasTarget?
     private var applied: (appearance: AppearanceSettings, draft: Data?, decorations: CandidateSurface.Decorations)?
+    private var previewHighlighted = 0
 
-    private static let page = SurfaceHolder.sample([("输入法", "◇"), ("输入", nil), ("宿儒", nil), ("酥乳", "sū rǔ"), ("苏茹", nil)])
+    private static let sampleRows: [(String, String?)] = [("输入法", "◇"), ("输入", nil), ("宿儒", nil), ("酥乳", "sū rǔ"), ("苏茹", nil)]
 
     init(store: SettingsStore, studio: SceneStudio, state: CanvasState) {
         self.store = store
@@ -89,16 +91,20 @@ final class StudioCanvasView: NSView {
     required init?(coder: NSCoder) { nil }
     override var isFlipped: Bool { false }
 
-    func update(appearance: AppearanceSettings, draft: Data?, dark: Bool, decorations: CandidateSurface.Decorations) {
+    func update(appearance: AppearanceSettings, draft: Data?, dark: Bool, highlighted: Int, decorations: CandidateSurface.Decorations) {
         grid.dark = dark
         let same = applied.map {
             $0.appearance == appearance && $0.draft == draft && $0.decorations.background === decorations.background
                 && $0.decorations.widget?.frames.first === decorations.widget?.frames.first
                 && $0.decorations.frame.mapValues(ObjectIdentifier.init) == decorations.frame.mapValues(ObjectIdentifier.init)
         } ?? false
+        let switched = highlighted != previewHighlighted
+        previewHighlighted = highlighted
         if !same {
             applied = (appearance, draft, decorations)
             surface.apply(appearance, decorations: decorations, userDataDir: store.userDataDir, draft: draft)
+            redraw()
+        } else if switched {
             redraw()
         }
         drawMarks()
@@ -107,7 +113,8 @@ final class StudioCanvasView: NSView {
     /// 按当前缩放倍数出图
     private func redraw() {
         let scale = (window?.backingScaleFactor ?? 2) * viewport.renderScale
-        surface.show(page: Self.page, message: nil, maxWidth: 4000, scale: scale)
+        let page = SurfaceHolder.sample(Self.sampleRows, highlighted: previewHighlighted)
+        surface.show(page: page, message: nil, maxWidth: 4000, scale: scale)
     }
 
     override func viewDidChangeBackingProperties() {

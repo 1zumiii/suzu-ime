@@ -22,6 +22,9 @@ final class SceneStudio {
 
     // 动画页用，见 SceneStudio+Motion
     @ObservationIgnored var savedSpeed = 100.0
+    /// 预览画布当前高亮的示例候选序号，点“演一遍换选”时轮换
+    var previewHighlighted = 0
+    func previewNextCandidate() { previewHighlighted = (previewHighlighted + 1) % 5 }
     /// 场景文件里的转速没有上限。滑块范围要先容得下现在的值，拖慢之后也不缩回去，免得滑块在手里跳
     @ObservationIgnored var reach: [MotionTrack.Source: ClosedRange<Double>] = [:]
 

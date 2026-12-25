@@ -184,6 +184,13 @@ enum SceneSelfCheck {
         }
         try check(list.first { $0.id == "celestial_orrery" }?.moves == true, "天界仪轨会动")
         try check(list.first { $0.id == "alchemy" }?.moves == true, "炼金工坊会动")
+        guard var rig = SceneDocument(id: "alchemy", text: try String(contentsOf: dir.appendingPathComponent("alchemy.json"), encoding: .utf8)) else {
+            try check(false, "炼金工坊读不出来")
+            return []
+        }
+        rig.setPour("linger", 2)
+        try check(rig.pourNumber("rise") == 0.3 && rig.pourNumber("linger") == 2, "炼金工坊能调药液")
+        _ = try SceneTheme.load(rig.data) { _ in nil }
         return try list.map { ($0.id, try String(contentsOf: dir.appendingPathComponent($0.id + ".json"), encoding: .utf8)) }
     }
 

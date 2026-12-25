@@ -61,6 +61,7 @@ extension ThemeLibraryStore {
         canvas = store
         store.themes = self
         identify()
+        watchFolder()
         quitObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.saveCard() }
         }

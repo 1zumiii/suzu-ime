@@ -718,6 +718,7 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
   DrawOverlays(s, glow, out);
   if (blooms) AddBloom(s, out);
   if (s.pixel != nullptr) pixel_.Draw(*s.pixel, s.width, s.height, out);
+  else if (s.text_slide.active && !ink_.dry.empty()) CompositeSlideText(s.text_slide, ink_, s.width, s.height, out);
   return true;
 }
 

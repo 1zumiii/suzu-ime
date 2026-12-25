@@ -63,7 +63,25 @@ struct Stage {
 
 }  // namespace
 
+// 药液的动法读主题：不写和写成默认值一样，写慢了途中就更低，晃动可以关掉
+void TestPour() {
+  std::string error;
+  auto shot = [&](const std::string& pour, double after) {
+    Stage s;
+    CHECK(Load(pour.empty() ? kRig : Swap(kRig, "\"parts\":", "\"pour\":" + pour + ",\"parts\":"), s.theme, error));
+    CHECK(s.Draw(0, 10.0) && s.Draw(2, 10.02) && s.Draw(2, 10.02 + after) && s.Draw(2, 10.02 + after * 2));
+    return s.out;
+  };
+  const std::string same = R"({"rise":0.3,"flow":0.27,"drain":0.3,"linger":1.2,"stir":1,"calm":1.3})";
+  CHECK(shot("", 0.1) == shot(same, 0.1));
+  for (const char* p : {R"({"rise":3})", R"({"flow":3})", R"({"linger":0.05})", R"({"stir":0})"}) CHECK(shot("", 0.1) != shot(p, 0.1));
+  SceneTheme t;
+  CHECK(!Load(Swap(kRig, "\"parts\":", "\"pour\":{\"rise\":0},\"parts\":"), t, error));
+  CHECK(!Load(Swap(kRig, "\"parts\":", "\"pour\":{\"speed\":1},\"parts\":"), t, error));
+}
+
 void RunPixelTests() {
+  TestPour();
   std::string error;
   Stage s;
   CHECK(Load(kRig, s.theme, error));

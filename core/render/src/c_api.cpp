@@ -30,8 +30,10 @@ struct SuzuRenderList {
 struct SuzuRenderSceneCanvas {
   suzu::render::SceneRenderer renderer;
   suzu::render::SceneFrame frame;
+  suzu::render::SceneMotionState motion;
   std::vector<uint8_t> pixels;
   bool backdrop = false;
+  bool reduced_motion = false;
 };
 
 struct SuzuRenderBytes {
@@ -466,7 +468,7 @@ int suzu_render_scene_info(const SuzuRenderScene* scene, SuzuRenderSceneInfo* ou
   info.template_kind = static_cast<uint8_t>(t.layout_template);
   info.user_colors = t.user_colors ? 1 : 0;
   info.has_panel = t.panel.enabled ? 1 : 0;
-  info.takes_text = t.pixel != nullptr ? 1 : 0;
+  info.takes_text = (t.pixel != nullptr || t.transitions.select.style != suzu::render::SceneSelectStyle::kJump) ? 1 : 0;
   info.panel_color = FromRgba(t.panel_color);
   info.selected_color = FromRgba(t.selected_color);
   info.name_utf8 = t.name.c_str();
@@ -565,6 +567,10 @@ void suzu_render_scene_canvas_set_backdrop(SuzuRenderSceneCanvas* canvas, int re
   if (canvas != nullptr) canvas->backdrop = ready != 0;
 }
 
+void suzu_render_scene_canvas_set_reduced_motion(SuzuRenderSceneCanvas* canvas, int reduced) {
+  if (canvas != nullptr) canvas->reduced_motion = reduced != 0;
+}
+
 int suzu_render_scene_canvas_set_text(SuzuRenderSceneCanvas* canvas, const uint8_t* dry, const uint8_t* wet, int32_t width,
                                       int32_t height, int32_t stride, int32_t margin) {
   if (canvas == nullptr) return 0;
@@ -587,7 +593,8 @@ int suzu_render_scene_draw(SuzuRenderSceneCanvas* canvas, const SuzuRenderList* 
                            float dpi_scale, double elapsed_s, size_t max_pixels, SuzuRenderSceneImage* out_image) {
   if (canvas == nullptr || list == nullptr || scene == nullptr || out_image == nullptr) return 0;
   try {
-    if (!suzu::render::BuildScene(list->list, scene->theme, dpi_scale, elapsed_s, canvas->frame, max_pixels)) return 0;
+    if (!suzu::render::BuildSceneWithMotion(list->list, scene->theme, dpi_scale, elapsed_s, canvas->motion,
+                                            canvas->reduced_motion, canvas->frame, max_pixels)) return 0;
     if (canvas->backdrop) suzu::render::ShowBackdrop(scene->theme, canvas->frame);
     if (!canvas->renderer.Render(canvas->frame.scene, canvas->pixels)) return 0;
     SuzuRenderSceneImage image{};
@@ -596,6 +603,7 @@ int suzu_render_scene_draw(SuzuRenderSceneCanvas* canvas, const SuzuRenderList* 
     image.origin_x = canvas->frame.origin_x;
     image.origin_y = canvas->frame.origin_y;
     image.clipped = canvas->frame.clipped ? 1 : 0;
+    image.settling = canvas->frame.settling ? 1 : 0;
     image.pbgra = canvas->pixels.data();
     image.pbgra_size = canvas->pixels.size();
     if (const auto& pixel = canvas->frame.scene.pixel; pixel != nullptr) image.solid = {pixel->solid.left, pixel->solid.top, pixel->solid.right, pixel->solid.bottom};

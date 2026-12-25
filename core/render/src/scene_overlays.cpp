@@ -14,6 +14,12 @@ void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>&
   const SceneOutline& o = e.outline;
   if (o.count <= 0 || o.opacity <= 0.0f || e.rect.Empty() || !(o.segmented ? o.stroke.Visible() : o.width > 0.0f)) return;
   const Ramp ramp(e.rect, o.angle);
+  // 被更上层的形状或模型挡住时看不见，上层还没完全显现时露出一部分
+  auto shown = [&](size_t at) {
+    const int top = surface_.top[at];
+    if (top <= index) return 1.0f;
+    return static_cast<size_t>(top) < s.elements.size() ? 1.0f - s.elements[static_cast<size_t>(top)].presence : 0.0f;
+  };
   auto paint = [&](int x, int y, float px, float py, float k, float noise) {
     const float at = ramp.At(px, py) * static_cast<float>(o.count - 1);
     const int i = std::min(static_cast<int>(at), std::max(0, o.count - 2)), j = std::min(i + 1, o.count - 1);
@@ -33,8 +39,8 @@ void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>&
       const float* noise = NoiseRow(y + 41);
       const float* row = &cover[static_cast<size_t>(y - top) * static_cast<size_t>(right - left)];
       for (int x = left; x < right; ++x) {
-        const float k = row[x - left] * o.opacity;
-        if (k <= 0.002f || surface_.top[static_cast<size_t>(y) * stride_ + x] > index) continue;
+        const float k = row[x - left] * o.opacity * shown(static_cast<size_t>(y) * stride_ + x);
+        if (k <= 0.002f) continue;
         paint(x, y, x + 0.5f, y + 0.5f, k, noise[x & (kNoiseSide - 1)]);
       }
     }
@@ -54,9 +60,10 @@ void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>&
     for (int x = x0; x < x1; ++x) {
       if (x == left_end) x = right_begin;
       if (x >= x1) break;
-      if (surface_.top[static_cast<size_t>(y) * stride_ + x] > index) continue;  // 被更上层的形状或模型挡住
+      const float open = shown(static_cast<size_t>(y) * stride_ + x);
+      if (open <= 0.0f) continue;
       const float px = x + 0.5f, d = ShapeDistance(e, px, py);
-      const float k = (Sat(0.5f - d) - Sat(0.5f - d - o.width)) * o.opacity;
+      const float k = (Sat(0.5f - d) - Sat(0.5f - d - o.width)) * o.opacity * open;
       if (k <= 0.0f) continue;
       paint(x, y, px, py, k, noise[x & (kNoiseSide - 1)]);
     }

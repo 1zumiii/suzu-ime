@@ -266,6 +266,7 @@ struct AppearanceForm: View {
             }
         }
         material
+        selectTransitionGroup
     }
 
     private func text(_ color: WritableKeyPath<AppearanceSettings, String>, highlighted: Bool) -> some View {

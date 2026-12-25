@@ -21,7 +21,7 @@ struct StudioStage: View {
         ZStack {
             (dark ? Color(white: 0.14) : SyzygyTheme.lightPreviewWell)
             StudioCanvas(store: store, studio: studio, state: canvas, dark: dark, appearance: store.appearance,
-                         draft: studio.draft, selected: studio.selected)
+                         draft: studio.draft, selected: studio.selected, highlighted: studio.previewHighlighted)
                 .opacity(canvas.loading ? 0 : 1)
         }
         .overlay(alignment: .topLeading) {
@@ -70,6 +70,22 @@ struct StudioStage: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .allowsHitTesting(false)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if studio.scene != nil {
+                Button { studio.previewNextCandidate() } label: {
+                    Label("演一遍换选", systemImage: "play.fill")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(dark ? Color.black.opacity(0.42) : Color.white.opacity(0.75), in: Capsule())
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10), lineWidth: 0.5))
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .padding(10)
+            }
         }
         .clipShape(shape)
         .overlay(shape.strokeBorder(dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08), lineWidth: 0.5))

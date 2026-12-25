@@ -349,6 +349,25 @@ struct SceneDocument: Sendable {
     func layoutNumber(_ key: String) -> Double { view["layout"]?[key]?.double ?? 0 }
     mutating func setLayout(_ key: String, _ value: Double) { apply("layout", ["key": .string(key), "value": .number(value)]) }
 
+    /// 换选动效：方式、手感、时长与“亮一下”
+    private var selectTransition: SceneJSON? { view["transitions"]?["select"] }
+    var selectStyle: String {
+        get { selectTransition?["style"]?.string ?? "jump" }
+        set { apply("select.style", ["style": .string(newValue)]) }
+    }
+    var selectFeel: String {
+        get { selectTransition?["feel"]?.string ?? "smooth" }
+        set { apply("select.feel", ["feel": .string(newValue)]) }
+    }
+    func selectNumber(_ key: String, _ fallback: Double) -> Double { selectTransition?[key]?.double ?? fallback }
+    mutating func setSelectNumber(_ key: String, _ value: Double) { apply("select.number", ["key": .string(key), "value": .number(value)]) }
+    func selectPulseNumber(_ key: String, _ fallback: Double) -> Double { selectTransition?["pulse"]?[key]?.double ?? fallback }
+    mutating func setSelectPulse(_ key: String, _ value: Double) { apply("select.pulse", ["key": .string(key), "value": .number(value)]) }
+
+    /// 像素装置换选时药液的动法，普通场景为 nil
+    func pourNumber(_ key: String) -> Double? { view["pour"]?[key]?.double }
+    mutating func setPour(_ key: String, _ value: Double) { apply("pour.number", ["key": .string(key), "value": .number(value)]) }
+
     /// 场景指定的文字颜色，没有指定时为 nil。key 是 text 里的键
     func textColor(_ key: String) -> String? { root["text"]?[key]?.string.flatMap(SceneHex.opaque) }
     mutating func setTextColor(_ key: String, _ hex: String) { apply("text_color", ["key": .string(key), "color": .string(hex)]) }

@@ -60,10 +60,10 @@ class ThemeReader {
   bool Read(const Value& root, SceneTheme& t) {
     float version = 0.0f;
     if (!Keys(root, "theme", {"version", "name", "template", "colors", "materials", "slots", "lights", "models", "rings", "halos",
-                             "ambient", "glare", "frost", "text", "pixel", "layout"}) || !Num(root, "theme", "frost", 0, 0.9f, t.frost) ||
+                             "ambient", "glare", "frost", "text", "pixel", "layout", "transitions"}) || !Num(root, "theme", "frost", 0, 0.9f, t.frost) ||
         !Num(root, "theme", "version", 1, 1, version, true) || !Str(root, "theme", "name", t.name, true) ||
         !Template(root, t) || !Choice(root, "theme", "colors", "theme", "user", t.user_colors) ||
-        !Num(root, "theme", "glare", 0, 1, t.glare) || !Pixel(root, t) || ((t.pixel == nullptr || root.Find("materials") != nullptr) && !Materials(root, t.user_colors)) || !Slots(root, t)) {
+        !Num(root, "theme", "glare", 0, 1, t.glare) || !Pixel(root, t) || !LoadSceneTransitions(root, t.transitions, error_) || ((t.pixel == nullptr || root.Find("materials") != nullptr) && !Materials(root, t.user_colors)) || !Slots(root, t)) {
       return false;
     }
     if (const Value* a = root.Find("ambient")) {

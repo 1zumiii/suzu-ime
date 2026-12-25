@@ -14,6 +14,7 @@ add_library(suzu_render_core STATIC
   src/json_reader.cpp
   src/glb_loader.cpp
   src/scene_theme.cpp
+  src/scene_motion.cpp
   src/scene_renderer.cpp
   src/scene_overlays.cpp
   src/scene_adjust.cpp
@@ -51,6 +52,7 @@ if(SUZU_RENDER_BUILD_TESTS)
   add_executable(suzu_render_tests
     tests/render_core_tests.cpp
     tests/scene_tests.cpp
+    tests/scene_motion_tests.cpp
     tests/scene_glow_tests.cpp
     tests/pixel_tests.cpp
     tests/stroke_tests.cpp

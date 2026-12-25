@@ -19,7 +19,7 @@ class Reader {
   explicit Reader(std::string& error) : error_(error) {}
 
   bool Theme(const Value& v, PixelTheme& t) {
-    if (!Keys(v, "pixel", {"cell", "ramps", "vessel", "sky", "halo", "parts"}) || !Num(v, "pixel", "cell", 1, 6, t.cell) ||
+    if (!Keys(v, "pixel", {"cell", "ramps", "vessel", "sky", "halo", "pour", "parts"}) || !Num(v, "pixel", "cell", 1, 6, t.cell) ||
         !Num(v, "pixel", "sky", 0, 4, t.sky) || !Ramps(v, t)) {
       return false;
     }
@@ -34,6 +34,14 @@ class Reader {
     if (const Value* halo = v.Find("halo")) {
       if (!Keys(*halo, "pixel.halo", {"color", "opacity"}) || !Color(halo->Find("color"), "pixel.halo.color", t.halo) ||
           !Num(*halo, "pixel.halo", "opacity", 0, 1, t.halo_opacity)) {
+        return false;
+      }
+    }
+    if (const Value* pour = v.Find("pour")) {
+      if (!Keys(*pour, "pixel.pour", {"rise", "flow", "drain", "linger", "stir", "calm"}) || !Num(*pour, "pixel.pour", "rise", 0.05f, 3, t.pour.rise) ||
+          !Num(*pour, "pixel.pour", "flow", 0.05f, 3, t.pour.flow) || !Num(*pour, "pixel.pour", "drain", 0.05f, 3, t.pour.drain) ||
+          !Num(*pour, "pixel.pour", "linger", 0.05f, 5, t.pour.linger) || !Num(*pour, "pixel.pour", "stir", 0, 2, t.pour.stir) ||
+          !Num(*pour, "pixel.pour", "calm", 0.05f, 5, t.pour.calm)) {
         return false;
       }
     }

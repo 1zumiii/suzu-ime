@@ -78,7 +78,8 @@ bool SetLayoutNumber(Value& root, std::string_view key, double value) {
 }
 
 bool NeedsRecentScene(const Value& root) {
-  if (root.Find("frost") != nullptr || root.Find("layout") != nullptr || root.Find("pixel") != nullptr) return true;
+  if (root.Find("frost") != nullptr || root.Find("layout") != nullptr || root.Find("pixel") != nullptr ||
+      root.Find("transitions") != nullptr) return true;
   if (const Value* materials = FindObject(&root, "materials")) {
     for (const auto& [_, m] : materials->object) {
       if (m.Is(Value::Kind::kObject) && m.Find("reflect") != nullptr) return true;
@@ -169,6 +170,154 @@ bool SetPartLightPulseNumber(int kind, Value& part, std::string_view key, double
                                      : value;
   Set(*p, key, Number(RoundHundredths(v)));
   return true;
+}
+
+namespace {
+
+double RoundThousandths(double v) { return std::round(v * 1000.0) / 1000.0; }
+
+Value& EnsureSelect(Value& root) {
+  Value* tr = FindObject(root, "transitions");
+  if (tr == nullptr) tr = &Set(root, "transitions", Object());
+  Value* sel = FindObject(*tr, "select");
+  if (sel == nullptr) sel = &Set(*tr, "select", Object());
+  return *sel;
+}
+
+void CleanupSelect(Value& root) {
+  Value* tr = FindObject(root, "transitions");
+  if (tr == nullptr) return;
+  if (Value* sel = FindObject(*tr, "select")) {
+    if (Value* p = FindObject(*sel, "pulse")) {
+      if (NumberOf(p, "outline_bloom", 0) <= 0 && NumberOf(p, "glow", 0) <= 0 && NumberOf(p, "scale", 0) <= 0) {
+        Remove(*sel, "pulse");
+      }
+    }
+    const std::string style = StringOf(sel, "style", "jump");
+    if (style == "jump" && FindObject(*sel, "pulse") == nullptr) {
+      Remove(*tr, "select");
+    }
+  }
+  if (tr->object.empty()) Remove(root, "transitions");
+}
+
+}  // namespace
+
+Value TransitionsView(const Value& root) {
+  const Value* tr = FindObject(&root, "transitions");
+  const Value* sel = FindObject(tr, "select");
+  const Value* p = FindObject(sel, "pulse");
+  std::string style = StringOf(sel, "style", "jump");
+  if (style != "slide" && style != "glow") style = "jump";
+  std::string feel = StringOf(sel, "feel", "smooth");
+  if (feel != "bounce" && feel != "snappy") feel = "smooth";
+  Value pulse = Object({
+      {"duration", Number(NumberOf(p, "duration", 0.25))},
+      {"outline_bloom", Number(NumberOf(p, "outline_bloom", 0))},
+      {"glow", Number(NumberOf(p, "glow", 0))},
+      {"scale", Number(NumberOf(p, "scale", 0))},
+  });
+  Value select = Object({
+      {"style", String(style)},
+      {"duration", Number(NumberOf(sel, "duration", 0.18))},
+      {"feel", String(feel)},
+      {"rise", Number(NumberOf(sel, "rise", 0.05))},
+      {"fade", Number(NumberOf(sel, "fade", 0.35))},
+      {"pulse", std::move(pulse)},
+  });
+  return Object({{"select", std::move(select)}});
+}
+
+bool SetSelectStyle(Value& root, std::string_view style) {
+  if (style != "jump" && style != "slide" && style != "glow") return false;
+  if (style == "jump") {
+    if (Value* tr = FindObject(root, "transitions")) {
+      if (Value* sel = FindObject(*tr, "select")) Remove(*sel, "style");
+    }
+    CleanupSelect(root);
+    return true;
+  }
+  Set(EnsureSelect(root), "style", String(style));
+  return true;
+}
+
+bool SetSelectFeel(Value& root, std::string_view feel) {
+  if (feel != "smooth" && feel != "bounce" && feel != "snappy") return false;
+  Value& sel = EnsureSelect(root);
+  if (feel == "smooth") Remove(sel, "feel");
+  else Set(sel, "feel", String(feel));
+  CleanupSelect(root);
+  return true;
+}
+
+bool SetSelectNumber(Value& root, std::string_view key, double value) {
+  if (!std::isfinite(value)) return false;
+  double lo = 0.01, hi = 2.0;
+  if (key == "snap_after") {
+    lo = 0.0;
+    hi = 5.0;
+  } else if (key != "duration" && key != "rise" && key != "fade") {
+    return false;
+  }
+  Set(EnsureSelect(root), key, Number(RoundHundredths(std::clamp(value, lo, hi))));
+  return true;
+}
+
+bool SetSelectPulse(Value& root, std::string_view key, double value) {
+  if (!std::isfinite(value)) return false;
+  double v = 0.0;
+  if (key == "duration") v = RoundHundredths(std::clamp(value, 0.01, 2.0));
+  else if (key == "outline_bloom" || key == "glow") v = RoundHundredths(std::clamp(value, 0.0, 8.0));
+  else if (key == "scale") v = RoundThousandths(std::clamp(value, 0.0, 0.25));
+  else return false;
+
+  Value& sel = EnsureSelect(root);
+  Value* p = FindObject(sel, "pulse");
+  if (p == nullptr) {
+    if (key != "duration" && v <= 0.0) {
+      CleanupSelect(root);
+      return true;
+    }
+    p = &Set(sel, "pulse", Object());
+  }
+  if (key != "duration" && v <= 0.0) Remove(*p, key);
+  else Set(*p, key, Number(v));
+  CleanupSelect(root);
+  return true;
+}
+
+namespace {
+
+struct PourField { const char* key; double lo, hi, fallback; };
+constexpr PourField kPour[] = {{"rise", 0.05, 3, 0.3}, {"flow", 0.05, 3, 0.27}, {"drain", 0.05, 3, 0.3},
+                               {"linger", 0.05, 5, 1.2}, {"stir", 0, 2, 1}, {"calm", 0.05, 5, 1.3}};
+
+}  // namespace
+
+// 没有像素装置时为 null，界面据此决定显示哪一组换选设置
+Value PourView(const Value& root) {
+  const Value* pixel = FindObject(&root, "pixel");
+  if (pixel == nullptr) return Value{};
+  const Value* pour = FindObject(pixel, "pour");
+  Value v = Object();
+  for (const PourField& f : kPour) Set(v, f.key, Number(NumberOf(pour, f.key, f.fallback)));
+  return v;
+}
+
+bool SetPourNumber(Value& root, std::string_view key, double value) {
+  Value* pixel = FindObject(root, "pixel");
+  if (pixel == nullptr || !std::isfinite(value)) return false;
+  for (const PourField& f : kPour) {
+    if (key != f.key) continue;
+    Value* pour = FindObject(*pixel, "pour");
+    if (pour == nullptr) pour = &Set(*pixel, "pour", Object());
+    const double v = RoundHundredths(std::clamp(value, f.lo, f.hi));
+    if (v == f.fallback) Remove(*pour, key);
+    else Set(*pour, key, Number(v));
+    if (pour->object.empty()) Remove(*pixel, "pour");
+    return true;
+  }
+  return false;
 }
 
 }  // namespace suzu::appearance

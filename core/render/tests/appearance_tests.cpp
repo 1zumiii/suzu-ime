@@ -209,6 +209,13 @@ void TestPartEdits() {
   CHECK(NumberOf(FindObject(FindObject(FindObject(&d.view, "slots"), "panel"), "outline"), "bloom", 0) == 0.7 && StringOf(&d.view, "needs") == "3.3.0");
   CHECK(d.Do(R"({"op":"outline.number","slot":"panel","key":"bloom","value":0},{"op":"part.set","part":[3,0],"key":"depth","value":null},{"op":"part.set","part":[3,0],"key":"bloom","value":null})") && d.Loads());
   CHECK(NumberOf(FindObject(FindObject(FindObject(&d.view, "slots"), "panel"), "outline"), "bloom", -1) == 0);
+  // 换选动效：滑动、原地亮起与亮一下，归零切回 jump 自动清理
+  CHECK(d.Do(R"({"op":"select.style","style":"slide"},{"op":"select.feel","feel":"bounce"},{"op":"select.number","key":"duration","value":0.2},{"op":"select.pulse","key":"outline_bloom","value":1.2},{"op":"select.pulse","key":"scale","value":0.05})") && d.Loads());
+  CHECK(StringOf(&d.view, "needs") == "3.3.0");
+  CHECK(d.Do(R"({"op":"select.style","style":"glow"},{"op":"select.number","key":"rise","value":0.05},{"op":"select.number","key":"fade","value":0.35})") && d.Loads());
+  CHECK(d.Do(R"({"op":"select.style","style":"jump"},{"op":"select.pulse","key":"outline_bloom","value":0},{"op":"select.pulse","key":"scale","value":0})") && d.Loads());
+  CHECK(Json(d.text).Find("transitions") == nullptr);
+  CHECK(!d.Do(R"({"op":"pour.number","key":"rise","value":0.5})"));  // 普通场景没有药液
   CHECK(!d.Do(R"({"op":"part.delete","part":[1,0]})") && !d.Do(R"({"op":"part.add","kind":2})") && d.Loads());
 }
 

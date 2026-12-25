@@ -267,16 +267,20 @@ final class CandidateSurface: NSView {
     /// 被抬高的选中文字会超出候选框，内容图四周多留一圈
     private static let sceneMargin: CGFloat = 24
 
+    private var sceneSettling = false
+    private var timerInterval: TimeInterval = 0
+
     private func submit(_ job: Job) {
         guard !busy else { pending = job; return }
         busy = true
-        let elapsed = holdsStill ? 0 : CACurrentMediaTime() - epoch     // 静止时每次都画同一刻，打字时不会跳
+        let reduced = holdsStill
+        let elapsed = reduced ? 0 : CACurrentMediaTime() - epoch     // 静止时每次都画同一刻，打字时不会跳
         let margin = Int(Self.sceneMargin * job.layout.scale), backdrop = blursBehind
         renderer.async { [renderer, weak self] in
             let ink = job.drawsContent ? job.layout.ink(scene: job.scene, margin: margin) : nil
             if job.drawsContent { renderer.setInk(ink) }
             let begin = CACurrentMediaTime()
-            let image = renderer.draw(job.layout.list, scene: job.scene, scale: job.layout.scale, elapsed: elapsed, backdrop: backdrop)
+            let image = renderer.draw(job.layout.list, scene: job.scene, scale: job.layout.scale, elapsed: elapsed, backdrop: backdrop, reducedMotion: reduced)
             let cost = CACurrentMediaTime() - begin
             let content = job.drawsContent && ink == nil ? job.layout.drawContent(scene: job.scene, margin: margin) : nil
             DispatchQueue.main.async {
@@ -297,6 +301,8 @@ final class CandidateSurface: NSView {
         busy = false
         if !animates { renderer.trim() }
         if job.generation == generation {
+            sceneSettling = image?.settling ?? false
+            updateTimer()
             if !job.drawsContent {
                 if let image { withoutActions { sceneLayer.contents = image.image } }
             } else {
@@ -312,16 +318,20 @@ final class CandidateSurface: NSView {
     }
 
     private func updateTimer() {
-        let wanted = animates && !holdsStill && scene?.animated == true && page != nil && window != nil
+        let wanted = animates && !holdsStill && (scene?.animated == true || sceneSettling) && page != nil && window != nil
+        let interval: TimeInterval = sceneSettling ? (1.0 / 60) : (1.0 / 30)
         if !wanted {
             timer?.invalidate()
             timer = nil
-        } else if timer == nil {
-            let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            timerInterval = 0
+        } else if timer == nil || timerInterval != interval {
+            timer?.invalidate()
+            let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.tick() }
             }
             RunLoop.main.add(t, forMode: .common)
             timer = t
+            timerInterval = interval
         }
     }
 

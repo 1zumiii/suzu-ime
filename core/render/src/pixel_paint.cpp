@@ -305,9 +305,12 @@ void PixelPainter::Step(const PixelFrame& f) {
   const bool typed = f.content != state_.content || state_.level.size() != n;
   // 隔了一阵子、时间不走（静止画面）、换了一批候选：直接到位
   const bool gentle = !ink_.dry.empty();
+  const PixelPour& pour = f.theme->pour;
+  // 各段速率以默认时长为准，按主题给的时长等比放慢或加快
+  const float rise = pour.rise / 0.3f, drain = 0.3f / pour.drain, linger = 1.2f / pour.linger, calm = pour.calm / 1.3f;
   const bool settle = state_.time < 0.0 || !(dt > 0.0f) || dt > 0.6f || f.theme->speed <= 0.0f;
   if (settle || typed) {
-    const float ripple = !settle && typed ? 0.55f : 0.0f;
+    const float ripple = !settle && typed ? 0.55f * pour.stir : 0.0f;
     state_.level.assign(n, 0.0f);
     state_.stir.assign(n, 0.0f);
     if (selected >= 0) state_.level[static_cast<size_t>(selected)] = 1.0f, state_.stir[static_cast<size_t>(selected)] = ripple;
@@ -317,14 +320,14 @@ void PixelPainter::Step(const PixelFrame& f) {
     if (selected != state_.selected && selected >= 0) {
       float& now = state_.level[static_cast<size_t>(selected)];
       now = std::max(now, gentle ? 0.42f : 0.8f);  // 文字不会变色时当帧就淹过去，不等动画
-      state_.stir[static_cast<size_t>(selected)] = 1.0f;
+      state_.stir[static_cast<size_t>(selected)] = pour.stir;
       const PixelTube& b = f.tubes[static_cast<size_t>(selected)];
       state_.flow = -1.0f;
       if (state_.selected >= 0 && static_cast<size_t>(state_.selected) < n) {
         const PixelTube& a = f.tubes[static_cast<size_t>(state_.selected)];
         float& old = state_.level[static_cast<size_t>(state_.selected)];
         if (!gentle) old = std::min(old, 0.24f);  // 立刻退到文字以下，剩下的慢慢排空
-        state_.stir[static_cast<size_t>(state_.selected)] = 0.6f;
+        state_.stir[static_cast<size_t>(state_.selected)] = 0.6f * pour.stir;
         if (a.row == b.row) {
           state_.lean[static_cast<size_t>(selected)] = b.x > a.x ? 1.0f : -1.0f;
           state_.lean[static_cast<size_t>(state_.selected)] = b.x > a.x ? -1.0f : 1.0f;
@@ -335,11 +338,11 @@ void PixelPainter::Step(const PixelFrame& f) {
     }
     for (size_t i = 0; i < n; ++i) {
       float& v = state_.level[i];
-      if (static_cast<int>(i) == selected) v += (1.0f - v) * (1.0f - std::exp(-dt / 0.1f));
-      else v = std::max(0.0f, v - dt * (v > 0.2f ? (gentle ? 2.6f : 1.35f) : 0.165f));
-      state_.stir[i] *= std::exp(-dt / 0.44f);
+      if (static_cast<int>(i) == selected) v += (1.0f - v) * (1.0f - std::exp(-dt / (0.1f * rise)));
+      else v = std::max(0.0f, v - dt * (v > 0.2f ? (gentle ? 2.6f : 1.35f) * drain : 0.165f * linger));
+      state_.stir[i] *= std::exp(-dt / (0.44f * calm));
     }
-    if (state_.flow >= 0.0f && (state_.flow += dt / 0.27f) > 1.0f) state_.flow = -1.0f;
+    if (state_.flow >= 0.0f && (state_.flow += dt / pour.flow) > 1.0f) state_.flow = -1.0f;
   }
   state_.selected = selected, state_.content = f.content, state_.time = f.time;
 }

@@ -78,3 +78,5 @@
 | `material.gradient`、`material.gradient_color`、`material.gradient_angle` | `slot`、`on`、`color`；`color`；`value` |
 | `material.dots`、`material.dots_number` | `slot`、`on`；`key`、`value` |
 | `name`、`template`、`ambient`、`ambient_color`、`glare`、`layout`、`text_color` | 整个场景：`name`；`template`；`value`；`color`；`value`；`key`、`value`；`key`、`color` |
+| `select.style`、`select.feel`、`select.number`、`select.pulse` | 换选动效：`style`；`feel`；`key`、`value`；`key`、`value` |
+| `pour.number` | 像素装置换选时药液的动法：`key`、`value`。视图里的 `pour` 没有像素装置时为 null |
