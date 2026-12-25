@@ -170,7 +170,7 @@ final class ThemeLibraryStore: ObservableObject {
             .appendingPathComponent("themes", isDirectory: true)
     }
 
-    static let activeIdKey = "galleryActiveThemeId"
+    nonisolated static let activeIdKey = "galleryActiveThemeId"
 
     init(userDataDir: URL) {
         self.userDataDir = userDataDir
@@ -344,7 +344,6 @@ final class ThemeLibraryStore: ObservableObject {
         let root = themesRoot
         let cleanAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = UUID().uuidString.lowercased()
-        let dest = root.appendingPathComponent(id, isDirectory: true)
         busy = true
         showProgress(String(localized: "正在保存主题…"))
 
@@ -352,29 +351,7 @@ final class ThemeLibraryStore: ObservableObject {
             defer { busy = false }
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    let contents = try ThemeArchive.snapshot(current, from: srcDir)
-                    let fm = FileManager.default
-                    try fm.createDirectory(at: dest, withIntermediateDirectories: true)
-                    do {
-                        try contents.install(in: dest, settings: contents.settings)
-                        try contents.writePackageRecord(in: dest)
-                        let digest = ThemeVerification.contentDigest(settings: contents.settings, in: dest)
-                        let now = Date()
-                        let meta = GalleryThemeMeta(
-                            id: id,
-                            name: trimmed,
-                            author: cleanAuthor,
-                            source: .custom,
-                            version: "1.0.0",
-                            createdAt: now,
-                            updatedAt: now,
-                            contentDigest: digest
-                        )
-                        try Self.writeMeta(meta, to: dest)
-                    } catch {
-                        try? fm.removeItem(at: dest)
-                        throw error
-                    }
+                    try ThemeArchive.snapshot(current, from: srcDir).saveCard(id: id, name: trimmed, author: cleanAuthor, in: root)
                 }.value
                 previewCache[id] = nil
                 verifiedCache[id] = nil

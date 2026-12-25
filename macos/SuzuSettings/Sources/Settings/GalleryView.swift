@@ -24,6 +24,7 @@ struct GalleryView: View {
     @AppStorage(OnlineGallery.modeKey) private var onlineMode = true
     @State private var filter: GalleryFilter = .all
     @State private var showSaveSheet = false
+    @State private var showConnect = false
     @State private var task: ThemeTask?
     @State private var isDropTargeted = false
     @State private var draggingId: String?
@@ -140,6 +141,9 @@ struct GalleryView: View {
         .onAppear {
             library.refresh()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if !library.busy { library.refresh() }     // AI 可能刚存了新卡片
+        }
         .onChange(of: mergedKeys(), initial: true) { _, keys in
             // 记下这次的顺序；下载后在线外观占回原来的位置
             guard filter == .all else { return }
@@ -246,6 +250,15 @@ struct GalleryView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer(minLength: 8)
+            Button {
+                showConnect = true
+            } label: {
+                Label("接入 AI", systemImage: "sparkles")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .sheet(isPresented: $showConnect) { AIConnectSheet() }
+
             Button {
                 showSaveSheet = true
             } label: {

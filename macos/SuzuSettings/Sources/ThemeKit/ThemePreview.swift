@@ -1,0 +1,285 @@
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+
+/// 一块可以直接写像素的画布，坐标 y 向下，单位像素
+final class PixelBoard {
+    let width: Int, height: Int
+    private var px: [UInt8]      // 预乘 BGRA
+
+    init(width: Int, height: Int, color: NSColor) {
+        (self.width, self.height) = (max(1, width), max(1, height))
+        let c = color.usingColorSpace(.sRGB) ?? .black
+        let one = [c.blueComponent, c.greenComponent, c.redComponent, 1].map { UInt8(($0 * 255).rounded()) }
+        px = Array(repeatElement(one, count: self.width * self.height).joined())
+    }
+
+    /// 叠上一张预乘的图。泛光的颜色比不透明度大，只加亮不遮挡，所以自己算，不经 CGContext
+    func blend(_ image: CGImage, x: Int, y: Int) {
+        guard let data = image.dataProvider?.data, let src = CFDataGetBytePtr(data) else { return }
+        let x0 = max(0, -x), x1 = min(image.width, width - x), row = image.bytesPerRow
+        guard x1 > x0 else { return }
+        for j in max(0, -y)..<max(max(0, -y), min(image.height, height - y)) {
+            for i in x0..<x1 {
+                let s = j * row + i * 4, d = ((y + j) * width + x + i) * 4, keep = 255 - Int(src[s + 3])
+                for k in 0..<3 { px[d + k] = UInt8(min(255, Int(src[s + k]) + (Int(px[d + k]) * keep + 127) / 255)) }
+            }
+        }
+    }
+
+    func blend(_ other: PixelBoard, x: Int, y: Int) {
+        for j in max(0, -y)..<max(max(0, -y), min(other.height, height - y)) {
+            let x0 = max(0, -x), x1 = min(other.width, width - x)
+            guard x1 > x0 else { return }
+            let s = (j * other.width + x0) * 4, d = ((y + j) * width + x + x0) * 4, n = (x1 - x0) * 4
+            px.replaceSubrange(d..<d + n, with: other.px[s..<s + n])
+        }
+    }
+
+    /// 相对亮度，0–1
+    func luminance(x: Int, y: Int) -> Double {
+        guard x >= 0, y >= 0, x < width, y < height else { return 0 }
+        func linear(_ v: UInt8) -> Double { let c = Double(v) / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        let at = (y * width + x) * 4
+        return 0.2126 * linear(px[at + 2]) + 0.7152 * linear(px[at + 1]) + 0.0722 * linear(px[at])
+    }
+
+    func write(_ text: String, x: Int, y: Int, size: CGFloat) {
+        let w = width, h = height
+        px.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: Self.format) else { return }
+            ctx.textPosition = CGPoint(x: x, y: h - y - Int(size))
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+                .font: NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: NSColor(white: 0.92, alpha: 1)])), ctx)
+        }
+    }
+
+    private static let format = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+
+    var image: CGImage? {
+        CGDataProvider(data: Data(px) as CFData).flatMap {
+            CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGBitmapInfo(rawValue: Self.format), provider: $0, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        }
+    }
+}
+
+/// 把工作间里的主题画成图，和候选窗用同一套排版、文字和渲染。时间由调用方给，同样的输入每次画出来都一样
+struct ThemePreview {
+    enum View: String, CaseIterable { case sheet, still, `switch`, idle, detail }
+
+    static let words = ["方寸", "绘境", "长一点的候选", "字"]
+    static let dark = NSColor(srgbRed: 0.09, green: 0.1, blue: 0.13, alpha: 1), light = NSColor(srgbRed: 0.96, green: 0.96, blue: 0.97, alpha: 1)
+    /// 主题已经动了一会儿的时刻
+    private static let start = 8.0
+
+    let scene: SceneTheme
+    private let setter: CandidateTypesetter
+
+    init(_ draft: ThemeWorkshop.Draft) throws {
+        scene = try draft.load().adjusted(SceneAdjust(draft.settings))
+        guard let setter = CandidateTypesetter(style: CandidateStyle(draft.settings, scene: scene)) else { throw ThemeWorkshop.Failure("排版引擎打不开") }
+        self.setter = setter
+    }
+
+    // MARK: 一帧
+
+    private struct Frame {
+        let layout: CandidateLayout, back: SceneRenderer.Image, text: CGImage?, margin: Int
+
+        /// 候选框左上角落在 (x, y)
+        func draw(on board: PixelBoard, x: Int, y: Int) {
+            board.blend(back.image, x: x - Int(back.origin.x), y: y - Int(back.origin.y))
+            if let text { board.blend(text, x: x - margin, y: y - margin) }
+        }
+
+        /// 画了东西的范围，太远的光晕不算
+        func extent(_ scale: CGFloat) -> CGRect {
+            let box = CGRect(origin: .zero, size: layout.size)
+            let all = CGRect(x: -back.origin.x, y: -back.origin.y, width: CGFloat(back.image.width), height: CGFloat(back.image.height))
+            return box.insetBy(dx: -20 * scale, dy: -12 * scale).union(back.solid).union(all.intersection(box.insetBy(dx: -48 * scale, dy: -40 * scale)))
+        }
+    }
+
+    private func layout(_ words: [String], _ chosen: Int, pinyin: String? = nil, scale: CGFloat) throws -> CandidateLayout {
+        let rows = words.enumerated().map { CandidatePage.Row(text: $1, comment: $0 == 1 ? "◈" : nil, label: nil) }
+        guard let l = setter.layout(CandidatePage(rows: rows, highlighted: chosen, number: 0, last: false), message: pinyin, maxWidth: 1200, scrollX: 0, scale: scale) else {
+            throw ThemeWorkshop.Failure("候选排不出来")
+        }
+        return l
+    }
+
+    /// 一段连续的画面，换选时液面这类动画要靠它接着上一帧
+    private final class Reel {
+        let scene: SceneTheme, renderer = SceneRenderer()
+        private var layout: CandidateLayout?, text: CGImage?
+        private(set) var cost = 0.0, count = 0
+        init(_ scene: SceneTheme) { self.scene = scene }
+
+        func show(_ next: CandidateLayout, at time: Double) throws -> Frame {
+            let margin = Int(24 * next.scale)
+            if layout?.list !== next.list {
+                let ink = next.ink(scene: scene, margin: margin)
+                renderer.setInk(ink)
+                text = ink == nil ? next.drawContent(scene: scene, margin: margin) : nil
+                layout = next
+            }
+            let begin = CACurrentMediaTime()
+            guard let image = renderer.draw(next.list, scene: scene, scale: next.scale, elapsed: time) else { throw ThemeWorkshop.Failure("这一帧画不出来") }
+            if count > 0 { cost += CACurrentMediaTime() - begin }     // 第一帧要准备画布，不算
+            count += 1
+            return Frame(layout: next, back: image, text: text, margin: margin)
+        }
+
+        var milliseconds: Double? { count > 1 ? cost / Double(count - 1) * 1000 : nil }
+    }
+
+    // MARK: 拼图
+
+    private struct Tile { let board: PixelBoard; let title: String }
+
+    private func tile(_ f: Frame, _ title: String, _ color: NSColor, extent: CGRect? = nil) -> Tile {
+        let e = (extent ?? f.extent(f.layout.scale)).integral
+        let board = PixelBoard(width: Int(e.width), height: Int(e.height), color: color)
+        f.draw(on: board, x: Int(-e.minX), y: Int(-e.minY))
+        return Tile(board: board, title: title)
+    }
+
+    /// 画好的拼图，以及量出来的尺寸、对比度和耗时
+    func picture(_ view: View, words: [String] = Self.words, background: NSColor? = nil) throws -> (image: CGImage, notes: [String]) {
+        let main = background ?? Self.dark, scale: CGFloat = 2
+        var rows: [[Tile]] = [], notes: [String] = []
+        func still(_ words: [String], _ i: Int, pinyin: String? = nil, _ scale: CGFloat = 2) throws -> Frame {
+            try Reel(scene).show(layout(words, i, pinyin: pinyin, scale: scale), at: Self.start)
+        }
+        if view == .sheet || view == .still {
+            let f = try still(words, 0)
+            rows.append([tile(f, "静止，深色窗口上", main), tile(f, "静止，浅色窗口上", Self.light)])
+            notes += try measure(words)
+        }
+        if view == .sheet || view == .switch, words.count > 1 {
+            let to = min(2, words.count - 1), a = try layout(words, 0, scale: scale), b = try layout(words, to, scale: scale)
+            let reel = Reel(scene), marks = [0, 60, 120, 240, 480, 1000]
+            var last = try reel.show(a, at: Self.start), shots: [Tile] = []
+            let extent = last.extent(scale)
+            for ms in stride(from: 0, through: marks.last!, by: 20) {
+                last = try reel.show(b, at: Self.start + 0.02 + Double(ms) / 1000)
+                if marks.contains(ms) { shots.append(tile(last, ms == 0 ? "从第 1 个换到第 \(to + 1) 个：刚换" : "换选后 \(ms) 毫秒", main, extent: extent)) }
+            }
+            rows += stride(from: 0, to: shots.count, by: 2).map { Array(shots[$0..<min($0 + 2, shots.count)]) }
+            if let ms = reel.milliseconds { notes.append(String(format: "一帧平均 %.1f 毫秒", ms) + (ms > 8 ? "，偏慢，减少会动的发光模型或缩小光晕" : "")) }
+        }
+        if view == .sheet || view == .idle {
+            if scene.animated {
+                let l = try layout(words, 0, scale: scale), reel = Reel(scene)
+                let shots = try [0.0, 0.7, 1.5, 3.0].map { t in tile(try reel.show(l, at: Self.start + t), t == 0 ? "不操作时的动画：开始" : "不操作时的动画：\(t) 秒", main) }
+                rows += [Array(shots[0..<2]), Array(shots[2..<4])]
+            } else { notes.append("不操作时没有动画") }
+        }
+        if view == .sheet {
+            rows.append([tile(try still(["一", "二"], 1), "只有两个单字", main), tile(try still(["这是一个相当长的候选句子", "短"], 0), "长候选", main)])
+            rows.append([tile(try still(["是", "时间", "事", "实现", "十", "使", "世界", "试试", "式"], 3, pinyin: "shi"), "九个候选，带拼音行", main)])
+        }
+        if view == .sheet || view == .detail {
+            let f = try still(words, 0, 5), e = f.extent(5)
+            let near = CGRect(x: e.minX, y: e.minY, width: min(e.width, 300 * 5), height: e.height)
+            rows.append([tile(f, "放大 2.5 倍看细节", main, extent: near)])
+        }
+        guard let image = arrange(rows).image.flatMap({ Self.fit($0, width: 2000) }) else { throw ThemeWorkshop.Failure("图拼不出来") }
+        return (image, notes)
+    }
+
+    private func arrange(_ rows: [[Tile]]) -> PixelBoard {
+        let gap = 24, title = 40
+        let width = rows.map { r in r.reduce(gap) { $0 + $1.board.width + gap } }.max() ?? 100
+        let height = rows.reduce(gap) { $0 + title + ($1.map(\.board.height).max() ?? 0) + gap }
+        let out = PixelBoard(width: width, height: height, color: NSColor(white: 0.24, alpha: 1))
+        var y = gap
+        for row in rows {
+            var x = gap
+            for t in row {
+                out.write(t.title, x: x, y: y, size: 24)
+                out.blend(t.board, x: x, y: y + title)
+                x += t.board.width + gap
+            }
+            y += title + (row.map(\.board.height).max() ?? 0) + gap
+        }
+        return out
+    }
+
+    /// 太宽的图缩小，模型看图也有大小上限
+    private static func fit(_ image: CGImage, width: Int) -> CGImage? {
+        guard image.width > width else { return image }
+        let h = image.height * width / image.width
+        let ctx = CGContext(data: nil, width: width, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        ctx?.interpolationQuality = .high
+        ctx?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: h))
+        return ctx?.makeImage()
+    }
+
+    // MARK: 量一量
+
+    /// 文字看不看得清、上下多出多少。只看画出来的像素，发光、渐变和泡在液体里的文字都算得准
+    private func measure(_ words: [String]) throws -> [String] {
+        let l = try layout(words, 0, scale: 2), f = try Reel(scene).show(l, at: Self.start), margin = f.margin
+        let ink = l.ink(scene: scene, margin: margin), w = Int(l.size.width), h = Int(l.size.height)
+        var out: [String] = []
+        for (name, color) in [("深色", Self.dark), ("浅色", Self.light)] {
+            let full = PixelBoard(width: w, height: h, color: color)
+            f.draw(on: full, x: 0, y: 0)
+            func contrast(_ cells: [CGRect], selected: Bool) -> Double {
+                guard let bytes = ink.map({ selected ? $0.wet : $0.dry }) ?? (f.text?.dataProvider?.data as Data?) else { return 0 }
+                let stride = ink?.stride ?? f.text!.bytesPerRow
+                func solid(_ x: Int, _ y: Int) -> Bool { bytes[(y + margin) * stride + (x + margin) * 4 + 3] > 230 }
+                return cells.map { c in
+                    // 和紧挨着笔画的地方比，字后面的发光也算进去
+                    var text = 0.0, n = 0.0, near = 0.0, m = 0.0
+                    for y in max(3, Int(c.minY))..<min(h - 3, Int(c.maxY)) {
+                        for x in max(3, Int(c.minX))..<min(w - 3, Int(c.maxX)) where solid(x, y) {
+                            text += full.luminance(x: x, y: y); n += 1
+                            for (dx, dy) in [(-3, 0), (3, 0), (0, -3), (0, 3)] where !solid(x + dx, y + dy) { near += full.luminance(x: x + dx, y: y + dy); m += 1 }
+                        }
+                    }
+                    guard n > 0, m > 0 else { return 21 }
+                    return (max(text / n, near / m) + 0.05) / (min(text / n, near / m) + 0.05)
+                }.min() ?? 21
+            }
+            let picked = contrast(Array(l.cells.prefix(1)), selected: true), others = contrast(Array(l.cells.dropFirst().prefix(words.count - 1)), selected: false)
+            out.append(String(format: "%@窗口上的文字对比度：选中 %.1f，没选中最低 %.1f", name, picked, others) + (min(picked, others) < 3 ? "。低于 3 看不清，要改" : min(picked, others) < 4.5 ? "。低于 4.5，偏淡" : ""))
+        }
+        let up = max(0, -f.back.solid.minY), down = max(0, f.back.solid.maxY - l.size.height)
+        out.append("候选框 \(w / 2) × \(h / 2) pt" + (up + down > 0 ? "，装置在上面多出 \(Int(up / 2)) pt，下面多出 \(Int(down / 2)) pt" : ""))
+        if (up + down) > l.size.height { out.append("上下多出的部分比候选框还高，会挡住正在打的字，压低一些") }
+        if f.back.clipped { out.append("光晕太大，外圈被裁掉了") }
+        return out
+    }
+
+    // MARK: 动图
+
+    /// 候选轮流选中，每个停 0.8 秒，每秒 50 帧。gif 到处能看，png 是全彩的 APNG
+    func animate(to url: URL, words: [String], background: NSColor? = nil) throws {
+        let gif = url.pathExtension.lowercased() == "gif", fps = 50, hold = fps * 4 / 5, n = hold * words.count
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, (gif ? UTType.gif : UTType.png).identifier as CFString, n, nil) else { throw ThemeWorkshop.Failure("写不了 \(url.path)") }
+        let group = gif ? kCGImagePropertyGIFDictionary : kCGImagePropertyPNGDictionary
+        CGImageDestinationSetProperties(dest, [group: [(gif ? kCGImagePropertyGIFLoopCount : kCGImagePropertyAPNGLoopCount): 0]] as CFDictionary)
+        let delay = [group: [(gif ? kCGImagePropertyGIFDelayTime : kCGImagePropertyAPNGDelayTime): 1 / Double(fps)]] as CFDictionary
+        let layouts = try words.indices.map { try layout(words, $0, scale: 2) }, reel = Reel(scene)
+        var extent: CGRect?
+        for k in 0..<(2 * n) {     // 先空转一圈，第一帧接得上最后一帧
+            let f = try reel.show(layouts[k % n / hold], at: Self.start + Double(k) / Double(fps))
+            guard k >= n else { extent = extent.map { $0.union(f.extent(2)) } ?? f.extent(2); continue }
+            guard let image = tile(f, "", background ?? Self.dark, extent: extent).board.image else { throw ThemeWorkshop.Failure("这一帧画不出来") }
+            CGImageDestinationAddImage(dest, image, delay)
+        }
+        guard CGImageDestinationFinalize(dest) else { throw ThemeWorkshop.Failure("动图写不出来") }
+    }
+
+    static func png(_ image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, image, nil)
+        return CGImageDestinationFinalize(dest) ? data as Data : nil
+    }
+}

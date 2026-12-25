@@ -101,6 +101,7 @@ set(SUZU_SETTINGS_SOURCES
   Shared/Sources/UpdateHandoff.swift
   SuzuSettings/Sources/App/SuzuSettingsApp.swift
   SuzuSettings/Sources/App/SelfCheck.swift
+  SuzuSettings/Sources/App/ThemeKitSelfCheck.swift
   SuzuSettings/Sources/App/ReleaseNotesImageCheck.swift
   SuzuSettings/Sources/App/SkinSelfCheck.swift
   SuzuSettings/Sources/App/SceneSelfCheck.swift
@@ -136,6 +137,12 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/TextGlowRows.swift
   SuzuSettings/Sources/Studio/StudioInspector+Scene.swift
   SuzuSettings/Sources/Studio/StudioPanel.swift
+  SuzuSettings/Sources/ThemeKit/ThemeWorkshop.swift
+  SuzuSettings/Sources/ThemeKit/ThemePreview.swift
+  SuzuSettings/Sources/ThemeKit/ThemeCommand.swift
+  SuzuSettings/Sources/ThemeKit/ThemeGuide.swift
+  SuzuSettings/Sources/ThemeKit/AIConnect.swift
+  SuzuSettings/Sources/ThemeKit/AIConnectSheet.swift
   SuzuSettings/Sources/Settings/SkinImport.swift
   SuzuSettings/Sources/Settings/SkinStore.swift
   SuzuSettings/Sources/Settings/ThemeArchive.swift
@@ -279,9 +286,14 @@ set(_dict_catalog "${SUZU_REPO_ROOT}/dicts.json")
 # 新用户的默认外观（方寸画廊的奶油画室），见 assets/default-theme/README.md
 set(_default_theme_zip "${SUZU_REPO_ROOT}/assets/default-theme/cream-studio.zip")
 set(_default_theme_json "${SUZU_REPO_ROOT}/assets/default-theme/cream-studio.json")
+# 主题工具的说明（SuzuSettings theme guide）。字段和操作直接用核心的 README
+set(_theme_design "${_settings_res}/theme-design.md")
+set(_theme_format "${SUZU_REPO_ROOT}/core/render/themes/README.md")
+set(_theme_edit "${SUZU_REPO_ROOT}/core/render/src/appearance/README.md")
 set(_settings_strings "${_settings_res}/zh-Hans.lproj/Localizable.strings")
 set_property(TARGET SuzuSettings APPEND PROPERTY LINK_DEPENDS
   "${_model_catalog}" "${_pleroma_catalog}" "${_dict_catalog}" "${_default_theme_zip}" "${_default_theme_json}"
+  "${_theme_design}" "${_theme_format}" "${_theme_edit}"
   "${_settings_strings}" "${_icon_out}/Assets.car" "${_shared_res}/AppIcon.icns")
 add_dependencies(SuzuSettings SuzuIconAssets)
 add_custom_command(TARGET SuzuSettings POST_BUILD
@@ -291,6 +303,9 @@ add_custom_command(TARGET SuzuSettings POST_BUILD
     "${_model_catalog}" "${_pleroma_catalog}" "${_dict_catalog}" "${_default_theme_zip}" "${_default_theme_json}"
     "${_icon_out}/Assets.car" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_shared_res}/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/SuzuBrand.icns"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_theme_design}" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/theme-design.md"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_theme_format}" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/theme-format.md"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_theme_edit}" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/theme-edit.md"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/zh-Hans.lproj"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_settings_strings}"
     "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/zh-Hans.lproj/")

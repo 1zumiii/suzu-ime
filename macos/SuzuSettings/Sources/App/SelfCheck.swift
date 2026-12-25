@@ -55,6 +55,7 @@ func runSelfCheck(dirPath: String) -> Int32 {
             fputs("emoji roundtrip mismatch\n", stderr)
             return 1
         }
+        try ThemeKitSelfCheck.run(in: dirURL)
         try checkModelLibrary(in: dirURL)
         try checkRangeDownloader(in: dirURL)
         try checkDictPackUpdate(in: dirURL)

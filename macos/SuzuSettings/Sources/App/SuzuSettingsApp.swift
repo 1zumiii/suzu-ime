@@ -98,6 +98,9 @@ final class SettingsAppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 struct SuzuSettingsMain {
     static func main() {
+        if CommandLine.arguments.dropFirst().first == "theme" {
+            exit(ThemeCommand.main(Array(CommandLine.arguments.dropFirst(2))))
+        }
         if let idx = CommandLine.arguments.firstIndex(of: "--check-settings"),
            idx + 1 < CommandLine.arguments.count {
             exit(runSelfCheck(dirPath: CommandLine.arguments[idx + 1]))

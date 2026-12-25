@@ -5,10 +5,15 @@ import Foundation
 enum AppearanceCore {
     /// 做不了（参数不对、场景里没有这个部位等）时返回 nil
     static func call(_ method: String, _ args: KeyValuePairs<String, SceneJSON>) -> SceneJSON? {
+        guard let reply = reply(method, args), reply["error"] == nil else { return nil }
+        return reply
+    }
+
+    /// 同上，做不了时留着 error，说明是哪一步
+    static func reply(_ method: String, _ args: KeyValuePairs<String, SceneJSON>) -> SceneJSON? {
         guard let raw = suzu_appearance_call(method, SceneJSON.fields(args).text(indented: false)) else { return nil }
         defer { suzu_appearance_free(raw) }
-        guard let reply = SceneJSON.parse(String(cString: raw)), reply["error"] == nil else { return nil }
-        return reply
+        return SceneJSON.parse(String(cString: raw))
     }
 
     /// 外观换成共享外观配置里的键

@@ -410,6 +410,24 @@ enum ThemeArchive {
     }
 }
 
+extension ThemeArchive.Contents {
+    /// 在“我的主题”里新增一张卡片，root 是存放卡片的文件夹。写到一半失败时整张删掉
+    func saveCard(id: String, name: String, author: String, in root: URL) throws {
+        let fm = FileManager.default, dest = root.appendingPathComponent(id, isDirectory: true)
+        try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+        do {
+            try install(in: dest, settings: settings)
+            try writePackageRecord(in: dest)
+            let now = Date()
+            try ThemeLibraryStore.writeMeta(GalleryThemeMeta(id: id, name: name, author: author, source: .custom, version: "1.0.0", createdAt: now, updatedAt: now,
+                                                             contentDigest: ThemeVerification.contentDigest(settings: settings, in: dest)), to: dest)
+        } catch {
+            try? fm.removeItem(at: dest)
+            throw error
+        }
+    }
+}
+
 /// 套用一次主题的结果。id 用来认出是哪一次套用
 struct AppliedTheme {
     let id = UUID()
