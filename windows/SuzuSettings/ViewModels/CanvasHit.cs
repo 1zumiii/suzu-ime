@@ -59,6 +59,9 @@ public readonly record struct CanvasRegion(CanvasElement Element, double X, doub
     /// <summary>场景部件：X、Y、W、H 是没有倾斜时的外框。</summary>
     public CanvasPart Part { get; init; }
 
+    /// <summary>两种状态共用一个元素时，这一处是哪种：序号、注释、标记在选中的候选里，箭头不可翻页。没有状态之分时为 null。</summary>
+    public bool? State { get; init; }
+
     public CanvasTarget Target => new(Element, Part.Id);
     public bool IsLight => Part.Id.Kind == ScenePartKind.Light;
 
@@ -96,6 +99,7 @@ public static class CanvasHit
         8 => CanvasElement.AiBadge,
         9 => CanvasElement.Pager,
         10 => CanvasElement.Marker,
+        11 => CanvasElement.Card,
         _ => null,
     };
 
@@ -103,7 +107,7 @@ public static class CanvasHit
     public const double LightRadius = 11;
 
     /// <summary>
-    /// 按从下到上的顺序排出全部区域：垫在后面的场景部件、面板、背景图片、选中框、光环、引擎给的其余元素、
+    /// 按从下到上的顺序排出全部区域：垫在后面的场景部件、面板、背景图片、候选底板、选中框、实体边框、光环、引擎给的其余元素、
     /// 前面的模型、边缘装饰、挂件、灯光标记。光环排在文字下面，免得点字时点到横过的线。
     /// </summary>
     public static List<CanvasRegion> Compose(IReadOnlyList<CanvasRegion> native, CanvasPanel panel, DecorPreview decor,
@@ -116,21 +120,38 @@ public static class CanvasHit
             double w = light ? LightRadius * panel.Scale : p.HalfW, h = light ? LightRadius * panel.Scale : p.HalfH;
             return new CanvasRegion(CanvasElement.ScenePart, p.X - w, p.Y - h, w * 2, h * 2) { Part = p };
         });
-        var all = new List<CanvasRegion>(Parts(p => p.Behind));
+        var all = new List<CanvasRegion>(Parts(p => p.Behind && p.Id.Kind != ScenePartKind.Light));
         all.AddRange(native.Where(r => r.Element == CanvasElement.Panel));
         if (decor.Enabled && decor.HasBackground)
             all.Add(new(CanvasElement.Background, panel.X, panel.Y, panel.W, panel.H));
-        all.AddRange(native.Where(r => r.Element == CanvasElement.Highlight));
+        foreach (CanvasElement e in new[] { CanvasElement.Card, CanvasElement.Highlight, CanvasElement.Base })
+            all.AddRange(native.Where(r => r.Element == e));
         all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Halo && !p.Behind));   // 挪到前面的光晕很大，排在文字下面才点得到字
         // 重合的几个环里，整圈的线排在最上面：点到的应当是看得见的那条
         all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Ring && !p.Behind && p.Sparse));
         all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Ring && !p.Behind && !p.Sparse));
-        all.AddRange(native.Where(r => r.Element is not (CanvasElement.Panel or CanvasElement.Highlight)));
+        // 示例是第一页，左边的箭头不可翻页
+        CanvasRegion[] chosen = native.Where(r => r.Element == CanvasElement.Highlight).Take(1).ToArray();
+        double left = native.Where(r => r.Element == CanvasElement.Pager).Select(r => r.X).DefaultIfEmpty().Min();
+        all.AddRange(native.Where(r => !IsBoard(r.Element)).Select(r => r.Element switch
+        {
+            CanvasElement.Label or CanvasElement.Comment or CanvasElement.Marker when chosen.Length > 0 =>
+                r with { State = r.X + r.W / 2 is var middle && middle >= chosen[0].X && middle < chosen[0].X + chosen[0].W },
+            CanvasElement.Pager => r with { State = r.X == left },
+            _ => r,
+        }));
         all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Model && !p.Behind));
         if (decor.Enabled && panel.Scale > 0) AddDecor(all, panel, decor);
         all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Light));
         return all;
     }
+
+    private static bool IsBoard(CanvasElement e) =>
+        e is CanvasElement.Panel or CanvasElement.Card or CanvasElement.Highlight or CanvasElement.Base or CanvasElement.Background;
+
+    /// <summary>这一点上的某个元素是哪种状态。</summary>
+    public static bool? State(IReadOnlyList<CanvasRegion> regions, double x, double y, CanvasTarget target, double slop) =>
+        regions.LastOrDefault(r => r.Target == target && r.Contains(x, y, slop)).State;
 
     private static void AddDecor(List<CanvasRegion> all, CanvasPanel panel, DecorPreview decor)
     {
@@ -164,8 +185,7 @@ public static class CanvasHit
         for (int i = regions.Count - 1; i >= 0; i--)
         {
             CanvasRegion r = regions[i];
-            bool small = r.Element is not (CanvasElement.Panel or CanvasElement.Highlight or CanvasElement.Background);
-            if ((lights || !r.IsLight) && r.Contains(x, y, small ? slop : 0) && !hits.Contains(r.Target)) hits.Add(r.Target);
+            if ((lights || !r.IsLight) && r.Contains(x, y, IsBoard(r.Element) ? 0 : slop) && !hits.Contains(r.Target)) hits.Add(r.Target);
         }
         return hits;
     }

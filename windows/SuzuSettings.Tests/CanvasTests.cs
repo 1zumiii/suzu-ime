@@ -82,6 +82,33 @@ public class CanvasTests
         Assert.Empty(CanvasHit.At(all, 18, 80, 3));
     }
 
+    /// <summary>点到的是哪个候选里的，就调哪种状态；候选底板和选中框只在自己的范围里算点中。</summary>
+    [Fact]
+    public async Task Clicking_a_shared_element_picks_its_state()
+    {
+        var native = Native.Concat(new CanvasRegion[]
+        {
+            new(CanvasElement.Card, 140, 50, 100, 60), new(CanvasElement.Label, 146, 60, 14, 40),
+            new(CanvasElement.Pager, 380, 60, 10, 40), new(CanvasElement.Pager, 400, 60, 10, 40),
+        }).ToList();
+        List<CanvasRegion> all = CanvasHit.Compose(native, new CanvasPanel(20, 40, 400, 80, 2), DecorPreview.None);
+        bool? At(CanvasElement e, double x) => CanvasHit.State(all, x, 80, new(e), 3);
+        Assert.Equal((true, false, true, false), (At(CanvasElement.Label, 40), At(CanvasElement.Label, 150), At(CanvasElement.Pager, 385), At(CanvasElement.Pager, 405)));
+        Assert.Null(At(CanvasElement.Card, 200));
+        Assert.Equal(new[] { CanvasElement.Text, CanvasElement.Card, CanvasElement.Panel }, CanvasHit.At(all, 200, 80, 3).Select(h => h.Element));
+        Assert.Equal(new[] { CanvasElement.Panel }, CanvasHit.At(all, 138, 80, 3).Select(h => h.Element));
+
+        AppearanceViewModel vm = await LoadAsync();
+        vm.Select(new(CanvasElement.Label), true);
+        Assert.Equal((true, true), (vm.ItemActive, vm.NodeState));
+        vm.Select(new(CanvasElement.Pager), true);
+        Assert.True(vm.PagerDisabled);
+        vm.Select(new(CanvasElement.Label), false);
+        Assert.Equal((false, true), (vm.ItemActive, vm.PagerDisabled));
+        vm.Select(new(CanvasElement.Preedit), true);          // 没有状态之分，不动
+        Assert.Equal((false, null), (vm.ItemActive, vm.NodeState));
+    }
+
     [Fact]
     public void Decorations_become_regions_in_image_pixels()
     {

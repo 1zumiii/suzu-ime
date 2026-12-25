@@ -28,9 +28,14 @@ public sealed partial class AppearanceViewModel
         if (SelectedElement is CanvasElement.Card or CanvasElement.Highlight) SelectedElement = value ? CanvasElement.Highlight : CanvasElement.Card;
         if (SelectedElement is CanvasElement.Text or CanvasElement.HighlightText) SelectedElement = value ? CanvasElement.HighlightText : CanvasElement.Text;
         OnPropertyChanged(nameof(ElementFields));
+        OnPropertyChanged(nameof(NodeState));
     }
 
-    partial void OnPagerDisabledChanged(bool value) => OnPropertyChanged(nameof(ElementFields));
+    partial void OnPagerDisabledChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ElementFields));
+        OnPropertyChanged(nameof(NodeState));
+    }
 
     /// <summary>选中的元素对应哪一种文字、哪个状态；不是这五种文字时为空。</summary>
     private (string Id, string State) Node => SelectedElement switch
@@ -63,6 +68,23 @@ public sealed partial class AppearanceViewModel
             if (SelectedElement == CanvasElement.Pager) PagerDisabled = value == 1;
             else ItemActive = value == 1;
         }
+    }
+
+    /// <summary>选中的元素正在调哪种状态，true 是选中或不可翻页；没有状态之分时为 null。</summary>
+    public bool? NodeState => SelectedElement switch
+    {
+        CanvasElement.Label or CanvasElement.Comment or CanvasElement.Marker => ItemActive,
+        CanvasElement.Pager => PagerDisabled,
+        _ => null,
+    };
+
+    /// <summary>在画布上点中：点的是哪个候选里的，就看哪个状态。</summary>
+    public void Select(CanvasTarget target, bool? state)
+    {
+        Select(target);
+        if (state is not { } on || NodeState == null) return;
+        if (target.Element == CanvasElement.Pager) PagerDisabled = on;
+        else ItemActive = on;
     }
 
     // ---------------------------------------------------------------- 效果

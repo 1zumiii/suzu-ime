@@ -72,6 +72,24 @@ public sealed partial class AppearanceViewModel
         }
     }
 
+    /// <summary>
+    /// 实体边框在画布上占的地方，用来点选。包住箭头的那一段里箭头可以单独点到，所以只算到设定的粗细。
+    /// </summary>
+    public IEnumerable<CanvasRegion> FrameBars(CanvasPanel box)
+    {
+        if (!SceneActive || !HasBoard(SceneDocument.Base)) yield break;
+        double k = FrameOutside, s = box.Scale;
+        double[] outer = Enumerable.Range(0, 4).Select(i => FrameSide(i) * k * s).ToArray();
+        double[] inner = Enumerable.Range(0, 4).Select(i => Math.Min(FrameSide(i) * (1 - k) * s, box.H / 4)).ToArray();
+        double x = box.X - outer[3], y = box.Y - outer[0], w = box.W + outer[1] + outer[3], h = box.H + outer[0] + outer[2];
+        CanvasRegion[] bars =
+        {
+            new(CanvasElement.Base, x, y, w, outer[0] + inner[0]), new(CanvasElement.Base, box.X + box.W - inner[1], y, outer[1] + inner[1], h),
+            new(CanvasElement.Base, x, box.Y + box.H - inner[2], w, outer[2] + inner[2]), new(CanvasElement.Base, x, y, outer[3] + inner[3], h),
+        };
+        foreach (CanvasRegion bar in bars) if (bar.W > 0 && bar.H > 0) yield return bar;
+    }
+
     /// <summary>用边框的材质填满候选之间的缝。</summary>
     public bool FrameFills
     {

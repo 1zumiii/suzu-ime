@@ -154,7 +154,7 @@ public sealed partial class AppearanceViewModel
         if (items.Any(i => i.CanDrag))
         {
             int above = _scene!.Layers.TakeWhile(p => p.Kind != ScenePartKind.None).Count();
-            items.Insert(items.Count(i => !i.CanDrag) + above, new(CanvasElement.Overall, "候选框", "\uE737") { IsDivider = true });
+            items.Insert(items.Count(i => !i.CanDrag) + above, new(CanvasElement.Overall, "候选框", "\uE737") { IsDivider = true, Detail = "上方的在前，下方的在后" });
         }
         _groupItems = items;
     }
