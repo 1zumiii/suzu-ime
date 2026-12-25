@@ -135,7 +135,7 @@ class CandidateRenderer {
   void DrawTextCommand(const suzu::render::DrawCommand& cmd, float ox, float oy, suzu::render::Rgba color,
                        ID2D1SolidColorBrush* brush);
   // 底板自己在动
-  bool LiveBackdrop() const { return !toast_mode_ && scene_ != nullptr && scene_->Animated(); }
+  bool LiveBackdrop() const { return !toast_mode_ && scene_ != nullptr && scene_->Animated() && !reduced_motion_; }
 
   // DirectWrite 测量回调：同步建立并缓存 IDWriteTextLayout，供 Render() 直接复用来画。
   suzu::render::TextMetrics MeasureText(std::string_view utf8,
@@ -225,7 +225,7 @@ class CandidateRenderer {
   std::vector<uint8_t> glow_;
   bool ink_ = false;        // 文字由场景画
   bool settling_ = false;   // 换选动画还没到位
-  bool reduced_motion_ = false;
+  bool reduced_motion_ = false;  // 只显示静止画面，预览不受影响
   bool scene_failed_ = false;
   suzu::render::DisplayList toast_list_;  // 场景主题下的中/英提示：只有一块面板
   // 个性装饰的图片；动画从 anim_epoch_ 起算

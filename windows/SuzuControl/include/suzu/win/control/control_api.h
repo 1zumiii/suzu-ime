@@ -179,6 +179,10 @@ SUZU_WIN_CONTROL_API int32_t suzu_win_control_preview_scene_parts(
     SuzuControlScenePart* out_parts,
     int32_t capacity);
 
+// Which sample candidate the next previews on this thread select (default 0). Changing it plays the scene's
+// selection animation.
+SUZU_WIN_CONTROL_API void suzu_win_control_set_preview_highlighted(int32_t index);
+
 // Previews use this JSON in place of the file of scene theme `id_utf8`, so edits show before they are saved.
 // Pass NULL or an empty id to go back to the files.
 SUZU_WIN_CONTROL_API void suzu_win_control_set_scene_draft(

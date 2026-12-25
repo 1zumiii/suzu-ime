@@ -28,6 +28,8 @@ public sealed class SceneReplicaTests : IDisposable
         "PartTrail", "PartRingGlow", "PartCount", "PartStart", "PartOpacity", "PartFront", "PartBack",
         "PartPulses", "PartPulseAmount", "PartPulsePeriod", "PartPulsePhase",
         "PartSways", "PartSwayX", "PartSwayY", "PartSwayPeriod", "PartSwayPhaseX", "PartSwayPhaseY", "PartSwayZ", "PartSwayPhaseZ",
+        "PartShadow", "PartBloom", "PartRingDepth", "PartGem", "PartLit", "PartGlowsItself", "PartOwnLightStrength", "PartOwnLightHeight",
+        "PartOwnLightPulses", "PartOwnLightAmount", "PartOwnLightPeriod", "PartOwnLightPhase",
     };
 
     private static readonly string[] Boards = { "HasPanelBoard", "HasItemBoard", "HasHeaderBoard" };
@@ -100,6 +102,8 @@ public sealed class SceneReplicaTests : IDisposable
             b.PartLinked = false;
             Copy(a, b, PartControls, $"{id} {a.PartName}");
             b.SetPartColor(a.PartColor);
+            b.SetPartOwnLightColor(a.PartOwnLightColor);
+            Assert.Equal(a.PartOwnLightColor, b.PartOwnLightColor);
             b.PartName = a.PartName;
             double At(string key, int i, double fallback) => origin.Number(part, key, fallback, i);
             b.MovePart(b.SelectedPart, At("position", 0, 0.5) * W + At("offset", 0, 0), At("position", 1, 0.5) * H + At("offset", 1, 0), W, H);

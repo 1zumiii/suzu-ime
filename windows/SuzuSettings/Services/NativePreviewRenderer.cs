@@ -20,14 +20,15 @@ public sealed record NativePreviewFrame(
     IReadOnlyList<CanvasRegion> Regions,
     IReadOnlyList<CanvasPart> Parts);
 
-/// <summary>要画什么。Draft 是正在编辑、还没写进文件的场景。</summary>
+/// <summary>要画什么。Draft 是正在编辑、还没写进文件的场景，Highlighted 是示例里选中第几个。</summary>
 public sealed record NativePreviewRequest(
     string AppearanceJson,
     string? UserDir,
     uint Dpi,
     bool SystemDark,
     int PageSize,
-    (string Id, string Text) Draft);
+    (string Id, string Text) Draft,
+    int Highlighted = 0);
 
 /// <summary>
 /// 调用同目录 SuzuControl.dll 中的 suzu_win_control_render_preview，
@@ -96,12 +97,15 @@ public static class NativePreviewRenderer
         [MarshalAs(UnmanagedType.LPUTF8Str)] string jsonUtf8);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void HighlightedFn(int index);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void FreeBytesFn(nint buf);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void ReleasePreviewFn();
 
-    private static readonly Lazy<(RenderPreviewFn? Render, FreeBytesFn? Free, ReleasePreviewFn? Release, PreviewRegionsFn? Regions, PreviewPartsFn? Parts, SceneDraftFn? Draft, CheckModelFn? Check)> NativeApi = new(LoadNative);
+    private static readonly Lazy<(RenderPreviewFn? Render, FreeBytesFn? Free, ReleasePreviewFn? Release, PreviewRegionsFn? Regions, PreviewPartsFn? Parts, SceneDraftFn? Draft, CheckModelFn? Check, HighlightedFn? Highlighted)> NativeApi = new(LoadNative);
 
     public static bool IsAvailable => NativeApi.Value.Render is not null && NativeApi.Value.Free is not null;
 
@@ -127,6 +131,7 @@ public static class NativePreviewRenderer
             try
             {
                 ApplyDraft(request.Draft);
+                NativeApi.Value.Highlighted?.Invoke(request.Highlighted);
                 frame = Fit.Find(request, request.Dpi, dpi =>
                 {
                     NativePreviewFrame? f = Draw(request.AppearanceJson, request.UserDir, dpi, request.SystemDark, request.PageSize, spare);
@@ -158,13 +163,17 @@ public static class NativePreviewRenderer
     /// <summary>画一张并等它画好，用于不常换的小图。</summary>
     public static bool TryRender(string appearanceJson, string? userDir, uint dpi, bool systemDark, int pageSize, out NativePreviewFrame? frame)
     {
-        frame = Worker.Value.Run(() => Draw(appearanceJson, userDir, dpi, systemDark, pageSize, null));
+        frame = Worker.Value.Run(() =>
+        {
+            NativeApi.Value.Highlighted?.Invoke(0);
+            return Draw(appearanceJson, userDir, dpi, systemDark, pageSize, null);
+        });
         return frame is not null;
     }
 
     private static NativePreviewFrame? Draw(string appearanceJson, string? userDir, uint dpi, bool systemDark, int pageSize, byte[]? reuse)
     {
-        var (render, free, _, regions, parts, _, _) = NativeApi.Value;
+        var (render, free, _, regions, parts, _, _, _) = NativeApi.Value;
         if (render is null || free is null || string.IsNullOrWhiteSpace(appearanceJson))
             return null;
 
@@ -236,7 +245,7 @@ public static class NativePreviewRenderer
     private static T? Export<T>(nint handle, string name) where T : Delegate =>
         NativeLibrary.TryGetExport(handle, name, out nint ptr) ? Marshal.GetDelegateForFunctionPointer<T>(ptr) : null;
 
-    private static (RenderPreviewFn?, FreeBytesFn?, ReleasePreviewFn?, PreviewRegionsFn?, PreviewPartsFn?, SceneDraftFn?, CheckModelFn?) LoadNative()
+    private static (RenderPreviewFn?, FreeBytesFn?, ReleasePreviewFn?, PreviewRegionsFn?, PreviewPartsFn?, SceneDraftFn?, CheckModelFn?, HighlightedFn?) LoadNative()
     {
         string[] candidates =
         {
@@ -255,10 +264,11 @@ public static class NativePreviewRenderer
                     Export<PreviewRegionsFn>(handle, "suzu_win_control_preview_regions"),
                     Export<PreviewPartsFn>(handle, "suzu_win_control_preview_scene_parts"),
                     Export<SceneDraftFn>(handle, "suzu_win_control_set_scene_draft"),
-                    Export<CheckModelFn>(handle, "suzu_win_control_check_model"));
+                    Export<CheckModelFn>(handle, "suzu_win_control_check_model"),
+                    Export<HighlightedFn>(handle, "suzu_win_control_set_preview_highlighted"));
             }
             NativeLibrary.Free(handle);
         }
-        return (null, null, null, null, null, null, null);
+        return (null, null, null, null, null, null, null, null);
     }
 }

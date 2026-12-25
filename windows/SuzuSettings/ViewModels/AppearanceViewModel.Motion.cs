@@ -1,5 +1,6 @@
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using SuzuSettings.Models;
 using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
@@ -136,6 +137,25 @@ public sealed partial class AppearanceViewModel
         }
     }
 
+    /// <summary>系统关了动画效果或正在节电时，候选框停下动画。不属于外观，立即生效。</summary>
+    public bool MotionFollowsSystem
+    {
+        get => CalmMotion.FollowsSystem(UserDir);
+        set
+        {
+            if (UserDir is not { } dir || value == MotionFollowsSystem) return;
+            try
+            {
+                CalmMotion.SetFollowsSystem(dir, value);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Feedback.Show(FeedbackSeverity.Error, "设置没有保存", ex.Message);
+            }
+            OnPropertyChanged(nameof(MotionFollowsSystem));
+        }
+    }
+
     public void SetSceneSpeedPreset(double percent)
     {
         if (percent > 0) _savedSpeedBeforePause = percent;
@@ -185,7 +205,7 @@ public sealed partial class AppearanceViewModel
             }
             if (e.PropertyName is null or "" or nameof(SceneDraft) or nameof(SceneActive) or nameof(SceneEditable)
                 or nameof(Structure) or nameof(PartTurn) or nameof(OutlineSpeed) or nameof(OutlineCanFlow)
-                or nameof(HasBackground) or nameof(BackgroundScroll) or nameof(BackgroundScrollSpeed)
+                or nameof(SceneInactive) or nameof(HasBackground) or nameof(BackgroundScroll) or nameof(BackgroundScrollSpeed)
                 or nameof(DecorationEditable) or nameof(CanChangeTheme))
             {
                 RefreshMotionTracks();
@@ -247,8 +267,10 @@ public sealed partial class AppearanceViewModel
             {
                 (SceneDocument.Selected, "选中项描边", CanvasElement.Highlight),
                 (SceneDocument.Panel, "背景描边", CanvasElement.Panel),
-                (SceneDocument.Item, "候选卡片描边", CanvasElement.Panel),
+                (SceneDocument.Item, "候选卡片描边", CanvasElement.Card),
                 (SceneDocument.Header, "拼音串背景描边", CanvasElement.Panel),
+                (SceneDocument.Base, "边框描边", CanvasElement.Base),
+                (SceneDocument.Pager, "翻页底板描边", CanvasElement.PagerPlate),
             };
             foreach (var (slot, name, elem) in outlineSlots)
             {
@@ -272,7 +294,7 @@ public sealed partial class AppearanceViewModel
             }
         }
 
-        if (HasBackground)
+        if (HasBackground && SceneInactive)   // 场景不画背景图片
         {
             double speed = BackgroundScroll ? BackgroundScrollSpeed : 0;
             tracks.Add(new MotionTrack(

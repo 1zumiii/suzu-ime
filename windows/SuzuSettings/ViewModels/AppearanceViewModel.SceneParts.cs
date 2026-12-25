@@ -162,7 +162,7 @@ public sealed partial class AppearanceViewModel
         PartKind != ScenePartKind.None && _scene != null ? _scene.Linked(SelectedPart) : Array.Empty<ScenePartId>();
 
     public bool PartHasLinks => LinkedParts.Count > 0;
-    public string PartLinkSummary => "位置、大小和旋转：" + string.Join("、", LinkedParts.Select(p => _scene!.NameOf(p)));
+    public string PartLinkSummary => "同步调整位置、大小和旋转：" + string.Join("、", LinkedParts.Select(p => _scene!.NameOf(p)));
 
     /// <summary>画布点选用，见 <see cref="SceneDocument.IsSparse"/>。</summary>
     public bool IsSparsePart(ScenePartId part) => _scene?.IsSparse(part) == true;
@@ -193,7 +193,7 @@ public sealed partial class AppearanceViewModel
     {
         nameof(PartHasLinks), nameof(PartLinkSummary), nameof(PartName), nameof(PartArc), nameof(PartHasArc), nameof(PartTrail),
         nameof(SceneMoves), nameof(HasMotionSettings), nameof(NoMotionSettings),
-        nameof(PartKind), nameof(PartShown), nameof(PartAnchorIndex), nameof(PartColor), nameof(PartStrength), nameof(PartHeight),
+        nameof(PartKind), nameof(PartShown), nameof(ElementFields), nameof(PartAnchorIndex), nameof(PartColor), nameof(PartStrength), nameof(PartHeight),
         nameof(PartSize), nameof(PartTilt), nameof(PartTurn), nameof(PartDepth), nameof(PartHasDepth), nameof(PartScaleX), nameof(PartScaleY),
         nameof(PartFixedSize), nameof(PartProportional), nameof(PartDiameter), nameof(PartLine), nameof(PartOpacity),
         nameof(PartFront), nameof(PartBack), nameof(SceneDraft),

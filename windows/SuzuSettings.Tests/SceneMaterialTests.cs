@@ -348,8 +348,12 @@ public sealed class SceneMaterialTests : IDisposable
         Assert.Equal((10, vm.FrameCorner), (Doc(vm).FrameSide(2), (double)Field(vm, "", "圆角半径").Get()));
         vm.FrameAlign = "inside";
         double inside = vm.FrameCornerMost;
+        // 画布上四条边都点得到：内侧从候选框边缘往里，外侧往外
+        var box = new CanvasPanel(100, 100, 400, 200, 2);
+        Assert.Equal((4, new CanvasRegion(CanvasElement.Base, 100, 100, 400, 20)), (vm.FrameBars(box).Count(), vm.FrameBars(box).First()));
         vm.FrameAlign = "outside";                // 画在外侧，边框更高，圆角的上限也更大
         Assert.True(vm.FrameCornerMost > inside);
+        Assert.Equal(new CanvasRegion(CanvasElement.Base, 80, 80, 440, 20), vm.FrameBars(box).First());
         vm.FrameCorner = 4;
         vm.ShapeChamfer = true;
         Assert.Equal(4.0, Field(vm, "", "切角大小").Get());
@@ -399,6 +403,70 @@ public sealed class SceneMaterialTests : IDisposable
         Assert.DoesNotContain("outline", vm.Effects);   // 背景的描边在“边框”里
         Assert.DoesNotContain("lift", vm.Effects);
         Assert.True(vm.MaterialLit);
+    }
+
+    /// <summary>减少动画的开关是用户目录里的标记文件，不进外观。</summary>
+    [Fact]
+    public async Task Calm_motion_switch_is_a_marker_file()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        string marker = Path.Combine(_dir, "motion_follow_system.enabled");
+        Assert.False(vm.MotionFollowsSystem);
+        vm.MotionFollowsSystem = true;
+        Assert.True(vm.MotionFollowsSystem && File.Exists(marker));
+        vm.MotionFollowsSystem = false;
+        Assert.False(File.Exists(marker));
+        Assert.False(vm.UndoCommand.CanExecute(null));
+    }
+
+    /// <summary>切换动画、最小间距和部件自带的灯：能改、能读回，关掉就从文件里去掉。</summary>
+    [Fact]
+    public async Task Transitions_spacing_and_part_lights_round_trip()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.Select(new(CanvasElement.Item));
+        Assert.DoesNotContain(vm.ElementFields, f => f.Section == "切换动画" && f.Available!());
+        vm.NewScene();
+        vm.Select(new(CanvasElement.Item));
+        Field(vm, "", "切换方式").Set("slide");
+        Field(vm, "", "时长").Set(0.4);
+        Field(vm, "", "缓动").Set("bounce");
+        Assert.DoesNotContain(vm.ElementFields, f => f.Title == "余辉时长" && f.Available!());
+        Field(vm, "", "强调效果").Set(true);
+        Assert.Equal(120.0, Field(vm, "", "描边泛光").Get());
+        Field(vm, "", "缩放幅度").Set(10.0);
+        Field(vm, "", "震颤").Set(true);
+        Assert.Equal((0.5, 20.0), ((double)Field(vm, "", "位移").Get(), (double)Field(vm, "", "闪烁").Get()));
+        SceneDocument s = Doc(vm);
+        Assert.Equal(("slide", 0.4, "bounce", 0.1), (s.SelectStyle, s.SelectNumber("duration", 0), s.SelectFeel, s.SelectNumber("pulse", "scale", 0)));
+        Field(vm, "", "强调效果").Set(false);
+        Assert.False(vm.SelectPulses || Doc(vm).SelectNumber("pulse", "scale", 0) > 0);
+
+        vm.Select(new(CanvasElement.Scene));
+        Assert.Equal("无", vm.ElementFields.First(f => f.Group == "最小间距").Summary!());
+        Field(vm, "最小间距", "最小行高").Set(32.5);
+        Assert.Equal((32.5, "已设置"), (Doc(vm).LayoutNumber("item_height"), vm.ElementFields.First(f => f.Group == "最小间距").Summary!()));
+
+        vm.AddPart(ScenePartKind.Ring);
+        Field(vm, "内置光源", "启用").Set(true);
+        Field(vm, "内置光源", "亮度").Set(250.0);
+        Field(vm, "内置光源", "颜色").Set("#FF8800");
+        Field(vm, "内置光源", "呼吸").Set(true);
+        Field(vm, "内置光源", "呼吸周期").Set(4.5);
+        Field(vm, "", "泛光").Set(150.0);
+        Field(vm, "", "纵深").Set(40.0);
+        ScenePartId ring = vm.SelectedPart;
+        Assert.Equal((2.5, "#FF8800", 4.5, 1.5, 0.4), (Doc(vm).LightNumber(ring, "intensity", 0), Doc(vm).LightColor(ring),
+            Doc(vm).LightPulseNumber(ring, "period", 0), Doc(vm).Number(ring, "bloom", 0), Doc(vm).Number(ring, "depth", 0)));
+        Field(vm, "", "泛光").Set(0.0);
+        Field(vm, "内置光源", "启用").Set(false);
+        Assert.False(Doc(vm).Has(ring, "bloom") || Doc(vm).HasLight(ring) || vm.PartOwnLightPulses);
+
+        vm.AddModel("crystal.glb", "晶体");
+        Field(vm, "", "宝石质感").Set(80.0);
+        Field(vm, "", "光照响应").Set(false);
+        Assert.Equal((0.8, false), (Doc(vm).Number(vm.SelectedPart, "gem", 0), Doc(vm).IsLit(vm.SelectedPart)));
+        Assert.DoesNotContain(vm.ElementFields, f => f.Title is "纵深" or "呼吸" && f.Group != "内置光源");
     }
 
     /// <summary>没有场景时的效果就是外观里原有的几个键。</summary>

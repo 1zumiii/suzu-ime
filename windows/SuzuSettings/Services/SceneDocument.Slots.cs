@@ -189,6 +189,56 @@ public sealed partial class SceneDocument
         set => Apply("glare", ("value", value));
     }
 
+    // ---------------------------------------------------------------- 间距和换选动效
+
+    /// <summary>场景要求的最小间距，0 为不限制。</summary>
+    public double LayoutNumber(string key) => Real((_view["layout"] as JsonObject)?[key], -1) ?? 0;
+    public void SetLayout(string key, double value) => Apply("layout", ("key", key), ("value", value));
+
+    private JsonObject? SelectView => (_view["transitions"] as JsonObject)?["select"] as JsonObject;
+
+    /// <summary>换选时选中框怎么走：jump、slide、glow。</summary>
+    public string SelectStyle => SelectView?["style"]?.GetValue<string>() ?? "jump";
+    public void SetSelectStyle(string style) => Apply("select.style", ("style", style));
+
+    /// <summary>滑动的手感：smooth、bounce、snappy。</summary>
+    public string SelectFeel => SelectView?["feel"]?.GetValue<string>() ?? "smooth";
+    public void SetSelectFeel(string feel) => Apply("select.feel", ("feel", feel));
+
+    public double SelectNumber(string key, double fallback) => Real(SelectView?[key], -1) ?? fallback;
+    public void SetSelectNumber(string key, double value) => Apply("select.number", ("key", key), ("value", value));
+
+    /// <summary>换选时亮一下（pulse）和选中后的震颤（tremor）。</summary>
+    public double SelectNumber(string group, string key, double fallback) => Real((SelectView?[group] as JsonObject)?[key], -1) ?? fallback;
+    public void SetSelectNumber(string group, string key, double value) => Apply("select." + group, ("key", key), ("value", value));
+
+    /// <summary>像素装置换选时药液的动法，普通场景为 null。</summary>
+    public double? PourNumber(string key) => Real((_view["pour"] as JsonObject)?[key], -1);
+    public void SetPour(string key, double value) => Apply("pour.number", ("key", key), ("value", value));
+
+    // ---------------------------------------------------------------- 模型和光环自带的灯
+
+    private JsonObject? LightOf(ScenePartId part) => At(part)?["light"] as JsonObject;
+
+    public bool HasLight(ScenePartId part) => LightOf(part) != null;
+    public void SetLight(ScenePartId part, bool on) => Apply("part.light", ("part", Id2(part)), ("on", on));
+
+    public string LightColor(ScenePartId part) => LightOf(part)?["color"]?.GetValue<string>() is { Length: >= 7 } color ? color[..7].ToUpperInvariant() : "#FFFFFF";
+    public void SetLightColor(ScenePartId part, string hex) => Apply("part.light_color", ("part", Id2(part)), ("color", hex));
+
+    public double LightNumber(ScenePartId part, string key, double fallback) => Real(LightOf(part)?[key], -1) ?? fallback;
+    public void SetLightNumber(ScenePartId part, string key, double value) => Apply("part.light_number", ("part", Id2(part)), ("key", key), ("value", value));
+
+    public bool HasLightPulse(ScenePartId part) => LightOf(part)?["pulse"] is JsonObject;
+    public void SetLightPulse(ScenePartId part, bool on) => Apply("part.light_pulse", ("part", Id2(part)), ("on", on));
+
+    public double LightPulseNumber(ScenePartId part, string key, double fallback) => Real((LightOf(part)?["pulse"] as JsonObject)?[key], -1) ?? fallback;
+    public void SetLightPulseNumber(ScenePartId part, string key, double value) => Apply("part.light_pulse_number", ("part", Id2(part)), ("key", key), ("value", value));
+
+    /// <summary>模型受不受场景的光照，默认受。</summary>
+    public bool IsLit(ScenePartId part) => At(part)?["lit"]?.GetValue<bool>() != false;
+    public void SetLit(ScenePartId part, bool on) => Apply("part.lit", ("part", Id2(part)), ("on", on));
+
     /// <summary>场景里有没有模型或光环自带的灯，材质“反光”映的是这种灯。</summary>
     public bool HasPartLight => _view["part_lit"]?.GetValue<bool>() == true;
 

@@ -278,6 +278,11 @@
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
                 </StackPanel>
+
+                <ui:SettingRow Title="根据系统状态减少动画"
+                               Description="系统启用节电模式或关闭“动画效果”时，候选框将停止播放动画，画布预览不受影响。">
+                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.MotionFollowsSystem, Mode=TwoWay}" />
+                </ui:SettingRow>
             </StackPanel>
         </ScrollViewer>
     </Grid>

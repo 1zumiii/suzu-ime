@@ -160,6 +160,15 @@ public sealed class PreviewCanvas : UserControl
         QueueRender();   // 再按新的大小重新出图
     }
 
+    private int _highlighted;
+
+    /// <summary>选中示例里的下一个候选，把切换动画播一遍。</summary>
+    public void NextCandidate()
+    {
+        _highlighted = (_highlighted + 1) % Math.Max(1, ViewModel?.EffectivePageSize ?? 1);
+        QueueRender();
+    }
+
     /// <summary>画布底色：0 跟随系统，1 浅色，2 深色。</summary>
     public int BackdropIndex
     {
@@ -349,7 +358,7 @@ public sealed class PreviewCanvas : UserControl
         double scale = Math.Max(0.1, (XamlRoot?.RasterizationScale ?? 1.0) * _view.RenderScale);
         uint dpi = (uint)Math.Max(96, Math.Round(96.0 * scale));
         string json = JsonSerializer.Serialize(AppearanceFormat.ToFlat(vm.ToSettings()));
-        var request = new NativePreviewRequest(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, vm.SceneDraft);
+        var request = new NativePreviewRequest(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, vm.SceneDraft, _highlighted);
         byte[]? spare = _spare;
         _spare = null;
         _rendering = true;

@@ -51,176 +51,10 @@
 
                 <!-- 场景 -->
                 <StackPanel Spacing="11" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Scene'), Mode=OneWay}">
-                    <Button Content="添加场景效果" HorizontalAlignment="Stretch" Click="AddScene_Click"
-                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}" />
-                    <TextBlock Text="场景文件缺失或有误，已按普通样式显示。" TextWrapping="Wrap"
+                    <TextBlock Text="场景文件缺失或无效，已按普通样式显示。" TextWrapping="Wrap"
                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneFailed), Mode=OneWay}" />
-                    <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneActive), Mode=OneWay}">
-                        <ui:SliderRow Title="灯光强度" Minimum="0" Maximum="200" Step="5" Unit="%" Value="{x:Bind ViewModel.SceneLightPercent, Mode=TwoWay}" />
-                        <ui:SliderRow Title="投影强度" Minimum="0" Maximum="200" Step="5" Unit="%" Value="{x:Bind ViewModel.SceneShadowPercent, Mode=TwoWay}" />
-                        <ui:SliderRow Title="动画速度" Minimum="0" Maximum="200" Step="5" Unit="%" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneMoves), Mode=OneWay}" Value="{x:Bind ViewModel.SceneSpeedPercent, Mode=TwoWay}" />
-                    </StackPanel>
-                    <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneEditable), Mode=OneWay}">
-                        <ui:SettingRow Title="布局">
-                            <ComboBox SelectedIndex="{x:Bind ViewModel.SceneTemplateIndex, Mode=TwoWay}">
-                                <ComboBoxItem Content="默认" />
-                                <ComboBoxItem Content="常规" />
-                                <ComboBoxItem Content="胶囊" />
-                                <ComboBoxItem Content="独立卡片" />
-                                <ComboBoxItem Content="极简" />
-                            </ComboBox>
-                        </ui:SettingRow>
-                        <ui:SettingGroup Title="环境光与泛光">
-                            <StackPanel Spacing="11">
-                                <ui:ColorSwatchButton Title="环境光颜色" Key="ambient" ColorPicked="Ambient_ColorPicked" Hex="{x:Bind ViewModel.SceneAmbientColor, Mode=OneWay}" />
-                                <ui:SliderRow Title="环境光强度" Minimum="0" Maximum="200" Step="5" Unit="%" Value="{x:Bind ViewModel.SceneAmbientPercent, Mode=TwoWay}" />
-                                <ui:SliderRow Title="泛光" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.SceneGlarePercent, Mode=TwoWay}" />
-                            </StackPanel>
-                        </ui:SettingGroup>
-                    </StackPanel>
-                    <Button Content="恢复场景原有配色" HorizontalAlignment="Stretch" Click="ResetSceneColors_Click"
-                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneRecolored), Mode=OneWay}" />
-                    <Button Content="移除场景效果" HorizontalAlignment="Stretch" Click="RemoveScene_Click"
-                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneActive), Mode=OneWay}" />
-                    <!-- 换掉主题后，自己做过的场景还在，从这里找回 -->
-                    <ui:SettingGroup Title="以前做的场景" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasOtherScenes), Mode=OneWay}">
-                        <Grid ColumnSpacing="6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <ui:SettingRow Title="场景效果">
-                                <ComboBox ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
-                                          SelectedIndex="{x:Bind ViewModel.SceneIndex, Mode=TwoWay}" />
-                            </ui:SettingRow>
-                            <Button Grid.Column="1" VerticalAlignment="Bottom" Height="32" Padding="9,0" AutomationProperties.Name="场景操作" ToolTipService.ToolTip="场景操作"
-                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneHasMenu), Mode=OneWay}">
-                                <FontIcon Glyph="&#xE712;" FontSize="13" />
-                                <Button.Flyout>
-                                    <MenuFlyout Opening="SceneMenu_Opening" />
-                                </Button.Flyout>
-                            </Button>
-                        </Grid>
-                    </ui:SettingGroup>
                 </StackPanel>
-
-                <!-- 场景里的灯光、模型、光环、光晕 -->
-                <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch" IsEnabled="{x:Bind ViewModel.SceneEditable, Mode=OneWay}"
-                                Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'ScenePart'), Mode=OneWay}">
-                    <StackPanel Spacing="11">
-                        <ui:SettingRow Title="名称">
-                            <TextBox MaxLength="40" Text="{x:Bind ViewModel.PartName, Mode=OneWay}" LosingFocus="PartName_LosingFocus" KeyDown="Name_KeyDown" />
-                        </ui:SettingRow>
-                        <ui:SettingRow Title="显示">
-                            <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PartShown, Mode=TwoWay}" />
-                        </ui:SettingRow>
-                        <ui:SettingRow Title="联动重合部件" Description="{x:Bind ViewModel.PartLinkSummary, Mode=OneWay}"
-                                       Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartHasLinks), Mode=OneWay}">
-                            <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PartLinked, Mode=TwoWay}" />
-                        </ui:SettingRow>
-                        <ui:ColorSwatchButton Title="颜色" Key="part" ColorPicked="PartColor_ColorPicked" Hex="{x:Bind ViewModel.PartColor, Mode=OneWay}"
-                                              Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Light Ring Halo'), Mode=OneWay}" />
-                        <StackPanel Spacing="11" Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Light'), Mode=OneWay}">
-                            <ui:SliderRow Title="亮度" Minimum="0" Maximum="300" Step="5" Unit="%" Value="{x:Bind ViewModel.PartStrength, Mode=TwoWay}" />
-                            <ui:SliderRow Title="Z 轴高度" Minimum="5" Maximum="500" Step="5" Unit="px" Value="{x:Bind ViewModel.PartHeight, Mode=TwoWay}" />
-                            <ui:SettingGroup Title="光源尺寸">
-                                <StackPanel Spacing="11">
-                                    <ui:SliderRow Title="光源宽度" Minimum="0" Maximum="400" Step="10" Unit="px" Value="{x:Bind ViewModel.PartLightWidth, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="光源高度" Minimum="0" Maximum="400" Step="10" Unit="px" Value="{x:Bind ViewModel.PartLightHeight, Mode=TwoWay}" />
-                                </StackPanel>
-                            </ui:SettingGroup>
-                        </StackPanel>
-                        <StackPanel Spacing="11" Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Model'), Mode=OneWay}">
-                            <ui:SliderRow Title="大小" Minimum="8" Maximum="128" Step="1" Unit="px" Value="{x:Bind ViewModel.PartSize, Mode=TwoWay}" />
-                            <ui:SliderRow Title="旋转速度" Minimum="-180" Maximum="180" Step="1" Unit="°/s" Value="{x:Bind ViewModel.PartTurn, Mode=TwoWay}" />
-                            <ui:SettingGroup Title="旋转">
-                                <StackPanel Spacing="11">
-                                    <ui:SliderRow Title="Y 轴旋转" Minimum="-180" Maximum="180" Step="5" Unit="°" Value="{x:Bind ViewModel.PartYaw, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="Z 轴旋转" Minimum="-180" Maximum="180" Step="5" Unit="°" Value="{x:Bind ViewModel.PartRoll, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="X 轴旋转" Minimum="-90" Maximum="90" Step="1" Unit="°" Value="{x:Bind ViewModel.PartTilt, Mode=TwoWay}" />
-                                </StackPanel>
-                            </ui:SettingGroup>
-                        </StackPanel>
-                        <StackPanel Spacing="14" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartProportional), Mode=OneWay}">
-                            <ui:SliderRow Title="宽度" Minimum="20" Maximum="250" Step="1" Unit="%" Value="{x:Bind ViewModel.PartScaleX, Mode=TwoWay}" />
-                            <ui:SliderRow Title="高度" Minimum="20" Maximum="250" Step="1" Unit="%" Value="{x:Bind ViewModel.PartScaleY, Mode=TwoWay}" />
-                        </StackPanel>
-                        <ui:SliderRow Title="大小" Minimum="10" Maximum="300" Step="2" Unit="px" Value="{x:Bind ViewModel.PartDiameter, Mode=TwoWay}"
-                                      Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartFixedSize), Mode=OneWay}" />
-                        <ui:SliderRow Title="不透明度" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.PartOpacity, Mode=TwoWay}"
-                                      Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Halo'), Mode=OneWay}" />
-                        <ui:SettingRow Title="固定尺寸" Description="关闭时随候选框缩放。" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartIsHalo), Mode=OneWay}">
-                            <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PartFixedSize, Mode=TwoWay}" />
-                        </ui:SettingRow>
-                        <StackPanel Spacing="11" Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Ring'), Mode=OneWay}">
-                            <ui:SliderRow Title="线宽" Minimum="0.25" Maximum="12" Step="0.25" Unit="px" Value="{x:Bind ViewModel.PartLine, Mode=TwoWay}" />
-                            <ui:SliderRow Title="旋转角度" Minimum="-90" Maximum="90" Step="1" Unit="°" Value="{x:Bind ViewModel.PartTilt, Mode=TwoWay}" />
-                            <ui:SliderRow Title="旋转速度" Minimum="-180" Maximum="180" Step="1" Unit="°/s" Value="{x:Bind ViewModel.PartTurn, Mode=TwoWay}" />
-                            <ui:SettingGroup Title="线条样式">
-                                <StackPanel Spacing="11">
-                                    <ui:SliderRow Title="前侧不透明度" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.PartFront, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="后侧不透明度" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.PartBack, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="外发光" Minimum="0" Maximum="24" Step="0.5" Unit="px" Value="{x:Bind ViewModel.PartRingGlow, Mode=TwoWay}" />
-                                    <StackPanel Spacing="14" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartHasArc), Mode=OneWay}">
-                                        <ui:SliderRow Title="弧长" Minimum="10" Maximum="360" Step="5" Unit="°" Value="{x:Bind ViewModel.PartArc, Mode=TwoWay}" />
-                                        <ui:SettingRow Title="拖尾">
-                                            <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PartTrail, Mode=TwoWay}" />
-                                        </ui:SettingRow>
-                                    </StackPanel>
-                                    <ui:SliderRow Title="分段数" Minimum="1" Maximum="36" Step="1" Value="{x:Bind ViewModel.PartCount, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="起始角度" Minimum="-180" Maximum="360" Step="5" Unit="°" Value="{x:Bind ViewModel.PartStart, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="刻度长度（0 为线条）" Minimum="0" Maximum="20" Step="0.5" Unit="px" Value="{x:Bind ViewModel.PartTicks, Mode=TwoWay}" />
-                                </StackPanel>
-                            </ui:SettingGroup>
-                        </StackPanel>
-                        <ui:SliderRow Title="Z 轴位置" Minimum="-200" Maximum="200" Step="1" Unit="px" Value="{x:Bind ViewModel.PartDepth, Mode=TwoWay}"
-                                      Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartHasDepth), Mode=OneWay}" />
-                        <ui:SettingRow Title="锚点">
-                            <ComboBox SelectedIndex="{x:Bind ViewModel.PartAnchorIndex, Mode=TwoWay}">
-                                <ComboBoxItem Content="候选框" />
-                                <ComboBoxItem Content="选中项" />
-                            </ComboBox>
-                        </ui:SettingRow>
-                        <ui:SettingRow Title="对齐">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <Button Content="水平居中" Padding="10,4" FontSize="12" Click="CenterX_Click" />
-                                <Button Content="垂直居中" Padding="10,4" FontSize="12" Click="CenterY_Click" />
-                            </StackPanel>
-                        </ui:SettingRow>
-                        <ui:SettingGroup Title="动画" Summary="{x:Bind ViewModel.PartMotionSummary, Mode=OneWay}" Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Light Model Halo'), Mode=OneWay}">
-                            <StackPanel Spacing="11">
-                                <ui:SettingRow Title="呼吸" Visibility="{x:Bind local:AppearanceInspector.ShowPart(ViewModel.PartKind, 'Light Halo'), Mode=OneWay}">
-                                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PartPulses, Mode=TwoWay}" />
-                                </ui:SettingRow>
-                                <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartPulses), Mode=OneWay}">
-                                    <ui:SliderRow Title="呼吸幅度" Minimum="5" Maximum="100" Step="5" Unit="%" Value="{x:Bind ViewModel.PartPulseAmount, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="呼吸周期" Minimum="0.5" Maximum="20" Step="0.5" Unit="秒" Value="{x:Bind ViewModel.PartPulsePeriod, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="呼吸相位" Minimum="-180" Maximum="360" Step="5" Unit="°" Value="{x:Bind ViewModel.PartPulsePhase, Mode=TwoWay}" />
-                                </StackPanel>
-                                <ui:SettingRow Title="摆动">
-                                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PartSways, Mode=TwoWay}" />
-                                </ui:SettingRow>
-                                <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartSwaysByRatio), Mode=OneWay}">
-                                    <ui:SliderRow Title="X 振幅" Minimum="-100" Maximum="100" Step="5" Unit="%" Value="{x:Bind ViewModel.PartSwayX, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="Y 振幅" Minimum="-100" Maximum="100" Step="5" Unit="%" Value="{x:Bind ViewModel.PartSwayY, Mode=TwoWay}" />
-                                </StackPanel>
-                                <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartSwaysByDistance), Mode=OneWay}">
-                                    <ui:SliderRow Title="X 振幅" Minimum="-300" Maximum="300" Step="1" Unit="px" Value="{x:Bind ViewModel.PartSwayX, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="Y 振幅" Minimum="-100" Maximum="100" Step="1" Unit="px" Value="{x:Bind ViewModel.PartSwayY, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="Z 振幅" Minimum="-200" Maximum="200" Step="1" Unit="px" Value="{x:Bind ViewModel.PartSwayZ, Mode=TwoWay}" />
-                                </StackPanel>
-                                <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartSways), Mode=OneWay}">
-                                    <ui:SliderRow Title="摆动周期" Minimum="0.5" Maximum="20" Step="0.5" Unit="秒" Value="{x:Bind ViewModel.PartSwayPeriod, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="X 相位" Minimum="-180" Maximum="360" Step="5" Unit="°" Value="{x:Bind ViewModel.PartSwayPhaseX, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="Y 相位" Minimum="-180" Maximum="360" Step="5" Unit="°" Value="{x:Bind ViewModel.PartSwayPhaseY, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="Z 相位" Minimum="-180" Maximum="360" Step="5" Unit="°" Value="{x:Bind ViewModel.PartSwayPhaseZ, Mode=TwoWay}"
-                                                  Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.PartSwaysByDistance), Mode=OneWay}" />
-                                </StackPanel>
-                            </StackPanel>
-                        </ui:SettingGroup>
-                    </StackPanel>
-                </ContentControl>
 
                 <!-- 选中元素的属性，按 ElementFields 生成 -->
                 <ui:ElementEditor x:Name="Element" Margin="{x:Bind local:AppearanceInspector.EditorMargin(ViewModel.SelectedElement), Mode=OneWay}" />
@@ -239,6 +73,27 @@
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>
                     </StackPanel>
+                </ui:SettingGroup>
+
+                <!-- 换掉主题后，自己做过的场景还在，从这里找回 -->
+                <ui:SettingGroup Title="历史场景" Margin="0,11,0,0" Visibility="{x:Bind local:AppearanceInspector.ShowIf(ViewModel.SelectedElement, ViewModel.HasOtherScenes, 'Scene'), Mode=OneWay}">
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ui:SettingRow Title="场景效果">
+                            <ComboBox ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
+                                      SelectedIndex="{x:Bind ViewModel.SceneIndex, Mode=TwoWay}" />
+                        </ui:SettingRow>
+                        <Button Grid.Column="1" VerticalAlignment="Bottom" Height="32" Padding="9,0" AutomationProperties.Name="场景操作" ToolTipService.ToolTip="场景操作"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneHasMenu), Mode=OneWay}">
+                            <FontIcon Glyph="&#xE712;" FontSize="13" />
+                            <Button.Flyout>
+                                <MenuFlyout Opening="SceneMenu_Opening" />
+                            </Button.Flyout>
+                        </Button>
+                    </Grid>
                 </ui:SettingGroup>
 
                 <!-- “全部重置” -->

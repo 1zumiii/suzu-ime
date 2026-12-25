@@ -56,6 +56,8 @@ public sealed partial class AppearancePage : Page
         base.OnNavigatedFrom(e);
     }
 
+    private void NextCandidate_Click(object sender, RoutedEventArgs e) => Stage.NextCandidate();
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(AppearanceViewModel.SelectedElementIndex))

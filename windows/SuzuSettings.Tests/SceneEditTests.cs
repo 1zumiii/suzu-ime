@@ -546,7 +546,11 @@ public sealed class SceneEditTests : IDisposable
         AppearanceViewModel vm = await LoadAsync();
         string root = AppContext.BaseDirectory;
         while (!Directory.Exists(Path.Combine(root, "core", "render", "themes"))) root = Path.GetDirectoryName(root)!;
-        File.Copy(Path.Combine(root, "core", "render", "themes", "celestial_orrery.json"), Path.Combine(Scenes, "celestial_orrery.json"));
+        // 晶体改用自带的灯以后，主题里不再有它身后的光晕，这里补一个同心的
+        var theme = (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(root, "core", "render", "themes", "celestial_orrery.json")))!;
+        System.Text.Json.Nodes.JsonArray halos = theme["halos"]!.AsArray();
+        halos.Add(System.Text.Json.Nodes.JsonNode.Parse("""{ "name": "晶体光晕", "position": [0.5, 0], "offset": [0, -6], "diameter": 60, "color": "#FBE3A7" }"""));
+        File.WriteAllText(Path.Combine(Scenes, "celestial_orrery.json"), theme.ToJsonString());
         await vm.ActivateAsync(CancellationToken.None);
         vm.SceneIndex = vm.SceneChoices.ToList().IndexOf("天界仪轨");
         ScenePartId R(int i) => new(ScenePartKind.Ring, i);
@@ -595,7 +599,7 @@ public sealed class SceneEditTests : IDisposable
         Assert.Contains("晶体光晕", vm.PartLinkSummary);
         vm.MovePart(Gem, 320, -10, 300, 60);
         await vm.PendingSave;
-        var gemHalo = new ScenePartId(ScenePartKind.Halo, 3);
+        var gemHalo = new ScenePartId(ScenePartKind.Halo, halos.Count - 1);
         Assert.Equal((1, 20, -10), (Saved().Number(gemHalo, "position", 0, 0), Saved().Number(gemHalo, "offset", 0, 0), Saved().Number(gemHalo, "offset", 0, 1)));
     }
 

@@ -1433,6 +1433,7 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
           (appearance_.theme == ThemeMode::kSystem && system_dark);
   skin_.BeginSync(appearance_, skin_user_dir, nullptr, 0, /*synchronous=*/true);
   SyncScene(skin_user_dir);
+  reduced_motion_ = false;
 
   if (!EnsureTextFormat(dpi_)) return false;
   ReleaseTextCache();

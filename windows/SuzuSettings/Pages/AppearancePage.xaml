@@ -116,6 +116,18 @@
                     <TextBlock FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                Text="单击选中 · 再次单击选中下层 · 滚轮缩放 · 拖动平移" />
                 </Border>
+
+                <!-- 右下角：换选一次，看切换动画 -->
+                <Border Style="{StaticResource StudioHudPillStyle}"
+                        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,8"
+                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneActive), Mode=OneWay}">
+                    <Button Style="{StaticResource SubtleButtonStyle}" Padding="8,4" MinWidth="0" MinHeight="0" Click="NextCandidate_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE768;" FontSize="11" />
+                            <TextBlock Text="预览切换动画" FontSize="12" />
+                        </StackPanel>
+                    </Button>
+                </Border>
             </Grid>
         </Border>
 

@@ -85,14 +85,14 @@ public sealed class ElementField
 public sealed partial class AppearanceViewModel
 {
     private const string Place = "间距与位置", Padding = "内边距", FourSides = "四边内边距独立设置", ItemSides = "左右内边距独立设置", Size = "尺寸";
-    private readonly Dictionary<(CanvasElement, int, BorderKind, bool, bool), IReadOnlyList<ElementField>> _elementFields = new();
+    private readonly Dictionary<(CanvasElement, int, BorderKind, ScenePartKind, bool, bool), IReadOnlyList<ElementField>> _elementFields = new();
 
     /// <summary>选中元素的属性，没有的为空。</summary>
     public IReadOnlyList<ElementField> ElementFields
     {
         get
         {
-            var key = (SelectedElement, StateIndex, Border, SceneActive, SceneEditable);
+            var key = (SelectedElement, StateIndex, Border, PartKind, SceneActive, SceneEditable);
             if (!_elementFields.TryGetValue(key, out var fields)) _elementFields[key] = fields = BuildFields(SelectedElement).OfType<ElementField>().ToList();
             return fields;
         }
@@ -152,7 +152,11 @@ public sealed partial class AppearanceViewModel
                     Always("条目水平内边距", 0, 28, 1, "px", () => ItemPaddingX, v => ItemPaddingX = v),
                     Number("左", "item_padding_left", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, collapsed: true, side: 3),
                     Number("右", "item_padding_right", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, collapsed: true, side: 1),
-                };
+                }.Concat(TransitionFields());
+            case CanvasElement.Scene:
+                return SceneFields();
+            case CanvasElement.ScenePart:
+                return ScenePartFields();
             case CanvasElement.Pages:
                 return new[] { Switch("显示翻页箭头", () => ShowPagination, v => ShowPagination = v) };
             case CanvasElement.Base or CanvasElement.Frame:

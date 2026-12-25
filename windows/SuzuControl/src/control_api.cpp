@@ -344,6 +344,7 @@ namespace {
 // 之后任何线程再创建渲染器都会卡死。由 suzu_win_control_release_preview 释放。
 thread_local suzu::win::tip::CandidateRenderer* g_tl_preview_renderer = nullptr;
 thread_local std::vector<SuzuControlPreviewRegion> g_tl_preview_regions;
+thread_local int32_t g_tl_preview_highlighted = 0;  // 画布上示例选中的是第几个
 thread_local std::vector<SuzuControlScenePart> g_tl_preview_parts;
 
 const std::shared_ptr<suzu::win::tip::CandidateSkin::Cache>& PreviewCache() {
@@ -372,6 +373,8 @@ int32_t suzu_win_control_preview_regions(SuzuControlPreviewRegion* out_regions, 
 int32_t suzu_win_control_preview_scene_parts(SuzuControlScenePart* out_parts, int32_t capacity) {
   return CopyOut(g_tl_preview_parts, out_parts, capacity);
 }
+
+void suzu_win_control_set_preview_highlighted(int32_t index) { g_tl_preview_highlighted = std::max(0, index); }
 
 void suzu_win_control_set_scene_draft(const char* id_utf8, const char* json_utf8) {
   try {
@@ -426,7 +429,7 @@ extern "C++" suzu::win::protocol::SnapshotResponse PreviewSnapshot(int32_t page_
   const int count = std::clamp(page_size <= 0 ? 5 : page_size, 1, 9);
   suzu::win::protocol::SnapshotResponse snap{};
   snap.preedit = "ni hao shi jie";
-  snap.highlighted = 0;
+  snap.highlighted = g_tl_preview_highlighted % count;
   snap.page_no = 0;
   snap.is_last_page = false;
   snap.ai_state = 3;  // SUZU_AI_READY (✦ AI)

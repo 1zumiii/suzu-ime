@@ -80,6 +80,20 @@ void CandidateRenderer::ReloadAppearanceIfNeeded() {
   skin_.BeginSync(appearance_, user_dir_, hwnd_, kMsgSkinReady);
 }
 
+namespace {
+
+// 用户在绘境里选了“根据系统状态减少动画”，并且系统关了“动画效果”或正在节电。默认不跟随，免得以为主题坏了；
+// 开关是用户目录里的一个标记文件，与 Mac 相同，换主题不受影响。
+bool HoldsStill(const std::wstring& user_dir) {
+  if (user_dir.empty() || GetFileAttributesW((user_dir + L"\\motion_follow_system.enabled").c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+  BOOL animate = TRUE;
+  if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) && !animate) return true;
+  SYSTEM_POWER_STATUS power{};
+  return GetSystemPowerStatus(&power) && power.SystemStatusFlag == 1;
+}
+
+}  // namespace
+
 void CandidateRenderer::SyncScene(const std::wstring& user_dir) {
   const SceneLibrary::Result r = shared_->scenes.Load(user_dir, appearance_.scene_theme);
   scene_failed_ = r.failed;
@@ -106,8 +120,7 @@ void CandidateRenderer::SyncScene(const std::wstring& user_dir) {
   scene_adjust_ = adjust;
   if (scene_ != nullptr && scene_canvas_ == nullptr) scene_canvas_ = shared_->scenes.Borrow();
   if (scene_ == nullptr) scene_canvas_.reset();
-  BOOL animate = TRUE;  // 系统设置“动画效果”
-  reduced_motion_ = preview_time_ < 0.0 && SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) && !animate;
+  reduced_motion_ = HoldsStill(user_dir);
 }
 
 void CandidateRenderer::ApplyScene(suzu::render::Appearance& ap) const {
@@ -208,6 +221,7 @@ void CandidateRenderer::SetPreviewTime(double seconds, bool restart) {
 
 double CandidateRenderer::AnimationElapsed() const noexcept {
   if (preview_time_ >= 0.0) return preview_time_;
+  if (reduced_motion_) return 0.0;
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - anim_epoch_).count();
 }
 
@@ -225,7 +239,7 @@ void CandidateRenderer::UpdateAnimationTimer() {
     return;
   }
   anim_ms_ = 0;
-  if (appearance_.decorations_enabled && visible_) {
+  if (appearance_.decorations_enabled && visible_ && !reduced_motion_) {
     const bool widget = has_rows_ && !toast_mode_ && skin_.HasWidget();
     ms = skin_.NextFrameDelayMs(appearance_, widget, AnimationElapsed(), scale_);
   }

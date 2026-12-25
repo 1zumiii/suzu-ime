@@ -22,12 +22,10 @@ public sealed partial class AppearanceInspector : UserControl
     public static Visibility Show(CanvasElement selected, string names) =>
         Array.IndexOf(names.Split(' '), selected.ToString()) >= 0 ? Visibility.Visible : Visibility.Collapsed;
 
+    public static Visibility ShowIf(CanvasElement selected, bool on, string names) => on ? Show(selected, names) : Visibility.Collapsed;
+
     /// <summary>候选框有独立控件排在前面，隔开一点。</summary>
     public static Thickness EditorMargin(CanvasElement selected) => new(0, selected == CanvasElement.Overall ? 11 : 0, 0, 0);
-
-    /// <summary>选中的场景部件属于 names 里的种类时显示。</summary>
-    public static Visibility ShowPart(ScenePartKind kind, string names) =>
-        Array.IndexOf(names.Split(' '), kind.ToString()) >= 0 ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>页面导航进来时接上视图模型，离开时停掉 x:Bind 的监听（见 AppearancePage.OnNavigatedFrom）。</summary>
     public void Attach(AppearanceViewModel? viewModel)
@@ -45,29 +43,6 @@ public sealed partial class AppearanceInspector : UserControl
         Element.Detach();
     }
 
-    private void Ambient_ColorPicked(object? sender, string hex) => ViewModel?.SetSceneAmbientColor(hex);
-
-    private void CenterX_Click(object sender, RoutedEventArgs e) => ViewModel?.CenterPart(0);
-
-    private void CenterY_Click(object sender, RoutedEventArgs e) => ViewModel?.CenterPart(1);
-
-    private void PartColor_ColorPicked(object? sender, string hex) => ViewModel?.SetPartColor(hex);
-
-    // 焦点离开的当下就提交。TwoWay 绑定要等 LostFocus，那时可能已经选中了别的部件，名字会写错地方
-    private void PartName_LosingFocus(UIElement sender, Microsoft.UI.Xaml.Input.LosingFocusEventArgs args)
-    {
-        if (ViewModel is { } vm && sender is TextBox box) vm.PartName = box.Text;
-    }
-
-    /// <summary>按回车即提交：把焦点移出输入框。</summary>
-    private void Name_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
-    {
-        if (e.Key != Windows.System.VirtualKey.Enter) return;
-        e.Handled = true;
-        Microsoft.UI.Xaml.Input.FocusManager.TryMoveFocus(Microsoft.UI.Xaml.Input.FocusNavigationDirection.Next,
-            new Microsoft.UI.Xaml.Input.FindNextElementOptions { SearchRoot = XamlRoot.Content });
-    }
-
     private void SceneMenu_Opening(object sender, object e)
     {
         var menu = (MenuFlyout)sender;
@@ -76,16 +51,10 @@ public sealed partial class AppearanceInspector : UserControl
         foreach (MenuFlyoutItem item in SceneMenu.Items(this, vm, vm.SceneIndex)) menu.Items.Add(item);
     }
 
-    private void AddScene_Click(object sender, RoutedEventArgs e) => ViewModel?.NewScene();
-
-    private void RemoveScene_Click(object sender, RoutedEventArgs e) => ViewModel?.RemoveScene();
-
     private void Preset_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: AppearancePreset preset }) ViewModel?.ApplyPresetCommand.Execute(preset);
     }
 
     private void RemoveLight_Click(object sender, RoutedEventArgs e) => ViewModel?.RemoveAddedLight();
-
-    private void ResetSceneColors_Click(object sender, RoutedEventArgs e) => ViewModel?.ResetSceneColors();
 }
