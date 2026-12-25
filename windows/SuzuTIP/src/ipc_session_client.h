@@ -55,6 +55,14 @@ class IpcSessionClient {
   // 服务认晚到时间和补排命令。
   bool CanCatchUp() const noexcept { return (server_caps_ & protocol::kCapCatchUp) != 0; }
 
+  // 最近一次快照里的两个英文状态开关。旧服务不带，一直为 false。
+  bool english_focus_hint() const noexcept { return english_focus_hint_; }
+  bool english_idle_revert() const noexcept { return english_idle_revert_; }
+  // 停在英文时按了键，ms_ago 是已过去的毫秒数。回复里的 ascii_mode 是服务现在的状态。
+  bool NoteEnglishKey(uint32_t ms_ago, protocol::SnapshotResponse& out_snap);
+  // 焦点停在输入框里，问服务要不要提示“英”。
+  bool ClaimFocusHint(protocol::SnapshotResponse& out_snap);
+
   bool SendCommand(int32_t command,
                    int32_t arg,
                    protocol::SnapshotResponse& out_snap);
@@ -125,6 +133,7 @@ class IpcSessionClient {
   void DropPending() noexcept;
   void FlushCommitFailure();
   bool SendActivate(protocol::SnapshotResponse& out_snap);
+  void NoteEnglishPrefs(const protocol::SnapshotResponse& snap) noexcept;
   void HandleTransportFailure(uint64_t now_ms);
   uint32_t NextRequestId();
   static uint64_t NowMs() noexcept;
@@ -132,6 +141,8 @@ class IpcSessionClient {
   std::wstring pipe_override_;
   transport::PipeClient pipe_;
   std::string server_instance_id_;
+  bool english_focus_hint_ = false;
+  bool english_idle_revert_ = false;
   uint64_t server_caps_ = 0;  // 握手协商出的能力
   uint64_t session_id_ = 0;
   uint32_t focus_gen_ = 1;

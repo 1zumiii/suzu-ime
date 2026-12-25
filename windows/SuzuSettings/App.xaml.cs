@@ -156,7 +156,10 @@ public partial class App : Application
                 "输入功能",
                 "",
                 new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, excludeGroup: ShortcutsGroup, snapshots: snapshots,
-                    excludePath: PersonalWordsViewModel.SwitchPath)),
+                    excludePath: PersonalWordsViewModel.SwitchPath)
+                {
+                    English = new InputPrefs(),
+                }),
             new NavSection(
                 "shortcuts",
                 "快捷键",

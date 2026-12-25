@@ -10,6 +10,7 @@
 #include <suzu/win/protocol/errors.h>
 #include <suzu/win/protocol/messages.h>
 
+#include "english_state.h"
 #include "suzu_core.h"
 
 namespace suzu::win::server {
@@ -161,8 +162,26 @@ class CoreBridge {
   bool ReadActiveOption(const char* option, bool& out_value) const;
   // 按最近活跃会话的当前值取反，并同步应用到全部活跃会话。
   bool ToggleOptionAllSessions(const char* option);
+  bool SetOptionAllSessions(const char* option, bool value);
+
+  // 英文状态的两个开关（english_state.h）。以下除 EnglishIdleDue 外都在 CoreQueue 上调用。
+  void SetEnglishPrefsPath(const std::wstring& path);
+  void SetClockForTest(uint64_t (*clock)()) noexcept { clock_ = clock; }
+  // 停在英文满十分钟就切回中文。
+  void RevertEnglishIfIdle();
+  // 到点了没有，可在任意线程调用。
+  bool EnglishIdleDue(uint64_t now_ms) const noexcept {
+    const uint64_t due = english_due_;
+    return due != 0 && now_ms >= due;
+  }
 
  private:
+  // 开关文件变了就重读。
+  void LoadEnglishPrefs();
+  // 处理完一次请求：记下中英状态，把两个开关写进快照。switched 为真时，状态变了算用户切换。
+  void NoteEnglish(uint64_t session_id, bool switched, protocol::SnapshotResponse& snap);
+  // 服务自己处理的命令（kCmdEnglishKey、kCmdFocusHint）。
+  void EnglishCommand(const protocol::CommandRequest& req, SuzuSession* session, protocol::SnapshotResponse& out);
   void ApplyHostEdit(SuzuSession* session, int32_t host_edit);
   void ConvertSnapshot(const SuzuSnapshot* src,
                        uint64_t session_id,
@@ -187,6 +206,16 @@ class CoreBridge {
   uint64_t last_active_session_id_ = 0;
   std::atomic<int32_t> stale_token_{0};
   std::unordered_map<uint64_t, SuzuSession*> sessions_;
+  std::unordered_map<uint64_t, std::string> session_apps_;
+  std::wstring english_path_;
+  uint64_t english_stamp_ = 0;  // 开关文件的修改时间，0 为没有这个文件
+  EnglishPrefs english_prefs_;
+  FocusHint focus_hint_;
+  EnglishIdle english_idle_;
+  bool english_ascii_ = false;
+  static uint64_t TickNow() noexcept;
+  uint64_t (*clock_)() = &TickNow;  // 睡眠的时间也算在内
+  std::atomic<uint64_t> english_due_{0};
 };
 
 }  // namespace suzu::win::server

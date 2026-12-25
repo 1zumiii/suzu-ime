@@ -329,6 +329,7 @@ void TestInputSessionMessagesRoundTrip() {
     snap.handled = true;
     snap.composing = true;
     snap.ascii_mode = false;
+    snap.english_idle_revert = true;
     snap.is_last_page = false;
     snap.preedit_caret = 5;
     snap.preedit_sel_start = 0;

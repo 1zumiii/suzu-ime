@@ -18,6 +18,8 @@
 
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -256,6 +258,101 @@ class Harness {
   }
 
   const protocol::SnapshotResponse& last() const { return last_; }
+
+  // 停在英文时的两个开关，走真实核心；时间用假的，不真等十分钟。返回没通过的条数。
+  int CheckEnglish(const std::wstring& work) {
+    using protocol::kCmdEnglishKey;
+    using protocol::kCmdFocusHint;
+    static uint64_t now = 0;
+    now = 1000000;
+    constexpr uint64_t kTen = suzu::win::server::EnglishIdle::kTimeoutMs;
+    int bad = 0;
+    const auto check = [&bad](bool ok, const char* what) {
+      if (!ok) ++bad, std::printf("违约    英文状态：%s\n", what);
+    };
+    const std::wstring path = work + L"\\input_prefs.json";
+    const auto write = [&path](const char* text) {
+      DeleteFileW(path.c_str());
+      if (*text == 0) return;
+      Sleep(20);  // 修改时间要和上一份不同
+      std::ofstream(std::filesystem::path(path), std::ios::binary) << text;
+    };
+    const auto focus = [this](uint64_t session, const char* app) {
+      protocol::ActivateSessionRequest req;
+      req.session_id = session;
+      req.app_id = app;
+      protocol::SnapshotResponse s;
+      bridge_.ActivateSession(req, s);
+      if (session == session_) last_ = s;
+      return s;
+    };
+    const auto command = [this](uint64_t session, int32_t cmd, int32_t arg) {
+      protocol::CommandRequest req;
+      req.session_id = session;
+      req.command = cmd;
+      req.arg = arg;
+      protocol::SnapshotResponse s;
+      if (bridge_.Command(req, s) != protocol::ErrorCode::kOk) s.handled = s.ascii_mode = true;
+      return s;
+    };
+    uint64_t other = 0;
+    if (bridge_.CreateSession(other) != protocol::ErrorCode::kOk) return 1;
+    write("");
+    bridge_.SetClockForTest([] { return now; });
+    bridge_.SetEnglishPrefsPath(path);
+
+    // 都关着：不提示，过多久都停在英文
+    check(Enter(State::kIdleEn), "进入英文");
+    protocol::SnapshotResponse s = focus(other, "b");
+    check(s.ascii_mode && !s.english_focus_hint && !s.english_idle_revert, "默认关闭");
+    check(!command(other, kCmdFocusHint, 0).handled, "关着不提示");
+    now += kTen * 2;
+    check(!bridge_.EnglishIdleDue(now) && focus(session_, "a").ascii_mode, "关着不切回");
+
+    // 打开后换一次输入框就生效
+    write("{\"englishFocusHint\":true,\"englishIdleRevert\":true}");
+    s = focus(other, "b");
+    check(s.ascii_mode && s.english_focus_hint && s.english_idle_revert, "打开后生效");
+    check(command(other, kCmdFocusHint, 0).handled && !command(other, kCmdFocusHint, 0).handled, "同一个应用只提示一次");
+    now += kTen - 1;
+    check(command(other, kCmdEnglishKey, 0).ascii_mode, "没到时间");
+    now += kTen - 1;
+    check(!bridge_.EnglishIdleDue(now) && command(other, kCmdEnglishKey, 500).ascii_mode, "按过键重新计时");
+    now += kTen - 500;
+    check(bridge_.EnglishIdleDue(now), "到点");
+    check(!command(other, kCmdEnglishKey, 0).ascii_mode, "到点后按键前先切回中文");
+    check(!focus(session_, "a").ascii_mode && !command(session_, kCmdFocusHint, 0).handled, "别的输入框也是中文，不提示");
+
+    // 定时切回：手动切换过的不会被反着切到英文
+    check(Enter(State::kIdleEn), "再进入英文");
+    check(!command(session_, kCmdFocusHint, 0).handled, "刚切到英文时已经看过提示");
+    check(focus(other, "b").ascii_mode && command(other, kCmdFocusHint, 0).handled, "重新切到英文后别的应用再提示");
+    now += kTen;
+    bridge_.RevertEnglishIfIdle();
+    bridge_.RevertEnglishIfIdle();
+    check(!focus(session_, "a").ascii_mode && !bridge_.EnglishIdleDue(now + kTen * 9), "定时切回中文");
+
+    // 到点前关掉开关
+    check(Enter(State::kIdleEn), "第三次进入英文");
+    write("");
+    now += kTen;
+    bridge_.RevertEnglishIfIdle();
+    check(focus(session_, "a").ascii_mode, "关掉后不再切回");
+
+    // 大写锁定带来的英文也会切回，关大写后仍是中文
+    write("{\"englishIdleRevert\":true}");
+    focus(session_, "a");
+    check(Enter(State::kIdleZh), "回到中文");
+    KeyFlow flow;
+    check(PressCaps(true, flow, s) && s.ascii_mode, "开大写进英文");
+    now += kTen;
+    bridge_.RevertEnglishIfIdle();
+    check(PressCaps(false, flow, s) && !s.ascii_mode, "关大写后是中文");
+    write("");
+    focus(session_, "a");
+    bridge_.DestroySession(other);
+    return bad;
+  }
 
  private:
   CoreBridge bridge_;
@@ -505,6 +602,7 @@ int wmain(int argc, wchar_t** argv) {
       }
     }
   }
+  failures += h.CheckEnglish(argv[3]);
   h.Stop();
   std::printf("\n检查 %d 个组合：违约 %d，已知 %d，已知清单中已一致 %d，按服务规则核对 %d\n", checked, failures,
               known, healed, ruled);

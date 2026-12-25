@@ -40,6 +40,12 @@ inline constexpr uint64_t kCapPageCommit = 1ull << 5;
 // 核心有等着补排的候选时重算并返回，否则快照的 handled 为 false。同样只在双方都声明时使用。
 inline constexpr uint64_t kCapCatchUp = 1ull << 6;
 
+// 只由服务处理、不进核心的 Command。快照的 english_idle_revert 或 english_focus_hint 为真时才发，旧服务不会收到。
+// 停在英文时按了键，arg 是已过去的毫秒数。回复里的 ascii_mode 是现在的状态，闲置够久时已切回中文。
+inline constexpr int32_t kCmdEnglishKey = 0x10001;
+// 焦点停在输入框里，要不要提示“英”。要提示时回复的 handled 为 true，并算作已经提示。
+inline constexpr int32_t kCmdFocusHint = 0x10002;
+
 struct HelloRequest {
   ChannelKind channel = ChannelKind::kInput;
   uint16_t protocol_major = kProtocolMajorV1;
@@ -166,6 +172,9 @@ struct SnapshotResponse {
   bool composing = false;
   bool ascii_mode = false;
   bool is_last_page = true;
+  // 两个英文状态开关是否打开。旧 TIP 忽略，旧服务不带
+  bool english_focus_hint = false;
+  bool english_idle_revert = false;
   int32_t preedit_caret = 0;
   int32_t preedit_sel_start = 0;
   int32_t preedit_sel_end = 0;

@@ -56,6 +56,7 @@
     <Compile Include="..\SuzuSettings\Services\SettingsBackup.cs" Link="Linked\Services\SettingsBackup.cs" />
     <Compile Include="..\SuzuSettings\Services\InputMethodList.cs" Link="Linked\Services\InputMethodList.cs" />
     <Compile Include="..\SuzuSettings\Services\SetupGuideState.cs" Link="Linked\Services\SetupGuideState.cs" />
+    <Compile Include="..\SuzuSettings\Services\InputPrefs.cs" Link="Linked\Services\InputPrefs.cs" />
     <Compile Include="..\SuzuSettings\Services\SettingsThemeState.cs" Link="Linked\Services\SettingsThemeState.cs" />
     <Compile Include="..\SuzuSettings\Services\ThemeVerification.cs" Link="Linked\Services\ThemeVerification.cs" />
     <Compile Include="..\SuzuSettings\Services\GalleryThemeMeta.cs" Link="Linked\Services\GalleryThemeMeta.cs" />

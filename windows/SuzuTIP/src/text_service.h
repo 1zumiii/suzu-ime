@@ -101,6 +101,10 @@ class TextService final : public ITfTextInputProcessorEx,
   // 上文去抖到点：把记下的宿主编辑与新读到的上文发给服务。
   void OnContextTimer();
   void OnRefreshTimer();
+  // 停在英文时按过键：报给服务，重新计时。
+  void OnEnglishTimer();
+  // 焦点停稳了：停在英文就在光标旁提示。
+  void OnHintTimer();
 
   // Helpers invoked by internal edit sessions (never call IPC inside).
   void RepositionInEditSession(TfEditCookie ec,
@@ -153,6 +157,12 @@ class TextService final : public ITfTextInputProcessorEx,
   bool InsertClaimedChar(ITfContext* context, const KeyStateInput& ks,
                          const TranslatedKey& tk, LPARAM lparam);
   void ResetInputState();
+  // 停在英文、开了“闲置切回中文”时的按键。英文键平时不经过服务，这里隔一阵报一次；
+  // 歇了一会儿再按的，先按服务的状态校正中英文，再决定这个键怎么处理。
+  void NoteEnglishKey();
+  void StartHintTimer() noexcept;
+  void StopHintTimer() noexcept;
+  void StopEnglishTimer() noexcept;
 
   // ---- 光标换词（见 cursor_swap.h）----
   enum class SwapState { kIdle, kDebounce, kRunning, kShown };
@@ -266,6 +276,9 @@ class TextService final : public ITfTextInputProcessorEx,
   KeyLag key_lag_;
   bool catching_up_ = false;  // 这段组字里排过队或某一键等得久
   UINT_PTR refresh_timer_ = 0;
+  UINT_PTR english_timer_ = 0;
+  UINT_PTR hint_timer_ = 0;
+  ULONGLONG english_key_ms_ = 0;  // 本次焦点里最近一次英文按键，0 为还没有
   ULONGLONG refresh_until_ms_ = 0;
   // 同一条按键消息 TSF 可能多次调用 OnTestKeyDown：按消息去重
   std::string shown_preedit_;         // 组合里正显示的预编辑

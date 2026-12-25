@@ -16,6 +16,7 @@
 #include "appearance_store.h"
 #include "chord_rule.h"
 #include "default_theme.h"
+#include "english_state.h"
 #include "device_sync_util.h"
 #include "glyph_scan.h"
 #include "server_lifecycle.h"
@@ -37,6 +38,46 @@ void Check(bool ok, const char* what) {
 std::string ReadAll(const std::filesystem::path& p) {
   std::ifstream in(p, std::ios::binary);
   return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// 与 Mac 的 KeyChecks.focusHint、MenuBarIconChecks 相同
+void TestEnglishState() {
+  using namespace suzu::win::server;
+  FocusHint hint;
+  Check(!hint.Claim("b", false, 10), "chinese stays quiet");
+  Check(hint.Claim("b", true, 11), "told once");
+  hint.Switched("a", true, 20);
+  Check(!hint.Claim("a", true, 21) && hint.Claim("b", true, 22) && hint.Claim("c", true, 23), "each other app once after a switch");
+  Check(!hint.Claim("a", true, 30) && !hint.Claim("b", true, 31), "going back and forth does not repeat");
+  Check(!hint.Claim("b", true, 21 + FocusHint::kAgainMs) && hint.Claim("b", true, 22 + FocusHint::kAgainMs), "told again after ten minutes");
+  hint.Switched("b", false, 700000);
+  hint.Switched("a", true, 700001);
+  Check(hint.Claim("b", true, 700002), "switching anew starts over");
+
+  constexpr uint64_t kTen = EnglishIdle::kTimeoutMs;
+  EnglishIdle idle;
+  idle.Update(true, 1000);
+  Check(idle.DueAt() == 0 && !idle.Expired(1000 + kTen * 2), "off by default");
+  idle.SetEnabled(true, 5000);
+  Check(!idle.Expired(4999 + kTen) && idle.Expired(5000 + kTen), "counts from turning it on");
+  idle.KeyAt(8000);
+  idle.KeyAt(7000);  // 晚到的旧活动不能把时间往回拨
+  Check(!idle.Expired(7999 + kTen) && idle.Expired(8000 + kTen), "a key starts over");
+  idle.Update(true, 9000);
+  Check(idle.DueAt() == 8000 + kTen, "changing focus is not a key");
+  idle.Update(false, 9000);
+  Check(!idle.Expired(9000 + kTen * 2), "chinese never expires");
+  idle.Update(true, 10000);
+  Check(idle.DueAt() == 10000 + kTen, "counts from entering english");
+  idle.SetEnabled(false, 10001);
+  Check(!idle.Expired(10000 + kTen), "turned off");
+
+  const EnglishPrefs both = ParseEnglishPrefs("{\"englishFocusHint\": true, \"englishIdleRevert\": true}");
+  Check(both.focus_hint && both.idle_revert, "prefs read");
+  for (const char* bad : {"", "{", "{}", "[]", "{\"englishFocusHint\": 1}"}) {
+    const EnglishPrefs off = ParseEnglishPrefs(bad);
+    Check(!off.focus_hint && !off.idle_revert, "bad prefs are off");
+  }
 }
 
 void TestRefusedChordRule() {
@@ -538,6 +579,7 @@ void TestSkinStore(const std::filesystem::path& dir) {
 int wmain(int argc, wchar_t** argv) {
   const std::filesystem::path scratch =
       argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::temp_directory_path() / L"suzu-server-tests";
+  TestEnglishState();
   TestRefusedChordRule();
   TestReadNotifiedVersion();
   TestGlyphScan(scratch / L"glyph");

@@ -508,6 +508,8 @@ ErrorCode EncodeSnapshotResponse(const SnapshotResponse& msg,
   if (msg.composing) flags |= 1u << 1;
   if (msg.ascii_mode) flags |= 1u << 2;
   if (msg.is_last_page) flags |= 1u << 3;
+  if (msg.english_focus_hint) flags |= 1u << 4;
+  if (msg.english_idle_revert) flags |= 1u << 5;
   writer.WriteU8(flags);
   writer.WriteU32(static_cast<uint32_t>(msg.preedit_caret));
   writer.WriteU32(static_cast<uint32_t>(msg.preedit_sel_start));
@@ -568,6 +570,8 @@ ErrorCode DecodeSnapshotResponse(const std::vector<uint8_t>& payload,
   msg.composing = (flags & (1u << 1)) != 0;
   msg.ascii_mode = (flags & (1u << 2)) != 0;
   msg.is_last_page = (flags & (1u << 3)) != 0;
+  msg.english_focus_hint = (flags & (1u << 4)) != 0;
+  msg.english_idle_revert = (flags & (1u << 5)) != 0;
   msg.preedit_caret = static_cast<int32_t>(caret);
   msg.preedit_sel_start = static_cast<int32_t>(sel_s);
   msg.preedit_sel_end = static_cast<int32_t>(sel_e);

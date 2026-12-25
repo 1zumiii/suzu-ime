@@ -456,6 +456,7 @@ bool IpcSessionClient::SendActivate(SnapshotResponse& out_snap) {
       snap.focus_gen != focus_gen_) {
     return false;
   }
+  NoteEnglishPrefs(snap);
   out_snap = std::move(snap);
   return true;
 }
@@ -520,6 +521,7 @@ bool IpcSessionClient::ProcessKey(int32_t keycode,
   if (snap.focus_gen != focus_gen_ || snap.key_seq != seq) {
     return false;
   }
+  NoteEnglishPrefs(snap);
   out_snap = std::move(snap);
   return true;
 }
@@ -537,6 +539,19 @@ bool IpcSessionClient::RefreshCandidates(SnapshotResponse& out_snap) {
   constexpr uint32_t kRefreshTimeoutMs = 1000;
   const int32_t edit = FlushBeforeRequest();
   return SendCommandNow(kCmdRefresh, 0, out_snap, edit, kRefreshTimeoutMs);
+}
+
+void IpcSessionClient::NoteEnglishPrefs(const SnapshotResponse& snap) noexcept {
+  english_focus_hint_ = snap.english_focus_hint;
+  english_idle_revert_ = snap.english_idle_revert;
+}
+
+bool IpcSessionClient::NoteEnglishKey(uint32_t ms_ago, SnapshotResponse& out_snap) {
+  return SendCommandNow(kCmdEnglishKey, static_cast<int32_t>(ms_ago), out_snap);
+}
+
+bool IpcSessionClient::ClaimFocusHint(SnapshotResponse& out_snap) {
+  return SendCommandNow(kCmdFocusHint, 0, out_snap);
 }
 
 void IpcSessionClient::FlushCommitFailure() {
@@ -599,6 +614,7 @@ bool IpcSessionClient::SendCommandNow(int32_t command,
       snap.focus_gen != focus_gen_) {
     return false;
   }
+  NoteEnglishPrefs(snap);
   out_snap = std::move(snap);
   return true;
 }

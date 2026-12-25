@@ -466,6 +466,7 @@ struct FakeServer {
   std::atomic<int> key_mode{static_cast<int>(FakeKeyMode::kSnapshot)};
   std::atomic<int> connections{0};
   std::atomic<bool> activate_ascii{false};   // 新会话 Activate 回报的中英文状态
+  std::atomic<bool> english_prefs{false};      // 快照带上两个英文状态开关
   std::atomic<int> command_error{0};          // 非 0 时 Command 回这个错误码
   std::atomic<uint64_t> caps{suzu::win::protocol::kCapPing | suzu::win::protocol::kCapInputSession};
   std::mutex log_mu;
@@ -525,6 +526,7 @@ struct FakeServer {
         s.session_id = req.session_id;
         s.focus_gen = req.focus_gen;
         s.ascii_mode = activate_ascii.load();
+        s.english_focus_hint = s.english_idle_revert = english_prefs.load();
         EncodeSnapshotResponse(s, out);
         conn.SendFrame(static_cast<uint16_t>(MessageType::kSnapshotResponse), f.header.request_id, out, 1000);
       } else if (type == MessageType::kProcessKeyRequest) {
@@ -907,6 +909,25 @@ void TestClientReportsCommitFailure() {
   EXPECT(fake.TakeLog() == Log{"key"});
 }
 
+// 两个英文状态开关随快照带来，关着时为 false；专用命令不带宿主编辑
+void TestClientEnglishPrefs() {
+  using Log = std::vector<std::string>;
+  const std::wstring pipe =
+      L"\\\\.\\pipe\\Suzu.TipUnitTest." + std::to_wstring(GetCurrentProcessId()) + L".english";
+  FakeServer fake(pipe);
+  suzu::win::protocol::SnapshotResponse snap;
+  IpcSessionClient client(pipe);
+  EXPECT(client.Activate("notepad.exe", false, snap));
+  EXPECT(!client.english_focus_hint() && !client.english_idle_revert());
+  fake.english_prefs = true;
+  EXPECT(client.Activate("notepad.exe", false, snap));
+  EXPECT(client.english_focus_hint() && client.english_idle_revert());
+  fake.TakeLog();
+  client.NoteHostEdit(1);
+  EXPECT(client.NoteEnglishKey(700, snap) && client.HasPendingEdit());
+  EXPECT(fake.TakeLog() == Log{"cmd:700"});
+}
+
 // 前一键还没处理完就按下的才算晚到；时间按 GetTickCount 回绕也要对。
 void TestKeyLag() {
   for (const uint32_t base : {1000u, 0xFFFFFF80u}) {
@@ -977,6 +998,7 @@ int main() {
   TestClientHostEditFailureKeepsPending();
   TestClientHostEditRidesOnKey();
   TestClientReportsCommitFailure();
+  TestClientEnglishPrefs();
 
   if (g_failures > 0) {
     std::cerr << g_failures << " TIP unit test(s) failed.\n";
