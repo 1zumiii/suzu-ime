@@ -336,7 +336,7 @@
       },
       {
         "kind": "light",
-        "name": "烧瓶里的光",
+        "name": "烧瓶光源",
         "points": [["first row:-1", -19, 2]],
         "spread": 5,
         "height": 8,

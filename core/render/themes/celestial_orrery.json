@@ -29,7 +29,7 @@
     }
   },
   "halos": [
-    { "name": "夜色", "position": [0.5, 0.52], "size": [1.16, 1.44], "color": "#0D1229", "opacity": 0.8 },
+    { "name": "深蓝光晕", "position": [0.5, 0.52], "size": [1.16, 1.44], "color": "#0D1229", "opacity": 0.8 },
     { "name": "紫色光晕", "position": [0.5, 0.4], "size": [0.72, 0.9], "color": "#9D8ED1", "opacity": 0.16 }
   ],
   "rings": [
