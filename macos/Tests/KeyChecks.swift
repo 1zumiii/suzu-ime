@@ -44,6 +44,23 @@ extension FrontendChecks {
         try check(keys.translateModifier(UInt16(kVK_CapsLock), flags: .capsLock, now: 50.0) == [RimeKey(code: 0xffe5, modifiers: 0)], "Caps Lock old mask")
     }
 
+    static func focusHint() throws {
+        var hint = FocusHint()
+        func ask(_ app: String, ascii: Bool = true, focused: Bool = true, busy: Bool = false, typed: Bool = false, at now: TimeInterval) -> Bool {
+            hint.claim(app: app, ascii: ascii, focused: focused, busy: busy, typed: typed, now: now)
+        }
+        try check(!ask("b", ascii: false, at: 10), "Chinese mode stays quiet on focus")
+        try check(!ask("b", busy: true, at: 10) && !ask("b", typed: true, at: 10), "No focus hint over other content or once typing began")
+        try check(!ask("b", focused: false, at: 10) && ask("b", at: 11), "Bringing an app forward is not enough: the hint waits for a text field")
+        hint.switched(app: "a", ascii: true, now: 20)
+        try check(!ask("a", at: 21) && ask("b", at: 22) && ask("c", at: 23), "Each other app is told once after switching to English")
+        try check(!ask("a", at: 30) && !ask("b", at: 31) && !ask("a", at: 32) && !ask("b", at: 33), "Going back and forth does not repeat it")
+        try check(ask("b", at: 22 + FocusHint.again), "Told again after a long time in English")
+        hint.switched(app: "b", ascii: false, now: 700)
+        hint.switched(app: "a", ascii: true, now: 701)
+        try check(ask("b", at: 702), "Switching to English anew starts over")
+    }
+
     static func keyLag() throws {
         // 上一键处理得久，后面的键送到时已经晚了；转发本来要用的时间不算
         var lag = KeyLag()

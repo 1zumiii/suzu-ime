@@ -15,7 +15,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
     private let markStyle: SuzuMarkStyle
     weak var host: IMKTextInput?
     var appID: String?
-    private var session: SessionHandle?
+    private(set) var session: SessionHandle?
     var reader: HostContextReader?
     private var generation: UInt64 = 0
     var activation = UUID()
@@ -26,8 +26,10 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
     private let inline = InlinePresenter()
     var secure = false
     var anchor: NSRect?
-    private var statusMessage: String?
+    private(set) var statusMessage: String?
     private var statusUntil: TimeInterval = 0
+    static var focusHint = FocusHint()
+    private(set) var typed = false   // 这次激活之后按过键
     private var applying = false
     let swapper = CursorSwapper()
     var caretObserver: CaretObserver?
@@ -38,7 +40,9 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
     }
 
     func activate(withClient client: Any) {
-        if let client = client as? IMKTextInput { start(client) }
+        guard let client = client as? IMKTextInput else { return }
+        start(client)
+        scheduleFocusHint()
     }
 
     func deactivate() {
@@ -70,6 +74,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
         if event.type == .keyDown || event.type == .leftMouseDown { caretObserver?.noteInput() }
         // 换核心期间被激活的控制器没拿到会话，换完后的第一个键补上
         if SuzuApp.active !== self || session == nil { start(client) }
+        if event.type == .keyDown { typed = true; noteEnglishActivity() }
         host = client
         guard !updatePrivacy(), let session else { return false }
         // 光标换词的候选正列着：数字键替换，Esc 收起，其他键收起后照常处理
@@ -120,6 +125,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
         }
         if event.type == .keyDown { lag.done(from: begin, now: ProcessInfo.processInfo.systemUptime) }
         if let prevAscii, let nextAscii = snapshot?.asciiMode, nextAscii != prevAscii {
+            Self.focusHint.switched(app: appID, ascii: nextAscii, now: begin)
             showNotice(nextAscii ? "英" : "中", duration: 0.9)
         } else if event.type == .keyDown, statusMessage != nil {
             // 切换提示显示期间用户已经开始打字，立即收起提示避免挡住输入
@@ -260,6 +266,8 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
             if let next = session.setOption("ascii_mode", value: nextVal), let host {
                 apply(next, to: host)
             }
+            Self.focusHint.switched(app: appID, ascii: nextVal, now: ProcessInfo.processInfo.systemUptime)
+            syncEnglishMode(nextVal)   // 点开菜单时可能已没有输入框，不经过 apply
             showNotice(nextVal ? "英文模式" : "中文模式", duration: 1.0)
         }
     }
@@ -393,6 +401,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
     private func start(_ client: IMKTextInput) {
         SuzuApp.active?.finish(commit: false)
         activation = UUID()
+        typed = false
         SuzuApp.active = self
         host = client
         appID = client.bundleIdentifier()
@@ -410,12 +419,17 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
               let frontmost = NSWorkspace.shared.frontmostApplication,
               frontmost.bundleIdentifier == appID else { return }
         let current = activation
-        reader = HostContextReader(session: session, pid: frontmost.processIdentifier, generation: generation) {
+        reader = HostContextReader(session: session, pid: frontmost.processIdentifier, generation: generation, privacyChanged: {
             Task { @MainActor in
                 guard let active = SuzuApp.active, active.activation == current else { return }
                 active.updatePrivacy()
             }
-        }
+        }, fieldFocused: {
+            Task { @MainActor in
+                guard let active = SuzuApp.active, active.activation == current else { return }
+                active.scheduleFocusHint()
+            }
+        })
         syncCursorSwap()
     }
 
@@ -458,7 +472,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
     }
 
     @discardableResult
-    private func updatePrivacy() -> Bool {
+    func updatePrivacy() -> Bool {
         let eventIsSecure = IsSecureEventInputEnabled()
         let nowSecure = eventIsSecure || reader?.fieldIsSecure == true
         guard nowSecure != secure else {
@@ -494,7 +508,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
         return nowSecure
     }
 
-    private func apply(_ next: Snapshot, to client: IMKTextInput, updatePanel: Bool = true) {
+    func apply(_ next: Snapshot, to client: IMKTextInput, updatePanel: Bool = true) {
         let wasApplying = applying
         applying = true
         defer { applying = wasApplying }
@@ -502,6 +516,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
             candidates = next.candidateCount > 0 ? CandidatePage(next) : nil
         }
         snapshot = next
+        syncEnglishMode(next.asciiMode)
         reader?.setComposing(next.composing)
         caretObserver?.setPaused(next.composing || !SuzuApp.cursorSwapEnabled)
         let composition = InlineComposition(text: next.preedit, caret: next.caret,
@@ -600,17 +615,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
             anchor = nil
             return
         }
-        var rect = NSRect.zero
-        _ = client.attributes(forCharacterIndex: 0, lineHeightRectangle: &rect)
-        let displays = NSScreen.screens.map(\.frame)
-        if PanelPlacement.screenIndex(for: rect, frames: displays) == nil {
-            let marked = client.markedRange()
-            let index = marked.location != NSNotFound ? marked.location : client.selectedRange().location
-            if index != NSNotFound {
-                rect = client.firstRect(forCharacterRange: NSRange(location: index, length: 0), actualRange: nil)
-            }
-        }
-        if PanelPlacement.screenIndex(for: rect, frames: displays) != nil { anchor = rect }
+        if let rect = caretRect(in: client) { anchor = rect }
         let resolvedAnchor: NSRect?
         if let anchor {
             resolvedAnchor = anchor
@@ -618,7 +623,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
             // 部分应用在非组合态下取不到光标矩形，纯提示浮窗回退到鼠标位置附近
             let p = NSEvent.mouseLocation
             let fallback = NSRect(x: p.x, y: p.y, width: 1, height: 18)
-            resolvedAnchor = PanelPlacement.screenIndex(for: fallback, frames: displays) != nil ? fallback : nil
+            resolvedAnchor = PanelPlacement.screenIndex(for: fallback, frames: NSScreen.screens.map(\.frame)) != nil ? fallback : nil
         } else {
             resolvedAnchor = nil
         }

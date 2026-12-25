@@ -86,11 +86,15 @@ set(SUZU_FRONTEND_SOURCES
   SuzuInput/Sources/Input/SwapActions.swift
   SuzuInput/Sources/Input/InputActivity.swift
   SuzuInput/Sources/Input/KeyLag.swift
+  SuzuInput/Sources/Input/FocusHint.swift
+  SuzuInput/Sources/Input/EnglishIdleTimer.swift
+  SuzuInput/Sources/Input/SuzuInputController+FocusHint.swift
   SuzuInput/Sources/Input/RefusedKey.swift
   SuzuInput/Sources/Input/SuzuInputController+Refused.swift
   SuzuInput/Sources/Input/CaretTracker.swift
   SuzuInput/Sources/Input/CursorSwap.swift
   SuzuInput/Sources/UI/CandidatePanel.swift
+  SuzuInput/Sources/UI/MenuBarIcon.swift
   SuzuInput/Sources/UI/PanelClickArea.swift)
 
 set(SUZU_SETTINGS_SOURCES
@@ -404,6 +408,8 @@ if(SUZU_MAC_FRONTEND_TESTS)
     SuzuInput/Sources/Core/SuzuCoreApi.c
     SuzuInput/Sources/Input/RimeKey.swift
     SuzuInput/Sources/Input/KeyLag.swift
+    SuzuInput/Sources/Input/FocusHint.swift
+    SuzuInput/Sources/Input/EnglishIdleTimer.swift
     SuzuInput/Sources/Input/RefusedKey.swift
     SuzuInput/Sources/Input/InlineComposition.swift
   SuzuInput/Sources/Input/InlineDiag.swift
@@ -411,6 +417,9 @@ if(SUZU_MAC_FRONTEND_TESTS)
     SuzuInput/Sources/Input/CaretTracker.swift
     SuzuInput/Sources/UI/CandidatePanel.swift
     SuzuInput/Sources/UI/PanelClickArea.swift
+    SuzuInput/Sources/UI/MenuBarIcon.swift
+    SuzuInput/Sources/App/Subscriptions.swift
+    Tests/MenuBarIconChecks.swift
     SuzuSettings/Sources/Migration/SquirrelMigrator.swift
     Tests/SkinChecks.swift
     Tests/MirrorChecks.swift

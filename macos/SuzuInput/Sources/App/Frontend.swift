@@ -76,6 +76,12 @@ enum Frontend {
         }
 
         SuzuApp.observeHostChanges()
+        MenuBarIcon.shared.start {
+            SuzuApp.active?.menu() ?? settingsMenu()
+        }
+        EnglishIdleTimer.shared.start {
+            SuzuApp.active?.revertEnglishFromIdle()
+        }
         AccessibilityStatusReporter.shared.start(userDataDir: support)
         GlyphScanner.startIfNeeded(userDataDir: support)
         UpdateNotifier.shared.start(userDataDir: support)
@@ -83,6 +89,20 @@ enum Frontend {
         CoreSwap.start(info: info, rollback: rollback)
         RunningBundle.cleanup(in: support)
         return true
+    }
+
+    /// 没有正在用的输入框时，菜单栏图标点开只有设置
+    private static func settingsMenu() -> NSMenu {
+        let menu = NSMenu()
+        let entry = NSMenuItem(title: "Suzu 设置…", action: #selector(SettingsOpener.open), keyEquivalent: "")
+        entry.target = SettingsOpener.shared
+        menu.addItem(entry)
+        return menu
+    }
+
+    @MainActor private final class SettingsOpener: NSObject {
+        static let shared = SettingsOpener()
+        @objc func open() { SuzuApp.openSettingsApp() }
     }
 
     /// 核心与方案数据从版本目录运行（见 CoreRuntime），升级时可在进程内换新。准备失败时直接用应用包里的文件，
@@ -118,6 +138,8 @@ enum Frontend {
     private static func stop(_ done: @escaping (Int32) -> Void) {
         library = SuzuApp.core?.library
         Subscriptions.removeAll()
+        MenuBarIcon.shared.stop()
+        EnglishIdleTimer.shared.stop()
         AccessibilityStatusReporter.shared.stop()
         UpdateNotifier.shared.stop()
         UserDictControlServer.shared.stop()

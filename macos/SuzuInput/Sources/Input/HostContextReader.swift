@@ -10,6 +10,7 @@ final class HostContextReader: Sendable {
         var readText = true
         var generation: UInt64
         var fieldIsSecure = false
+        var fieldIsEditable = false
         /// 光标前文字、选区与推算记录。宿主可能还没把推算过的编辑反映到辅助功能接口上，期限内读到编辑前的文字时跳过
         var host = HostSnapshotState()
     }
@@ -35,6 +36,7 @@ final class HostContextReader: Sendable {
     /// This reference is only read and written on the serial AX worker.
     private final class Focus: @unchecked Sendable {
         var element: AXUIElement?
+        var editable = false
     }
 
     private static let worker = DispatchQueue(label: "suzu.host-context", qos: .userInitiated)
@@ -47,11 +49,15 @@ final class HostContextReader: Sendable {
     private let focus = Focus()
     private let timer: any DispatchSourceTimer
     private let privacyChanged: @Sendable () -> Void
+    private let fieldFocused: @Sendable () -> Void
 
-    init(session: SessionHandle, pid: pid_t, generation: UInt64, privacyChanged: @escaping @Sendable () -> Void) {
+    /// fieldFocused：焦点从别处落进了能打字的输入框
+    init(session: SessionHandle, pid: pid_t, generation: UInt64, privacyChanged: @escaping @Sendable () -> Void,
+         fieldFocused: @escaping @Sendable () -> Void) {
         self.session = session
         self.pid = pid
         self.privacyChanged = privacyChanged
+        self.fieldFocused = fieldFocused
         state = OSAllocatedUnfairLock(initialState: State(generation: generation))
         timer = DispatchSource.makeTimerSource(queue: Self.worker)
         timer.setEventHandler { [weak self] in self?.sample() }
@@ -62,6 +68,8 @@ final class HostContextReader: Sendable {
     deinit { timer.cancel() }
 
     var fieldIsSecure: Bool { state.withLock { $0.fieldIsSecure } }
+    /// 焦点在能打字的输入框里，密码框不算。应用刚到前台、还没点进输入框时，输入法也会被激活，光标位置也可能有，要看这个
+    var fieldIsEditable: Bool { state.withLock { $0.fieldIsEditable } }
 
     func setComposing(_ composing: Bool) {
         state.withLock {
@@ -159,6 +167,13 @@ final class HostContextReader: Sendable {
             privacyChanged()
             return
         }
+        let editable = focus.editable
+        let gained = state.withLock { current in
+            guard !current.stopped else { return false }
+            defer { current.fieldIsEditable = editable }
+            return editable && !current.fieldIsEditable
+        }
+        if gained { fieldFocused() }
         let privacyDidChange = state.withLock { current in
             guard !current.stopped, current.generation == request.generation else { return false }
             let wasSecure = current.fieldIsSecure
@@ -188,7 +203,9 @@ final class HostContextReader: Sendable {
     }
 
     private func read(readText: Bool) -> Sample {
+        let previous = focus.element, wasEditable = focus.editable
         focus.element = nil
+        focus.editable = false
         guard AXIsProcessTrusted() else { return .unavailable }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, Self.timeout)
@@ -201,6 +218,11 @@ final class HostContextReader: Sendable {
             return .unavailable
         }
         if subrole as? String == kAXSecureTextFieldSubrole as String { return .secure }
+        if let previous, CFEqual(previous, element), wasEditable {
+            focus.editable = true
+        } else if let role = attribute(element, kAXRoleAttribute) as? String {
+            focus.editable = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role)
+        }
         guard readText, !IsSecureEventInputEnabled() else { return .field(nil) }
         guard let selection = attribute(element, kAXSelectedTextRangeAttribute),
               CFGetTypeID(selection) == AXValueGetTypeID() else { return .field(nil) }

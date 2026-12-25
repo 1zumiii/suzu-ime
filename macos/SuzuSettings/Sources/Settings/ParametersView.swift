@@ -153,7 +153,62 @@ struct InputFeaturesView: View {
                     }
                 }
             }
+            EnglishPrefsSection(userDataDir: store.userDataDir)
         }
+    }
+}
+
+/// macOS 端英文状态辅助开关（均默认关闭）
+private struct EnglishPrefsSection: View {
+    let userDataDir: URL
+    @State private var prefs = MacInputPrefs()
+
+    var body: some View {
+        Section("英文状态") {
+            prefRow(
+                title: "顶部英文光条",
+                help: "停在英文模式时，在菜单栏底边显示一条紫色细线。",
+                binding: Binding(
+                    get: { prefs.englishTopGlow },
+                    set: { prefs.englishTopGlow = $0; prefs.save(to: userDataDir) }
+                )
+            )
+            prefRow(
+                title: "切框英文提示",
+                help: "切到其他输入框且仍停在英文模式时，在光标旁提示“英”。",
+                binding: Binding(
+                    get: { prefs.englishFocusHint },
+                    set: { prefs.englishFocusHint = $0; prefs.save(to: userDataDir) }
+                )
+            )
+            prefRow(
+                title: "英文闲置自动切回中文",
+                help: "英文模式下十分钟无按键活动，自动切回中文模式。",
+                binding: Binding(
+                    get: { prefs.englishIdleRevert },
+                    set: { prefs.englishIdleRevert = $0; prefs.save(to: userDataDir) }
+                )
+            )
+        }
+        .onAppear { prefs = MacInputPrefs.load(from: userDataDir) }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: MacInputPrefs.changedNotification)) { _ in
+            prefs = MacInputPrefs.load(from: userDataDir)
+        }
+    }
+
+    private func prefRow(title: String, help: String, binding: Binding<Bool>) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            LabeledContent(title) {
+                Toggle("", isOn: binding)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+            Text(help)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 2)
     }
 }
 
