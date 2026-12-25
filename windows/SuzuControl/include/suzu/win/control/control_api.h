@@ -112,6 +112,36 @@ SUZU_WIN_CONTROL_API int32_t suzu_win_control_render_preview(
     int32_t page_size,
     SuzuControlPreviewResult* out_result);
 
+// What a theme tool wants drawn: its own candidates at a fixed moment of the animation, so that the same input
+// always gives the same picture. A selection change since the previous frame on this thread animates like the
+// candidate window does, unless `restart` is set.
+typedef struct SuzuControlSample {
+  uint32_t struct_size;
+  int32_t count;                  // 1-9
+  const char* const* words_utf8;
+  const char* preedit_utf8;       // NULL or empty: no preedit row
+  int32_t highlighted;
+  int32_t restart;
+  double seconds;                 // >= 0
+  int32_t reach[4];               // out: how far solid parts stick out of the panel; left, top, right, bottom
+} SuzuControlSample;
+
+// Like suzu_win_control_render_preview. The second word carries the AI marker.
+SUZU_WIN_CONTROL_API int32_t suzu_win_control_render_sample(
+    const char* appearance_json_utf8,
+    const char* user_dir_utf8,
+    uint32_t dpi,
+    SuzuControlSample* sample,
+    SuzuControlPreviewResult* out_result);
+
+// Checks a scene theme with the engine. Models are looked up in user_dir\scenes and the installed ones.
+// Returns SUZU_CONTROL_OK, or SUZU_CONTROL_INVALID_ARGUMENT with the reason (always NUL-terminated) in out_error.
+SUZU_WIN_CONTROL_API int32_t suzu_win_control_check_scene(
+    const char* json_utf8,
+    const char* user_dir_utf8,
+    char* out_error,
+    int32_t capacity);
+
 // One clickable element of the preview, in physical pixels of the full image.
 typedef struct SuzuControlPreviewRegion {
   int32_t kind;  // suzu::render::HitKind
@@ -148,6 +178,10 @@ typedef struct SuzuControlScenePart {
 SUZU_WIN_CONTROL_API int32_t suzu_win_control_preview_scene_parts(
     SuzuControlScenePart* out_parts,
     int32_t capacity);
+
+// Which sample candidate the next previews on this thread select (default 0). Changing it plays the scene's
+// selection animation.
+SUZU_WIN_CONTROL_API void suzu_win_control_set_preview_highlighted(int32_t index);
 
 // Previews use this JSON in place of the file of scene theme `id_utf8`, so edits show before they are saved.
 // Pass NULL or an empty id to go back to the files.

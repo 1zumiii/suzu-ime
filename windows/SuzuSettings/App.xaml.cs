@@ -38,6 +38,7 @@ public partial class App : Application
 
         _window = window;
         window.Closed += (_, _) => _window = null;   // 关闭途中又被激活时不再动它
+        FlushOnClose(window);
         _window.Activate();
         // 界面卡住 5 秒时记日志并写转储，见 HangWatchdog。
         HangWatchdog.Start(window.DispatcherQueue);
@@ -49,6 +50,30 @@ public partial class App : Application
 
         // 用户再次点托盘或开始菜单时，后启动的实例会把激活转到这里（见 Program）。
         AppInstance.GetCurrent().Activated += OnRedirectedActivation;
+    }
+
+    /// <summary>刚改的外观和主题停手后才写，关窗口时可能还没写：先收起窗口，写完再关。</summary>
+    private static void FlushOnClose(Window window)
+    {
+        bool flushing = false, done = false;
+        window.AppWindow.Closing += async (sender, e) =>
+        {
+            if (done || s_gallery is not { HasUnsavedCard: true } gallery) return;
+            e.Cancel = true;
+            if (flushing) return;
+            flushing = true;
+            try
+            {
+                sender.Hide();
+                await Task.WhenAny(gallery.FlushAsync(), Task.Delay(TimeSpan.FromSeconds(5)));
+            }
+            catch (Exception ex)
+            {
+                Models.ErrorLog.Write("FlushOnClose", ex);
+            }
+            done = true;
+            window.Close();
+        };
     }
 
     // 照 Mac：模型页选了 Syzygy（联合推理）时换主题。启动时按已保存的选择定一次，之后跟着模型页的模式选择走
@@ -133,7 +158,6 @@ public partial class App : Application
             new OnlineGallery(OnlineGallery.CreateClient(UpdateService.InstalledVersion()), UpdateService.InstalledVersion()),
             shell,
             shell);
-        appearance.Gallery = gallery;
         appearance.SaveToGallery = gallery.SaveCurrentToGalleryFromEditorAsync;
         appearance.DefaultGallerySaveName = () => gallery.DefaultSaveName;
         s_gallery = gallery;
@@ -156,7 +180,10 @@ public partial class App : Application
                 "输入功能",
                 "",
                 new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, excludeGroup: ShortcutsGroup, snapshots: snapshots,
-                    excludePath: PersonalWordsViewModel.SwitchPath)),
+                    excludePath: PersonalWordsViewModel.SwitchPath)
+                {
+                    English = new InputPrefs(),
+                }),
             new NavSection(
                 "shortcuts",
                 "快捷键",

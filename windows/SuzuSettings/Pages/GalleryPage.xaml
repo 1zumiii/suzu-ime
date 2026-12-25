@@ -25,7 +25,7 @@
                         <FontIcon Glyph="&#xE713;" FontSize="14" />
                     </Button>
                     <Button x:Name="SaveCurrentButton"
-                            Content="保存当前主题"
+                            Content="另存为我的主题"
                             Click="SaveCurrent_Click" />
                     <Button x:Name="ImportButton"
                             Content="导入主题包"
@@ -60,7 +60,7 @@
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextWrapping="Wrap" HorizontalAlignment="Center" />
                     <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,4,0,0">
-                        <Button Content="保存当前主题" Click="SaveCurrent_Click" />
+                        <Button Content="另存为我的主题" Click="SaveCurrent_Click" />
                         <Button Content="导入主题包" Style="{StaticResource AccentButtonStyle}" Click="Import_Click" />
                     </StackPanel>
                 </StackPanel>

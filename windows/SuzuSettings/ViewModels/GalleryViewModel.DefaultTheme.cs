@@ -12,10 +12,11 @@ public sealed partial class GalleryViewModel
     public async Task InstallDefaultThemeIfPendingAsync(string? zipPath = null, string? entryPath = null)
     {
         if (await EnsureLibraryAsync(CancellationToken.None) is not ThemeLibrary lib || _appearance.UserDir is not string dir) return;
+        await PendingLoad;
         if (!DefaultTheme.IsPending(dir)) return;
         string zip = zipPath ?? DefaultTheme.BundledZip, entry = entryPath ?? DefaultTheme.BundledEntry;
         if (!File.Exists(zip) || !File.Exists(entry)) return;
-        await GuardedAsync(async () =>
+        await GuardedAsync(() => GatedAsync(async () =>
         {
             GalleryCatalogTheme theme = DefaultTheme.ReadEntry(entry);
             GalleryThemeItem? existing = OnlineGallery.LocalItem(theme, lib);
@@ -23,6 +24,6 @@ public sealed partial class GalleryViewModel
             // 装的过程中用户已经有了外观：只收进画廊，不覆盖
             if (DefaultTheme.IsPending(dir)) await ApplyCoreAsync(lib, item);
             Rebuild();
-        });
+        }));
     }
 }

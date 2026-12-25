@@ -885,6 +885,7 @@ int RunServerMain(int argc, wchar_t** argv) {
                                to->bridge->NoteCandidatesStale(std::atoi(detail));
                            }, &core_events);
   });
+  RunOnCoreQueue(core_queue, "english.prefs", [&]() { core_bridge.SetEnglishPrefsPath(dirs.state + L"\\input_prefs.json"); });
   // 候选里画不出的字由 input-core 的字形守卫按 glyph_missing.txt 拦下
   StartGlyphScanIfNeeded(core_user_dir);
 
@@ -976,13 +977,17 @@ int RunServerMain(int argc, wchar_t** argv) {
   // next reboot. Exit instead; the next keystroke makes the TIP start the
   // freshly installed server.
   // 顺便看一眼按键队列：一个任务两秒还没做完，所有程序都打不了字，记下是哪一个。
-  std::thread upgrade_watcher([stop_watcher_quit, &core_queue]() {
+  // 停在英文太久也在这里看：到点了切回中文。
+  std::thread upgrade_watcher([stop_watcher_quit, &core_queue, &core_bridge]() {
     unsigned long long reported = 0;
     long long next_ms = 0;
     for (;;) {
       if (stop_watcher_quit == nullptr ||
           WaitForSingleObject(stop_watcher_quit, 2000) != WAIT_TIMEOUT) {
         return;
+      }
+      if (core_bridge.EnglishIdleDue(GetTickCount64())) {
+        (void)core_queue.Enqueue([&core_bridge]() { core_bridge.RevertEnglishIfIdle(); }, "english.idle");
       }
       const CoreQueue::Running task = core_queue.Current();
       if (task.id != reported) {

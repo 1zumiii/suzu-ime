@@ -12,6 +12,7 @@
 #include <suzu/win/protocol/messages.h>
 #include <suzu/win/protocol/render.h>
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -34,7 +35,7 @@ namespace suzu::win::tip {
 class CandidateRenderer {
  public:
   CandidateRenderer(const std::wstring& dir, const std::shared_ptr<CandidateSkin::Cache>& cache)
-      : user_dir_(dir), shared_(cache), skin_(cache), anim_epoch_ms_(cache->epoch) {}
+      : user_dir_(dir), shared_(cache), skin_(cache), anim_epoch_(cache->epoch) {}
   void Preload() {
     ReloadAppearanceIfNeeded();
     RefreshDarkMode();
@@ -42,7 +43,7 @@ class CandidateRenderer {
   }
   bool Visible() const { return visible_; }
   bool MayAnimate() const {
-    return appearance_.decorations_enabled || LiveBackdrop();
+    return appearance_.decorations_enabled || LiveBackdrop() || settling_;
   }
   ~CandidateRenderer();
 
@@ -59,13 +60,18 @@ class CandidateRenderer {
     int panel_y = 0;
     int panel_w = 0;
     int panel_h = 0;
-    bool animated = false;      // 底板持续变化，需要按帧重画
+    bool animated = false;      // 底板持续变化，或换选动画还没到位，需要按帧重画
     bool scene_failed = false;  // 选了场景主题但读不出来
     bool clipped = false;       // 四周的光影放不下，裁掉了外圈
+    render::Reach reach{};      // 模型等伸到候选框外多远
     std::vector<suzu::render::HitRegion> regions;  // 可点选的元素，整张图的物理像素
     std::vector<suzu::render::ScenePart> scene_parts;  // 场景里的部件，坐标同上
     std::vector<uint8_t> pbgra;
   };
+
+  // 之后的预览画动画的第 seconds 秒，不看实际时间，也不管系统有没有关动画。小于 0 恢复按实际时间画。
+  // restart 时忘掉上一帧的选中位置，不接着做换选动画。
+  void SetPreviewTime(double seconds, bool restart);
 
   // 设置页实时预览同源离屏渲染：直接复用同一套 DisplayList + Direct2D/DirectWrite + CandidateSkin。
   bool RenderPreview(const AppearanceConfig& ap,
@@ -114,8 +120,22 @@ class CandidateRenderer {
     return toast_mode_ ? toast_list_ : render_session_.CurrentList();
   }
   bool DrawScene(double elapsed);
+  // 文字画成什么样：照现在的状态，或者候选全按没选中、全按选中
+  enum class Look { kShown, kDry, kWet };
+  // 场景接管文字时，把文字交给它画：没选中、选中两种颜色各一份。否则清掉上次交的
+  void HandInk(int full_w, int full_h);
+  suzu::render::Rgba TextColor(const suzu::render::DrawCommand& cmd, Look look) const;
+  bool OwnDisabledPager(const suzu::render::DrawCommand& cmd) const;
+  const TextGlow* GlowOf(const suzu::render::DrawCommand& cmd, Look look) const;
+  // 文字背后的光，与整个窗口一样大的预乘 BGRA；没有发光的文字时为空。借候选窗的位图画，要在 BeginDraw 之前调用
+  std::vector<uint8_t> MakeGlow(Look look, int full_w, int full_h);
+  void DrawGlow(const std::vector<uint8_t>& pixels, int full_w, int full_h);
+  // 文字指令的原点到候选框左上角；场景抬起选中框时，里面的文字一起上移
+  float TextTop(const suzu::render::DrawCommand& cmd) const;
+  void DrawTextCommand(const suzu::render::DrawCommand& cmd, float ox, float oy, suzu::render::Rgba color,
+                       ID2D1SolidColorBrush* brush);
   // 底板自己在动
-  bool LiveBackdrop() const { return !toast_mode_ && scene_ != nullptr && scene_->Animated(); }
+  bool LiveBackdrop() const { return !toast_mode_ && scene_ != nullptr && scene_->Animated() && !reduced_motion_; }
 
   // DirectWrite 测量回调：同步建立并缓存 IDWriteTextLayout，供 Render() 直接复用来画。
   suzu::render::TextMetrics MeasureText(std::string_view utf8,
@@ -188,6 +208,7 @@ class CandidateRenderer {
   int margin_right_ = 0;
   int margin_bottom_ = 0;
   int sys_shadow_ = 0;
+  render::Reach reach_{};
   float scale_ = 1.0f;
   AppearanceConfig appearance_{};
   FILETIME appearance_mtime_{};
@@ -199,13 +220,20 @@ class CandidateRenderer {
   std::shared_ptr<const suzu::render::SceneTheme> scene_source_;  // 主题文件原样
   suzu::render::SceneAdjust scene_adjust_;
   std::unique_ptr<SceneCanvas> scene_canvas_;
+  suzu::render::Palette palette_{};  // 当前候选的配色，已并入场景的
+  bool text_dirty_ = true;  // 文字或排版变了，光和交给场景的文字要重做
+  std::vector<uint8_t> glow_;
+  bool ink_ = false;        // 文字由场景画
+  bool settling_ = false;   // 换选动画还没到位
+  bool reduced_motion_ = false;  // 只显示静止画面，预览不受影响
   bool scene_failed_ = false;
   suzu::render::DisplayList toast_list_;  // 场景主题下的中/英提示：只有一块面板
-  // 个性装饰的图片；动画从 anim_epoch_ms_ 起算
+  // 个性装饰的图片；动画从 anim_epoch_ 起算
   CandidateSkin skin_;
-  ULONGLONG anim_epoch_ms_ = 0;
+  std::chrono::steady_clock::time_point anim_epoch_;
+  double preview_time_ = -1.0;  // 不小于 0 时代替实际时间
   bool anim_timer_ = false;
-  bool anim_live_ = false;  // 定时器正按底板动画的固定间隔走
+  UINT anim_ms_ = 0;        // 定时器正按场景动画的这个固定间隔走，0 为没有
   int last_scroll_px_ = -1;
   size_t last_widget_frame_ = 0;
   // 复用分层窗口的离屏 DIB 与内存 DC（W4），尺寸不变时不重复分配

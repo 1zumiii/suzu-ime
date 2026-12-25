@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 #include <suzu/render/scene.h>
+#include <suzu/render/scene_motion.h>
 #include <suzu/render/scene_theme.h>
 
 #include <memory>
@@ -22,6 +23,7 @@ namespace suzu::win::tip {
 struct SceneCanvas {
   suzu::render::SceneRenderer renderer;
   suzu::render::SceneFrame frame;
+  suzu::render::SceneMotionState motion;  // 换选动画进行到哪了
   std::vector<uint8_t> pixels;
 };
 
@@ -35,6 +37,9 @@ class SceneLibrary {
   // id 是不含扩展名的文件名。先找 user_dir\scenes，再找安装目录 share\scenes。
   // 主题或它引用的模型改动后自动重读。id 为空时释放全部缓存。
   Result Load(const std::wstring& user_dir, const std::string& id);
+
+  // 引擎能不能用这份主题，模型从 user_dir\scenes 和安装目录里找。不能用时 error 说明在哪一项。
+  static bool Check(const std::wstring& user_dir, const std::string& json, std::string& error);
 
   // 设置页正在编辑、还没写进文件的主题：id 相同时用它代替文件。id 为空表示取消。
   void SetDraft(const std::string& id, const std::string& json);

@@ -4,7 +4,7 @@ using SuzuSettings.Services;
 namespace SuzuSettings.ViewModels;
 
 /// <summary>
-/// 底板和选中框的材质、形状、描边和投影，写进场景文件。没有选场景时换材质，会从当前的候选框起一份场景。
+/// 底板、边框和选中框的材质、形状、描边和投影，写进场景文件。没有选场景时换材质，会从当前的候选框起一份场景。
 /// </summary>
 public sealed partial class AppearanceViewModel
 {
@@ -29,10 +29,10 @@ public sealed partial class AppearanceViewModel
 
     private static readonly (string Slot, string Name)[] PanelSlots =
     {
-        (SceneDocument.Panel, "整体背景"), (SceneDocument.Item, "候选卡片"), (SceneDocument.Header, "拼音串背景"),
+        (SceneDocument.Panel, "整体背景"), (SceneDocument.Header, "拼音串背景"),
     };
 
-    /// <summary>选中“底板”时在改哪一块；当前场景没有这一块时用第一块有的。</summary>
+    /// <summary>选中“背景”时在改哪一块；当前场景没有这一块时用第一块有的。候选卡片、边框和翻页底板在图层里各有一行。</summary>
     private string _panelSlot = SceneDocument.Panel;
 
     private List<(string Slot, string Name)> PanelSlotsHere =>
@@ -42,13 +42,19 @@ public sealed partial class AppearanceViewModel
     {
         get
         {
-            if (SelectedElement == CanvasElement.Highlight) return SceneDocument.Selected;
+            switch (SelectedElement)
+            {
+                case CanvasElement.Highlight: return SceneDocument.Selected;
+                case CanvasElement.Card: return SceneDocument.Item;
+                case CanvasElement.Base: return Border == BorderKind.Solid ? SceneDocument.Base : SceneDocument.Panel;
+                case CanvasElement.PagerPlate: return SceneDocument.Pager;
+            }
             List<(string Slot, string Name)> here = PanelSlotsHere;
             return here.Count == 0 || here.Any(s => s.Slot == _panelSlot) ? _panelSlot : here[0].Slot;
         }
     }
 
-    /// <summary>候选卡片主题的底板不止一块，要先选改哪一块。</summary>
+    /// <summary>背景不止一块，要先选改哪一块。</summary>
     public bool HasMaterialSlots => SelectedElement == CanvasElement.Panel && PanelSlotsHere.Count > 1;
 
     /// <summary>内容没变时给同一个列表，拖滑块时下拉框不会反复重建。</summary>
@@ -76,7 +82,8 @@ public sealed partial class AppearanceViewModel
 
     // ---------------------------------------------------------------- 有哪几块底板
 
-    public bool BoardsEditable => SelectedElement == CanvasElement.Panel && SceneEditable;
+    public bool BoardsEditable =>
+        SelectedElement is CanvasElement.Panel or CanvasElement.Card or CanvasElement.Base or CanvasElement.PagerPlate && SceneEditable;
 
     public bool HasPanelBoard
     {
@@ -97,25 +104,35 @@ public sealed partial class AppearanceViewModel
         set => SetBoard(SceneDocument.Header, value);
     }
 
-    public string BoardsSummary => Listed((HasPanelBoard, "整体背景"), (HasItemBoard, "候选卡片"), (HasHeaderBoard, "拼音串背景"));
+    private bool HasBoard(string slot) => slot == SceneDocument.Item ? HasItemBoard : _scene?.HasSlot(slot) == true;
 
     private void SetBoard(string slot, bool on)
     {
-        if (!BoardsEditable || on == (slot == SceneDocument.Item ? HasItemBoard : _scene!.HasSlot(slot))) return;
-        if (on) _panelSlot = slot;
+        if (!BoardsEditable || on == HasBoard(slot)) return;
+        if (on && slot is SceneDocument.Panel or SceneDocument.Header) _panelSlot = slot;
+        // 有没有背景，决定候选底板用自己的颜色还是背景颜色。开关背景时候选底板看上去不变
+        string shown = DisplayColors.PanelBackground[..7];
+        bool follows = SceneFollowsColors, panel = slot == SceneDocument.Panel;
+        if (panel && !on && follows && _scene!.HasSlot(SceneDocument.Item)) SetColor("panel_bg", _scene.MainColor(SceneDocument.Item));
         SetWhole(false, s =>
         {
+            if (panel && on && follows)
+            {
+                foreach (string t in new[] { SceneDocument.Item, SceneDocument.Header }.Where(s.HasSlot)) s.SetMainColor(t, shown);
+            }
             s.SetSlot(slot, on);
             if (on && slot == SceneDocument.Item) s.Template = CardGrid;
         });
         NotifyMaterial();
     }
 
-    private bool HasMaterial => SelectedElement is CanvasElement.Panel or CanvasElement.Highlight &&
-        SceneActive && _scene?.HasSlot(MaterialSlot) == true;
+    /// <summary>选中的是一块底板或边框，有材质可调。</summary>
+    private bool OnSurface => SelectedElement is CanvasElement.Panel or CanvasElement.Card or CanvasElement.Base or CanvasElement.PagerPlate or CanvasElement.Highlight;
+
+    private bool HasMaterial => OnSurface && SceneActive && _scene?.HasSlot(MaterialSlot) == true;
 
     /// <summary>可以换材质：场景里有这个部位，或者还没有场景、可以现起一份。</summary>
-    public bool MaterialShown => HasMaterial || (SelectedElement is CanvasElement.Panel or CanvasElement.Highlight && T("scene_theme").Length == 0);
+    public bool MaterialShown => HasMaterial || (OnSurface && T("scene_theme").Length == 0);
     public bool MaterialEditable => SceneEditable || SceneStartable;
     public bool MaterialDetails => HasMaterial;
 
@@ -127,7 +144,7 @@ public sealed partial class AppearanceViewModel
         {
             if (!HasMaterial) return 0;
             int i = Array.FindIndex(MaterialPresets, p => p.Roughness == Raw("roughness") && p.Thickness == Raw("thickness") &&
-                p.Grain == Raw("grain") && p.Metal == Raw("metal") && p.Glow > 0 == _scene!.Glow(MaterialSlot) > 0);
+                p.Grain == Raw("grain") && p.Metal == Raw("metal") && Raw("reflect") == 0 && p.Glow > 0 == _scene!.Glow(MaterialSlot) > 0);
             return i >= 0 ? i : MaterialPresets.Length;
         }
         set
@@ -150,6 +167,7 @@ public sealed partial class AppearanceViewModel
                 s.SetMaterialNumber(slot, "thickness", p.Thickness);
                 s.SetMaterialNumber(slot, "grain", p.Grain);
                 s.SetMaterialNumber(slot, "metal", p.Metal);
+                s.SetMaterialNumber(slot, "reflect", 0);
                 s.SetGlow(slot, p.Glow);
                 if (p.Roughness < 1 || p.Thickness > 0) LightUp(s, ref ambient);
                 else DropAutoLight(s);
@@ -204,13 +222,30 @@ public sealed partial class AppearanceViewModel
     public double MaterialGlow
     {
         get => HasMaterial ? Math.Round(_scene!.Glow(MaterialSlot) * 100) : 0;
-        set => SetShape(double.IsNaN(value) || value == MaterialGlow, (s, slot) => s.SetGlow(slot, Math.Round(value / 100, 4)));
+        set => SetShape(double.IsNaN(value) || value == MaterialGlow, (s, slot) => s.SetGlow(slot, Math.Round(value / 100, 4), keep: true));
+    }
+
+    /// <summary>映出光环和模型自带的灯。</summary>
+    public double MaterialReflect
+    {
+        get => Math.Round(Raw("reflect") * 100);
+        set => SetShape(double.IsNaN(value) || value == MaterialReflect, (s, slot) => s.SetMaterialNumber(slot, "reflect", Math.Round(value / 100, 4), keep: true));
+    }
+
+    /// <summary>场景里没有这种灯，反光看不出来。</summary>
+    public bool ReflectNeedsLight => HasMaterial && SceneEditable && Raw("reflect") > 0 && !_scene!.HasPartLight;
+
+    /// <summary>受不受场景的光照。</summary>
+    public bool MaterialLit
+    {
+        get => !HasMaterial || _scene!.IsLit(MaterialSlot);
+        set => SetShape(value == MaterialLit, (s, slot) => s.SetLit(slot, value));
     }
 
     /// <summary>
     /// 这个部位的颜色由外观里的自定义配色盖住了场景的，不透明度也在那个颜色里。
     /// </summary>
-    private string? RecoloredKey => !SceneRecolored || _scene == null ? null
+    private string? RecoloredKey => !SceneRecolored || _scene == null || MaterialSlot is SceneDocument.Base or SceneDocument.Pager ? null
         : MaterialSlot == SceneDocument.Selected ? "highlight_bg"
         : MaterialSlot == SceneDocument.Panel || !_scene.HasSlot(SceneDocument.Panel) ? "panel_bg" : null;
 
@@ -241,15 +276,33 @@ public sealed partial class AppearanceViewModel
     {
         SceneDocument.Item => HasPanelBoard,
         SceneDocument.Header => HasPanelBoard || !SceneRecolored,
+        SceneDocument.Base or SceneDocument.Pager => true,
         _ => false,
     };
 
     public string MaterialColor => HasMaterial ? _scene!.MainColor(MaterialSlot) : "#FFFFFF";
 
-    public bool MaterialHasDots
+    /// <summary>规则纹理：none、dot、square、hex。</summary>
+    public string MaterialTexture
     {
-        get => HasMaterial && _scene!.HasDots(MaterialSlot);
-        set => SetShape(value == MaterialHasDots, (s, slot) => s.SetDots(slot, value));
+        get => HasMaterial ? _scene!.Texture(MaterialSlot) : "none";
+        set => SetShape(value == MaterialTexture, (s, slot) => s.SetTexture(slot, value));
+    }
+
+    /// <summary>没设时，前面的网是黑的，后面的纹理提亮底色。</summary>
+    public string TextureColor => HasMaterial ? _scene!.TextureColor(MaterialSlot) ?? (TextureInFront ? "#000000" : "#FFFFFF") : "#FFFFFF";
+
+    public bool TextureInFront
+    {
+        get => HasMaterial && _scene!.TextureInFront(MaterialSlot);
+        set => SetShape(value == TextureInFront, (s, slot) => s.SetTextureInFront(slot, value));
+    }
+
+    /// <summary>方格和蜂窝的线宽，文件里存的是一半。</summary>
+    public double TextureLine
+    {
+        get => DotRadius * 2;
+        set => DotRadius = value / 2;
     }
 
     public double DotSpacing
@@ -271,9 +324,6 @@ public sealed partial class AppearanceViewModel
     }
 
     private double Dots(string key) => HasMaterial ? _scene!.DotsNumber(MaterialSlot, key) : 0;
-
-    public string TextureSummary => Listed((MaterialHasGradient, "渐变"), (MaterialHasDots, "点阵"));
-    public string OutlineSummary => HasOutline ? StrokeSummary(_scene!.OutlineParts(MaterialSlot), OutlineWidth) : Off;
 
     /// <summary>发光的颜色。颜色跟随用户配色或已改过配色时，光就是背景颜色，不单独列出。</summary>
     public bool MaterialGlows => HasMaterial && !MaterialHasOwnColor && SceneOwnsColors && RecoloredKey == null && _scene!.GlowColor(MaterialSlot) != null;
@@ -302,12 +352,13 @@ public sealed partial class AppearanceViewModel
         set => SetShape(double.IsNaN(value) || value == MaterialGradientAngle, (s, slot) => s.SetGradientAngle(slot, value));
     }
 
-    /// <summary>key：base 为这块自己的颜色，gradient 为渐变的另一端，glow 为光的颜色。</summary>
+    /// <summary>key：base 为这块自己的颜色，gradient 为渐变的另一端，texture 为纹理的颜色，glow 为光的颜色。</summary>
     public void SetMaterialColor(string key, string hex)
     {
         if (Models.AppearanceHex.Normalize(hex) is not { Length: >= 7 } c) return;
         c = c[..7];
         if (key == "base") SetShape(!MaterialHasOwnColor || c.Equals(MaterialColor, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetMainColor(slot, c));
+        else if (key == "texture") SetShape(c.Equals(TextureColor, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetTextureColor(slot, c));
         else if (key == "gradient") SetShape(!MaterialHasGradient || c.Equals(MaterialGradientColor, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetGradientColor(slot, c));
         else SetShape(!MaterialGlows || c.Equals(MaterialGlowColor, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetGlowColor(slot, c));
     }
@@ -367,6 +418,20 @@ public sealed partial class AppearanceViewModel
         set => SetShape(double.IsNaN(value) || value == OutlineOpacity, (s, slot) => s.SetOutlineNumber(slot, "opacity", Math.Round(value / 100, 4)));
     }
 
+    /// <summary>描边的泛光，百分比。</summary>
+    public double OutlineBloom
+    {
+        get => HasOutline ? Math.Round(_scene!.OutlineNumber(MaterialSlot, "bloom", 0) * 100) : 0;
+        set => SetShape(double.IsNaN(value) || value == OutlineBloom, (s, slot) => s.SetOutlineNumber(slot, "bloom", Math.Round(value / 100, 4)));
+    }
+
+    /// <summary>线条画在边的哪一侧：inside、center、outside。</summary>
+    public string OutlineAlign
+    {
+        get => HasMaterial ? _scene!.OutlineAlign(MaterialSlot) : "inside";
+        set => SetShape(value == OutlineAlign, (s, slot) => s.SetOutlineAlign(slot, value));
+    }
+
     public string OutlineFrom => Outline?.From ?? "#FFFFFF";
     public string OutlineTo => Outline?.To ?? "#FFFFFF";
 
@@ -421,9 +486,9 @@ public sealed partial class AppearanceViewModel
         nameof(MaterialDetails), nameof(MaterialIndex), nameof(MaterialSmooth), nameof(MaterialThickness), nameof(MaterialGrain), nameof(MaterialMetal),
         nameof(MaterialGlow), nameof(MaterialGlows), nameof(MaterialGlowColor), nameof(MaterialCanGradient), nameof(MaterialHasGradient),
         nameof(MaterialGradientColor), nameof(MaterialGradientAngle), nameof(MaterialOpacity), nameof(ShapeChamfer), nameof(ShapeElevation), nameof(ShapeCanLift), nameof(ShapeLift),
-        nameof(BoardsSummary), nameof(TextureSummary), nameof(OutlineSummary),
+        nameof(MaterialReflect), nameof(MaterialLit), nameof(MaterialTexture), nameof(TextureColor), nameof(OutlineBloom), nameof(OutlineAlign),
         nameof(BoardsEditable), nameof(HasPanelBoard), nameof(HasItemBoard), nameof(HasHeaderBoard), nameof(MaterialHasOwnColor), nameof(MaterialColor),
-        nameof(MaterialHasDots), nameof(DotSpacing), nameof(DotRadius), nameof(DotStrength), nameof(OutlineAngle), nameof(HasOutlineMiddle),
+        nameof(DotSpacing), nameof(DotRadius), nameof(DotStrength), nameof(OutlineAngle), nameof(HasOutlineMiddle),
         nameof(HasOutlineMiddle2), nameof(CanAddOutlineMiddle), nameof(OutlineMiddle1), nameof(OutlineMiddle2),
         nameof(HasOutline), nameof(OutlineIsWhole), nameof(MaterialNeedsLight), nameof(LightAdded), nameof(LightNotice), nameof(OutlineWidth), nameof(OutlineOpacity), nameof(OutlineFrom), nameof(OutlineTo), nameof(OutlineCanFlow),
         nameof(OutlineSpeed), nameof(DisplayColors), nameof(SceneMoves), nameof(HasMotionSettings), nameof(NoMotionSettings), nameof(SceneDraft),

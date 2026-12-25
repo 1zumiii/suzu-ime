@@ -216,7 +216,7 @@ public sealed class GalleryTests : IDisposable
         var lib = new ThemeLibrary(_dir);
         GalleryThemeItem item = lib.Import(Res("WinOctopet.zip"));
         CopyDir(item.Folder, Path.Combine(lib.ThemesRoot, "zz-copy"));
-        File.WriteAllText(Path.Combine(_dir, "gallery", "order.json"), $"[\"{item.Id}\",\"{item.Id}\"]");
+        File.WriteAllText(Path.Combine(_dir, "gallery", "custom-order.json"), $"[\"{item.Id}\",\"{item.Id}\"]");
         var again = new ThemeLibrary(_dir);
         Assert.Single(again.Items);
     }
@@ -226,10 +226,13 @@ public sealed class GalleryTests : IDisposable
     {
         var lib = new ThemeLibrary(_dir);
         GalleryThemeItem a = lib.Import(Res("WinOctopet.zip"), "A");
+        a.Meta.CreatedAt -= TimeSpan.FromMinutes(1);   // 加入时间只记到秒
+        a.Meta.Write(a.Folder);
         GalleryThemeItem b = lib.Import(Res("SakuraNap.zip"), "B");
         Assert.Equal(new[] { "B", "A" }, lib.Items.Select(i => i.Meta.Name));
         lib.Rename(a, "A2");
         Assert.Equal(new[] { "B", "A2" }, lib.Items.Select(i => i.Meta.Name));
+        Assert.False(File.Exists(Path.Combine(_dir, "gallery", "custom-order.json")));   // 没拖过就不写
         lib.Move(a.Id, b.Id);
         lib.PersistOrder();
         Assert.Equal(new[] { "A2", "B" }, new ThemeLibrary(_dir).Items.Select(i => i.Meta.Name));
@@ -242,13 +245,11 @@ public sealed class GalleryTests : IDisposable
         GalleryThemeItem item = lib.Import(Res("SakuraNap.zip"));
         lib.ToggleFavorite(item);
         Dictionary<string, byte[]> package = AppearanceArchive.Read(Res("WinOctopet.zip")).PackageFiles.ToDictionary(kv => kv.Key, kv => kv.Value);
-        AppearanceSettings current = AppearanceFormat.FromFlat(new Dictionary<string, object?>());
-        GalleryThemeItem updated = lib.Overwrite(lib.Items.Single(), package, current);
+        GalleryThemeItem updated = lib.Overwrite(lib.Items.Single(), package);
         Assert.Equal(item.Id, updated.Id);
         Assert.True(updated.Meta.Favorite);
         Assert.Null(updated.Meta.Signature);
         Assert.False(lib.IsVerifiedOfficial(lib.Items.Single()));
-        Assert.Equal(item.Id, lib.ActiveThemeId);
         Assert.Empty(Directory.GetDirectories(lib.ThemesRoot, ".*"));   // 临时文件夹都已清理
     }
 
@@ -257,7 +258,7 @@ public sealed class GalleryTests : IDisposable
     {
         var lib = new ThemeLibrary(_dir);
         GalleryThemeItem item = lib.Import(Res("WinOctopet.zip"));
-        lib.MarkApplied(item.Id, item.Settings);
+        lib.ActiveThemeId = item.Id;
         Assert.Equal(item.Id, new ThemeLibrary(_dir).ActiveThemeId);
         lib.Delete(item);
         Assert.Null(lib.ActiveThemeId);
@@ -268,18 +269,6 @@ public sealed class GalleryTests : IDisposable
         var (ok, failed, last) = lib.ImportMany(new[] { Res("SakuraNap.zip"), bad, Path.Combine(_dir, "ignored.txt") });
         Assert.Equal((1, 1), (ok, failed));
         Assert.NotNull(last);
-    }
-
-    [Fact]
-    public void Active_mark_clears_when_the_appearance_changes_elsewhere()
-    {
-        var lib = new ThemeLibrary(_dir);
-        GalleryThemeItem item = lib.Import(Res("WinOctopet.zip"));
-        lib.MarkApplied(item.Id, item.Settings);
-        lib.AppearanceChanged(item.Settings);
-        Assert.Equal(item.Id, lib.ActiveThemeId);
-        lib.AppearanceChanged(item.Settings with { FontSize = item.Settings.FontSize + 1 });
-        Assert.Null(lib.ActiveThemeId);
     }
 
     private static void CopyDir(string from, string to)
@@ -656,7 +645,7 @@ public sealed class GalleryViewModelTests : IDisposable
 
         var appearance = new AppearanceViewModel(_service, _feedback, new CountingBusy()) { SaveDelay = TimeSpan.Zero };
         var online = new OnlineGallery(new HttpClient(new NoNetwork()), null, Path.Combine(_dir, "state"));
-        var vm = new GalleryViewModel(appearance, online, _feedback, new CountingBusy());
+        var vm = new GalleryViewModel(appearance, online, _feedback, new CountingBusy()) { AutosaveDelay = Timeout.InfiniteTimeSpan };
         await vm.ActivateAsync(CancellationToken.None);
         Assert.NotNull(vm.Library);
         Assert.Equal("无法连接画廊服务器", vm.OnlineError);
@@ -690,7 +679,7 @@ public sealed class GalleryViewModelTests : IDisposable
         using (JsonDocument doc = JsonDocument.Parse("{}")) _service.Appearance = AppearanceFormat.Parse(doc.RootElement);
         var appearance = new AppearanceViewModel(_service, _feedback, new CountingBusy()) { SaveDelay = TimeSpan.Zero };
         var online = new OnlineGallery(new HttpClient(new NoNetwork()), null, Path.Combine(_dir, "state"));
-        var vm = new GalleryViewModel(appearance, online, _feedback, new CountingBusy());
+        var vm = new GalleryViewModel(appearance, online, _feedback, new CountingBusy()) { AutosaveDelay = Timeout.InfiniteTimeSpan };
 
         await vm.LoadLocalAsync();
         Assert.NotNull(vm.Library);
@@ -720,7 +709,7 @@ public sealed class GalleryViewModelTests : IDisposable
         _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { UserDir = user });
         using (JsonDocument doc = JsonDocument.Parse("""{"border_width":3}""")) _service.Appearance = AppearanceFormat.Parse(doc.RootElement);
         var appearance = new AppearanceViewModel(_service, _feedback, new CountingBusy()) { SaveDelay = TimeSpan.Zero };
-        var vm = new GalleryViewModel(appearance, new OnlineGallery(new HttpClient(new NoNetwork()), null, Path.Combine(_dir, "state")), _feedback, new CountingBusy());
+        var vm = new GalleryViewModel(appearance, new OnlineGallery(new HttpClient(new NoNetwork()), null, Path.Combine(_dir, "state")), _feedback, new CountingBusy()) { AutosaveDelay = Timeout.InfiniteTimeSpan };
         await vm.LoadLocalAsync();
 
         appearance.NewScene();
@@ -748,6 +737,135 @@ public sealed class GalleryViewModelTests : IDisposable
         Assert.Equal((11, true), (appearance.CornerRadius, appearance.SceneActive));
     }
 
+    // ---------------------------------------------------------------- 即改即存
+
+    private (AppearanceViewModel, GalleryViewModel) Autosaving(string json)
+    {
+        string user = Path.Combine(_dir, "user");
+        _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { UserDir = user });
+        using (JsonDocument doc = JsonDocument.Parse(json)) _service.Appearance = AppearanceFormat.Parse(doc.RootElement);
+        Directory.CreateDirectory(user);
+        File.WriteAllText(Path.Combine(user, "suzu_appearance.json"), json);   // 不是新用户
+        return Reopen();
+    }
+
+    /// <summary>重新打开设置程序：外观还是上次存下的。</summary>
+    private (AppearanceViewModel, GalleryViewModel) Reopen()
+    {
+        if (_service.SavedAppearance is { } saved) _service.Appearance = saved;
+        var appearance = new AppearanceViewModel(_service, _feedback, new CountingBusy()) { SaveDelay = TimeSpan.Zero };
+        var vm = new GalleryViewModel(appearance, new OnlineGallery(new HttpClient(new NoNetwork()), null, Path.Combine(_dir, "state")), _feedback, new CountingBusy()) { AutosaveDelay = Timeout.InfiniteTimeSpan };
+        return (appearance, vm);
+    }
+
+    private static int Radius(GalleryThemeItem item) => (int)item.Settings.CornerRadius;
+
+    /// <summary>主题包只读：改动进临时画布，撤销回原样又算在用它；另存后临时画布清掉。</summary>
+    [Fact]
+    public async Task Editing_a_package_goes_to_the_scratch_canvas()
+    {
+        var (appearance, vm) = Autosaving("""{"border_width":3}""");
+        await vm.LoadLocalAsync();
+        ThemeLibrary lib = vm.Library!;
+        Assert.Equal((ThemeLibrary.ScratchId, "临时画布"), (vm.ActiveId, lib.Scratch!.Meta.Name));   // 没存过的样子
+        await vm.ImportFromEditorAsync(Res("SakuraNap.zip"));
+        GalleryThemeItem pack = Assert.Single(lib.Items);
+        string digest = AppearanceArchive.ReadFolder(pack.Folder).PackageDigest!;
+        Assert.True(vm.IsActive(pack));
+
+        appearance.CornerRadius = 13;
+        await vm.FlushAsync();
+        Assert.Equal((ThemeLibrary.ScratchId, 13), (vm.ActiveId, Radius(lib.Scratch!)));
+        Assert.Equal(digest, AppearanceArchive.ReadFolder(pack.Folder).PackageDigest);
+        Assert.False(vm.HasUnsavedCard);
+
+        await appearance.UndoCommand.ExecuteAsync(null);
+        await vm.FlushAsync();
+        Assert.True(vm.IsActive(pack));
+        appearance.RedoCommand.Execute(null);
+        await vm.FlushAsync();
+
+        // 切走再切回来还在
+        await vm.ApplyAsync(pack);
+        await vm.ApplyAsync(lib.Scratch!);
+        Assert.Equal((ThemeLibrary.ScratchId, 13), (vm.ActiveId, (int)appearance.CornerRadius));
+        await vm.SaveCurrentAsync("成品");
+        Assert.Null(lib.Scratch);
+        GalleryThemeItem mine = lib.Items.Single(i => i.Meta.Name == "成品");
+        Assert.True(vm.IsActive(mine));
+
+        // 使用习惯不算改主题
+        appearance.ShowComment = !appearance.ShowComment;
+        await appearance.PendingSave;
+        Assert.False(vm.HasUnsavedCard);
+    }
+
+    /// <summary>“我的主题”自动保存，能恢复到打开时，也能撤销恢复；重开后接着存同一张，外观在别处换过就不往里写。</summary>
+    [Fact]
+    public async Task Own_themes_save_themselves_and_can_go_back()
+    {
+        var (appearance, vm) = Autosaving("""{"corner_radius":4}""");
+        await vm.LoadLocalAsync();
+        appearance.NewScene();
+        await vm.SaveCurrentAsync("我的", "Orion");
+        ThemeLibrary lib = vm.Library!;
+        GalleryThemeItem mine = Assert.Single(lib.Items);
+        Assert.False(vm.CanRevert(mine));
+
+        appearance.CornerRadius = 9;
+        appearance.AddPart(ScenePartKind.Ring);
+        await vm.FlushAsync();
+        mine = lib.Items.Single();
+        Assert.Equal((9, "Orion", "我的"), (Radius(mine), mine.Meta.Author, mine.Meta.Name));
+        Assert.Contains("\"rings\"", File.ReadAllText(Directory.GetFiles(Path.Combine(mine.Folder, "scenes"), "*.json").Single()));
+        Assert.True(vm.CanRevert(mine));
+
+        await vm.RevertAsync(mine);
+        Assert.Equal((4, 4), ((int)appearance.CornerRadius, Radius(lib.Items.Single())));
+        Assert.True(vm.IsActive(mine) && !vm.CanRevert(mine));
+        await appearance.UndoCommand.ExecuteAsync(null);
+        await vm.FlushAsync();
+        Assert.Equal((9, 9, mine.Id), ((int)appearance.CornerRadius, Radius(lib.Items.Single()), vm.ActiveId));
+        Assert.Contains("\"rings\"", appearance.SceneDraft.Text);
+
+        (appearance, vm) = Reopen();
+        await vm.LoadLocalAsync();
+        Assert.Equal(mine.Id, vm.ActiveId);
+        File.Delete(Path.Combine(_dir, "user", "gallery", "canvas.json"));   // 没有记录时按内容认
+        (appearance, vm) = Reopen();
+        await vm.LoadLocalAsync();
+        Assert.Equal(mine.Id, vm.ActiveId);
+        appearance.CornerRadius = 7;
+        await vm.FlushAsync();
+        Assert.Equal(7, Radius(vm.Library!.Items.Single()));
+
+        (appearance, vm) = Reopen();
+        _service.Appearance = _service.Appearance! with { CornerRadius = 1 };
+        await vm.LoadLocalAsync();
+        Assert.Equal((ThemeLibrary.ScratchId, 7, 1), (vm.ActiveId, Radius(vm.Library!.Items.Single()), Radius(vm.Library.Scratch!)));
+        Assert.DoesNotContain(_feedback.Items, m => m.Severity == FeedbackSeverity.Error);
+    }
+
+    /// <summary>撤销套用回到当时的主题；删掉正在用的卡片，画布转到临时画布。</summary>
+    [Fact]
+    public async Task Undoing_a_theme_returns_to_the_card_it_came_from()
+    {
+        var (appearance, vm) = Autosaving("""{"corner_radius":4}""");
+        await vm.LoadLocalAsync();
+        await vm.SaveCurrentAsync("我的");
+        GalleryThemeItem mine = Assert.Single(vm.Library!.Items);
+        appearance.CornerRadius = 8;
+        await appearance.PendingSave;
+        await vm.ImportFromEditorAsync(Res("SakuraNap.zip"));   // 换之前先存完
+        Assert.Equal(8, Radius(vm.Library.Find(mine.Id)!));
+        await appearance.UndoCommand.ExecuteAsync(null);
+        Assert.Equal((mine.Id, 8), (vm.ActiveId, (int)appearance.CornerRadius));
+
+        await vm.DeleteAsync(vm.Library.Find(mine.Id)!);
+        await vm.FlushAsync();
+        Assert.Equal((ThemeLibrary.ScratchId, 8), (vm.ActiveId, Radius(vm.Library.Scratch!)));
+    }
+
     // ---------------------------------------------------------------- 新用户的默认外观
 
     private static string Res(string name) => Path.Combine(AppContext.BaseDirectory, "Resources", name);
@@ -761,7 +879,7 @@ public sealed class GalleryViewModelTests : IDisposable
         }
         var appearance = new AppearanceViewModel(_service, _feedback, new CountingBusy()) { SaveDelay = TimeSpan.Zero };
         var online = new OnlineGallery(new HttpClient(new NoNetwork()), null, Path.Combine(_dir, "state"));
-        return new GalleryViewModel(appearance, online, _feedback, new CountingBusy());
+        return new GalleryViewModel(appearance, online, _feedback, new CountingBusy()) { AutosaveDelay = Timeout.InfiniteTimeSpan };
     }
 
     [Fact]

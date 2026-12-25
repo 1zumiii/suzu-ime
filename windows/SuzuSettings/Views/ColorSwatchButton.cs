@@ -134,6 +134,11 @@ public sealed class ColorSwatchButton : UserControl
         set => _reset.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    public bool ResetFollows
+    {
+        set => ResetGlyph.SetFollows(_reset, value);
+    }
+
     public event EventHandler? ResetClick;
 
     public event EventHandler<string>? ColorPicked;

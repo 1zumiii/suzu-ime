@@ -89,9 +89,9 @@ public sealed class SceneEditTests : IDisposable
     public async Task Structure_lists_parts_in_two_columns_and_follows_the_selection()
     {
         AppearanceViewModel vm = await LoadAsync();
-        int scene = (int)CanvasElement.Scene;
+        int scene = vm.ElementNames.ToList().IndexOf("场景");
         Assert.Equal(new[] { "场景", "主灯", "灯光 2", "模型", "光环", "装饰" }, vm.ElementNames.Skip(scene).Take(6));
-        Assert.Equal(new[] { "候选框", "场景", "装饰" }, vm.StructureGroups.Select(i => i.Name));
+        Assert.Equal(new[] { "候选框", "候选词", "翻页", "场景", "装饰" }, vm.StructureGroups.Select(i => i.Name));
         Assert.Equal((0, -1), (vm.SelectedGroupIndex, vm.SelectedChildIndex));
         Assert.Equal("背景", vm.GroupItems[0].Name);
 
@@ -110,15 +110,15 @@ public sealed class SceneEditTests : IDisposable
         vm.SelectedGroupIndex = 0;
         Assert.Equal(CanvasElement.Overall, vm.SelectedElement);
         vm.Select(new(CanvasElement.ScenePart, Ring));   // 在画布上点到，左栏跟着换到场景
-        Assert.Equal((scene + 4, 1, 3), (vm.SelectedElementIndex, vm.SelectedGroupIndex, vm.SelectedChildIndex));
+        Assert.Equal((scene + 4, 3, 3), (vm.SelectedElementIndex, vm.SelectedGroupIndex, vm.SelectedChildIndex));
         IReadOnlyList<StructureItem> parts = vm.GroupItems;
         Assert.Equal(new[] { "主灯", "灯光 2", "模型", "光环", "候选框" }, parts.Select(i => i.Name));
         vm.SelectedChildIndex = 0;
         Assert.Same(parts, vm.GroupItems);   // 同一组里换着选，不重建列表
         vm.SelectedChildIndex = -1;          // 换列表时会短暂给 -1
-        Assert.Equal((1, 0), (vm.SelectedGroupIndex, vm.SelectedChildIndex));
-        vm.Select(vm.StructureGroups[1].Target);   // 再点组名，回到组本身
-        Assert.Equal((CanvasElement.Scene, 1, -1), (vm.SelectedElement, vm.SelectedGroupIndex, vm.SelectedChildIndex));
+        Assert.Equal((3, 0), (vm.SelectedGroupIndex, vm.SelectedChildIndex));
+        vm.Select(vm.StructureGroups[3].Target);   // 再点组名，回到组本身
+        Assert.Equal((CanvasElement.Scene, 3, -1), (vm.SelectedElement, vm.SelectedGroupIndex, vm.SelectedChildIndex));
 
         vm.SceneIndex = 0;
         Assert.Equal(CanvasElement.Scene, vm.SelectedElement);
@@ -546,7 +546,11 @@ public sealed class SceneEditTests : IDisposable
         AppearanceViewModel vm = await LoadAsync();
         string root = AppContext.BaseDirectory;
         while (!Directory.Exists(Path.Combine(root, "core", "render", "themes"))) root = Path.GetDirectoryName(root)!;
-        File.Copy(Path.Combine(root, "core", "render", "themes", "celestial_orrery.json"), Path.Combine(Scenes, "celestial_orrery.json"));
+        // 晶体改用自带的灯以后，主题里不再有它身后的光晕，这里补一个同心的
+        var theme = (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(root, "core", "render", "themes", "celestial_orrery.json")))!;
+        System.Text.Json.Nodes.JsonArray halos = theme["halos"]!.AsArray();
+        halos.Add(System.Text.Json.Nodes.JsonNode.Parse("""{ "name": "晶体光晕", "position": [0.5, 0], "offset": [0, -6], "diameter": 60, "color": "#FBE3A7" }"""));
+        File.WriteAllText(Path.Combine(Scenes, "celestial_orrery.json"), theme.ToJsonString());
         await vm.ActivateAsync(CancellationToken.None);
         vm.SceneIndex = vm.SceneChoices.ToList().IndexOf("天界仪轨");
         ScenePartId R(int i) => new(ScenePartKind.Ring, i);
@@ -595,7 +599,7 @@ public sealed class SceneEditTests : IDisposable
         Assert.Contains("晶体光晕", vm.PartLinkSummary);
         vm.MovePart(Gem, 320, -10, 300, 60);
         await vm.PendingSave;
-        var gemHalo = new ScenePartId(ScenePartKind.Halo, 3);
+        var gemHalo = new ScenePartId(ScenePartKind.Halo, halos.Count - 1);
         Assert.Equal((1, 20, -10), (Saved().Number(gemHalo, "position", 0, 0), Saved().Number(gemHalo, "offset", 0, 0), Saved().Number(gemHalo, "offset", 0, 1)));
     }
 

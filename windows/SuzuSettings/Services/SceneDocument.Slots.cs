@@ -9,7 +9,10 @@ public sealed record StrokeParts(bool Segmented, IReadOnlyList<double> Sides, IR
 /// <summary>场景里的底板、选中框等形状：材质、形状、投影和描边。slot 是 slots 里的键。</summary>
 public sealed partial class SceneDocument
 {
-    public const string Panel = "panel", Item = "item", Header = "header", Selected = "selected";
+    public const string Panel = "panel", Item = "item", Header = "header", Selected = "selected", Base = "base", Pager = "pager";
+
+    /// <summary>全部部位。base 是实体边框，pager 是翻页箭头的底板。</summary>
+    public static readonly string[] AllSlots = { Panel, Item, Header, Base, Pager, Selected };
 
     /// <summary>空白场景的编号。它没有文件，草稿从普通样式（“无”）起。</summary>
     public const string BlankId = "blank";
@@ -34,10 +37,39 @@ public sealed partial class SceneDocument
     // ---------------------------------------------------------------- 形状
 
     public double SlotNumber(string slot, string key) => Real(Slot(slot)?[key], -1) ?? 0;
-    public void SetSlotNumber(string slot, string key, double value) => Apply("slot.number", ("slot", slot), ("key", key), ("value", value));
+    public void SetSlotNumber(string slot, string key, double value) => Apply("slot.number", ("slot", slot), ("key", key), ("value", value), ("keep", true));
 
     public bool IsChamfer(string slot) => Slot(slot)?["chamfer"]?.GetValue<bool>() == true;
     public void SetChamfer(string slot, bool on) => Apply("slot.chamfer", ("slot", slot), ("on", on));
+
+    /// <summary>已经加上的效果。强度调到 0 也还在，移除才没有。</summary>
+    public IReadOnlyList<string> Effects(string slot) =>
+        (Slot(slot)?["effects"] as JsonArray)?.Select(e => e!.GetValue<string>()).ToList() ?? (IReadOnlyList<string>)Array.Empty<string>();
+    public void SetEffect(string slot, string name, bool on) => Apply("effect", ("slot", slot), ("name", name), ("on", on));
+
+    // ---------------------------------------------------------------- 实体边框
+
+    /// <summary>四边的粗细：上、右、下、左。</summary>
+    public double FrameSide(int index) => Real(Slot(Base)?["sides"], index) ?? 0;
+    public void SetFrameSide(int index, double value) => Apply("slot.side", ("slot", Base), ("index", index), ("value", value));
+
+    /// <summary>画在边的哪一侧：inside、center、outside。实体边框的和线条的各记各的。</summary>
+    public string FrameAlign => Slot(Base)?["align"]?.GetValue<string>() ?? "inside";
+    public void SetFrameAlign(string value) => Apply("slot.align", ("slot", Base), ("value", value));
+    public string OutlineAlign(string slot) => Outline(slot)?["align"]?.GetValue<string>() ?? "inside";
+    public void SetOutlineAlign(string slot, string value) => Apply("outline.align", ("slot", slot), ("value", value));
+
+    /// <summary>边框外沿的圆角或切角，没设时为 null。</summary>
+    public double? FrameCorner => Real(Slot(Base)?["corner"], -1) is >= 0 and double own ? own : null;
+    public void SetFrameCorner(double value) => Apply("slot.corner", ("slot", Base), ("value", value));
+
+    /// <summary>边框填满候选卡片之间的缝。</summary>
+    public bool FrameFills => Slot(Base)?["fill"]?.GetValue<bool>() == true;
+    public void SetFrameFills(bool on) => Apply("slot.fill", ("slot", Base), ("on", on));
+
+    /// <summary>右边框加宽，把翻页箭头包进去。</summary>
+    public bool FrameHoldsPager => Slot(Base)?["pager"]?.GetValue<bool>() == true;
+    public void SetFrameHoldsPager(bool on) => Apply("slot.pager", ("slot", Base), ("on", on));
 
     // ---------------------------------------------------------------- 描边
 
@@ -47,7 +79,7 @@ public sealed partial class SceneDocument
     public (string From, string To)? OutlineColors(string slot) => Colors(slot) is { Count: > 0 } c ? (c[0], c[^1]) : null;
 
     /// <summary>粗细为 0 即去掉描边；原来没有时补一条浅色的。</summary>
-    public void SetOutlineWidth(string slot, double width) => Apply("outline.width", ("slot", slot), ("value", width));
+    public void SetOutlineWidth(string slot, double width) => Apply("outline.width", ("slot", slot), ("value", width), ("keep", true));
 
     public void SetOutlineNumber(string slot, string key, double value) => Apply("outline.number", ("slot", slot), ("key", key), ("value", value));
 
@@ -82,13 +114,18 @@ public sealed partial class SceneDocument
     // ---------------------------------------------------------------- 材质
 
     public double MaterialNumber(string slot, string key) => Real(Material(slot)?[key], -1) ?? (key == "opacity" ? 1 : 0);
-    public void SetMaterialNumber(string slot, string key, double value) => Apply("material.number", ("slot", slot), ("key", key), ("value", value));
+    public void SetMaterialNumber(string slot, string key, double value, bool keep = false) =>
+        Apply("material.number", ("slot", slot), ("key", key), ("value", value), ("keep", keep));
+
+    /// <summary>受不受光，默认受。</summary>
+    public bool IsLit(string slot) => Material(slot)?["lit"]?.GetValue<bool>() != false;
+    public void SetLit(string slot, bool on) => Apply("material.lit", ("slot", slot), ("on", on));
 
     /// <summary>自发光的强度，0 为不发光。</summary>
     public double Glow(string slot) => Real(Material(slot)?["glow"], -1) ?? 0;
 
     /// <summary>开始发光时把底色变成光的颜色、底色压暗；关掉时换回来。看上去的主色不变。</summary>
-    public void SetGlow(string slot, double intensity) => Apply("material.glow", ("slot", slot), ("value", intensity));
+    public void SetGlow(string slot, double intensity, bool keep = false) => Apply("material.glow", ("slot", slot), ("value", intensity), ("keep", keep));
 
     /// <summary>看上去的主色：发光的材质取光的颜色。</summary>
     public string MainColor(string slot) => Material(slot)?["color"]?.GetValue<string>() ?? "#FFFFFF";
@@ -98,10 +135,20 @@ public sealed partial class SceneDocument
     public string? GlowColor(string slot) => Material(slot)?["glow_color"]?.GetValue<string>();
     public void SetGlowColor(string slot, string hex) => Apply("material.glow_color", ("slot", slot), ("color", hex));
 
-    /// <summary>点阵：spacing、radius、strength。</summary>
-    public bool HasDots(string slot) => Material(slot)?["dots"] is JsonObject;
-    public double DotsNumber(string slot, string key) => Real((Material(slot)?["dots"] as JsonObject)?[key], -1) ?? key switch { "spacing" => 12, "radius" => 0.75, _ => 0.05 };
-    public void SetDots(string slot, bool on) => Apply("material.dots", ("slot", slot), ("on", on));
+    /// <summary>规则纹理：none、dot、square、hex。</summary>
+    public string Texture(string slot) => Dots(slot) is { } dots ? dots["shape"]?.GetValue<string>() ?? "dot" : "none";
+    public void SetTexture(string slot, string shape) => Apply("material.texture", ("slot", slot), ("shape", shape));
+
+    /// <summary>纹理的颜色，没设时为 null。</summary>
+    public string? TextureColor(string slot) => Dots(slot)?["color"]?.GetValue<string>() is { Length: > 0 } color ? color : null;
+    public void SetTextureColor(string slot, string hex) => Apply("material.dots_color", ("slot", slot), ("color", hex));
+
+    /// <summary>网格挡在文字前面。</summary>
+    public bool TextureInFront(string slot) => Dots(slot)?["layer"]?.GetValue<string>() == "front";
+    public void SetTextureInFront(string slot, bool on) => Apply("material.texture_layer", ("slot", slot), ("layer", on ? "front" : "back"));
+
+    /// <summary>spacing、radius、strength。</summary>
+    public double DotsNumber(string slot, string key) => Real(Dots(slot)?[key], -1) ?? key switch { "spacing" => 12, "radius" => 0.75, _ => 0.05 };
     public void SetDotsNumber(string slot, string key, double value) => Apply("material.dots_number", ("slot", slot), ("key", key), ("value", value));
 
     /// <summary>渐变的另一端看上去的颜色和方向；没有渐变时为 null。</summary>
@@ -142,6 +189,59 @@ public sealed partial class SceneDocument
         set => Apply("glare", ("value", value));
     }
 
+    // ---------------------------------------------------------------- 间距和换选动效
+
+    /// <summary>场景要求的最小间距，0 为不限制。</summary>
+    public double LayoutNumber(string key) => Real((_view["layout"] as JsonObject)?[key], -1) ?? 0;
+    public void SetLayout(string key, double value) => Apply("layout", ("key", key), ("value", value));
+
+    private JsonObject? SelectView => (_view["transitions"] as JsonObject)?["select"] as JsonObject;
+
+    /// <summary>换选时选中框怎么走：jump、slide、glow。</summary>
+    public string SelectStyle => SelectView?["style"]?.GetValue<string>() ?? "jump";
+    public void SetSelectStyle(string style) => Apply("select.style", ("style", style));
+
+    /// <summary>滑动的手感：smooth、bounce、snappy。</summary>
+    public string SelectFeel => SelectView?["feel"]?.GetValue<string>() ?? "smooth";
+    public void SetSelectFeel(string feel) => Apply("select.feel", ("feel", feel));
+
+    public double SelectNumber(string key, double fallback) => Real(SelectView?[key], -1) ?? fallback;
+    public void SetSelectNumber(string key, double value) => Apply("select.number", ("key", key), ("value", value));
+
+    /// <summary>换选时亮一下（pulse）和选中后的震颤（tremor）。</summary>
+    public double SelectNumber(string group, string key, double fallback) => Real((SelectView?[group] as JsonObject)?[key], -1) ?? fallback;
+    public void SetSelectNumber(string group, string key, double value) => Apply("select." + group, ("key", key), ("value", value));
+
+    /// <summary>像素装置换选时药液的动法，普通场景为 null。</summary>
+    public double? PourNumber(string key) => Real((_view["pour"] as JsonObject)?[key], -1);
+    public void SetPour(string key, double value) => Apply("pour.number", ("key", key), ("value", value));
+
+    // ---------------------------------------------------------------- 模型和光环自带的灯
+
+    private JsonObject? LightOf(ScenePartId part) => At(part)?["light"] as JsonObject;
+
+    public bool HasLight(ScenePartId part) => LightOf(part) != null;
+    public void SetLight(ScenePartId part, bool on) => Apply("part.light", ("part", Id2(part)), ("on", on));
+
+    public string LightColor(ScenePartId part) => LightOf(part)?["color"]?.GetValue<string>() is { Length: >= 7 } color ? color[..7].ToUpperInvariant() : "#FFFFFF";
+    public void SetLightColor(ScenePartId part, string hex) => Apply("part.light_color", ("part", Id2(part)), ("color", hex));
+
+    public double LightNumber(ScenePartId part, string key, double fallback) => Real(LightOf(part)?[key], -1) ?? fallback;
+    public void SetLightNumber(ScenePartId part, string key, double value) => Apply("part.light_number", ("part", Id2(part)), ("key", key), ("value", value));
+
+    public bool HasLightPulse(ScenePartId part) => LightOf(part)?["pulse"] is JsonObject;
+    public void SetLightPulse(ScenePartId part, bool on) => Apply("part.light_pulse", ("part", Id2(part)), ("on", on));
+
+    public double LightPulseNumber(ScenePartId part, string key, double fallback) => Real((LightOf(part)?["pulse"] as JsonObject)?[key], -1) ?? fallback;
+    public void SetLightPulseNumber(ScenePartId part, string key, double value) => Apply("part.light_pulse_number", ("part", Id2(part)), ("key", key), ("value", value));
+
+    /// <summary>模型受不受场景的光照，默认受。</summary>
+    public bool IsLit(ScenePartId part) => At(part)?["lit"]?.GetValue<bool>() != false;
+    public void SetLit(ScenePartId part, bool on) => Apply("part.lit", ("part", Id2(part)), ("on", on));
+
+    /// <summary>场景里有没有模型或光环自带的灯，材质“反光”映的是这种灯。</summary>
+    public bool HasPartLight => _view["part_lit"]?.GetValue<bool>() == true;
+
     /// <summary>场景指定的文字颜色，没有指定时为 null。key 是 text 里的键。</summary>
     public string? TextColor(string key) =>
         (_root["text"] as JsonObject)?[key] is JsonValue v && v.TryGetValue(out string? s) && s.Length >= 7 ? s[..7] : null;
@@ -151,5 +251,6 @@ public sealed partial class SceneDocument
 
     private JsonObject? Slot(string slot) => _view["slots"]![slot] as JsonObject;
     private JsonObject? Outline(string slot) => Slot(slot)?["outline"] as JsonObject;
+    private JsonObject? Dots(string slot) => Material(slot)?["dots"] as JsonObject;
     private JsonObject? Material(string slot) => Slot(slot)?["material"] as JsonObject;
 }

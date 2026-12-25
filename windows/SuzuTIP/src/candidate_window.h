@@ -49,6 +49,7 @@ class CandidateWindow {
   bool pending_show_ = false, toast_mode_ = false, has_last_anchor_ = false;
   int width_ = 0, height_ = 0;
   int margin_left_ = 0, margin_top_ = 0, margin_right_ = 0, margin_bottom_ = 0;
+  render::Reach reach_{};
   HDC dib_dc_ = nullptr;
   HBITMAP dib_bmp_ = nullptr;
   HGDIOBJ dib_old_bmp_ = nullptr;

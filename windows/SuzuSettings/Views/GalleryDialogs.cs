@@ -23,7 +23,7 @@ public static class GalleryDialogs
         var panel = new StackPanel { Spacing = 12, MinWidth = 320 };
         panel.Children.Add(new TextBlock
         {
-            Text = "之后在方寸绘境里再调，不影响已保存的主题。",
+            Text = "之后的改动会自动存进这个主题。",
             TextWrapping = TextWrapping.Wrap,
             Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
         });

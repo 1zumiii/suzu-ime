@@ -56,6 +56,8 @@ public sealed partial class AppearancePage : Page
         base.OnNavigatedFrom(e);
     }
 
+    private void NextCandidate_Click(object sender, RoutedEventArgs e) => Stage.NextCandidate();
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(AppearanceViewModel.SelectedElementIndex))
@@ -169,6 +171,18 @@ public sealed partial class AppearancePage : Page
     }
 
     // ---------------------------------------------------------------- 主题
+
+    private async void Mcp_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await McpDialog.ShowAsync(this, ViewModel?.UserDir ?? Services.ThemeKit.ThemeWorkshop.DefaultUserDir);
+        }
+        catch (Exception ex)
+        {
+            Models.ErrorLog.Write(nameof(AppearancePage), ex);
+        }
+    }
 
     private void ThemeMenu_Opening(object sender, object e)
     {

@@ -138,12 +138,12 @@ public sealed class SceneMaterialTests : IDisposable
         Assert.Equal((55, 110, Preset(vm, "自发光")), (vm.MaterialOpacity, vm.MaterialGlow, vm.MaterialIndex));
         vm.MaterialThickness = 12;
         Assert.Equal(Preset(vm, "自定义"), vm.MaterialIndex);
-        vm.MaterialGlow = 0;
+        vm.RemoveEffect("glow");
         Assert.Contains("#FCFCFD", vm.SceneDraft.Text);   // 关掉发光，底色换回来
         Assert.DoesNotContain("emission", vm.SceneDraft.Text);
 
-        vm.OutlineWidth = 0;
-        Assert.False(vm.HasOutline);
+        vm.OutlineWidth = 0;                     // 调到 0 颜色还在
+        Assert.True(vm.HasOutline);
         vm.OutlineWidth = 2;
         vm.SetOutlineColor(end: false, "#38BDF8");
         Assert.True(vm.OutlineCanFlow);
@@ -195,21 +195,17 @@ public sealed class SceneMaterialTests : IDisposable
     {
         AppearanceViewModel vm = await LoadAsync(("scene_theme", "cards"));
         vm.Select(new(CanvasElement.Panel));
-        Assert.Equal(new[] { "候选卡片", "拼音串背景" }, vm.MaterialSlotNames);
-        Assert.True(vm.HasMaterialSlots && vm.MaterialSlotIndex == 0);
+        Assert.Equal(new[] { "拼音串背景" }, vm.MaterialSlotNames);
+        vm.Select(new(CanvasElement.Card));
         // 看一眼、控件回传原值，不另存
-        vm.MaterialSlotIndex = 1;
-        vm.MaterialSlotIndex = 0;
         vm.MaterialOpacity = vm.MaterialOpacity;
         vm.MaterialIndex = vm.MaterialIndex;
         vm.OutlineSpeed = vm.OutlineSpeed;
         Assert.False(vm.SceneCanRestore);
 
         // 两块共用一种材质，改一块不影响另一块
-        IReadOnlyList<string> names = vm.MaterialSlotNames;
         vm.MaterialThickness = 3;
         Assert.True(vm.SceneCanRestore);
-        Assert.Same(names, vm.MaterialSlotNames);
         Assert.Equal((3, 0), (Doc(vm).MaterialNumber("item", "thickness"), Doc(vm).MaterialNumber("header", "thickness")));
         Assert.Single(Doc(vm).Parts);            // 已经有灯，不再补
         vm.SetOutlineColor(end: true, "#FF0000");
@@ -228,7 +224,7 @@ public sealed class SceneMaterialTests : IDisposable
         // 渐变发光：两端一起变暗、一起恢复，主色不变
         vm.Select(new(CanvasElement.Highlight));
         Assert.Equal((120, 3, false), (vm.MaterialGlow, vm.ShapeLift, vm.HasMaterialSlots));
-        vm.MaterialGlow = 0;
+        vm.RemoveEffect("glow");
         Assert.DoesNotContain("emission", vm.SceneDraft.Text);
         Assert.Contains("#35CDF7", vm.SceneDraft.Text);
         Assert.Contains("#A855F7", vm.SceneDraft.Text);
@@ -250,20 +246,24 @@ public sealed class SceneMaterialTests : IDisposable
         Assert.True(vm.HasItemBoard && Doc(vm).HasSlot("item"));
         vm.UndoCommand.Execute(null);
         Assert.True(!vm.HasItemBoard && vm.SceneTemplateIndex == 0);
+        vm.Select(new(CanvasElement.Card));
         vm.HasItemBoard = true;
-        Assert.Equal((3, "候选卡片"), (vm.SceneTemplateIndex, vm.MaterialSlotNames[vm.MaterialSlotIndex]));
+        Assert.Equal(3, vm.SceneTemplateIndex);
         Assert.Equal(16, vm.MaterialOpacity);
         Assert.True(vm.MaterialHasOwnColor);
         vm.SetMaterialColor("base", "#112233");
         Assert.Equal("#112233", vm.MaterialColor);
 
-        // 去掉整块底板后，剩下的几块不能还是半透明的
+        // 去掉整块底板后，剩下的几块不能还是半透明的，候选底板的颜色也不变
+        vm.Select(new(CanvasElement.Panel));
         vm.HasHeaderBoard = true;
         vm.HasPanelBoard = false;
         Assert.Equal((1, 1), (Doc(vm).MaterialNumber("item", "opacity"), Doc(vm).MaterialNumber("header", "opacity")));
-        Assert.Equal(new[] { "候选卡片", "拼音串背景" }, vm.MaterialSlotNames);
-        vm.MaterialSlotIndex = 0;
+        Assert.Equal(new[] { "拼音串背景" }, vm.MaterialSlotNames);
+        vm.Select(new(CanvasElement.Card));
         Assert.False(vm.MaterialHasOwnColor);     // 卡片用配色里的底板颜色
+        Assert.Equal("#112233", vm.DisplayColors.PanelBackground);
+        vm.Select(new(CanvasElement.Panel));
         vm.HasPanelBoard = true;
         Assert.True(vm.HasPanelBoard && Doc(vm).HasSlot("panel"));
         await vm.PendingSave;
@@ -289,10 +289,16 @@ public sealed class SceneMaterialTests : IDisposable
         AppearanceViewModel vm = await LoadAsync();
         vm.NewScene();
         vm.Select(new(CanvasElement.Panel));
-        vm.MaterialHasDots = true;
+        vm.AddEffect("texture");
         vm.DotSpacing = 20;
-        Assert.Equal((20, 15), (vm.DotSpacing, vm.DotStrength));
-        vm.MaterialHasDots = false;
+        Assert.Equal(("dot", 20, 15), (vm.MaterialTexture, vm.DotSpacing, vm.DotStrength));
+        vm.DotStrength = 0;                       // 调到 0 还在，移除才没有
+        Assert.Equal(EffectState.Own, vm.EffectOf("texture"));
+        vm.MaterialTexture = "hex";
+        vm.TextureInFront = true;
+        vm.TextureLine = 1.5;
+        Assert.Equal(("hex", true, 0.75, "#000000"), (vm.MaterialTexture, vm.TextureInFront, vm.DotRadius, vm.TextureColor));
+        vm.RemoveEffect("texture");
         Assert.DoesNotContain("dots", vm.SceneDraft.Text);
 
         vm.OutlineWidth = 2;
@@ -311,39 +317,183 @@ public sealed class SceneMaterialTests : IDisposable
     }
 
     [Fact]
-    public async Task Folded_groups_say_what_is_in_effect()
+    public async Task Part_motion_group_says_what_is_in_effect()
     {
-        AppearanceViewModel vm = await LoadAsync(("border_width", 1.5), ("shadow_mode", "none"));
-        var changed = new HashSet<string?>();
-        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
-        Assert.Equal(("1.5 px", "无", "无"), (vm.BorderSummary, vm.ShadowSummary, vm.HighlightShadowSummary));
-        vm.PanelStroke.Segmented = true;
-        Assert.Equal(("边角不同", 1.5, false), (vm.BorderSummary, vm.PanelStroke.Width, vm.BorderUniform));
-        vm.PanelStroke.LeftBar();
-        Assert.Equal((3.0, 0.0, 0.0), (vm.PanelStroke.WidthOf(3), vm.PanelStroke.WidthOf(1), vm.PanelStroke.WidthOf(0)));
-        vm.PanelStroke.Segmented = false;
-        vm.BorderWidth = 0;
-        vm.ShadowModeIndex = 1;
-        vm.HighlightShadow = true;
-        Assert.Equal(("无", "自定义", "有"), (vm.BorderSummary, vm.ShadowSummary, vm.HighlightShadowSummary));
-        Assert.Superset(new HashSet<string?> { nameof(vm.BorderSummary), nameof(vm.ShadowSummary), nameof(vm.HighlightShadowSummary) }, changed);
-
+        AppearanceViewModel vm = await LoadAsync();
         vm.NewScene();
-        vm.Select(new(CanvasElement.Panel));
-        Assert.Equal(("整体背景", "无", "1 px"), (vm.BoardsSummary, vm.TextureSummary, vm.OutlineSummary));
-        changed.Clear();
-        vm.HasHeaderBoard = true;
-        vm.MaterialSlotIndex = 0;
-        vm.MaterialHasGradient = true;
-        vm.MaterialHasDots = true;
-        vm.OutlineWidth = 1.25;
-        Assert.Equal(("整体背景、拼音串背景", "渐变、点阵", "1.25 px"), (vm.BoardsSummary, vm.TextureSummary, vm.OutlineSummary));
         vm.AddPart(ScenePartKind.Halo);
         Assert.Equal("无", vm.PartMotionSummary);
         vm.PartPulses = true;
         vm.PartSways = true;
         Assert.Equal("呼吸、摆动", vm.PartMotionSummary);
-        Assert.Superset(new HashSet<string?> { nameof(vm.BoardsSummary), nameof(vm.TextureSummary), nameof(vm.OutlineSummary), nameof(vm.PartMotionSummary) }, changed);
+    }
+
+    private static ElementField Field(AppearanceViewModel vm, string group, string title) =>
+        vm.ElementFields.Single(f => (f.Group, f.Label) == (group, title) && f.Available?.Invoke() != false);
+
+    /// <summary>实体边框：从普通样式加起，四边、圆角、填缝和自己的材质互不影响背景。</summary>
+    [Fact]
+    public async Task Solid_border_has_its_own_material_and_sides()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.Select(new(CanvasElement.Base));
+        Assert.Equal((BorderKind.Line, "描边颜色"), (vm.Border, vm.ElementFields[1].Title));
+        Field(vm, "", "类型").Set(nameof(BorderKind.Solid));
+        vm.ElementFields.Single(f => f.Buttons.Any(b => b.Name == "添加场景")).Buttons[0].Run();
+        Assert.Equal((true, CanvasElement.Base, BorderKind.Solid), (vm.SceneActive, vm.SelectedElement, vm.Border));
+        Field(vm, "", "启用实体边框").Set(true);
+        Assert.Equal((BorderKind.Solid, true), (vm.BorderInUse, vm.MaterialHasOwnColor));
+
+        foreach (int i in Enumerable.Range(0, 4)) vm.SetFrameSide(i, 10);
+        Assert.Equal((10, vm.FrameCorner), (Doc(vm).FrameSide(2), (double)Field(vm, "", "圆角半径").Get()));
+        vm.FrameAlign = "inside";
+        double inside = vm.FrameCornerMost;
+        // 画布上四条边都点得到：内侧从候选框边缘往里，外侧往外
+        var box = new CanvasPanel(100, 100, 400, 200, 2);
+        Assert.Equal((4, new CanvasRegion(CanvasElement.Base, 100, 100, 400, 20)), (vm.FrameBars(box).Count(), vm.FrameBars(box).First()));
+        vm.FrameAlign = "outside";                // 画在外侧，边框更高，圆角的上限也更大
+        Assert.True(vm.FrameCornerMost > inside);
+        Assert.Equal(new CanvasRegion(CanvasElement.Base, 80, 80, 440, 20), vm.FrameBars(box).First());
+        vm.FrameCorner = 4;
+        vm.ShapeChamfer = true;
+        Assert.Equal(4.0, Field(vm, "", "切角大小").Get());
+        vm.FrameHoldsPager = true;
+        vm.MaterialOpacity = 40;
+        vm.SetMaterialColor("base", "#445566");
+        Assert.Equal((0.4, 1.0), (Doc(vm).MaterialNumber("base", "opacity"), Doc(vm).MaterialNumber("panel", "opacity")));
+        Assert.Equal("#445566", vm.MaterialColor);
+        Assert.NotEqual("#445566", vm.DisplayColors.PanelBackground);
+        foreach (int i in Enumerable.Range(0, 4)) vm.SetFrameSide(i, 0);
+        Assert.Equal(0, vm.FrameCornerMost);
+
+        // 换看别的再回来，停在正在用的种类上
+        vm.Select(new(CanvasElement.Panel));
+        vm.Select(new(CanvasElement.Base));
+        Assert.Equal(BorderKind.Solid, vm.Border);
+        Field(vm, "", "启用实体边框").Set(false);
+        Assert.Equal(BorderKind.Line, vm.BorderInUse);
+    }
+
+    /// <summary>场景里的效果：加上、调到 0、移除是三回事；反光要有自带灯的部件。</summary>
+    [Fact]
+    public async Task Surface_effects_stay_at_zero_until_removed()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.NewScene();
+        vm.Select(new(CanvasElement.Highlight));
+        Assert.Contains("lift", vm.Effects);
+        foreach (string effect in vm.Effects)
+        {
+            if (vm.EffectOf(effect) == EffectState.Own) vm.RemoveEffect(effect);
+            Assert.Equal((effect, EffectState.None), (effect, vm.EffectOf(effect)));
+            vm.AddEffect(effect);
+            Assert.Equal((effect, EffectState.Own), (effect, vm.EffectOf(effect)));
+        }
+        vm.MaterialGlow = 0;
+        vm.ShapeElevation = 0;
+        vm.ShapeLift = 0;
+        vm.OutlineWidth = 0;
+        vm.MaterialReflect = 0;
+        foreach (string effect in new[] { "glow", "shadow", "lift", "outline", "reflect" }) Assert.Equal((effect, EffectState.Own), (effect, vm.EffectOf(effect)));
+        vm.MaterialReflect = 50;
+        Assert.True(vm.ReflectNeedsLight);
+        vm.MaterialLit = false;
+        Assert.False(Doc(vm).IsLit("selected"));
+        vm.Select(new(CanvasElement.Panel));
+        Assert.DoesNotContain("outline", vm.Effects);   // 背景的描边在“边框”里
+        Assert.DoesNotContain("lift", vm.Effects);
+        Assert.True(vm.MaterialLit);
+    }
+
+    /// <summary>减少动画的开关是用户目录里的标记文件，不进外观。</summary>
+    [Fact]
+    public async Task Calm_motion_switch_is_a_marker_file()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        string marker = Path.Combine(_dir, "motion_follow_system.enabled");
+        Assert.False(vm.MotionFollowsSystem);
+        vm.MotionFollowsSystem = true;
+        Assert.True(vm.MotionFollowsSystem && File.Exists(marker));
+        vm.MotionFollowsSystem = false;
+        Assert.False(File.Exists(marker));
+        Assert.False(vm.UndoCommand.CanExecute(null));
+    }
+
+    /// <summary>切换动画、最小间距和部件自带的灯：能改、能读回，关掉就从文件里去掉。</summary>
+    [Fact]
+    public async Task Transitions_spacing_and_part_lights_round_trip()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.Select(new(CanvasElement.Item));
+        Assert.DoesNotContain(vm.ElementFields, f => f.Section == "切换动画" && f.Available!());
+        vm.NewScene();
+        vm.Select(new(CanvasElement.Item));
+        Field(vm, "", "切换方式").Set("slide");
+        Field(vm, "", "时长").Set(0.4);
+        Field(vm, "", "缓动").Set("bounce");
+        Assert.DoesNotContain(vm.ElementFields, f => f.Title == "余辉时长" && f.Available!());
+        Field(vm, "", "强调效果").Set(true);
+        Assert.Equal(120.0, Field(vm, "", "描边泛光").Get());
+        Field(vm, "", "缩放幅度").Set(10.0);
+        Field(vm, "", "震颤").Set(true);
+        Assert.Equal((0.5, 20.0), ((double)Field(vm, "", "位移").Get(), (double)Field(vm, "", "闪烁").Get()));
+        SceneDocument s = Doc(vm);
+        Assert.Equal(("slide", 0.4, "bounce", 0.1), (s.SelectStyle, s.SelectNumber("duration", 0), s.SelectFeel, s.SelectNumber("pulse", "scale", 0)));
+        Field(vm, "", "强调效果").Set(false);
+        Assert.False(vm.SelectPulses || Doc(vm).SelectNumber("pulse", "scale", 0) > 0);
+
+        vm.Select(new(CanvasElement.Scene));
+        Assert.Equal("无", vm.ElementFields.First(f => f.Group == "最小间距").Summary!());
+        Field(vm, "最小间距", "最小行高").Set(32.5);
+        Assert.Equal((32.5, "已设置"), (Doc(vm).LayoutNumber("item_height"), vm.ElementFields.First(f => f.Group == "最小间距").Summary!()));
+
+        vm.AddPart(ScenePartKind.Ring);
+        Field(vm, "内置光源", "启用").Set(true);
+        Field(vm, "内置光源", "亮度").Set(250.0);
+        Field(vm, "内置光源", "颜色").Set("#FF8800");
+        Field(vm, "内置光源", "呼吸").Set(true);
+        Field(vm, "内置光源", "呼吸周期").Set(4.5);
+        Field(vm, "", "泛光").Set(150.0);
+        Field(vm, "", "纵深").Set(40.0);
+        ScenePartId ring = vm.SelectedPart;
+        Assert.Equal((2.5, "#FF8800", 4.5, 1.5, 0.4), (Doc(vm).LightNumber(ring, "intensity", 0), Doc(vm).LightColor(ring),
+            Doc(vm).LightPulseNumber(ring, "period", 0), Doc(vm).Number(ring, "bloom", 0), Doc(vm).Number(ring, "depth", 0)));
+        Field(vm, "", "泛光").Set(0.0);
+        Field(vm, "内置光源", "启用").Set(false);
+        Assert.False(Doc(vm).Has(ring, "bloom") || Doc(vm).HasLight(ring) || vm.PartOwnLightPulses);
+
+        vm.AddModel("crystal.glb", "晶体");
+        Field(vm, "", "宝石质感").Set(80.0);
+        Field(vm, "", "光照响应").Set(false);
+        Assert.Equal((0.8, false), (Doc(vm).Number(vm.SelectedPart, "gem", 0), Doc(vm).IsLit(vm.SelectedPart)));
+        Assert.DoesNotContain(vm.ElementFields, f => f.Title is "纵深" or "呼吸" && f.Group != "内置光源");
+    }
+
+    /// <summary>没有场景时的效果就是外观里原有的几个键。</summary>
+    [Fact]
+    public async Task Plain_effects_map_to_the_look()
+    {
+        AppearanceViewModel vm = await LoadAsync(("shadow_mode", "none"));
+        vm.Select(new(CanvasElement.Panel));
+        Assert.Equal(new[] { "gradient", "shadow" }, vm.Effects);
+        Assert.Equal((EffectState.None, EffectState.None), (vm.EffectOf("gradient"), vm.EffectOf("shadow")));
+        vm.AddEffect("shadow");
+        vm.AddEffect("gradient");
+        Assert.True(vm.ShadowModeIndex == 0 && (string)Field(vm, "渐变", "结束颜色").Get() != vm.DisplayColors.PanelBackground);
+        vm.RemoveEffect("shadow");
+        vm.RemoveEffect("gradient");
+        Assert.Equal((2, vm.DisplayColors.PanelBackground), (vm.ShadowModeIndex, (string)vm.ElementFields.First(f => f.Title == "结束颜色").Get()));
+
+        vm.Select(new(CanvasElement.Highlight));
+        vm.AddEffect("outline");
+        Assert.Equal(1, vm.HighlightBorderWidth);
+        vm.HighlightBorderWidth = 0;
+        Assert.Equal(EffectState.Own, vm.EffectOf("outline"));
+        vm.HighlightStroke.CornersOnly();
+        vm.RemoveEffect("outline");
+        Assert.Equal((0, true, EffectState.None), (vm.HighlightBorderWidth, vm.HighlightBorderUniform, vm.EffectOf("outline")));
+        vm.AddEffect("shadow");
+        Assert.True(vm.HighlightShadow);
     }
 
     [Fact]

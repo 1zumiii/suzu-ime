@@ -214,6 +214,33 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
   own_color("color_highlight_marker", own.palette.hl_marker);
   cfg.has_marker_color = color("color_marker", cfg.marker_color);
   cfg.has_preedit_color = color("color_preedit", cfg.preedit_color);
+  cfg.has_disabled_pager_color = color("color_disabled_pager", cfg.disabled_pager_color);
+  if (f.Text("label_color_from") == "text") cfg.label = cfg.text;
+  if (f.Text("comment_color_from") == "text") cfg.comment = cfg.text;
+
+  // 发光：选中跟随平时，序号、注释、标记跟随同状态的候选文字，箭头没设就是不发光。颜色写 none 是明确不要
+  struct Glow { std::string color; float size = 0.0f, strength = -1.0f; };
+  const auto glow = [&](const std::string& name, const Glow& from) {
+    const std::string hex = f.Text(name + "_glow_color");
+    if (hex == "none") return Glow{};
+    const float size = num(name + "_glow_size"), strength = num(name + "_glow_strength");
+    return Glow{hex.empty() ? from.color : hex, size > 0.0f ? size : from.size, strength >= 0.0f ? strength : from.strength};
+  };
+  const auto set_glow = [&](GlowText text, const Glow& normal, const Glow& active) {
+    const Glow* both[] = {&normal, &active};
+    for (size_t i = 0; i < 2; ++i) {
+      TextGlow& to = cfg.glows[static_cast<size_t>(text)][i];
+      to.on = ParseHexColor(both[i]->color, to.color);
+      if (both[i]->size > 0.0f) to.size = both[i]->size;
+      if (both[i]->strength >= 0.0f) to.strength = both[i]->strength;
+    }
+  };
+  const Glow text_glow = glow("text", {}), lit_glow = glow("highlight_text", text_glow);
+  set_glow(GlowText::kText, text_glow, lit_glow);
+  set_glow(GlowText::kLabel, glow("label", text_glow), glow("highlight_label", lit_glow));
+  set_glow(GlowText::kComment, glow("comment", text_glow), glow("highlight_comment", lit_glow));
+  set_glow(GlowText::kMarker, glow("marker", text_glow), glow("highlight_marker", lit_glow));
+  set_glow(GlowText::kPager, glow("pager", {}), glow("disabled_pager", {}));
   using suzu::render::TextRole;
   for (const auto& [role, key] : {std::pair{TextRole::kLabel, "label_font_family"}, {TextRole::kComment, "comment_font_family"},
                                   {TextRole::kPreedit, "preedit_font_family"}, {TextRole::kAiBadge, "ai_badge_font_family"},

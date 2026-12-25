@@ -54,6 +54,10 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     /// <summary>字段下方的只读说明（“快捷键”页用）。</summary>
     public IReadOnlyList<ShortcutRefGroup> ReferenceGroups { get; init; } = Array.Empty<ShortcutRefGroup>();
     public bool HasReference => ReferenceGroups.Count > 0;
+
+    /// <summary>“英文状态”一组，只在“输入功能”页有。</summary>
+    public InputPrefs? English { get; init; }
+    public bool HasEnglish => English != null;
     public bool ShowAiHeader => !SafeOnly;
 
     /// <summary>改动后等多久再保存。连续点数值框时只在停下后保存一次。</summary>

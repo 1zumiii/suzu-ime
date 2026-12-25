@@ -61,7 +61,7 @@
             </Grid>
         </Border>
 
-        <!-- 图层：左栏是候选框、场景、装饰，右栏是选中那一组的子元素 -->
+        <!-- 图层：左栏是候选框、候选词、翻页、场景、装饰，右栏是选中那一组的子元素 -->
         <Grid x:Name="StructureView" Grid.Row="1">
             <Grid.Resources>
                 <Style x:Key="LayerRowStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
@@ -110,7 +110,7 @@
                       ItemContainerStyle="{StaticResource LayerRowStyle}" ItemTemplate="{StaticResource LayerRowTemplate}"
                       ItemsSource="{x:Bind ViewModel.GroupItems, Mode=OneWay}"
                       SelectedIndex="{x:Bind ViewModel.SelectedChildIndex, Mode=TwoWay}" />
-            <TextBlock Grid.Column="1" Text="可以添加灯光、光环或 3D 模型。" Margin="16" HorizontalAlignment="Center" VerticalAlignment="Center"
+            <TextBlock Grid.Column="1" Text="可添加灯光、光环或 3D 模型。" Margin="16" HorizontalAlignment="Center" VerticalAlignment="Center"
                        Style="{StaticResource CardDescriptionStyle}"
                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.GroupIsEmpty), Mode=OneWay}" />
         </Grid>
@@ -278,6 +278,11 @@
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
                 </StackPanel>
+
+                <ui:SettingRow Title="根据系统状态减少动画"
+                               Description="系统启用节电模式或关闭“动画效果”时，候选框将停止播放动画，画布预览不受影响。">
+                    <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.MotionFollowsSystem, Mode=TwoWay}" />
+                </ui:SettingRow>
             </StackPanel>
         </ScrollViewer>
     </Grid>

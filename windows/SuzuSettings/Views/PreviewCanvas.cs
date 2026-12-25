@@ -87,7 +87,7 @@ public sealed class PreviewCanvas : UserControl
     // 预览图在画布上的位置：左上角，和每像素多少 DIP
     private double _left, _top, _unit = 1;
 
-    private CanvasTarget? _hover;
+    private (CanvasTarget Target, bool? State)? _hover;
     private Point _lastClick = new(-100, -100);
     private bool _dragging;      // 正在拖部件或挂件
     private bool _panning;       // 按住了，移动就平移画布
@@ -158,6 +158,15 @@ public sealed class PreviewCanvas : UserControl
     {
         Arrange();       // 先用手头的图拉伸，跟得上手
         QueueRender();   // 再按新的大小重新出图
+    }
+
+    private int _highlighted;
+
+    /// <summary>选中示例里的下一个候选，把切换动画播一遍。</summary>
+    public void NextCandidate()
+    {
+        _highlighted = (_highlighted + 1) % Math.Max(1, ViewModel?.EffectivePageSize ?? 1);
+        QueueRender();
     }
 
     /// <summary>画布底色：0 跟随系统，1 浅色，2 深色。</summary>
@@ -280,13 +289,14 @@ public sealed class PreviewCanvas : UserControl
         {
             case nameof(AppearanceViewModel.SelectedElementIndex) or nameof(AppearanceViewModel.PartColor)
                 or nameof(AppearanceViewModel.PartShown) or nameof(AppearanceViewModel.PartName)
-                or nameof(AppearanceViewModel.MaterialIndex):
+                or nameof(AppearanceViewModel.MaterialIndex) or nameof(AppearanceViewModel.NodeState):
                 DrawMarks();
                 return;
             // 只影响属性栏和结构列表；部件真的改了会另外通知 SceneDraft
             case nameof(AppearanceViewModel.SelectedElement) or nameof(AppearanceViewModel.Structure) or nameof(AppearanceViewModel.ElementNames)
                 or nameof(AppearanceViewModel.StructureGroups) or nameof(AppearanceViewModel.GroupItems) or nameof(AppearanceViewModel.GroupIsEmpty) or nameof(AppearanceViewModel.CanReorderItems)
-                or nameof(AppearanceViewModel.SelectedGroupIndex) or nameof(AppearanceViewModel.SelectedChildIndex):
+                or nameof(AppearanceViewModel.SelectedGroupIndex) or nameof(AppearanceViewModel.SelectedChildIndex)
+                or nameof(AppearanceViewModel.ItemActive) or nameof(AppearanceViewModel.PagerDisabled) or nameof(AppearanceViewModel.Border) or nameof(AppearanceViewModel.ElementFields):
             case { } name when name.StartsWith("Part", StringComparison.Ordinal):
                 return;
         }
@@ -348,7 +358,7 @@ public sealed class PreviewCanvas : UserControl
         double scale = Math.Max(0.1, (XamlRoot?.RasterizationScale ?? 1.0) * _view.RenderScale);
         uint dpi = (uint)Math.Max(96, Math.Round(96.0 * scale));
         string json = JsonSerializer.Serialize(AppearanceFormat.ToFlat(vm.ToSettings()));
-        var request = new NativePreviewRequest(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, vm.SceneDraft);
+        var request = new NativePreviewRequest(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, vm.SceneDraft, _highlighted);
         byte[]? spare = _spare;
         _spare = null;
         _rendering = true;
@@ -394,7 +404,9 @@ public sealed class PreviewCanvas : UserControl
         if (firstFrame) _image.Opacity = 1;
 
         var panel = new CanvasPanel(_frame.PanelX, _frame.PanelY, _frame.PanelWidth, _frame.PanelHeight, _frame.Dpi / 96.0);
-        List<CanvasRegion> regions = CanvasHit.Compose(_frame.Regions, panel, vm.Decor,
+        // 场景里没有卡片时，点候选的空白处仍然算点到背景；场景不画背景图片
+        List<CanvasRegion> native = _frame.Regions.Where(r => r.Element != CanvasElement.Card || vm.HasItemBoard).Concat(vm.FrameBars(panel)).ToList();
+        List<CanvasRegion> regions = CanvasHit.Compose(native, panel, vm.SceneActive && !vm.SceneFailed ? vm.Decor with { BackgroundPath = "" } : vm.Decor,
             _frame.Parts.Select(p => p with { Sparse = vm.IsSparsePart(p.Id) }).ToList());
         // 动画逐帧重画时位置通常不变，不必重排
         if (panel != _panel || !regions.SequenceEqual(_composed) || _image.Width != _frame.FullWidth * _unit)
@@ -473,8 +485,9 @@ public sealed class PreviewCanvas : UserControl
                 if (r.IsLight) AddLight(r, vm.PartColorOf(r.Part.Id));
             }
         }
-        if (_hover is { } hover && hover != vm.Selected) Outline(hover, selected: false);
-        Outline(vm.Selected, selected: true);
+        bool? now = vm.NodeState;
+        if (_hover is { } hover && (hover.Target != vm.Selected || (hover.State != null && hover.State != now))) Outline(hover.Target, hover.State, selected: false);
+        Outline(vm.Selected, now, selected: true);
     }
 
     private bool LightsVisible => ViewModel?.SelectedElement is CanvasElement.Scene or CanvasElement.ScenePart;
@@ -496,13 +509,14 @@ public sealed class PreviewCanvas : UserControl
         _marks.Children.Add(mark);
     }
 
-    private void Outline(CanvasTarget target, bool selected)
+    /// <summary>只框正在调的那种状态。</summary>
+    private void Outline(CanvasTarget target, bool? state, bool selected)
     {
         Brush accent = ThemeBrushes.Get("AccentFillColorDefaultBrush", ThemeBrushes.ThemeOf(this));
         double opacity = selected ? 0.88 : 0.52;
         foreach (CanvasRegion r in _regions)
         {
-            if (r.Target == target) AddCornerBrackets(r, accent, selected ? 1.5 : 1.15, opacity);
+            if (r.Target == target && (r.State == null || state == null || r.State == state)) AddCornerBrackets(r, accent, selected ? 1.5 : 1.15, opacity);
         }
     }
 
@@ -512,8 +526,8 @@ public sealed class PreviewCanvas : UserControl
         double pad = r.Element switch
         {
             CanvasElement.Panel or CanvasElement.Background => 7,
-            CanvasElement.Highlight => 4,
-            _ => 2.5,   // 文字之间挨得近
+            CanvasElement.Highlight or CanvasElement.Card => 4,
+            _ => 3,   // 文字之间挨得近
         };
         double w = r.W * _unit + pad * 2, h = r.H * _unit + pad * 2;
         double shortSide = Math.Min(w, h);
@@ -564,6 +578,12 @@ public sealed class PreviewCanvas : UserControl
             hits.Add(new(CanvasElement.Scene));
         if (hits.Count == 0) hits.Add(new(CanvasElement.Overall));
         return hits;
+    }
+
+    private bool? StateAt(Point p, CanvasTarget target)
+    {
+        Point px = ToPixels(p);
+        return CanvasHit.State(_regions, px.X, px.Y, target, 3 / _unit);
     }
 
     private bool CanDrag(CanvasTarget t) => t.Element switch
@@ -629,9 +649,9 @@ public sealed class PreviewCanvas : UserControl
             BeginDrag(vm.Selected, p, e);
             return;
         }
-        vm.Select(next);
+        vm.Select(next, StateAt(p, next));
         // 垫在后面的光晕比候选框还大，文字占满了候选框：第一下只选中，免得想平移画布却拖走了它
-        if (!samePlace && CanDrag(next) && !AppearanceViewModel.CanOffset(next.Element) && !_regions.Any(r => r.Target == next && r.Part.Behind)) BeginDrag(next, p, e);
+        if (!samePlace && CanDrag(next) && !AppearanceViewModel.CanOffset(next.Element) && !_regions.Any(r => r.Target == next && r.Part.Behind && r.Part.Id.Kind == ScenePartKind.Halo)) BeginDrag(next, p, e);
         else BeginPan(p, e);   // 拖不动的地方，拖动就是平移画布
     }
 
@@ -641,7 +661,8 @@ public sealed class PreviewCanvas : UserControl
         if (ViewModel is not { } vm || _frame is null || _dragging || _panning) return;
         Point p = e.GetPosition(_stage);
         List<CanvasTarget> hits = HitsAt(p);
-        if (!hits.Contains(vm.Selected)) vm.Select(CanvasHit.Pick(hits, vm.Selected, false));
+        CanvasTarget target = hits.Contains(vm.Selected) ? vm.Selected : CanvasHit.Pick(hits, vm.Selected, false);
+        vm.Select(target, StateAt(p, target));
         e.Handled = true;
         Focus(FocusState.Pointer);
         LayerMenu.Create(vm, vm.Selected)?.ShowAt(_stage, p);
@@ -688,7 +709,8 @@ public sealed class PreviewCanvas : UserControl
         }
         if (!_dragging)
         {
-            SetHover(HitsAt(p)[0]);
+            CanvasTarget over = HitsAt(p)[0];
+            SetHover((over, StateAt(p, over)));
             return;
         }
         if (Math.Abs(p.X - _lastClick.X) < 4 && Math.Abs(p.Y - _lastClick.Y) < 4) return;   // 手抖不算拖
@@ -728,7 +750,7 @@ public sealed class PreviewCanvas : UserControl
         CanvasTarget? click = _clickTarget;
         _stage.ReleasePointerCapture(e.Pointer);
         EndDrag();
-        if (click is { } target) ViewModel?.Select(target);
+        if (click is { } target) ViewModel?.Select(target, StateAt(_lastClick, target));
         e.Handled = true;
     }
 
@@ -744,11 +766,11 @@ public sealed class PreviewCanvas : UserControl
         Arrange();
     }
 
-    private void SetHover(CanvasTarget? target)
+    private void SetHover((CanvasTarget Target, bool? State)? over)
     {
-        if (target == _hover) return;
-        _hover = target;
-        ProtectedCursor = InputSystemCursor.Create(target?.Element switch
+        if (over == _hover) return;
+        _hover = over;
+        ProtectedCursor = InputSystemCursor.Create(over?.Target.Element switch
         {
             CanvasElement.Widget or CanvasElement.ScenePart => InputSystemCursorShape.SizeAll,
             null or CanvasElement.Overall => InputSystemCursorShape.Arrow,

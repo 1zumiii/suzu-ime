@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -407,6 +408,7 @@ protocol::ErrorCode CoreBridge::DestroySession(uint64_t session_id) {
     api_->session_destroy(it->second);
   }
   sessions_.erase(it);
+  session_apps_.erase(session_id);
   if (last_active_session_id_ == session_id) {
     last_active_session_id_ = sessions_.empty() ? 0 : sessions_.begin()->first;
   }
@@ -424,6 +426,9 @@ protocol::ErrorCode CoreBridge::ActivateSession(
     return protocol::ErrorCode::kSessionNotFound;
   }
   last_active_session_id_ = req.session_id;
+  session_apps_[req.session_id] = req.app_id;
+  LoadEnglishPrefs();
+  RevertEnglishIfIdle();
   SuzuHostInfo host;
   SUZU_STRUCT_INIT(SuzuHostInfo, host);
   host.app_id = req.app_id.c_str();
@@ -436,6 +441,7 @@ protocol::ErrorCode CoreBridge::ActivateSession(
   }
   ConvertSnapshot(snap, req.session_id, req.focus_gen, 0, out_snap);
   api_->snapshot_release(snap);
+  NoteEnglish(req.session_id, false, out_snap);
   return protocol::ErrorCode::kOk;
 }
 
@@ -492,6 +498,8 @@ protocol::ErrorCode CoreBridge::ProcessKey(
     return protocol::ErrorCode::kSessionNotFound;
   }
   last_active_session_id_ = req.session_id;
+  RevertEnglishIfIdle();  // 先切回中文，再处理这个键
+  english_idle_.KeyAt(clock_());
   ApplyHostEdit(it->second, req.host_edit);
   const SuzuSnapshot* snap = nullptr;
   stale_token_ = 0;  // 编码要变了，之前的补排作废
@@ -525,6 +533,7 @@ protocol::ErrorCode CoreBridge::ProcessKey(
       if (cleared) api_->snapshot_release(cleared);
     }
   }
+  NoteEnglish(req.session_id, true, out_snap);
   return protocol::ErrorCode::kOk;
 }
 
@@ -539,6 +548,10 @@ protocol::ErrorCode CoreBridge::Command(const protocol::CommandRequest& req,
   }
   last_active_session_id_ = req.session_id;
   ApplyHostEdit(it->second, req.host_edit);
+  if (req.command == protocol::kCmdEnglishKey || req.command == protocol::kCmdFocusHint) {
+    EnglishCommand(req, it->second, out_snap);
+    return protocol::ErrorCode::kOk;
+  }
   int32_t arg = req.arg;
   if (req.command == SUZU_CMD_REFRESH && arg == 0) {
     arg = stale_token_.exchange(0);
@@ -562,6 +575,7 @@ protocol::ErrorCode CoreBridge::Command(const protocol::CommandRequest& req,
   }
   ConvertSnapshot(snap, req.session_id, req.focus_gen, req.key_seq, out_snap);
   api_->snapshot_release(snap);
+  NoteEnglish(req.session_id, true, out_snap);
   return protocol::ErrorCode::kOk;
 }
 
@@ -618,20 +632,93 @@ bool CoreBridge::ReadActiveOption(const char* option, bool& out_value) const {
 }
 
 bool CoreBridge::ToggleOptionAllSessions(const char* option) {
+  bool cur = false;
+  ReadActiveOption(option, cur);
+  if (!SetOptionAllSessions(option, !cur)) return false;
+  if (std::strcmp(option, "ascii_mode") == 0) {
+    protocol::SnapshotResponse now;
+    now.ascii_mode = !cur;
+    NoteEnglish(last_active_session_id_, true, now);
+  }
+  return true;
+}
+
+bool CoreBridge::SetOptionAllSessions(const char* option, bool value) {
   if (core_ == nullptr || api_ == nullptr || api_->session_set_option == nullptr ||
       option == nullptr || sessions_.empty()) {
     return false;
   }
-  bool cur = false;
-  ReadActiveOption(option, cur);
-  const bool next = !cur;
   for (auto& kv : sessions_) {
     if (kv.second == nullptr) continue;
     const SuzuSnapshot* snap = nullptr;
-    api_->session_set_option(kv.second, option, next, &snap);
+    api_->session_set_option(kv.second, option, value, &snap);
     if (snap) api_->snapshot_release(snap);
   }
   return true;
+}
+
+uint64_t CoreBridge::TickNow() noexcept { return GetTickCount64(); }
+
+void CoreBridge::SetEnglishPrefsPath(const std::wstring& path) {
+  english_path_ = path;
+  LoadEnglishPrefs();
+}
+
+void CoreBridge::LoadEnglishPrefs() {
+  if (english_path_.empty()) return;
+  WIN32_FILE_ATTRIBUTE_DATA info{};
+  uint64_t stamp = 0;
+  if (GetFileAttributesExW(english_path_.c_str(), GetFileExInfoStandard, &info)) {
+    stamp = (static_cast<uint64_t>(info.ftLastWriteTime.dwHighDateTime) << 32) | info.ftLastWriteTime.dwLowDateTime;
+  }
+  if (stamp == english_stamp_) return;
+  english_stamp_ = stamp;
+  // 没有文件、读不到或内容有误都按关闭处理
+  english_prefs_ = {};
+  std::ifstream file(std::filesystem::path(english_path_), std::ios::binary);
+  const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  english_prefs_ = ParseEnglishPrefs(text);
+  english_idle_.SetEnabled(english_prefs_.idle_revert, clock_());
+  english_due_ = english_idle_.DueAt();
+}
+
+void CoreBridge::RevertEnglishIfIdle() {
+  const uint64_t now = clock_();
+  if (!english_idle_.Expired(now)) return;
+  LoadEnglishPrefs();  // 这期间可能已经关掉
+  if (!english_idle_.Expired(now)) return;
+  SetOptionAllSessions("ascii_mode", false);
+  protocol::SnapshotResponse chinese;
+  NoteEnglish(last_active_session_id_, true, chinese);
+}
+
+void CoreBridge::NoteEnglish(uint64_t session_id, bool switched, protocol::SnapshotResponse& snap) {
+  const uint64_t now = clock_();
+  if (switched && snap.ascii_mode != english_ascii_) focus_hint_.Switched(session_apps_[session_id], snap.ascii_mode, now);
+  english_ascii_ = snap.ascii_mode;
+  english_idle_.Update(snap.ascii_mode, now);
+  english_due_ = english_idle_.DueAt();
+  snap.english_focus_hint = english_prefs_.focus_hint;
+  snap.english_idle_revert = english_prefs_.idle_revert;
+}
+
+void CoreBridge::EnglishCommand(const protocol::CommandRequest& req, SuzuSession* session,
+                                protocol::SnapshotResponse& out) {
+  RevertEnglishIfIdle();
+  const uint64_t now = clock_();
+  out = protocol::SnapshotResponse{};
+  out.session_id = req.session_id;
+  out.focus_gen = req.focus_gen;
+  out.key_seq = req.key_seq;
+  if (api_->session_get_option != nullptr) (void)api_->session_get_option(session, "ascii_mode", &out.ascii_mode);
+  if (req.command == protocol::kCmdEnglishKey) {
+    const uint64_t ago = req.arg > 0 ? static_cast<uint64_t>(req.arg) : 0;
+    english_idle_.KeyAt(now > ago ? now - ago : now);
+  } else {
+    LoadEnglishPrefs();
+    out.handled = english_prefs_.focus_hint && focus_hint_.Claim(session_apps_[req.session_id], out.ascii_mode, now);
+  }
+  NoteEnglish(req.session_id, false, out);
 }
 
 }  // namespace suzu::win::server

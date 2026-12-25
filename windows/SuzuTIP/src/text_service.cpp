@@ -522,6 +522,8 @@ void TextService::UnadviseSinks() {
   CancelSwap();
   StopContextTimer();
   StopRefreshTimer();
+  StopHintTimer();
+  StopEnglishTimer();
   UnadviseLayoutSink();
   if (thread_mgr_ == nullptr) return;
 
@@ -587,6 +589,9 @@ KeyStateInput TextService::BuildKeyStateForEvent(WPARAM wparam,
 
 void TextService::ResetInputState() {
   CancelSwap();
+  StopHintTimer();
+  StopEnglishTimer();
+  english_key_ms_ = 0;
   candidate_window_.Hide();
   key_flow_.Reset((GetKeyState(VK_SHIFT) & 0x8000) != 0);
 }
@@ -619,6 +624,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
   if (eaten == nullptr) return E_POINTER;
   *eaten = FALSE;
   SUZU_KEY_TRACE("TestKeyDown");
+  StopHintTimer();  // 已经开始按键，不用再提示
   try {
     if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
       SUZU_DIAG_GATE(!host_caps_.can_connect_desktop_pipe ? "no_pipe" : DiagDisabledReason(context));
@@ -651,6 +657,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
     // 并在判断前把中英文镜像校正到服务端当前状态。
     if (!KeyFlow::IsModifierKey(ks.vk)) {
       RestoreServerSession(context, /*may_edit=*/false);
+      NoteEnglishKey();
     }
     const TranslatedKey tk =
         TranslateVirtualKeyWithLayout(ks, ScanCodeOf(lparam), nullptr);
@@ -699,6 +706,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
   if (eaten == nullptr) return E_POINTER;
   *eaten = FALSE;
   SUZU_KEY_TRACE("KeyDown");
+  StopHintTimer();
   try {
     if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
       SUZU_DIAG_GATE(!host_caps_.can_connect_desktop_pipe ? "no_pipe" : DiagDisabledReason(context));
@@ -728,6 +736,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
     }
     if (!KeyFlow::IsModifierKey(ks.vk)) {
       RestoreServerSession(context, /*may_edit=*/true);
+      NoteEnglishKey();
     }
     const TranslatedKey tk =
         TranslateVirtualKeyWithLayout(ks, ScanCodeOf(lparam), nullptr);
@@ -1042,6 +1051,7 @@ bool TextService::SendCapsLock(ITfContext* context, int32_t modifiers) {
 bool TextService::SendShiftTap(ITfContext* context, const KeyStateInput& ks) {
   // 服务刚重启时先校正镜像，下面的“模式是否变了”才按真实状态比较。
   RestoreServerSession(context, /*may_edit=*/true);
+  NoteEnglishKey();
   const int32_t keysym = ks.vk == VK_RSHIFT ? 0xFFE2 : 0xFFE1;
   protocol::SnapshotResponse press;
   if (!ipc_client_.ProcessKey(keysym, 0, press)) {
@@ -1175,6 +1185,9 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
       key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
       if (!secure && read_ok) {
         ipc_client_.SetHostContext(kContextSourceTsf, false, before);
+      }
+      if (!secure && snap.ascii_mode && ipc_client_.english_focus_hint()) {
+        StartHintTimer();
       }
     }
     context->Release();
@@ -1753,6 +1766,24 @@ void CALLBACK ContextTimerProc(HWND, UINT, UINT_PTR, DWORD) {
   if (t_ctx_owner != nullptr) t_ctx_owner->OnContextTimer();
 }
 
+// 英文按键隔这么久没报过，就在处理这个键之前先问一次服务；否则等一秒合成一次报
+constexpr ULONGLONG kEnglishAskMs = 5000;
+constexpr UINT kEnglishReportMs = 1000;
+// 有的应用换焦点时会连着换几次，等它停下来
+constexpr UINT kHintSettleMs = 250;
+
+thread_local TextService* t_english_owner = nullptr;
+
+void CALLBACK EnglishTimerProc(HWND, UINT, UINT_PTR, DWORD) {
+  if (t_english_owner != nullptr) t_english_owner->OnEnglishTimer();
+}
+
+thread_local TextService* t_hint_owner = nullptr;
+
+void CALLBACK HintTimerProc(HWND, UINT, UINT_PTR, DWORD) {
+  if (t_hint_owner != nullptr) t_hint_owner->OnHintTimer();
+}
+
 thread_local TextService* t_refresh_owner = nullptr;
 
 void CALLBACK RefreshTimerProc(HWND, UINT, UINT_PTR, DWORD) {
@@ -1897,6 +1928,89 @@ void TextService::ResetHostTracking() noexcept {
   noted_vk_ = 0;
   noted_lparam_ = 0;
   noted_time_ = 0;
+}
+
+void TextService::NoteEnglishKey() {
+  if (!ipc_client_.english_idle_revert() || !key_flow_.ascii_mode() || key_flow_.composing() ||
+      composition_ != nullptr || !ipc_client_.IsConnected()) {
+    return;
+  }
+  const ULONGLONG now = GetTickCount64();
+  const bool ask = now - english_key_ms_ >= kEnglishAskMs;
+  english_key_ms_ = now;
+  if (ask) {
+    StopEnglishTimer();
+    protocol::SnapshotResponse snap;
+    if (ipc_client_.NoteEnglishKey(0, snap)) key_flow_.OnSnapshot(false, snap.ascii_mode);
+  } else if (english_timer_ == 0) {
+    t_english_owner = this;
+    english_timer_ = SetTimer(nullptr, 0, kEnglishReportMs, EnglishTimerProc);
+  }
+}
+
+void TextService::OnEnglishTimer() {
+  try {
+    StopEnglishTimer();
+    if (key_flow_.composing() || composition_ != nullptr || !key_flow_.ascii_mode()) return;
+    protocol::SnapshotResponse snap;
+    if (ipc_client_.NoteEnglishKey(static_cast<uint32_t>(GetTickCount64() - english_key_ms_), snap)) {
+      key_flow_.OnSnapshot(false, snap.ascii_mode);
+    }
+  } catch (...) {
+  }
+}
+
+void TextService::StopEnglishTimer() noexcept {
+  if (english_timer_ != 0) {
+    KillTimer(nullptr, english_timer_);
+    english_timer_ = 0;
+  }
+  if (t_english_owner == this) t_english_owner = nullptr;
+}
+
+void TextService::StartHintTimer() noexcept {
+  StopHintTimer();
+  t_hint_owner = this;
+  hint_timer_ = SetTimer(nullptr, 0, kHintSettleMs, HintTimerProc);
+}
+
+void TextService::StopHintTimer() noexcept {
+  if (hint_timer_ != 0) {
+    KillTimer(nullptr, hint_timer_);
+    hint_timer_ = 0;
+  }
+  if (t_hint_owner == this) t_hint_owner = nullptr;
+}
+
+void TextService::OnHintTimer() {
+  try {
+    StopHintTimer();
+    if (thread_mgr_ == nullptr || !host_caps_.can_show_floating_window || !key_flow_.ascii_mode() ||
+        IsComposingForSwap() || candidate_window_.Showing()) {
+      return;
+    }
+    ITfDocumentMgr* dim = nullptr;
+    if (FAILED(thread_mgr_->GetFocus(&dim)) || dim == nullptr) return;
+    ITfContext* context = nullptr;
+    const HRESULT hr = dim->GetTop(&context);
+    dim->Release();
+    if (FAILED(hr) || context == nullptr) return;
+    // 不能打字的地方、密码框不提示；光标位置不可用时也不提示，不退到窗口中央
+    TF_STATUS status{};
+    const bool read_only = SUCCEEDED(context->GetStatus(&status)) && (status.dwDynamicFlags & TF_SD_READONLY) != 0;
+    RECT anchor{};
+    RECT host{};
+    const bool ready = !read_only && !IsKeyboardDisabled(context) && !IsSecureFocus(context) &&
+                       (QueryCaretAnchor(context, anchor) || FallbackCaretRect(anchor)) &&
+                       HostWindowRect(host) && IsUsableToastAnchor(anchor, host);
+    context->Release();
+    if (!ready) return;
+    protocol::SnapshotResponse snap;
+    if (!ipc_client_.ClaimFocusHint(snap)) return;
+    key_flow_.OnSnapshot(false, snap.ascii_mode);
+    if (snap.handled) candidate_window_.ShowModeToast(/*ascii_mode=*/true, anchor, /*has_anchor=*/true);
+  } catch (...) {
+  }
 }
 
 void TextService::StartRefreshTimer() noexcept {

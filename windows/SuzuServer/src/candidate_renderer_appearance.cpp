@@ -80,6 +80,20 @@ void CandidateRenderer::ReloadAppearanceIfNeeded() {
   skin_.BeginSync(appearance_, user_dir_, hwnd_, kMsgSkinReady);
 }
 
+namespace {
+
+// 用户在绘境里选了“根据系统状态减少动画”，并且系统关了“动画效果”或正在节电。默认不跟随，免得以为主题坏了；
+// 开关是用户目录里的一个标记文件，与 Mac 相同，换主题不受影响。
+bool HoldsStill(const std::wstring& user_dir) {
+  if (user_dir.empty() || GetFileAttributesW((user_dir + L"\\motion_follow_system.enabled").c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+  BOOL animate = TRUE;
+  if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) && !animate) return true;
+  SYSTEM_POWER_STATUS power{};
+  return GetSystemPowerStatus(&power) && power.SystemStatusFlag == 1;
+}
+
+}  // namespace
+
 void CandidateRenderer::SyncScene(const std::wstring& user_dir) {
   const SceneLibrary::Result r = shared_->scenes.Load(user_dir, appearance_.scene_theme);
   scene_failed_ = r.failed;
@@ -101,14 +115,17 @@ void CandidateRenderer::SyncScene(const std::wstring& user_dir) {
     theme->Adjust(adjust);
     scene_ = std::move(theme);
   }
+  if (scene_canvas_ != nullptr && scene_source_ != r.theme) scene_canvas_->motion.Reset();
   scene_source_ = r.theme;
   scene_adjust_ = adjust;
   if (scene_ != nullptr && scene_canvas_ == nullptr) scene_canvas_ = shared_->scenes.Borrow();
   if (scene_ == nullptr) scene_canvas_.reset();
+  reduced_motion_ = HoldsStill(user_dir);
 }
 
 void CandidateRenderer::ApplyScene(suzu::render::Appearance& ap) const {
   if (scene_ == nullptr) return;
+  scene_->ApplyLayout(ap);
   ApplySceneColors(ap.palette);
   // 极简模板拿高亮底色写选中文字；普通皮肤的这个颜色在场景底板上不保证看得清
   ap.palette.hl_bg = ap.palette.text;
@@ -149,6 +166,8 @@ void CandidateRenderer::UpdateCanvas() {
   skin::RectF canvas = panel;
   const bool scene = scene_ != nullptr;
   canvas_clipped_ = false;
+  text_dirty_ = true;
+  suzu::render::RectF solid{};
   sys_shadow_ = !scene && ap.shadow_mode == ShadowMode::kSystem
                     ? static_cast<int>(std::ceil(kShadowSize * s))
                     : 0;
@@ -163,6 +182,11 @@ void CandidateRenderer::UpdateCanvas() {
       const float l = -static_cast<float>(f.origin_x + dl.panel_x);
       const float t = -static_cast<float>(f.origin_y + dl.panel_y);
       canvas = skin::Union(canvas, skin::RectF{l, t, l + f.scene.width, t + f.scene.height});
+      solid = f.scene.pixel != nullptr ? f.scene.pixel->solid : f.solid;
+      if (!solid.Empty()) {
+        const float px = static_cast<float>(dl.panel_x), py = static_cast<float>(dl.panel_y);
+        solid = {solid.left - px, solid.top - py, solid.right - px, solid.bottom - py};
+      }
     }
   } else if (ap.shadow_mode == ShadowMode::kCustom && (ap.shadow.color & 0xFF) != 0) {
     canvas = skin::Union(canvas, skin::ShadowExtent(panel, ap.shadow.radius * s,
@@ -183,25 +207,39 @@ void CandidateRenderer::UpdateCanvas() {
   margin_top_ = m.top;
   margin_right_ = m.right;
   margin_bottom_ = m.bottom;
+  reach_ = {};
+  if (!solid.Empty()) {
+    reach_ = {std::min(margin(-solid.left), m.left), std::min(margin(-solid.top), m.top),
+              std::min(margin(solid.right - w), m.right), std::min(margin(solid.bottom - h), m.bottom)};
+  }
+}
+
+void CandidateRenderer::SetPreviewTime(double seconds, bool restart) {
+  preview_time_ = seconds;
+  if (restart && scene_canvas_ != nullptr) scene_canvas_ = std::make_unique<SceneCanvas>();
 }
 
 double CandidateRenderer::AnimationElapsed() const noexcept {
-  return static_cast<double>(GetTickCount64() - anim_epoch_ms_) / 1000.0;
+  if (preview_time_ >= 0.0) return preview_time_;
+  if (reduced_motion_) return 0.0;
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - anim_epoch_).count();
 }
 
 void CandidateRenderer::UpdateAnimationTimer() {
   if (hwnd_ == nullptr) return;
   UINT ms = 0;
-  if (visible_ && LiveBackdrop()) {
-    // 会动的场景，约 32 fps，隐藏即停。系统定时器按 15.6 ms 取整，取两格；
+  if (visible_ && (settling_ || LiveBackdrop())) {
+    // 会动的场景约 32 fps，换选时约 60 fps，隐藏即停。系统定时器按 15.6 ms 取整，取两格或一格；
     // 已在走就不重设：每帧画完再重新计时会多等一格，掉到 20 fps
-    if (anim_live_) return;
-    SetTimer(hwnd_, kAnimTimerId, 30, nullptr);
-    anim_timer_ = anim_live_ = true;
+    const UINT every = settling_ ? 15 : 30;
+    if (anim_ms_ == every) return;
+    SetTimer(hwnd_, kAnimTimerId, every, nullptr);
+    anim_timer_ = true;
+    anim_ms_ = every;
     return;
   }
-  anim_live_ = false;
-  if (appearance_.decorations_enabled && visible_) {
+  anim_ms_ = 0;
+  if (appearance_.decorations_enabled && visible_ && !reduced_motion_) {
     const bool widget = has_rows_ && !toast_mode_ && skin_.HasWidget();
     ms = skin_.NextFrameDelayMs(appearance_, widget, AnimationElapsed(), scale_);
   }
@@ -231,7 +269,7 @@ bool CandidateRenderer::HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LP
   if (msg == WM_TIMER && wparam == kAnimTimerId) {
     if (visible_) {
       const double elapsed = AnimationElapsed();
-      const bool live_backdrop = LiveBackdrop();
+      const bool live_backdrop = LiveBackdrop() || settling_;
       const int cur_scroll =
           skin_.ScrollPixelOffset(appearance_, static_cast<float>(width_),
                                   static_cast<float>(height_), elapsed, scale_);
@@ -244,7 +282,8 @@ bool CandidateRenderer::HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LP
       UpdateAnimationTimer();
     } else {
       KillTimer(hwnd, kAnimTimerId);
-      anim_timer_ = anim_live_ = false;
+      anim_timer_ = false;
+      anim_ms_ = 0;
     }
     result = 0;
     return true;

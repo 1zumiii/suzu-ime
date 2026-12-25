@@ -28,6 +28,10 @@
     <!-- 新用户的默认外观（方寸画廊的奶油画室），见 assets/default-theme/README.md -->
     <Content Include="..\..\assets\default-theme\cream-studio.zip" Link="DefaultTheme\cream-studio.zip" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\assets\default-theme\cream-studio.json" Link="DefaultTheme\cream-studio.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 主题 MCP 的说明（ThemeGuide），与渲染核心、共享编辑核心和 Mac 用同一份文件 -->
+    <Content Include="..\..\macos\SuzuSettings\Resources\theme-features.md" Link="Guide\theme-features.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\core\render\themes\README.md" Link="Guide\theme-format.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\core\render\src\appearance\README.md" Link="Guide\theme-edit.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

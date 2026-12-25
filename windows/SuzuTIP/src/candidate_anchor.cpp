@@ -61,4 +61,13 @@ UINT DpiForAnchor(const RECT& anchor) noexcept {
   if (screen != nullptr) ReleaseDC(nullptr, screen);
   return dpi >= 48 ? static_cast<UINT>(dpi) : 96;
 }
+POINT PlacePanel(const RECT& anchor, const RECT& work, int width, int height, const render::Reach& reach) noexcept {
+  const int w = reach.left + width + reach.right, h = reach.top + height + reach.bottom;
+  int x = anchor.left - reach.left, y = anchor.bottom + 4;
+  if (x + w > work.right) x = work.right - w;
+  if (x < work.left) x = work.left;
+  if (y + h > work.bottom) y = anchor.top - h - 4;
+  if (y < work.top) y = work.top;
+  return {x + reach.left, y + reach.top};
+}
 }

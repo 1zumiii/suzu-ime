@@ -44,15 +44,9 @@ public sealed partial class AppearanceViewModel
         OnPropertyChanged(nameof(ElementChanged));   // 属性栏按它刷新
         if (key is "scene_theme" or "scene_custom_colors") NotifyScene();
         if (key.StartsWith("border_", StringComparison.Ordinal))
-        {
             _panelStroke?.Refresh();
-            OnPropertyChanged(nameof(BorderSummary));
-        }
         else if (key.StartsWith("highlight_border_", StringComparison.Ordinal))
-        {
             _highlightStroke?.Refresh();
-            OnPropertyChanged(nameof(HighlightBorderSummary));
-        }
         if (key.StartsWith("frame_piece_", StringComparison.Ordinal))
         {
             NotifyPieces(cellsChanged: true);
@@ -84,7 +78,6 @@ public sealed partial class AppearanceViewModel
         OnPropertyChanged(nameof(SceneSummary));
         OnPropertyChanged(nameof(BackgroundSummary));
         OnPropertyChanged(nameof(WidgetSummary));
-        OnPropertyChanged(nameof(FrameSummary));
     }
 
     private static readonly Dictionary<string, string[]> KeyProperties = new()
@@ -94,23 +87,23 @@ public sealed partial class AppearanceViewModel
         ["scene_shadow"] = new[] { nameof(SceneShadowPercent) },
         ["scene_speed"] = new[] { nameof(SceneSpeedPercent) },
         ["border_color"] = new[] { nameof(BorderColor) },
-        ["border_width"] = new[] { nameof(BorderWidth), nameof(BorderSummary) },
-        ["border_per_side"] = new[] { nameof(BorderPerSide), nameof(BorderUniform), nameof(BorderSummary) },
-        ["border_segmented"] = new[] { nameof(BorderPerSide), nameof(BorderUniform), nameof(BorderSummary) },
+        ["border_width"] = new[] { nameof(BorderWidth) },
+        ["border_per_side"] = new[] { nameof(BorderPerSide), nameof(BorderUniform) },
+        ["border_segmented"] = new[] { nameof(BorderPerSide), nameof(BorderUniform) },
         ["highlight_border_color"] = new[] { nameof(HighlightBorderColor) },
         ["highlight_border_width"] = new[] { nameof(HighlightBorderWidth) },
         ["highlight_border_segmented"] = new[] { nameof(HighlightBorderUniform) },
-        ["border_top"] = new[] { nameof(BorderTop), nameof(BorderSummary) },
-        ["border_right"] = new[] { nameof(BorderRight), nameof(BorderSummary) },
-        ["border_bottom"] = new[] { nameof(BorderBottom), nameof(BorderSummary) },
-        ["border_left"] = new[] { nameof(BorderLeft), nameof(BorderSummary) },
-        ["shadow_mode"] = new[] { nameof(ShadowModeIndex), nameof(IsCustomShadow), nameof(ShadowSummary) },
+        ["border_top"] = new[] { nameof(BorderTop) },
+        ["border_right"] = new[] { nameof(BorderRight) },
+        ["border_bottom"] = new[] { nameof(BorderBottom) },
+        ["border_left"] = new[] { nameof(BorderLeft) },
+        ["shadow_mode"] = new[] { nameof(ShadowModeIndex), nameof(IsCustomShadow) },
         ["shadow_color"] = new[] { nameof(ShadowColor) },
         ["shadow_spread"] = new[] { nameof(ShadowSpread) },
         ["shadow_radius"] = new[] { nameof(ShadowRadius) },
         ["shadow_offset_x"] = new[] { nameof(ShadowOffsetX) },
         ["shadow_offset_y"] = new[] { nameof(ShadowOffsetY) },
-        ["highlight_shadow"] = new[] { nameof(HighlightShadow), nameof(HighlightShadowSummary) },
+        ["highlight_shadow"] = new[] { nameof(HighlightShadow) },
         ["highlight_shadow_color"] = new[] { nameof(HighlightShadowColor) },
         ["highlight_shadow_spread"] = new[] { nameof(HighlightShadowSpread) },
         ["highlight_shadow_radius"] = new[] { nameof(HighlightShadowRadius) },
@@ -124,6 +117,8 @@ public sealed partial class AppearanceViewModel
         ["font_weight"] = new[] { nameof(TextWeight), nameof(HighlightWeight), nameof(LabelWeight), nameof(PagerWeight) },
         ["highlight_font_weight"] = new[] { nameof(HighlightWeight) },
         ["label_font_weight"] = new[] { nameof(LabelWeight), nameof(PagerWeight) },
+        ["label_color_from"] = new[] { nameof(DisplayColors), nameof(PagerDisplayColor) },
+        ["comment_color_from"] = new[] { nameof(DisplayColors), nameof(SceneMarkerColor) },
         ["color_pager"] = new[] { nameof(PagerDisplayColor) },
         ["pager_font_weight"] = new[] { nameof(PagerWeight) },
         ["decorations_enabled"] = new[] { nameof(DecorationsEnabled), nameof(DecorationLocked), nameof(DecorationEditable) },
@@ -216,8 +211,6 @@ public sealed partial class AppearanceViewModel
     public string BackgroundSummary => SetSummary(T("background_image"));
 
     public string WidgetSummary => SetSummary(T("widget_image").Length > 0 ? T("widget_image") : T("widget_source"));
-
-    public string FrameSummary => IsFramePieces ? $"分块拼接，{PieceCount} / 8" : SetSummary(T("frame_image"));
 
     private static string SetSummary(string name) => name.Length == 0 ? "未设置" : "已设置";
 

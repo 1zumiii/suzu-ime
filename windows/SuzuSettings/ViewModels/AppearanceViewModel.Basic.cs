@@ -55,17 +55,9 @@ public sealed partial class AppearanceViewModel
         set => SetNumber("highlight_border_width", value);
     }
 
-    /// <summary>折叠起来的一组设置，标题右边写的现状。</summary>
-    public string BorderSummary => BorderPerSide ? BorderSides.Any(s => N(s) > 0) ? "四边不同" : Off : StrokeSummary(PlainParts("border"), BorderWidth);
-    public string HighlightBorderSummary => StrokeSummary(PlainParts("highlight_border"), HighlightBorderWidth);
-
-    private static string StrokeSummary(StrokeParts p, double width) =>
-        !p.Segmented ? Pixels(width) : p.Sides.Concat(p.Corners).Any(w => w > 0) ? "边角不同" : Off;
-    public string ShadowSummary => ShadowModeIndex switch { 0 => "系统默认", 1 => "自定义", _ => Off };
-    public string HighlightShadowSummary => HighlightShadow ? "有" : Off;
-
     private const string Off = "无";
-    private static string Pixels(double width) => width > 0 ? width.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " px" : Off;
+
+    /// <summary>折叠起来的一组设置，标题右边写的现状。</summary>
     private static string Listed(params (bool On, string Name)[] items) =>
         string.Join("、", items.Where(i => i.On).Select(i => i.Name)) is { Length: > 0 } text ? text : Off;
 

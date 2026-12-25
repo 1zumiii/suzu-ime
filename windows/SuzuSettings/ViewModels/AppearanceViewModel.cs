@@ -192,7 +192,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     /// <summary>色块显示的颜色：自定义时是自定义配色，否则是当前生效的内置配色。</summary>
     public AppearanceColors DisplayColors => OwnSceneColors() ?? UserColors;
 
-    private AppearanceColors UserColors => IsCustomTheme ? _customColors : BuiltinColors();
+    private AppearanceColors UserColors => WithFollowing(IsCustomTheme ? _customColors : BuiltinColors());
 
     private AppearanceColors BuiltinColors() => ResolvedDark() ? AppearanceColors.Dark : AppearanceColors.Light;
 
@@ -230,7 +230,10 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
             SetX(key, norm);
             return;
         }
-        AppearanceColors current = DisplayColors;
+        if (norm == GetColor(key)) return;
+        AdoptSceneColors();
+        if (key is "label" or "comment") SetX($"{key}_color_from", "own", save: false);
+        AppearanceColors current = IsCustomTheme ? _customColors : BuiltinColors();   // 跟随着的颜色不能写进自己的那份
         AppearanceColors next = key switch
         {
             "panel_bg" => current with { PanelBackground = norm },
@@ -241,8 +244,6 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
             "comment" => current with { Comment = norm },
             _ => current,
         };
-        if (next == current) return;
-        AdoptSceneColors();
         _customColors = next;
         if (!IsCustomTheme)
         {
@@ -446,6 +447,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         _loaded = true;
         if (CurrentLook() != _settled) ResetHistory();   // 切走再切回来，外观没变就保留撤销记录
         PruneModels();
+        Gallery?.CanvasLoaded();
     }
 
     /// <summary>把一份外观整体换进来（读取、开关装饰、导入外观包、恢复上一次的外观），不触发保存。</summary>
@@ -471,6 +473,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
             PanelPaddingY = s.PanelPaddingY;
             ShowPagination = s.ShowPagination;
             _x = new Dictionary<string, object>(s.Extras.Values);
+            _keptEffects.Clear();
         }
         finally
         {
@@ -564,7 +567,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     {
         if (_loading) return;
         Decor = BuildDecorPreview();
-        Palette = IsCustomTheme ? AppearancePalette.Custom(_customColors) : AppearancePalette.Builtin(ResolvedDark());
+        Palette = IsCustomTheme ? AppearancePalette.Custom(UserColors) : AppearancePalette.Builtin(ResolvedDark());
         OnPropertyChanged(nameof(AiBadgeDisplayColor));
         OnPropertyChanged(nameof(PagerDisplayColor));
     }

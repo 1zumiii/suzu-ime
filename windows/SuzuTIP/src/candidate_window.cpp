@@ -205,7 +205,7 @@ bool CandidateWindow::Accept(const protocol::Frame& frame) {
   // 较早的请求画好了也先换上：打字比绘制快时画面仍会前进。服务端已开始画更新的
   // 内容时取不到，等下一条回复。最新的一帧可能恰在拷贝期间被动画翻页，再取一次。
   if (!ReadFrame(id) && (!newest || !ReadFrame(id))) return !newest;
-  if (info.poll) SetTimer(hwnd_, kFrameTimer, 16, nullptr);
+  if (info.poll) SetTimer(hwnd_, kFrameTimer, 15, nullptr);
   else KillTimer(hwnd_, kFrameTimer);
   ShowIfPlaced();
   return true;
@@ -234,7 +234,7 @@ bool CandidateWindow::ReadFrame(uint32_t request) {
   render::Layout l{};
   if (!render::Copy(*view_, sequence_, request, l, [&](UINT w, UINT h) {
         return EnsureDib(nullptr, w, h) ? bits_ : nullptr;
-      })) return false;
+      }, &reach_)) return false;
   margin_left_ = l.left;
   margin_right_ = l.right;
   margin_top_ = l.top;
@@ -246,6 +246,7 @@ bool CandidateWindow::ReadFrame(uint32_t request) {
   POINT pos = ComputeWindowPos(last_anchor_, width_, height_);
   POINT src{};
   SIZE size{dib_w_, dib_h_};
+  // 泛光的预乘颜色大于透明度，系统按相加处理、到 255 封顶（实测），画面不用先处理
   BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
   return UpdateLayeredWindow(hwnd_, nullptr, &pos, &size, dib_dc_, &src,
                              0, &blend, ULW_ALPHA) != FALSE;
@@ -264,6 +265,7 @@ bool CandidateWindow::Fallback(const protocol::SnapshotResponse& snapshot, rende
     line += (label.empty() ? std::to_wstring(i + 1) : label) + L"." + text;
   }
   margin_left_ = margin_top_ = margin_right_ = margin_bottom_ = 0;
+  reach_ = {};
   const int em = MulDiv(17, options.dpi, 96);
   HFONT font = CreateFontW(-em, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                            DEFAULT_CHARSET, 0, 0, 0, 0, L"Microsoft YaHei UI");
@@ -344,19 +346,12 @@ void CandidateWindow::Destroy() {
 POINT CandidateWindow::ComputeWindowPos(const RECT& anchor_rect,
                                         int width,
                                         int height) const {
-  int x = anchor_rect.left;
-  int y = anchor_rect.bottom + 4;
+  POINT at{anchor_rect.left, anchor_rect.bottom + 4 + reach_.top};
   HMONITOR mon = MonitorFromRect(&anchor_rect, MONITOR_DEFAULTTONEAREST);
   MONITORINFO mi{};
   mi.cbSize = sizeof(mi);
-  if (GetMonitorInfoW(mon, &mi)) {
-    const RECT& wa = mi.rcWork;
-    if (x + width > wa.right) x = wa.right - width;
-    if (x < wa.left) x = wa.left;
-    if (y + height > wa.bottom) y = anchor_rect.top - height - 4;
-    if (y < wa.top) y = wa.top;
-  }
-  return POINT{x - margin_left_, y - margin_top_};
+  if (GetMonitorInfoW(mon, &mi)) at = PlacePanel(anchor_rect, mi.rcWork, width, height, reach_);
+  return POINT{at.x - margin_left_, at.y - margin_top_};
 }
 
 void CandidateWindow::PlaceAt(const RECT& anchor_rect,
