@@ -209,7 +209,7 @@ public sealed partial class AppearanceViewModel
     {
         if (_autoLight is not { } l || l.Scene != s.Id || s.AmbientIntensity != l.After || s.PartText(FirstLight) != l.Light) return;
         if (s.Parts.Count(p => p.Kind == ScenePartKind.Light) != 1 || s.Parts.Any(p => p.Kind == ScenePartKind.Model)) return;
-        if (new[] { SceneDocument.Panel, SceneDocument.Item, SceneDocument.Header, SceneDocument.Selected }.Any(slot => s.HasSlot(slot) &&
+        if (SceneDocument.AllSlots.Any(slot => s.HasSlot(slot) &&
             (s.MaterialNumber(slot, "thickness") > 0 || s.MaterialNumber(slot, "roughness") < 1))) return;
         s.Delete(FirstLight);
         s.AmbientIntensity = l.Before;

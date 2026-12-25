@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SuzuSettings.Models;
+using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
@@ -10,16 +11,29 @@ public sealed partial class AppearanceViewModel
     // ---------------------------------------------------------------- 选中的元素
 
     /// <summary>元素下拉框的文字，与 <see cref="Structure"/> 一一对应。</summary>
-    public IReadOnlyList<string> ElementNames => _elementNames ??= Structure.Select(i => i.Name).ToList();
+    public IReadOnlyList<string> ElementNames => _elementNames ??= Structure.Select(i => i.Element switch
+    {
+        CanvasElement.PagerPlate => "翻页底板",   // 下拉框里没有分组，和候选词的底板分开
+        CanvasElement.Pager => "翻页箭头",
+        _ => i.Name,
+    }).ToList();
     private IReadOnlyList<string>? _elementNames;
 
     /// <summary>右侧正在设置的元素。只在界面里切换，不保存。</summary>
     [ObservableProperty]
     private CanvasElement _selectedElement;
 
-    partial void OnSelectedElementChanged(CanvasElement value)
+    partial void OnSelectedElementChanged(CanvasElement oldValue, CanvasElement newValue)
     {
-        if (value is CanvasElement.Text or CanvasElement.HighlightText) ItemActive = value == CanvasElement.HighlightText;
+        switch (newValue)
+        {
+            case CanvasElement.Highlight or CanvasElement.HighlightText: ItemActive = true; break;
+            case CanvasElement.Card or CanvasElement.Text: ItemActive = false; break;
+            case CanvasElement.Frame: Border = BorderKind.Image; break;
+            case CanvasElement.Base:   // 先看正在用的
+                Border = BorderInUse == BorderKind.Solid || (oldValue == CanvasElement.Frame && HasBoard(SceneDocument.Base)) ? BorderKind.Solid : BorderKind.Line;
+                break;
+        }
         NotifySelection();
         NotifyScenePart();
     }

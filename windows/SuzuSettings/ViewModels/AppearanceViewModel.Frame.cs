@@ -322,7 +322,6 @@ public sealed partial class AppearanceViewModel
         nameof(SelectedPieceTitle), nameof(SelectedPieceExists), nameof(SelectedPieceButtonText), nameof(ShowPieceEdge),
         nameof(PieceEdgeIndex), nameof(PieceScale), nameof(PieceScaleMin), nameof(PieceScaleMax), nameof(PieceScaleStep),
         nameof(PieceScaleUnit), nameof(PieceX), nameof(PieceY), nameof(PieceRemoveBackground), nameof(PieceRestorePixels),
-        nameof(FrameSummary),
     };
 
     /// <summary>给选中的位置导入图片，处理参数沿用这个位置现有的设置。</summary>

@@ -3,11 +3,17 @@ using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
-/// <summary>绘境画布上可以单独设置的元素。顺序就是场景结构和元素下拉框的顺序；ScenePart 是场景里的部件，可以有多个。</summary>
+/// <summary>
+/// 绘境画布上可以单独设置的元素。Card 与 Highlight、Text 与 HighlightText 是候选词平时和选中时的底板、文字；
+/// Base 与 Frame 是边框的线条或实体、贴图；ScenePart 是场景里的部件，可以有多个。
+/// </summary>
 public enum CanvasElement
 {
     Overall,
     Panel,
+    Base,
+    Item,
+    Card,
     Highlight,
     Text,
     HighlightText,
@@ -16,6 +22,8 @@ public enum CanvasElement
     Marker,
     Preedit,
     AiBadge,
+    Pages,
+    PagerPlate,
     Pager,
     Scene,
     ScenePart,

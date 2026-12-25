@@ -15,7 +15,7 @@ public sealed partial class AppearanceViewModel
 
     // ---------------------------------------------------------------- 状态
 
-    /// <summary>候选词看的是选中状态。候选文字在两个状态下是两个元素，跟着换。</summary>
+    /// <summary>候选词看的是选中状态。底板和候选文字在两个状态下是两个元素，跟着换。</summary>
     [ObservableProperty]
     private bool _itemActive;
 
@@ -25,6 +25,7 @@ public sealed partial class AppearanceViewModel
 
     partial void OnItemActiveChanged(bool value)
     {
+        if (SelectedElement is CanvasElement.Card or CanvasElement.Highlight) SelectedElement = value ? CanvasElement.Highlight : CanvasElement.Card;
         if (SelectedElement is CanvasElement.Text or CanvasElement.HighlightText) SelectedElement = value ? CanvasElement.HighlightText : CanvasElement.Text;
         OnPropertyChanged(nameof(ElementFields));
     }
@@ -47,6 +48,7 @@ public sealed partial class AppearanceViewModel
     /// <summary>能切换的两个状态的名字，没有状态的为空。</summary>
     public IReadOnlyList<string> StateNames => Node.Id switch
     {
+        "" when SelectedElement is CanvasElement.Card or CanvasElement.Highlight => new[] { "默认", "选中" },
         "" => Array.Empty<string>(),
         "arrow" => new[] { "可用", "禁用" },
         _ => new[] { "默认", "选中" },
@@ -68,13 +70,24 @@ public sealed partial class AppearanceViewModel
     /// <summary>已经加上的效果，值全是 0 也留着，移除才消失。只在这次打开期间记得，换主题后按文件里的值算。</summary>
     private readonly HashSet<string> _keptEffects = new();
 
-    public static string EffectTitle(string id) => id == "glow" ? "发光" : "偏移";
+    public static string EffectTitle(string id) => id switch
+    {
+        "glow" => "发光",
+        "offset" => "偏移",
+        "gradient" => "渐变",
+        "texture" => "纹理",
+        "reflect" => "反光",
+        "outline" => "描边",
+        "shadow" => "投影",
+        _ => "抬升",
+    };
 
-    /// <summary>选中的文字可以有的效果。</summary>
-    public IReadOnlyList<string> Effects => Node.Id.Length == 0 ? Array.Empty<string>() : NodeTable.Modules.Where(m => m.Extra).Select(m => m.Id).ToList();
+    /// <summary>选中的元素可以有的效果。</summary>
+    public IReadOnlyList<string> Effects => Node.Id.Length == 0 ? BoxEffects : NodeTable.Modules.Where(m => m.Extra).Select(m => m.Id).ToList();
 
     public EffectState EffectOf(string effect)
     {
+        if (Node.Id.Length == 0) return HasBoxEffect(effect) ? EffectState.Own : EffectState.None;
         IReadOnlyList<NodeParam> all = EffectParams(effect);
         if (all.Count == 0) return EffectState.None;
         bool own = all.Any(p => IsSet(p.Key));
@@ -85,7 +98,7 @@ public sealed partial class AppearanceViewModel
     }
 
     /// <summary>写在效果标题旁边：跟随谁，或两个状态共用。</summary>
-    public string EffectNote(string effect) => EffectOf(effect) switch
+    public string EffectNote(string effect) => Node.Id.Length == 0 ? "" : EffectOf(effect) switch
     {
         EffectState.Inherited => Node.Id == "text" ? "跟随默认状态" : "跟随候选文字",
         EffectState.Own when EffectShared(effect) => SharedGroup,
@@ -94,11 +107,16 @@ public sealed partial class AppearanceViewModel
 
     /// <summary>去掉自己的设置后，会从别处跟随来同一种效果。</summary>
     public bool EffectInherits(string effect) =>
-        EffectParams(effect) is [{ IsColor: true } first, ..] && NodeTable.Find(first.Follow) is { } from && HasColor(from);
+        Node.Id.Length > 0 && EffectParams(effect) is [{ IsColor: true } first, ..] && NodeTable.Find(first.Follow) is { } from && HasColor(from);
 
     public void AddEffect(string effect)
     {
         if (EffectOf(effect) != EffectState.None) return;
+        if (Node.Id.Length == 0)
+        {
+            SetBoxEffect(effect, true);
+            return;
+        }
         _keptEffects.Add(KeptName(effect));
         if (effect == "glow")
         {
@@ -111,7 +129,11 @@ public sealed partial class AppearanceViewModel
     }
 
     /// <summary>移除：跟随来的要明确关掉，自己加的删干净。</summary>
-    public void RemoveEffect(string effect) => ClearEffect(effect, off: EffectInherits(effect));
+    public void RemoveEffect(string effect)
+    {
+        if (Node.Id.Length == 0) SetBoxEffect(effect, false);
+        else ClearEffect(effect, off: EffectInherits(effect));
+    }
 
     public void FollowEffect(string effect) => ClearEffect(effect, off: false);
 
@@ -138,7 +160,7 @@ public sealed partial class AppearanceViewModel
     private bool EffectShared(string effect) =>
         Node.State != NodeTable.Normal && NodeTable.Modules.First(m => m.Id == effect).Params.All(id => NodeTable.Find(Node.Id, Node.State, id) == null);
 
-    private string KeptName(string effect) => $"{Node.Id}/{(EffectShared(effect) ? NodeTable.Normal : Node.State)}/{effect}";
+    private string KeptName(string effect) => Node.Id.Length == 0 ? $"{SelectedElement}/{effect}" : $"{Node.Id}/{(EffectShared(effect) ? NodeTable.Normal : Node.State)}/{effect}";
 
     /// <summary>顺着跟随关系找到自己设过的那个键。</summary>
     private string? SetKey(NodeParam p) => IsSet(p.Key) ? p.Key : NodeTable.Find(p.Follow) is { } from ? SetKey(from) : null;

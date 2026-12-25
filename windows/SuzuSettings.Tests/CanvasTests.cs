@@ -30,11 +30,35 @@ public class CanvasTests
     public void Element_names_match_the_enum()
     {
         var vm = new AppearanceViewModel(_service, _feedback, new CountingBusy());
-        Assert.Equal(Enum.GetValues<CanvasElement>().Length - 1, vm.ElementNames.Count);   // 没有场景，就没有场景部件
-        Assert.Equal("选中项", vm.ElementNames[(int)CanvasElement.Highlight]);
-        Assert.Equal(Enum.GetValues<CanvasElement>().Where(e => e != CanvasElement.ScenePart), vm.Structure.Select(i => i.Element));
+        // 每个元素都有一行；选中状态的底板、文字和边框贴图与平时的共用一行，没有场景就没有场景部件
+        CanvasElement[] shared = { CanvasElement.Highlight, CanvasElement.HighlightText, CanvasElement.Frame, CanvasElement.ScenePart };
+        Assert.Equal(Enum.GetValues<CanvasElement>().Except(shared).OrderBy(e => e), vm.Structure.Select(i => i.Element).OrderBy(e => e));
+        Assert.Equal(new[] { "候选框", "候选词", "翻页", "场景", "装饰" }, vm.StructureGroups.Select(i => i.Name));
+        Assert.Equal(vm.ElementNames.Count, vm.ElementNames.Distinct().Count());
         vm.SelectedElementIndex = -1;   // 下拉框重建时会短暂给 -1
         Assert.Equal(CanvasElement.Overall, vm.SelectedElement);
+    }
+
+    /// <summary>候选词的底板和文字随状态换成另一个元素，图层里的行不变。</summary>
+    [Fact]
+    public async Task Rows_shared_by_both_states_follow_the_state()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        IReadOnlyList<StructureItem> rows = vm.Structure;
+        foreach (var (normal, active) in new[] { (CanvasElement.Card, CanvasElement.Highlight), (CanvasElement.Text, CanvasElement.HighlightText) })
+        {
+            vm.SelectedElement = active;
+            int row = vm.SelectedElementIndex;
+            Assert.True(vm.ItemActive && row >= 0);
+            Assert.Equal(new[] { "默认", "选中" }, vm.StateNames);
+            vm.StateIndex = 0;
+            Assert.Equal((normal, row), (vm.SelectedElement, vm.SelectedElementIndex));
+            Assert.Same(rows, vm.Structure);
+        }
+        vm.SelectedElement = CanvasElement.Frame;
+        Assert.Equal((BorderKind.Image, "边框"), (vm.Border, vm.ElementNames[vm.SelectedElementIndex]));
+        vm.SelectedElement = CanvasElement.Base;
+        Assert.Equal((BorderKind.Line, "边框"), (vm.Border, vm.ElementNames[vm.SelectedElementIndex]));
     }
 
     [Fact]
@@ -89,7 +113,7 @@ public class CanvasTests
         Assert.False(Row(CanvasElement.Panel).CanHide);
         Assert.Equal("未设置", Row(CanvasElement.Widget).Detail);
 
-        foreach (CanvasElement e in new[] { CanvasElement.Comment, CanvasElement.Marker, CanvasElement.Preedit, CanvasElement.AiBadge, CanvasElement.Pager, CanvasElement.Decor })
+        foreach (CanvasElement e in new[] { CanvasElement.Comment, CanvasElement.Marker, CanvasElement.Preedit, CanvasElement.AiBadge, CanvasElement.Pages, CanvasElement.Decor })
         {
             bool shown = Row(e).Shown;
             Row(e).Toggle();

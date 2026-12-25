@@ -1,6 +1,4 @@
-using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
@@ -19,8 +17,8 @@ public sealed class SceneReplicaTests : IDisposable
     private static readonly string[] SlotControls =
     {
         "MaterialSmooth", "MaterialThickness", "MaterialGrain", "MaterialMetal", "MaterialGlow", "MaterialOpacity",
-        "MaterialHasGradient", "MaterialGradientAngle", "MaterialHasDots", "DotSpacing", "DotRadius", "DotStrength",
-        "ShapeChamfer", "ShapeElevation", "ShapeLift", "OutlineWidth", "OutlineOpacity", "OutlineSpeed",
+        "MaterialHasGradient", "MaterialGradientAngle", "MaterialTexture", "TextureInFront", "MaterialReflect", "MaterialLit", "DotSpacing", "DotRadius", "DotStrength",
+        "ShapeChamfer", "ShapeElevation", "ShapeLift", "OutlineWidth", "OutlineOpacity", "OutlineSpeed", "OutlineBloom", "OutlineAlign",
     };
 
     private static readonly string[] PartControls =
@@ -58,24 +56,16 @@ public sealed class SceneReplicaTests : IDisposable
     private static object Get(AppearanceViewModel vm, string name) => typeof(AppearanceViewModel).GetProperty(name)!.GetValue(vm)!;
     private static void Put(AppearanceViewModel vm, string name, object value) => typeof(AppearanceViewModel).GetProperty(name)!.SetValue(vm, value);
 
-    private static ILookup<string, (double Min, double Max)> SliderRanges(string repo)
-    {
-        string xaml = File.ReadAllText(Path.Combine(repo, "windows", "SuzuSettings", "Pages", "AppearanceInspector.xaml"));
-        double D(string s) => double.Parse(s, CultureInfo.InvariantCulture);
-        return Regex.Matches(xaml, "<ui:SliderRow [^>]*?Minimum=\"([^\"]+)\" Maximum=\"([^\"]+)\"[^>]*?ViewModel\\.(\\w+), Mode=TwoWay")
-            .ToLookup(m => m.Groups[3].Value, m => (D(m.Groups[1].Value), D(m.Groups[2].Value)));
-    }
-
-    /// <summary>逐项拨成原场景的读数，再确认读回来一样，并且都在滑块范围内。</summary>
-    private static void Copy(AppearanceViewModel from, AppearanceViewModel to, IEnumerable<string> controls, ILookup<string, (double Min, double Max)> ranges, string where)
+    /// <summary>逐项拨成原场景的读数，再确认读回来一样，并且属性栏里的滑块都够得着。</summary>
+    private static void Copy(AppearanceViewModel from, AppearanceViewModel to, IEnumerable<string> controls, string where)
     {
         List<(string Name, object Value)> want = controls.Select(c => (c, Get(from, c))).ToList();
         foreach (var (name, value) in want) Put(to, name, value);
-        foreach (var (name, value) in want)
+        foreach (var (name, value) in want) Assert.True(value.Equals(Get(to, name)), $"{where} {name}：要 {value}，得到 {Get(to, name)}");
+        foreach (ElementField f in to.ElementFields.Where(f => f.Kind == ElementFieldKind.Slider && f.Available?.Invoke() != false))
         {
-            Assert.True(value.Equals(Get(to, name)), $"{where} {name}：要 {value}，得到 {Get(to, name)}");
-            if (value is double d && ranges.Contains(name))
-                Assert.True(ranges[name].Any(r => d >= r.Min && d <= r.Max) || d == 0, $"{where} {name}：{d} 超出滑块范围");
+            double d = (double)f.Get();
+            Assert.True(d == 0 || (d >= f.Minimum && d <= f.Maximum), $"{where} {f.Label}：{d} 超出滑块范围");
         }
     }
 
@@ -88,8 +78,6 @@ public sealed class SceneReplicaTests : IDisposable
     public async Task Built_in_scene_can_be_rebuilt_from_a_blank_one(string id)
     {
         string repo = Repo(), text = File.ReadAllText(Path.Combine(repo, "core", "render", "themes", id + ".json"));
-        ILookup<string, (double, double)> ranges = SliderRanges(repo);
-        Assert.True(ranges.Contains("PartLightWidth") && ranges.Contains("DotStrength"));
         Directory.CreateDirectory(Path.Combine(_dir, "scenes"));
         File.WriteAllText(Path.Combine(_dir, "scenes", "origin.json"), text);
         SceneDocument origin = SceneDocument.Parse("origin", text)!;
@@ -110,7 +98,7 @@ public sealed class SceneReplicaTests : IDisposable
             if (part.Kind == ScenePartKind.Model) b.AddModel(origin.String(part, "file", ""), a.PartName);
             else b.AddPart(part.Kind);
             b.PartLinked = false;
-            Copy(a, b, PartControls, ranges, $"{id} {a.PartName}");
+            Copy(a, b, PartControls, $"{id} {a.PartName}");
             b.SetPartColor(a.PartColor);
             b.PartName = a.PartName;
             double At(string key, int i, double fallback) => origin.Number(part, key, fallback, i);
@@ -120,19 +108,23 @@ public sealed class SceneReplicaTests : IDisposable
         a.Select(new(CanvasElement.Panel));
         b.Select(new(CanvasElement.Panel));
         b.SceneTemplateIndex = a.SceneTemplateIndex;
-        Copy(a, b, Boards, ranges, id);
+        Copy(a, b, Boards, id);
         Assert.Equal(a.MaterialSlotNames, b.MaterialSlotNames);
-        for (int i = 0; i <= a.MaterialSlotNames.Count; i++)
+        var boards = a.MaterialSlotNames.Select((_, i) => (Element: CanvasElement.Panel, Slot: i)).ToList();
+        if (a.HasItemBoard) boards.Add((CanvasElement.Card, 0));
+        boards.Add((CanvasElement.Highlight, 0));
+        foreach (var (element, slot) in boards)
         {
-            bool selected = i == a.MaterialSlotNames.Count;
             foreach (AppearanceViewModel vm in new[] { a, b })
             {
-                vm.Select(new(selected ? CanvasElement.Highlight : CanvasElement.Panel));
-                if (!selected) vm.MaterialSlotIndex = i;
+                vm.Select(new(element));
+                if (element == CanvasElement.Panel) vm.MaterialSlotIndex = slot;
             }
-            string where = id + " " + (selected ? "选中框" : a.MaterialSlotNames[i]);
+            string where = $"{id} {element} {slot}";
             if (b.MaterialHasOwnColor) b.SetMaterialColor("base", a.MaterialColor);
-            Copy(a, b, SlotControls, ranges, where);
+            Copy(a, b, SlotControls, where);
+            if (a.MaterialTexture != "none") b.SetMaterialColor("texture", a.TextureColor);
+            Assert.Equal(a.TextureColor, b.TextureColor);
             if (a.MaterialHasGradient) b.SetMaterialColor("gradient", a.MaterialGradientColor);
             if (a.HasOutline)
             {
@@ -144,9 +136,10 @@ public sealed class SceneReplicaTests : IDisposable
                 b.SetOutlineMiddle(0, a.OutlineMiddle1);
                 b.SetOutlineMiddle(1, a.OutlineMiddle2);
                 b.OutlineAngle = a.OutlineAngle;
+                Assert.Equal((a.OutlineFrom, a.OutlineTo, a.OutlineMiddle1, a.OutlineMiddle2, a.OutlineAngle),
+                    (b.OutlineFrom, b.OutlineTo, b.OutlineMiddle1, b.OutlineMiddle2, b.OutlineAngle));
             }
-            Assert.Equal((a.MaterialGradientColor, a.OutlineFrom, a.OutlineTo, a.OutlineMiddle1, a.OutlineMiddle2, a.OutlineAngle),
-                (b.MaterialGradientColor, b.OutlineFrom, b.OutlineTo, b.OutlineMiddle1, b.OutlineMiddle2, b.OutlineAngle));
+            Assert.Equal(a.MaterialGradientColor, b.MaterialGradientColor);
         }
 
         b.SetSceneAmbientColor(a.SceneAmbientColor);

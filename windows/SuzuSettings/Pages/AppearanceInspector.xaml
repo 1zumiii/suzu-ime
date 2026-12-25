@@ -5,7 +5,7 @@
     xmlns:ui="using:SuzuSettings.Views"
     xmlns:models="using:SuzuSettings.Models"
     xmlns:local="using:SuzuSettings.Pages">
-    <!-- 绘境右侧的属性栏：每个元素一段，只显示选中的那段。背景图片、小挂件、边缘装饰在 AppearanceDecorForm。 -->
+    <!-- 绘境右侧的属性栏，只显示选中元素的。大多由 ElementEditor 生成；背景图片、小挂件、边缘装饰在 AppearanceDecorForm。 -->
     <StackPanel>
         <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch"
                         IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
@@ -47,21 +47,6 @@
                         <NumberBox Minimum="3" Maximum="9" SpinButtonPlacementMode="Inline"
                                    Value="{x:Bind ViewModel.PageSizeInput, Mode=TwoWay}" />
                     </ui:SettingRow>
-                    <ui:SettingGroup Title="配色预设">
-                        <StackPanel Spacing="10">
-                            <TextBlock Text="{x:Bind ViewModel.PresetHint, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" TextWrapping="Wrap" />
-                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.Presets, Mode=OneWay}">
-                                <ItemsRepeater.Layout>
-                                    <UniformGridLayout MinItemWidth="110" MinColumnSpacing="8" MinRowSpacing="8" ItemsStretch="Fill" />
-                                </ItemsRepeater.Layout>
-                                <ItemsRepeater.ItemTemplate>
-                                    <DataTemplate x:DataType="models:AppearancePreset">
-                                        <Button Content="{x:Bind Name}" FontSize="12.5" Padding="10,6" Click="Preset_Click" Tag="{x:Bind}" HorizontalAlignment="Stretch" />
-                                    </DataTemplate>
-                                </ItemsRepeater.ItemTemplate>
-                            </ItemsRepeater>
-                        </StackPanel>
-                    </ui:SettingGroup>
                 </StackPanel>
 
                 <!-- 场景 -->
@@ -94,6 +79,8 @@
                             </StackPanel>
                         </ui:SettingGroup>
                     </StackPanel>
+                    <Button Content="恢复场景原有配色" HorizontalAlignment="Stretch" Click="ResetSceneColors_Click"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneRecolored), Mode=OneWay}" />
                     <Button Content="移除场景效果" HorizontalAlignment="Stretch" Click="RemoveScene_Click"
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneActive), Mode=OneWay}" />
                     <!-- 换掉主题后，自己做过的场景还在，从这里找回 -->
@@ -235,187 +222,27 @@
                     </StackPanel>
                 </ContentControl>
 
-                <!-- 底板 -->
-                <StackPanel Spacing="11" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Panel'), Mode=OneWay}">
-                    <ui:ColorSwatchButton Title="背景颜色" Key="panel_bg" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.DisplayColors.PanelBackground, Mode=OneWay}" />
-                    <ui:SliderRow Title="圆角半径" Minimum="0" Maximum="16" Step="1" Unit="px" Value="{x:Bind ViewModel.CornerRadius, Mode=TwoWay}" />
-                </StackPanel>
-                <StackPanel Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Highlight'), Mode=OneWay}">
-                    <ui:ColorSwatchButton Title="背景颜色" Key="highlight_bg" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.DisplayColors.HighlightBackground, Mode=OneWay}" />
-                </StackPanel>
-
-                <!-- 每个元素都有的基础属性 -->
+                <!-- 选中元素的属性，按 ElementFields 生成 -->
                 <ui:ElementEditor x:Name="Element" Margin="{x:Bind local:AppearanceInspector.EditorMargin(ViewModel.SelectedElement), Mode=OneWay}" />
 
-                <StackPanel Spacing="11" Margin="0,11,0,0" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Panel'), Mode=OneWay}">
-                    <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}">
-                        <ui:SettingGroup Title="描边" Summary="{x:Bind ViewModel.BorderSummary, Mode=OneWay}">
-                            <StackPanel Spacing="11">
-                                <ui:ColorSwatchButton Title="描边颜色" Key="border_color" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.BorderColor, Mode=OneWay}" />
-                                <ui:SliderRow Title="粗细" Minimum="0" Maximum="8" Step="0.5" Unit="px" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.BorderUniform), Mode=OneWay}" Value="{x:Bind ViewModel.BorderWidth, Mode=TwoWay}" />
-                                <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.BorderPerSide), Mode=OneWay}">
-                                    <ui:SideSelectorBar x:Name="BorderSideBar" />
-                                    <ui:SliderRow x:Name="BorderSideSlider" Minimum="0" Maximum="8" Step="0.5" Unit="px" />
-                                </StackPanel>
-                                <ui:StrokeEditor Model="{x:Bind ViewModel.PanelStroke, Mode=OneWay}" />
-                            </StackPanel>
-                        </ui:SettingGroup>
-                        <ui:SettingGroup Title="阴影" Summary="{x:Bind ViewModel.ShadowSummary, Mode=OneWay}">
-                            <StackPanel Spacing="11">
-                                <ui:SettingRow Title="候选框阴影">
-                                    <ComboBox SelectedIndex="{x:Bind ViewModel.ShadowModeIndex, Mode=TwoWay}">
-                                        <ComboBoxItem Content="系统默认" />
-                                        <ComboBoxItem Content="自定义" />
-                                        <ComboBoxItem Content="无" />
-                                    </ComboBox>
-                                </ui:SettingRow>
-                                <StackPanel Spacing="14" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsCustomShadow), Mode=OneWay}">
-                                    <ui:ColorSwatchButton Title="阴影颜色" Key="shadow_color" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.ShadowColor, Mode=OneWay}" />
-                                    <ui:SliderRow Title="扩展" Minimum="0" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.ShadowSpread, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="模糊" Minimum="0" Maximum="30" Step="1" Unit="px" Value="{x:Bind ViewModel.ShadowRadius, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="X 偏移" Minimum="-20" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.ShadowOffsetX, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="Y 偏移" Minimum="-20" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.ShadowOffsetY, Mode=TwoWay}" />
-                                </StackPanel>
-                            </StackPanel>
-                        </ui:SettingGroup>
-                    </StackPanel>
-                </StackPanel>
-
-                <!-- 选中框 -->
-                <StackPanel Spacing="11" Margin="0,11,0,0" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Highlight'), Mode=OneWay}">
-                    <ui:SettingGroup Title="描边" Summary="{x:Bind ViewModel.HighlightBorderSummary, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}">
-                        <StackPanel Spacing="11">
-                            <ui:ColorSwatchButton Title="描边颜色" Key="highlight_border_color" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.HighlightBorderColor, Mode=OneWay}" />
-                            <ui:SliderRow Title="粗细" Minimum="0" Maximum="8" Step="0.5" Unit="px" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HighlightBorderUniform), Mode=OneWay}" Value="{x:Bind ViewModel.HighlightBorderWidth, Mode=TwoWay}" />
-                            <ui:StrokeEditor Model="{x:Bind ViewModel.HighlightStroke, Mode=OneWay}" />
-                        </StackPanel>
-                    </ui:SettingGroup>
-                    <ui:SettingGroup Title="阴影" Summary="{x:Bind ViewModel.HighlightShadowSummary, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}">
-                        <StackPanel Spacing="11">
-                            <ui:SettingRow Title="阴影">
-                                <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.HighlightShadow, Mode=TwoWay}" />
-                            </ui:SettingRow>
-                            <StackPanel Spacing="14" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HighlightShadow), Mode=OneWay}">
-                                <ui:ColorSwatchButton Title="阴影颜色" Key="highlight_shadow_color" ColorPicked="Swatch_ColorPicked" Hex="{x:Bind ViewModel.HighlightShadowColor, Mode=OneWay}" />
-                                <ui:SliderRow Title="扩展" Minimum="0" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.HighlightShadowSpread, Mode=TwoWay}" />
-                                <ui:SliderRow Title="模糊" Minimum="0" Maximum="30" Step="1" Unit="px" Value="{x:Bind ViewModel.HighlightShadowRadius, Mode=TwoWay}" />
-                                <ui:SliderRow Title="X 偏移" Minimum="-20" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.HighlightShadowOffsetX, Mode=TwoWay}" />
-                                <ui:SliderRow Title="Y 偏移" Minimum="-20" Maximum="20" Step="1" Unit="px" Value="{x:Bind ViewModel.HighlightShadowOffsetY, Mode=TwoWay}" />
-                            </StackPanel>
-                        </StackPanel>
-                    </ui:SettingGroup>
-                </StackPanel>
-
-                <!-- 有哪几块底板 -->
-                <ui:SettingGroup Margin="0,11,0,0" Title="背景层" Summary="{x:Bind ViewModel.BoardsSummary, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.BoardsEditable), Mode=OneWay}">
-                    <StackPanel Spacing="11">
-                        <ui:SettingRow Title="整体背景">
-                            <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.HasPanelBoard, Mode=TwoWay}" />
-                        </ui:SettingRow>
-                        <ui:SettingRow Title="候选卡片" Description="布局会切换为独立卡片。">
-                            <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.HasItemBoard, Mode=TwoWay}" />
-                        </ui:SettingRow>
-                        <ui:SettingRow Title="拼音串背景">
-                            <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.HasHeaderBoard, Mode=TwoWay}" />
-                        </ui:SettingRow>
+                <ui:SettingGroup Title="配色预设" Margin="0,11,0,0" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Overall'), Mode=OneWay}">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="{x:Bind ViewModel.PresetHint, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" TextWrapping="Wrap" />
+                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.Presets, Mode=OneWay}">
+                            <ItemsRepeater.Layout>
+                                <UniformGridLayout MinItemWidth="110" MinColumnSpacing="8" MinRowSpacing="8" ItemsStretch="Fill" />
+                            </ItemsRepeater.Layout>
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="models:AppearancePreset">
+                                    <Button Content="{x:Bind Name}" FontSize="12.5" Padding="10,6" Click="Preset_Click" Tag="{x:Bind}" HorizontalAlignment="Stretch" />
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
                     </StackPanel>
                 </ui:SettingGroup>
 
-                <!-- 底板和选中框的材质 -->
-                <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch" IsEnabled="{x:Bind ViewModel.MaterialEditable, Mode=OneWay}"
-                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MaterialShown), Mode=OneWay}">
-                    <StackPanel Spacing="11" Margin="0,10,0,0">
-                        <Border Height="1" Background="{ThemeResource StudioDividerBrush}" />
-                        <TextBlock Text="材质" Style="{StaticResource InspectorSectionTitleStyle}" Margin="0" />
-                        <ui:SettingRow Title="编辑对象" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasMaterialSlots), Mode=OneWay}">
-                            <ComboBox ItemsSource="{x:Bind ViewModel.MaterialSlotNames, Mode=OneWay}" SelectedIndex="{x:Bind ViewModel.MaterialSlotIndex, Mode=TwoWay}" />
-                        </ui:SettingRow>
-                        <ui:SettingRow Title="材质">
-                            <ComboBox ItemsSource="{x:Bind ViewModel.MaterialChoices}" SelectedIndex="{x:Bind ViewModel.MaterialIndex, Mode=TwoWay}" />
-                        </ui:SettingRow>
-                        <Grid ColumnSpacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MaterialNeedsLight), Mode=OneWay}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="没有灯光，看不出质感。" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Content="添加主灯" Padding="10,4" FontSize="12" Click="AddLight_Click" />
-                        </Grid>
-                        <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MaterialDetails), Mode=OneWay}">
-                            <ui:ColorSwatchButton Title="颜色" Key="base" ColorPicked="Material_ColorPicked" Hex="{x:Bind ViewModel.MaterialColor, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MaterialHasOwnColor), Mode=OneWay}" />
-                            <ui:SliderRow Title="不透明度" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.MaterialOpacity, Mode=TwoWay}" />
-                            <ui:SettingGroup Title="质感">
-                                <StackPanel Spacing="11">
-                                    <ui:SliderRow Title="光滑度" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.MaterialSmooth, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="厚度" Minimum="0" Maximum="20" Step="0.5" Unit="px" Value="{x:Bind ViewModel.MaterialThickness, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="颗粒" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.MaterialGrain, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="金属度" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.MaterialMetal, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="自发光" Minimum="0" Maximum="300" Step="5" Unit="%" Value="{x:Bind ViewModel.MaterialGlow, Mode=TwoWay}" />
-                                    <ui:ColorSwatchButton Title="自发光颜色" Key="glow" ColorPicked="Material_ColorPicked" Hex="{x:Bind ViewModel.MaterialGlowColor, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MaterialGlows), Mode=OneWay}" />
-                                </StackPanel>
-                            </ui:SettingGroup>
-                            <ui:SettingGroup Title="渐变与纹理" Summary="{x:Bind ViewModel.TextureSummary, Mode=OneWay}">
-                                <StackPanel Spacing="11">
-                                    <ui:SettingRow Title="渐变" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MaterialCanGradient), Mode=OneWay}">
-                                        <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.MaterialHasGradient, Mode=TwoWay}" />
-                                    </ui:SettingRow>
-                                    <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MaterialHasGradient), Mode=OneWay}">
-                                        <ui:ColorSwatchButton Title="结束颜色" Key="gradient" ColorPicked="Material_ColorPicked" Hex="{x:Bind ViewModel.MaterialGradientColor, Mode=OneWay}" />
-                                        <ui:SliderRow Title="渐变角度" Minimum="0" Maximum="360" Step="5" Unit="°" Value="{x:Bind ViewModel.MaterialGradientAngle, Mode=TwoWay}" />
-                                    </StackPanel>
-                                    <ui:SettingRow Title="点阵纹理">
-                                        <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.MaterialHasDots, Mode=TwoWay}" />
-                                    </ui:SettingRow>
-                                    <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MaterialHasDots), Mode=OneWay}">
-                                        <ui:SliderRow Title="圆点间距" Minimum="4" Maximum="64" Step="1" Unit="px" Value="{x:Bind ViewModel.DotSpacing, Mode=TwoWay}" />
-                                        <ui:SliderRow Title="圆点半径" Minimum="0.25" Maximum="4" Step="0.25" Unit="px" Value="{x:Bind ViewModel.DotRadius, Mode=TwoWay}" />
-                                        <ui:SliderRow Title="圆点强度" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.DotStrength, Mode=TwoWay}" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </ui:SettingGroup>
-                            <ui:SettingGroup Title="形状与投影">
-                                <StackPanel Spacing="11">
-                                    <ui:SettingRow Title="切角">
-                                        <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.ShapeChamfer, Mode=TwoWay}" />
-                                    </ui:SettingRow>
-                                    <ui:SliderRow Title="投影" Minimum="0" Maximum="24" Step="0.5" Unit="px" Value="{x:Bind ViewModel.ShapeElevation, Mode=TwoWay}" />
-                                    <ui:SliderRow Title="抬升" Minimum="0" Maximum="12" Step="0.5" Unit="px" Value="{x:Bind ViewModel.ShapeLift, Mode=TwoWay}"
-                                                  Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShapeCanLift), Mode=OneWay}" />
-                                </StackPanel>
-                            </ui:SettingGroup>
-                            <ui:SettingGroup Title="描边" Summary="{x:Bind ViewModel.OutlineSummary, Mode=OneWay}">
-                                <StackPanel Spacing="11">
-                                    <ui:SliderRow Title="粗细" Minimum="0" Maximum="8" Step="0.25" Unit="px" Value="{x:Bind ViewModel.OutlineWidth, Mode=TwoWay}"
-                                                  Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.OutlineIsWhole), Mode=OneWay}" />
-                                    <ui:StrokeEditor Model="{x:Bind ViewModel.SceneStroke, Mode=OneWay}" />
-                                    <StackPanel Spacing="11" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasOutline), Mode=OneWay}">
-                                        <ui:ColorSwatchButton Title="起始颜色" Key="from" ColorPicked="Outline_ColorPicked" Hex="{x:Bind ViewModel.OutlineFrom, Mode=OneWay}" />
-                                        <ui:ColorSwatchButton Title="中间色标" Key="middle1" ColorPicked="OutlineMiddle_ColorPicked" Hex="{x:Bind ViewModel.OutlineMiddle1, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasOutlineMiddle), Mode=OneWay}" />
-                                        <ui:ColorSwatchButton Title="中间色标 2" Key="middle2" ColorPicked="OutlineMiddle_ColorPicked" Hex="{x:Bind ViewModel.OutlineMiddle2, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasOutlineMiddle2), Mode=OneWay}" />
-                                        <ui:ColorSwatchButton Title="结束颜色" Key="to" ColorPicked="Outline_ColorPicked" Hex="{x:Bind ViewModel.OutlineTo, Mode=OneWay}" />
-                                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                                            <Button Content="添加色标" Padding="10,4" FontSize="12" Click="AddOutlineMiddle_Click" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.CanAddOutlineMiddle), Mode=OneWay}" />
-                                            <Button Content="移除色标" Padding="10,4" FontSize="12" Click="RemoveOutlineMiddle_Click" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasOutlineMiddle), Mode=OneWay}" />
-                                        </StackPanel>
-                                        <ui:SliderRow Title="渐变角度" Minimum="0" Maximum="360" Step="5" Unit="°" Value="{x:Bind ViewModel.OutlineAngle, Mode=TwoWay}"
-                                                      Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.OutlineCanFlow), Mode=OneWay}" />
-                                        <ui:SliderRow Title="不透明度" Minimum="0" Maximum="100" Step="1" Unit="%" Value="{x:Bind ViewModel.OutlineOpacity, Mode=TwoWay}" />
-                                        <ui:SliderRow Title="流动速度" Minimum="-180" Maximum="180" Step="5" Unit="°/s" Value="{x:Bind ViewModel.OutlineSpeed, Mode=TwoWay}"
-                                                      Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.OutlineCanFlow), Mode=OneWay}" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </ui:SettingGroup>
-                        </StackPanel>
-                    </StackPanel>
-                </ContentControl>
-
                 <!-- “全部重置” -->
                 <Border x:Name="ResetHost" Margin="0,11,0,0" />
-
-                <StackPanel Spacing="14" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Panel Highlight Text HighlightText Label Comment Marker AiBadge Pager'), Mode=OneWay}">
-                    <Button Content="重置为场景配色" Padding="10,4" FontSize="12" HorizontalAlignment="Right" Margin="0,14,0,0"
-                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneRecolored), Mode=OneWay}" Click="ResetSceneColors_Click" />
-                </StackPanel>
             </StackPanel>
         </ContentControl>
         <local:AppearanceDecorForm x:Name="DecorForm"
