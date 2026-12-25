@@ -37,6 +37,14 @@ extension AppearanceForm {
                               value: Binding(get: { studio.glare }, set: { studio.glare = $0 }),
                               range: 0...100, step: 1, unit: "%")
                 }
+                fold(String(localized: "最小间距"), studio.layoutSummary) {
+                    layoutRow(String(localized: "最小行高"), .itemHeight, 0...80)
+                    layoutRow(String(localized: "最小候选间距"), .itemGap, 0...40)
+                    layoutRow(String(localized: "最小条目留白"), .itemPadding, 0...40)
+                    layoutRow(String(localized: "横排最小行距"), .rowGap, 0...60)
+                    layoutRow(String(localized: "竖排最小行距"), .columnGap, 0...60)
+                    layoutRow(String(localized: "翻页箭头外移"), .pagerShift, 0...40)
+                }
             }
             .disabled(!studio.editable)
         }
@@ -108,6 +116,13 @@ extension AppearanceForm {
                     .controlSize(.small)
                 }
                 partDetails(p.kind)
+                if p.kind == .model || p.kind == .ring {
+                    partRow(String(localized: "软影"), .shadow, 0...100, unit: "%")
+                    partRow(String(localized: "泛光"), .bloom, 0...400, step: 5, unit: "%")
+                    if p.kind == .model { partRow(String(localized: "宝石"), .gem, 0...100, unit: "%") }
+                    if p.kind == .ring { partRow(String(localized: "远近"), .ringDepth, 0...100, unit: "%") }
+                    partLightGroup
+                }
                 if p.kind != .ring { motionGroup(p.kind) }
             }
         }
@@ -170,6 +185,23 @@ extension AppearanceForm {
         }
     }
 
+    private var partLightGroup: some View {
+        fold(String(localized: "自带灯"), studio.partLightSummary) {
+            Toggle("开启", isOn: Binding(get: { studio.partLightEnabled }, set: { studio.partLightEnabled = $0 }))
+            if studio.partLightEnabled {
+                ColorRow(title: String(localized: "颜色"), hex: studio.partLightColor, opacity: false) { studio.setPartLightColor($0) }
+                partRow(String(localized: "亮度"), .partLightStrength, 0...500, step: 5, unit: "%")
+                partRow(String(localized: "高度"), .partLightHeight, 1...200, step: 1, unit: "pt")
+                Toggle("呼吸", isOn: Binding(get: { studio.partLightPulseEnabled }, set: { studio.partLightPulseEnabled = $0 }))
+                if studio.partLightPulseEnabled {
+                    partRow(String(localized: "呼吸幅度"), .partLightPulseAmount, 5...100, step: 5, unit: "%")
+                    partRow(String(localized: "呼吸周期"), .partLightPulsePeriod, 0.5...20, step: 0.5, unit: "s")
+                    partRow(String(localized: "呼吸相位"), .partLightPulsePhase, -180...360, step: 5, unit: "°")
+                }
+            }
+        }
+    }
+
     private func motionGroup(_ kind: ScenePartKind) -> some View {
         fold(String(localized: "动画"), studio.motionSummary) {
             if kind != .model {
@@ -202,5 +234,9 @@ extension AppearanceForm {
 
     private func partRow(_ title: String, _ f: SceneStudio.PartField, _ range: ClosedRange<Double>, step: Double = 1, unit: String) -> some View {
         sliderRow(title: title, value: Binding(get: { studio.value(f) }, set: { studio.set(f, $0) }), range: range, step: step, unit: unit)
+    }
+
+    private func layoutRow(_ title: String, _ f: SceneStudio.LayoutField, _ range: ClosedRange<Double>) -> some View {
+        sliderRow(title: title, value: Binding(get: { studio.value(f) }, set: { studio.set(f, $0) }), range: range, step: 0.5, unit: "pt")
     }
 }

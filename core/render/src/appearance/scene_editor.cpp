@@ -558,7 +558,7 @@ Value Scene::View() const {
       segmented = segmented || part != nullptr;
       const double w = NumberOf(line, "width", 1);
       Value v = Object({{"width", Number(w)}, {"opacity", Number(NumberOf(line, "opacity", 1))}, {"angle", Number(NumberOf(line, "angle", 0))},
-                        {"speed", Number(NumberOf(line, "speed", 0))}, {"colors", Strings(c)},
+                        {"speed", Number(NumberOf(line, "speed", 0))}, {"bloom", Number(NumberOf(line, "bloom", 0))}, {"colors", Strings(c)},
                         {"gradient", Bool(std::any_of(c.begin(), c.end(), [&](const std::string& x) { return Upper(x) != Upper(c[0]); }))},
                         {"segmented", Bool(part != nullptr)}, {"round", Bool(StringOf(part, "caps") == "round")}});
       for (const char* group : {"sides", "corners", "spans"}) {
@@ -570,7 +570,7 @@ Value Scene::View() const {
     if (const Value* m = Material(key)) {
       Value v = Object({{"color", String(MainColor(key))}, {"glow", Number(FindObject(m, "emission") != nullptr ? NumberOf(FindObject(m, "emission"), "intensity", 1) : 0)}});
       if (!GlowColor(key).empty()) Set(v, "glow_color", String(GlowColor(key)));
-      for (const char* n : {"opacity", "roughness", "thickness", "grain", "metal"}) Set(v, n, Number(NumberOf(m, n, MaterialDefault(n))));
+      for (const char* n : {"opacity", "roughness", "thickness", "grain", "metal", "reflect"}) Set(v, n, Number(NumberOf(m, n, MaterialDefault(n))));
       if (const Value* g = FindObject(m, "gradient")) {
         std::string end = Opaque(StringOf(FindObject(g, "emission"), "color"));
         if (end.empty()) end = Opaque(StringOf(g, "base"));
@@ -606,9 +606,10 @@ Value Scene::View() const {
   for (auto r = rows.rbegin(); r != rows.rend(); ++r) layers.array.push_back(Numbers({static_cast<double>(r->kind), static_cast<double>(r->index)}));
   return Object({{"name", String(Trim(StringOf(&root_, "name")))}, {"follows_user", Bool(colors == "user")}, {"template", String(StringOf(&root_, "template"))},
                  {"ambient_color", String(light.empty() ? "#FFFFFF" : light)}, {"ambient", Number(ambient != nullptr ? NumberOf(ambient, "intensity", 1) : 0)},
-                 {"glare", Number(NumberOf(&root_, "glare", 0))}, {"lit", Bool(Count(kLight) > 0)}, {"slots", std::move(slots)}, {"parts", std::move(parts)}, {"layers", std::move(layers)},
+                 {"glare", Number(NumberOf(&root_, "glare", 0))}, {"lit", Bool(Count(kLight) > 0)}, {"part_lit", Bool(HasPartLight(root_))}, {"layout", LayoutView(root_)},
+                 {"slots", std::move(slots)}, {"parts", std::move(parts)}, {"layers", std::move(layers)},
                  // 用到了旧版不认识的键
-                 {"needs", String(segmented || Deep() ? kStrokesSince : "")}});
+                 {"needs", String(NeedsRecentScene(root_) ? kRecentSceneSince : (segmented || Deep() ? kStrokesSince : ""))}});
 }
 
 Value Error(std::string_view what) { return Object({{"error", String(what)}}); }
@@ -671,6 +672,11 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       Scene::SetMoveNumber(kind, p, text(op, "group"), text(op, "key"), num(op), index(op));
       return true;
     });
+    on_part("part.light", [on](int kind, Value& p, const Value& op) { return SetPartLight(kind, p, on(op)); });
+    on_part("part.light_color", [text](int kind, Value& p, const Value& op) { return SetPartLightColor(kind, p, text(op, "color")); });
+    on_part("part.light_number", [text, num](int kind, Value& p, const Value& op) { return SetPartLightNumber(kind, p, text(op, "key"), num(op)); });
+    on_part("part.light_pulse", [on](int kind, Value& p, const Value& op) { return SetPartLightPulse(kind, p, on(op)); });
+    on_part("part.light_pulse_number", [text, num](int kind, Value& p, const Value& op) { return SetPartLightPulseNumber(kind, p, text(op, "key"), num(op)); });
     on_part("part.depth", [num](int kind, Value& p, const Value& op) {
       if (!Scene::Layered(kind)) return false;
       Scene::SetDepth(kind, p, num(op));
@@ -752,7 +758,13 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
     on_slot("outline.number", [text, num](Scene& s, const std::string& slot, const Value& op) {
       Value* line = s.Line(slot);
       const std::string key = text(op, "key");
-      if (line == nullptr || (key != "opacity" && key != "angle" && key != "speed")) return false;
+      if (line == nullptr || (key != "opacity" && key != "angle" && key != "speed" && key != "bloom")) return false;
+      if (key == "bloom") {
+        const double v = std::round(std::clamp(num(op), 0.0, 8.0) * 100.0) / 100.0;
+        if (v <= 0) Remove(*line, "bloom");
+        else Set(*line, "bloom", Number(v));
+        return true;
+      }
       Set(*line, key, Number(key == "opacity" ? std::clamp(num(op), 0.0, 1.0) : std::clamp(num(op), -360.0, 360.0)));
       return true;
     });
@@ -815,7 +827,13 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
     };
     on_material("material.number", [text, num](Scene&, const std::string&, Value& m, const Value& op) {
       const std::string key = text(op, "key");
-      if (key != "opacity" && key != "roughness" && key != "thickness" && key != "grain" && key != "metal") return false;
+      if (key != "opacity" && key != "roughness" && key != "thickness" && key != "grain" && key != "metal" && key != "reflect") return false;
+      if (key == "reflect") {
+        const double v = std::clamp(num(op), 0.0, 1.0);
+        if (v > 0) Set(m, key, Number(v));
+        else Remove(m, key);
+        return true;
+      }
       Set(m, key, Number(num(op)));
       return true;
     });
@@ -885,6 +903,9 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       if (v > 0) Set(root, "glare", Number(v));
       else Remove(root, "glare");
       return true;
+    };
+    (*t)["layout"] = [text, num](Scene&, Value& root, const Value& op, auto&) {
+      return SetLayoutNumber(root, text(op, "key"), num(op));
     };
     // 不给颜色时去掉，跟随用户的配色
     (*t)["text_color"] = [text](Scene&, Value& root, const Value& op, auto&) {

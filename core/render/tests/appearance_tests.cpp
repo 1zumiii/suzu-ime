@@ -165,6 +165,20 @@ void TestMaterialEdits() {
   // 去掉整块底板：卡片成为底板，不再半透明
   CHECK(d.Do(R"({"op":"slot.enable","slot":"item","on":true})") && NumberOf(d.Material("item"), "opacity", 1) == 0.16);
   CHECK(d.Do(R"({"op":"slot.enable","slot":"panel","on":false})") && d.Slot("panel") == nullptr && NumberOf(d.Material("item"), "opacity", 0) == 1 && d.Loads());
+  // 反光与最小间距：写回 0 即删掉键，用到时标出最低版本 3.3.0
+  CHECK(NumberOf(d.Material("selected"), "reflect", -1) == 0 && StringOf(&d.view, "needs").empty());
+  CHECK(d.Do(R"({"op":"material.number","slot":"selected","key":"reflect","value":0.2})") &&
+        NumberOf(d.Material("selected"), "reflect", 0) == 0.2 && StringOf(&d.view, "needs") == "3.3.0" && d.Loads());
+  CHECK(d.Do(R"({"op":"material.number","slot":"selected","key":"reflect","value":0})") &&
+        !Has(d.text, "reflect") && StringOf(&d.view, "needs").empty());
+  CHECK(d.Do(R"({"op":"layout","key":"item_height","value":37.5},{"op":"layout","key":"item_padding","value":10.5},{"op":"layout","key":"pager_shift","value":99})") &&
+        NumberOf(FindObject(&d.view, "layout"), "item_height", 0) == 37.5 &&
+        NumberOf(FindObject(&d.view, "layout"), "item_padding", 0) == 10.5 &&
+        NumberOf(FindObject(&d.view, "layout"), "pager_shift", 0) == 40 &&
+        StringOf(&d.view, "needs") == "3.3.0" && d.Loads());
+  CHECK(!d.Do(R"({"op":"layout","key":"unknown","value":5})"));
+  CHECK(d.Do(R"({"op":"layout","key":"item_height","value":0},{"op":"layout","key":"item_padding","value":0},{"op":"layout","key":"pager_shift","value":0})") &&
+        !Has(d.text, "layout") && StringOf(&d.view, "needs").empty());
 }
 
 void TestPartEdits() {
@@ -185,6 +199,16 @@ void TestPartEdits() {
   CHECK(d.Do(R"({"op":"part.animate_number","part":[4,0],"group":"motion","key":"amplitude","index":0,"value":3},{"op":"part.animate","part":[4,0],"group":"pulse","on":true})") && d.Loads());
   CHECK(d.Do(R"({"op":"part.set","part":[4,0],"key":"hidden","value":false},{"op":"part.delete","part":[3,0]})") && d.view.Find("parts")->array.size() == 2);
   CHECK(d.Do(R"({"op":"outline.left_bar","slot":"panel"})") && d.Loads());
+  // 部件自带灯与软影（仅模型和光环支持）
+  CHECK(!FlagOf(&d.view, "part_lit") && !d.Do(R"({"op":"part.light","part":[4,0],"on":true})"));
+  CHECK(d.Do(R"({"op":"part.light","part":[3,0],"on":true},{"op":"part.light_color","part":[3,0],"color":"#F2CE86"},{"op":"part.light_number","part":[3,0],"key":"intensity","value":2.5},{"op":"part.light_number","part":[3,0],"key":"height","value":12},{"op":"part.light_pulse","part":[3,0],"on":true},{"op":"part.light_pulse_number","part":[3,0],"key":"amount","value":0.4},{"op":"part.light_pulse_number","part":[3,0],"key":"period","value":6},{"op":"part.light_pulse_number","part":[3,0],"key":"phase","value":90},{"op":"part.set","part":[3,0],"key":"shadow","value":0.5})") && d.Loads());
+  CHECK(FlagOf(&d.view, "part_lit") && StringOf(&d.view, "needs") == "3.3.0");
+  CHECK(d.Do(R"({"op":"part.light","part":[3,0],"on":false},{"op":"part.set","part":[3,0],"key":"shadow","value":null})") && !FlagOf(&d.view, "part_lit") && d.Loads());
+  // 描边泛光与光环远近/泛光：设非零触发 3.3.0，归零清理
+  CHECK(d.Do(R"({"op":"outline.number","slot":"panel","key":"bloom","value":0.7},{"op":"part.set","part":[3,0],"key":"depth","value":0.5},{"op":"part.set","part":[3,0],"key":"bloom","value":1.2})") && d.Loads());
+  CHECK(NumberOf(FindObject(FindObject(FindObject(&d.view, "slots"), "panel"), "outline"), "bloom", 0) == 0.7 && StringOf(&d.view, "needs") == "3.3.0");
+  CHECK(d.Do(R"({"op":"outline.number","slot":"panel","key":"bloom","value":0},{"op":"part.set","part":[3,0],"key":"depth","value":null},{"op":"part.set","part":[3,0],"key":"bloom","value":null})") && d.Loads());
+  CHECK(NumberOf(FindObject(FindObject(FindObject(&d.view, "slots"), "panel"), "outline"), "bloom", -1) == 0);
   CHECK(!d.Do(R"({"op":"part.delete","part":[1,0]})") && !d.Do(R"({"op":"part.add","kind":2})") && d.Loads());
 }
 

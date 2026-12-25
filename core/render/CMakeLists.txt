@@ -26,6 +26,7 @@ add_library(suzu_render_core STATIC
   src/appearance/json_edit.cpp
   src/appearance/schema.cpp
   src/appearance/scene_editor.cpp
+  src/appearance/scene_editor_ext.cpp
 )
 
 target_include_directories(suzu_render_core PUBLIC

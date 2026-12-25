@@ -66,6 +66,7 @@
 | `part.place` | `part`、`row`：放到 `view.layers` 的第几行 |
 | `part.animate` | `part`、`group`（`pulse`、`motion`）、`on` |
 | `part.animate_number` | `part`、`group`、`key`、`value`、`index` |
+| `part.light`、`part.light_color`、`part.light_number`、`part.light_pulse`、`part.light_pulse_number` | 模型和光环自带的灯：`part`、`on`；`color`；`key`、`value`；`on`；`key`、`value` |
 | `part.add`、`part.add_model` | `kind`；`file`、`name` |
 | `part.duplicate`、`part.delete` | `part`、`suffix`；`part` |
 | `main_light` | `name`。已经有灯时不动 |
@@ -76,4 +77,4 @@
 | `material.glow`、`material.glow_color` | `slot`、`value`；`color` |
 | `material.gradient`、`material.gradient_color`、`material.gradient_angle` | `slot`、`on`、`color`；`color`；`value` |
 | `material.dots`、`material.dots_number` | `slot`、`on`；`key`、`value` |
-| `name`、`template`、`ambient`、`ambient_color`、`glare`、`text_color` | 整个场景：`name`；`template`；`value`；`color`；`value`；`key`、`color` |
+| `name`、`template`、`ambient`、`ambient_color`、`glare`、`layout`、`text_color` | 整个场景：`name`；`template`；`value`；`color`；`value`；`key`、`value`；`key`、`color` |

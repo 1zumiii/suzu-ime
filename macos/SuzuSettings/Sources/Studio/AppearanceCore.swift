@@ -24,7 +24,8 @@ enum AppearanceCore {
     static func minAppVersion(_ s: AppearanceSettings, scene: PackagedScene?) -> String? {
         let strokes = json(s).flatMap { call("from_package", ["package": $0]) }.flatMap { call("to_package", ["flat": $0]) }?["minAppVersion"]?.string
         let own = scene.flatMap { SceneDocument(id: $0.id, text: $0.text)?.minAppVersion }
-        return [strokes, own].compactMap { $0 }.first { !$0.isEmpty }
+        return [strokes, own].compactMap { $0 }.filter { !$0.isEmpty }
+            .max { (SemanticVersion.parse($0) ?? SemanticVersion(major: 0, minor: 0)) < (SemanticVersion.parse($1) ?? SemanticVersion(major: 0, minor: 0)) }
     }
 
     enum BorderMode: String { case whole, segments, leftBar = "left_bar" }

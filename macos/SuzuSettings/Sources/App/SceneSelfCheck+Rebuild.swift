@@ -23,8 +23,15 @@ extension SceneSelfCheck {
             b.trail = a.trail
             b.pulseEnabled = a.pulseEnabled
             b.motionEnabled = a.motionEnabled
+            b.partLightEnabled = a.partLightEnabled
+            if a.partLightEnabled {
+                b.setPartLightColor(a.partLightColor)
+                b.partLightPulseEnabled = a.partLightPulseEnabled
+            }
             for f in SceneStudio.PartField.allCases { b.set(f, a.value(f)) }
             for f in SceneStudio.PartField.allCases { try same(a.value(f), b.value(f), "\(a.partName) \(f)") }
+            try same([a.partLightEnabled, a.partLightPulseEnabled], [b.partLightEnabled, b.partLightPulseEnabled], "\(a.partName) 自带灯开关")
+            if a.partLightEnabled { try same(a.partLightColor, b.partLightColor, "\(a.partName) 自带灯颜色") }
             b.setPartColor(a.partColor(p))
             b.partName = a.partName
             func at(_ key: String, _ i: Int, _ fallback: Double) -> Double { origin.number(p, key, fallback, index: i) }
@@ -65,6 +72,8 @@ extension SceneSelfCheck {
         b.ambientIntensity = a.ambientIntensity
         b.glare = a.glare
         b.setMarkerColor(a.markerColor)
+        for f in SceneStudio.LayoutField.allCases { b.set(f, a.value(f)) }
+        for f in SceneStudio.LayoutField.allCases { try same(a.value(f), b.value(f), "最小间距 \(f)") }
         try same([a.ambientColor, a.markerColor], [b.ambientColor, b.markerColor], "环境光和标识颜色")
         try same([a.ambientIntensity, a.glare], [b.ambientIntensity, b.glare], "环境光与泛光")
         do {
@@ -73,6 +82,26 @@ extension SceneSelfCheck {
             }
         } catch let e as SceneTheme.LoadError {
             throw Failure(detail: "\(id) 重搭后引擎不认：\(e.reason)", line: #line)
+        }
+        if id == "celestial_orrery" {
+            try same(b.scene!.minAppVersion, "3.3.0", "天界仪轨最低版本")
+            b.set(.itemHeight, 37.5)
+            b.set(.itemPadding, 10.5)
+            try same([b.value(.itemHeight), b.value(.itemPadding)], [37.5, 10.5], "最小间距读写")
+            try same(b.layoutSummary, "已设置", "最小间距摘要")
+            b.set(.itemHeight, 0)
+            b.set(.itemPadding, 0)
+            try same(b.layoutSummary, "无", "清空最小间距")
+            // 反光映的是部件自带的灯，不是主灯
+            let plain = try Machine(root), vm = plain.studio
+            vm.newScene()
+            vm.select(.panel)
+            vm.set(.reflect as Material, 50)
+            try check(!vm.needsLight && vm.needsPartLight, "仅有反光时不提示加主灯，提示开自带灯")
+            vm.addPart(.ring)
+            vm.partLightEnabled = true
+            vm.select(.panel)
+            try check(!vm.needsPartLight, "光环开自带灯后反光提示消失")
         }
     }
 }

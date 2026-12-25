@@ -407,6 +407,7 @@ final class SceneStudio {
     enum PartField: CaseIterable {
         case depth, strength, height, lightWidth, lightHeight, size, tilt, yaw, roll, turn, scaleX, scaleY, diameter, line, arc, opacity, front, back
         case ringCount, ringTicks, ringGlow, ringStart
+        case shadow, bloom, ringDepth, gem, partLightStrength, partLightHeight, partLightPulseAmount, partLightPulsePeriod, partLightPulsePhase
         case pulseAmount, pulsePeriod, pulsePhase, motionX, motionY, motionPeriod, motionPhaseX, motionPhaseY, motionZ, motionPhaseZ
     }
 
@@ -436,6 +437,15 @@ final class SceneStudio {
         case .ringTicks: return s.number(p, "ticks", 0)
         case .ringGlow: return s.number(p, "glow", 0)
         case .ringStart: return s.number(p, "start", 0).rounded()
+        case .shadow: return (s.number(p, "shadow", 0) * 100).rounded()
+        case .bloom: return (s.number(p, "bloom", 0) * 100).rounded()
+        case .ringDepth: return (s.number(p, "depth", 0) * 100).rounded()
+        case .gem: return (s.number(p, "gem", 0) * 100).rounded()
+        case .partLightStrength: return (s.partLightNumber(p, "intensity", 1) * 100).rounded()
+        case .partLightHeight: return s.partLightNumber(p, "height", 14).rounded()
+        case .partLightPulseAmount: return (s.partLightPulseNumber(p, "amount", 0.35) * 100).rounded()
+        case .partLightPulsePeriod: return (s.partLightPulseNumber(p, "period", 3.0) * 10).rounded() / 10
+        case .partLightPulsePhase: return s.partLightPulseNumber(p, "phase", 0).rounded()
         case .pulseAmount: return (s.pulseNumber(p, "amount", 0.35) * 100).rounded()
         case .pulsePeriod: return (s.pulseNumber(p, "period", 3.0) * 10).rounded() / 10
         case .pulsePhase: return s.pulseNumber(p, "phase", 0).rounded()
@@ -480,6 +490,15 @@ final class SceneStudio {
         case .ringTicks: editParts(p, shared: false) { v > 0 ? $0.set($1, "ticks", v) : $0.remove($1, "ticks") }
         case .ringGlow: editParts(p, shared: false) { v > 0 ? $0.set($1, "glow", v) : $0.remove($1, "glow") }
         case .ringStart: editParts(p, shared: false) { $0.set($1, "start", v) }
+        case .shadow: if model || p.kind == .ring { editParts(p, shared: false) { v > 0 ? $0.set($1, "shadow", ratio.clamped(to: 0...1)) : $0.remove($1, "shadow") } }
+        case .bloom: if model || p.kind == .ring { editParts(p, shared: false) { v > 0 ? $0.set($1, "bloom", ratio.clamped(to: 0...8)) : $0.remove($1, "bloom") } }
+        case .ringDepth: if p.kind == .ring { editParts(p, shared: false) { v > 0 ? $0.set($1, "depth", ratio.clamped(to: 0...1)) : $0.remove($1, "depth") } }
+        case .gem: if model { editParts(p, shared: false) { v > 0 ? $0.set($1, "gem", ratio.clamped(to: 0...1)) : $0.remove($1, "gem") } }
+        case .partLightStrength: if partLightEnabled { editParts(p, shared: false) { $0.setPartLight($1, "intensity", ratio.clamped(to: 0...20)) } }
+        case .partLightHeight: if partLightEnabled { editParts(p, shared: false) { $0.setPartLight($1, "height", v.clamped(to: 1...200)) } }
+        case .partLightPulseAmount: if partLightPulseEnabled { editParts(p, shared: false) { $0.setPartLightPulse($1, "amount", ratio.clamped(to: 0...1)) } }
+        case .partLightPulsePeriod: if partLightPulseEnabled { editParts(p, shared: false) { $0.setPartLightPulse($1, "period", v.clamped(to: 0.5...600)) } }
+        case .partLightPulsePhase: if partLightPulseEnabled { editParts(p, shared: false) { $0.setPartLightPulse($1, "phase", v) } }
         case .pulseAmount: editParts(p, shared: false) { $0.setPulse($1, "amount", ratio.clamped(to: 0...1)) }
         case .pulsePeriod: editParts(p, shared: false) { $0.setPulse($1, "period", v.clamped(to: 0.5...600)) }
         case .motionX: editParts(p, shared: false) { $0.setMotionAmplitude($1, index: 0, light ? ratio : v) }

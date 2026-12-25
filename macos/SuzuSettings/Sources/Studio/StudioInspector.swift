@@ -464,6 +464,8 @@ struct AppearanceForm: View {
             materialRow(String(localized: "厚度"), .thickness, 0...20, step: 0.5, unit: "pt")
             materialRow(String(localized: "颗粒"), .grain, 0...100, unit: "%")
             materialRow(String(localized: "金属度"), .metal, 0...100, unit: "%")
+            materialRow(String(localized: "反光"), .reflect, 0...100, unit: "%")
+            if studio.needsPartLight { note("没有自带灯，请给光环或模型开启自带灯。") }
             materialRow(String(localized: "自发光"), .glow, 0...300, step: 5, unit: "%")
             if let glowColor = studio.glowColor {
                 ColorRow(title: String(localized: "自发光颜色"), hex: glowColor, opacity: false) { studio.setGlowColor($0) }
@@ -518,6 +520,7 @@ struct AppearanceForm: View {
                 }
                 .controlSize(.small)
                 materialRow(String(localized: "不透明度"), .outlineOpacity, 0...100, unit: "%")
+                materialRow(String(localized: "泛光"), .outlineBloom, 0...400, step: 5, unit: "%")
                 if studio.outlineCanFlow {
                     materialRow(String(localized: "渐变角度"), .outlineAngle, 0...360, step: 5, unit: "°")
                     materialRow(String(localized: "流动速度"), .outlineSpeed, -180...180, step: 5, unit: "°/s")

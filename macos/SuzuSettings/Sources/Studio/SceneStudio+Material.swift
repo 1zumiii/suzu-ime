@@ -10,7 +10,7 @@ extension SceneStudio {
         let glows = scene!.glow(slot) > 0
         return Self.materials.firstIndex {
             $0.roughness == raw("roughness") && $0.thickness == raw("thickness") && $0.grain == raw("grain") && $0.metal == raw("metal")
-                && ($0.glow > 0) == glows
+                && raw("reflect") == 0 && ($0.glow > 0) == glows
         }
     }
 
@@ -26,6 +26,7 @@ extension SceneStudio {
             d.setMaterial(s, "thickness", p.thickness)
             d.setMaterial(s, "grain", p.grain)
             d.setMaterial(s, "metal", p.metal)
+            d.setMaterial(s, "reflect", 0)
             d.setGlow(s, p.glow)
             if p.roughness < 1 || p.thickness > 0 { _ = Self.lightUp(&d, &ambient) } else { dropAutoLight(&d) }
         }
@@ -35,12 +36,18 @@ extension SceneStudio {
 
     /// 当前材质要有灯才看得出来，而场景里没有
     var needsLight: Bool {
-        hasMaterial && editable && scene!.unlit && (raw("roughness") < 1 || raw("thickness") > 0 || raw("grain") > 0 || raw("metal") > 0)
+        hasMaterial && editable && scene!.unlit
+            && (raw("roughness") < 1 || raw("thickness") > 0 || raw("grain") > 0 || raw("metal") > 0)
+    }
+
+    /// 反光映的是光环或模型自带的灯，场景里没有这种灯时提示
+    var needsPartLight: Bool {
+        hasMaterial && editable && raw("reflect") > 0 && scene?.hasPartLight != true
     }
 
     enum MaterialField: CaseIterable {
-        case smooth, thickness, grain, metal, glow, opacity, elevation, lift
-        case outlineWidth, outlineOpacity, outlineAngle, outlineSpeed, gradientAngle, dotSpacing, dotRadius, dotStrength
+        case smooth, thickness, grain, metal, reflect, glow, opacity, elevation, lift
+        case outlineWidth, outlineOpacity, outlineBloom, outlineAngle, outlineSpeed, gradientAngle, dotSpacing, dotRadius, dotStrength
     }
 
     func value(_ f: MaterialField) -> Double {
@@ -52,12 +59,14 @@ extension SceneStudio {
         case .thickness: return raw("thickness")
         case .grain: return (raw("grain") * 100).rounded()
         case .metal: return (raw("metal") * 100).rounded()
+        case .reflect: return (raw("reflect") * 100).rounded()
         case .glow: return (d.glow(s) * 100).rounded()
         case .opacity: return (raw("opacity") * 100).rounded()
         case .elevation: return d.slotNumber(s, "elevation")
         case .lift: return canLift ? d.slotNumber(s, "lift") : 0
         case .outlineWidth: return outline == nil ? 0 : d.outlineNumber(s, "width", 1)
         case .outlineOpacity: return outline == nil ? 100 : (d.outlineNumber(s, "opacity", 1) * 100).rounded()
+        case .outlineBloom: return outline == nil ? 0 : (d.outlineNumber(s, "bloom", 0) * 100).rounded()
         case .outlineSpeed: return outline == nil ? 0 : d.outlineNumber(s, "speed", 0)
         case .outlineAngle: return outline == nil ? 0 : d.outlineNumber(s, "angle", 0).rounded()
         case .gradientAngle: return (gradient?.angle ?? 0).rounded()
@@ -77,6 +86,7 @@ extension SceneStudio {
         case .thickness: surface("thickness", v)
         case .grain: surface("grain", ratio)
         case .metal: edit { $0.setMaterial(s, "metal", ratio) }
+        case .reflect: edit { $0.setMaterial(s, "reflect", ratio) }
         case .glow: edit { $0.setGlow(s, ratio) }
         case .opacity:
             if let key = recoloredKey {
@@ -89,6 +99,7 @@ extension SceneStudio {
         case .lift: if canLift { edit { $0.setSlot(s, "lift", v) } }
         case .outlineWidth: edit { $0.setOutlineWidth(s, v) }
         case .outlineOpacity: edit { $0.setOutline(s, "opacity", ratio) }
+        case .outlineBloom: edit { $0.setOutline(s, "bloom", ratio.clamped(to: 0...8)) }
         case .outlineSpeed: setSpeed(.outline(s), v)
         case .outlineAngle: edit { $0.setOutline(s, "angle", v) }
         case .gradientAngle: edit { $0.setGradientAngle(s, v) }
@@ -186,5 +197,56 @@ extension SceneStudio {
         guard editable else { return }
         let s = slot
         edit { $0.setOutlineMiddle(s, colors) }
+    }
+
+    // MARK: 场景最小间距
+
+    enum LayoutField: String, CaseIterable {
+        case itemHeight = "item_height"
+        case itemGap = "item_gap"
+        case itemPadding = "item_padding"
+        case rowGap = "row_gap"
+        case columnGap = "column_gap"
+        case pagerShift = "pager_shift"
+    }
+
+    func value(_ f: LayoutField) -> Double { scene?.layoutNumber(f.rawValue) ?? 0 }
+
+    func set(_ f: LayoutField, _ v: Double) {
+        guard v.isFinite, v != value(f), editable else { return }
+        edit { $0.setLayout(f.rawValue, v) }
+    }
+
+    var layoutSummary: String {
+        LayoutField.allCases.contains { value($0) > 0 } ? String(localized: "已设置") : String(localized: "无")
+    }
+
+    // MARK: 部件自带的灯（模型和光环）
+
+    var partLightEnabled: Bool {
+        get { part.map { scene?.hasPartLight($0) == true } ?? false }
+        set {
+            guard let p = part, p.kind == .model || p.kind == .ring, newValue != partLightEnabled else { return }
+            edit { $0.setPartLight(p, newValue) }
+        }
+    }
+
+    var partLightColor: String { part.flatMap { scene?.partLightColor($0) } ?? "#FFFFFF" }
+
+    func setPartLightColor(_ hex: String) {
+        guard let p = part, partLightEnabled, let c = SceneHex.opaque(hex), c != partLightColor else { return }
+        edit { $0.setPartLightColor(p, c) }
+    }
+
+    var partLightPulseEnabled: Bool {
+        get { part.map { scene?.hasPartLightPulse($0) == true } ?? false }
+        set {
+            guard let p = part, partLightEnabled, newValue != partLightPulseEnabled else { return }
+            edit { $0.setPartLightPulse(p, newValue) }
+        }
+    }
+
+    var partLightSummary: String {
+        partLightEnabled ? String(localized: "已开启") : String(localized: "无")
     }
 }

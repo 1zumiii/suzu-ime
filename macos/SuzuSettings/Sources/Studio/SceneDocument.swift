@@ -277,10 +277,39 @@ struct SceneDocument: Sendable {
     }
     mutating func setMotionPeriod(_ p: ScenePartID, _ value: Double) { animate(p, "motion", "period", value) }
 
+    // MARK: 部件自带的灯（模型和光环）
+
+    func hasPartLight(_ p: ScenePartID) -> Bool { at(p)?["light"]?.isObject == true }
+    func partLightColor(_ p: ScenePartID) -> String {
+        SceneHex.opaque(at(p)?["light"]?["color"]?.string ?? "") ?? "#FFFFFF"
+    }
+    func partLightNumber(_ p: ScenePartID, _ key: String, _ fallback: Double) -> Double {
+        at(p)?["light"]?[key]?.double ?? fallback
+    }
+    func hasPartLightPulse(_ p: ScenePartID) -> Bool { at(p)?["light"]?["pulse"]?.isObject == true }
+    func partLightPulseNumber(_ p: ScenePartID, _ key: String, _ fallback: Double) -> Double {
+        at(p)?["light"]?["pulse"]?[key]?.double ?? fallback
+    }
+    mutating func setPartLight(_ p: ScenePartID, _ on: Bool) { apply("part.light", ["part": Self.ref(p), "on": .bool(on)]) }
+    mutating func setPartLightColor(_ p: ScenePartID, _ hex: String) {
+        if let c = SceneHex.opaque(hex) { apply("part.light_color", ["part": Self.ref(p), "color": .string(c)]) }
+    }
+    mutating func setPartLight(_ p: ScenePartID, _ key: String, _ value: Double) {
+        apply("part.light_number", ["part": Self.ref(p), "key": .string(key), "value": .number(value)])
+    }
+    mutating func setPartLightPulse(_ p: ScenePartID, _ on: Bool) {
+        apply("part.light_pulse", ["part": Self.ref(p), "on": .bool(on)])
+    }
+    mutating func setPartLightPulse(_ p: ScenePartID, _ key: String, _ value: Double) {
+        apply("part.light_pulse_number", ["part": Self.ref(p), "key": .string(key), "value": .number(value)])
+    }
+
     // MARK: 灯光
 
     /// 没有灯（隐藏的也算有）。材质看不出质感，模型没有明暗
     var unlit: Bool { view["lit"]?.bool != true }
+    /// 场景里有没有模型或光环自带的灯（材质“反光”映的是这种灯）
+    var hasPartLight: Bool { view["part_lit"]?.bool == true }
     /// 在斜上方放一盏主灯；环境光太亮时调低，总的亮度差不多。已经有灯时不动，返回 nil
     mutating func addMainLight() -> ScenePartID? { apply("main_light", ["name": .string(String(localized: "主灯"))]) }
 
@@ -315,6 +344,10 @@ struct SceneDocument: Sendable {
         get { view["glare"]?.double ?? 0 }
         set { apply("glare", ["value": .number(newValue)]) }
     }
+
+    /// 场景要求的最小间距（dp），0 为不限制
+    func layoutNumber(_ key: String) -> Double { view["layout"]?[key]?.double ?? 0 }
+    mutating func setLayout(_ key: String, _ value: Double) { apply("layout", ["key": .string(key), "value": .number(value)]) }
 
     /// 场景指定的文字颜色，没有指定时为 nil。key 是 text 里的键
     func textColor(_ key: String) -> String? { root["text"]?[key]?.string.flatMap(SceneHex.opaque) }
