@@ -10,9 +10,17 @@
 namespace suzu::render {
 
 void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>& out) {
-  const SceneElement& e = s.elements[static_cast<size_t>(index)];
-  const SceneOutline& o = e.outline;
+  SceneElement e = s.elements[static_cast<size_t>(index)];
+  const SceneOutline o = e.outline;
+  e.hole = RectF{};   // 只描外沿
   if (o.count <= 0 || o.opacity <= 0.0f || e.rect.Empty() || !(o.segmented ? o.stroke.Visible() : o.width > 0.0f)) return;
+  // 居中和外部描边：把形状放大再沿里侧描
+  if (o.grow > 0.0f) {
+    auto w = [&](size_t i) { return (o.segmented ? o.stroke.sides[i] : o.width) * o.grow; };
+    const float all = OutlineReach(o);
+    e.rect = RectF{e.rect.left - w(3), e.rect.top - w(0), e.rect.right + w(1), e.rect.bottom + w(2)};
+    if (e.corner > 0.0f) e.corner += e.shape == ShapeKind::kChamferRect ? all * 0.586f : all;
+  }
   const Ramp ramp(e.rect, o.angle);
   // 被更上层的形状或模型挡住时看不见，上层还没完全显现时露出一部分
   auto shown = [&](size_t at) {

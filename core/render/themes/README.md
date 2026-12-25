@@ -11,14 +11,17 @@
 |---|---|
 | `template` | 主题要求的排版模板：`classic`、`pill`、`card_grid` 或 `minimal_inline`。省略时使用用户的设置 |
 | `colors` | `theme`（默认）使用文件里的颜色；`user` 跟随用户的配色和深浅色。跟随时，`base` 只用于表示材质内部的明暗关系，`text` 可省略 |
-| `materials.<名称>` | `base`（必填）、`opacity`、`roughness`（0 光滑，1 漫射）、`thickness`（0–40）、`grain`（磨砂或纸纹）、`metal`（0–1，上亮下暗的反光和横向拉丝）、`reflect`（0–1，像釉面一样映出模型和光环自带的灯；与 `metal` 同用时为抛光金属）、`emission`（`color`、`intensity`）、`gradient`（另一端的 `base`、`emission` 和方向 `angle`）、`dots`（点阵的 `spacing`、`radius`、`strength`） |
+| `materials.<名称>` | `base`（必填）、`opacity`、`roughness`（0 光滑，1 漫射）、`thickness`（0–40）、`grain`（磨砂或纸纹）、`metal`（0–1，上亮下暗的反光和横向拉丝）、`reflect`（0–1，像釉面一样映出模型和光环自带的灯；与 `metal` 同用时为抛光金属）、`lit`（光照响应，写 `false` 即不受光源影响，只显示底色和自发光，需要 3.3.0 及以上版本）、`emission`（`color`、`intensity`）、`gradient`（另一端的 `base`、`emission` 和方向 `angle`）、`dots`（可带 `color`，规则纹理：`shape` 为 `dot`（默认）、`square` 方格或 `hex` 蜂窝，`spacing`、`radius`、`strength`；画网时 `radius` 是线宽的一半。`layer` 为 `back`（默认，在文字后面提亮）或 `front`（只用于网，挡在文字和光的前面，`strength` 是遮掉多少光），`shape` 和 `layer` 需要 3.3.0 及以上版本） |
 | `slots.panel`、`slots.header`、`slots.item`、`slots.selected` | `material`（必填）、`shape`（`rounded` 或 `chamfer`）、`elevation`（决定投影）、`outline`。`header` 是拼音行的底板；`item` 仅在卡片模板中生效；`selected` 另有 `lift`（上浮距离，文字随之移动）。省略 `panel` 时没有整块底板 |
-| `slots.*.outline` | `width`、`opacity`、`colors`（1–4 个，沿渐变方向排列）、`angle`、`speed`（度/秒，颜色绕边缘流动）、`segments` |
+| `slots.base` | 实体边框。`align`（`inside` 默认、`center`、`outside`，画在候选框的边的哪一侧）、`fill`（`true` 时同一种材质垫在候选卡片后面，填满卡片之间的缝，没有 `item` 时不起作用）、`corner`（外沿的圆角或切角，不写时按粗细自动）、`sides`（上、右、下、左的粗细，0–24，0 为没有）、`pager`（右边加宽，把翻页箭头包进去），其余同上。需要 3.3.0 及以上版本 |
+| `slots.pager` | 翻页箭头的底板，字段同 `slots.item`。需要 3.3.0 及以上版本 |
+| `slots.*.outline` | `width`、`opacity`、`colors`（1–4 个，沿渐变方向排列）、`angle`、`speed`（度/秒，颜色绕边缘流动）、`segments`、`align`（`inside` 默认、`center`、`outside`） |
 | `slots.*.outline.segments` | 四边和四角分别设置，写了就不看 `width`。`sides`（上、右、下、左的粗细）、`corners`（左上、右上、右下、左下的粗细）、`spans`（每条边占多长，0–1，默认 0.8，其余归两头的角）、`caps`（`flat` 或 `round`，断开处的形状）。需要 3.1.0 及以上版本，旧版会拒绝整个场景 |
 | `lights[]`（最多 4 盏） | `anchor`（`panel` 或 `selected`）、`position`（`[u, v, 高度]`，u、v 为锚点矩形内的比例）、`size`、`color`、`intensity`、`motion`、`pulse` |
 | `models[]`（最多 8 个） | `file`、`anchor`、`position`（`[u, v]`）、`offset`（`[x, y]`，再平移的固定距离，不随面板大小变）、`size`（直径）、`rotation`、`spin`（度/秒）、`layer`（`front` 或 `back`）、`z`、`motion` |
 | `rings[]`（最多 8 个） | 椭圆环，上半圈在后，下半圈在前。`anchor`、`position`、`size`（均为锚点矩形的比例）、`tilt`、`width`、`color`（必填）、`opacity`（`[后, 前]`）、`count`（等分段数）、`start`、`arc`（每段的角度）、`trail`（渐隐拖尾）、`ticks`（大于 0 时改画此长度的刻度）、`glow`、`speed`、`z` |
 | `halos[]`（最多 8 个） | 柔光斑，默认在形状之后。`anchor`、`position`、`offset`、`size`（锚点矩形的比例）或 `diameter`（固定大小）、`color`（必填）、`opacity`、`z`、`motion`、`pulse` |
+| `transitions.select` | 换选动效。`style`（`jump` 直接跳、`slide` 滑过去、`glow` 原地亮起，旧的留残辉）、`feel`（`smooth`、`bounce`、`snappy`）、`duration`（滑动用时）、`rise`、`fade`（亮起和暗下的用时），均为 0.01–2 秒；`snap_after`（动到一半卡住超过这么多秒就直接到位，0–5）；`pulse`（刚选中时亮一下：`duration`、`outline_bloom`、`glow` 0–8、`scale` 0–0.25）；`tremor`（选中的文字颤动：`amount` 0–4 pt、`flicker` 0–1、`rate` 每秒 0.5–20 下）。需要 3.3.0 及以上版本 |
 | `ambient` | `color`、`intensity` |
 | `glare` | 泛光强度，0–1 |
 | `frost` | 底板透出多少背后模糊过的画面，0–0.9。平台不能模糊背景时底板保持不透，按 `base` 显示 |
@@ -37,7 +40,7 @@
 - `z`：前后位置（dp，−200 到 200），候选框的表面为 0，数值大的在前。只决定遮挡，不改变大小；候选文字始终在最上面。默认：光斑 −20，光环 0，`front` 模型 5，`back` 模型 −5；写了 `z` 就不看 `layer`。光环绕着自己的 `z` 转，后半圈在 `z − 10`，前半圈在 `z + 10`，所以与它相差不到 10 的部件被它环绕。`z`、`phase_z` 需要 3.1.0 及以上版本，旧版会拒绝整个场景。
 - `pulse`：明暗呼吸。`amount` 为变化幅度（0–1），另有 `period` 和 `phase`。
 
-会动的主题每秒重画约 32 次。灯光、描边、环、光斑，以及 候选框前面不发光模型的运动开销较小；发光模型或候选框后面的模型运动时需要重画整个场景。
+会动的主题每秒重画约 32 次。灯光、描边、环、光斑，以及候选框前面不发光模型的运动开销较小；发光模型或候选框后面的模型运动时需要重画整个场景。
 
 `lights`、`models`、`rings`、`halos` 的每一项还可以写 `name`（设置页里显示的名称）和 `hidden`（为 `true` 时不画，仍会检查内容，也计入数量上限）。
 

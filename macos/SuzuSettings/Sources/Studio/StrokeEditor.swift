@@ -95,25 +95,25 @@ struct StrokeEditor: View {
     private static let order: [[StrokeModel.Cell]] = [[.all], [.top, .right, .bottom, .left], [.topLeft, .topRight, .bottomRight, .bottomLeft]]
 
     var body: some View {
-        Toggle("独立设置边角", isOn: Binding(get: { model.parts.segmented }, set: { if $0 != model.parts.segmented { model.segment($0) } }))
+        Toggle("独立设置边与角", isOn: Binding(get: { model.parts.segmented }, set: { if $0 != model.parts.segmented { model.segment($0) } }))
         HStack(spacing: 6) {
-            preset("完整", help: "四边统一的完整边框", select: .all) { model.whole() }
-            preset("左侧条", help: "只留左侧强调条", select: .left) { model.leftBar() }
-            preset("底边线", help: "只留底部细线", select: .bottom) { model.bottomLine() }
-            preset("四角", help: "只留四个角", select: .all) { model.cornersOnly() }
+            preset("完整", help: "四边连续、宽度统一的边框", select: .all) { model.whole() }
+            preset("左侧条", help: "仅保留左侧强调条", select: .left) { model.leftBar() }
+            preset("底边线", help: "仅保留底部细线", select: .bottom) { model.bottomLine() }
+            preset("四角", help: "仅保留四个角", select: .all) { model.cornersOnly() }
         }
         .controlSize(.small)
         if model.parts.segmented {
             bar
             // 换位置就换一个新的输入框，免得没提交的数字写到另一处
             let at = cell
-            slider(String(localized: "\(at.title)粗细"), Binding(get: { model.width(at) }, set: { model.setWidth(at, $0) }), 0...8, 0.25, "pt")
+            slider(String(localized: "\(at.title)宽度"), Binding(get: { model.width(at) }, set: { model.setWidth(at, $0) }), 0...8, 0.25, "pt")
                 .id("width-\(at.rawValue)")
             if at.corner == nil {
                 slider(String(localized: "长度"), Binding(get: { model.span(at) }, set: { model.setSpan(at, $0) }), 0...100, 5, "%")
                     .id("span-\(at.rawValue)")
             }
-            Toggle("圆头端点", isOn: Binding(get: { model.parts.round }, set: { if $0 != model.parts.round { model.round($0) } }))
+            Toggle("圆形端点", isOn: Binding(get: { model.parts.round }, set: { if $0 != model.parts.round { model.round($0) } }))
         }
     }
 
@@ -131,7 +131,7 @@ struct StrokeEditor: View {
     private var bar: some View {
         StrokeCellBar(groups: Self.order, selection: $cell) { c in
             let on = model.width(c) > 0
-            let value = on ? "\(NumericField.format(model.width(c), step: 0.25)) pt" : String(localized: "不画")
+            let value = on ? "\(NumericField.format(model.width(c), step: 0.25)) pt" : String(localized: "无")
             return StrokeCellBar.Info(title: c.title, on: on, value: value, detail: on && c.side != nil ? "\(value) · \(Int(model.span(c)))%" : value)
         }
     }

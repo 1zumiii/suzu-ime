@@ -8,7 +8,7 @@ extension SceneSelfCheck {
         let id = theme.id
         let source = try Machine(root, scene: theme), target = try Machine(root), a = source.studio, b = target.studio
         for key in [\AppearanceSettings.panelBackgroundHex, \.highlightBackgroundHex, \.textColorHex, \.highlightTextColorHex,
-                    \.labelColorHex, \.commentColorHex] as [SceneStudio.ColorKey] { b.setColor(key, SceneHex.opaque(a.color(key))!) }
+                    \.labelColorHex, \.commentColorHex, \.pagerColorHex] as [SceneStudio.ColorKey] { b.setColor(key, SceneHex.opaque(a.color(key))!) }
         b.newScene()
         let origin = a.scene!, size = CGSize(width: 424, height: 68)
         func same<T: Equatable>(_ x: T, _ y: T, _ what: String) throws { try check(x == y, "\(id) \(what)：要 \(x)，得到 \(y)") }
@@ -42,18 +42,31 @@ extension SceneSelfCheck {
         a.select(.panel)
         b.select(.panel)
         b.layoutTemplate = a.layoutTemplate
-        for s in [SceneSlot.panel, .item, .header] { b.setBoard(s, a.hasBoard(s)) }
+        for s in [SceneSlot.panel, .item, .header, .base, .pager] { b.setBoard(s, a.hasBoard(s)) }
         try same(a.panelSlotsHere, b.panelSlotsHere, "背景")
+        b.setColor(\.panelBackgroundHex, SceneHex.opaque(a.color(\.panelBackgroundHex))!)   // 开关背景会改它
+        for i in 0..<4 { b.setSide(i, a.side(i)) }
+        b.frameAlign = a.frameAlign
+        b.frameFills = a.frameFills
+        if a.scene?.frameCorner != nil { b.frameCorner = a.frameCorner }
+        b.frameHoldsPager = a.frameHoldsPager
+        try same([a.frameHoldsPager], [b.frameHoldsPager], "边框包住箭头")
+        try same(a.frameAlign, b.frameAlign, "边框描边方式")
+        try same([a.frameFills], [b.frameFills], "边框填缝")
         for s in a.panelSlotsHere + [.selected] {
             for vm in [a, b] {
-                vm.select(s == .selected ? .highlight : .panel)
-                if s != .selected { vm.slot = s }
+                if s == .selected { vm.select(.highlight) } else { vm.slot = s }
             }
             if b.hasOwnColor { b.setMaterialColor(a.materialColor) }
             func copy() { for f in Material.allCases { b.set(f, a.value(f)) } }
+            for e in ["glow", "gradient", "texture", "reflect", "outline", "shadow", "lift"] { b.setBoxEffect(e, a.boxEffects.contains(e)) }
             copy()
             b.chamfer = a.chamfer
-            b.hasDots = a.hasDots
+            b.outlineAlign = a.outlineAlign
+            try same(a.outlineAlign, b.outlineAlign, "\(s) 描边方式")
+            b.texture = a.texture
+            if let hex = a.scene?.textureColor(a.slot) { b.setTextureColor(hex) }
+            if a.texture != "none", a.texture != "dot" { b.textureInFront = a.textureInFront }
             b.gradientEnabled = a.gradientEnabled
             if let end = a.gradient?.color { b.setGradientColor(end) }
             if let line = a.outline {
@@ -64,9 +77,24 @@ extension SceneSelfCheck {
             }
             copy()   // 渐变和点阵打开以后，方向、点距等才有地方写
             for f in Material.allCases { try same(a.value(f), b.value(f), "\(s) \(f)") }
-            try same([a.chamfer, a.hasDots, a.gradientEnabled], [b.chamfer, b.hasDots, b.gradientEnabled], "\(s) 开关")
+            try same(a.boxEffects, b.boxEffects, "\(s) 效果")
+            try same([a.chamfer, a.gradientEnabled], [b.chamfer, b.gradientEnabled], "\(s) 开关")
+            try same(a.texture, b.texture, "\(s) 纹理")
             try same([a.gradient?.color, a.outline?.from, a.outline?.to] + a.outlineMiddle, [b.gradient?.color, b.outline?.from, b.outline?.to] + b.outlineMiddle, "\(s) 颜色")
         }
+
+        // 换选动效
+        a.select(.item)
+        b.select(.item)
+        b.selectStyle = a.selectStyle
+        b.selectFeel = a.selectFeel
+        b.selectPulseEnabled = a.selectPulseEnabled
+        b.tremorEnabled = a.tremorEnabled
+        for f in SceneStudio.SelectField.allCases where a.value(f) != b.value(f) { b.set(f, a.value(f)) }
+        for f in SceneStudio.TremorField.allCases where a.tremorEnabled { b.set(f, a.value(f)) }
+        try same([a.selectStyle, a.selectFeel], [b.selectStyle, b.selectFeel], "换选方式")
+        try same(SceneStudio.SelectField.allCases.map(a.value), SceneStudio.SelectField.allCases.map(b.value), "换选参数")
+        if a.tremorEnabled { try same(SceneStudio.TremorField.allCases.map(a.value), SceneStudio.TremorField.allCases.map(b.value), "震颤") }
 
         b.setAmbientColor(a.ambientColor)
         b.ambientIntensity = a.ambientIntensity
@@ -125,6 +153,42 @@ extension SceneSelfCheck {
             try check(!tv.pours, "普通场景不出现药液设置")
             tv.selectStyle = "jump"
             _ = try SceneTheme.load(tv.scene!.data) { _ in nil }
+            // 受光和边框
+            tv.materialLit = false
+            try check(!tv.materialLit && tv.scene!.text.contains("lit"), "选中项关掉光照响应")
+            tv.materialLit = true
+            tv.select(.panel)
+            tv.setBoard(.base, true)
+            tv.slot = .base
+            try check(tv.selected == .base && tv.border == .solid && tv.frameBars(in: CGSize(width: 300, height: 40)).count == 4, "边框可以单独选中")
+            try check(tv.frameAlign == "outside" && tv.frameBars(in: CGSize(width: 300, height: 40))[0] == CGRect(x: -4, y: -4, width: 308, height: 4), "新加的边框长在外面")
+            try check(tv.frameFills, "新加的边框填满缝隙")
+            tv.frameFills = false
+            try check(!tv.frameFills, "关掉填缝")
+            tv.frameAlign = "inside"
+            try check(tv.frameBars(in: CGSize(width: 300, height: 40))[0] == CGRect(x: 0, y: 0, width: 300, height: 4), "内部描边")
+            tv.setSide(1, 0)
+            tv.setSide(3, 0)
+            try check(tv.frameBars(in: CGSize(width: 300, height: 40)).count == 2, "只留上下两边")
+            tv.setSide(0, 9)
+            try check(tv.slot == .base && tv.hasOwnColor && tv.side(0) == 9 && tv.side(2) == 4, "四边粗细")
+            _ = try SceneTheme.load(tv.scene!.data) { _ in nil }
+            tv.setBoard(.base, false)
+            tv.select(.highlight)
+            // 微颤和网
+            tv.tremorEnabled = true
+            tv.set(.amount as SceneStudio.TremorField, 0.75)
+            tv.set(.flicker as SceneStudio.TremorField, 30)
+            tv.texture = "hex"
+            tv.set(.lineWidth as Material, 1.5)
+            try check(tv.textureInFront, "网默认挡在文字前面")
+            tv.textureInFront = false
+            try check(!tv.textureInFront && !tv.scene!.text.contains("front"), "网挪到文字后面")
+            try same([tv.value(.amount as SceneStudio.TremorField), tv.value(.flicker as SceneStudio.TremorField), tv.value(.rate as SceneStudio.TremorField), tv.value(.lineWidth as Material)], [0.75, 30, 8, 1.5], "微颤和网线读数")
+            try check(try SceneTheme.load(tv.scene!.data) { _ in nil }.animated, "微颤要开定时器")
+            tv.tremorEnabled = false
+            tv.texture = "none"
+            try check(!tv.scene!.text.contains("tremor") && !tv.scene!.text.contains("dots"), "关掉微颤和网")
         }
     }
 }

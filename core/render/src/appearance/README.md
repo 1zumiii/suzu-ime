@@ -18,6 +18,7 @@
 | 方法 | 参数 | 返回 |
 | --- | --- | --- |
 | `schema` | | 键表：每个键的类型、分组、默认值 |
+| `nodes` | | 候选框的节点、每种节点能用的属性、各状态下存在哪个键、没设时跟随谁。界面与 MCP 照它列出属性 |
 | `coerce` | `key`、`value` | `value`：收进范围，不合法时取默认值 |
 | `normalize` | `flat` | 补全缺的键、整理每一项 |
 | `set_decorations` | `flat`、`on` | 显示或隐藏装饰图片，其余样式不变 |
@@ -53,7 +54,7 @@
 
 ### 操作
 
-`ops` 里每一项是 `{"op": 名称, …}`，依次执行，有一项做不了就整批不改。`part` 是 `[种类, 序号]`（1 灯光、2 模型、3 光环、4 光晕），`slot` 是 `panel`、`item`、`header`、`selected`。
+`ops` 里每一项是 `{"op": 名称, …}`，依次执行，有一项做不了就整批不改。`part` 是 `[种类, 序号]`（1 灯光、2 模型、3 光环、4 光晕），`slot` 是 `panel`、`item`、`header`、`selected`、`base`（实体边框）、`pager`（翻页箭头的底板）。
 
 | 操作 | 参数 |
 | --- | --- |
@@ -70,13 +71,19 @@
 | `part.add`、`part.add_model` | `kind`；`file`、`name` |
 | `part.duplicate`、`part.delete` | `part`、`suffix`；`part` |
 | `main_light` | `name`。已经有灯时不动 |
-| `slot.enable`、`slot.number`、`slot.chamfer` | `slot`、`on`；`key`、`value`；`on` |
+| `effect` | `name`（`glow`、`gradient`、`texture`、`reflect`、`outline`、`shadow`，选中项还有 `lift`）、`on`。加上或移除一种效果。改强度的操作带 `keep` 时，调到 0 也保留 |
+| `slot.enable`、`slot.number`、`slot.chamfer`、`slot.pager`、`slot.side` | `slot`、`on`；`key`、`value`；`on`；`on`（仅 `base`，右边框把箭头包进去）；`index`（上、右、下、左）、`value`（仅 `base`） |
+| `slot.fill` | `slot`（只能是 `base`）、`on`。边框填满候选卡片之间的缝 |
+| `slot.corner` | `slot`（只能是 `base`）、`value`。边框外沿的圆角或切角，负数为自动 |
+| `slot.align`、`outline.align` | `slot`、`value`（`inside`、`center`、`outside`）。描边方式，前者用于实体边框 |
 | `outline.width`、`outline.number`、`outline.color`、`outline.middle` | `slot`、`value`；`key`、`value`；`end`、`color`；`colors` |
 | `outline.segmented`、`outline.segment`、`outline.round`、`outline.left_bar` | `slot`、`on`；`group`、`index`、`value`；`on`；无 |
 | `material.number`、`material.color` | `slot`、`key`、`value`；`color` |
 | `material.glow`、`material.glow_color` | `slot`、`value`；`color` |
 | `material.gradient`、`material.gradient_color`、`material.gradient_angle` | `slot`、`on`、`color`；`color`；`value` |
-| `material.dots`、`material.dots_number` | `slot`、`on`；`key`、`value` |
+| `material.lit`、`part.lit` | 受不受光：`slot`、`on`；`part`（仅模型）、`on` |
+| `material.dots_color` | `slot`、`color`。纹理的颜色，空字符串为不着色 |
+| `material.dots`、`material.texture`、`material.texture_layer`、`material.dots_number` | `slot`、`on`；`shape`（`none`、`dot`、`square`、`hex`）；`layer`（`back`、`front`）；`key`、`value` |
 | `name`、`template`、`ambient`、`ambient_color`、`glare`、`layout`、`text_color` | 整个场景：`name`；`template`；`value`；`color`；`value`；`key`、`value`；`key`、`color` |
-| `select.style`、`select.feel`、`select.number`、`select.pulse` | 换选动效：`style`；`feel`；`key`、`value`；`key`、`value` |
+| `select.style`、`select.feel`、`select.number`、`select.pulse`、`select.tremor` | 换选动效：`style`；`feel`；其余为 `key`、`value`。`tremor` 是选中后的微颤：`amount`（pt）、`flicker`、`rate` |
 | `pour.number` | 像素装置换选时药液的动法：`key`、`value`。视图里的 `pour` 没有像素装置时为 null |

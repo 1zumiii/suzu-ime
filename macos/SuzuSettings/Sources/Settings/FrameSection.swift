@@ -208,8 +208,8 @@ extension AppearanceForm {
                   range: part.pixelated ? 1...8 : 50...400, step: part.pixelated ? 1 : 5,
                   unit: part.pixelated ? "×" : "%", compact: true)
             .id("scale-\(piece.rawValue)-\(part.pixelated)")
-        offsetRow(piece, String(localized: "X 偏移"), \.x)
-        offsetRow(piece, String(localized: "Y 偏移"), \.y)
+        offsetRow(piece, String(localized: "X 轴偏移"), \.x)
+        offsetRow(piece, String(localized: "Y 轴偏移"), \.y)
     }
 
     @ViewBuilder

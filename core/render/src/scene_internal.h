@@ -66,16 +66,22 @@ inline F4 ToneMap(F4 v) noexcept {
   return SelectGt(v, kShoulder, F4(kShoulder) + F4(room) * x / (F4(1.0f) + x), Max(v, 0.0f));
 }
 
-inline float ShapeDistance(const SceneElement& e, float px, float py) noexcept {
-  const float hw = e.rect.Width() * 0.5f, hh = e.rect.Height() * 0.5f;
-  const float c = std::clamp(e.corner, 0.0f, std::min(hw, hh));
-  const float ax = std::fabs(px - (e.rect.left + hw)), ay = std::fabs(py - (e.rect.top + hh));
-  if (e.shape == ShapeKind::kChamferRect) {
+inline float RectDistance(ShapeKind shape, const RectF& rect, float corner, float px, float py) noexcept {
+  const float hw = rect.Width() * 0.5f, hh = rect.Height() * 0.5f;
+  const float c = std::clamp(corner, 0.0f, std::min(hw, hh));
+  const float ax = std::fabs(px - (rect.left + hw)), ay = std::fabs(py - (rect.top + hh));
+  if (shape == ShapeKind::kChamferRect) {
     return std::max({ax - hw, ay - hh, (ax + ay - (hw + hh - c)) * 0.70710678f});
   }
   const float qx = ax - (hw - c), qy = ay - (hh - c);
   const float ox = std::max(qx, 0.0f), oy = std::max(qy, 0.0f);
   return std::sqrt(ox * ox + oy * oy) + std::min(std::max(qx, qy), 0.0f) - c;
+}
+inline float ShapeDistance(const SceneElement& e, float px, float py) noexcept {
+  float d = RectDistance(e.shape, e.rect, e.corner, px, py);
+  if (!e.clip.Empty()) d = std::max(d, RectDistance(e.clip_shape, e.clip, e.clip_corner, px, py));
+  if (!e.hole.Empty()) d = std::max(d, -RectDistance(e.shape, e.hole, px * 2.0f < e.hole.left + e.hole.right ? e.hole_left : e.hole_right, px, py));
+  return d;
 }
 
 // 金属的底色随高度变化：t 从上到下 0 到 1，streak 为这一行的拉丝噪声。
@@ -147,19 +153,27 @@ inline Shadow MakeShadow(const SceneElement& e, const SceneLight* light) noexcep
 }
 
 // 同一行上相邻四个像素的投影浓度，式子与 ShapeDistance 相同
+inline F4 RectDistance(ShapeKind shape, const RectF& rect, float corner, const Shadow& s, F4 px, float py) noexcept {
+  const float hw = rect.Width() * 0.5f, hh = rect.Height() * 0.5f;
+  const float c = std::clamp(corner, 0.0f, std::min(hw, hh));
+  const F4 ax = Abs(px - (s.dx + rect.left + hw));
+  const float ay = std::fabs(py - s.dy - (rect.top + hh));
+  if (shape == ShapeKind::kChamferRect) {
+    return Max(Max(ax - hw, ay - hh), (ax + (ay - (hw + hh - c))) * 0.70710678f);
+  }
+  const F4 qx = ax - (hw - c);
+  const float qy = ay - (hh - c), oy = std::max(qy, 0.0f);
+  const F4 ox = Max(qx, 0.0f);
+  return Sqrt(ox * ox + oy * oy) + Min(Max(qx, qy), 0.0f) - c;
+}
 inline F4 ShadowAt(const SceneElement& e, const Shadow& s, F4 px, float py) noexcept {
-  const float hw = e.rect.Width() * 0.5f, hh = e.rect.Height() * 0.5f;
-  const float c = std::clamp(e.corner, 0.0f, std::min(hw, hh));
-  const F4 ax = Abs(px - (s.dx + e.rect.left + hw));
-  const float ay = std::fabs(py - s.dy - (e.rect.top + hh));
-  F4 d = 0.0f;
-  if (e.shape == ShapeKind::kChamferRect) {
-    d = Max(Max(ax - hw, ay - hh), (ax + (ay - (hw + hh - c))) * 0.70710678f);
-  } else {
-    const F4 qx = ax - (hw - c);
-    const float qy = ay - (hh - c), oy = std::max(qy, 0.0f);
-    const F4 ox = Max(qx, 0.0f);
-    d = Sqrt(ox * ox + oy * oy) + Min(Max(qx, qy), 0.0f) - c;
+  F4 d = RectDistance(e.shape, e.rect, e.corner, s, px, py);
+  if (!e.clip.Empty()) d = Max(d, RectDistance(e.clip_shape, e.clip, e.clip_corner, s, px, py));
+  // 两边内角不同时各算一遍取里面的，差别只在角上
+  if (!e.hole.Empty()) {
+    const F4 l = RectDistance(e.shape, RectF{e.hole.left, e.hole.top, e.hole.right + e.hole.Width(), e.hole.bottom}, e.hole_left, s, px, py);
+    const F4 r = RectDistance(e.shape, RectF{e.hole.left - e.hole.Width(), e.hole.top, e.hole.right, e.hole.bottom}, e.hole_right, s, px, py);
+    d = Max(d, F4(0.0f) - Max(l, r));
   }
   const F4 t = Clamp(F4(0.5f) - d / (4.0f * s.sigma), 0.0f, 1.0f);
   return t * t * (F4(3.0f) - t * 2.0f);
@@ -172,18 +186,21 @@ inline bool Same(const LinearColor& a, const LinearColor& b) noexcept {
 inline bool Same(const SurfaceMaterial& a, const SurfaceMaterial& b) noexcept {
   return a.gradient == b.gradient && a.gradient_angle == b.gradient_angle && Same(a.base_end, b.base_end) &&
          Same(a.emission_end, b.emission_end) && a.dot_spacing == b.dot_spacing && a.dot_radius == b.dot_radius &&
-         a.dot_strength == b.dot_strength && Same(a.base, b.base) && a.opacity == b.opacity && a.roughness == b.roughness &&
+         a.dot_strength == b.dot_strength && a.texture == b.texture && a.texture_front == b.texture_front && a.dot_tint == b.dot_tint &&
+         a.dot_color.r == b.dot_color.r && a.dot_color.g == b.dot_color.g && a.dot_color.b == b.dot_color.b && a.lit == b.lit && Same(a.base, b.base) && a.opacity == b.opacity && a.roughness == b.roughness &&
          Same(a.emission, b.emission) && a.thickness == b.thickness && a.grain == b.grain && a.metal == b.metal && a.reflect == b.reflect;
 }
 inline bool Same(const SceneElement& a, const SceneElement& b) noexcept {
   return a.shape == b.shape && a.rect.left == b.rect.left && a.rect.top == b.rect.top &&
-         a.rect.right == b.rect.right && a.rect.bottom == b.rect.bottom && a.corner == b.corner &&
+         a.rect.right == b.rect.right && a.rect.bottom == b.rect.bottom && a.corner == b.corner && a.clip_corner == b.clip_corner && a.clip_shape == b.clip_shape && a.hole_left == b.hole_left && a.hole_right == b.hole_right &&
+         a.hole.left == b.hole.left && a.hole.top == b.hole.top && a.hole.right == b.hole.right && a.hole.bottom == b.hole.bottom && a.clip.left == b.clip.left && a.clip.top == b.clip.top &&
+         a.clip.right == b.clip.right && a.clip.bottom == b.clip.bottom &&
          Same(a.material, b.material);
 }
 inline bool Same(const SceneModel& a, const SceneModel& b) noexcept {
   return a.mesh == b.mesh && a.x == b.x && a.y == b.y && a.radius == b.radius &&
          a.rotation.x == b.rotation.x && a.rotation.y == b.rotation.y &&
-         a.rotation.z == b.rotation.z && a.gem == b.gem;
+         a.rotation.z == b.rotation.z && a.gem == b.gem && a.lit == b.lit;
 }
 inline bool Same(const SceneHalo& a, const SceneHalo& b) noexcept {
   return a.x == b.x && a.y == b.y && a.rx == b.rx && a.ry == b.ry && a.opacity == b.opacity &&

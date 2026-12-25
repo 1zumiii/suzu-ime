@@ -101,6 +101,7 @@ struct BasicStyle: Codable, Equatable, Sendable {
     var highlightTextGlowColorHex: String?
     var highlightTextGlowSize: Double?
     var highlightTextGlowStrength: Double?
+    var nodeStyles: [String: NodeValue]?
     var labelFontFamily: String?
     var commentFontFamily: String?
     var pagerFontFamily: String?
@@ -178,7 +179,7 @@ struct BasicStyle: Codable, Equatable, Sendable {
         highlightFontSize = s.highlightFontSize; commentFontSize = s.commentFontSize; commentFontWeight = s.commentFontWeight
         textGlowColorHex = s.textGlowColorHex; textGlowSize = s.textGlowSize; textGlowStrength = s.textGlowStrength
         highlightTextGlowColorHex = s.highlightTextGlowColorHex; highlightTextGlowSize = s.highlightTextGlowSize
-        highlightTextGlowStrength = s.highlightTextGlowStrength
+        highlightTextGlowStrength = s.highlightTextGlowStrength; nodeStyles = s.nodeStyles
         badgeStroke = s.badgeStroke; badgeShiftX = s.badgeShiftX; pagerOffsetX = s.pagerOffsetX
         pagerOffsetY = s.pagerOffsetY; labelSpacing = s.labelSpacing; commentSpacing = s.commentSpacing
         panelPaddingTop = s.panelPaddingTop; panelPaddingRight = s.panelPaddingRight; panelPaddingBottom = s.panelPaddingBottom
@@ -242,7 +243,7 @@ struct BasicStyle: Codable, Equatable, Sendable {
         s.highlightFontSize = highlightFontSize; s.commentFontSize = commentFontSize; s.commentFontWeight = commentFontWeight
         s.textGlowColorHex = textGlowColorHex; s.textGlowSize = textGlowSize; s.textGlowStrength = textGlowStrength
         s.highlightTextGlowColorHex = highlightTextGlowColorHex; s.highlightTextGlowSize = highlightTextGlowSize
-        s.highlightTextGlowStrength = highlightTextGlowStrength
+        s.highlightTextGlowStrength = highlightTextGlowStrength; s.nodeStyles = nodeStyles
         s.badgeStroke = badgeStroke; s.badgeShiftX = badgeShiftX; s.pagerOffsetX = pagerOffsetX
         s.pagerOffsetY = pagerOffsetY; s.labelSpacing = labelSpacing; s.commentSpacing = commentSpacing
         s.panelPaddingTop = panelPaddingTop; s.panelPaddingRight = panelPaddingRight; s.panelPaddingBottom = panelPaddingBottom

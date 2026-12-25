@@ -486,11 +486,15 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       }
       return rect;
     };
+    // 选中框和未选中的卡片用同一个圆角，换选时外形不变
+    auto cell_radius = [&](const RectF& rect) {
+      return std::min(ap.hl_corner_radius >= 0.0f ? ap.hl_corner_radius * s : radius, rect.Height() * 0.5f);
+    };
     // CardGrid 模板：未选中候选也绘制独立卡片底板与轻描边
     const RectF card_rect = clip(RectF{std::round(ox + cell_x), std::round(oy + cell_y - hl_pad_y),
                                        std::round(ox + cell_x + cell_w), std::round(oy + cell_y + cell_h + hl_pad_y)});
     if (card_grid && !r.selected && l_hl.visible && card_rect.Width() >= 2.0f) {
-      const float card_r = std::min(radius, card_rect.Height() * 0.35f);
+      const float card_r = cell_radius(card_rect);
       DrawCommand cf{};
       cf.kind = DrawOpKind::kFillRoundedRect;
       cf.layer = RenderLayer::kHighlight;
@@ -522,7 +526,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
         hl_rect.top += inset;
         hl_rect.bottom -= inset;
       }
-      const float hl_r = std::min(ap.hl_corner_radius >= 0.0f ? ap.hl_corner_radius * s : radius, hl_rect.Height() * 0.5f);
+      const float hl_r = cell_radius(hl_rect);
       if (ap.highlight_shadow && !minimal_inline) {
         DrawCommand hsh{};
         hsh.kind = DrawOpKind::kDrawShadow;
@@ -824,8 +828,8 @@ std::vector<HitRegion> CollectHitRegions(const DisplayList& list) {
       }
     } else if (c.kind == DrawOpKind::kDrawMarker) {
       kind = HitKind::kMarker;
-    } else if (c.kind == DrawOpKind::kFillRoundedRect && c.layer == RenderLayer::kHighlight && c.selected) {
-      kind = HitKind::kHighlight;
+    } else if (c.kind == DrawOpKind::kFillRoundedRect && c.layer == RenderLayer::kHighlight) {
+      kind = c.selected ? HitKind::kHighlight : HitKind::kCard;
     }
     if (kind != HitKind::kNone && !c.rect.Empty()) out.push_back({kind, c.selected, c.rect});
   }

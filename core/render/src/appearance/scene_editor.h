@@ -20,6 +20,8 @@ inline constexpr const char* kRecentSceneSince = "3.3.0";
 Value LayoutView(const Value& root);
 bool SetLayoutNumber(Value& root, std::string_view key, double value);
 bool NeedsRecentScene(const Value& root);
+// 早先只有上下底座的写法换成四边，箭头用候选卡片的换成自己的底板。画出来不变
+void UpgradeSlots(Value& root);
 bool HasPartLight(const Value& root);
 bool SetPartLight(int kind, Value& part, bool on);
 bool SetPartLightColor(int kind, Value& part, std::string_view hex);
@@ -31,6 +33,17 @@ bool SetSelectStyle(Value& root, std::string_view style);
 bool SetSelectFeel(Value& root, std::string_view feel);
 bool SetSelectNumber(Value& root, std::string_view key, double value);
 bool SetSelectPulse(Value& root, std::string_view key, double value);
+bool SetSelectTremor(Value& root, std::string_view key, double value);
+// 底板和选中项上可以加的效果。有没有看存没存，与强度是不是 0 无关
+bool HasEffect(const Value* slot, const Value* material, std::string_view name);
+Value EffectsOf(const Value* slot, const Value* material);
+// 只需增删一个键的几种，移除对每一种都管用
+bool SetPlainEffect(Value& slot, Value& material, std::string_view name, bool on);
+// 操作带 keep 且已经有这一项时，调到 0 也留着
+bool Keeps(const Value& op, const Value& target, std::string_view key);
+bool SetLit(Value& target, bool on);
+bool SetTexture(Value& material, std::string_view shape);
+bool SetTextureLayer(Value& material, std::string_view layer);
 Value PourView(const Value& root);
 bool SetPourNumber(Value& root, std::string_view key, double value);
 

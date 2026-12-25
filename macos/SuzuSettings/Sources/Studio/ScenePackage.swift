@@ -94,8 +94,8 @@ struct PackagedScene: Sendable {
         case invalid, missingModel
         var errorDescription: String? {
             switch self {
-            case .invalid: String(localized: "主题包里的场景有误")
-            case .missingModel: String(localized: "缺少场景所需的模型")
+            case .invalid: String(localized: "主题包中的场景无效")
+            case .missingModel: String(localized: "缺少场景所需的模型文件")
             }
         }
     }
@@ -231,13 +231,13 @@ enum SceneModels {
     /// 引擎给出的原因，换成用户能照着改的说法
     static func explain(_ reason: String) -> String {
         func has(_ words: String...) -> Bool { words.contains { reason.contains($0) } }
-        if has("texture") { return String(localized: "模型带有贴图，暂不支持。请在建模软件里改用纯色材质后再导出。") }
-        if has("overlapping") { return String(localized: "模型里叠在一起的面太多，画起来会卡。请删掉内部和重复的面后再导出。") }
-        if has("too many", "out of bounds") { return String(localized: "模型太精细，最多支持 2 万个顶点和 2 万个三角面。请减面后再导出。") }
-        if has("skinning") { return String(localized: "模型带有骨骼，暂不支持。请应用骨架修改器后再导出。") }
-        if has("extension") { return String(localized: "模型用了压缩等扩展，暂不支持。请在导出时关闭压缩。") }
-        if has("no triangles", "no scene", "degenerate") { return String(localized: "文件里没有可以显示的模型。") }
-        return String(localized: "这个文件不是有效的 .glb 模型。")
+        if has("texture") { return String(localized: "暂不支持带贴图的模型。请在建模软件中改用纯色材质后再导出。") }
+        if has("overlapping") { return String(localized: "模型中重叠的面过多，可能导致渲染卡顿。请删除内部面和重复面后再导出。") }
+        if has("too many", "out of bounds") { return String(localized: "模型超出复杂度限制（最多支持 2 万个顶点和 2 万个三角面）。请减面后再导出。") }
+        if has("skinning") { return String(localized: "暂不支持带骨骼的模型。请应用骨架修改器后再导出。") }
+        if has("extension") { return String(localized: "模型使用了暂不支持的扩展（如压缩）。请在导出时关闭压缩。") }
+        if has("no triangles", "no scene", "degenerate") { return String(localized: "文件中没有可显示的模型。") }
+        return String(localized: "无效的 .glb 模型文件。")
     }
 
     /// 存进场景目录，返回文件名。已有相同内容时直接用

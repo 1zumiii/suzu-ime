@@ -367,7 +367,7 @@ bool LoadSceneTransitions(const Value& root, SceneTransitions& out, std::string&
   out.present = true;
   const Value* sel = v->Find("select");
   if (sel == nullptr) return true;
-  if (!CheckKeys(*sel, "transitions.select", {"style", "duration", "feel", "rise", "fade", "snap_after", "pulse"}, error)) {
+  if (!CheckKeys(*sel, "transitions.select", {"style", "duration", "feel", "rise", "fade", "snap_after", "pulse", "tremor"}, error)) {
     return false;
   }
   if (const Value* st = sel->Find("style")) {
@@ -413,6 +413,14 @@ bool LoadSceneTransitions(const Value& root, SceneTransitions& out, std::string&
       return false;
     }
   }
+  if (const Value* q = sel->Find("tremor")) {
+    if (!CheckKeys(*q, "transitions.select.tremor", {"amount", "flicker", "rate"}, error) ||
+        !ReadNum(*q, "transitions.select.tremor", "amount", 0.0f, 4.0f, out.select.tremor.amount, error) ||
+        !ReadNum(*q, "transitions.select.tremor", "flicker", 0.0f, 1.0f, out.select.tremor.flicker, error) ||
+        !ReadNum(*q, "transitions.select.tremor", "rate", 0.5f, 20.0f, out.select.tremor.rate, error)) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -426,7 +434,7 @@ bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, floa
   }
   SceneMotionState::Output m{};
   const bool moved = state.Step(list, theme, dpi_scale, elapsed_s, reduced_motion, m);
-  const bool takes_text = sel.style != SceneSelectStyle::kJump;
+  const bool takes_text = sel.TakesText();
   if (!moved || !m.has_highlight) {
     if (!BuildScene(list, theme, dpi_scale, elapsed_s, out, max_pixels)) return false;
     out.settling = false;
@@ -493,15 +501,47 @@ bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, floa
     }
   }
 
+  // 原地亮起时，跟着选中候选的灯和光晕与它一同亮起来，不抢在字的前面
+  if (sel.style == SceneSelectStyle::kGlow && m.intensity < 1.0f) {
+    for (SceneLight& l : out.scene.lights) {
+      if (l.selected) l.color = LinearColor{l.color.r * m.intensity, l.color.g * m.intensity, l.color.b * m.intensity};
+    }
+    for (SceneHalo& h : out.scene.halos) {
+      if (h.selected) h.opacity *= m.intensity, h.moving = true;
+    }
+  }
+
+  // 微颤：选中框、里面的文字和跟着它的光晕一起动，一起明暗
+  // 只有文字离开原处，底板、描边和光晕留在原地，跟着明暗
+  TremorPose shake;
+  int dx = 0, dy = 0;
+  if (sel.tremor.Active() && !reduced_motion && theme.transitions.speed > 0.0f) {
+    shake = TremorAt(sel.tremor, elapsed_s * theme.transitions.speed);
+    dx = static_cast<int>(std::lround(shake.x * sel.tremor.amount * dpi_scale));
+    dy = static_cast<int>(std::lround(shake.y * sel.tremor.amount * dpi_scale));
+    if (sel_idx >= 0) {
+      SceneElement& cur = out.scene.elements[static_cast<size_t>(sel_idx + (sel.style == SceneSelectStyle::kGlow ? m.trail_count : 0))];
+      for (LinearColor* c : {&cur.material.emission, &cur.material.emission_end}) c->r *= shake.level, c->g *= shake.level, c->b *= shake.level;
+      cur.outline.bloom *= shake.level;
+    }
+    for (SceneLight& l : out.scene.lights) {
+      if (l.selected) l.color = LinearColor{l.color.r * shake.level, l.color.g * shake.level, l.color.b * shake.level};
+    }
+    for (SceneHalo& h : out.scene.halos) {
+      if (h.selected) h.opacity *= shake.level, h.moving = true;
+    }
+  }
+
   if (takes_text) {
     SceneTextSlide& ts = out.scene.text_slide;
     ts.active = true;
     ts.origin_x = out.origin_x;
     ts.origin_y = out.origin_y;
     ts.spot_count = 0;
+    // 没有找到选中框时，文字仍在原处
     const RectF cur_rect = sel_idx >= 0 ? out.scene.elements[static_cast<size_t>(sel_idx + (sel.style == SceneSelectStyle::kGlow ? m.trail_count : 0))].rect : expected;
     const float cur_corner = sel_idx >= 0 ? out.scene.elements[static_cast<size_t>(sel_idx + (sel.style == SceneSelectStyle::kGlow ? m.trail_count : 0))].corner : m.corner;
-    ts.spots[static_cast<size_t>(ts.spot_count++)] = SceneTextSpot{cur_rect, cur_corner, m.intensity};
+    ts.spots[static_cast<size_t>(ts.spot_count++)] = SceneTextSpot{cur_rect, cur_corner, m.intensity * shake.level, dx, dy};
     if (sel.style == SceneSelectStyle::kGlow) {
       for (int i = 0; i < m.trail_count && ts.spot_count < SceneTextSlide::kMaxSpots; ++i) {
         const auto& tr = m.trails[static_cast<size_t>(i)];
@@ -525,6 +565,9 @@ void CompositeSlideText(const SceneTextSlide& slide, const PixelInk& ink, int wi
     return;
   }
   const int m = ink.margin;
+  static constexpr uint8_t kNone[4] = {0, 0, 0, 0};
+  const bool shifted = std::any_of(slide.spots.begin(), slide.spots.begin() + slide.spot_count,
+                                   [](const SceneTextSpot& s) { return s.dx != 0 || s.dy != 0; });
   for (int y = 0; y < ink.height; ++y) {
     const int oy = y - m + slide.origin_y;
     if (oy < 0 || oy >= height) continue;
@@ -532,20 +575,26 @@ void CompositeSlideText(const SceneTextSlide& slide, const PixelInk& ink, int wi
     for (int x = 0; x < ink.width; ++x) {
       const int ox = x - m + slide.origin_x;
       if (ox < 0 || ox >= width) continue;
-      const size_t at = static_cast<size_t>(y) * static_cast<size_t>(ink.stride) + static_cast<size_t>(x) * 4;
-      const uint8_t* dry = &ink.dry[at];
-      const uint8_t* wet = &ink.wet[at];
-      if (dry[3] == 0 && wet[3] == 0) continue;
+      const uint8_t *dry = nullptr, *wet = nullptr;
+      const auto pick = [&](int ix, int iy) {
+        const bool inside = ix >= 0 && iy >= 0 && ix < ink.width && iy < ink.height;
+        const size_t at = static_cast<size_t>(iy) * static_cast<size_t>(ink.stride) + static_cast<size_t>(ix) * 4;
+        dry = inside ? &ink.dry[at] : kNone, wet = inside ? &ink.wet[at] : kNone;
+        return dry[3] != 0 || wet[3] != 0;
+      };
+      if (!pick(x, y) && !shifted) continue;
 
       float w = 0.0f;
+      const SceneTextSpot* from = nullptr;
       const float px = static_cast<float>(ox) + 0.5f;
       for (int i = 0; i < slide.spot_count; ++i) {
         const SceneTextSpot& sp = slide.spots[static_cast<size_t>(i)];
         if (sp.weight <= w) continue;
         const float sd = RoundedRectSdf(px, py, sp.rect, sp.corner);
         const float cover = std::clamp(0.5f - sd, 0.0f, 1.0f) * sp.weight;
-        if (cover > w) w = cover;
+        if (cover > w) w = cover, from = &sp;
       }
+      if (from != nullptr && (from->dx != 0 || from->dy != 0)) pick(x - from->dx, y - from->dy);
       uint8_t src[4];
       if (w <= 0.0f) {
         for (int i = 0; i < 4; ++i) src[i] = dry[i];

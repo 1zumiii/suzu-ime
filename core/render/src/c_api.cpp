@@ -468,7 +468,7 @@ int suzu_render_scene_info(const SuzuRenderScene* scene, SuzuRenderSceneInfo* ou
   info.template_kind = static_cast<uint8_t>(t.layout_template);
   info.user_colors = t.user_colors ? 1 : 0;
   info.has_panel = t.panel.enabled ? 1 : 0;
-  info.takes_text = (t.pixel != nullptr || t.transitions.select.style != suzu::render::SceneSelectStyle::kJump) ? 1 : 0;
+  info.takes_text = (t.pixel != nullptr || t.transitions.select.TakesText()) ? 1 : 0;
   info.panel_color = FromRgba(t.panel_color);
   info.selected_color = FromRgba(t.selected_color);
   info.name_utf8 = t.name.c_str();
@@ -606,6 +606,7 @@ int suzu_render_scene_draw(SuzuRenderSceneCanvas* canvas, const SuzuRenderList* 
     image.settling = canvas->frame.settling ? 1 : 0;
     image.pbgra = canvas->pixels.data();
     image.pbgra_size = canvas->pixels.size();
+    if (const auto& r = canvas->frame.solid; !r.Empty()) image.solid = {r.left, r.top, r.right, r.bottom};
     if (const auto& pixel = canvas->frame.scene.pixel; pixel != nullptr) image.solid = {pixel->solid.left, pixel->solid.top, pixel->solid.right, pixel->solid.bottom};
     return WriteOut(image, out_image);
   } catch (...) {

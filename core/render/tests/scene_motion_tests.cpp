@@ -320,6 +320,137 @@ void TestCardsUnderTransition() {
   }
 }
 
+// 选中后一直微颤：框、光晕和文字一起动，幅度不超过设定；减弱动态效果或静止时一动不动
+void TestTremor() {
+  const char* json = R"({"version": 1, "name": "Tremor",
+    "materials": {"bg": {"base": "#181C24"}, "sel": {"base": "#101010", "emission": {"color": "#FF8800", "intensity": 1}}},
+    "slots": {"panel": {"material": "bg"}, "selected": {"material": "sel"}},
+    "halos": [{"anchor": "selected", "color": "#FF8800"}, {"anchor": "panel", "color": "#FF8800"}],
+    "transitions": {"select": {"tremor": {"amount": 1, "flicker": 0.4, "rate": 8}}}})";
+  SceneTheme theme;
+  std::string err;
+  CHECK(LoadSceneTheme(json, nullptr, theme, err) && theme.Animated() && theme.transitions.select.TakesText());
+  SceneMotionState state;
+  SceneFrame rest, f;
+  CHECK(BuildSceneWithMotion(MakeList(0), theme, 2.0f, 1.0, state, true, rest) && rest.scene.elements.size() == 2);
+  float far = 0.0f, dimmest = 1.0f;
+  bool together = true, calm = true;
+  for (int i = 0; i < 200; ++i) {
+    CHECK(BuildSceneWithMotion(MakeList(0), theme, 2.0f, 2.0 + i / 30.0, state, false, f));
+    const auto &e = f.scene.elements[1], &r = rest.scene.elements[1];
+    const auto& spot = f.scene.text_slide.spots[0];
+    // 只有文字离开原处，底板和光晕不动，跟着明暗
+    const float dx = static_cast<float>(spot.dx), dy = static_cast<float>(spot.dy);
+    together = together && f.scene.text_slide.active && e.rect.left == r.rect.left && e.rect.top == r.rect.top && spot.rect.left == e.rect.left &&
+               f.scene.halos[0].x == rest.scene.halos[0].x && f.scene.halos[0].moving &&
+               std::fabs(e.material.emission.r / r.material.emission.r - spot.weight) < 1e-3f;
+    calm = calm && !f.settling && f.scene.halos[1].x == rest.scene.halos[1].x && f.scene.elements[0].rect.left == rest.scene.elements[0].rect.left;
+    far = std::max({far, std::fabs(dx), std::fabs(dy)});
+    dimmest = std::min(dimmest, spot.weight);
+  }
+  CHECK(together && calm);
+  CHECK(far >= 1.0f && far <= 2.0f && dimmest < 0.9f && dimmest >= 0.6f);
+  SceneAdjust still;
+  still.speed = 0.0f;
+  theme.Adjust(still);
+  CHECK(!theme.Animated() && BuildSceneWithMotion(MakeList(0), theme, 2.0f, 9.0, state, false, f) && f.scene.text_slide.spots[0].dx == 0 && f.scene.text_slide.spots[0].weight == 1.0f);
+
+  // 原地亮起：灯和光晕跟着新选中的一起亮
+  const char* rising = R"({"version": 1, "name": "Rise", "materials": {"bg": {"base": "#181C24"}, "sel": {"base": "#101010"}},
+    "slots": {"panel": {"material": "bg"}, "selected": {"material": "sel"}},
+    "lights": [{"anchor": "selected", "position": [0.5, 0.5, 20], "color": "#FF8800"}, {"anchor": "panel", "position": [0.5, 0, 60], "color": "#FFFFFF"}],
+    "halos": [{"anchor": "selected", "color": "#FF8800"}], "transitions": {"select": {"style": "glow", "rise": 0.4, "fade": 0.4}}})";
+  SceneTheme glow_theme;
+  SceneMotionState rise_state;
+  SceneFrame full;
+  CHECK(LoadSceneTheme(rising, nullptr, glow_theme, err) && BuildSceneWithMotion(MakeList(0), glow_theme, 1.0f, 1.0, rise_state, false, full));
+  CHECK(BuildSceneWithMotion(MakeList(1), glow_theme, 1.0f, 1.05, rise_state, false, f) && f.scene.lights[0].color.r < full.scene.lights[0].color.r * 0.6f &&
+        f.scene.halos[0].opacity < full.scene.halos[0].opacity * 0.6f && f.scene.lights[1].color.r == full.scene.lights[1].color.r);
+
+  // 上下底座：横贯候选框，在候选前面，不改变画布大小，选中框照样找得到
+  const char* rails = R"({"version": 1, "name": "Rails", "materials": {"bg": {"base": "#181C24"}, "sel": {"base": "#101010"}},
+    "slots": {"panel": {"material": "bg"}, "selected": {"material": "sel"}, "base": {"material": "bg", "height": 5}},
+    "transitions": {"select": {"tremor": {"amount": 1}}}})";
+  SceneTheme railed;
+  SceneMotionState rail_state;
+  CHECK(LoadSceneTheme(rails, nullptr, railed, err) && BuildSceneWithMotion(MakeList(1), railed, 2.0f, 1.0, rail_state, true, f));
+  CHECK(f.scene.elements.size() == 4 && f.scene.width == 300 && f.scene.height == 48 && f.scene.text_slide.spot_count == 1);
+  CHECK(f.scene.elements[2].rect.top == 0.0f && f.scene.elements[2].rect.Height() == 10.0f && f.scene.elements[3].rect.bottom == 48.0f && f.scene.elements[3].rect.Width() == 300.0f);
+
+  // 翻页箭头也有一张卡片：和候选同高，不压着候选
+  SceneTheme paged = railed;
+  paged.item = paged.pager = paged.selected;
+  DisplayList with_pager = MakeList(1);
+  with_pager.canvas_w = 340;
+  DrawCommand arrow{};
+  arrow.kind = DrawOpKind::kDrawText, arrow.layer = RenderLayer::kContent, arrow.text_role = TextRole::kPager;
+  with_pager.commands[0].rect.right = 340;
+  for (DrawCommand& c : with_pager.commands) if (c.kind == DrawOpKind::kDrawText) c.rect.right = std::min(c.rect.right, 206.0f);
+  arrow.rect = RectF{250, 16, 262, 32}, with_pager.commands.push_back(arrow);
+  arrow.rect = RectF{280, 16, 292, 32}, with_pager.commands.push_back(arrow);
+  CHECK(BuildScene(with_pager, paged, 1.0f, 0.0, f) && f.scene.elements.size() == 5);
+  const RectF& held = f.scene.elements[2].rect;
+  CHECK(held.left > 206.0f && held.left < 250.0f && held.right > 292.0f && held.right <= 332.0f && held.top == 6.0f && held.bottom == 42.0f);
+  CHECK(BuildScene(MakeList(1), paged, 1.0f, 0.0, f) && f.scene.elements.size() == 4);
+  // 左右封边：上下贯通，右边那块包住箭头、贴着候选，箭头不再另占一张卡片；没有箭头时左右一样宽
+  paged.pager.enabled = false, paged.base_sides = {5.0f, 5.0f, 5.0f, 5.0f}, paged.base_pager = true;
+  CHECK(BuildScene(with_pager, paged, 1.0f, 0.0, f) && f.scene.elements.size() == 6);
+  const RectF left_cap = f.scene.elements[4].rect, right_cap = f.scene.elements[5].rect;
+  CHECK(left_cap.left == 0.0f && left_cap.top == 0.0f && left_cap.bottom == f.scene.elements[3].rect.bottom);
+  CHECK(right_cap.left >= 206.0f && right_cap.left < 250.0f && right_cap.right == 340.0f && right_cap.bottom == left_cap.bottom);
+  CHECK(BuildScene(MakeList(1), paged, 1.0f, 0.0, f) && f.scene.elements.size() == 6 && f.scene.elements[5].rect.Width() == f.scene.elements[4].rect.Width());
+
+  // 边框填缝：同一种材质垫在卡片后面，比别的都先画
+  paged.base_fill = true;
+  CHECK(BuildScene(with_pager, paged, 1.0f, 0.0, f) && f.scene.elements.size() == 7 && f.scene.elements[0].material.base.r == paged.base.material.base.r && f.scene.elements[0].rect.Width() >= 300.0f);
+  paged.base_fill = false;
+  // 切角：边框画成一圈，里面的跟着裁，最多到高度的一半
+  paged.base_corner = 40.0f;
+  CHECK(BuildScene(with_pager, paged, 1.0f, 0.0, f) && f.scene.elements.size() == 3 && !f.scene.elements[2].hole.Empty() && !f.scene.elements[0].clip.Empty());
+  CHECK(f.scene.elements[2].corner == f.scene.elements[2].rect.Height() * 0.5f && f.scene.elements[0].clip_corner == f.scene.elements[2].corner);
+  paged.base_corner = -1.0f;
+  // 描边方式：外部整条长在候选框外，居中一半在里一半在外，都算进不能压住光标的范围
+  CHECK(f.solid.Empty());
+  paged.base_grow = 1.0f;
+  CHECK(BuildScene(with_pager, paged, 1.0f, 0.0, f) && f.origin_x >= 5 && f.origin_y >= 5);
+  const float ox = static_cast<float>(f.origin_x), oy = static_cast<float>(f.origin_y);
+  CHECK(f.scene.elements[2].rect.top == oy - 5.0f && f.scene.elements[2].rect.bottom == oy && f.scene.elements[4].rect.right == ox && f.scene.elements[5].rect.right == ox + 345.0f);
+  CHECK(f.scene.elements[5].rect.left < ox + 250.0f && f.solid.top == -5.0f && f.solid.right == 345.0f && f.scene.elements[0].corner == 0.0f);
+  paged.base_sides = {6.0f, 6.0f, 6.0f, 6.0f}, paged.base_grow = 0.5f;
+  CHECK(BuildScene(with_pager, paged, 1.0f, 0.0, f) && f.scene.elements[2].rect.top == static_cast<float>(f.origin_y) - 3.0f && f.scene.elements[2].rect.Height() == 6.0f);
+  const char* lined = R"({"version": 1, "name": "Line", "materials": {"bg": {"base": "#000000"}},
+    "slots": {"panel": {"material": "bg", "outline": {"width": 4, "colors": ["#FF0000"], "align": "outside"}}}})";
+  SceneTheme ringed;
+  CHECK(LoadSceneTheme(lined, nullptr, ringed, err) && BuildScene(MakeList(1), ringed, 1.0f, 0.0, f) && f.origin_x >= 4 && f.origin_y >= 4);
+  SceneRenderer pen;
+  std::vector<uint8_t> shot;
+  pen.Render(f.scene, shot);
+  auto red = [&](int y) { return shot[(static_cast<size_t>(y) * f.scene.width + f.scene.width / 2) * 4 + 0] > 150 || shot[(static_cast<size_t>(y) * f.scene.width + f.scene.width / 2) * 4 + 2] > 150; };
+  CHECK(red(f.origin_y - 2) && !red(f.origin_y + 2));
+
+  // 有网挡在前面时，即使没有任何动效，文字也交给场景画，选中的字照样是亮的
+  const char* mesh = R"({"version": 1, "name": "Mesh",
+    "materials": {"bg": {"base": "#181C24"}, "sel": {"base": "#101010", "dots": {"shape": "square", "layer": "front", "spacing": 5, "strength": 0.5}}},
+    "slots": {"panel": {"material": "bg"}, "selected": {"material": "sel"}}})";
+  SceneTheme veiled;
+  SceneMotionState idle;
+  CHECK(LoadSceneTheme(mesh, nullptr, veiled, err) && !veiled.Animated() && veiled.transitions.select.TakesText());
+  CHECK(BuildSceneWithMotion(MakeList(0), veiled, 2.0f, 1.0, idle, false, f) && !f.settling && f.scene.text_slide.active &&
+        f.scene.text_slide.spot_count == 1 && f.scene.text_slide.spots[0].weight == 1.0f);
+
+  // 文字按格子整体挪一个像素，原处不留残影
+  PixelInk ink;
+  ink.width = ink.height = 5, ink.stride = 20;
+  ink.dry.assign(100, 0), ink.wet.assign(100, 0);
+  for (int c = 0; c < 4; ++c) ink.wet[(2 * 5 + 2) * 4 + c] = 255;
+  SceneTextSlide slide;
+  slide.active = true, slide.spot_count = 1;
+  slide.spots[0] = SceneTextSpot{RectF{0, 0, 5, 5}, 0.0f, 1.0f, 1, 0};
+  std::vector<uint8_t> px(100, 0);
+  CompositeSlideText(slide, ink, 5, 5, px);
+  CHECK(px[(2 * 5 + 3) * 4] == 255 && px[(2 * 5 + 2) * 4] == 0);
+}
+
 void TestPulseEffectsAndSettle() {
   const char* kPulse = R"({
     "version": 1, "name": "PulseTest",
@@ -381,6 +512,7 @@ void RunSceneMotionTests() {
   TestGlowTrailAndResume();
   TestCardsUnderTransition();
   TestPulseEffectsAndSettle();
+  TestTremor();
   TestInvalidTransitionsRejected();
   if (g_motion_failed > 0) std::exit(1);
 }

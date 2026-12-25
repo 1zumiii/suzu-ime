@@ -26,7 +26,7 @@ struct ScenePartID: Hashable, Sendable { var kind: ScenePartKind; var index: Int
 enum LayerMove: String { case front, forward, backward, back }
 
 /// 场景里的底板、选中框等，值是 slots 里的键
-enum SceneSlot: String, CaseIterable, Sendable { case panel, item, header, selected }
+enum SceneSlot: String, CaseIterable, Sendable { case panel, item, header, base, selected, pager }
 
 /// 场景文件是谁的：内置或别人的（只读）、自己保存的、对只读场景的修改
 enum SceneOwner { case original, own, draft }
@@ -364,6 +364,10 @@ struct SceneDocument: Sendable {
     func selectPulseNumber(_ key: String, _ fallback: Double) -> Double { selectTransition?["pulse"]?[key]?.double ?? fallback }
     mutating func setSelectPulse(_ key: String, _ value: Double) { apply("select.pulse", ["key": .string(key), "value": .number(value)]) }
 
+    /// 选中后的微颤
+    func tremorNumber(_ key: String) -> Double { selectTransition?["tremor"]?[key]?.double ?? 0 }
+    mutating func setTremor(_ key: String, _ value: Double) { apply("select.tremor", ["key": .string(key), "value": .number(value)]) }
+
     /// 像素装置换选时药液的动法，普通场景为 nil
     func pourNumber(_ key: String) -> Double? { view["pour"]?[key]?.double }
     mutating func setPour(_ key: String, _ value: Double) { apply("pour.number", ["key": .string(key), "value": .number(value)]) }
@@ -384,7 +388,7 @@ struct SceneDocument: Sendable {
     /// 加上或去掉一块底板
     mutating func setSlot(_ s: SceneSlot, on: Bool) { edit("slot.enable", s, ["on": .bool(on)]) }
     func slotNumber(_ s: SceneSlot, _ key: String) -> Double { slot(s)?[key]?.double ?? 0 }
-    mutating func setSlot(_ s: SceneSlot, _ key: String, _ value: Double) { edit("slot.number", s, ["key": .string(key), "value": .number(value)]) }
+    mutating func setSlot(_ s: SceneSlot, _ key: String, _ value: Double) { edit("slot.number", s, ["key": .string(key), "value": .number(value), "keep": .bool(true)]) }
     func isChamfer(_ s: SceneSlot) -> Bool { slot(s)?["chamfer"]?.bool ?? false }
     mutating func setChamfer(_ s: SceneSlot, _ on: Bool) { edit("slot.chamfer", s, ["on": .bool(on)]) }
 
@@ -396,7 +400,7 @@ struct SceneDocument: Sendable {
     func outlineNumber(_ s: SceneSlot, _ key: String, _ fallback: Double) -> Double { outline(s)?[key]?.double ?? fallback }
     mutating func setOutline(_ s: SceneSlot, _ key: String, _ value: Double) { edit("outline.number", s, ["key": .string(key), "value": .number(value)]) }
     /// 粗细为 0 即去掉描边；原来没有时补一条浅色的
-    mutating func setOutlineWidth(_ s: SceneSlot, _ width: Double) { edit("outline.width", s, ["value": .number(width)]) }
+    mutating func setOutlineWidth(_ s: SceneSlot, _ width: Double) { edit("outline.width", s, ["value": .number(width), "keep": .bool(true)]) }
 
     /// 描边渐变的起点和终点；只有一种颜色时相同，没有描边时为 nil
     func outlineColors(_ s: SceneSlot) -> (from: String, to: String)? {
@@ -431,12 +435,14 @@ struct SceneDocument: Sendable {
     private func material(_ s: SceneSlot) -> SceneJSON? { slot(s)?["material"] }
 
     func materialNumber(_ s: SceneSlot, _ key: String) -> Double { material(s)?[key]?.double ?? (key == "opacity" ? 1 : 0) }
-    mutating func setMaterial(_ s: SceneSlot, _ key: String, _ value: Double) { edit("material.number", s, ["key": .string(key), "value": .number(value)]) }
+    mutating func setMaterial(_ s: SceneSlot, _ key: String, _ value: Double, keep: Bool = false) {
+        edit("material.number", s, ["key": .string(key), "value": .number(value), "keep": .bool(keep)])
+    }
 
     /// 自发光的强度，0 为不发光
     func glow(_ s: SceneSlot) -> Double { material(s)?["glow"]?.double ?? 0 }
     /// 开始发光时把底色变成光的颜色、底色压暗；关掉时换回来。看上去的主色不变
-    mutating func setGlow(_ s: SceneSlot, _ intensity: Double) { edit("material.glow", s, ["value": .number(intensity)]) }
+    mutating func setGlow(_ s: SceneSlot, _ intensity: Double, keep: Bool = false) { edit("material.glow", s, ["value": .number(intensity), "keep": .bool(keep)]) }
     /// 自发光颜色，未发光时为 nil
     func glowColor(_ s: SceneSlot) -> String? { material(s)?["glow_color"]?.string }
     mutating func setGlowColor(_ s: SceneSlot, _ hex: String) { edit("material.glow_color", s, ["color": .string(hex)]) }
@@ -455,12 +461,44 @@ struct SceneDocument: Sendable {
     mutating func setGradientColor(_ s: SceneSlot, _ hex: String) { edit("material.gradient_color", s, ["color": .string(hex)]) }
     mutating func setGradientAngle(_ s: SceneSlot, _ deg: Double) { edit("material.gradient_angle", s, ["value": .number(deg)]) }
 
-    /// 点阵：spacing、radius、strength
-    func hasDots(_ s: SceneSlot) -> Bool { material(s)?["dots"] != nil }
+    /// 实体边框四边的粗细（上、右、下、左），右边是否包住翻页箭头
+    func side(_ i: Int) -> Double { Self.real(slot(.base)?["sides"], i) ?? 0 }
+    mutating func setSide(_ i: Int, _ v: Double) { edit("slot.side", .base, ["index": .number(Double(i)), "value": .number(v)]) }
+    /// 描边方式：实体边框的和线条的各记各的
+    var frameAlign: String { slot(.base)?["align"]?.string ?? "inside" }
+    mutating func setFrameAlign(_ v: String) { edit("slot.align", .base, ["value": .string(v)]) }
+    func outlineAlign(_ s: SceneSlot) -> String { slot(s)?["outline"]?["align"]?.string ?? "inside" }
+    mutating func setOutlineAlign(_ s: SceneSlot, _ v: String) { edit("outline.align", s, ["value": .string(v)]) }
+    /// 边框外沿的圆角或切角，没设时为 nil
+    var frameCorner: Double? { slot(.base)?["corner"]?.double.flatMap { $0 < 0 ? nil : $0 } }
+    mutating func setFrameCorner(_ v: Double?) { edit("slot.corner", .base, ["value": .number(v ?? -1)]) }
+    /// 边框填满候选卡片之间的缝
+    var frameFills: Bool { slot(.base)?["fill"]?.bool ?? false }
+    mutating func setFrameFills(_ on: Bool) { edit("slot.fill", .base, ["on": .bool(on)]) }
+    var frameHoldsPager: Bool { slot(.base)?["pager"]?.bool ?? false }
+    mutating func setFrameHoldsPager(_ on: Bool) { edit("slot.pager", .base, ["on": .bool(on)]) }
+
+    /// 已经加上的效果。强度调到 0 也还在，移除才没有
+    func effects(_ s: SceneSlot) -> [String] { slot(s)?["effects"]?.items.compactMap(\.string) ?? [] }
+    mutating func setEffect(_ s: SceneSlot, _ name: String, _ on: Bool) { edit("effect", s, ["name": .string(name), "on": .bool(on)]) }
+
+    /// 受不受光，默认受
+    func isLit(_ s: SceneSlot) -> Bool { material(s)?["lit"]?.bool ?? true }
+    mutating func setLit(_ s: SceneSlot, _ on: Bool) { edit("material.lit", s, ["on": .bool(on)]) }
+    func isLit(_ p: ScenePartID) -> Bool { at(p)?["lit"]?.bool ?? true }
+    mutating func setLit(_ p: ScenePartID, _ on: Bool) { apply("part.lit", ["part": Self.ref(p), "on": .bool(on)]) }
+
+    /// 规则纹理：none、dot、square、hex
+    func texture(_ s: SceneSlot) -> String { material(s)?["dots"].map { $0["shape"]?.string ?? "dot" } ?? "none" }
     func dotsNumber(_ s: SceneSlot, _ key: String) -> Double {
         material(s)?["dots"]?[key]?.double ?? (key == "spacing" ? 12 : key == "radius" ? 0.75 : 0.05)
     }
-    mutating func setDots(_ s: SceneSlot, on: Bool) { edit("material.dots", s, ["on": .bool(on)]) }
+    /// 纹理的颜色，没设时为 nil
+    func textureColor(_ s: SceneSlot) -> String? { material(s)?["dots"]?["color"]?.string.flatMap { $0.isEmpty ? nil : $0 } }
+    mutating func setTextureColor(_ s: SceneSlot, _ hex: String?) { edit("material.dots_color", s, ["color": .string(hex ?? "")]) }
+    func textureInFront(_ s: SceneSlot) -> Bool { material(s)?["dots"]?["layer"]?.string == "front" }
+    mutating func setTextureInFront(_ s: SceneSlot, _ on: Bool) { edit("material.texture_layer", s, ["layer": .string(on ? "front" : "back")]) }
+    mutating func setTexture(_ s: SceneSlot, _ shape: String) { edit("material.texture", s, ["shape": .string(shape)]) }
     mutating func setDots(_ s: SceneSlot, _ key: String, _ value: Double) { edit("material.dots_number", s, ["key": .string(key), "value": .number(value)]) }
 }
 

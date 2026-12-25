@@ -460,6 +460,7 @@ struct SettingsRootView: View {
             } else if section == .gallery {
                 GalleryOnlineHeaderControls(online: onlineGallery)
             } else if section == .appearance {
+                AIConnectButton()
                 Menu {
                     Button("去方寸画廊找主题") { selection = .gallery }
                     Divider()

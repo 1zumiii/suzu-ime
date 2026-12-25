@@ -97,13 +97,26 @@ final class SettingsAppDelegate: NSObject, NSApplicationDelegate {
 @main
 @MainActor
 struct SuzuSettingsMain {
+    /// 命令行和检查也会画图，要连上窗口服务。先声明成后台程序，程序坞里就不会冒出图标
+    private static func hideFromDock() {
+        guard let first = CommandLine.arguments.dropFirst().first,
+              first == "theme" || ["--check-", "--render-", "--gallery-", "--theme-digest"].contains(where: first.hasPrefix),
+              let info = CFBundleGetInfoDictionary(CFBundleGetMainBundle()) else { return }
+        unsafeBitCast(info, to: NSMutableDictionary.self)["LSUIElement"] = "1"
+    }
+
     static func main() {
+        hideFromDock()
         if CommandLine.arguments.dropFirst().first == "theme" {
             exit(ThemeCommand.main(Array(CommandLine.arguments.dropFirst(2))))
         }
         if let idx = CommandLine.arguments.firstIndex(of: "--check-settings"),
            idx + 1 < CommandLine.arguments.count {
             exit(runSelfCheck(dirPath: CommandLine.arguments[idx + 1]))
+        }
+        if let idx = CommandLine.arguments.firstIndex(of: "--check-layout"), idx + 1 < CommandLine.arguments.count {
+            // 第二个参数是存图的文件夹，用来看各个面板展开后的样子
+            exit(InspectorLayoutCheck.main(CommandLine.arguments[idx + 1], images: CommandLine.arguments.dropFirst(idx + 2).first))
         }
         if let idx = CommandLine.arguments.firstIndex(of: "--render-update-preview"),
            idx + 1 < CommandLine.arguments.count {

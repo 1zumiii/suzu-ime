@@ -458,6 +458,17 @@ void TestStage4TemplatesMaterialsAndPostProcess() {
     }
   }
   CHECK(saw_panel_mat && saw_hl_mat && saw_unselected_card);
+  // 选中框与卡片同圆角：沿用候选框圆角、单独指定、大到变成胶囊都一样
+  for (const float corner : {-1.0f, 3.0f, 100.0f}) {
+    Appearance round = ap;
+    round.hl_corner_radius = corner;
+    float selected = -1.0f, card = -1.0f;
+    for (const DrawCommand& c : session.Build(snap, round, 1.0f, m, &pipe).commands) {
+      if (c.layer != RenderLayer::kHighlight || c.kind != DrawOpKind::kFillRoundedRect) continue;
+      (c.selected ? selected : card) = c.radius;
+    }
+    CHECK(selected >= 0.0f && selected == card);
+  }
   CHECK(dl_card.post_passes.size() == 1);
 
   // 2) MinimalInline：无外框阴影与外边框，高亮变为底部细指示条，选中文字用强调色而非白底白字 hl_fg

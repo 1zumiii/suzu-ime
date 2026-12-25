@@ -10,7 +10,7 @@ extension SceneSelfCheck {
         try equal(["1.5 pt", "无", "无", "无"], [vm.borderSummary, vm.shadowSummary, vm.highlightShadowSummary, vm.highlightBorderSummary])
         // 分别设置从现在的粗细起；左侧短竖条只画左边。改回来以后文件里不留多余的键
         vm.stroke(.panel).segment(true)
-        try check(vm.borderSummary == "边角不同" && vm.stroke(.panel).width(.topLeft) == 1.5, "独立设置边角")
+        try check(vm.borderSummary == "边角独立" && vm.stroke(.panel).width(.topLeft) == 1.5, "独立设置边角")
         vm.stroke(.highlight).leftBar()
         try equal([3, 0, 0, 60], [vm.stroke(.highlight).width(.left), vm.stroke(.highlight).width(.top), vm.stroke(.highlight).width(.topLeft),
                                   vm.stroke(.highlight).span(.left)])
@@ -41,7 +41,8 @@ extension SceneSelfCheck {
         try check(!vm.boardsEditable, "还没有场景，不能增删底板")
         vm.newScene()
         vm.select(.panel)
-        try equal(["整体背景", "无", "1.5 pt"], [vm.boardsSummary, vm.textureSummary, vm.outlineSummary])
+        try equal([.panel], vm.panelSlotsHere)
+        try check(vm.boxEffects.contains("outline") && !vm.boxEffects.contains("texture") && vm.outlineSummary == "1.5 pt", "空白场景接过来的效果")
         m.save()
 
         // 选“独立卡片”就有卡片；打开卡片也会换成这个排版
@@ -51,6 +52,8 @@ extension SceneSelfCheck {
         vm.undo()
         try check(!vm.hasBoard(.item) && vm.layoutTemplate.isEmpty, "一步撤销")
         vm.setBoard(.item, true)
+        try check(vm.hasBoard(.item) && vm.structure.contains { $0.target == .card }, "候选词有了底板")
+        vm.slot = .item
         try check(vm.layoutTemplate == SceneStudio.cardGrid && vm.slot == .item && vm.value(.opacity as Material) == 16 && vm.hasOwnColor, "新加的卡片")
         vm.setMaterialColor("#112233FF")
         try equal("#112233", vm.materialColor)
@@ -63,22 +66,22 @@ extension SceneSelfCheck {
         vm.slot = .item
         try check(!vm.hasOwnColor, "没有整块底板时，卡片用配色里的底板颜色")
         vm.setBoard(.panel, true)
-        try equal("整体背景、候选卡片、拼音串背景", vm.boardsSummary)
+        try equal([.panel, .item, .header], vm.panelSlotsHere)
 
         vm.slot = .panel
-        vm.hasDots = true
+        vm.texture = "dot"
         vm.set(.dotSpacing, 20)
         try equal([20, 15], [vm.value(.dotSpacing), vm.value(.dotStrength)])
         vm.gradientEnabled = true
-        try equal("渐变、点阵", vm.textureSummary)
+        try check(vm.boxEffects.contains("gradient") && vm.boxEffects.contains("texture"), "加上渐变和圆点")
         vm.setGradientColor("#FF8800")
         vm.set(.glow, 100)
         try equal("#FF8800", vm.gradient?.color)
         vm.setGradientColor("#A855F7")
         try check(vm.gradient?.color == "#A855F7" && vm.scene!.text.contains("\"color\": \"#A855F7\""), "发光的材质改的是光的颜色")
-        vm.set(.glow, 0)
+        vm.setBoxEffect("glow", false)
         try equal("#A855F7", vm.gradient?.color)
-        vm.hasDots = false
+        vm.texture = "none"
         vm.gradientEnabled = false
         try check(!vm.scene!.text.contains("dots") && !vm.scene!.text.contains("gradient"), "关掉纹理")
 
@@ -105,7 +108,7 @@ extension SceneSelfCheck {
     private struct FieldHost: View {
         let model: FieldValue
         var body: some View {
-            NumericField(title: "粗细", value: model.value, range: 0...8, step: 0.25) { model.value = $0; model.commits.append($0) }
+            NumericField(title: "边框宽度", value: model.value, range: 0...8, step: 0.25) { model.value = $0; model.commits.append($0) }
         }
     }
     private final class FieldWindow: NSWindow {
@@ -143,5 +146,102 @@ extension SceneSelfCheck {
         win.makeFirstResponder(nil)
         pump()
         try check(model.value == 2 && model.commits == [7], "离开时写回了旧数字：\(model.commits)")
+    }
+
+    /// 五种文字用同一套属性：选中跟随平时，序号等跟随候选文字，调到 0 与移除是两回事
+    static func nodes(_ root: URL) throws {
+        let m = try Machine(root), vm = m.studio
+        try check(NodeTable.text.count == 5 && NodeTable.text.values.allSatisfy { $0.count == 2 }, "节点表")
+        guard let glow = NodeTable.modules.first(where: { $0.id == "glow" }), let offset = NodeTable.modules.first(where: { $0.id == "offset" }) else {
+            throw Failure(detail: "没有发光和偏移", line: #line)
+        }
+        func number(_ id: String) -> Double { vm.number(vm.param(id)!) }
+        vm.select(.text)
+        try check(vm.effect(glow) == .none, "默认不发光")
+        vm.addEffect(glow)
+        try check(vm.effect(glow) == .own && m.store.appearance.textGlowColorHex != nil, "加上发光")
+        vm.set(vm.param("glow_size")!, .number(6))
+        vm.setItemActive(true)
+        try check(vm.selected == .highlightText && vm.effect(glow) == .inherited && number("glow_size") == 6, "选中跟随平时")
+        vm.select(.label)
+        try check(vm.itemActive && vm.effect(glow) == .inherited, "序号跟随候选文字，状态不变")
+        vm.set(vm.param("glow_strength")!, .number(0))
+        try check(vm.effect(glow) == .own && number("glow_strength") == 0 && number("glow_size") == 6, "强度为 0 仍有这种效果，其余照旧跟随")
+        m.save()
+        let read = AppearanceSettings.load(from: m.dir)
+        try check(read.nodeStyles?["highlightLabelGlowStrength"] == .number(0), "0 要存下来")
+        vm.removeEffect(glow)
+        try check(vm.effect(glow) == .off && TextGlows(m.store.appearance).glow(.label, active: true) == nil, "移除跟随来的就是关闭")
+        try check(TextGlows(m.store.appearance).glow(.label, active: false) != nil, "只关选中的")
+        vm.followEffect(glow)
+        try check(vm.effect(glow) == .inherited, "恢复跟随")
+
+        // 颜色跟随候选文字：改文字一起变，单独改就不再跟随，关掉回到原来的颜色
+        vm.setItemActive(false)
+        for (target, key) in [(CanvasTarget.label, \AppearanceSettings.labelColorHex), (.comment, \.commentColorHex)] {
+            vm.select(target)
+            let before = vm.textColor
+            try check(vm.colorFollowsText == false, "默认不跟随")
+            vm.setColorFollowsText(true)
+            vm.setColor(\.textColorHex, "#66686A")
+            m.save()
+            let style = CandidateStyle(AppearanceSettings.load(from: m.dir), scene: nil).config
+            let drawn = key == \.labelColorHex ? style.label_color : style.comment_color
+            try check(vm.textColor == "#66686A" && drawn.r == 0x66 && drawn.g == 0x68 && drawn.b == 0x6A, "跟着候选文字变")
+            vm.setColorFollowsText(false)
+            try check(vm.textColor == before, "关掉回到原来的颜色")
+            vm.setColorFollowsText(true)
+            vm.setTextColor("#123456")
+            try check(vm.colorFollowsText == false && vm.textColor == "#123456", "单独改颜色就不再跟随")
+        }
+        vm.setItemActive(true)
+        vm.select(.marker)
+        try check(vm.colorFollowsText == true, "选中的标记跟随")
+        vm.setColorFollowsText(false)
+        vm.setColor(\.highlightTextColorHex, "#ABCDEF")
+        try check(vm.textColor != "#ABCDEF", "选中状态关掉跟随")
+        vm.setColorFollowsText(true)
+        try check(vm.textColor == "#ABCDEF", "选中状态恢复跟随")
+
+        // 箭头和候选文字无关，能翻与不能翻各设各的
+        vm.select(.pager)
+        try check(vm.effect(glow) == .none, "箭头不跟随候选文字")
+        vm.addEffect(glow)
+        vm.pagerDisabled = true
+        try check(vm.effect(glow) == .none, "不能翻时没有")
+        vm.setTextColor("#FF0000")
+        try check(vm.textColor == "#FF0000" && vm.color(\.pagerColorHex) != "#FF0000", "不能翻时的颜色")
+
+        vm.setItemActive(false)
+        vm.select(.comment)
+        try check(vm.effect(offset) == .none, "默认没有偏移")
+        vm.addEffect(offset)
+        m.save()
+        try check(vm.effect(offset) == .own && AppearanceSettings.load(from: m.dir).commentOffsetX == 0, "偏移 0 也留着")
+        vm.removeEffect(offset)
+        try check(vm.effect(offset) == .none, "移除偏移")
+
+        // 去掉再加上背景，候选底板看上去不变
+        do {
+            let k = try Machine(root), v = k.studio
+            v.newScene()
+            v.select(.card)
+            v.setBoard(.item, true)
+            v.setMaterialColor("#112233")
+            v.setBoard(.panel, false)
+            try check(v.color(\.panelBackgroundHex) == "#112233", "去掉背景后候选底板的颜色")
+            v.setBoard(.panel, true)
+            try check(v.hasOwnColor && v.materialColor == "#112233", "加上背景后候选底板的颜色")
+        }
+
+        // 没有场景时，底板的效果也是加上才有
+        for id in ["gradient", "outline", "shadow"] {
+            vm.setPlainEffect(.highlight, id, false)
+            try check(!vm.hasPlainEffect(.highlight, id), "\(id) 移除")
+            vm.setPlainEffect(.highlight, id, true)
+            try check(vm.hasPlainEffect(.highlight, id), "\(id) 加上")
+        }
+        m.store.updateAppearance { $0.highlightStrokeWidth = 0 }
+        try check(vm.hasPlainEffect(.highlight, "outline"), "描边调到 0 仍留着")
     }
 }

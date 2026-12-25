@@ -5,7 +5,7 @@ extension FrontendChecks {
     /// 发光只加在字的周围，字本身不变；选中的候选用自己的一组
     static func glow() throws {
         let read = try JSONDecoder().decode(AppearanceSettings.self, from: Data(##"{"textGlowColorHex":"","highlightTextGlowColorHex":"#FF0000","highlightTextGlowSize":90,"highlightTextGlowStrength":1}"##.utf8)).clamped()
-        try check(read.textGlowColorHex == nil && read.highlightTextGlowSize == 12 && read.highlightTextGlowStrength == nil, "Glow settings are clamped")
+        try check(read.textGlowColorHex == nil && read.highlightTextGlowSize == 12 && read.highlightTextGlowStrength == 1, "Glow settings are clamped")
         func draw(_ s: AppearanceSettings) throws -> (pixels: [UInt8], stride: Int, first: CGRect, second: CGRect) {
             let page = CandidatePage(rows: ["你好", "您好"].map { .init(text: $0, comment: nil, label: nil) }, highlighted: 0, number: 0, last: true)
             guard let layout = CandidateTypesetter(style: CandidateStyle(s, scene: nil))?.layout(page, message: nil, maxWidth: 800, scrollX: 0, scale: 2),

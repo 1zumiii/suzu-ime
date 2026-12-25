@@ -201,6 +201,39 @@ void TestSceneOverlays() {
   m.dot_spacing = 20, m.dot_radius = 2, m.dot_strength = 0.4f;
   CHECK(r.Render(s, px));
   CHECK(PixelAt(s, px, 210, 90, 1) > PixelAt(s, px, 200, 80, 1) + 40);
+  // 网：格子中间是底色，格线处提亮。蜂窝左右相邻的两格之间有竖线
+  m.dot_radius = 1;
+  for (const SurfaceTexture kind : {SurfaceTexture::kSquare, SurfaceTexture::kHex}) {
+    m.texture = kind;
+    CHECK(r.Render(s, px));
+    const int cx = static_cast<int>((s.elements[0].rect.left + s.elements[0].rect.right) / 2), cy = static_cast<int>((s.elements[0].rect.top + s.elements[0].rect.bottom) / 2);
+    CHECK(PixelAt(s, px, cx + 10, cy, 1) > PixelAt(s, px, cx, cy, 1) + 30 && PixelAt(s, px, cx - 10, cy, 1) > PixelAt(s, px, cx, cy, 1) + 30);
+  }
+  // 不受光：打不打灯、环境光多少都是底色
+  {
+    Scene u = s;
+    u.elements[0].material = SurfaceMaterial{};
+    u.elements[0].material.base = LinearColor{0.2f, 0.2f, 0.2f};
+    u.elements[0].material.lit = false;
+    u.lights.clear();
+    std::vector<uint8_t> flat, shone;
+    u.ambient = LinearColor{1, 1, 1};
+    CHECK(r.Render(u, flat));
+    u.ambient = LinearColor{0.1f, 0.1f, 0.1f};
+    CHECK(r.Render(u, shone) && std::abs(PixelAt(u, shone, 200, 80, 1) - PixelAt(u, flat, 200, 80, 1)) <= 1);
+    u.elements[0].material.lit = true;
+    CHECK(r.Render(u, shone) && PixelAt(u, shone, 200, 80, 1) < PixelAt(u, flat, 200, 80, 1) - 40);
+  }
+  // 挡在前面的网只遮光：亮处显出暗线，格子中间和透明度不变，全黑的地方看不出来
+  m.texture = SurfaceTexture::kSquare;
+  m.dot_strength = 0;
+  CHECK(r.Render(s, px));
+  const std::vector<uint8_t> bare = px;
+  m.dot_strength = 0.5f, m.texture_front = true;
+  CHECK(r.Render(s, px));
+  const int mx = static_cast<int>((s.elements[0].rect.left + s.elements[0].rect.right) / 2), my = static_cast<int>((s.elements[0].rect.top + s.elements[0].rect.bottom) / 2);
+  const size_t line = (static_cast<size_t>(my) * s.width + mx + 10) * 4, hole = (static_cast<size_t>(my) * s.width + mx) * 4;
+  CHECK(px[line] < bare[line] * 0.6f && px[line + 3] == bare[line + 3] && px[hole] == bare[hole]);
 }
 
 void PutU32(std::string& s, uint32_t v) {

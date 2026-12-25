@@ -74,6 +74,7 @@ struct SceneThemeModel {
   float shadow = 0.0f;   // 投影浓度 [0, 1]
   float gem = 0.0f;
   float bloom = 0.0f;
+  bool lit = true;
   int source = 0;
 };
 
@@ -119,6 +120,13 @@ struct SceneTheme {
   bool has_layout_template = false;  // 主题要求的排版模板，覆盖用户的设置
   RenderTemplateKind layout_template = RenderTemplateKind::kClassicBar;
   SceneSlot panel, header, item, selected;
+  SceneSlot base;             // 实体边框，画在候选前面
+  float base_grow = 0.0f;     // 含义同 SceneOutline::grow
+  std::array<float, 4> base_sides{6.0f, 0.0f, 6.0f, 0.0f};  // 上、右、下、左的粗细，dp，0 为没有
+  float base_corner = -1.0f;  // 边框外沿的圆角或切角，dp，-1 为按粗细自动
+  bool base_fill = false;     // 同一种材质垫在候选卡片后面，填满卡片之间的缝
+  bool base_pager = false;    // 右边那条加宽，把翻页箭头包进去
+  SceneSlot pager;            // 翻页箭头的底板
   std::vector<SceneThemeLight> lights;
   std::vector<SceneThemeModel> models;
   std::vector<SceneThemeRing> rings;
@@ -161,6 +169,7 @@ struct SceneFrame {
   Scene scene;
   int origin_x = 0, origin_y = 0;  // DisplayList 画布原点在场景画布中的位置
   bool clipped = false;            // 外扩放不下，四周被裁掉一些
+  RectF solid{};                   // 伸到候选框外、不该压住光标的范围，原点同 DisplayList，没有时为空
   int panel = -1;                  // 底板在 elements 里的下标，没有时为 -1
   bool settling = false;           // 换选过渡仍在进行，到位前需继续重画
 };

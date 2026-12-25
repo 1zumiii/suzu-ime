@@ -52,7 +52,7 @@ void SceneTheme::Adjust(const SceneAdjust& a) {
   for (SceneThemeLight& l : lights) {
     l.color = LinearColor{l.color.r * a.light, l.color.g * a.light, l.color.b * a.light};
   }
-  for (SceneSlot* s : {&panel, &header, &item, &selected}) {
+  for (SceneSlot* s : {&panel, &header, &item, &selected, &base}) {
     s->elevation *= a.shadow;
     s->outline_speed *= a.speed;
   }
@@ -113,6 +113,7 @@ void SceneTheme::ApplyLayout(Appearance& ap) const noexcept {
 
 bool SceneTheme::Animated() const noexcept {
   return (pixel != nullptr && pixel->speed > 0.0f) ||
+         (pixel == nullptr && transitions.select.tremor.Active() && transitions.speed > 0.0f) ||
          std::any_of(lights.begin(), lights.end(), [](const SceneThemeLight& l) { return Moving(l.motion) || Moving(l.pulse); }) ||
          std::any_of(models.begin(), models.end(), [](const SceneThemeModel& m) {
            return m.spin.x != 0.0f || m.spin.y != 0.0f || m.spin.z != 0.0f || Moving(m.motion) || Moving(m.light.pulse);
@@ -120,7 +121,7 @@ bool SceneTheme::Animated() const noexcept {
          std::any_of(rings.begin(), rings.end(), [](const SceneThemeRing& r) { return r.speed != 0.0f || Moving(r.light.pulse); }) ||
          std::any_of(halos.begin(), halos.end(), [](const SceneThemeHalo& h) { return Moving(h.motion) || Moving(h.pulse); }) ||
          panel.outline_speed != 0.0f || header.outline_speed != 0.0f || item.outline_speed != 0.0f ||
-         selected.outline_speed != 0.0f;
+         selected.outline_speed != 0.0f || base.outline_speed != 0.0f;
 }
 
 }  // namespace suzu::render

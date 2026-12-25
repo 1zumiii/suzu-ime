@@ -108,6 +108,7 @@ enum SceneSelfCheck {
         try motion(root)
         try models(root)
         try blankAndMaterials(root)
+        try nodes(root)
         try boards(root)
         try boardsAndTexture(root)
         try details(root)
@@ -270,9 +271,9 @@ enum SceneSelfCheck {
         let before = vm.structure.count
         let at = vm.structure.firstIndex { $0.target == .scene }!
         try equal(["场景", "主灯", "灯光 2", "模型", "光环", "装饰"], vm.structure[at..<at + 6].map(\.name))
-        try equal([.overall, .scene, .decor], vm.structureGroups.map(\.id))
-        try equal(["主灯", "灯光 2", "模型", "光环", "候选框"], vm.structureGroups[1].items.map(\.name))
-        try check(vm.structureGroups[1].contains(.part(gem)) && !vm.structureGroups[0].contains(.part(gem)), "部件归在场景组")
+        try equal([.overall, .item, .pages, .scene, .decor], vm.structureGroups.map(\.id))
+        try equal(["主灯", "灯光 2", "模型", "光环", "候选框"], vm.structureGroups[3].items.map(\.name))
+        try check(vm.structureGroups[3].contains(.part(gem)) && !vm.structureGroups[0].contains(.part(gem)), "部件归在场景组")
 
         // 右键菜单：部件能隐藏、挪前后、复制、删除，灯光没有前后，注释只能隐藏，候选文字没有菜单
         func act(_ title: String, _ target: CanvasTarget) { vm.layerActions(target).first { $0.title == title }?.run() }
@@ -333,13 +334,13 @@ enum SceneSelfCheck {
     private static func layers(_ root: URL) throws {
         let m = try Machine(root, scene: ("orbit", orbit)), vm = m.studio
         vm.select(.part(gem))
-        func order() -> String { vm.structureGroups[1].items.map(\.name).joined(separator: " ") }
-        func drag(_ from: Int, _ to: Int) { vm.dropLayer(vm.structureGroups[1].items, from: from, to: to) }
+        func order() -> String { vm.structureGroups[3].items.map(\.name).joined(separator: " ") }
+        func drag(_ from: Int, _ to: Int) { vm.dropLayer(vm.structureGroups[3].items, from: from, to: to) }
         func can(_ title: String) -> Bool { vm.layerActions(.part(gem)).first { $0.title == title }!.enabled }
         func act(_ title: String) { vm.layerActions(.part(gem)).first { $0.title == title }!.run() }
         let original = "主灯 灯光 2 模型 光环 候选框"
         try check(order() == original && vm.value(.depth) == 5, "默认前后")
-        try check(!vm.structureGroups[1].contains(.overall), "候选框那一行不算场景的元素")
+        try check(!vm.structureGroups[3].contains(.overall), "候选框那一行不算场景的元素")
         for (from, to) in [(4, 0), (0, 5), (2, 2), (2, 3), (9, 0), (2, 9)] { drag(from, to) }
         try check(!vm.canRestore && order() == original, "候选框、灯光拖不动，放回原处不算改动")
 
@@ -479,8 +480,8 @@ enum SceneSelfCheck {
         try Data(count: SceneFiles.maxModelBytes + 1).write(to: file)
         m.importModel(file) { _ in nil }
         try check(m.store.appearanceToast?.contains("8 MB") == true, "过大的模型")
-        for (reason, text) in [("too many vertices", "减面"), ("too much overlapping surface", "叠在一起"), ("skinning is not supported", "骨骼"),
-                               ("unsupported extension KHR_draco_mesh_compression", "压缩"), ("no triangles", "没有可以显示"), ("truncated chunk", "不是有效")] {
+        for (reason, text) in [("too many vertices", "减面"), ("too much overlapping surface", "重叠的面"), ("skinning is not supported", "骨骼"),
+                               ("unsupported extension KHR_draco_mesh_compression", "压缩"), ("no triangles", "没有可显示"), ("truncated chunk", "无效")] {
             try check(SceneModels.explain(reason).contains(text), "原因没有说清：\(reason)")
         }
     }
@@ -553,7 +554,7 @@ enum SceneSelfCheck {
         try check(w.value(.opacity as Material) == 55 && w.value(.glow) == 110 && w.materialIndex == preset("自发光"), "自己调的不透明度不动")
         w.set(.thickness, 12)
         try equal(nil, w.materialIndex)
-        w.set(.glow, 0)
+        w.setBoxEffect("glow", false)
         try check(w.scene!.text.contains("#FCFCFD") && !w.scene!.text.contains("emission"), "关掉发光，底色换回来")
         w.set(.outlineWidth, 0)
         try check(w.outline == nil, "去掉描边")
@@ -626,6 +627,8 @@ enum SceneSelfCheck {
         vm.select(.highlight)
         try equal([120, 3], [vm.value(.glow), vm.value(.lift)])
         vm.set(.glow, 0)
+        try check(vm.boxEffects.contains("glow") && vm.scene!.text.contains("emission"), "调到 0 仍留着")
+        vm.setBoxEffect("glow", false)
         let text = vm.scene!.text
         try check(!text.contains("emission") && text.contains("#35CDF7") && text.contains("#A855F7"), "渐变发光一起恢复")
         // 箭头在场景里先用序号的颜色，改过以后各用各的
@@ -689,6 +692,12 @@ enum SceneSelfCheck {
         try equal(.part(ring), at(440, 40)[0])
         try equal(.part(halo), at(460, 40)[0])
         try check(at(475, -50).isEmpty, "外框里、椭圆外")
+        // 序号和箭头分得清是哪种状态
+        let rows = CanvasHit.compose(native: native + [region(.label, 14, 20, 10, 40), region(.label, 130, 20, 10, 40), region(.pager, 350, 20, 10, 40), region(.pager, 370, 20, 10, 40)],
+                                     box: CGSize(width: 400, height: 80))
+        try equal([true, false], rows.filter { $0.target == .label }.map(\.state))
+        try equal([true, false], rows.filter { $0.target == .pager }.map(\.state))
+        try check(CanvasHit.state(rows, CGPoint(x: 135, y: 40), of: .label, slop: 3) == false && CanvasHit.state(rows, CGPoint(x: 60, y: 40), of: .highlight, slop: 3) == nil, "点到哪种状态")
         // 挪到前面的光晕盖住整个候选框，仍然先点到字
         let front = CanvasHit.compose(native: native, box: CGSize(width: 400, height: 80), parts: [part(halo, false, 200, 40, 280, 100), part(ring, true, 200, 40, 240, 60, 2)])
         try equal([.highlightText, .part(halo), .highlight, .panel], CanvasHit.at(front, CGPoint(x: 60, y: 40), slop: 3))

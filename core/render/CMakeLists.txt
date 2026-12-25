@@ -15,6 +15,9 @@ add_library(suzu_render_core STATIC
   src/glb_loader.cpp
   src/scene_theme.cpp
   src/scene_motion.cpp
+  src/scene_tremor.cpp
+  src/scene_pager.cpp
+  src/scene_texture.cpp
   src/scene_renderer.cpp
   src/scene_overlays.cpp
   src/scene_adjust.cpp
@@ -25,6 +28,7 @@ add_library(suzu_render_core STATIC
   src/pixel_paint.cpp
   src/stroke.cpp
   src/appearance/json_edit.cpp
+  src/appearance/nodes.cpp
   src/appearance/schema.cpp
   src/appearance/scene_editor.cpp
   src/appearance/scene_editor_ext.cpp

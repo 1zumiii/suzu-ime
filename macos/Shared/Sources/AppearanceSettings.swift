@@ -203,6 +203,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     var highlightTextGlowColorHex: String?
     var highlightTextGlowSize: Double?
     var highlightTextGlowStrength: Double?
+    /// 各个节点的其余属性，键和范围见 core/render/src/appearance/schema.cpp。新属性只加在那边
+    /// 有这一项（哪怕是空的）就是新规则：选中没设的跟随平时
+    var nodeStyles: [String: NodeValue]?
     var labelFontFamily: String?
     var commentFontFamily: String?
     var pagerFontFamily: String?
@@ -248,7 +251,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
     static let panelMinWidthRange: ClosedRange<Double> = 40...800
     static let panelMaxWidthRange: ClosedRange<Double> = 200...1600
     static let glowSizeRange: ClosedRange<Double> = 1...12
-    static let glowStrengthRange: ClosedRange<Double> = 0.1...2
+    static let glowStrengthRange: ClosedRange<Double> = 0...2
     static let glowSizeDefault = 4.0
     static let badgeStrokeRange: ClosedRange<Double> = 0.5...3
     /// 底色较亮：玻璃高光换成浅色底的画法，与 Windows 一致
@@ -403,6 +406,9 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         read(.textGlowColorHex, &textGlowColorHex); read(.textGlowSize, &textGlowSize); read(.textGlowStrength, &textGlowStrength)
         read(.highlightTextGlowColorHex, &highlightTextGlowColorHex); read(.highlightTextGlowSize, &highlightTextGlowSize)
         read(.highlightTextGlowStrength, &highlightTextGlowStrength)
+        read(.nodeStyles, &nodeStyles)
+        // 以前选中文字没设发光就是不发光，现在是跟随平时：旧文件里写明不要
+        if nodeStyles == nil, textGlowColorHex?.isEmpty == false, highlightTextGlowColorHex ?? "" == "" { highlightTextGlowColorHex = "none" }
         read(.renderTemplate, &renderTemplate); read(.panelGradientEndHex, &panelGradientEndHex); read(.panelGradientAngle, &panelGradientAngle)
         read(.highlightGradientEndHex, &highlightGradientEndHex); read(.highlightGradientAngle, &highlightGradientAngle); read(.glassSheen, &glassSheen)
         read(.lineSpacing, &lineSpacing); read(.preeditFontSize, &preeditFontSize); read(.preeditFontWeight, &preeditFontWeight)
@@ -571,8 +577,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         }
         for kp in [\AppearanceSettings.labelOffsetX, \.labelOffsetY, \.textOffsetX, \.textOffsetY, \.commentOffsetX, \.commentOffsetY,
                    \.badgeShiftX, \.pagerOffsetX, \.pagerOffsetY, \.preeditOffsetX, \.preeditOffsetY, \.aiBadgeOffsetX, \.aiBadgeOffsetY] {
-            let v = (c[keyPath: kp] ?? 0).clamped(to: Self.textOffsetRange)
-            c[keyPath: kp] = v == 0 ? nil : v
+            c[keyPath: kp] = c[keyPath: kp].map { $0.clamped(to: Self.textOffsetRange) }
         }
         // 0 或负数表示跟随，其余收进范围
         func own(_ keys: [WritableKeyPath<AppearanceSettings, Double?>], _ range: ClosedRange<Double>, follows: (Double) -> Bool) {
@@ -587,8 +592,8 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         own([\.panelMinWidth], Self.panelMinWidthRange) { $0 <= 0 }
         own([\.panelMaxWidth], Self.panelMaxWidthRange) { $0 <= 0 }
         own([\.badgeStroke], Self.badgeStrokeRange) { $0 == 1 }
-        own([\.textGlowSize, \.highlightTextGlowSize], Self.glowSizeRange) { $0 == Self.glowSizeDefault }
-        own([\.textGlowStrength, \.highlightTextGlowStrength], Self.glowStrengthRange) { $0 == 1 }
+        own([\.textGlowSize, \.highlightTextGlowSize], Self.glowSizeRange) { $0 <= 0 }
+        own([\.textGlowStrength, \.highlightTextGlowStrength], Self.glowStrengthRange) { $0 < 0 }
         own([\.labelSpacing, \.commentSpacing, \.lineSpacing, \.preeditSpacing], Self.ownSpacingRange) { $0 < 0 }
         own([\.highlightCornerRadius], Self.ownSpacingRange) { $0 < 0 }
         own([\.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom, \.panelPaddingLeft, \.itemPaddingLeft, \.itemPaddingRight],

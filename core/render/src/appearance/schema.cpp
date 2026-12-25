@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "json_edit.h"
+#include "nodes.h"
 #include "scene_editor.h"
 
 namespace suzu::appearance {
@@ -32,6 +33,9 @@ struct Key {
   double least = 0;        // 大于 0：取 0 表示跟随，其余不小于它
   bool sparse = false;     // 外观包里等于默认值时不写，旧版读到的和以前一样
   bool recent = false;     // kStrokesSince 才有的：外观包用到时标上最低版本
+  bool latest = false;     // kRecentSceneSince 才有的，同上
+  bool nested = false;     // Mac 的键收在 nodeStyles 里，新增时 Swift 不用加字段
+  bool can_off = false;    // 颜色可以写 none：明确不要，也不跟随
 };
 
 constexpr std::array<std::pair<const char*, const char*>, 8> kPieces{{{"top_left", "topLeft"}, {"top", "top"}, {"top_right", "topRight"}, {"left", "left"},
@@ -183,6 +187,24 @@ const std::vector<Key>& Keys() {
     follow(num(S, "preedit_height", 0, 0, 60), 16);
     follow(num(S, "panel_min_width", 0, 0, 800), 40);
     follow(num(S, "panel_max_width", 0, 0, 1600), 200);
+    // 文字的发光，每种文字、每个状态同一组。没设时选中跟随平时，其余文字跟随同状态的候选文字，箭头没设就是不发光。
+    // 强度 0 是调到了 0，效果还在；-1 才是没设。颜色写 none 是明确不要
+    for (const char* k : {"text", "highlight_text", "label", "highlight_label", "comment", "highlight_comment", "marker", "highlight_marker", "pager", "disabled_pager"}) {
+      const std::string prefix = std::string(k) + "_glow_";
+      const std::string_view name(k);
+      const bool own = name != "text" && name != "highlight_text";
+      const auto add = [own](Key& key) -> Key& { key.sparse = key.latest = true, key.nested = own; return key; };
+      add(color(S, (prefix + "color").c_str(), "", (Camel(prefix + "color") + "Hex").c_str())).can_off = name != "text";
+      add(num(S, (prefix + "size").c_str(), 0, 0, 12)).least = 1;
+      add(num(S, (prefix + "strength").c_str(), -1, -1, 2));
+    }
+    // 序号和注释的默认颜色从哪来：own 用自己的，text 跟随候选文字。自己的颜色照样存着，关掉跟随就回来
+    for (const char* k : {"label_color_from", "comment_color_from"}) {
+      Key& from = pick(S, k, {"own", "text"});
+      from.sparse = from.latest = from.nested = true;
+    }
+    Key& disabled = color(S, "color_disabled_pager", "", "disabledPagerColorHex");
+    disabled.sparse = disabled.latest = disabled.nested = true;
     pick(S, "render_template", {"classic", "pill", "card_grid", "minimal_inline"});
     color(S, "panel_gradient_end", "", "panelGradientEndHex");
     num(S, "panel_gradient_angle", 135, -360, 360);
@@ -224,8 +246,8 @@ const std::vector<Key>& Keys() {
 
     for (const auto& piece : kPieces) {
       const std::string image = std::string("frame_piece_") + piece.first, part = std::string("frame_part_") + piece.first + "_";
-      t->push_back({image, Kind::kFile, P, String("")});
-      t->push_back({image + "_source", Kind::kFile, P, String("")});
+      t->push_back({image, Kind::kFile, P, String(""), 0, 0, {}, ""});
+      t->push_back({image + "_source", Kind::kFile, P, String(""), 0, 0, {}, ""});
       num(P, (part + "scale").c_str(), 0.5, 0.25, 8, false);
       num(P, (part + "x").c_str(), 0, -64, 64, false);
       num(P, (part + "y").c_str(), 0, -64, 64, false);
@@ -288,6 +310,7 @@ Value Coerce(const Key& k, const Value* v, std::string& why) {
     case Kind::kColor:
     case Kind::kOptionalColor: {
       if (text && v->string.empty() && k.kind == Kind::kOptionalColor) return *v;
+      if (text && k.can_off && v->string == "none") return *v;
       if (!text || !IsColor(v->string)) {
         why = k.kind == Kind::kColor ? "必须是 #RRGGBB 或 #RRGGBBAA 格式的颜色" : "必须是空字符串或 #RRGGBB / #RRGGBBAA 格式的颜色";
         return k.def;
@@ -393,15 +416,22 @@ Value Tidy(const Value& args, std::string_view key) {
   return out;
 }
 
+Value Describe(const Key& k) {
+  Value o = Object({{"key", String(k.key)}, {"kind", String(kKindNames[static_cast<size_t>(k.kind)])}, {"group", String(kGroupNames[static_cast<size_t>(k.group)])},
+                    {"default", k.def}});
+  if (k.min != k.max) Set(o, "min", Number(k.min)), Set(o, "max", Number(k.max));
+  if (!k.options.empty()) Set(o, "options", Strings(k.options));
+  if (!k.mac.empty()) Set(o, "mac", String(k.mac));
+  if (k.nested) Set(o, "nested", Bool(true));
+  if (k.can_off) Set(o, "can_off", Bool(true));
+  if (k.least > 0) Set(o, "least", Number(k.least));
+  return o;
+}
+
 Value Schema() {
   Value keys = Array(), pieces = Array();
   for (const Key& k : Keys()) {
-    Value o = Object({{"key", String(k.key)}, {"kind", String(kKindNames[static_cast<size_t>(k.kind)])}, {"group", String(kGroupNames[static_cast<size_t>(k.group)])},
-                      {"default", k.def}});
-    if (k.min != k.max) Set(o, "min", Number(k.min)), Set(o, "max", Number(k.max));
-    if (!k.options.empty()) Set(o, "options", Strings(k.options));
-    if (!k.mac.empty()) Set(o, "mac", String(k.mac));
-    keys.array.push_back(std::move(o));
+    keys.array.push_back(Describe(k));
   }
   for (const auto& p : kPieces) pieces.array.push_back(Strings({p.first, p.second}));
   return Object({{"version", Number(kVersion)}, {"keys", std::move(keys)}, {"pieces", std::move(pieces)}});
@@ -437,7 +467,8 @@ Value FromPackage(const Value& args) {
   if (mac == nullptr) return Object({{"error", String("not an object")}});
   Value flat = Object();
   for (const Key& k : Keys()) {
-    const Value* v = k.mac.empty() ? nullptr : mac->Find(k.mac);
+    const Value* from = k.nested ? FindObject(mac, "nodeStyles") : mac;
+    const Value* v = k.mac.empty() || from == nullptr ? nullptr : from->Find(k.mac);
     if (v != nullptr) flat.object.emplace_back(k.key, *v);
   }
   if (const Value* old = mac->Find("experimentalShader")) flat.object.emplace_back("experimental_shader", *old);
@@ -464,12 +495,13 @@ Value ToPackage(const Value& args) {
   }
   const Value* names = FindObject(&args, "names");
   auto packed = [&](const Value& v) { return String(StringOf(names, v.string, v.string)); };
-  Value mac = Object();
+  Value mac = Object(), nested = Object();
   for (const Key& k : Keys()) {
     const Value& v = *flat.Find(k.key);
     if (k.mac.empty() || (k.sparse && Same(v, k.def))) continue;
-    Set(mac, k.mac, k.kind == Kind::kFile && !v.string.empty() ? packed(v) : v);
+    Set(k.nested ? nested : mac, k.mac, k.kind == Kind::kFile && !v.string.empty() ? packed(v) : v);
   }
+  if (!nested.object.empty()) Set(mac, "nodeStyles", std::move(nested));
   Value pieces = Object(), sources = Object(), parts = Object();
   for (const auto& [piece, name] : kPieces) {
     const std::string image = std::string("frame_piece_") + piece;
@@ -485,9 +517,14 @@ Value ToPackage(const Value& args) {
   Set(mac, "frameParts", std::move(parts));
   Set(mac, "suzuThemeVersion", Number(1));
   // 旧版不认识这些，画出来会不一样。画廊据此标最低版本
-  bool newer = false;
-  for (const Key& k : Keys()) newer |= k.recent && !Same(*flat.Find(k.key), k.def);
-  if (newer || FlagOf(&flat, "border_segmented") || FlagOf(&flat, "highlight_border_segmented") || NumberOf(&flat, "highlight_border_width", 0) > 0) {
+  bool newer = false, newest = false;
+  for (const Key& k : Keys()) {
+    const bool used = (k.recent || k.latest) && !Same(*flat.Find(k.key), k.def);
+    newer |= used && k.recent, newest |= used && k.latest;
+  }
+  if (newest) {
+    Set(mac, "minAppVersion", String(kRecentSceneSince));
+  } else if (newer || FlagOf(&flat, "border_segmented") || FlagOf(&flat, "highlight_border_segmented") || NumberOf(&flat, "highlight_border_width", 0) > 0) {
     Set(mac, "minAppVersion", String(kStrokesSince));
   }
   return mac;
@@ -545,6 +582,11 @@ bool Read(std::string_view json, Value& out) {
 
 }  // namespace
 
+Value KeyInfo(std::string_view key) {
+  const Key* k = FindKey(key);
+  return k != nullptr ? Describe(*k) : Null();
+}
+
 bool Normalize(std::string_view flat_json, std::string& out) {
   Value raw, flat;
   if (!Read(flat_json, raw)) return false;
@@ -593,6 +635,7 @@ std::string Call(std::string_view method, std::string_view args_json) {
   Value args;
   if (!Read(args_json.empty() ? "{}" : args_json, args)) return R"({"error":"bad arguments"})";
   if (method == "schema") return Write(Schema());
+  if (method == "nodes") return Write(Nodes());
   if (method == "coerce") return Write(CoerceOne(args));
   if (method == "normalize") return Write(Tidy(args, "flat"));
   if (method == "set_decorations") return Write(SetDecorations(args));

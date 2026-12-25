@@ -90,7 +90,7 @@ private struct AddMenu: View {
     private func importModel() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "glb") ?? .data]
-        panel.message = String(localized: "选择 .glb 模型，最大 8 MB")
+        panel.message = String(localized: "请选择大小不超过 8 MB 的 .glb 模型。")
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             Task { await studio.importModel(url) }
@@ -119,7 +119,7 @@ private struct StructureList: View {
             .frame(width: 172)
             Divider().opacity(0.6)
             if group.items.isEmpty {
-                Text("可以添加灯光、光环或 3D 模型。")
+                Text("可添加灯光、光环或 3D 模型。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding()
@@ -185,9 +185,13 @@ private struct StructureList: View {
                     let isSelected = !item.isDivider && studio.selected == item.target
                     let isHovered = !item.isDivider && hoveredTarget == item.target
                     HStack(spacing: 8) {
-                        title(item, active: isSelected)
-                        Spacer(minLength: 4)
-                        eye(item, emphasized: isSelected || isHovered)
+                        if item.isDivider {
+                            divider(item.name)
+                        } else {
+                            title(item, active: isSelected)
+                            Spacer(minLength: 4)
+                            eye(item, emphasized: isSelected || isHovered)
+                        }
                     }
                     .frame(minHeight: 22)      // 有没有小眼睛都一样高
                     .padding(.horizontal, 8)
@@ -221,7 +225,6 @@ private struct StructureList: View {
                     .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
                     .listRowBackground(Color.clear)
                     .moveDisabled(!item.canDrag || !studio.editable)
-                    .foregroundStyle(item.isDivider ? .secondary : .primary)
                 }
                 .onMove { from, to in
                     if let i = from.first { studio.dropLayer(group.items, from: i, to: to) }
@@ -234,6 +237,19 @@ private struct StructureList: View {
             .onChange(of: studio.selected) { reader.scrollTo(studio.selected) }
         }
     }
+
+    /// 候选框所在的位置，只用来分前后，画成分界线，免得看着像一个能选的图层
+    private func divider(_ name: String) -> some View {
+        HStack(spacing: 8) {
+            line
+            Text(name).font(.caption).foregroundStyle(.secondary).fixedSize()
+            line
+        }
+        .help("图层列表中，候选框上方的图层显示在其前方，下方的图层显示在其后方。")
+        .accessibilityElement(children: .combine)
+    }
+
+    private var line: some View { Rectangle().fill(.separator).frame(height: 1) }
 
     private func title(_ item: StructureItem, active: Bool) -> some View {
         HStack(spacing: 8) {
@@ -306,7 +322,7 @@ private struct LibraryView: View {
                 Divider()
                 HStack(alignment: .firstTextBaseline) {
                     Text("主题包").font(.headline)
-                    Text("只读，改动放在临时画布").font(.caption).foregroundStyle(.secondary)
+                    Text("主题包为只读，修改仅作用于临时画布。").font(.caption).foregroundStyle(.secondary)
                 }
                 cards(.imported)
             }
@@ -325,7 +341,7 @@ private struct LibraryView: View {
     private func cards(_ filter: GalleryFilter) -> some View {
         let items = library.filteredItems(for: filter)
         if items.isEmpty, filter != .custom {
-            Text("可以从方寸画廊下载，或导入 ZIP 主题包。").font(.callout).foregroundStyle(.secondary)
+            Text("可从方寸画廊下载主题包，或导入本地 ZIP 主题包。").font(.callout).foregroundStyle(.secondary)
         } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 8)], spacing: 8) {
                 // 第一格固定是临时画布
@@ -337,7 +353,7 @@ private struct LibraryView: View {
 
     private var emptyScratch: some View {
         VStack(spacing: 5) {
-            Text("改动主题包后出现在这里").font(.caption).foregroundStyle(.secondary)
+            Text("修改主题包后，临时画布将在此处显示。").font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity).frame(height: 72)
                 .background(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
             Text("临时画布").font(.callout).foregroundStyle(.secondary)
@@ -370,9 +386,9 @@ private struct LibraryView: View {
                 if active { Button("另存为我的主题…") { saving = true } }
             } else if item.meta.source == .custom {
                 if active {
-                    Button("恢复到打开时的样子") { library.revert(item) }.disabled(!library.canRevert(item))
+                    Button("恢复到打开时的状态") { library.revert(item) }.disabled(!library.canRevert(item))
                 } else {
-                    Button("用当前样式更新…") { task = .update(item) }
+                    Button("以当前样式更新主题…") { task = .update(item) }
                 }
                 Button("重命名…") { task = .rename(item) }
             }
@@ -410,8 +426,8 @@ private struct MotionView: View {
             }
             followsSystem = CalmMotion.followsSystem(in: store.userDataDir)
         })) {
-            Text("跟随系统减少动画")
-            Text("系统打开低电量模式或“减弱动态效果”时，候选窗只显示静止画面。这里的预览不受影响。")
+            Text("根据系统状态减少动画")
+            Text("系统启用低电量模式或“减弱动态效果”时，候选框将停止播放动画，画布预览不受影响。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -428,9 +444,9 @@ private struct MotionView: View {
         let tracks = studio.tracks, moves = studio.sceneMoves
         if tracks.isEmpty, !moves {
             ContentUnavailableView {
-                Label("当前外观没有动画", systemImage: "play.circle")
+                Label("当前外观无动画", systemImage: "play.circle")
             } description: {
-                Text("可以换带动画的场景主题，或添加光环、3D 模型。")
+                Text("可切换到带动画的主题，或添加光环、3D 模型。")
             }
         } else {
             ScrollView {
@@ -440,7 +456,7 @@ private struct MotionView: View {
                         HStack {
                             Text("动画轨道").font(.headline)
                             Spacer()
-                            Text("\(tracks.filter { $0.speed != 0 }.count) / \(tracks.count) 条播放中")
+                            Text("播放中：\(tracks.filter { $0.speed != 0 }.count) / \(tracks.count) 条")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

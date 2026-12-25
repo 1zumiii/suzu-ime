@@ -5,6 +5,7 @@
 // （覆盖、法线、底色、粗糙度、自发光），再由同一套光照处理。渲染器不知道候选项，也不知道主题。
 // 坐标与长度均为物理像素，颜色均为线性光，y 向下，z 朝向观察者。
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -35,6 +36,8 @@ struct LinearColor {
 
 LinearColor ToLinear(Rgba c) noexcept;
 
+enum class SurfaceTexture : uint8_t { kDots = 0, kSquare = 1, kHex = 2 };
+
 struct SurfaceMaterial {
   LinearColor base{};
   float opacity = 1.0f;
@@ -44,12 +47,17 @@ struct SurfaceMaterial {
   float grain = 0.0f;       // 表面微起伏 [0, 1]：磨砂、纸纹
   float reflect = 0.0f;     // [0, 1]：正对着时映出 SceneGlow 的强弱，像釉面或抛光金属；0 为普通表面，仅参数化形状
   float metal = 0.0f;       // [0, 1]：上亮下暗的反光和横向拉丝，仅参数化形状
+  bool lit = true;          // 受不受光。不受光时就是底色本身，灯光、环境光和别处的自发光都不改变它
   // 线性渐变：沿 gradient_angle 从 base / emission 过渡到 *_end
   bool gradient = false;
   float gradient_angle = 0.0f;  // 弧度，0 为从左到右
   LinearColor base_end{}, emission_end{};
-  // 规则点阵：底色在圆点处提亮。间距为 0 时没有
+  // 规则纹理：底色在圆点或网线处提亮。间距为 0 时没有，画网时 dot_radius 是线宽的一半
+  SurfaceTexture texture = SurfaceTexture::kDots;
+  bool texture_front = false;  // 网挡在文字和光的前面：不发亮，只遮光，dot_strength 是遮掉多少
   float dot_spacing = 0.0f, dot_radius = 0.0f, dot_strength = 0.0f;
+  bool dot_tint = false;       // 纹理有自己的颜色：按 dot_strength 换成这个颜色，不再提亮或遮光
+  Rgba dot_color{0, 0, 0, 255};
 };
 
 // 沿形状内缘的描边，不受光照影响。颜色按过中心的线性渐变取，旋转 angle 即为流光
@@ -62,7 +70,13 @@ struct SceneOutline {
   bool segmented = false;    // 边和角分别设置，粗细取 stroke，不看 width
   SegmentedStroke stroke{};
   float bloom = 0.0f;        // 向四周散出多少光，1 为按描边自己的亮度
+  float grow = 0.0f;         // 粗细里有多少长在形状外面：0 内部、0.5 居中、1 外部
 };
+
+// 描边伸到形状外面多远
+inline float OutlineReach(const SceneOutline& o) noexcept {
+  return o.grow * (o.segmented ? *std::max_element(o.stroke.sides.begin(), o.stroke.sides.end()) : o.width);
+}
 
 enum class ShapeKind : uint8_t {
   kRoundedRect = 0,
@@ -73,6 +87,11 @@ struct SceneElement {
   ShapeKind shape = ShapeKind::kRoundedRect;
   RectF rect{};
   float corner = 0.0f;
+  RectF clip{};            // 不为空时再按这个外形裁一次：边框切了角，里面的东西不能从角上露出来
+  float clip_corner = 0.0f;
+  ShapeKind clip_shape = ShapeKind::kRoundedRect;
+  RectF hole{};            // 不为空时中间挖空，只剩一圈。左右两边的内角分开
+  float hole_left = 0.0f, hole_right = 0.0f;
   float elevation = 0.0f;  // 高出下方表面的距离，决定投影的偏移与软硬
   SurfaceMaterial material{};
   SceneOutline outline{};
@@ -105,6 +124,7 @@ struct SceneHalo {
   float opacity = 1.0f;
   bool moving = false;     // 每帧变化，不进缓存
   float z = kHaloDepth;
+  bool selected = false;   // 跟着选中的候选
 };
 
 // 外部模型。坐标系与 glTF 一致：y 向上、z 朝观察者。
@@ -129,6 +149,7 @@ struct SceneModel {
   float z = kModelFrontDepth;        // 小于 0 时在所有形状之后（被遮住）
   float shadow = 0.0f, lift = 0.0f;  // 同 SceneRing
   float gem = 0.0f;                  // [0, 1]：像宝石，各切面随朝向明暗分明、颜色更浓，转到合适角度时闪光
+  bool lit = true;                   // 同 SurfaceMaterial
   float bloom = 0.0f;                // 按打完光之后的亮度散出多少光，亮的切面多，暗的几乎没有
 };
 
@@ -136,6 +157,7 @@ struct SceneLight {
   Vec3 position{};
   float half_w = 0.0f, half_h = 0.0f;  // 都为 0 时是点光源
   LinearColor color{};                 // 已乘强度；1 表示正下方白色表面恰好为 1
+  bool selected = false;               // 跟着选中的候选
 };
 
 // 模型、流星带着走的小灯：照亮附近的形状，流星的还照亮模型，不产生投影
@@ -194,6 +216,7 @@ class SceneRenderer {
     std::vector<float> nx, ny, nz;         // 光栅化时预乘 alpha，Resolve 后为单位法线
     std::vector<float> rough;              // 同上；Resolve 后存 GGX 的 α²
     std::vector<float> alpha, inv_alpha;
+    std::vector<float> flat;               // 不受光的比例，预乘 alpha
     std::vector<int32_t> top;              // 最上层形状的下标，模型为 elements.size()
     void Reset(size_t count);
   };
@@ -213,7 +236,7 @@ class SceneRenderer {
   void RasterElement(const Scene& s, int index);
   void RasterModel(const Scene& s, int index);
   void Cover(int x, int y, float k, const LinearColor& base, float nx, float ny, float rough,
-             int top, bool on_top) noexcept;
+             int top, bool on_top, bool lit = true) noexcept;
   Emitter& AddEmitter(float height, int x0, int y0, int x1, int y1);
   struct Box { int x0 = 0, y0 = 0, x1 = 0, y1 = 0; };
   void Spread(const Scene& s);

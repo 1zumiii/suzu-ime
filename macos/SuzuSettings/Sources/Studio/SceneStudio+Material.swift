@@ -47,7 +47,7 @@ extension SceneStudio {
 
     enum MaterialField: CaseIterable {
         case smooth, thickness, grain, metal, reflect, glow, opacity, elevation, lift
-        case outlineWidth, outlineOpacity, outlineBloom, outlineAngle, outlineSpeed, gradientAngle, dotSpacing, dotRadius, dotStrength
+        case outlineWidth, outlineOpacity, outlineBloom, outlineAngle, outlineSpeed, gradientAngle, dotSpacing, dotRadius, lineWidth, dotStrength
     }
 
     func value(_ f: MaterialField) -> Double {
@@ -72,6 +72,7 @@ extension SceneStudio {
         case .gradientAngle: return (gradient?.angle ?? 0).rounded()
         case .dotSpacing: return d.dotsNumber(s, "spacing")
         case .dotRadius: return d.dotsNumber(s, "radius")
+        case .lineWidth: return d.dotsNumber(s, "radius") * 2
         case .dotStrength: return (d.dotsNumber(s, "strength") * 100).rounded()
         }
     }
@@ -86,8 +87,8 @@ extension SceneStudio {
         case .thickness: surface("thickness", v)
         case .grain: surface("grain", ratio)
         case .metal: edit { $0.setMaterial(s, "metal", ratio) }
-        case .reflect: edit { $0.setMaterial(s, "reflect", ratio) }
-        case .glow: edit { $0.setGlow(s, ratio) }
+        case .reflect: edit { $0.setMaterial(s, "reflect", ratio, keep: true) }
+        case .glow: edit { $0.setGlow(s, ratio, keep: true) }
         case .opacity:
             if let key = recoloredKey {
                 let hex = SceneHex.opaque(color(key)) ?? "#FFFFFF"
@@ -105,6 +106,7 @@ extension SceneStudio {
         case .gradientAngle: edit { $0.setGradientAngle(s, v) }
         case .dotSpacing: edit { $0.setDots(s, "spacing", v) }
         case .dotRadius: edit { $0.setDots(s, "radius", v) }
+        case .lineWidth: edit { $0.setDots(s, "radius", v / 2) }
         case .dotStrength: edit { $0.setDots(s, "strength", ratio) }
         }
     }
@@ -115,6 +117,7 @@ extension SceneStudio {
         switch slot {
         case .item: return scene.hasSlot(.panel)
         case .header: return scene.hasSlot(.panel) || !recolored
+        case .base, .pager: return true
         case .panel, .selected: return false
         }
     }
@@ -154,9 +157,33 @@ extension SceneStudio {
         edit { $0.setGradientColor(s, c) }
     }
 
-    var hasDots: Bool {
-        get { hasMaterial && scene!.hasDots(slot) }
-        set { if hasMaterial, editable, newValue != hasDots { let s = slot; edit { $0.setDots(s, on: newValue) } } }
+    /// 选中的部位受不受光
+    var materialLit: Bool {
+        get { !hasMaterial || scene!.isLit(slot) }
+        set { if hasMaterial, editable, newValue != materialLit { let s = slot; edit { $0.setLit(s, newValue) } } }
+    }
+    var partLit: Bool {
+        get { part.map { scene?.isLit($0) ?? true } ?? true }
+        set { if let p = part, p.kind == .model, newValue != partLit { editParts(p, shared: false) { $0.setLit($1, newValue) } } }
+    }
+
+    /// 网挡在文字和光的前面
+    /// 纹理的颜色。没设时，前面的网是黑的，后面的纹理提亮底色
+    var textureColor: String { hasMaterial ? scene!.textureColor(slot) ?? (textureInFront ? "#000000" : "#FFFFFF") : "#FFFFFF" }
+    func setTextureColor(_ hex: String) {
+        guard hasMaterial, editable, let c = SceneHex.opaque(hex), c != textureColor else { return }
+        let s = slot
+        edit { $0.setTextureColor(s, c) }
+    }
+
+    var textureInFront: Bool {
+        get { hasMaterial && scene!.textureInFront(slot) }
+        set { if hasMaterial, editable, newValue != textureInFront { let s = slot; edit { $0.setTextureInFront(s, newValue) } } }
+    }
+
+    var texture: String {
+        get { hasMaterial ? scene!.texture(slot) : "none" }
+        set { if hasMaterial, editable, newValue != texture { let s = slot; edit { $0.setTexture(s, newValue) } } }
     }
 
     /// 这个部位的颜色由外观里的自定义配色盖住了场景的，不透明度也在那个颜色里
@@ -311,6 +338,31 @@ extension SceneStudio {
                     $0.setSelectPulse("glow", 0)
                     $0.setSelectPulse("scale", 0)
                 }
+            }
+        }
+    }
+
+    // MARK: 微颤
+
+    enum TremorField: String, CaseIterable { case amount, flicker, rate }
+
+    func value(_ f: TremorField) -> Double {
+        let v = scene?.tremorNumber(f.rawValue) ?? 0
+        return f == .flicker ? (v * 100).rounded() : (v * 100).rounded() / 100
+    }
+
+    func set(_ f: TremorField, _ v: Double) {
+        guard v.isFinite, v != value(f), editable else { return }
+        edit { $0.setTremor(f.rawValue, f == .flicker ? v / 100 : v) }
+    }
+
+    var tremorEnabled: Bool {
+        get { value(.amount as TremorField) > 0 || value(.flicker as TremorField) > 0 }
+        set {
+            guard editable, newValue != tremorEnabled else { return }
+            edit {
+                $0.setTremor("amount", newValue ? 0.5 : 0)
+                $0.setTremor("flicker", newValue ? 0.2 : 0)
             }
         }
     }

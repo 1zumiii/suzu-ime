@@ -44,7 +44,7 @@ extension SceneStudio {
         let kept = old.saved(as: SceneDocument.uniqueName(old.name, taken: entries.map(\.name)))
         unsaved[kept.id] = kept.text
         settled.drafted = false
-        store.notice(String(localized: "之前的修改已另存为“\(kept.name)”，在“场景”图层的“以前做的场景”里"), .success)
+        store.notice(String(localized: "之前的修改已另存为“\(kept.name)”，可在“场景”图层的“历史场景”中找到。"), .success)
     }
 
     func draftExists(_ id: String) -> Bool {
@@ -73,7 +73,7 @@ extension SceneStudio {
         let a = store.appearance
         adopt(blank, resetColors: true, change)
         if a.decorationsEnabled, !a.backgroundImage.isEmpty {
-            store.notice(String(localized: "已新建场景。背景图片在场景里不显示，撤销即可回到原来的样子"), .success)
+            store.notice(String(localized: "已新建场景。场景不显示背景图片，撤销即可恢复原有外观。"), .success)
         }
     }
 
@@ -142,7 +142,7 @@ extension SceneStudio {
     func dropAutoLight(_ s: inout SceneDocument) {
         guard let l = autoLight, l.scene == s.id, l.after == s.ambientIntensity, l.light == s.partText(Self.firstLight),
               s.parts.filter({ $0.kind == .light }).count == 1, !s.parts.contains(where: { $0.kind == .model }) else { return }
-        for slot in [SceneSlot.panel, .item, .header, .selected] where s.hasSlot(slot) {
+        for slot in SceneSlot.allCases where s.hasSlot(slot) {
             if s.materialNumber(slot, "thickness") > 0 || s.materialNumber(slot, "roughness") < 1 { return }
         }
         s.delete(Self.firstLight)
@@ -160,7 +160,7 @@ extension SceneStudio {
         guard let l = addedLight, let s = scene, s.id == l.scene, s.parts.filter({ $0.kind == .light }).count == 1 else { return nil }
         func percent(_ v: Double) -> Int { Int((v * 100).rounded()) }
         return l.ambient == s.ambientIntensity ? String(localized: "已添加主灯。")
-            : String(localized: "已添加主灯，环境光从 \(percent(l.ambient))% 调到 \(percent(s.ambientIntensity))%。")
+            : String(localized: "已添加主灯，环境光强度由 \(percent(l.ambient))% 调整至 \(percent(s.ambientIntensity))%。")
     }
 
     func addMainLight() {

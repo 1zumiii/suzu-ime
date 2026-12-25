@@ -114,7 +114,7 @@ final class SceneStudio {
     // MARK: 颜色
 
     typealias ColorKey = WritableKeyPath<AppearanceSettings, String>
-    private static let sceneColors: [(ColorKey, KeyPath<SceneThemeInfo.Colors, String?>)] = [
+    nonisolated(unsafe) static let sceneColors: [(ColorKey, KeyPath<SceneThemeInfo.Colors, String?>)] = [
         (\.panelBackgroundHex, \.panel), (\.highlightBackgroundHex, \.selected), (\.textColorHex, \.text),
         (\.highlightTextColorHex, \.selectedText), (\.labelColorHex, \.label), (\.commentColorHex, \.comment),
         (\.pagerColorHex, \.label),   // 场景没有单独的箭头颜色
@@ -124,6 +124,8 @@ final class SceneStudio {
     func color(_ key: ColorKey) -> String {
         if ownsColors, !store.appearance.sceneCustomColors, let k = Self.sceneColors.first(where: { $0.0 == key })?.1,
            let hex = info?.colors[keyPath: k] { return hex }
+        if key == \.labelColorHex { return store.appearance.labelColorShown }
+        if key == \.commentColorHex { return store.appearance.commentColorShown }
         return store.appearance[keyPath: key]
     }
 
@@ -134,20 +136,23 @@ final class SceneStudio {
         let adopted = sceneColor ? sceneOwnColors : []
         store.updateAppearance { a in
             Self.adopt(adopted, in: &a)
+            if key == \.labelColorHex { a.setFollowsText(.label, false) }
+            if key == \.commentColorHex { a.setFollowsText(.comment, false) }
             a[keyPath: key] = hex
         }
     }
 
     /// 正在用场景自己的配色时，它的整套颜色
-    private var sceneOwnColors: [(ColorKey, String)] {
+    var sceneOwnColors: [(ColorKey, String)] {
         ownsColors && !store.appearance.sceneCustomColors ? Self.sceneColors.map { ($0.0, color($0.0)) } : []
     }
 
-    private static func adopt(_ colors: [(ColorKey, String)], in a: inout AppearanceSettings) {
+    nonisolated static func adopt(_ colors: [(ColorKey, String)], in a: inout AppearanceSettings) {
         guard !colors.isEmpty else { return }
         for (k, v) in colors { a[keyPath: k] = v }
         a.sceneCustomColors = true
         a.highlightLabelColorHex = nil; a.highlightCommentColorHex = nil; a.highlightMarkerColorHex = nil
+        a.setFollowsText(.label, false); a.setFollowsText(.comment, false)
     }
 
     typealias OwnColorKey = WritableKeyPath<AppearanceSettings, String?>
@@ -244,13 +249,36 @@ final class SceneStudio {
     // MARK: 选中
 
     private(set) var selected: CanvasTarget = .overall
+    /// 候选词看的是平时还是选中，翻页箭头看的是能翻还是不能翻，边框看哪一种
+    var itemActive = false
+    var pagerDisabled = false
+    var border = BorderKind.line
+    /// 没有场景时加上、现在调到 0 的效果，仍列在属性栏里
+    var keptEffects: Set<String> = []
+    @ObservationIgnored private var jsonCache: (AppearanceSettings, SceneJSON)?
+    /// 外观按键取值用
+    var appearanceJSON: SceneJSON {
+        let now = store.appearance
+        if let c = jsonCache, c.0 == now { return c.1 }
+        let json = AppearanceCore.json(now) ?? .object([])
+        jsonCache = (now, json)
+        return json
+    }
     /// 位置、大小、倾斜和跟随，与重合的部件一起改。选中别的部件时恢复为打开
     var linked = true
 
     func select(_ target: CanvasTarget) {
         guard target != selected else { return }
         NumericField.commitPending()   // 输到一半的数字属于原来的元素
+        let before = selected
         selected = target
+        switch target {
+        case .highlight, .highlightText: itemActive = true
+        case .card, .text: itemActive = false
+        case .frame: border = .image
+        case .base: border = borderInUse == .solid || before == .frame && hasBoard(.base) ? .solid : .line   // 先看正在用的
+        default: break
+        }
         addedLight = nil
         if target.part != nil { linked = true }
     }
@@ -264,21 +292,20 @@ final class SceneStudio {
 
     /// 属性栏里展开着的分组，按标题记
     private(set) var openGroups: Set<String> = []
+    @ObservationIgnored var opensAll = false     // 布局自检用：所有折叠组都展开
     func setOpen(_ group: String, _ open: Bool) { if open { openGroups.insert(group) } else { openGroups.remove(group) } }
 
     // 收起时标题右边写的现状
-    var boardsSummary: String { Self.listed(Self.panelSlots.map { (hasBoard($0), Self.title($0)) }) }
-    var textureSummary: String { Self.listed([(gradientEnabled, String(localized: "渐变")), (hasDots, String(localized: "点阵"))]) }
     var outlineSummary: String { outline == nil ? Self.none : Self.summary(scene!.stroke(slot), value(.outlineWidth)) }
     var motionSummary: String { Self.listed([(pulseEnabled, String(localized: "呼吸")), (motionEnabled, String(localized: "摆动"))]) }
     var borderSummary: String {
         let a = store.appearance
         guard a.borderPerSide, a.borderSegmented != true else { return Self.summary(a.stroke(.panel), a.borderWidth) }
-        return max(a.borderTop, a.borderRight, a.borderBottom, a.borderLeft) > 0 ? String(localized: "四边不同") : Self.none
+        return max(a.borderTop, a.borderRight, a.borderBottom, a.borderLeft) > 0 ? String(localized: "四边独立") : Self.none
     }
     var highlightBorderSummary: String { Self.summary(store.appearance.stroke(.highlight), store.appearance.highlightStrokeWidth) }
     private static func summary(_ p: StrokeParts, _ width: Double) -> String {
-        !p.segmented ? points(width) : p.widest > 0 ? String(localized: "边角不同") : none
+        !p.segmented ? points(width) : p.widest > 0 ? String(localized: "边角独立") : none
     }
     var shadowSummary: String {
         switch PanelShadowMode(rawValue: store.appearance.shadowMode) ?? .system {
@@ -287,7 +314,7 @@ final class SceneStudio {
         case .none: Self.none
         }
     }
-    var highlightShadowSummary: String { store.appearance.highlightShadow ? String(localized: "有") : Self.none }
+    var highlightShadowSummary: String { store.appearance.highlightShadow ? String(localized: "已启用") : Self.none }
 
     private static let none = String(localized: "无")
     private static func points(_ v: Double) -> String { v > 0 ? "\(v.formatted(.number.precision(.fractionLength(0...2)))) pt" : none }
@@ -392,10 +419,10 @@ final class SceneStudio {
     func isSparse(_ p: ScenePartID) -> Bool { scene?.isSparse(p) == true }
     var linkedParts: [ScenePartID] { part.flatMap { scene?.linked($0) } ?? [] }
     var linkSummary: String {
-        String(localized: "位置、大小和旋转：") + linkedParts.compactMap { scene?.name(of: $0) }.joined(separator: "、")
+        String(localized: "同步调整位置、大小和旋转：") + linkedParts.compactMap { scene?.name(of: $0) }.joined(separator: "、")
     }
 
-    private func editParts(_ p: ScenePartID, shared: Bool = true, _ change: (inout SceneDocument, ScenePartID) -> Void) {
+    func editParts(_ p: ScenePartID, shared: Bool = true, _ change: (inout SceneDocument, ScenePartID) -> Void) {
         edit { s in
             for q in [p] + (shared && linked ? s.linked(p) : []) { change(&s, q) }
         }
@@ -664,7 +691,7 @@ final class SceneStudio {
             var url = url
             url.removeAllCachedResourceValues()   // 同一个文件改过再导入时，不能用上次记下的大小
             guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= SceneFiles.maxModelBytes else {
-                return .failure(ImportFailure(reason: String(localized: "文件太大，最多 8 MB。")))
+                return .failure(ImportFailure(reason: String(localized: "文件大小超出 8 MB 限制。")))
             }
             do {
                 let data = try Data(contentsOf: url)
@@ -679,7 +706,7 @@ final class SceneStudio {
         case .success(let file):
             addModel(file: file, name: String(url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespaces).prefix(40)))
         case .failure(let e):
-            store.notice(String(localized: "模型没有导入：\(e.reason)"), .error)
+            store.notice(String(localized: "模型导入失败：\(e.reason)"), .error)
         }
     }
 
@@ -706,11 +733,11 @@ final class SceneStudio {
     private func canAdd(_ kind: ScenePartKind) -> Bool {
         if startable { return true }   // 从当前的候选框起一份空白场景
         guard editable, let scene else {
-            if canChange { store.notice(String(localized: "这个场景打不开，请先在资源库里换一个主题，再往里添加"), .error) }
+            if canChange { store.notice(String(localized: "无法打开当前场景。请在资源库中切换主题后再添加图层。"), .error) }
             return false
         }
         if scene.parts.filter({ $0.kind == kind }).count < kind.limit { return true }
-        store.notice(String(localized: "\(kind.title)已经有 \(kind.limit) 个（隐藏的也算在内），删掉一个再添加"), .error)
+        store.notice(String(localized: "\(kind.title)数量已达上限（\(kind.limit) 个，含隐藏项）。请删除一个后再添加。"), .error)
         return false
     }
 
@@ -731,18 +758,23 @@ final class SceneStudio {
         MaterialPreset(name: String(localized: "自发光"), roughness: 0.35, thickness: 9, grain: 0, glow: 1.1),
     ]
 
-    private static let panelSlots: [SceneSlot] = [.panel, .item, .header]
+    private static let panelSlots: [SceneSlot] = [.panel, .item, .header, .base, .pager]
     /// 选中“底板”时在改哪一块；当前场景没有这一块时用第一块有的
     private var panelSlot = SceneSlot.panel
 
     /// 候选卡片主题的底板不止一块，要先选改哪一块
     var panelSlotsHere: [SceneSlot] { sceneActive ? Self.panelSlots.filter { scene?.hasSlot($0) == true } : [] }
 
+    /// 归在“背景”下面改的几块。候选卡片和底座在图层列表里各有一行
+    var backSlots: [SceneSlot] { panelSlotsHere.filter { $0 == .panel || $0 == .header } }
+
     static func title(_ s: SceneSlot) -> String {
         switch s {
         case .panel: String(localized: "整体背景")
         case .item: String(localized: "候选卡片")
         case .header: String(localized: "拼音串背景")
+        case .base: String(localized: "边框")
+        case .pager: String(localized: "翻页底板")
         case .selected: String(localized: "选中项")
         }
     }
@@ -750,27 +782,38 @@ final class SceneStudio {
     var slot: SceneSlot {
         get {
             if selected == .highlight { return .selected }
-            let here = panelSlotsHere
-            return here.isEmpty || here.contains(panelSlot) ? panelSlot : here[0]
+            if selected == .card { return .item }
+            if selected == .base { return border == .solid ? .base : .panel }
+            if selected == .pagerPlate { return .pager }
+            return backSlots.contains(panelSlot) ? panelSlot : backSlots.first ?? .panel
         }
-        set { if panelSlotsHere.contains(newValue) { panelSlot = newValue } }
+        set {
+            guard panelSlotsHere.contains(newValue) else { return }
+            if newValue == .panel || newValue == .header { panelSlot = newValue }
+            if newValue == .base { border = .solid }
+            select(newValue == .item ? .card : newValue == .base ? .base : newValue == .pager ? .pagerPlate : .panel)
+        }
     }
 
     /// 可以增删底板
-    var boardsEditable: Bool { selected == .panel && editable }
+    var boardsEditable: Bool { [.panel, .card, .base, .pagerPlate].contains(selected) && editable }
 
     /// 每个候选一张卡片，只在“独立卡片”排版里有，打开时一并换过去
     func hasBoard(_ s: SceneSlot) -> Bool { scene?.hasSlot(s) == true && (s != .item || layoutTemplate == Self.cardGrid) }
     func setBoard(_ s: SceneSlot, _ on: Bool) {
         guard boardsEditable, on != hasBoard(s) else { return }
-        if on { panelSlot = s }
+        if on, s == .panel || s == .header { panelSlot = s }
+        // 有没有背景，决定候选底板用自己的颜色还是背景颜色。开关背景时候选底板看上去不变
+        let shown = SceneHex.opaque(color(\.panelBackgroundHex)), follows = followsUserColors
+        if s == .panel, !on, follows, scene?.hasSlot(.item) == true, let own = scene?.mainColor(.item) { setColor(\.panelBackgroundHex, own) }
         edit {
+            if s == .panel, on, follows, let shown { for t in [SceneSlot.item, .header] where $0.hasSlot(t) { $0.setMainColor(t, shown) } }
             $0.setSlot(s, on: on)
             if on, s == .item { $0.layoutTemplate = Self.cardGrid }
         }
     }
 
-    var onSurface: Bool { selected == .panel || selected == .highlight }
+    var onSurface: Bool { [.panel, .card, .base, .pagerPlate, .highlight].contains(selected) }
     /// 当前场景里有这个部位，材质的各项可以细调
     var hasMaterial: Bool { onSurface && sceneActive && scene?.hasSlot(slot) == true }
     /// 可以换材质：场景里有这个部位，或者还没有场景、可以现起一份

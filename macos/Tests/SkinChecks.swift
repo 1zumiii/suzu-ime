@@ -24,9 +24,9 @@ enum SkinChecks {
         let bigMerged = BadgeGlyph.attributed(" ❖ ◇", font: font, color: .black, scale: 1.5)
         let att = bigMerged.attribute(.attachment, at: 1, effectiveRange: nil) as? NSTextAttachment
         try check((att?.bounds.width ?? 0) > BadgeGlyph.diamondBox(font: font).width, "Merged badge scales too")
-        // 文字的平移：收进范围，0 不写进文件
+        // 文字的平移：收进范围，设成 0 也算设过
         let shifted = try JSONDecoder().decode(AppearanceSettings.self, from: Data(#"{"labelOffsetX":3,"textOffsetY":99,"commentOffsetX":0}"#.utf8)).clamped()
-        try check(shifted.labelOffsetX == 3 && shifted.textOffsetY == 20 && shifted.commentOffsetX == nil && shifted.labelOffsetY == nil,
+        try check(shifted.labelOffsetX == 3 && shifted.textOffsetY == 20 && shifted.commentOffsetX == 0 && shifted.labelOffsetY == nil,
                   "text offsets are clamped and sparse")
         let own = try JSONDecoder().decode(AppearanceSettings.self, from: Data(##"{"commentFontSize":3,"labelSpacing":-1,"panelPaddingLeft":0,"badgeStroke":1,"highlightHeight":0,"panelMaxWidth":10,"markerColorHex":"","highlightLabelColorHex":"#112233"}"##.utf8)).clamped()
         try check(own.commentFontSize == 8 && own.labelSpacing == nil && own.panelPaddingLeft == 0 && own.badgeStroke == nil && own.highlightHeight == nil

@@ -39,3 +39,12 @@ for pid in $(/usr/bin/pgrep -U "$(/usr/bin/id -u)" -x Suzu); do
     *) echo "$pid untouched $answer：读不到构建身份，未替换。新版在进程重启后生效" ;;
   esac
 done
+
+# 关掉旧版设置窗口。同一个程序带 theme 参数运行时是给 AI 应用用的主题服务，它会自己换成新版，不能结束，否则连接会断
+for pid in $(/usr/bin/pgrep -U "$(/usr/bin/id -u)" -x SuzuSettings); do
+  case "$(/bin/ps -o command= -p "$pid")" in
+    *"/SuzuSettings theme "*) echo "$pid kept theme-service" ;;
+    *) /bin/kill -TERM "$pid" 2>/dev/null || true ;;
+  esac
+done
+exit 0

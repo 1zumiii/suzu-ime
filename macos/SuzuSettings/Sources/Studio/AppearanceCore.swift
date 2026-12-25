@@ -21,7 +21,7 @@ enum AppearanceCore {
         json(s).flatMap { call("from_package", ["package": $0]) } ?? .object([])
     }
 
-    private static func json(_ s: AppearanceSettings) -> SceneJSON? {
+    static func json(_ s: AppearanceSettings) -> SceneJSON? {
         (try? JSONEncoder().encode(s)).flatMap { SceneJSON.parse(String(decoding: $0, as: UTF8.self)) }
     }
 
@@ -50,6 +50,13 @@ enum AppearanceCore {
         case .spans: "span_" + edges[index]
         }
         set([.init(key: "\(owner.rawValue)_\(key)", value: .number(value))], in: &s)
+    }
+
+    /// 按外观文件里的键改，nil 是去掉
+    static func put(_ values: [(String, SceneJSON?)], in s: inout AppearanceSettings) {
+        guard var all = json(s) else { return }
+        for (key, v) in values { all[key] = v }
+        if let next = try? JSONDecoder().decode(AppearanceSettings.self, from: Data(all.text(indented: false).utf8)) { s = next }
     }
 
     /// 外观文件里是同名的驼峰键

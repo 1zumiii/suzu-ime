@@ -4,14 +4,14 @@ import Foundation
 enum ThemeGuide {
     static func text(_ topic: String) throws -> String {
         switch topic {
-        case "design": return try file("theme-design")
-        case "format": return section(try file("theme-format"), from: "# 场景主题", to: "## 安装位置")
+        case "features": return try file("theme-features")
+        case "format": return "# 场景文件\n\n" + section(try file("theme-format"), from: "长度单位为 dp", to: "## 安装位置")
         case "edit": return section(try file("theme-edit"), from: "### 操作", to: nil)
         default:
             let initial = ThemeWorkshop.json(.suzuDefault) ?? .object([])
             return "这些参数不在场景文件里，用 set 修改。颜色和材质写在场景里。默认不设的，不改时跟随其他参数。\n\n" + ThemeWorkshop.parameters.map { p in
             let range = p.min.flatMap { lo in p.max.map { "\(plain(lo)) 到 \(plain($0))" } } ?? (p.options.isEmpty ? p.kind : p.options.joined(separator: "、"))
-            return "\(p.key)：\(range)，默认 \(initial[p.key].map { $0 == .string("") ? "不设" : $0.text(indented: false) } ?? "不设")"
+            return "\(p.key)：\(range)，默认 \(p.value(in: initial).map { $0 == .string("") ? "不设" : $0.text(indented: false) } ?? "不设")\(follows(p.key))"
         }.joined(separator: "\n")
         }
     }
@@ -19,8 +19,13 @@ enum ThemeGuide {
     /// 和默认不一样的参数
     static func current(_ s: AppearanceSettings) -> String {
         guard let now = ThemeWorkshop.json(s), let base = ThemeWorkshop.json(.suzuDefault) else { return "" }
-        let changed = ThemeWorkshop.parameters.filter { now[$0.key] != base[$0.key] }
-        return changed.isEmpty ? "都是默认值" : changed.map { "\($0.key)：\(now[$0.key]?.text(indented: false) ?? "不设")" }.joined(separator: "\n")
+        let changed = ThemeWorkshop.parameters.filter { $0.value(in: now) != $0.value(in: base) }
+        return changed.isEmpty ? "都是默认值" : changed.map { "\($0.key)：\($0.value(in: now)?.text(indented: false) ?? "不设")" }.joined(separator: "\n")
+    }
+
+    private static func follows(_ key: String) -> String {
+        guard let p = NodeTable.byKey[key] else { return "" }
+        return (p.follow.map { "，不设时跟随 \($0)" } ?? "") + (p.follow != nil && p.id == "glow_color" ? "，none 为关闭" : "")
     }
 
     private static func plain(_ v: Double) -> String { SceneJSON.number(v).text(indented: false) }

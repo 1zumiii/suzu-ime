@@ -84,7 +84,6 @@ echo "[3/4] 原子换入 $DST_APP ..."
 "$STAGE_APP/Contents/Helpers/suzu-input-source" replace "$DST_APP"
 
 echo "[4/4] 在进程内换新或结束旧进程（不切换输入源，不手动 open）..."
-killall SuzuSettings 2>/dev/null || true
 "$DST_APP/Contents/Helpers/suzu-input-source" prebuild-index || true
 # 与正式版 postinstall 相同：能在进程内换新就不结束进程；外壳有改动时有序重启；读不到构建身份时不动进程
 "$SCRIPT_DIR/stop_or_swap.sh"

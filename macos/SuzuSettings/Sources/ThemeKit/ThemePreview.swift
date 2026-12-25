@@ -247,11 +247,11 @@ struct ThemePreview {
                 }.min() ?? 21
             }
             let picked = contrast(Array(l.cells.prefix(1)), selected: true), others = contrast(Array(l.cells.dropFirst().prefix(words.count - 1)), selected: false)
-            out.append(String(format: "%@窗口上的文字对比度：选中 %.1f，没选中最低 %.1f", name, picked, others) + (min(picked, others) < 3 ? "。低于 3 看不清，要改" : min(picked, others) < 4.5 ? "。低于 4.5，偏淡" : ""))
+            out.append(String(format: "%@窗口上的文字对比度：选中 %.1f，没选中最低 %.1f", name, picked, others) + (min(picked, others) < 3 ? "。低于 3，看不清" : min(picked, others) < 4.5 ? "。低于 4.5，偏淡" : ""))
         }
         let up = max(0, -f.back.solid.minY), down = max(0, f.back.solid.maxY - l.size.height)
         out.append("候选框 \(w / 2) × \(h / 2) pt" + (up + down > 0 ? "，装置在上面多出 \(Int(up / 2)) pt，下面多出 \(Int(down / 2)) pt" : ""))
-        if (up + down) > l.size.height { out.append("上下多出的部分比候选框还高，会挡住正在打的字，压低一些") }
+        if (up + down) > l.size.height { out.append("上下多出的部分比候选框还高，会占用正在打的字旁边的位置") }
         if f.back.clipped { out.append("光晕太大，外圈被裁掉了") }
         return out
     }
@@ -261,7 +261,7 @@ struct ThemePreview {
     /// 候选轮流选中，每个停 0.8 秒，每秒 50 帧。gif 到处能看，png 是全彩的 APNG
     func animate(to url: URL, words: [String], background: NSColor? = nil) throws {
         let gif = url.pathExtension.lowercased() == "gif", fps = 50, hold = fps * 4 / 5, n = hold * words.count
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, (gif ? UTType.gif : UTType.png).identifier as CFString, n, nil) else { throw ThemeWorkshop.Failure("写不了 \(url.path)") }
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, (gif ? UTType.gif : UTType.png).identifier as CFString, n, nil) else { throw ThemeWorkshop.Failure("无法写入 \(url.path)") }
         let group = gif ? kCGImagePropertyGIFDictionary : kCGImagePropertyPNGDictionary
         CGImageDestinationSetProperties(dest, [group: [(gif ? kCGImagePropertyGIFLoopCount : kCGImagePropertyAPNGLoopCount): 0]] as CFDictionary)
         let delay = [group: [(gif ? kCGImagePropertyGIFDelayTime : kCGImagePropertyAPNGDelayTime): 1 / Double(fps)]] as CFDictionary

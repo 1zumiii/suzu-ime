@@ -47,17 +47,12 @@ struct ThemeWorkshop {
     func open(_ name: String) throws -> Draft {
         let dir = try folder(name)
         guard FileManager.default.fileExists(atPath: AppearanceSettings.fileURL(in: dir).path) else {
-            throw Failure("没有叫“\(name)”的主题，先用 new 新建。现有：\(drafts().joined(separator: "、"))")
+            throw Failure("没有叫“\(name)”的主题，先用 new 新建")
         }
         let s = AppearanceSettings.load(from: dir)
         guard let raw = SceneFiles.find(s.sceneTheme + ".json", in: [SceneFiles.directory(in: dir)]).flatMap({ SceneFiles.read($0, limit: SceneFiles.maxThemeBytes) }),
               let doc = SceneDocument(id: s.sceneTheme, text: String(decoding: raw, as: UTF8.self)) else { throw Failure("“\(name)”的场景文件读不出来") }
         return Draft(name: name, folder: dir, settings: s, scene: doc)
-    }
-
-    func drafts() -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
-            .filter { FileManager.default.fileExists(atPath: AppearanceSettings.fileURL(in: root.appendingPathComponent($0)).path) }.sorted()
     }
 
     /// 从空白起，或者照着“我的主题”里的一张卡片起
@@ -84,10 +79,10 @@ struct ThemeWorkshop {
                                     "comment": .string("#8E8E93"), "marker": .string("#8E8E93")])
             guard let own = SceneDocument(id: SceneDocument.blankID, text: root.text(indented: true)) else { throw Failure("建不出空白场景") }
             doc = own
+            settings.sceneCustomColors = false
         }
         doc = doc.saved(as: name)
         settings.sceneTheme = doc.id
-        settings.sceneCustomColors = false
         let draft = Draft(name: name, folder: dir, settings: settings, scene: doc)
         do {
             let scenes = SceneFiles.directory(in: dir)
@@ -117,10 +112,10 @@ struct ThemeWorkshop {
     }
 
     /// “我的主题”里的卡片
-    func library() -> [(name: String, folder: URL, scene: Bool)] {
+    func library() -> [(name: String, folder: URL, scene: Bool, published: Bool)] {
         ((try? FileManager.default.contentsOfDirectory(at: cards, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []).compactMap { dir in
             guard let meta = Self.meta(in: dir) else { return nil }
-            return (meta.name, dir, AppearanceSettings.load(from: dir).usesScene)
+            return (meta.name, dir, AppearanceSettings.load(from: dir).usesScene, meta.source == .gallery)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -150,29 +145,35 @@ struct ThemeWorkshop {
         guard let doc = SceneDocument(id: draft.scene.id, text: text) else { throw Failure("不是有效的场景") }
         var next = draft
         next.scene = doc
+        // 改过文字颜色后，整套颜色记在参数里。场景里新写的颜色要跟着换过去，不然写了不起作用
+        if next.settings.sceneCustomColors {
+            let was = SceneThemeInfo(id: doc.id, text: draft.scene.text).colors, now = SceneThemeInfo(id: doc.id, text: text).colors
+            for (key, path) in SceneStudio.sceneColors {
+                guard let hex = now[keyPath: path], hex != was[keyPath: path] else { continue }
+                next.settings[keyPath: key] = hex
+            }
+        }
         try next.write()
         draft = next
     }
 
     /// 字号、间距、文字发光等不在场景里的参数
-    struct Parameter: Sendable { let key: String, name: String, kind: String; let min: Double?, max: Double?; let options: [String] }
+    struct Parameter: Sendable { let key: String, name: String, kind: String; let min: Double?, max: Double?; let options: [String], nested: Bool
+        func value(in s: SceneJSON) -> SceneJSON? { nested ? s["nodeStyles"]?[key] : s[key] }
+    }
 
     /// 有场景时还起作用的那些
     static let parameters: [Parameter] = {
         // 最后三类 Mac 只替 Windows 存着
-        let skipped = ["border", "gradient", "background", "sheen", "shadow_", "highlight_shadow", "scene_", "highlight_color", "panel_", "ai_badge", "preedit", "line_spacing"]
+        let skipped = ["border", "gradient", "background", "sheen", "shadow_", "highlight_shadow", "scene_", "highlight_color", "panel_", "ai_badge", "preedit_", "line_spacing"]
         let kept = ["scene_light", "scene_shadow", "scene_speed", "panel_padding", "panel_m"]
         return (AppearanceCore.call("schema", [:])?["keys"]?.items ?? []).compactMap { k in
             guard let key = k["key"]?.string, let mac = k["mac"]?.string, let kind = k["kind"]?.string, k["group"]?.string == "basic", kind != "file", kind != "scene",
                   kept.contains(where: key.hasPrefix) || !skipped.contains(where: { key.contains($0) }) else { return nil }
-            // 场景有自己的配色，外观里的颜色只剩发光还用得上
-            if kind.hasSuffix("color"), !key.contains("glow") { return nil }
-            return Parameter(key: mac, name: key, kind: kind, min: k["min"]?.double, max: k["max"]?.double, options: k["options"]?.items.compactMap(\.string) ?? [])
-        } + ["textGlow", "highlightTextGlow"].flatMap { [      // 文字发光还没进共享的键表
-            Parameter(key: $0 + "ColorHex", name: "", kind: "color", min: nil, max: nil, options: []),
-            Parameter(key: $0 + "Size", name: "", kind: "number", min: 0, max: 24, options: []),
-            Parameter(key: $0 + "Strength", name: "", kind: "number", min: 0, max: 3, options: []),
-        ] }
+            // 场景有自己的配色，其余颜色写在场景里
+            if kind.hasSuffix("color"), NodeTable.byKey[mac] == nil { return nil }
+            return Parameter(key: mac, name: key, kind: kind, min: k["min"]?.double, max: k["max"]?.double, options: k["options"]?.items.compactMap(\.string) ?? [], nested: k["nested"]?.bool ?? false)
+        }
     }()
 
     static func json(_ s: AppearanceSettings) -> SceneJSON? {
@@ -183,21 +184,29 @@ struct ThemeWorkshop {
     }
 
     private static func coerce(_ p: Parameter, _ v: SceneJSON) -> SceneJSON? {
-        guard p.name.isEmpty else { return AppearanceCore.call("coerce", ["key": .string(p.name), "value": v])?["value"] }
-        if p.kind == "color" { return v.string.flatMap(SceneHex.normalize).map(SceneJSON.string) }
-        return v.double.map { .number($0.clamped(to: p.min!...p.max!)) }
+        if v == .string("none"), NodeTable.byKey[p.key]?.follow != nil, p.kind == "optional_color" { return v }
+        return AppearanceCore.call("coerce", ["key": .string(p.name), "value": v])?["value"]
     }
 
     func set(_ draft: inout Draft, _ values: [SceneJSON.Field]) throws -> [String] {
         guard var all = Self.json(draft.settings) else { return [] }
-        var notes: [String] = []
+        var notes: [String] = [], styles = all["nodeStyles"] ?? .object([])
+        func put(_ p: Parameter, _ v: SceneJSON?) { if p.nested { styles[p.key] = v } else { all[p.key] = v } }
+        // 单独改一种文字的颜色之前，先把场景的整套颜色接过来，没改的看上去不变
+        if !draft.settings.sceneCustomColors, values.contains(where: { NodeTable.byKey[$0.key]?.id == "color" }) {
+            let colors = SceneThemeInfo(id: draft.scene.id, text: draft.scene.text).colors
+            var s = draft.settings
+            SceneStudio.adopt(SceneStudio.sceneColors.map { ($0.0, colors[keyPath: $0.1] ?? s[keyPath: $0.0]) }, in: &s)
+            all = Self.json(s) ?? all
+        }
         for v in values {
             guard let p = Self.parameters.first(where: { $0.key == v.key }) else { throw Failure("没有叫“\(v.key)”的参数，用 guide settings 查看") }
-            if v.value == .null { all[p.key] = nil; continue }
+            if v.value == .null { put(p, nil); continue }
             guard let ok = Self.coerce(p, v.value) else { throw Failure("“\(v.key)”的取值不对") }
             if ok != v.value, ok.double != v.value.double || ok.double == nil { notes.append("\(p.key) 已收进范围：\(ok.text(indented: false))") }
-            all[p.key] = ok
+            put(p, ok)
         }
+        all["nodeStyles"] = styles
         guard let next = Self.settings(all) else { throw Failure("参数类型不对") }
         draft.settings = next.clamped()
         try draft.write()

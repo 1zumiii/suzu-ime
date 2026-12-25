@@ -108,6 +108,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/App/SceneSelfCheck+Boards.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Packages.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Rebuild.swift
+  SuzuSettings/Sources/App/InspectorLayoutCheck.swift
   SuzuSettings/Sources/Bridge/SettingsBridge.swift
   SuzuSettings/Sources/Settings/SettingsStore.swift
   SuzuSettings/Sources/Settings/SettingsBackup.swift
@@ -134,12 +135,17 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/StudioView.swift
   SuzuSettings/Sources/Studio/ColorSwatch.swift
   SuzuSettings/Sources/Studio/StudioInspector.swift
-  SuzuSettings/Sources/Studio/TextGlowRows.swift
+  SuzuSettings/Sources/Studio/StudioRows.swift
+  SuzuSettings/Sources/Studio/StudioNodes.swift
+  SuzuSettings/Sources/Studio/NodeRows.swift
+  SuzuSettings/Sources/Studio/InspectorActions.swift
+  SuzuSettings/Sources/Studio/MaterialRows.swift
   SuzuSettings/Sources/Studio/StudioInspector+Scene.swift
   SuzuSettings/Sources/Studio/StudioPanel.swift
   SuzuSettings/Sources/ThemeKit/ThemeWorkshop.swift
   SuzuSettings/Sources/ThemeKit/ThemePreview.swift
   SuzuSettings/Sources/ThemeKit/ThemeCommand.swift
+  SuzuSettings/Sources/ThemeKit/ThemeService.swift
   SuzuSettings/Sources/ThemeKit/ThemeGuide.swift
   SuzuSettings/Sources/ThemeKit/AIConnect.swift
   SuzuSettings/Sources/ThemeKit/AIConnectSheet.swift
@@ -162,7 +168,6 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/AppToast.swift
   SuzuSettings/Sources/Settings/SkinSections.swift
   SuzuSettings/Sources/Settings/FrameSection.swift
-  SuzuSettings/Sources/Settings/AppearanceShadowSections.swift
   SuzuSettings/Sources/Settings/ParametersView.swift
   SuzuSettings/Sources/Settings/ShuangpinRow.swift
   SuzuSettings/Sources/Settings/EmojiMappingView.swift
@@ -288,13 +293,13 @@ set(_dict_catalog "${SUZU_REPO_ROOT}/dicts.json")
 set(_default_theme_zip "${SUZU_REPO_ROOT}/assets/default-theme/cream-studio.zip")
 set(_default_theme_json "${SUZU_REPO_ROOT}/assets/default-theme/cream-studio.json")
 # 主题工具的说明（SuzuSettings theme guide）。字段和操作直接用核心的 README
-set(_theme_design "${_settings_res}/theme-design.md")
+set(_theme_features "${_settings_res}/theme-features.md")
 set(_theme_format "${SUZU_REPO_ROOT}/core/render/themes/README.md")
 set(_theme_edit "${SUZU_REPO_ROOT}/core/render/src/appearance/README.md")
 set(_settings_strings "${_settings_res}/zh-Hans.lproj/Localizable.strings")
 set_property(TARGET SuzuSettings APPEND PROPERTY LINK_DEPENDS
   "${_model_catalog}" "${_pleroma_catalog}" "${_dict_catalog}" "${_default_theme_zip}" "${_default_theme_json}"
-  "${_theme_design}" "${_theme_format}" "${_theme_edit}"
+  "${_theme_features}" "${_theme_format}" "${_theme_edit}"
   "${_settings_strings}" "${_icon_out}/Assets.car" "${_shared_res}/AppIcon.icns")
 add_dependencies(SuzuSettings SuzuIconAssets)
 add_custom_command(TARGET SuzuSettings POST_BUILD
@@ -304,7 +309,7 @@ add_custom_command(TARGET SuzuSettings POST_BUILD
     "${_model_catalog}" "${_pleroma_catalog}" "${_dict_catalog}" "${_default_theme_zip}" "${_default_theme_json}"
     "${_icon_out}/Assets.car" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_shared_res}/AppIcon.icns" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/SuzuBrand.icns"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_theme_design}" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/theme-design.md"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_theme_features}" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/theme-features.md"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_theme_format}" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/theme-format.md"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_theme_edit}" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/theme-edit.md"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/zh-Hans.lproj"
@@ -490,6 +495,11 @@ if(SUZU_MAC_FRONTEND_TESTS)
   add_test(NAME suzu_settings_check
     COMMAND "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Helpers/SuzuSettings.app/Contents/MacOS/SuzuSettings"
             --check-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-test")
+  add_test(NAME suzu_layout_check
+    COMMAND "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Helpers/SuzuSettings.app/Contents/MacOS/SuzuSettings"
+            --check-layout "${CMAKE_CURRENT_BINARY_DIR}/layout-test")
+  set_tests_properties(suzu_layout_check PROPERTIES TIMEOUT 40)
+
   # 外观包和场景的样例不打进 App，自检从源码目录读
   set_tests_properties(suzu_settings_check PROPERTIES TIMEOUT 20
     ENVIRONMENT "SUZU_THEME_FIXTURES=${_settings_res};SUZU_SCENE_FIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/../core/render/themes")

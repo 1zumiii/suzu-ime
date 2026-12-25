@@ -25,7 +25,7 @@ enum ThemeKitSelfCheck {
         try check(mcp.reply(to: "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}") == nil, "通知不该有回应")
         try check(mcp.reply(to: "{")?["error"]?["code"]?.double == -32700, "坏的输入")
         try check(ask("tools/list", .object([]))["tools"]?.items.count == ThemeCommand.tools.count, "工具列表")
-        for topic in ["design", "format", "edit", "settings"] {
+        for topic in ["features", "format", "edit", "settings"] {
             let r = try call("guide", ["topic": .string(topic)])
             try check(!r.failed && r.text.count > 400, "说明 \(topic)")
         }
@@ -43,6 +43,18 @@ enum ThemeKitSelfCheck {
         try check(broken.failed && broken.text.contains("glare") && call("show", theme).text.contains("\"thickness\": 6"), "写坏时保留原来的，并说明在哪")
         let set = try call("set", ["theme": name, "values": .fields(["fontSize": .number(99), "highlightTextGlowColorHex": .string("#FF8800")])])
         try check(set.text.contains("24") && call("show", theme).text.contains("highlightTextGlowColorHex"), "参数收进范围")
+        let own = try call("set", ["theme": name, "values": .fields(["highlightLabelColorHex": .string("#112233"), "highlightLabelGlowStrength": .number(0), "pagerGlowColorHex": .string("#FFAA00")])])
+        let shown = try call("show", theme).text
+        try check(!own.failed && ["highlightLabelColorHex", "highlightLabelGlowStrength：0", "pagerGlowColorHex"].allSatisfy(shown.contains), "每种文字都能单独设")
+        try check(!call("edit", ["theme": name, "ops": .array([SceneJSON.parse("{\"op\":\"effect\",\"slot\":\"panel\",\"name\":\"texture\",\"on\":true}")!])]).failed, "加效果")
+        // 先改文字颜色、再写底板颜色，底板要跟着换，改过的文字颜色留着
+        let dark = SceneJSON.parse("{\"op\":\"material.color\",\"slot\":\"panel\",\"color\":\"#101418\"}")!
+        _ = try call("set", ["theme": .string("自检"), "values": .fields(["textColorHex": .string("#C0D0E0")])])
+        try check(!call("edit", ["theme": name, "ops": .array([dark])]).failed, "改底板颜色")
+        let mixed = try ThemeWorkshop(userDataDir: data).open("自检").settings
+        try check(mixed.panelBackgroundHex.hasPrefix("#101418") && mixed.textColorHex == "#C0D0E0", "底板颜色 \(mixed.panelBackgroundHex)")
+        try check(!call("list", [:]).text.contains("自检"), "草稿不列给别的对话")
+        try check(!call("edit", ["theme": name, "ops": .array([SceneJSON.parse("{\"op\":\"effect\",\"slot\":\"panel\",\"name\":\"texture\",\"on\":false}")!])]).failed, "移除效果")
         try check(call("set", ["theme": name, "values": .fields(["sceneTheme": .string("x")])]).failed, "不能改场景编号")
 
         let shot = try call("preview", theme)
@@ -66,8 +78,9 @@ enum ThemeKitSelfCheck {
         try ThemeLibraryStore.writeMeta(edited, to: card.folder)
         try check(!call("save", theme).text.contains("已更新") && shop.library().count == 3, "用户改过的卡片不能盖掉")
         try check(!call("new", ["theme": .string("照着改"), "from": .string("成品")]).failed && call("show", ["theme": .string("照着改")]).text.contains("\"thickness\": 6"), "照着卡片改")
+        try check(AppearanceSettings.load(from: shop.library().first { $0.name == "成品" }!.folder).sceneCustomColors == shop.open("照着改").settings.sceneCustomColors, "改过的配色要一起带来")
         try MainActor.assumeIsolated { try appears(data, shop) }
-        try connect(data)
+        try MainActor.assumeIsolated { try connect(data) }
     }
 
     /// 设置程序开着时，外面存进来的主题要自己出现，更新和删除也一样
@@ -93,8 +106,8 @@ enum ThemeKitSelfCheck {
     }
 
     /// 接入别的 AI 应用：配置文件只动自己那一条，链接和安装包读得回来
-    private static func connect(_ dir: URL) throws {
-        func check(_ ok: Bool, _ what: String) throws { if !ok { throw Failure(errorDescription: "接入 AI：\(what)") } }
+    @MainActor private static func connect(_ dir: URL) throws {
+        func check(_ ok: Bool, _ what: String) throws { if !ok { throw Failure(errorDescription: "MCP：\(what)") } }
         let fm = FileManager.default, path = "/Users/某人/Input Methods/it's/SuzuSettings"
         let c = AIConnect(program: path, home: dir), file = c.antigravityFile
         try check(c.antigravityState() == .absent, "没有配置文件时")
@@ -118,6 +131,25 @@ enum ThemeKitSelfCheck {
         try check(config?["command"]?.string == path && config?["args"]?.items.count == 2, "Cursor 链接")
         let code = c.link(.vscode)?.absoluteString.components(separatedBy: "install?").last?.removingPercentEncoding.flatMap(SceneJSON.parse)
         try check(code?["name"]?.string == AIConnect.serverName && code?["command"]?.string == path, "VS Code 链接")
-        try check((try fm.attributesOfItem(atPath: c.claudePackage(in: dir, version: "3.3.0").path)[.size] as? Int ?? 0) > 300, "Claude 安装包")
+        let pack = try c.claudePackage(in: dir, version: "3.3.0"), unzip = Process(), out = dir.appendingPathComponent("unpacked")
+        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        unzip.arguments = ["-q", pack.path, "-d", out.path]
+        try unzip.run()
+        unzip.waitUntilExit()
+        let manifest = SceneJSON.parse(String(decoding: try Data(contentsOf: out.appendingPathComponent("manifest.json")), as: UTF8.self))
+        try check(manifest?["display_name"]?.string == "方寸绘境" && manifest?["tools"]?.items.count == ThemeCommand.tools.count, "Claude 安装包的介绍")
+        try check(NSImage(contentsOf: out.appendingPathComponent("icon.png"))?.isValid == true, "Claude 安装包的图标")
+
+        // 用真的 Codex 命令行，写进隔离的目录；没装就跳过
+        guard let tool = c.codexTool, fm.isExecutableFile(atPath: tool.path) else { return }
+        let toml = dir.appendingPathComponent(".codex/config.toml"), mine = "# 我的\nmodel = \"x\"\n"
+        try check(c.codexState() == .absent, "Codex 没有配置时")
+        try fm.createDirectory(at: toml.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(mine.utf8).write(to: toml)
+        for _ in 0..<2 { try c.setCodex(true) }
+        let text = String(decoding: try Data(contentsOf: toml), as: UTF8.self)
+        try check(c.codexState() == .added && text.components(separatedBy: AIConnect.serverName).count == 2 && text.hasPrefix(mine), "Codex 重复添加只有一条")
+        try c.setCodex(false)
+        try check(c.codexState() == .absent && String(decoding: try Data(contentsOf: toml), as: UTF8.self).hasPrefix(mine), "Codex 移除")
     }
 }

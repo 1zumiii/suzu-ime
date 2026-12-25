@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../src/appearance/json_edit.h"
+#include "../src/appearance/scene_editor.h"
 #include "suzu/appearance/c_api.h"
 #include "suzu/render/scene_theme.h"
 #include "test_util.h"
@@ -177,6 +178,71 @@ void TestMaterialEdits() {
         NumberOf(FindObject(&d.view, "layout"), "pager_shift", 0) == 40 &&
         StringOf(&d.view, "needs") == "3.3.0" && d.Loads());
   CHECK(!d.Do(R"({"op":"layout","key":"unknown","value":5})"));
+  // 受光与底座：关掉后不留痕迹
+  CHECK(d.Do(R"({"op":"material.lit","slot":"selected","on":false})") && !FlagOf(d.Material("selected"), "lit") && StringOf(&d.view, "needs") == "3.3.0" && d.Loads());
+  CHECK(d.Do(R"({"op":"material.lit","slot":"selected","on":true})") && FlagOf(d.Material("selected"), "lit") && !Has(d.text, "\"lit\""));
+  CHECK(d.Do(R"({"op":"slot.enable","slot":"base","on":true},{"op":"slot.side","slot":"base","index":1,"value":99})") && Has(d.text, "\"sides\"") && d.Slot("base")->Find("sides")->array[1].number == 24 && d.Loads());
+  CHECK(!d.Do(R"({"op":"slot.side","slot":"selected","index":0,"value":5})") && d.Do(R"({"op":"slot.enable","slot":"base","on":false})") && d.Slot("base") == nullptr);
+  CHECK(d.Do(R"({"op":"slot.enable","slot":"item","on":true},{"op":"slot.enable","slot":"pager","on":true})") && d.Slot("pager") != nullptr && d.Loads() && StringOf(&d.view, "needs") == "3.3.0");
+  CHECK(!d.Do(R"({"op":"slot.pager","slot":"selected","on":true})") && d.Do(R"({"op":"material.color","slot":"pager","color":"#112233"})") && StringOf(d.Material("item"), "color") != "#112233" &&
+        d.Do(R"({"op":"slot.enable","slot":"pager","on":false},{"op":"slot.enable","slot":"item","on":false})") && d.Slot("pager") == nullptr);
+  CHECK(d.Do(R"({"op":"slot.enable","slot":"base","on":true},{"op":"slot.pager","slot":"base","on":true})") && FlagOf(d.Slot("base"), "pager") && d.Loads());
+  CHECK(!d.Do(R"({"op":"slot.pager","slot":"item","on":true})") && d.Do(R"({"op":"slot.pager","slot":"base","on":false})") && !Has(d.text, "\"pager\":true") && d.Do(R"({"op":"slot.enable","slot":"base","on":false})"));
+  // 效果加上才有，调到 0 仍留着，移除才没有
+  for (const char* name : {"glow", "gradient", "texture", "reflect", "outline", "shadow"}) {
+    const std::string before = d.text, op = std::string(R"({"op":"effect","slot":"selected","name":")") + name + "\",\"on\":";
+    auto has = [&] {
+      for (const Value& v : d.Slot("selected")->Find("effects")->array) if (v.string == name) return true;
+      return false;
+    };
+    CHECK(d.Do((op + "false}").c_str()) && !has() && d.Do((op + "true}").c_str()) && has() && d.Loads());
+    CHECK(d.Do(R"({"op":"material.number","slot":"selected","key":"reflect","value":0,"keep":true})"));
+    if (std::string_view(name) == "glow") CHECK(d.Do(R"({"op":"material.glow","slot":"selected","value":0,"keep":true})") && has() && d.Loads());
+    if (std::string_view(name) == "outline") CHECK(d.Do(R"({"op":"outline.width","slot":"selected","value":0,"keep":true})") && has() && d.Loads());
+    if (std::string_view(name) == "shadow") CHECK(d.Do(R"({"op":"slot.number","slot":"selected","key":"elevation","value":0,"keep":true})") && has() && d.Loads());
+    CHECK(has() && d.Do((op + "false}").c_str()) && !has() && d.Loads());
+  }
+  CHECK(!d.Do(R"({"op":"effect","slot":"selected","name":"nope","on":true})"));
+  // 节点表里的每个键都在键表里，五种文字都能发光
+  {
+    Value table;
+    std::string why;
+    CHECK(suzu::render::json::Parse(Call("nodes", "{}"), table, why, true));
+    const Value* nodes = table.Find("nodes");
+    CHECK(nodes != nullptr && nodes->array.size() == 10);
+    for (const Value& n : nodes->array) {
+      if (StringOf(&n, "type") != "text") continue;
+      for (const Value& state : n.Find("states")->array) {
+        const Value* slots = FindObject(&n, state.string);
+        CHECK(slots != nullptr && slots->Find("glow_color") != nullptr && slots->Find("color") != nullptr);
+        for (const auto& [_, slot] : slots->object) CHECK(!StringOf(&slot, "key").empty() && !StringOf(&slot, "mac").empty());
+      }
+    }
+  }
+  // 早先的写法打开后换成四边和单独的箭头底板
+  {
+    Value old;
+    std::string why;
+    CHECK(suzu::render::json::Parse(R"({"slots":{"item":{"material":"a","pager":true},"base":{"material":"a","height":5}}})", old, why, true));
+    UpgradeSlots(old);
+    const Value* slots = FindObject(&old, "slots");
+    CHECK(slots->Find("base")->Find("sides")->array[2].number == 5 && slots->Find("base")->Find("sides")->array[1].number == 0 && slots->Find("pager") != nullptr && slots->Find("item")->Find("pager") == nullptr);
+    CHECK(suzu::render::json::Parse(R"({"slots":{"item":{"material":"a","pager":true},"base":{"material":"a","caps":true}}})", old, why, true));
+    UpgradeSlots(old);
+    slots = FindObject(&old, "slots");
+    CHECK(slots->Find("base")->Find("sides")->array[3].number == 6 && FlagOf(slots->Find("base"), "pager") && slots->Find("pager") == nullptr);
+  }
+  // 纹理与微颤：关掉后不留痕迹
+  CHECK(d.Do(R"({"op":"material.texture","slot":"selected","shape":"hex"},{"op":"material.dots_number","slot":"selected","key":"spacing","value":7})") && d.Loads());
+  CHECK(d.Do(R"({"op":"material.texture","slot":"selected","shape":"square"})") && NumberOf(FindObject(d.Material("selected"), "dots"), "spacing", 0) == 7 &&
+        StringOf(FindObject(d.Material("selected"), "dots"), "shape") == "square" && StringOf(&d.view, "needs") == "3.3.0");
+  CHECK(StringOf(FindObject(d.Material("selected"), "dots"), "layer") == "front" &&
+        d.Do(R"({"op":"material.texture_layer","slot":"selected","layer":"back"})") && !Has(d.text, "front") &&
+        NumberOf(FindObject(d.Material("selected"), "dots"), "strength", 0) == 0.15 && d.Loads());
+  CHECK(!d.Do(R"({"op":"material.texture","slot":"selected","shape":"star"})") && d.Do(R"({"op":"material.texture","slot":"selected","shape":"none"})") && !Has(d.text, "dots"));
+  CHECK(d.Do(R"({"op":"select.tremor","key":"amount","value":0.5},{"op":"select.tremor","key":"flicker","value":9})") && NumberOf(FindObject(FindObject(FindObject(&d.view, "transitions"), "select"), "tremor"), "flicker", 0) == 1 && d.Loads() &&
+        StringOf(&d.view, "needs") == "3.3.0");
+  CHECK(d.Do(R"({"op":"select.tremor","key":"amount","value":0},{"op":"select.tremor","key":"flicker","value":0})") && !Has(d.text, "transitions"));
   CHECK(d.Do(R"({"op":"layout","key":"item_height","value":0},{"op":"layout","key":"item_padding","value":0},{"op":"layout","key":"pager_shift","value":0})") &&
         !Has(d.text, "layout") && StringOf(&d.view, "needs").empty());
 }

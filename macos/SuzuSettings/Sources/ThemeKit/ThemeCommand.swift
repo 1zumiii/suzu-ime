@@ -17,15 +17,15 @@ struct ThemeCommand {
     private static let background = Option(name: "background", about: "窗口颜色，#RRGGBB，省略时为深色")
 
     static let tools: [Tool] = [
-        Tool(name: "guide", about: "读说明。做新主题前先读 design，再读 format", options: [
-            Option(name: "topic", about: "design 怎样设计，format 场景文件的全部字段和范围，edit 单步操作，settings 字号间距和文字发光", required: true,
-                   choices: ["design", "format", "edit", "settings"])]) { _, a in Reply(text: try ThemeGuide.text(string(a, "topic"))) },
-        Tool(name: "list", about: "列出做到一半的主题、“我的主题”里的卡片，以及能用的 3D 模型", options: []) { w, _ in
+        Tool(name: "guide", about: "读说明：有哪些东西能用，场景文件怎么写", options: [
+            Option(name: "topic", about: "features 有哪些东西、各有什么用，format 场景文件的全部字段和范围，edit 单步操作，settings 字号间距和文字发光", required: true,
+                   choices: ["features", "format", "edit", "settings"])]) { _, a in Reply(text: try ThemeGuide.text(string(a, "topic"))) },
+        Tool(name: "list", about: "列出已上架的主题和能用的 3D 模型", options: []) { w, _ in
             func line(_ a: [String]) -> String { a.isEmpty ? "无" : a.joined(separator: "、") }
-            return Reply(text: "做到一半的主题：\(line(w.drafts()))\n我的主题（能照着改的）：\(line(w.library().filter(\.scene).map(\.name)))\n3D 模型：\(line(w.models()))")
+            return Reply(text: "已上架的主题：\(line(w.library().filter { $0.scene && $0.published }.map(\.name)))\n3D 模型：\(line(w.models()))")
         },
         Tool(name: "new", about: "新建主题。不给 from 时从一份空白的浅色候选框开始", options: [
-            Option(name: "theme", about: "起个名字", required: true), Option(name: "from", about: "照着“我的主题”里的哪张卡片改")]) { w, a in
+            Option(name: "theme", about: "起个名字", required: true), Option(name: "from", about: "照着哪个主题改。已上架的见 list，用户自己的主题知道名字也能用")]) { w, a in
             let d = try w.create(string(a, "theme"), from: a["from"]?.string)
             return Reply(text: "已新建“\(d.name)”。文件在 \(d.folder.path)\n\(d.scene.text)")
         },
@@ -47,14 +47,14 @@ struct ThemeCommand {
             try w.edit(&d, ops: ops)
             return Reply(text: "已做完 \(ops.count) 步")
         },
-        Tool(name: "set", about: "改不在场景里的参数，如字号、候选间距、文字发光", options: [
+        Tool(name: "set", about: "改不在场景里的参数，如字号、间距，以及候选文字、序号、注释、AI 标记、箭头各自的颜色、字体、发光和偏移", options: [
             theme, Option(name: "values", about: "例：{\"fontSize\":18,\"highlightTextGlowSize\":4}。值为 null 即恢复默认。见 guide settings", kind: .object, required: true)]) { w, a in
             var d = try w.open(string(a, "theme"))
             guard let values = a["values"]?.fields, !values.isEmpty else { throw ThemeWorkshop.Failure("values 要是一个不为空的对象") }
             let notes = try w.set(&d, values)
             return Reply(text: (["已改 \(values.count) 项"] + notes).joined(separator: "\n"))
         },
-        Tool(name: "preview", about: "画出来看。每改一轮都要看，再决定下一步", options: [
+        Tool(name: "preview", about: "画出来看，附带尺寸和文字对比度", options: [
             theme, Option(name: "view", about: "sheet 全部（默认），still 静止，switch 换选过程，idle 不操作时的动画，detail 放大看细节", choices: ThemePreview.View.allCases.map(\.rawValue)),
             words, background]) { w, a in
             let d = try w.open(string(a, "theme"))
@@ -123,7 +123,7 @@ struct ThemeCommand {
         }
         let shop = ThemeWorkshop(userDataDir: dir)
         guard let name = words.first, name != "help", name != "--help" else { print(usage); return 0 }
-        if name == "mcp" { return ThemeMCP(shop: shop).serve() }
+        if name == "mcp" { return ThemeService(mcp: ThemeMCP(shop: shop)).run() }
         do {
             guard let tool = tools.first(where: { $0.name == name }) else { throw ThemeWorkshop.Failure("没有 \(name) 这个命令\n\n\(usage)") }
             var args = SceneJSON.object([]), rest = words.dropFirst()
@@ -150,7 +150,7 @@ struct ThemeCommand {
     }
 
     static var usage: String {
-        "给 AI 和脚本用的主题工具。先读 guide --topic design\n\n" + tools.map { t in
+        "给 AI 和脚本用的主题工具。说明见 guide --topic features\n\n" + tools.map { t in
             "\(t.name)  \(t.about)" + t.options.map { "\n    --\($0.name)\($0.required ? "" : "（可省略）")  \($0.about)" }.joined()
         }.joined(separator: "\n") + "\nmcp  作为 MCP 服务运行，用标准输入输出通信\n\n列表和对象写成 JSON。值写成 @文件 时从文件读，@- 从标准输入读"
     }
@@ -160,15 +160,6 @@ struct ThemeCommand {
 struct ThemeMCP {
     let shop: ThemeWorkshop
     private static let versions = ["2025-06-18", "2025-03-26", "2024-11-05"]
-
-    func serve() -> Int32 {
-        while let line = readLine() {
-            guard !line.allSatisfy(\.isWhitespace) else { continue }
-            let answer = autoreleasepool { reply(to: line) }
-            if let answer { FileHandle.standardOutput.write(Data((answer.text(indented: false) + "\n").utf8)) }
-        }
-        return 0
-    }
 
     /// 通知不用回，返回 nil
     func reply(to line: String) -> SceneJSON? {
@@ -182,9 +173,9 @@ struct ThemeMCP {
         switch method {
         case "initialize":
             let asked = p["protocolVersion"]?.string ?? ""
-            result = .fields(["protocolVersion": .string(Self.versions.contains(asked) ? asked : Self.versions[0]), "capabilities": .fields(["tools": .object([])]),
+            result = .fields(["protocolVersion": .string(Self.versions.contains(asked) ? asked : Self.versions[0]), "capabilities": .fields(["tools": .fields(["listChanged": .bool(true)])]),
                               "serverInfo": .fields(["name": .string("suzu-theme"), "version": .string(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")]),
-                              "instructions": .string("为 Suzu 输入法的候选框做主题。先用 guide 读 design 和 format，再 new、write 或 edit。每改一轮都用 preview 看图，按图上的问题接着改。用户满意后再 save。")])
+                              "instructions": .string("为 Suzu 输入法的候选框做主题。guide 的 features 说明有哪些东西能用，format 说明场景文件怎么写。new 新建，write 或 edit 修改，preview 看效果，用户满意后再 save。题材和风格由你和用户决定。")])
         case "ping": result = .object([])
         case "tools/list": result = .fields(["tools": .array(ThemeCommand.tools.map(Self.describe))])
         case "tools/call":

@@ -30,6 +30,8 @@ struct CandidateLayout: @unchecked Sendable {
         var part: Part?            // 注释和标记分成两份，各自平移
         var rect = CGRect.zero     // 分成两份的各占哪里，点选用
         var dry: NSAttributedString?, wet: NSAttributedString?   // 候选没选中、选中时的样子，场景接管文字时才有
+        var node: TextNode?        // 按哪种文字取样式，拼音行没有
+        var dim = false            // 翻不动的箭头
     }
     enum Part { case comment, marker }
     struct Highlight {
@@ -55,7 +57,7 @@ struct CandidateLayout: @unchecked Sendable {
     let list: RenderList
     let isNotice: Bool
     var pager = Pager()
-    var glow: TextGlow?, selectedGlow: TextGlow?   // 没选中、选中的候选文字背后的光
+    var glows: TextGlows?
     /// 翻页格的宽度和两格的间距（pt）。箭头变大时格子一起变大
     struct Pager { var cell: CGFloat = 12; var spacing: CGFloat = 2 }
     var pointSize: CGSize { CGSize(width: size.width / scale, height: size.height / scale) }
@@ -105,7 +107,8 @@ struct CandidateStyle: @unchecked Sendable {
     let marker: SuzuRenderRgba, pagerColor: SuzuRenderRgba
     let selectedMarker: SuzuRenderRgba?   // 没有单独设时同选中的注释
     let pager: CandidateLayout.Pager
-    let glow: TextGlow?, selectedGlow: TextGlow?
+    let glows: TextGlows
+    let disabledPager: SuzuRenderRgba?    // 没有单独设时是箭头颜色的一半不透明度
     let pagerLift: CGFloat          // 箭头按行高居中时字号越大越往下沉，抬高这么多（pt）与默认大小持平
 
     init(_ s: AppearanceSettings, scene: SceneTheme?) {
@@ -116,8 +119,7 @@ struct CandidateStyle: @unchecked Sendable {
         labelFont = s.resolvedLabelFont()
         commentFont = s.resolvedCommentFont()
         pagerFont = s.resolvedPagerFont()
-        glow = TextGlow(hex: s.textGlowColorHex, size: s.textGlowSize, strength: s.textGlowStrength)
-        selectedGlow = TextGlow(hex: s.highlightTextGlowColorHex, size: s.highlightTextGlowSize, strength: s.highlightTextGlowStrength)
+        glows = TextGlows(s)
         pagerLift = Self.drop(pagerFont) - Self.drop(.systemFont(ofSize: 14, weight: .medium))
         pager = .init(cell: CGFloat(s.pagerFontSize) * 12 / 14, spacing: CGFloat(s.pagerSpacing))
 
@@ -165,8 +167,8 @@ struct CandidateStyle: @unchecked Sendable {
         c.hl_bg_color = SuzuRenderRgba(hex: s.highlightBackgroundHex, fallback: SuzuRenderRgba(r: 0, g: 0xB1, b: 0x75, a: 255))
         c.text_color = SuzuRenderRgba(hex: s.textColorHex, fallback: gray(66))
         c.hl_fg_color = SuzuRenderRgba(hex: s.highlightTextColorHex, fallback: gray(255))
-        c.label_color = SuzuRenderRgba(hex: s.labelColorHex, fallback: gray(122))
-        c.comment_color = SuzuRenderRgba(hex: s.commentColorHex, fallback: gray(153))
+        c.label_color = SuzuRenderRgba(hex: s.labelColorShown, fallback: gray(122))
+        c.comment_color = SuzuRenderRgba(hex: s.commentColorShown, fallback: gray(153))
         c.preedit_color = c.comment_color
         var arrows = SuzuRenderRgba(hex: s.pagerColorHex, fallback: c.label_color)
         c.marker_color = c.comment_color
@@ -207,6 +209,8 @@ struct CandidateStyle: @unchecked Sendable {
         config = c
         marker = c.marker_color
         pagerColor = arrows
+        let dimmed = scene == nil || s.sceneCustomColors ? s.nodeStyles?["disabledPagerColorHex"]?.text : nil
+        disabledPager = dimmed.map { SuzuRenderRgba(hex: $0, fallback: arrows) }
     }
 
     /// 序号后面、注释前面的空格有多宽，也就是没有单独设时的间距
@@ -307,8 +311,11 @@ final class CandidateTypesetter {
             let selected = cmd.selected != 0
             let m = measure(string, role: cmd.text_role, selected: selected && cmd.text_role == Role.candidate.rawValue)
             var color = NSColor(cmd.text_role == Role.pager.rawValue ? style.pagerColor : cmd.color)
-            if cmd.dim != 0 { color = color.withAlphaComponent(color.alphaComponent * Self.disabledOpacity) }
             let role = Role(rawValue: cmd.text_role) ?? .candidate
+            if cmd.dim != 0 {
+                if role == .pager, let own = style.disabledPager { color = NSColor(own) } else { color = color.withAlphaComponent(color.alphaComponent * Self.disabledOpacity) }
+            }
+            let node: TextNode? = switch role { case .label: .label; case .candidate: .text; case .comment: .comment; case .pager: .pager; default: nil }
             let out = attributed(string, role: role, selected: selected, color: color,
                                  marker: selected ? (style.selectedMarker.map { NSColor($0) } ?? color) : NSColor(style.marker))
             var inks: (dry: NSAttributedString, wet: NSAttributedString)?
@@ -328,7 +335,7 @@ final class CandidateTypesetter {
             func add(_ s: NSAttributedString, _ at: CGPoint, _ part: CandidateLayout.Part?, _ rect: CGRect, _ range: NSRange? = nil) {
                 func cut(_ t: NSAttributedString?) -> NSAttributedString? { range.flatMap { t?.attributedSubstring(from: $0) } ?? t }
                 texts.append(.init(string: s, origin: at, selected: selected, clipped: isRow, hasAttachment: Self.hasAttachment(s), part: part, rect: rect,
-                                   dry: cut(inks?.dry), wet: cut(inks?.wet)))
+                                   dry: cut(inks?.dry), wet: cut(inks?.wet), node: part == .marker ? .marker : node, dim: cmd.dim != 0))
             }
             let rect = CGRect(cmd.rect)
             guard role == .comment, let start = BadgeGlyph.markStart(string: out.string) else {
@@ -347,7 +354,7 @@ final class CandidateTypesetter {
         return CandidateLayout(scale: scale, size: CGSize(width: Int(view.panel_w), height: Int(view.panel_h)), texts: texts,
                                highlight: highlight, panel: panel, cards: cards, viewport: CGRect(view.viewport), rowsWidth: CGFloat(view.rows_w),
                                cells: UnsafeBufferPointer(start: view.cells, count: view.cell_count).map { CGRect($0) },
-                               list: RenderList(list), isNotice: false, pager: style.pager, glow: style.glow, selectedGlow: style.selectedGlow)
+                               list: RenderList(list), isNotice: false, pager: style.pager, glows: style.glows)
     }
 
     private var scale: CGFloat = 1
@@ -375,8 +382,8 @@ final class CandidateTypesetter {
         return CandidateLayout(scale: scale, size: px,
                                texts: [.init(string: string, origin: CGPoint(x: origin.x * scale, y: origin.y * scale), selected: asSelected,
                                              clipped: false, hasAttachment: false,
-                                             dry: written(style.config.text_color), wet: written(style.config.hl_fg_color))],
-                               highlight: nil, viewport: .zero, rowsWidth: 0, cells: [], list: RenderList(list), isNotice: true, glow: style.glow, selectedGlow: style.selectedGlow)
+                                             dry: written(style.config.text_color), wet: written(style.config.hl_fg_color), node: .text)],
+                               highlight: nil, viewport: .zero, rowsWidth: 0, cells: [], list: RenderList(list), isNotice: true, glows: style.glows)
     }
 
     // MARK: 文字
@@ -449,7 +456,7 @@ extension CandidateLayout {
         next.addAttribute(.foregroundColor, value: below > 0.18 ? NSColor(white: 0.12, alpha: 1) : .white, range: NSRange(location: 0, length: next.length))
         let t = texts[0]
         var out = self
-        out.texts[0] = Text(string: next, origin: t.origin, selected: t.selected, clipped: t.clipped, hasAttachment: t.hasAttachment)
+        out.texts[0] = Text(string: next, origin: t.origin, selected: t.selected, clipped: t.clipped, hasAttachment: t.hasAttachment, node: t.node)
         return out
     }
 
@@ -524,7 +531,7 @@ extension CandidateLayout {
                     CTLineDraw(CTLineCreateWithAttributedString(string), ctx)
                 }
             }
-            if t.clipped || isNotice { (lit ? selectedGlow : glow)?.draw(in: ctx, scale: scale, width: CGFloat(w), draw) }
+            if let node = t.node { glows?.glow(node, active: node == .pager ? t.dim : lit)?.draw(in: ctx, scale: scale, width: CGFloat(w), draw) }
             draw()
             ctx.restoreGState()
         }

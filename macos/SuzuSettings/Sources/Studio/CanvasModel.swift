@@ -2,7 +2,9 @@ import AppKit
 
 /// 绘境画布上可以单独设置的元素；part 是场景里的部件，可以有多个
 enum CanvasTarget: Hashable, Sendable {
-    case overall, panel, highlight, text, highlightText, label, comment, marker, pager
+    case overall, panel, base
+    case item, card, highlight, text, highlightText, label, comment, marker      // 候选词；底板和文字在选中时是另一个
+    case pages, pagerPlate, pager
     case scene, part(ScenePartID)
     case decor, background, widget, frame
 
@@ -64,6 +66,7 @@ enum CanvasTarget: Hashable, Sendable {
         case 6: self = .comment
         case 9: self = .pager
         case 10: self = .marker
+        case 11: self = .card
         default: return nil
         }
     }
@@ -86,6 +89,8 @@ struct CanvasRegion: Equatable {
     var target: CanvasTarget
     var rect: CGRect          // 部件是没有倾斜时的外框
     var part: CanvasPart?
+    /// 两种状态共用一个元素时，这一处是哪种：序号、注释、标记在选中的候选里，箭头不可翻页。没有状态之分时为 nil
+    var state: Bool?
 
     func contains(_ p: CGPoint, slop: Double) -> Bool {
         guard let part else {
@@ -119,11 +124,23 @@ enum CanvasHit {
         var all = add { $0.behind && $0.id.kind != .light }
         all += native.filter { $0.target == .panel }
         if background { all.append(CanvasRegion(target: .background, rect: CGRect(origin: .zero, size: box))) }
+        all += native.filter { $0.target == .card }
         all += native.filter { $0.target == .highlight }
+        all += native.filter { $0.target == .base }
         all += add { !$0.behind && $0.id.kind == .halo }
         all += add { !$0.behind && $0.id.kind == .ring && $0.sparse }
         all += add { !$0.behind && $0.id.kind == .ring && !$0.sparse }
-        all += native.filter { $0.target != .panel && $0.target != .highlight }
+        // 示例是第一页，左边的箭头不可翻页
+        let chosen = native.first { $0.target == .highlight }?.rect, left = native.filter { $0.target == .pager }.map(\.rect.minX).min()
+        all += native.filter { ![.panel, .card, .highlight, .base].contains($0.target) }.map {
+            var r = $0
+            switch r.target {
+            case .label, .comment, .marker: r.state = chosen.map { $0.minX <= r.rect.midX && r.rect.midX < $0.maxX }
+            case .pager: r.state = r.rect.minX == left
+            default: break
+            }
+            return r
+        }
         all += add { !$0.behind && $0.id.kind == .model }
         all += frames.map { CanvasRegion(target: .frame, rect: $0) }
         if let widget { all.append(CanvasRegion(target: .widget, rect: widget)) }
@@ -134,10 +151,15 @@ enum CanvasHit {
     static func at(_ regions: [CanvasRegion], _ p: CGPoint, slop: Double, lights: Bool = true) -> [CanvasTarget] {
         var hits: [CanvasTarget] = []
         for r in regions.reversed() where lights || !r.target.isLight {
-            let small = r.target != .panel && r.target != .highlight && r.target != .background
+            let small = ![.panel, .card, .highlight, .base, .background].contains(r.target)
             if r.contains(p, slop: small ? slop : 0), !hits.contains(r.target) { hits.append(r.target) }
         }
         return hits
+    }
+
+    /// 这一点上的某个元素是哪种状态
+    static func state(_ regions: [CanvasRegion], _ p: CGPoint, of target: CanvasTarget, slop: Double) -> Bool? {
+        regions.last { $0.target == target && $0.contains(p, slop: slop) }?.state
     }
 
     /// 这次点击选中谁。again 是紧接着在同一处又点了一次：往下选一层，到底后回到最上面。

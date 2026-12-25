@@ -5,6 +5,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <tuple>
 #include <utility>
 
 #include "suzu/render/scene.h"
@@ -15,7 +16,7 @@ namespace {
 // 部件种类的序号与 render::ScenePartKind 相同
 constexpr std::array<const char*, 5> kLists{"", "lights", "models", "rings", "halos"};
 enum Kind { kNone, kLight, kModel, kRing, kHalo };
-constexpr std::array<const char*, 4> kSlots{"panel", "item", "header", "selected"};
+constexpr std::array<const char*, 6> kSlots{"panel", "item", "header", "selected", "base", "pager"};
 constexpr std::array<const char*, 4> kSides{"sides", "corners", "spans", "caps"};
 
 double Round(double v, double unit) { return std::round(v * unit) / unit; }
@@ -51,7 +52,7 @@ std::string Trim(const std::string& s) {
 
 class Scene {
  public:
-  explicit Scene(Value& root) : root_(root) {}
+  explicit Scene(Value& root) : root_(root) { UpgradeSlots(root); }
 
   static bool Valid(const Value& root) {
     if (!root.Is(Value::Kind::kObject)) return false;
@@ -354,12 +355,19 @@ class Scene {
   void SetSlot(const std::string& slot, bool on) {
     Value* slots = FindObject(root_, "slots");
     if (slots == nullptr || on == (Slot(slot) != nullptr)) return;
-    if (on) {
+    if (const Value* item = Slot("item"); on && slot == "pager" && item != nullptr) {
+      const Value same = *item;   // 先和候选卡片一个样
+      Set(*slots, slot, same);
+    } else if (on) {
       const std::string name = FreeMaterial(slot);
-      Set(Materials(), name, slot == "panel" ? Object({{"base", String("#FCFCFD")}, {"roughness", Number(1)}})
+      // 已有候选底板时，背景先用它的颜色
+      const std::string back = Slot("item") != nullptr ? MainColor("item") : "#FCFCFD";
+      Set(Materials(), name, slot == "panel" ? Object({{"base", String(back)}, {"roughness", Number(1)}})
+                             : slot == "base" ? Object({{"base", String("#2A2B30")}, {"roughness", Number(0.45)}, {"thickness", Number(2)}})
                                              : Object({{"base", String("#808894")}, {"opacity", Number(0.16)}, {"roughness", Number(1)}}));
       Set(*FindObject(root_, "slots"), slot, Object({{"material", String(name)}}));
-      if (slot != "panel") SetOutline(slot, 0.75, "#808894", 0.35);
+      if (slot == "base") Set(*Slot(slot), "sides", Numbers({4, 4, 4, 4})), Set(*Slot(slot), "align", String("outside")), Set(*Slot(slot), "fill", Bool(true));
+      if (slot != "panel" && slot != "base") SetOutline(slot, 0.75, "#808894", 0.35);
     } else {
       Remove(*slots, slot);
     }
@@ -377,10 +385,10 @@ class Scene {
     }
   }
   // 粗细为 0 即去掉描边；原来没有时补一条浅色的。分开设置过的，四边四角一起改
-  void SetOutlineWidth(const std::string& slot, double width) {
+  void SetOutlineWidth(const std::string& slot, double width, bool keep) {
     Value* s = Slot(slot);
     if (s == nullptr) return;
-    if (width <= 0) {
+    if (width <= 0 && !(keep && Line(slot) != nullptr)) {
       Remove(*s, "outline");
       return;
     }
@@ -474,14 +482,14 @@ class Scene {
   }
 
   // 开始发光时把底色变成光的颜色、底色压暗；关掉时换回来。看上去的主色不变
-  void SetGlow(const std::string& slot, double intensity) {
+  void SetGlow(const std::string& slot, double intensity, bool keep = false) {
     Value* m = OwnMaterial(slot);
     if (m == nullptr) return;
     for (const bool end : {false, true}) {
       Value* o = end ? FindObject(*m, "gradient") : m;   // 改完底色再找：增删键会挪动后面的项
       if (o == nullptr) continue;
       if (Value* e = FindObject(*o, "emission")) {
-        if (intensity > 0) {
+        if (intensity > 0 || keep) {
           Set(*e, "intensity", Number(intensity));
         } else {
           const std::string color = StringOf(e, "color");
@@ -527,6 +535,16 @@ class Scene {
     SetGradientColor(slot, Darker(color));
   }
 
+  bool SetEffect(const std::string& slot, const std::string& name, bool on) {
+    if (Slot(slot) == nullptr || OwnMaterial(slot) == nullptr) return false;
+    if (on == HasEffect(Slot(slot), Material(slot), name)) return true;
+    if (name == "glow") SetGlow(slot, on ? 1 : 0);
+    else if (name == "gradient") SetGradient(slot, on, MainColor(slot));
+    else if (name == "outline" && on) SetOutline(slot, 1, "#A9B4C8", 0.8);
+    else return SetPlainEffect(*Slot(slot), *Material(slot), name, on);
+    return true;
+  }
+
   // ---- 整个场景 ----
 
   void SetAmbient(const char* key, Value v) {
@@ -551,13 +569,13 @@ Value Scene::View() const {
   for (const char* key : kSlots) {
     const Value* s = Slot(key);
     if (s == nullptr) continue;
-    Value o = Object({{"elevation", Number(NumberOf(s, "elevation", 0))}, {"lift", Number(NumberOf(s, "lift", 0))}, {"chamfer", Bool(StringOf(s, "shape") == "chamfer")}});
+    Value o = Object({{"elevation", Number(NumberOf(s, "elevation", 0))}, {"lift", Number(NumberOf(s, "lift", 0))}, {"pager", Bool(FlagOf(s, "pager"))}, {"fill", Bool(FlagOf(s, "fill"))}, {"corner", Number(NumberOf(s, "corner", -1))}, {"align", String(StringOf(s, "align", "inside"))}, {"sides", Numbers({Item(s, "sides", 0, 0), Item(s, "sides", 1, 0), Item(s, "sides", 2, 0), Item(s, "sides", 3, 0)})}, {"chamfer", Bool(StringOf(s, "shape") == "chamfer")}});
     if (const std::vector<std::string> c = OutlineColors(key); !c.empty()) {
       const Value* line = Line(key);
       const Value* part = FindObject(line, "segments");
       segmented = segmented || part != nullptr;
       const double w = NumberOf(line, "width", 1);
-      Value v = Object({{"width", Number(w)}, {"opacity", Number(NumberOf(line, "opacity", 1))}, {"angle", Number(NumberOf(line, "angle", 0))},
+      Value v = Object({{"width", Number(w)}, {"align", String(StringOf(line, "align", "inside"))}, {"opacity", Number(NumberOf(line, "opacity", 1))}, {"angle", Number(NumberOf(line, "angle", 0))},
                         {"speed", Number(NumberOf(line, "speed", 0))}, {"bloom", Number(NumberOf(line, "bloom", 0))}, {"colors", Strings(c)},
                         {"gradient", Bool(std::any_of(c.begin(), c.end(), [&](const std::string& x) { return Upper(x) != Upper(c[0]); }))},
                         {"segmented", Bool(part != nullptr)}, {"round", Bool(StringOf(part, "caps") == "round")}});
@@ -576,10 +594,13 @@ Value Scene::View() const {
         if (end.empty()) end = Opaque(StringOf(g, "base"));
         Set(v, "gradient", Object({{"color", String(end.empty() ? MainColor(key) : end)}, {"angle", Number(NumberOf(g, "angle", 0))}}));
       }
+      const Value* lit = m->Find("lit");
+      Set(v, "lit", Bool(lit == nullptr || lit->boolean));
       if (const Value* d = FindObject(m, "dots")) {
-        Set(v, "dots", Object({{"spacing", Number(NumberOf(d, "spacing", 12))}, {"radius", Number(NumberOf(d, "radius", 0.75))}, {"strength", Number(NumberOf(d, "strength", 0.05))}}));
+        Set(v, "dots", Object({{"shape", String(StringOf(d, "shape", "dot"))}, {"layer", String(StringOf(d, "layer", "back"))}, {"color", String(StringOf(d, "color"))}, {"spacing", Number(NumberOf(d, "spacing", 12))}, {"radius", Number(NumberOf(d, "radius", 0.75))}, {"strength", Number(NumberOf(d, "strength", 0.05))}}));
       }
       Set(o, "material", std::move(v));
+      Set(o, "effects", EffectsOf(s, m));
     }
     Set(slots, key, std::move(o));
   }
@@ -740,9 +761,46 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
     on_slot("slot.number", [text, num](Scene& s, const std::string& slot, const Value& op) {
       Value* o = s.Slot(slot);
       const std::string key = text(op, "key");
-      if (o == nullptr || (key != "elevation" && key != "lift")) return false;
-      if (num(op) == 0) Remove(*o, key);
+      if (o == nullptr) return false;
+      if (key != "elevation" && key != "lift") return false;
+      if (num(op) == 0 && !Keeps(op, *o, key)) Remove(*o, key);
       else Set(*o, key, Number(num(op)));
+      return true;
+    });
+    // 加上或移除一种效果，加上时用一套看得出来的初值
+    on_slot("effect", [text, on](Scene& s, const std::string& slot, const Value& op) { return s.SetEffect(slot, text(op, "name"), on(op)); });
+    on_slot("slot.side", [num, index](Scene& s, const std::string& slot, const Value& op) {
+      Value* o = s.Slot(slot);
+      if (o == nullptr || slot != "base" || index(op) < 0 || index(op) > 3) return false;
+      Scene::SetItem(*o, "sides", static_cast<size_t>(index(op)), std::clamp(num(op), 0.0, 24.0), {0, 0, 0, 0});
+      return true;
+    });
+    // 描边方式：实体边框写在底板上，线条写在描边里
+    auto align = [text](Value* o, const Value& op) {
+      const std::string v = text(op, "value");
+      if (o == nullptr || (v != "inside" && v != "center" && v != "outside")) return false;
+      if (v == "inside") Remove(*o, "align");
+      else Set(*o, "align", String(v));
+      return true;
+    };
+    on_slot("slot.align", [align](Scene& s, const std::string& slot, const Value& op) { return slot == "base" && align(s.Slot(slot), op); });
+    on_slot("outline.align", [align](Scene& s, const std::string& slot, const Value& op) { return align(s.Line(slot), op); });
+    // 实体边框的开关：pager 右边加宽，把翻页箭头包进去；fill 填满候选卡片之间的缝
+    for (const char* key : {"pager", "fill"}) {
+      on_slot((std::string("slot.") + key).c_str(), [on, key](Scene& s, const std::string& slot, const Value& op) {
+        Value* o = s.Slot(slot);
+        if (o == nullptr || slot != "base") return false;
+        if (on(op)) Set(*o, key, Bool(true));
+        else Remove(*o, key);
+        return true;
+      });
+    }
+    // 实体边框外沿的圆角或切角，负数为按粗细自动
+    on_slot("slot.corner", [num](Scene& s, const std::string& slot, const Value& op) {
+      Value* o = s.Slot(slot);
+      if (o == nullptr || slot != "base") return false;
+      if (num(op) < 0) Remove(*o, "corner");
+      else Set(*o, "corner", Number(std::min(num(op), 40.0)));
       return true;
     });
     on_slot("slot.chamfer", [on](Scene& s, const std::string& slot, const Value& op) {
@@ -753,7 +811,7 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       return true;
     });
     on_slot("outline.width", [num](Scene& s, const std::string& slot, const Value& op) {
-      s.SetOutlineWidth(slot, std::clamp(num(op), 0.0, 8.0));
+      s.SetOutlineWidth(slot, std::clamp(num(op), 0.0, 8.0), FlagOf(&op, "keep"));
       return true;
     });
     on_slot("outline.number", [text, num](Scene& s, const std::string& slot, const Value& op) {
@@ -831,7 +889,7 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       if (key != "opacity" && key != "roughness" && key != "thickness" && key != "grain" && key != "metal" && key != "reflect") return false;
       if (key == "reflect") {
         const double v = std::clamp(num(op), 0.0, 1.0);
-        if (v > 0) Set(m, key, Number(v));
+        if (v > 0 || Keeps(op, m, key)) Set(m, key, Number(v));
         else Remove(m, key);
         return true;
       }
@@ -839,7 +897,7 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       return true;
     });
     on_material("material.glow", [num](Scene& s, const std::string& slot, Value&, const Value& op) {
-      s.SetGlow(slot, num(op));
+      s.SetGlow(slot, num(op), FlagOf(&op, "keep"));
       return true;
     });
     on_material("material.color", [text](Scene& s, const std::string& slot, Value&, const Value& op) {
@@ -872,6 +930,19 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       if (on(op) == (FindObject(m, "dots") != nullptr)) return true;
       if (on(op)) Set(m, "dots", Object({{"spacing", Number(12)}, {"radius", Number(1)}, {"strength", Number(0.15)}}));
       else Remove(m, "dots");
+      return true;
+    });
+    on_material("material.lit", [on](Scene&, const std::string&, Value& m, const Value& op) { return SetLit(m, on(op)); });
+    on_part("part.lit", [on](int kind, Value& p, const Value& op) { return kind == kModel && SetLit(p, on(op)); });
+    on_material("material.texture", [text](Scene&, const std::string&, Value& m, const Value& op) { return SetTexture(m, text(op, "shape")); });
+    on_material("material.texture_layer", [text](Scene&, const std::string&, Value& m, const Value& op) { return SetTextureLayer(m, text(op, "layer")); });
+    // 纹理的颜色，空为不着色
+    on_material("material.dots_color", [text](Scene&, const std::string&, Value& m, const Value& op) {
+      Value* d = FindObject(m, "dots");
+      const std::string hex = Opaque(text(op, "color"));
+      if (d == nullptr || (hex.empty() && !text(op, "color").empty())) return false;
+      if (hex.empty()) Remove(*d, "color");
+      else Set(*d, "color", String(hex));
       return true;
     });
     on_material("material.dots_number", [text, num](Scene&, const std::string&, Value& m, const Value& op) {
@@ -912,6 +983,7 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
     (*t)["select.feel"] = [text](Scene&, Value& root, const Value& op, auto&) { return SetSelectFeel(root, text(op, "feel")); };
     (*t)["select.number"] = [text, num](Scene&, Value& root, const Value& op, auto&) { return SetSelectNumber(root, text(op, "key"), num(op)); };
     (*t)["select.pulse"] = [text, num](Scene&, Value& root, const Value& op, auto&) { return SetSelectPulse(root, text(op, "key"), num(op)); };
+    (*t)["select.tremor"] = [text, num](Scene&, Value& root, const Value& op, auto&) { return SetSelectTremor(root, text(op, "key"), num(op)); };
     (*t)["pour.number"] = [text, num](Scene&, Value& root, const Value& op, auto&) { return SetPourNumber(root, text(op, "key"), num(op)); };
     // 不给颜色时去掉，跟随用户的配色
     (*t)["text_color"] = [text](Scene&, Value& root, const Value& op, auto&) {

@@ -24,7 +24,6 @@ struct GalleryView: View {
     @AppStorage(OnlineGallery.modeKey) private var onlineMode = true
     @State private var filter: GalleryFilter = .all
     @State private var showSaveSheet = false
-    @State private var showConnect = false
     @State private var task: ThemeTask?
     @State private var isDropTargeted = false
     @State private var draggingId: String?
@@ -250,15 +249,6 @@ struct GalleryView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer(minLength: 8)
-            Button {
-                showConnect = true
-            } label: {
-                Label("接入 AI", systemImage: "sparkles")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .sheet(isPresented: $showConnect) { AIConnectSheet() }
-
             Button {
                 showSaveSheet = true
             } label: {
@@ -533,9 +523,9 @@ private struct GalleryThemeCard: View {
                     if item.meta.source == .custom {
                         Button("重命名…", action: onRename)
                         if isActive {
-                            Button("恢复到打开时的样子") { onRevert?() }.disabled(onRevert == nil)
+                            Button("恢复到打开时的状态") { onRevert?() }.disabled(onRevert == nil)
                         } else {
-                            Button("用当前样式更新…", action: onOverwrite)
+                            Button("以当前样式更新主题…", action: onOverwrite)
                         }
                         Divider()
                     }

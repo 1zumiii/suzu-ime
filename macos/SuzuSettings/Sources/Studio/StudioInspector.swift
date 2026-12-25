@@ -16,6 +16,7 @@ struct StudioInspector: View {
             }
             .labelsHidden()
             .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .trailing) { InspectorActions(store: store, studio: studio) }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             Divider()
@@ -23,6 +24,12 @@ struct StudioInspector: View {
                 .id(studio.selected)     // 换了元素就从头显示
         }
     }
+}
+
+/// 状态切换单独成组，排在最上面
+private struct StateSection: View {
+    let studio: SceneStudio
+    var body: some View { Section { StateRow(studio: studio) } }
 }
 
 struct AppearanceForm: View {
@@ -35,7 +42,7 @@ struct AppearanceForm: View {
 
     /// 个性装饰关闭时只锁住各项设置，仍可查看
     var locked: Bool { !options.decorationsEnabled }
-    private var sceneOff: Bool { !studio.sceneActive }
+    var sceneOff: Bool { !studio.sceneActive }
 
     var body: some View {
         SettingsForm {
@@ -51,50 +58,25 @@ struct AppearanceForm: View {
             switch selected {
             case .overall: overall
             case .panel: panel
-            case .highlight: highlight
-            case .text: text(\.textColorHex, highlighted: false)
-            case .highlightText: text(\.highlightTextColorHex, highlighted: true)
-            case .label: label
-            case .comment: comment
-            case .marker: marker
-            case .pager: pager
+            case .base: border
+            case .item: item
+            case .card: StateSection(studio: studio); plate(.item)
+            case .highlight: StateSection(studio: studio); highlight
+            case .text, .highlightText, .label, .comment, .marker, .pager: StateSection(studio: studio); textNode
+            case .pages: pages
+            case .pagerPlate: plate(.pager)
             case .scene: scene
             case .part: part.disabled(!studio.editable)
             case .decor: decorSwitch
             case .background:
                 decorSwitch
-                if studio.sceneActive { note("使用场景时，背景由场景绘制，不显示背景图片。") }
+                if studio.sceneActive { note("启用场景后，背景由场景绘制，背景图片将隐藏。") }
                 backgroundSection
             case .widget: decorSwitch; widgetSection
-            case .frame: decorSwitch; frameSection
-            }
-            if let k = selected.offsetKeys { placement(k.x, k.y) }
-            if !selected.ownNumbers.isEmpty { OwnReset(store: store, target: selected, sceneOff: sceneOff) }
-            if studio.recolored, [.panel, .highlight, .text, .highlightText, .label, .comment, .marker, .pager].contains(selected) {
-                Section { Button("重置为场景配色") { studio.resetColors() } }
+            case .frame: borderKindRow; decorSwitch; frameSection
             }
         }
     }
-
-    /// 各种文字与前一项的间距和平移
-    private func placement(_ x: WritableKeyPath<AppearanceSettings, Double?>, _ y: WritableKeyPath<AppearanceSettings, Double?>) -> some View {
-        Section("间距与位置") {
-            switch selected {
-            case .label:
-                ownRow(String(localized: "与候选文字间距"), \.labelSpacing, AppearanceSettings.ownSpacingRange, step: 0.5) { Self.space($0.resolvedLabelFont()) }
-            case .comment:
-                ownRow(String(localized: "与候选文字间距"), \.commentSpacing, AppearanceSettings.ownSpacingRange, step: 0.5) { Self.space($0.resolvedCommentFont()) }
-            case .marker: valueRow(String(localized: "间距微调"), \.badgeOffsetX, range: AppearanceSettings.badgeOffsetRange, step: 0.5)
-            case .pager: valueRow(String(localized: "箭头间距"), \.pagerSpacing, range: AppearanceSettings.pagerSpacingRange)
-            default: EmptyView()
-            }
-            ownRow(String(localized: "X 偏移"), x, AppearanceSettings.textOffsetRange, step: 0.5) { _ in 0 }
-            ownRow(String(localized: "Y 偏移"), y, selected == .marker ? AppearanceSettings.badgeOffsetRange : AppearanceSettings.textOffsetRange, step: 0.5) { _ in 0 }
-        }
-    }
-
-    /// 没有单独设时的间距，取到半格
-    private static func space(_ font: NSFont) -> Double { (CandidateStyle.space(font) * 2).rounded() / 2 }
 
     /// 可以不设的一项：没设时显示跟随的值，一拖就成了单独的值
     private func ownRow(_ title: String, _ kp: WritableKeyPath<AppearanceSettings, Double?>, _ range: ClosedRange<Double>, step: Double = 1,
@@ -105,16 +87,11 @@ struct AppearanceForm: View {
                   range: range, step: step, unit: unit)
     }
 
-    private func ownColor(_ title: String, _ kp: SceneStudio.OwnColorKey, follow: @escaping () -> String) -> some View {
+    func ownColor(_ title: String, _ kp: SceneStudio.OwnColorKey, follow: @escaping () -> String) -> some View {
         OwnColorRow(studio: studio, title: title, keyPath: kp, follow: follow)
     }
 
-    /// 选中颜色没设时同选中文字
-    private func selectedColor(_ kp: SceneStudio.OwnColorKey) -> some View {
-        ownColor(String(localized: "选中颜色"), kp) { studio.color(\.highlightTextColorHex) }
-    }
-
-    private func note(_ text: LocalizedStringKey) -> some View {
+    func note(_ text: LocalizedStringKey) -> some View {
         Text(text).font(.callout).foregroundStyle(.secondary)
     }
 
@@ -127,7 +104,7 @@ struct AppearanceForm: View {
             valueRow(String(localized: "候选字号"), \.fontSize, range: 12...24, step: 0.5)
             valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...14)
         }
-        Section("排版与间距") {
+        Section {
             // 场景指定了版式时以场景的为准
             if sceneOff || studio.layoutTemplate.isEmpty {
                 Picker("版式", selection: Binding(
@@ -140,15 +117,15 @@ struct AppearanceForm: View {
                     Text("极简").tag(CandidateTemplate.minimalInline.rawValue)
                 }
             }
-            valueRow(String(localized: "行高"), \.itemHeight, range: 18...38)
-            valueRow(String(localized: "候选间距"), \.itemSpacing, range: 0...12)
-            valueRow(String(localized: "条目水平内边距"), \.itemPaddingX, range: 4...24)
-            fold(String(localized: "独立左右内边距"), changed([\.itemPaddingLeft, \.itemPaddingRight])) {
-                paddingSides([(.left, String(localized: "左"), \.itemPaddingLeft, { $0.itemPaddingX / 2 }),
-                              (.right, String(localized: "右"), \.itemPaddingRight, { $0.itemPaddingX / 2 })])
-            }
         }
         presets
+    }
+
+    @ViewBuilder var itemPaddings: some View {
+        fold(String(localized: "左右内边距独立设置"), changed([\.itemPaddingLeft, \.itemPaddingRight])) {
+            paddingSides([(.left, String(localized: "左"), \.itemPaddingLeft, { $0.itemPaddingX / 2 }),
+                          (.right, String(localized: "右"), \.itemPaddingRight, { $0.itemPaddingX / 2 })])
+        }
     }
 
     private var presets: some View {
@@ -160,7 +137,7 @@ struct AppearanceForm: View {
         } header: {
             Text("配色预设")
         } footer: {
-            Text(studio.ownsColors ? "会改配色、圆角和间距，并移除场景效果。" : "会改配色、圆角和间距。")
+            Text(studio.ownsColors ? "将更改配色、圆角和间距，并移除场景效果。" : "将更改配色、圆角和间距。")
         }
         .disabled(!studio.canChange)
     }
@@ -206,14 +183,23 @@ struct AppearanceForm: View {
 
     @ViewBuilder
     private var panel: some View {
+        if studio.sceneActive {
+            Section {
+                Toggle("显示背景", isOn: Binding(get: { studio.hasBoard(.panel) }, set: { studio.setBoard(.panel, $0) })).disabled(!studio.editable)
+            }
+        }
         Section {
-            colorRow(String(localized: "背景颜色"), hex: \.panelBackgroundHex)
+            if sceneOff { colorRow(String(localized: "背景颜色"), hex: \.panelBackgroundHex) }     // 有场景时归在“材质”里
             valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...14)
+            if sceneOff {
+                Toggle("玻璃高光", isOn: Binding(get: { store.appearance.glassSheen == true },
+                                             set: { v in store.updateAppearance { $0.glassSheen = v ? true : nil } }))
+            }
             fold(String(localized: "内边距")) {
                 valueRow(String(localized: "水平内边距"), \.panelPaddingX, range: 0...24)
                 valueRow(String(localized: "垂直内边距"), \.panelPaddingY, range: 0...20)
             }
-            fold(String(localized: "独立四边内边距"),
+            fold(String(localized: "四边内边距独立设置"),
                  changed([\.panelPaddingLeft, \.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom])) {
                 paddingSides([(.top, String(localized: "上"), \.panelPaddingTop, { $0.panelPaddingY }),
                               (.right, String(localized: "右"), \.panelPaddingRight, { $0.panelPaddingX }),
@@ -224,315 +210,27 @@ struct AppearanceForm: View {
                 ownRow(String(localized: "最小宽度"), \.panelMinWidth, AppearanceSettings.panelMinWidthRange, step: 10) { _ in 60 }
                 ownRow(String(localized: "最大宽度"), \.panelMaxWidth, AppearanceSettings.panelMaxWidthRange, step: 10) { _ in AppearanceSettings.panelMaxWidthRange.upperBound }
             }
-            if sceneOff {
-                Toggle("玻璃高光", isOn: Binding(get: { store.appearance.glassSheen == true },
-                                             set: { v in store.updateAppearance { $0.glassSheen = v ? true : nil } }))
-                gradientGroup(\.panelBackgroundHex, end: \.panelGradientEndHex, angle: \.panelGradientAngle,
-                              default: AppearanceSettings.panelGradientAngleDefault)
-                borderGroup
-                panelShadowGroup
-            }
-            if studio.boardsEditable { boards }
         }
+        plainEffects(.panel)
         material
     }
 
-    /// 有哪几块底板。输入码底板只衬在输入码下面，Mac 的输入码显示在光标处，所以只有场景里已经有时才列出
-    private var boards: some View {
-        fold(String(localized: "背景层"), studio.boardsSummary) {
-            board(.panel)
-            board(.item)
-            if studio.hasBoard(.header) { board(.header) }
-        }
-    }
-
-    private func board(_ s: SceneSlot) -> some View {
-        Toggle(isOn: Binding(get: { studio.hasBoard(s) }, set: { studio.setBoard(s, $0) })) {
-            Text(SceneStudio.title(s))
-            if s == .item { Text("布局会切换为独立卡片。") }
-        }
+    /// 每个候选都有底板
+    private var cards: Bool {
+        let own = studio.layoutTemplate
+        return (own.isEmpty ? store.appearance.renderTemplate : own) == SceneStudio.cardGrid
     }
 
     @ViewBuilder
     private var highlight: some View {
         Section {
-            colorRow(String(localized: "背景颜色"), hex: \.highlightBackgroundHex)
+            if !studio.hasMaterial { colorRow(String(localized: "背景颜色"), hex: \.highlightBackgroundHex) }
             ownRow(String(localized: "高度"), \.highlightHeight, AppearanceSettings.highlightHeightRange) { $0.itemHeight }
             ownRow(String(localized: "圆角半径"), \.highlightCornerRadius, AppearanceSettings.ownSpacingRange) { $0.cornerRadius }
-            if sceneOff {
-                gradientGroup(\.highlightBackgroundHex, end: \.highlightGradientEndHex, angle: \.highlightGradientAngle, default: 0)
-                highlightBorderGroup
-                highlightShadowGroup
-            }
+            if cards { note("所有候选卡片使用相同的圆角。") }
         }
+        plainEffects(.highlight)
         material
-        selectTransitionGroup
-    }
-
-    private func text(_ color: WritableKeyPath<AppearanceSettings, String>, highlighted: Bool) -> some View {
-        Group {
-            Section {
-                colorRow(String(localized: "颜色"), hex: color)
-                if highlighted {
-                    ownRow(String(localized: "字号"), \.highlightFontSize, AppearanceSettings.ownSizeRange, step: 0.5) { $0.fontSize }
-                    // 显示实际用的字重（跟随时按“加粗”展开），一拖就成了单独的值；旧开关同步为“是否 ≥ 600”
-                    weightRow(\.highlightWeight) { $0.highlightFontWeight = $1; $0.boldHighlight = $1 >= 600 }
-                } else {
-                    weightRow(\.fontWeight) { $0.fontWeight = $1 }
-                }
-            }
-            TextGlowRows(studio: studio, store: store, highlighted: highlighted)
-            Section("全部候选") {
-                fontPicker
-                valueRow(String(localized: "候选字号"), \.fontSize, range: 12...24, step: 0.5)
-            }
-        }
-    }
-
-    private func weightRow(_ get: KeyPath<AppearanceSettings, Double>,
-                           _ set: @escaping (inout AppearanceSettings, Double) -> Void) -> some View {
-        sliderRow(title: String(localized: "字重"),
-                  value: Binding(get: { store.appearance[keyPath: get] }, set: { v in store.updateAppearance { set(&$0, v) } }),
-                  range: 100...900, step: 50, unit: "")
-    }
-
-    private var label: some View {
-        Section {
-            OwnFont(store: store, keyPath: \.labelFontFamily, follow: "跟随候选文字")
-            valueRow(String(localized: "字号"), \.labelFontSize, range: 9...18, step: 0.5)
-            weightRow(\.labelWeight) { $0.labelFontWeight = $1 }
-            colorRow(String(localized: "颜色"), hex: \.labelColorHex)
-            selectedColor(\.highlightLabelColorHex)
-        }
-    }
-
-    private var comment: some View {
-        Section {
-            Toggle("显示", isOn: Binding(get: { options.showCommentText },
-                                         set: { v in store.updateAppearance { $0.showCommentText = v } }))
-            Group {
-                OwnFont(store: store, keyPath: \.commentFontFamily, follow: "跟随候选文字")
-                ownRow(String(localized: "字号"), \.commentFontSize, AppearanceSettings.ownSizeRange, step: 0.5) { $0.labelFontSize }
-                ownRow(String(localized: "字重"), \.commentFontWeight, 100...900, step: 50, unit: "") { $0.labelWeight }
-                colorRow(String(localized: "颜色"), hex: \.commentColorHex)
-                selectedColor(\.highlightCommentColorHex)
-            }
-            .disabled(!options.showCommentText)
-        }
-    }
-
-    /// AI 标记（◈、❖）
-    private var marker: some View {
-        Section {
-            Toggle("显示", isOn: Binding(get: { options.showModelBadge },
-                                         set: { v in store.updateAppearance { $0.showModelBadge = v } }))
-            Group {
-                sliderRow(title: String(localized: "大小"),
-                          value: Binding(get: { (store.appearance.badgeScale * 100).rounded() },
-                                         set: { v in store.updateAppearance { $0.badgeScale = v / 100 } }),
-                          range: 50...200, step: 5, unit: "%")
-                sliderRow(title: String(localized: "线宽"),
-                          value: Binding(get: { ((store.appearance.badgeStroke ?? 1) * 100).rounded() },
-                                         set: { v in store.updateAppearance { $0.badgeStroke = v == 100 ? nil : v / 100 } }),
-                          range: 50...300, step: 5, unit: "%")
-                if sceneOff {
-                    ownColor(String(localized: "颜色"), \.markerColorHex) { studio.color(\.commentColorHex) }
-                } else if studio.editable {
-                    ColorRow(title: String(localized: "颜色"), hex: studio.markerColor, opacity: false) { studio.setMarkerColor($0) }
-                }
-                selectedColor(\.highlightMarkerColorHex)
-            }
-            .disabled(!options.showModelBadge)
-        } footer: {
-            Text("◈ 表示 AI 模型参与，❖ 表示语法模型参与。")
-        }
-    }
-
-    private var pager: some View {
-        Section {
-            Toggle("显示翻页箭头", isOn: Binding(get: { options.showPagination },
-                                                 set: { v in store.updateAppearance { $0.showPagination = v } }))
-            Group {
-                OwnFont(store: store, keyPath: \.pagerFontFamily, follow: "系统默认")
-                valueRow(String(localized: "字号"), \.pagerFontSize, range: AppearanceSettings.pagerSizeRange, step: 0.5)
-                weightRow(\.pagerFontWeight) { $0.pagerFontWeight = $1 }
-                colorRow(String(localized: "颜色"), hex: \.pagerColorHex)
-            }
-            .disabled(!options.showPagination)
-        }
-    }
-
-    /// 从背景颜色渐变到结束颜色，没设结束颜色就是纯色
-    private func gradientGroup(_ from: WritableKeyPath<AppearanceSettings, String>, end: SceneStudio.OwnColorKey,
-                               angle: WritableKeyPath<AppearanceSettings, Double?>, default standard: Double) -> some View {
-        fold(String(localized: "渐变"), store.appearance[keyPath: end] == nil ? "" : String(localized: "已修改")) {
-            ownColor(String(localized: "结束颜色"), end) { studio.color(from) }
-            if store.appearance[keyPath: end] != nil {
-                sliderRow(title: String(localized: "渐变角度"),
-                          value: Binding(get: { let v = store.appearance[keyPath: angle] ?? standard; return v < 0 ? v + 360 : v },
-                                         set: { v in store.updateAppearance { $0[keyPath: angle] = v == standard ? nil : v } }),
-                          range: 0...360, step: 5, unit: "°")
-            }
-        }
-    }
-
-    /// 描边：整圈一样粗，或者四边、四角分别设置
-    private var borderGroup: some View {
-        fold(String(localized: "描边"), studio.borderSummary) {
-            colorRow(String(localized: "描边颜色"), hex: \.borderColorHex)
-            // 旧样式只分四边粗细，这里只让已有的外观还能调
-            if options.borderPerSide, !options.borderSegmented {
-                borderSides
-            } else if !options.borderSegmented {
-                borderRow(String(localized: "粗细"), \.borderWidth)
-            }
-            strokeEditor(studio.stroke(.panel))
-        }
-    }
-
-    private var borderSides: some View {
-        let keys: [(cell: StrokeModel.Cell, key: WritableKeyPath<AppearanceSettings, Double>)] =
-            [(.top, \.borderTop), (.right, \.borderRight), (.bottom, \.borderBottom), (.left, \.borderLeft)]
-        return SideSliders(sides: {
-            let a = store.appearance
-            return keys.map { k in
-                let v = a[keyPath: k.key]
-                return SideSliders.Side(cell: k.cell, title: k.cell.title, on: v > 0,
-                                        value: v > 0 ? "\(NumericField.format(v, step: 0.5)) pt" : String(localized: "不画"))
-            }
-        }) { side in
-            guard let k = keys.first(where: { $0.cell == side.cell }) else { return AnyView(EmptyView()) }
-            return AnyView(borderRow(side.title, k.key))
-        }
-    }
-
-    private var highlightBorderGroup: some View {
-        fold(String(localized: "描边"), studio.highlightBorderSummary) {
-            colorRow(String(localized: "描边颜色"), hex: \.highlightStrokeHex)
-            if !options.highlightBorderSegmented { borderRow(String(localized: "粗细"), \.highlightStrokeWidth) }
-            strokeEditor(studio.stroke(.highlight))
-        }
-    }
-
-    private func strokeEditor(_ model: StrokeModel) -> StrokeEditor {
-        StrokeEditor(model: model) { title, value, range, step, unit in
-            AnyView(sliderRow(title: title, value: value, range: range, step: step, unit: unit))
-        }
-    }
-
-    private func borderRow(_ title: String, _ kp: WritableKeyPath<AppearanceSettings, Double>) -> some View {
-        valueRow(title, kp, range: AppearanceSettings.borderRange, step: 0.5)
-    }
-
-    // MARK: 材质
-
-    @ViewBuilder
-    private var material: some View {
-        if studio.materialShown {
-            Section("材质") {
-                let slots = studio.panelSlotsHere
-                if selected == .panel, slots.count > 1 {
-                    Picker("编辑对象", selection: Binding(get: { studio.slot }, set: { studio.slot = $0 })) {
-                        ForEach(slots, id: \.self) { Text(SceneStudio.title($0)).tag($0) }
-                    }
-                }
-                MaterialPicker(studio: studio)
-                if studio.hasMaterial {
-                    if studio.needsLight {
-                        HStack {
-                            note("没有灯光，看不出质感。")
-                            Spacer()
-                            Button("添加主灯") { studio.addMainLight() }.controlSize(.small)
-                        }
-                    }
-                    if studio.hasOwnColor {
-                        ColorRow(title: String(localized: "颜色"), hex: studio.materialColor, opacity: false) { studio.setMaterialColor($0) }
-                    }
-                    materialRow(String(localized: "不透明度"), .opacity, 0...100, unit: "%")
-                    surfaceGroup
-                    textureGroup
-                    shapeGroup
-                    outlineGroup
-                }
-            }
-            .disabled(!studio.materialEditable)
-        }
-    }
-
-    private var surfaceGroup: some View {
-        fold(String(localized: "质感")) {
-            materialRow(String(localized: "光滑度"), .smooth, 0...100, unit: "%")
-            materialRow(String(localized: "厚度"), .thickness, 0...20, step: 0.5, unit: "pt")
-            materialRow(String(localized: "颗粒"), .grain, 0...100, unit: "%")
-            materialRow(String(localized: "金属度"), .metal, 0...100, unit: "%")
-            materialRow(String(localized: "反光"), .reflect, 0...100, unit: "%")
-            if studio.needsPartLight { note("没有自带灯，请给光环或模型开启自带灯。") }
-            materialRow(String(localized: "自发光"), .glow, 0...300, step: 5, unit: "%")
-            if let glowColor = studio.glowColor {
-                ColorRow(title: String(localized: "自发光颜色"), hex: glowColor, opacity: false) { studio.setGlowColor($0) }
-            }
-        }
-    }
-
-    private var textureGroup: some View {
-        fold(String(localized: "渐变与纹理"), studio.textureSummary) {
-            if studio.canGradient {
-                Toggle("渐变", isOn: Binding(get: { studio.gradientEnabled }, set: { studio.gradientEnabled = $0 }))
-                if let end = studio.gradient?.color {
-                    ColorRow(title: String(localized: "结束颜色"), hex: end, opacity: false) { studio.setGradientColor($0) }
-                    materialRow(String(localized: "渐变角度"), .gradientAngle, 0...360, step: 5, unit: "°")
-                }
-            }
-            Toggle("点阵纹理", isOn: Binding(get: { studio.hasDots }, set: { studio.hasDots = $0 }))
-            if studio.hasDots {
-                materialRow(String(localized: "圆点间距"), .dotSpacing, 4...64, unit: "pt")
-                materialRow(String(localized: "圆点半径"), .dotRadius, 0.25...4, step: 0.25, unit: "pt")
-                materialRow(String(localized: "圆点强度"), .dotStrength, 0...100, unit: "%")
-            }
-        }
-    }
-
-    private var shapeGroup: some View {
-        fold(String(localized: "形状与投影")) {
-            Toggle("切角", isOn: Binding(get: { studio.chamfer }, set: { studio.chamfer = $0 }))
-            materialRow(String(localized: "投影"), .elevation, 0...24, step: 0.5, unit: "pt")
-            if studio.canLift { materialRow(String(localized: "抬升"), .lift, 0...12, step: 0.5, unit: "pt") }
-        }
-    }
-
-    private var outlineGroup: some View {
-        fold(String(localized: "描边"), studio.outlineSummary) {
-            let stroke = studio.sceneStroke
-            if !stroke.parts.segmented { materialRow(String(localized: "粗细"), .outlineWidth, 0...8, step: 0.25, unit: "pt") }
-            strokeEditor(stroke)
-            if let outline = studio.outline {
-                ColorRow(title: String(localized: "起始颜色"), hex: outline.from, opacity: false) { studio.setOutlineColor(end: false, $0) }
-                let middle = studio.outlineMiddle
-                ForEach(middle.indices, id: \.self) { i in
-                    ColorRow(title: i == 0 ? String(localized: "中间色标") : String(localized: "中间色标 \(i + 1)"), hex: middle[i], opacity: false) {
-                        studio.setOutlineMiddle(at: i, $0)
-                    }
-                }
-                ColorRow(title: String(localized: "结束颜色"), hex: outline.to, opacity: false) { studio.setOutlineColor(end: true, $0) }
-                HStack(spacing: 6) {
-                    Spacer()
-                    Button("添加色标") { studio.addOutlineMiddle() }.disabled(!studio.canAddOutlineMiddle)
-                    Button("移除色标") { studio.removeOutlineMiddle() }.disabled(middle.isEmpty)
-                }
-                .controlSize(.small)
-                materialRow(String(localized: "不透明度"), .outlineOpacity, 0...100, unit: "%")
-                materialRow(String(localized: "泛光"), .outlineBloom, 0...400, step: 5, unit: "%")
-                if studio.outlineCanFlow {
-                    materialRow(String(localized: "渐变角度"), .outlineAngle, 0...360, step: 5, unit: "°")
-                    materialRow(String(localized: "流动速度"), .outlineSpeed, -180...180, step: 5, unit: "°/s")
-                }
-            }
-        }
-    }
-
-    private func materialRow(_ title: String, _ f: SceneStudio.MaterialField, _ range: ClosedRange<Double>, step: Double = 1,
-                             unit: String) -> some View {
-        sliderRow(title: title, value: Binding(get: { studio.value(f) }, set: { studio.set(f, $0) }), range: range, step: step, unit: unit)
     }
 
     // MARK: 个性装饰
@@ -542,7 +240,7 @@ struct AppearanceForm: View {
             Toggle("启用装饰", isOn: Binding(get: { options.decorationsEnabled }, set: { studio.setShown(.decor, $0) }))
                 .disabled(store.skinBusy)
         } footer: {
-            Text("只显示或隐藏图片，配色和场景不变，图片和参数都会保留。")
+            Text("仅控制图片的显示状态。配色、场景、图片及其参数均会保留。")
         }
     }
 
@@ -573,29 +271,6 @@ struct AppearanceForm: View {
 
     func colorRow(_ title: String, hex keyPath: WritableKeyPath<AppearanceSettings, String>) -> some View {
         AppearanceColor(studio: studio, title: title, keyPath: keyPath)
-    }
-}
-
-/// 属性栏里可折叠的一组细节，默认收起。换选别的元素再回来，展开与否保持不变
-private struct FoldGroup<Rows: View>: View {
-    let studio: SceneStudio
-    let title: String
-    let summary: String
-    @ViewBuilder let rows: () -> Rows
-
-    var body: some View {
-        let open = studio.openGroups.contains(title)
-        DisclosureGroup(isExpanded: Binding(get: { open }, set: { studio.setOpen(title, $0) })) {
-            rows()
-        } label: {
-            HStack(spacing: 8) {
-                Text(title)
-                Spacer(minLength: 8)
-                Text(summary).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { withAnimation(.easeInOut(duration: 0.18)) { studio.setOpen(title, !open) } }
-        }
     }
 }
 
@@ -687,66 +362,6 @@ private struct OwnColorRow: View {
     var body: some View {
         let hex = studio.ownColor(keyPath) ?? follow()
         ColorRow(title: title, hex: hex, opacity: true) { studio.setOwnColor(keyPath, $0, shown: hex) }
-    }
-}
-
-/// 可以单独选的字体，第一项是不单独选
-private struct OwnFont: View {
-    @ObservedObject var store: SettingsStore
-    let keyPath: WritableKeyPath<AppearanceSettings, String?>
-    let follow: LocalizedStringKey
-
-    var body: some View {
-        let now = store.appearance[keyPath: keyPath] ?? ""
-        Picker("字体", selection: Binding(get: { now }, set: { v in store.updateAppearance { $0[keyPath: keyPath] = v.isEmpty ? nil : v } })) {
-            Text(follow).tag("")
-            ForEach(store.availableFonts, id: \.self) { Text($0).tag($0) }
-            if !now.isEmpty, !store.availableFonts.contains(now) { Text(now).tag(now) }
-        }
-    }
-}
-
-/// 选中元素这一页全部回到默认或跟随
-private struct OwnReset: View {
-    @ObservedObject var store: SettingsStore
-    let target: CanvasTarget
-    let sceneOff: Bool
-
-    var body: some View {
-        if reset(store.appearance) != store.appearance {
-            Section {
-                Button("全部重置") { store.updateAppearance { $0 = reset($0) } }
-            }
-        }
-    }
-
-    /// 背景颜色没有默认值可回，保留。使用场景时描边和阴影由场景决定，不动
-    private func reset(_ a: AppearanceSettings) -> AppearanceSettings {
-        var s = a
-        for k in target.ownNumbers { s[keyPath: k] = nil }
-        for k in target.ownStrings { s[keyPath: k] = nil }
-        let d = AppearanceSettings()
-        if target == .panel { s.cornerRadius = d.cornerRadius }
-        guard sceneOff else { return s }
-        if target == .panel {
-            s.glassSheen = nil
-            s.borderColorHex = d.borderColorHex; s.borderPerSide = false
-            for k in [\AppearanceSettings.borderWidth, \.borderTop, \.borderRight, \.borderBottom, \.borderLeft] { s[keyPath: k] = 0 }
-            s.borderSegmented = nil; s.borderRoundCaps = nil
-            for k in [\AppearanceSettings.borderCornerTopLeft, \.borderCornerTopRight, \.borderCornerBottomRight, \.borderCornerBottomLeft,
-                      \.borderSpanTop, \.borderSpanRight, \.borderSpanBottom, \.borderSpanLeft] { s[keyPath: k] = nil }
-            s.shadowMode = d.shadowMode; s.shadowColorHex = d.shadowColorHex; s.shadowRadius = d.shadowRadius; s.shadowSpread = d.shadowSpread
-            s.shadowOffsetX = d.shadowOffsetX; s.shadowOffsetY = d.shadowOffsetY
-        } else if target == .highlight {
-            s.highlightBorderColorHex = nil; s.highlightBorderSegmented = nil; s.highlightBorderRoundCaps = nil
-            for k in [\AppearanceSettings.highlightBorderWidth, \.highlightBorderTop, \.highlightBorderRight, \.highlightBorderBottom, \.highlightBorderLeft,
-                      \.highlightBorderCornerTopLeft, \.highlightBorderCornerTopRight, \.highlightBorderCornerBottomRight, \.highlightBorderCornerBottomLeft,
-                      \.highlightBorderSpanTop, \.highlightBorderSpanRight, \.highlightBorderSpanBottom, \.highlightBorderSpanLeft] { s[keyPath: k] = nil }
-            s.highlightShadow = d.highlightShadow; s.highlightShadowColorHex = d.highlightShadowColorHex
-            s.highlightShadowRadius = d.highlightShadowRadius; s.highlightShadowSpread = d.highlightShadowSpread
-            s.highlightShadowOffsetX = d.highlightShadowOffsetX; s.highlightShadowOffsetY = d.highlightShadowOffsetY
-        }
-        return s
     }
 }
 

@@ -77,20 +77,44 @@ bool SetLayoutNumber(Value& root, std::string_view key, double value) {
   return true;
 }
 
+void UpgradeSlots(Value& root) {
+  Value* slots = FindObject(root, "slots");
+  if (slots == nullptr) return;
+  bool held = false;
+  if (Value* base = FindObject(*slots, "base")) {
+    const double h = NumberOf(base, "height", 6);
+    const bool caps = FlagOf(base, "caps");
+    if (base->Find("sides") == nullptr) Set(*base, "sides", Numbers({h, caps ? h : 0, h, caps ? h : 0}));
+    if (caps && base->Find("pager") == nullptr) Set(*base, "pager", Bool(true));
+    Remove(*base, "height");
+    Remove(*base, "caps");
+    held = FlagOf(base, "pager");
+  }
+  if (Value* item = FindObject(*slots, "item"); item != nullptr && item->Find("pager") != nullptr) {
+    const bool card = FlagOf(item, "pager");
+    Remove(*item, "pager");
+    if (card && !held && slots->Find("pager") == nullptr) {
+      const Value same = *item;
+      Set(*slots, "pager", same);
+    }
+  }
+}
+
 bool NeedsRecentScene(const Value& root) {
   if (root.Find("frost") != nullptr || root.Find("layout") != nullptr || root.Find("pixel") != nullptr ||
       root.Find("transitions") != nullptr) return true;
   if (const Value* materials = FindObject(&root, "materials")) {
     for (const auto& [_, m] : materials->object) {
-      if (m.Is(Value::Kind::kObject) && m.Find("reflect") != nullptr) return true;
+      if (m.Is(Value::Kind::kObject) && (m.Find("reflect") != nullptr || m.Find("lit") != nullptr || !StringOf(FindObject(&m, "dots"), "shape").empty() || !StringOf(FindObject(&m, "dots"), "color").empty())) return true;
     }
   }
   if (const Value* slots = FindObject(&root, "slots")) {
+    if (slots->Find("base") != nullptr || slots->Find("pager") != nullptr || FlagOf(FindObject(slots, "item"), "pager")) return true;
     for (const auto& [_, s] : slots->object) {
-      if (const Value* line = FindObject(&s, "outline"); line != nullptr && line->Find("bloom") != nullptr) return true;
+      if (const Value* line = FindObject(&s, "outline"); line != nullptr && (line->Find("bloom") != nullptr || line->Find("align") != nullptr)) return true;
     }
   }
-  return AnyPartHas(root, "models", {"light", "shadow", "gem", "bloom"}) ||
+  return AnyPartHas(root, "models", {"light", "shadow", "gem", "bloom", "lit"}) ||
          AnyPartHas(root, "rings", {"light", "shadow", "bloom", "depth"});
 }
 
@@ -193,8 +217,11 @@ void CleanupSelect(Value& root) {
         Remove(*sel, "pulse");
       }
     }
+    if (Value* q = FindObject(*sel, "tremor")) {
+      if (NumberOf(q, "amount", 0) <= 0 && NumberOf(q, "flicker", 0) <= 0) Remove(*sel, "tremor");
+    }
     const std::string style = StringOf(sel, "style", "jump");
-    if (style == "jump" && FindObject(*sel, "pulse") == nullptr) {
+    if (style == "jump" && FindObject(*sel, "pulse") == nullptr && FindObject(*sel, "tremor") == nullptr) {
       Remove(*tr, "select");
     }
   }
@@ -224,6 +251,9 @@ Value TransitionsView(const Value& root) {
       {"rise", Number(NumberOf(sel, "rise", 0.05))},
       {"fade", Number(NumberOf(sel, "fade", 0.35))},
       {"pulse", std::move(pulse)},
+      {"tremor", Object({{"amount", Number(NumberOf(FindObject(sel, "tremor"), "amount", 0))},
+                         {"flicker", Number(NumberOf(FindObject(sel, "tremor"), "flicker", 0))},
+                         {"rate", Number(NumberOf(FindObject(sel, "tremor"), "rate", 8))}})},
   });
   return Object({{"select", std::move(select)}});
 }
@@ -260,6 +290,54 @@ bool SetSelectNumber(Value& root, std::string_view key, double value) {
     return false;
   }
   Set(EnsureSelect(root), key, Number(RoundHundredths(std::clamp(value, lo, hi))));
+  return true;
+}
+
+bool SetSelectTremor(Value& root, std::string_view key, double value) {
+  if (!std::isfinite(value)) return false;
+  double lo = 0.0, hi = 1.0;
+  if (key == "amount") hi = 4.0;
+  else if (key == "rate") lo = 0.5, hi = 20.0;
+  else if (key != "flicker") return false;
+  Value& sel = EnsureSelect(root);
+  Value* q = FindObject(sel, "tremor");
+  if (q == nullptr) q = &Set(sel, "tremor", Object());
+  Set(*q, key, Number(RoundHundredths(std::clamp(value, lo, hi))));
+  CleanupSelect(root);
+  return true;
+}
+
+// 默认受光，只在关掉时写出来
+bool SetLit(Value& target, bool on) {
+  if (on) Remove(target, "lit");
+  else Set(target, "lit", Bool(false));
+  return true;
+}
+
+// 纹理：none、dot、square、hex。圆点和网线换来换去时，粗细和间距各用各的默认值
+bool SetTexture(Value& material, std::string_view shape) {
+  if (shape == "none") {
+    Remove(material, "dots");
+    return true;
+  }
+  if (shape != "dot" && shape != "square" && shape != "hex") return false;
+  const Value* old = FindObject(material, "dots");
+  const std::string was = old == nullptr ? "none" : StringOf(old, "shape", "dot");
+  if (was == shape) return true;
+  if (shape == "dot") Set(material, "dots", Object({{"spacing", Number(12)}, {"radius", Number(1)}, {"strength", Number(0.15)}}));
+  else if (was == "none" || was == "dot") Set(material, "dots", Object({{"shape", String(shape)}, {"layer", String("front")}, {"spacing", Number(5)}, {"radius", Number(0.25)}, {"strength", Number(0.5)}}));
+  else Set(*FindObject(material, "dots"), "shape", String(shape));
+  return true;
+}
+
+// 网画在文字后面（提亮）还是前面（遮光）。两种的强弱不是一回事，换的时候各用各的默认值
+bool SetTextureLayer(Value& material, std::string_view layer) {
+  Value* d = FindObject(material, "dots");
+  if ((layer != "front" && layer != "back") || d == nullptr || StringOf(d, "shape", "dot") == "dot") return false;
+  if (StringOf(d, "layer", "back") == layer) return true;
+  if (layer == "front") Set(*d, "layer", String("front"));
+  else Remove(*d, "layer");
+  Set(*d, "strength", Number(layer == "front" ? 0.5 : 0.15));
   return true;
 }
 
@@ -319,5 +397,42 @@ bool SetPourNumber(Value& root, std::string_view key, double value) {
   }
   return false;
 }
+
+namespace {
+
+// 效果的名字，存在底板（slot）还是材质里、哪个键，加上时的初值（0 的由别处写）
+struct Effect { const char* name; bool slot; const char* key; double start; };
+constexpr Effect kEffects[] = {{"glow", false, "emission", 0}, {"gradient", false, "gradient", 0}, {"texture", false, "dots", 0}, {"reflect", false, "reflect", 0.3},
+                               {"outline", true, "outline", 0}, {"shadow", true, "elevation", 4}, {"lift", true, "lift", 2}};
+
+const Effect* FindEffect(std::string_view name) {
+  for (const Effect& e : kEffects) if (name == e.name) return &e;
+  return nullptr;
+}
+
+}  // namespace
+
+bool HasEffect(const Value* slot, const Value* material, std::string_view name) {
+  const Effect* e = FindEffect(name);
+  const Value* owner = e == nullptr ? nullptr : e->slot ? slot : material;
+  return owner != nullptr && owner->Find(e->key) != nullptr;
+}
+
+Value EffectsOf(const Value* slot, const Value* material) {
+  Value out = Array();
+  for (const Effect& e : kEffects) if (HasEffect(slot, material, e.name)) out.array.push_back(String(e.name));
+  return out;
+}
+
+bool SetPlainEffect(Value& slot, Value& material, std::string_view name, bool on) {
+  const Effect* e = FindEffect(name);
+  if (e == nullptr) return false;
+  if (!on) Remove(e->slot ? slot : material, e->key);
+  else if (name == "texture") return SetTexture(material, "dot");
+  else if (e->start > 0) Set(e->slot ? slot : material, e->key, Number(e->start));
+  return true;
+}
+
+bool Keeps(const Value& op, const Value& target, std::string_view key) { return FlagOf(&op, "keep") && target.Find(key) != nullptr; }
 
 }  // namespace suzu::appearance

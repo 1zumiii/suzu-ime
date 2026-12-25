@@ -59,13 +59,16 @@ extension SceneStudio {
         var out: [StructureItem] = [
             .init(target: .overall, name: String(localized: "候选框"), symbol: "macwindow", isGroup: true),
             .init(target: .panel, name: String(localized: "背景"), symbol: "rectangle"),
-            .init(target: .highlight, name: String(localized: "选中项"), symbol: "rectangle.fill"),
-            .init(target: .text, name: String(localized: "候选文字"), symbol: "character"),
-            .init(target: .highlightText, name: String(localized: "选中文字"), symbol: "character.textbox"),
+            .init(target: ([.base, .frame].contains(selected) ? border : borderInUse) == .image ? .frame : .base, name: String(localized: "边框"), symbol: "square.dashed"),
+            .init(target: .item, name: String(localized: "候选词"), symbol: "character.textbox", isGroup: true),
+            .init(target: itemActive ? .highlight : .card, name: String(localized: "底板"), symbol: "rectangle.fill"),
+            .init(target: itemActive ? .highlightText : .text, name: String(localized: "候选文字"), symbol: "character"),
             .init(target: .label, name: String(localized: "序号"), symbol: "list.number"),
             .init(target: .comment, name: String(localized: "注释"), symbol: "text.bubble", shown: a.showCommentText),
             .init(target: .marker, name: String(localized: "AI 标记"), symbol: "diamond", shown: a.showModelBadge),
-            .init(target: .pager, name: String(localized: "翻页箭头"), symbol: "chevron.left.chevron.right", shown: a.showPagination),
+            .init(target: .pages, name: String(localized: "翻页"), symbol: "chevron.left.chevron.right", isGroup: true, shown: a.showPagination),
+            .init(target: .pagerPlate, name: String(localized: "底板"), symbol: "rectangle.fill"),
+            .init(target: .pager, name: String(localized: "箭头"), symbol: "chevron.right"),
             .init(target: .scene, name: String(localized: "场景"), symbol: "light.max", isGroup: true, detail: sceneTitle),
         ]
         if sceneActive, let scene {
@@ -76,13 +79,11 @@ extension SceneStudio {
                              detail: name.hasPrefix(p.kind.title) ? "" : p.kind.title)
             }
         }
-        let frameSet = a.frameMode == SkinFrameMode.pieces.rawValue ? !a.framePieces.isEmpty : !a.frameImage.isEmpty
         func state(_ set: Bool) -> String { set ? String(localized: "已设置") : String(localized: "未设置") }
         out += [
             .init(target: .decor, name: String(localized: "装饰"), symbol: "sparkles", isGroup: true, shown: a.decorationsEnabled),
             .init(target: .background, name: String(localized: "背景图片"), symbol: "photo", detail: state(!a.backgroundImage.isEmpty)),
             .init(target: .widget, name: String(localized: "挂件"), symbol: "pawprint", detail: state(!a.widgetSource.isEmpty)),
-            .init(target: .frame, name: String(localized: "边框贴图"), symbol: "square.dashed", detail: state(frameSet)),
         ]
         return out
     }
@@ -147,7 +148,7 @@ extension SceneStudio {
         switch target {
         case .comment: store.updateAppearance { $0.showCommentText = shown }
         case .marker: store.updateAppearance { $0.showModelBadge = shown }
-        case .pager: store.updateAppearance { $0.showPagination = shown }
+        case .pages: store.updateAppearance { $0.showPagination = shown }
         case .decor: store.setDecorationsEnabled(shown)
         case .part(let p): setShown(p, shown)
         default: break
@@ -185,7 +186,8 @@ extension SceneStudio {
             }
             let slots: [(SceneSlot, String, CanvasTarget)] = [
                 (.selected, String(localized: "选中项描边"), .highlight), (.panel, String(localized: "背景描边"), .panel),
-                (.item, String(localized: "候选卡片描边"), .panel), (.header, String(localized: "拼音串背景描边"), .panel),
+                (.item, String(localized: "候选卡片描边"), .card), (.header, String(localized: "拼音串背景描边"), .panel),
+                (.base, String(localized: "边框描边"), .base), (.pager, String(localized: "翻页底板描边"), .pagerPlate),
             ]
             for (s, name, target) in slots {
                 guard scene.outlineColors(s) != nil else { continue }

@@ -35,6 +35,15 @@ struct SceneSelectPulse {
   bool Active() const noexcept { return outline_bloom > 0.0f || glow > 0.0f || scale > 0.0f; }
 };
 
+// 选中的候选静止时的微颤，像不太稳的灯丝。时强时弱，按时间算出，同一时刻总是同一个样子
+struct SceneTremor {
+  float amount = 0.0f;   // 位移（dp）[0, 4]，落在整像素上，文字不发虚
+  float flicker = 0.0f;  // 忽明忽暗的幅度 [0, 1]
+  float rate = 8.0f;     // 每秒大约颤几下
+
+  bool Active() const noexcept { return amount > 0.0f || flicker > 0.0f; }
+};
+
 struct SceneSelectTransition {
   SceneSelectStyle style = SceneSelectStyle::kJump;
   float duration = 0.18f;   // 滑动时长（秒）
@@ -43,8 +52,12 @@ struct SceneSelectTransition {
   float fade = 0.35f;       // 原地残辉时长（秒）
   float snap_after = 0.6f;  // 过渡进行中卡住超过此秒数直接到位
   SceneSelectPulse pulse{};
+  SceneTremor tremor{};
+  bool behind_mesh = false;  // 有网挡在文字前面，由主题的材质决定
 
-  bool Active() const noexcept { return style != SceneSelectStyle::kJump || pulse.Active(); }
+  bool Active() const noexcept { return TakesText() || pulse.Active(); }
+  // 文字要交给场景画
+  bool TakesText() const noexcept { return style != SceneSelectStyle::kJump || tremor.Active() || behind_mesh; }
 };
 
 struct SceneTransitions {
@@ -58,6 +71,7 @@ struct SceneTextSpot {
   RectF rect{};       // 场景画布坐标（已含 origin_x / origin_y）
   float corner = 0.0f;
   float weight = 0.0f;  // [0, 1]
+  int dx = 0, dy = 0;   // 里面的文字跟着挪多少像素
 };
 
 struct SceneTextSlide {
@@ -116,6 +130,12 @@ class SceneMotionState {
   bool pulse_active_ = false;
   float pulse_progress_ = 1.0f;
 };
+
+// 某一时刻的微颤：x、y 在 [-1, 1]，level 是明暗的倍数
+struct TremorPose {
+  float x = 0.0f, y = 0.0f, level = 1.0f;
+};
+TremorPose TremorAt(const SceneTremor& tremor, double seconds) noexcept;
 
 // 从主题 JSON 根节点读取 transitions（未写时保持默认，返回 true）
 bool LoadSceneTransitions(const json::Value& root, SceneTransitions& out, std::string& error);

@@ -132,6 +132,7 @@ enum class HitKind : uint8_t {
   kAiBadge = 8,
   kPager = 9,
   kMarker = 10,  // AI 标记（方案自定义的字符也算）
+  kCard = 11,    // 没有选中的候选的底板
 };
 
 struct HitRegion {

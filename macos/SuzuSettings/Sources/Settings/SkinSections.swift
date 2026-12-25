@@ -130,13 +130,13 @@ extension AppearanceForm {
                     set: { v in store.updateAppearance { $0.widgetFlipped = v } }
                 ))
                 sliderRow(
-                    title: String(localized: "X 偏移"),
+                    title: String(localized: "X 轴偏移"),
                     value: Binding(get: { store.appearance.widgetX },
                                    set: { v in store.updateAppearance { $0.widgetX = v } }),
                     range: AppearanceSettings.widgetXRange, step: 1, unit: "pt"
                 )
                 sliderRow(
-                    title: String(localized: "Y 偏移"),
+                    title: String(localized: "Y 轴偏移"),
                     value: Binding(get: { store.appearance.widgetY },
                                    set: { v in store.updateAppearance { $0.widgetY = v } }),
                     range: AppearanceSettings.widgetYRange, step: 1, unit: "pt"

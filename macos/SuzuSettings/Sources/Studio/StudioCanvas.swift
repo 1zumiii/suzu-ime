@@ -26,6 +26,7 @@ struct StudioCanvas: NSViewRepresentable {
     let draft: Data?
     let selected: CanvasTarget
     let highlighted: Int
+    let states: [Bool]
 
     func makeNSView(context: Context) -> StudioCanvasView {
         let v = StudioCanvasView(store: store, studio: studio, state: state)
@@ -61,7 +62,7 @@ final class StudioCanvasView: NSView {
     private var origin = CGPoint.zero            // 候选框左上角在画布上的位置，y 向下
     private var regions: [CanvasRegion] = []     // 引擎给的原样
     private var shown: [CanvasRegion] = []       // 画布外的灯光标记挪到边上之后的
-    private var hover: CanvasTarget?
+    private var hover: (target: CanvasTarget, state: Bool?)?
     private var applied: (appearance: AppearanceSettings, draft: Data?, decorations: CandidateSurface.Decorations)?
     private var previewHighlighted = 0
 
@@ -150,8 +151,11 @@ final class StudioCanvasView: NSView {
                               half: CGSize(width: CGFloat(q.half_w) * k, height: CGFloat(q.half_h) * k), tilt: Double(q.tilt),
                               stroke: Double(q.stroke) * k, sparse: studio.isSparse(id), anchor: surface.scaled(q.anchor))
         }
+        // 场景里没有卡片时，点候选的空白处仍然算点到背景
+        let native = surface.hitRegions().compactMap { r in CanvasTarget(native: r.kind).map { CanvasRegion(target: $0, rect: r.rect) } }
+            .filter { $0.target != .card || studio.hasBoard(.item) }
         regions = CanvasHit.compose(
-            native: surface.hitRegions().compactMap { r in CanvasTarget(native: r.kind).map { CanvasRegion(target: $0, rect: r.rect) } },
+            native: native + studio.frameBars(in: box).map { CanvasRegion(target: .base, rect: $0) },
             box: box, background: d.background != nil && !p.usesScene,
             frames: d.frame.map { down(style.rect($0.key, image: $0.value, box: boxRect)) },
             widget: d.widget.map { down(SkinImages.widgetFrame(box: boxRect, size: SkinImages.widgetSize($0, height: a.widgetSize),
@@ -200,14 +204,16 @@ final class StudioCanvasView: NSView {
                 marks.items.append(.init(rect: toStage(r.rect), kind: .light(AppearanceSettings.nsColor(hex: studio.partColor(r.part!.id), fallback: .white))))
             }
         }
-        func outline(_ target: CanvasTarget, strong: Bool) {
-            for r in shown where r.target == target {
+        // 只框正在调的那种状态
+        func outline(_ target: CanvasTarget, _ state: Bool?, strong: Bool) {
+            for r in shown where r.target == target && (r.state == nil || state == nil || r.state == state) {
                 let tilt = r.part.map { $0.id.kind == .ring ? $0.tilt : 0 } ?? 0
                 marks.items.append(.init(rect: toStage(r.rect), kind: .corners(strong: strong, pad: Self.markPad(target), tilt: tilt)))
             }
         }
-        if let hover, hover != studio.selected { outline(hover, strong: false) }
-        outline(studio.selected, strong: true)
+        let now = studio.nodeState
+        if let hover, hover.target != studio.selected || (hover.state != nil && hover.state != now) { outline(hover.target, hover.state, strong: false) }
+        outline(studio.selected, now, strong: true)
         marks.needsDisplay = true
     }
 
@@ -215,7 +221,7 @@ final class StudioCanvasView: NSView {
     private static func markPad(_ target: CanvasTarget) -> Double {
         switch target {
         case .panel, .background: 7
-        case .highlight: 4
+        case .highlight, .card: 4
         default: 3
         }
     }
@@ -267,6 +273,12 @@ final class StudioCanvasView: NSView {
         drag = Drag(target: target, region: r, grab: CGPoint(x: q.x - base.x, y: q.y - base.y), pin: origin, box: presented.box, click: click)
     }
 
+    /// 点的是哪个候选里的，就看哪个状态
+    private func choose(_ target: CanvasTarget, at p: CGPoint) {
+        studio.select(target)
+        if let on = CanvasHit.state(shown, toCanvas(p), of: target, slop: 3 / viewport.zoom) { studio.nodeState = on }
+    }
+
     fileprivate func press(at p: CGPoint, time: TimeInterval) {
         guard presented != nil, drag == nil, pan == nil else { return }
         window?.makeFirstResponder(marks)            // 从名称框里出来，Delete 等快捷键才会作用在选中的部件上
@@ -278,7 +290,7 @@ final class StudioCanvasView: NSView {
             // 已选中的优先拖，即使上面盖着别的；没有拖动就当作点选，松开时再换
             return beginDrag(studio.selected, at: p, click: next)
         }
-        studio.select(next)
+        choose(next, at: p)
         drawMarks()
         // 垫在后面的光晕比候选框还大，文字占满了候选框：第一下只选中，免得想平移画布却拖走了它
         if !again, canDrag(next), next.offsetKeys == nil, !shown.contains(where: { $0.target == next && $0.part?.behind == true && $0.part?.id.kind == .halo }) {
@@ -324,7 +336,7 @@ final class StudioCanvasView: NSView {
         let click = drag?.click
         drag = nil
         pan = nil
-        if let click { studio.select(click) }
+        if let click { choose(click, at: pressedAt) }
         arrange()
     }
 
@@ -333,10 +345,8 @@ final class StudioCanvasView: NSView {
         guard presented != nil, drag == nil, pan == nil else { return nil }
         window?.makeFirstResponder(marks)
         let all = hits(at: p)
-        if !all.contains(studio.selected) {
-            studio.select(CanvasHit.pick(all, current: studio.selected, again: false))
-            drawMarks()
-        }
+        choose(all.contains(studio.selected) ? studio.selected : CanvasHit.pick(all, current: studio.selected, again: false), at: p)
+        drawMarks()
         let actions = studio.layerActions(studio.selected)
         guard !actions.isEmpty else { return nil }
         let menu = NSMenu()
@@ -370,8 +380,9 @@ final class StudioCanvasView: NSView {
     fileprivate func setHover(_ p: CGPoint?) {
         let next = p.map { hits(at: $0, exact: false)[0] }
         (next == nil || next == .overall ? NSCursor.arrow : next.map(canDrag) == true ? .openHand : .pointingHand).set()
-        guard next != hover else { return }
-        hover = next
+        let state = next.flatMap { t in p.flatMap { CanvasHit.state(shown, toCanvas($0), of: t, slop: 3 / viewport.zoom) } }
+        guard next != hover?.target || state != hover?.state else { return }
+        hover = next.map { ($0, state) }
         drawMarks()
     }
 

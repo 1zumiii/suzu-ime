@@ -21,7 +21,8 @@ struct StudioStage: View {
         ZStack {
             (dark ? Color(white: 0.14) : SyzygyTheme.lightPreviewWell)
             StudioCanvas(store: store, studio: studio, state: canvas, dark: dark, appearance: store.appearance,
-                         draft: studio.draft, selected: studio.selected, highlighted: studio.previewHighlighted)
+                         draft: studio.draft, selected: studio.selected, highlighted: studio.previewHighlighted,
+                         states: [studio.itemActive, studio.pagerDisabled])
                 .opacity(canvas.loading ? 0 : 1)
         }
         .overlay(alignment: .topLeading) {
@@ -59,7 +60,7 @@ struct StudioStage: View {
                     Label("画布背景", systemImage: "circle.lefthalf.filled")
                 }
                 .fixedSize()
-                .help("画布背景，仅影响预览")
+                .help("画布背景（仅影响预览）")
             }
             .padding(10)
         }
@@ -74,7 +75,7 @@ struct StudioStage: View {
         .overlay(alignment: .bottomTrailing) {
             if studio.scene != nil {
                 Button { studio.previewNextCandidate() } label: {
-                    Label("演一遍换选", systemImage: "play.fill")
+                    Label("预览切换动画", systemImage: "play.fill")
                 }
                 .buttonStyle(.borderless)
                 .controlSize(.small)
