@@ -296,6 +296,11 @@ public sealed class SliderRow : UserControl
         set => _reset.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    public bool ResetFollows
+    {
+        set => ResetGlyph.SetFollows(_reset, value);
+    }
+
     public event EventHandler? ResetClick;
 
     /// <summary>单位，例如 px、%、×。</summary>
@@ -326,6 +331,14 @@ public sealed class SliderRow : UserControl
 /// <summary>属性名后面的小重置按钮，只在单独设过时出现。</summary>
 internal static class ResetGlyph
 {
+    /// <summary>重置后会跟着别处变的，提示写清楚。</summary>
+    public static void SetFollows(Button b, bool follows)
+    {
+        string name = follows ? "恢复跟随" : "重置";
+        ToolTipService.SetToolTip(b, name);
+        AutomationProperties.SetName(b, name);
+    }
+
     public static Button Create(Action click)
     {
         var b = new Button
@@ -335,8 +348,7 @@ internal static class ResetGlyph
             VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed,
         };
         b.Click += (_, _) => click();
-        ToolTipService.SetToolTip(b, "重置");
-        AutomationProperties.SetName(b, "重置");
+        SetFollows(b, false);
         return b;
     }
 }

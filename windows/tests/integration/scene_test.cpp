@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -465,6 +466,31 @@ int Run(const fs::path& themes, const fs::path& temp) {
     CHECK(read(2, px, l));
     Dump("toast_frosted_glass", l.width, l.height, px.data());
   }
+  // 发光只加在字的周围，字本身不变；选中的候选用自己的一组。场景接管文字时也一样
+  for (const char* id : {"", "still_glow"}) {
+    WriteText(scenes / "still_glow.json", R"({"version":1,"name":"s","transitions":{"select":{"style":"slide"}},"materials":{"a":{"base":"#101010"},"b":{"base":"#000000"}},
+      "slots":{"panel":{"material":"a"},"selected":{"material":"b"}},"text":{"text":"#FFFFFF","selected":"#FFFFFF"},"ambient":{"intensity":1}})");
+    auto draw = [&](const std::string& more, std::vector<uint8_t>& out) {
+      WriteText(temp / "suzu_appearance.json", std::string(R"({"theme":"dark","scene_theme":")") + id + "\"" + more + "}");
+      CandidateRenderer r(user, cache);
+      return r.Draw(*surface, 80, {144, 0, 3840}, Sample(1)) && read(80, out, l);
+    };
+    std::vector<uint8_t> bare, both;
+    CHECK(draw("", bare) && draw(R"(,"highlight_text_glow_color":"#FF0000","highlight_text_glow_strength":2)", both));
+    CHECK(bare.size() == both.size());
+    int glowing = 0, dimmed = 0, first = 1 << 20, last = -1;
+    for (size_t i = 0; i < both.size(); i += 4) {
+      if (std::memcmp(&bare[i], &both[i], 4) == 0) continue;
+      const int x = static_cast<int>(i / 4 % l.width);
+      first = std::min(first, x), last = std::max(last, x);
+      glowing += both[i + 2] > bare[i + 2] + 40;
+      dimmed += bare[i] > 250 && bare[i + 1] > 250 && both[i + 1] < 230;  // 笔画中间仍是白的
+    }
+    std::printf("glow [%s] red %d dimmed %d x %d..%d of %u\n", id, glowing, dimmed, first, last, l.width);
+    Dump(std::string("glow_") + (*id ? "scene" : "plain"), l.width, l.height, both.data());
+    CHECK(glowing > 200 && dimmed == 0 && last - first < static_cast<int>(l.width) / 3);
+  }
+
   // 换选动画：炼金工坊自己会灌液，另外两套和一套静止的底板配上动效
   {
     auto pump = [&](int ms) {

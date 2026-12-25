@@ -317,8 +317,8 @@ public class AppearanceViewModelTests
         await vm.ActivateAsync(CancellationToken.None);
         string label = vm.DisplayColors.Label;
         vm.SelectedElement = CanvasElement.Pager;
-        ElementField Field(string title) => vm.ElementFields.Single(f => f.Title == title);
-        (object, object, object, object) Look() => (Field("颜色").Get(), Field("字号").Get(), Field("字重").Get(), Field("箭头间距").Get());
+        ElementField Field(string title) => vm.ElementFields.First(f => f.Title == title);
+        (object, object, object, object) Look() => (Field("颜色").Get(), Field("字号").Get(), Field("字重").Get(), Field("间距").Get());
         Assert.Equal((label, 12.0, 400.0, 0.0), Look());
 
         vm.LabelWeight = 600;
@@ -329,7 +329,7 @@ public class AppearanceViewModelTests
         Field("颜色").Set("#FF8800");
         Field("字号").Set(20.0);
         Field("字重").Set(300.0);
-        Field("箭头间距").Set(6.0);
+        Field("间距").Set(6.0);
         await vm.PendingSave;
         Assert.Equal(label, vm.DisplayColors.Label);
         Assert.Equal("#FF8800", vm.PagerDisplayColor);

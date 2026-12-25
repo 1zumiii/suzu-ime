@@ -19,6 +19,7 @@ public sealed partial class AppearanceViewModel
 
     partial void OnSelectedElementChanged(CanvasElement value)
     {
+        if (value is CanvasElement.Text or CanvasElement.HighlightText) ItemActive = value == CanvasElement.HighlightText;
         NotifySelection();
         NotifyScenePart();
     }

@@ -124,6 +124,8 @@ public sealed partial class AppearanceViewModel
         ["font_weight"] = new[] { nameof(TextWeight), nameof(HighlightWeight), nameof(LabelWeight), nameof(PagerWeight) },
         ["highlight_font_weight"] = new[] { nameof(HighlightWeight) },
         ["label_font_weight"] = new[] { nameof(LabelWeight), nameof(PagerWeight) },
+        ["label_color_from"] = new[] { nameof(DisplayColors), nameof(PagerDisplayColor) },
+        ["comment_color_from"] = new[] { nameof(DisplayColors), nameof(SceneMarkerColor) },
         ["color_pager"] = new[] { nameof(PagerDisplayColor) },
         ["pager_font_weight"] = new[] { nameof(PagerWeight) },
         ["decorations_enabled"] = new[] { nameof(DecorationsEnabled), nameof(DecorationLocked), nameof(DecorationEditable) },

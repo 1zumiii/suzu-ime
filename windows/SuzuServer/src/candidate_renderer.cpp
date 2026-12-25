@@ -779,9 +779,72 @@ bool CandidateRenderer::DrawScene(double elapsed) {
   return true;
 }
 
-suzu::render::Rgba CandidateRenderer::InkColor(const suzu::render::DrawCommand& cmd, bool lit) const {
+namespace {
+
+// 三次方框模糊，近似高斯。radii 之和就是向外扩多远
+void BoxBlur(std::vector<float>& a, int w, int h, const std::array<int, 3>& radii) {
+  std::vector<float> line(static_cast<size_t>(std::max(w, h)));
+  const auto run = [&](size_t at, size_t step, int n) {
+    for (const int r : radii) {
+      if (r <= 0) continue;
+      float sum = 0.0f;
+      for (int i = 0; i < std::min(r, n); ++i) sum += a[at + step * i];
+      const float k = 1.0f / static_cast<float>(2 * r + 1);
+      for (int i = 0; i < n; ++i) {
+        if (i + r < n) sum += a[at + step * (i + r)];
+        if (i - r - 1 >= 0) sum -= a[at + step * (i - r - 1)];
+        line[static_cast<size_t>(i)] = sum * k;
+      }
+      for (int i = 0; i < n; ++i) a[at + step * i] = line[static_cast<size_t>(i)];
+    }
+  };
+  for (int y = 0; y < h; ++y) run(static_cast<size_t>(y) * w, 1, w);
+  for (int x = 0; x < w; ++x) run(static_cast<size_t>(x), static_cast<size_t>(w), h);
+}
+
+// 把 text（预乘 BGRA）里的字晕开、染色，叠到 out 上
+void AddGlow(const uint8_t* text, int w, int h, const TextGlow& g, float scale, std::vector<uint8_t>& out) {
+  int x0 = w, y0 = h, x1 = 0, y1 = 0;
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      if (text[(static_cast<size_t>(y) * w + x) * 4 + 3] == 0) continue;
+      x0 = std::min(x0, x), x1 = std::max(x1, x + 1), y0 = std::min(y0, y), y1 = std::max(y1, y + 1);
+    }
+  }
+  if (x0 >= x1) return;
+  // 与 Mac 的 CGContext 阴影一致：模糊半径是标准差的两倍
+  const std::array<int, 3> radii = skin::BoxBlurRadii(g.size * scale * 0.5f);
+  const int pad = radii[0] + radii[1] + radii[2];
+  x0 = std::max(0, x0 - pad), y0 = std::max(0, y0 - pad), x1 = std::min(w, x1 + pad), y1 = std::min(h, y1 + pad);
+  const int bw = x1 - x0, bh = y1 - y0;
+  std::vector<float> a(static_cast<size_t>(bw) * bh);
+  for (int y = 0; y < bh; ++y) {
+    for (int x = 0; x < bw; ++x) a[static_cast<size_t>(y) * bw + x] = text[(static_cast<size_t>(y + y0) * w + x + x0) * 4 + 3] / 255.0f;
+  }
+  BoxBlur(a, bw, bh, radii);
+  const suzu::render::Rgba c = suzu::render::Rgba::FromHexRgba(g.color);
+  const float own = c.a / 255.0f, first = own * std::min(g.strength, 1.0f), more = own * std::max(g.strength - 1.0f, 0.0f);
+  const float rgb[3] = {static_cast<float>(c.b), static_cast<float>(c.g), static_cast<float>(c.r)};
+  for (int y = 0; y < bh; ++y) {
+    for (int x = 0; x < bw; ++x) {
+      const float m = a[static_cast<size_t>(y) * bw + x];
+      if (m < 0.002f) continue;
+      const float k = 1.0f - (1.0f - m * first) * (1.0f - m * more);
+      uint8_t* o = &out[(static_cast<size_t>(y + y0) * w + x + x0) * 4];
+      for (int i = 0; i < 3; ++i) o[i] = static_cast<uint8_t>(std::min(255.0f, rgb[i] * k + o[i] * (1.0f - k) + 0.5f));
+      o[3] = static_cast<uint8_t>(std::min(255.0f, 255.0f * k + o[3] * (1.0f - k) + 0.5f));
+    }
+  }
+}
+
+}  // namespace
+
+suzu::render::Rgba CandidateRenderer::TextColor(const suzu::render::DrawCommand& cmd, Look look) const {
   using suzu::render::TextRole;
   const suzu::render::Palette& p = palette_;
+  if (OwnDisabledPager(cmd)) return suzu::render::Rgba::FromHexRgba(appearance_.disabled_pager_color);
+  if (look == Look::kShown) return cmd.color;
+  const bool lit = look == Look::kWet;
   if (cmd.kind == suzu::render::DrawOpKind::kDrawMarker) {
     // 平时只是一道刻痕，与注释同色，选中才亮
     return lit ? p.hl_marker.value_or(p.marker) : p.comment;
@@ -798,6 +861,74 @@ suzu::render::Rgba CandidateRenderer::InkColor(const suzu::render::DrawCommand& 
   }
 }
 
+bool CandidateRenderer::OwnDisabledPager(const suzu::render::DrawCommand& cmd) const {
+  return appearance_.has_disabled_pager_color && cmd.dim && cmd.kind == suzu::render::DrawOpKind::kDrawText &&
+         cmd.text_role == suzu::render::TextRole::kPager;
+}
+
+const TextGlow* CandidateRenderer::GlowOf(const suzu::render::DrawCommand& cmd, Look look) const {
+  using suzu::render::TextRole;
+  GlowText which;
+  if (cmd.kind == suzu::render::DrawOpKind::kDrawMarker) which = GlowText::kMarker;
+  else if (cmd.kind != suzu::render::DrawOpKind::kDrawText) return nullptr;
+  else if (cmd.text_role == TextRole::kCandidate) which = GlowText::kText;
+  else if (cmd.text_role == TextRole::kLabel) which = GlowText::kLabel;
+  else if (cmd.text_role == TextRole::kComment) which = GlowText::kComment;
+  else if (cmd.text_role == TextRole::kPager) which = GlowText::kPager;
+  else return nullptr;
+  const bool active = which == GlowText::kPager ? cmd.dim : look == Look::kShown ? cmd.selected : look == Look::kWet;
+  const TextGlow& g = appearance_.Glow(which, active);
+  return g.on && g.strength > 0.0f ? &g : nullptr;
+}
+
+float CandidateRenderer::TextTop(const suzu::render::DrawCommand& cmd) const {
+  const float lift = scene_ != nullptr ? suzu::render::SceneTextLift(*scene_, cmd, scale_) : 0.0f;
+  return -static_cast<float>(render_session_.CurrentList().panel_y) - lift;
+}
+
+std::vector<uint8_t> CandidateRenderer::MakeGlow(Look look, int full_w, int full_h) {
+  std::vector<uint8_t> out;
+  if (toast_mode_) return out;
+  const suzu::render::DisplayList& dl = render_session_.CurrentList();
+  std::vector<TextGlow> kinds;  // 设置相同的光一次画完
+  for (const suzu::render::DrawCommand& cmd : dl.commands) {
+    const TextGlow* g = GlowOf(cmd, look);
+    if (g != nullptr && std::find(kinds.begin(), kinds.end(), *g) == kinds.end()) kinds.push_back(*g);
+  }
+  for (const TextGlow& kind : kinds) {
+    ID2D1SolidColorBrush* brush = nullptr;
+    if (FAILED(rt_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), &brush))) return {};
+    rt_->BeginDraw();
+    rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
+    rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    rt_->SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(margin_left_), static_cast<float>(margin_top_)));
+    for (const suzu::render::DrawCommand& cmd : dl.commands) {
+      const TextGlow* g = GlowOf(cmd, look);
+      if (g == nullptr || !(*g == kind)) continue;
+      // 字淡，光也淡
+      DrawTextCommand(cmd, -static_cast<float>(dl.panel_x), TextTop(cmd), {255, 255, 255, TextColor(cmd, look).a}, brush);
+    }
+    const HRESULT hr = rt_->EndDraw();
+    SafeRelease(brush);
+    if (FAILED(hr)) return {};
+    GdiFlush();
+    if (out.empty()) out.assign(static_cast<size_t>(full_w) * full_h * 4, 0);
+    AddGlow(static_cast<const uint8_t*>(bits_), full_w, full_h, kind, scale_, out);
+  }
+  return out;
+}
+
+void CandidateRenderer::DrawGlow(const std::vector<uint8_t>& pixels, int full_w, int full_h) {
+  if (pixels.empty()) return;
+  ID2D1Bitmap* bitmap = nullptr;
+  if (FAILED(rt_->CreateBitmap(D2D1::SizeU(full_w, full_h), pixels.data(), full_w * 4,
+                               D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)),
+                               &bitmap))) return;
+  const float x = -static_cast<float>(margin_left_), y = -static_cast<float>(margin_top_);
+  rt_->DrawBitmap(bitmap, D2D1::RectF(x, y, x + full_w, y + full_h), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+  bitmap->Release();
+}
+
 void CandidateRenderer::DrawTextCommand(const suzu::render::DrawCommand& cmd, float ox, float oy,
                                         suzu::render::Rgba color, ID2D1SolidColorBrush* brush) {
   const bool marker = cmd.kind == suzu::render::DrawOpKind::kDrawMarker;
@@ -810,7 +941,7 @@ void CandidateRenderer::DrawTextCommand(const suzu::render::DrawCommand& cmd, fl
                                               marker ? suzu::render::TextRole::kComment : cmd.text_role,
                                               cmd.font_size_px, cmd.font_weight);
   if (cl == nullptr || cl->layout == nullptr) return;
-  brush->SetOpacity(cmd.opacity);
+  brush->SetOpacity(OwnDisabledPager(cmd) ? 1.0f : cmd.opacity);
   ID2D1SolidColorBrush* dim = nullptr;
   if (!marker && !cl->dim_ranges.empty() &&
       SUCCEEDED(rt_->CreateSolidColorBrush(brush->GetColor(), D2D1::BrushProperties(0.45f), &dim))) {
@@ -826,7 +957,6 @@ void CandidateRenderer::DrawTextCommand(const suzu::render::DrawCommand& cmd, fl
 }
 
 void CandidateRenderer::HandInk(int full_w, int full_h) {
-  ink_dirty_ = false;
   ink_ = false;
   suzu::render::PixelInk ink;
   // 中英提示仍由平台画：它要按实际底色保证看得清
@@ -845,15 +975,16 @@ void CandidateRenderer::HandInk(int full_w, int full_h) {
     if (x0 < x1 && SUCCEEDED(rt_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), &brush))) {
       ink_ = true;
       for (const bool lit : {false, true}) {
+        const Look look = lit ? Look::kWet : Look::kDry;
+        const std::vector<uint8_t> glow = MakeGlow(look, full_w, full_h);
         rt_->BeginDraw();
         rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
         rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         rt_->SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(margin_left_), static_cast<float>(margin_top_)));
+        DrawGlow(glow, full_w, full_h);
         for (const suzu::render::DrawCommand& cmd : dl.commands) {
           if (cmd.kind != suzu::render::DrawOpKind::kDrawText && cmd.kind != suzu::render::DrawOpKind::kDrawMarker) continue;
-          DrawTextCommand(cmd, -static_cast<float>(dl.panel_x),
-                          -static_cast<float>(dl.panel_y) - suzu::render::SceneTextLift(*scene_, cmd, scale_),
-                          InkColor(cmd, lit), brush);
+          DrawTextCommand(cmd, -static_cast<float>(dl.panel_x), TextTop(cmd), TextColor(cmd, look), brush);
         }
         if (FAILED(rt_->EndDraw())) {
           ink_ = false;
@@ -989,7 +1120,12 @@ void CandidateRenderer::Render() {
     if (FAILED(rt_->BindDC(mem, &rc))) {
       break;
     }
-    if (scene_ != nullptr && ink_dirty_) HandInk(full_w, full_h);
+    if (text_dirty_) {
+      text_dirty_ = false;
+      ink_ = false;
+      if (scene_ != nullptr) HandInk(full_w, full_h);
+      glow_ = ink_ ? std::vector<uint8_t>{} : MakeGlow(Look::kShown, full_w, full_h);
+    }
     ID2D1SolidColorBrush* brush = nullptr;
     rt_->BeginDraw();
     rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
@@ -1070,10 +1206,23 @@ void CandidateRenderer::Render() {
         }
       } else {
         // 消费 suzu::render::DisplayList 指令流
-        for (const suzu::render::DrawCommand& cmd : dl.commands) {
+        std::vector<const suzu::render::DrawCommand*> order;
+        order.reserve(dl.commands.size());
+        for (const suzu::render::DrawCommand& cmd : dl.commands) order.push_back(&cmd);
+        const auto is_text = [](const suzu::render::DrawCommand& c) {
+          return c.kind == suzu::render::DrawOpKind::kDrawText || c.kind == suzu::render::DrawOpKind::kDrawMarker;
+        };
+        // 有发光的文字时先画完各候选的底板，再画光，最后画字，光不会被旁边的底板盖住
+        if (!glow_.empty()) std::stable_partition(order.begin(), order.end(), [&](const auto* c) { return !is_text(*c); });
+        bool glow_drawn = glow_.empty();
+        for (const suzu::render::DrawCommand* next : order) {
+          const suzu::render::DrawCommand& cmd = *next;
           if (scene && suzu::render::SceneConsumes(cmd)) continue;
-          const bool text = cmd.kind == suzu::render::DrawOpKind::kDrawText || cmd.kind == suzu::render::DrawOpKind::kDrawMarker;
-          if (scene && ink_ && text) continue;  // 场景已经画了
+          if (scene && ink_ && is_text(cmd)) continue;  // 场景已经画了
+          if (!glow_drawn && is_text(cmd)) {
+            DrawGlow(glow_, full_w, full_h);
+            glow_drawn = true;
+          }
           // 选中框被场景抬起时，框里的文字和标记一起上移
           const float cmd_oy = dl_oy - (scene ? suzu::render::SceneTextLift(*scene_, cmd, s) : 0.0f);
           switch (cmd.kind) {
@@ -1220,7 +1369,7 @@ void CandidateRenderer::Render() {
 
             case suzu::render::DrawOpKind::kDrawText:
             case suzu::render::DrawOpKind::kDrawMarker:
-              DrawTextCommand(cmd, dl_ox, cmd_oy, cmd.color, brush);
+              DrawTextCommand(cmd, dl_ox, cmd_oy, TextColor(cmd, Look::kShown), brush);
               break;
 
             default:

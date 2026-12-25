@@ -15,7 +15,13 @@ public sealed class ElementField
     public ElementFieldKind Kind { get; init; } = ElementFieldKind.Slider;
 
     /// <summary>小标题；空的排在最前面，没有标题。</summary>
-    public string Group { get; init; } = "";
+    public string Group { get; set; } = "";
+
+    /// <summary>属性表里的名字，不在表里的为空。</summary>
+    public string Param { get; set; } = "";
+
+    /// <summary>属于哪种效果；不是效果的为空。</summary>
+    public string Effect { get; set; } = "";
     public double Minimum { get; init; }
     public double Maximum { get; init; }
     public double Step { get; init; } = 0.5;
@@ -39,7 +45,7 @@ public sealed class ElementField
     public IReadOnlyList<(string Name, string Value)> Choices { get; init; } = Array.Empty<(string, string)>();
 
     /// <summary>为 false 时不显示：现在改了也看不出来。</summary>
-    public Func<bool>? Available { get; init; }
+    public Func<bool>? Available { get; set; }
 
     /// <summary>分边字段的方位（0 上，1 右，2 下，3 左；-1 为普通字段），界面合为一条图标选择条加单滑块。</summary>
     public int Side { get; init; } = -1;
@@ -52,14 +58,14 @@ public sealed class ElementField
 public sealed partial class AppearanceViewModel
 {
     private const string Place = "间距与位置", LayoutGroup = "排版与间距", Padding = "内边距", FourSides = "独立四边内边距", ItemPadding = "条目内边距", ItemSides = "独立左右内边距", Size = "尺寸", Gradient = "渐变";
-    private readonly Dictionary<(CanvasElement, bool, bool), IReadOnlyList<ElementField>> _elementFields = new();
+    private readonly Dictionary<(CanvasElement, int, bool, bool), IReadOnlyList<ElementField>> _elementFields = new();
 
     /// <summary>选中元素的属性，没有的为空。</summary>
     public IReadOnlyList<ElementField> ElementFields
     {
         get
         {
-            var key = (SelectedElement, SceneActive, SceneEditable);
+            var key = (SelectedElement, StateIndex, SceneActive, SceneEditable);
             if (!_elementFields.TryGetValue(key, out var fields)) _elementFields[key] = fields = BuildFields(SelectedElement).OfType<ElementField>().ToList();
             return fields;
         }
@@ -67,7 +73,7 @@ public sealed partial class AppearanceViewModel
 
     public bool ElementChanged => ElementFields.Any(CanResetField) || PageKeys().Any(IsSet);
 
-    private static bool CanResetField(ElementField f) => f.Changed && f.Available?.Invoke() != false;
+    private static bool CanResetField(ElementField f) => f.Changed && (f.Effect.Length > 0 || f.Available?.Invoke() != false);
 
     /// <summary>同一页里不在属性表中的设置：描边、阴影和圆角。背景颜色没有默认值可回。使用场景时描边和阴影由场景决定。</summary>
     private IEnumerable<string> PageKeys()
@@ -84,7 +90,7 @@ public sealed partial class AppearanceViewModel
 
     public string ElementNote => SelectedElement switch
     {
-        CanvasElement.Marker => "◈ 表示 Suzu 模型参与，❖ 表示万象语法模型参与。",
+        CanvasElement.Marker => "◈ 表示 AI 模型参与，❖ 表示语法模型参与。",
         CanvasElement.AiBadge when ShowAiBadge && !ShowPreedit => "需先显示拼音串。",
         CanvasElement.Preedit when !ShowPreedit => "关闭后拼音只在输入处显示。",
         _ => "",
@@ -95,6 +101,8 @@ public sealed partial class AppearanceViewModel
     {
         foreach (ElementField f in ElementFields.Where(CanResetField).ToList()) f.Reset!();
         foreach (string key in PageKeys().ToList()) ResetKey(key);
+        foreach (string effect in Effects) _keptEffects.Remove(KeptName(effect));
+        OnPropertyChanged(nameof(ElementChanged));
     }
 
     private IEnumerable<ElementField?> BuildFields(CanvasElement element)
@@ -112,49 +120,8 @@ public sealed partial class AppearanceViewModel
                     Number("左", "item_padding_left", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, collapsed: true, side: 3),
                     Number("右", "item_padding_right", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, collapsed: true, side: 1),
                 };
-            case CanvasElement.Text:
-                return new ElementField?[]
-                {
-                    Always("字号", 12, 24, 0.5, "pt", () => FontSize, v => FontSize = v),
-                    Always("字重", 100, 900, 50, "", () => TextWeight, v => TextWeight = v),
-                    PlainColor("颜色", "text"),
-                }.Prepend(MainFont()).Concat(Offsets(element));
-            case CanvasElement.HighlightText:
-                return new ElementField?[]
-                {
-                    Number("字号", "highlight_font_size", 8, 28, 0.5, "pt", () => FontSize),
-                    HighlightWeightField(),
-                    PlainColor("颜色", "highlight_text"),
-                }.Concat(Offsets(element, "位置（与候选文字共用）"));
-            case CanvasElement.Label:
-                return new ElementField?[]
-                {
-                    Font("label_font_family"),
-                    Always("字号", 9, 24, 0.5, "pt", () => LabelFontSize, v => LabelFontSize = v),
-                    Weight("label_font_weight", () => LabelWeight, v => LabelWeight = v),
-                    PlainColor("颜色", "label"),
-                    OwnColor("选中颜色", "color_highlight_label", () => DisplayColors.HighlightText),
-                    Number("与候选文字间距", "label_spacing", 0, 24, 0.5, "px", () => 4, Place),
-                }.Concat(Offsets(element));
-            case CanvasElement.Comment:
-                return new ElementField?[]
-                {
-                    Font("comment_font_family"),
-                    Number("字号", "comment_font_size", 8, 28, 0.5, "pt", () => FontSize * 0.75),
-                    Weight("comment_font_weight", () => N("comment_font_weight") is > 0 and double w ? w : TextWeight),
-                    PlainColor("颜色", "comment"),
-                    OwnColor("选中颜色", "color_highlight_comment", () => DisplayColors.HighlightText),
-                    Number("与候选文字间距", "comment_spacing", 0, 24, 0.5, "px", () => 4, Place),
-                }.Concat(Offsets(element));
-            case CanvasElement.Marker:
-                return new ElementField?[]
-                {
-                    Percent("大小", "badge_scale", 50, 200),
-                    Percent("线宽", "badge_stroke", 50, 300),
-                    SceneActive ? SceneColor("marker", () => SceneMarkerColor) : OwnColor("颜色", "color_marker", () => IsCustomTheme ? DisplayColors.Comment : DisplayColors.Text),
-                    OwnColor("选中颜色", "color_highlight_marker", () => DisplayColors.HighlightText),
-                    Number("间距微调", "badge_offset_x", -8, 8, 0.5, "px", null, Place),
-                }.Concat(Offsets(element));
+            case CanvasElement.Text or CanvasElement.HighlightText or CanvasElement.Label or CanvasElement.Comment or CanvasElement.Marker or CanvasElement.Pager:
+                return NodeFields();
             case CanvasElement.Preedit:
                 return new ElementField?[]
                 {
@@ -174,15 +141,6 @@ public sealed partial class AppearanceViewModel
                     Weight("ai_badge_font_weight", () => N("ai_badge_font_weight") is > 0 and double w ? w : TextWeight),
                     OwnColor("颜色", "color_ai_badge", () => AiBadgeDisplayColor),
                     Number("与拼音串最小间距", "ai_badge_spacing", 0, 60, 1, "px", () => 12, Place),
-                }.Concat(Offsets(element));
-            case CanvasElement.Pager:
-                return new ElementField?[]
-                {
-                    Font("pager_font_family"),
-                    Number("字号", "pager_font_size", 8, 28, 0.5, "pt", () => LabelFontSize),
-                    Weight("pager_font_weight", () => PagerWeight),
-                    OwnColor("颜色", "color_pager", () => PagerDisplayColor),
-                    Number("箭头间距", "pager_spacing", 0, 24, 1, "px", () => 0, Place),
                 }.Concat(Offsets(element));
             case CanvasElement.Panel:
                 return new ElementField?[]
@@ -234,17 +192,10 @@ public sealed partial class AppearanceViewModel
         IsSet = () => IsSet(key), Reset = () => ResetKey(key),
     };
 
-    private ElementField Percent(string title, string key, double min, double max) => new()
-    {
-        Title = title, Minimum = min, Maximum = max, Step = 5, Unit = "%",
-        Get = () => Math.Round(N(key) * 100), Set = v => SetNumber(key, (double)v / 100),
-        IsSet = () => IsSet(key), Reset = () => ResetKey(key),
-    };
-
-    private ElementField Weight(string key, Func<double> get, Action<double>? set = null) => new()
+    private ElementField Weight(string key, Func<double> get) => new()
     {
         Title = "字重", Minimum = 100, Maximum = 900, Step = 50, Unit = "", Follows = true,
-        Get = () => get(), Set = v => (set ?? (w => SetNumber(key, w)))((double)v),
+        Get = () => get(), Set = v => SetNumber(key, (double)v),
         IsSet = () => IsSet(key), Reset = () => ResetKey(key),
     };
 
@@ -354,8 +305,8 @@ public sealed partial class AppearanceViewModel
     private IEnumerable<ElementField> Offsets(CanvasElement element, string group = Place)
     {
         var (x, y, range) = OffsetKeys[element];
-        yield return Number("X 偏移", x, -20, 20, 0.5, "px", null, group);
-        yield return Number("Y 偏移", y, -range, range, 0.5, "px", null, group);
+        yield return Number("X 轴偏移", x, -20, 20, 0.5, "px", null, group);
+        yield return Number("Y 轴偏移", y, -range, range, 0.5, "px", null, group);
     }
 
     public static bool CanOffset(CanvasElement element) => OffsetKeys.ContainsKey(element);
@@ -369,7 +320,9 @@ public sealed partial class AppearanceViewModel
         if (!CanChangeTheme || double.IsNaN(x) || double.IsNaN(y) || !OffsetKeys.TryGetValue(SelectedElement, out var k)) return;
         bool changed = SetNumber(k.X, Math.Round(x * 2) / 2, save: false);
         changed |= SetNumber(k.Y, Math.Round(y * 2) / 2, save: false);
-        if (changed) ScheduleSave();
+        if (!changed) return;
+        if (Node.Id.Length > 0) _keptEffects.Add(KeptName("offset"));   // 拖回原处也还留着
+        ScheduleSave();
     }
 
     // ---------------------------------------------------------------- 显示与隐藏

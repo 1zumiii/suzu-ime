@@ -30,6 +30,17 @@ public sealed class SettingGroup : UserControl
         TextAlignment = TextAlignment.Right,
         TextTrimming = TextTrimming.CharacterEllipsis,
     };
+    private readonly Button _remove = new()
+    {
+        Content = new FontIcon { Glyph = "\uE738", FontSize = 11 },
+        Padding = new Thickness(6, 5, 6, 5),
+        MinWidth = 0,
+        MinHeight = 0,
+        BorderThickness = new Thickness(0),
+        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        VerticalAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed,
+    };
     private readonly Expander _expander = new()
     {
         HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -47,6 +58,10 @@ public sealed class SettingGroup : UserControl
         header.Children.Add(_title);
         Grid.SetColumn(_summary, 1);
         header.Children.Add(_summary);
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_remove, 2);
+        header.Children.Add(_remove);
+        _remove.Click += (_, _) => RemoveClick?.Invoke(this, EventArgs.Empty);
         _expander.Header = header;
         Content = _expander;
         ApplyBrushes();
@@ -72,6 +87,14 @@ public sealed class SettingGroup : UserControl
         set => SetValue(BodyProperty, value);
     }
 
+    /// <summary>标题右边有没有“－”。</summary>
+    public bool CanRemove
+    {
+        set => _remove.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public event EventHandler? RemoveClick;
+
     public bool IsExpanded
     {
         get => _expander.IsExpanded;
@@ -89,6 +112,9 @@ public sealed class SettingGroup : UserControl
     {
         _title.Text = Title;
         _summary.Text = Summary;
+        string remove = $"移除{Title}";
+        ToolTipService.SetToolTip(_remove, remove);
+        AutomationProperties.SetName(_remove, remove);
         AutomationProperties.SetName(_expander, Summary.Length > 0 ? $"{Title}，{Summary}" : Title);
     }
 }

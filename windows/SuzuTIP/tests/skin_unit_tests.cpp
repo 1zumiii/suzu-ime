@@ -119,6 +119,19 @@ void TestFontWeights() {
   cfg = Parse("{\"pager_font_size\":3,\"pager_font_weight\":40,\"pager_spacing\":99,\"color_pager\":\"#112233\"}");
   EXPECT(cfg.pager_font_size == 8 && cfg.pager_font_weight == 100 && cfg.pager_spacing == 24);
   EXPECT(cfg.has_pager_color && cfg.pager_color == 0x112233FF);
+
+  // 发光：没设不发光；选中跟随平时，其余文字跟随同状态的候选文字，箭头不跟随，none 是明确关掉
+  for (const auto& states : cfg.glows) EXPECT(!states[0].on && !states[1].on);
+  cfg = Parse("{\"text_glow_color\":\"#FF8800\",\"text_glow_size\":6,\"highlight_text_glow_strength\":0,\"label_glow_color\":\"none\","
+              "\"highlight_comment_glow_color\":\"#00FF00\",\"color_disabled_pager\":\"#445566\",\"color_text\":\"#010203\",\"label_color_from\":\"text\"}");
+  const TextGlow plain = cfg.Glow(GlowText::kText, false), lit = cfg.Glow(GlowText::kText, true);
+  EXPECT(plain.on && plain.color == 0xFF8800FF && plain.size == 6 && plain.strength == 1);
+  EXPECT(lit.on && lit.color == plain.color && lit.size == 6 && lit.strength == 0);
+  EXPECT(!cfg.Glow(GlowText::kLabel, false).on && cfg.Glow(GlowText::kLabel, true) == lit);
+  EXPECT(cfg.Glow(GlowText::kMarker, false) == plain && cfg.Glow(GlowText::kComment, true).color == 0x00FF00FF);
+  EXPECT(!cfg.Glow(GlowText::kPager, false).on && !cfg.Glow(GlowText::kPager, true).on);
+  EXPECT(cfg.has_disabled_pager_color && cfg.disabled_pager_color == 0x445566FF);
+  EXPECT(cfg.label == 0x010203FF && cfg.comment == 0x6B7280FF);
 }
 
 void TestKeyIsolation() {

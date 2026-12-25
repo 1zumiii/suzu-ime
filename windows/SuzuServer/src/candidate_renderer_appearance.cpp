@@ -153,7 +153,7 @@ void CandidateRenderer::UpdateCanvas() {
   skin::RectF canvas = panel;
   const bool scene = scene_ != nullptr;
   canvas_clipped_ = false;
-  ink_dirty_ = true;
+  text_dirty_ = true;
   suzu::render::RectF solid{};
   sys_shadow_ = !scene && ap.shadow_mode == ShadowMode::kSystem
                     ? static_cast<int>(std::ceil(kShadowSize * s))

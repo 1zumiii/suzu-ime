@@ -33,6 +33,7 @@
     <Compile Include="..\SuzuSettings\Services\ShellServices.cs" Link="Linked\Services\ShellServices.cs" />
     <Compile Include="..\SuzuSettings\Services\SettingsService.cs" Link="Linked\Services\SettingsService.cs" />
     <Compile Include="..\SuzuSettings\Services\AppearanceCore.cs" Link="Linked\Services\AppearanceCore.cs" />
+    <Compile Include="..\SuzuSettings\Services\NodeTable.cs" Link="Linked\Services\NodeTable.cs" />
     <Compile Include="..\SuzuSettings\Services\DiagnosticsBundle.cs" Link="Linked\Services\DiagnosticsBundle.cs" />
     <Compile Include="..\SuzuSettings\Services\AppearanceFormat.cs" Link="Linked\Services\AppearanceFormat.cs" />
     <Compile Include="..\SuzuSettings\Services\AppearanceArchive.cs" Link="Linked\Services\AppearanceArchive.cs" />

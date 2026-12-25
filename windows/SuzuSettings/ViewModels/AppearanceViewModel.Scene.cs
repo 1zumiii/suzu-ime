@@ -115,7 +115,7 @@ public sealed partial class AppearanceViewModel
     private AppearanceColors? OwnSceneColors()
     {
         if (!SceneOwnsColors || F("scene_custom_colors") || CurrentScene?.Colors is not { } c) return null;
-        AppearanceColors user = IsCustomTheme ? _customColors : BuiltinColors();
+        AppearanceColors user = UserColors;
         return new(c.Panel ?? user.PanelBackground, c.Highlight ?? user.HighlightBackground, c.Text ?? user.Text,
             c.HighlightText ?? user.HighlightText, c.Label ?? user.Label, c.Comment ?? user.Comment);
     }
@@ -127,7 +127,7 @@ public sealed partial class AppearanceViewModel
         _customColors = own;
         if (CurrentScene?.Colors.Label != null) SetX("color_pager", "", save: false);   // 场景里箭头用序号的颜色
         SetX("color_ai_badge", "", save: false);
-        foreach (string k in new[] { "color_highlight_label", "color_highlight_comment", "color_highlight_marker" }) SetX(k, "", save: false);
+        foreach (string k in new[] { "color_highlight_label", "color_highlight_comment", "color_highlight_marker", "label_color_from", "comment_color_from" }) SetX(k, AppearanceExtras.DefaultOf(k), save: false);
         SetX("scene_custom_colors", true, save: false);
         Theme = "custom";
     }

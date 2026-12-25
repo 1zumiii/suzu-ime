@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
@@ -20,6 +21,16 @@ public sealed class ElementEditor : UserControl
     public Button ResetButton => _reset;
 
     private readonly Button _reset = new() { Content = "全部重置", Padding = new Thickness(10, 4, 10, 4), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right };
+    /// <summary>状态切换和“添加效果”，排在最上面一行。</summary>
+    private readonly Grid _top = new() { ColumnSpacing = 8 };
+    private readonly SelectorBar _states = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly MenuFlyout _addMenu = new();
+    private readonly Button _add = new()
+    {
+        Content = new FontIcon { Glyph = "\uE710", FontSize = 12 }, Padding = new Thickness(8, 7, 8, 7), MinWidth = 0,
+        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+    };
+    private IReadOnlyList<string> _stateNames = Array.Empty<string>();
     private readonly List<Row> _rows = new();
     private readonly List<Action> _syncs = new();
     private readonly List<(SettingGroup View, List<ElementField> Fields)> _groups = new();
@@ -39,9 +50,24 @@ public sealed class ElementEditor : UserControl
             if (!_syncing && _vm != null) _vm.SelectedShown = _shown.IsOn;
         };
         _reset.Click += (_, _) => _vm?.ResetElement();
+        _states.SelectionChanged += (_, _) =>
+        {
+            if (!_syncing && _vm != null && _states.SelectedItem is { } item) _vm.StateIndex = _states.Items.IndexOf(item);
+        };
+        ToolTipService.SetToolTip(_add, "添加效果");
+        AutomationProperties.SetName(_add, "添加效果");
+        AutomationProperties.SetName(_states, "状态");
+        _addMenu.Opening += (_, _) => FillAddMenu();
+        _add.Flyout = _addMenu;
+        _top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _top.Children.Add(_states);
+        Grid.SetColumn(_add, 1);
+        _top.Children.Add(_add);
         var all = new StackPanel { Spacing = 11 };
         all.Children.Add(_shownRow);
         all.Children.Add(_note);
+        all.Children.Add(_top);
         all.Children.Add(_body);
         Content = all;
     }
@@ -89,6 +115,7 @@ public sealed class ElementEditor : UserControl
         _note.Text = vm.ElementNote;
         _note.Visibility = Shown(_note.Text.Length > 0);
         _body.Visibility = Shown(shown);
+        SyncTop(vm, shown);
         _reset.Visibility = Shown(shown && vm.ElementChanged);
         foreach (Row r in _rows)
         {
@@ -99,9 +126,41 @@ public sealed class ElementEditor : UserControl
         foreach (var (view, fields) in _groups)
         {
             view.Visibility = Shown(fields.Any(Available));
-            view.Summary = fields.Any(f => f.Changed) ? "已修改" : "";
+            view.Summary = fields[0].Effect is { Length: > 0 } effect ? vm.EffectNote(effect) : fields.Any(f => f.Changed) ? "已修改" : "";
         }
         _syncing = false;
+    }
+
+    private void SyncTop(AppearanceViewModel vm, bool shown)
+    {
+        IReadOnlyList<string> names = vm.StateNames;
+        _top.Visibility = Shown(shown && names.Count > 0);
+        if (names.Count == 0) return;
+        if (!names.SequenceEqual(_stateNames))
+        {
+            _stateNames = names;
+            _states.Items.Clear();
+            foreach (string name in names) _states.Items.Add(new SelectorBarItem { Text = name });
+        }
+        _states.SelectedItem = _states.Items[vm.StateIndex];
+        _add.IsEnabled = vm.Effects.Any(e => vm.EffectOf(e) == EffectState.None);
+    }
+
+    private void FillAddMenu()
+    {
+        _addMenu.Items.Clear();
+        if (_vm is not { } vm) return;
+        foreach (string effect in vm.Effects.Where(e => vm.EffectOf(e) == EffectState.None))
+        {
+            var item = new MenuFlyoutItem { Text = AppearanceViewModel.EffectTitle(effect) };
+            item.Click += (_, _) =>
+            {
+                _expanded[item.Text] = true;   // 加上就是要调
+                foreach (var (view, _) in _groups.Where(g => g.View.Title == item.Text)) view.IsExpanded = true;
+                vm.AddEffect(effect);
+            };
+            _addMenu.Items.Add(item);
+        }
     }
 
     private static bool Available(ElementField f) => f.Available?.Invoke() != false;
@@ -126,6 +185,7 @@ public sealed class ElementEditor : UserControl
                 var view = new SettingGroup { Title = group.Key, Body = into, IsExpanded = _expanded.GetValueOrDefault(group.Key, defaultExpanded) };
                 _groups.Add((view, items));
                 _body.Children.Add(view);
+                if (items[0].Effect is { Length: > 0 } effect) AddEffectControls(view, effect);
             }
             if (items.Count > 1 && items.All(f => f.Side >= 0 && f.Kind == ElementFieldKind.Slider))
             {
@@ -135,7 +195,28 @@ public sealed class ElementEditor : UserControl
             List<Row> rows = items.Select(MakeRow).ToList();
             _rows.AddRange(rows);
             foreach (Row r in rows) into.Children.Add(r.View);
+            if (items[0].Effect is { Length: > 0 } id) AddFollowButton(into, id);
         }
+    }
+
+    /// <summary>效果标题上的“－”，以及明确关掉以后留下的一行。</summary>
+    private void AddEffectControls(SettingGroup view, string effect)
+    {
+        view.CanRemove = true;
+        view.RemoveClick += (_, _) => _vm?.RemoveEffect(effect);
+        var follow = new Button { Content = "恢复跟随", Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
+        follow.Click += (_, _) => _vm?.FollowEffect(effect);
+        var off = new SettingRow { Title = view.Title, Description = "已关闭", Control = follow };
+        _body.Children.Add(off);
+        _syncs.Add(() => off.Visibility = Shown(_vm?.EffectOf(effect) == EffectState.Off));
+    }
+
+    private void AddFollowButton(Panel into, string effect)
+    {
+        var follow = new Button { Content = "恢复跟随", Padding = new Thickness(10, 4, 10, 4), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right };
+        follow.Click += (_, _) => _vm?.FollowEffect(effect);
+        into.Children.Add(follow);
+        _syncs.Add(() => follow.Visibility = Shown(_vm is { } vm && vm.EffectOf(effect) == EffectState.Own && vm.EffectInherits(effect)));
     }
 
     /// <summary>分边滑块合为一行 Word 风格图标选择条 + 单条滑块，保留跟随、重置和点击输入。</summary>
@@ -192,14 +273,14 @@ public sealed class ElementEditor : UserControl
         {
             case ElementFieldKind.Color:
             {
-                var view = new ColorSwatchButton { Title = f.Title };
+                var view = new ColorSwatchButton { Title = f.Title, ResetFollows = f.Follows };
                 view.ColorPicked += (_, hex) => Push(hex);
                 view.ResetClick += (_, _) => f.Reset?.Invoke();
                 return new(f, view, () =>
                 {
                     view.Hex = (string)f.Get();
                     view.Following = f.Following;
-                    view.CanReset = f.Changed;
+                    view.CanReset = f.Changed && f.Effect.Length == 0;   // 效果整组恢复或移除
                 });
             }
             case ElementFieldKind.Toggle:
@@ -230,14 +311,14 @@ public sealed class ElementEditor : UserControl
             }
             default:
             {
-                var view = new SliderRow { Title = f.Title, Minimum = f.Minimum, Maximum = f.Maximum, Step = f.Step, Unit = f.Unit };
+                var view = new SliderRow { Title = f.Title, Minimum = f.Minimum, Maximum = f.Maximum, Step = f.Step, Unit = f.Unit, ResetFollows = f.Follows };
                 view.RegisterPropertyChangedCallback(SliderRow.ValueProperty, (_, _) => Push(view.Value));
                 view.ResetClick += (_, _) => f.Reset?.Invoke();
                 return new(f, view, () =>
                 {
                     view.Value = (double)f.Get();
                     view.Following = f.Following;
-                    view.CanReset = f.Changed;
+                    view.CanReset = f.Changed && f.Effect.Length == 0;   // 效果整组恢复或移除
                 });
             }
         }

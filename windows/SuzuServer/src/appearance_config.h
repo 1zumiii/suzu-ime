@@ -49,6 +49,15 @@ struct FramePart {
 // suzu_appearance.json 的内容。尺寸单位是 96 DPI 下的像素，取值范围与服务端校验一致。
 // 各项含义与 Mac 的 AppearanceSettings 相同：item_padding_x 是候选左右留白之和，
 // corner_radius 同时用于面板和高亮块。颜色一律是 0xRRGGBBAA。
+struct TextGlow {
+  bool on = false;
+  uint32_t color = 0;
+  float size = 4.0f;      // 96 DPI 像素
+  float strength = 1.0f;  // 超过 1 的部分再叠一层
+  bool operator==(const TextGlow& o) const { return on == o.on && color == o.color && size == o.size && strength == o.strength; }
+};
+enum class GlowText { kText, kLabel, kComment, kMarker, kPager };
+
 struct AppearanceConfig {
   bool vertical = false;
   float font_size = 16.0f;
@@ -122,6 +131,11 @@ struct AppearanceConfig {
   uint32_t marker_color = 0;
   bool has_preedit_color = false;
   uint32_t preedit_color = 0;
+  // 文字背后的光：哪种文字、是否选中（箭头是翻不动）。跟随关系在读取时已经算好
+  std::array<std::array<TextGlow, 2>, 5> glows{};
+  const TextGlow& Glow(GlowText which, bool active) const { return glows[static_cast<size_t>(which)][active ? 1 : 0]; }
+  bool has_disabled_pager_color = false;
+  uint32_t disabled_pager_color = 0;
 
   // 个性装饰，关闭时不画也不读图片
   bool decorations_enabled = false;
