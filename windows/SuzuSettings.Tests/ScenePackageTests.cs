@@ -100,7 +100,7 @@ public sealed class ScenePackageTests : IDisposable
         Machine a = await AuthorAsync();
         var snapshot = (await a.Vm.SnapshotForGalleryAsync("我"))!.Value;
         var library = new ThemeLibrary(a.Dir);
-        GalleryThemeItem item = library.SaveCurrent(snapshot.Package, "夜航", "我", snapshot.Current);
+        GalleryThemeItem item = library.SaveCurrent(snapshot.Package, "夜航", "我");
         string id = item.Settings.Extras.Text("scene_theme");
         Assert.True(File.Exists(Path.Combine(item.Folder, "scenes", id + ".json")));
 

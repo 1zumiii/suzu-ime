@@ -447,6 +447,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         _loaded = true;
         if (CurrentLook() != _settled) ResetHistory();   // 切走再切回来，外观没变就保留撤销记录
         PruneModels();
+        Gallery?.CanvasLoaded();
     }
 
     /// <summary>把一份外观整体换进来（读取、开关装饰、导入外观包、恢复上一次的外观），不触发保存。</summary>

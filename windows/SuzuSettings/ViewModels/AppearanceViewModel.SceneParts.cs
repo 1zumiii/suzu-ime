@@ -93,6 +93,7 @@ public sealed partial class AppearanceViewModel
         {
             foreach (string id in _droppedScenes.ToList()) DeleteSceneFile(id);
             _droppedScenes.Clear();
+            Gallery?.CanvasSaved();
         }
         return (ok, error);
     }

@@ -224,7 +224,7 @@ public sealed class ThemeKitTests : IDisposable
         Ok("save", """{"theme":"自检"}""");
         Assert.Equal(new[] { "成品", "自检" }.Order(), _shop.Library().Select(c => c.Meta.Name).Order());
         Assert.False(File.Exists(Path.Combine(_dir, "suzu_appearance.json")));       // 不换用户的外观
-        Assert.False(File.Exists(Path.Combine(_dir, "gallery", "order.json")));
+        Assert.False(File.Exists(Path.Combine(_dir, "gallery", "custom-order.json")));
         Ok("edit", Thick.Replace("6}", "7}"));
         Assert.Contains("已更新", Ok("save", """{"theme":"自检"}"""));
         Assert.Equal(2, _shop.Library().Count);

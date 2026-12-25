@@ -61,6 +61,7 @@
     <Compile Include="..\SuzuSettings\Services\ThemeVerification.cs" Link="Linked\Services\ThemeVerification.cs" />
     <Compile Include="..\SuzuSettings\Services\GalleryThemeMeta.cs" Link="Linked\Services\GalleryThemeMeta.cs" />
     <Compile Include="..\SuzuSettings\Services\ThemeLibrary.cs" Link="Linked\Services\ThemeLibrary.cs" />
+    <Compile Include="..\SuzuSettings\Services\ThemeLibrary.Autosave.cs" Link="Linked\Services\ThemeLibrary.Autosave.cs" />
     <Compile Include="..\SuzuSettings\Services\GalleryCardPrep.cs" Link="Linked\Services\GalleryCardPrep.cs" />
     <Compile Include="..\SuzuSettings\Services\ThemeMotion.cs" Link="Linked\Services\ThemeMotion.cs" />
     <Compile Include="..\SuzuSettings\Services\CalmMotion.cs" Link="Linked\Services\CalmMotion.cs" />

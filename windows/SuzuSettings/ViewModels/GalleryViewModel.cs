@@ -24,6 +24,7 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         : base(feedback, busy)
     {
         _appearance = appearance;
+        appearance.Gallery = this;
         _online = online;
         _openLibrary = openLibrary ?? (dir => new ThemeLibrary(dir));
     }
@@ -90,7 +91,25 @@ public sealed partial class GalleryViewModel : PageViewModelBase
     {
         if (Library != null) return Task.FromResult<ThemeLibrary?>(Library);
         if (_libraryInit is { IsCompleted: false } running) return running;
-        return _libraryInit = CreateLibraryAsync(cancellationToken);
+        // 先占住再建：建库时会读外观，外观读完又会来要画廊库
+        var init = new TaskCompletionSource<ThemeLibrary?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _libraryInit = init.Task;
+        return RunAsync();
+
+        async Task<ThemeLibrary?> RunAsync()
+        {
+            try
+            {
+                ThemeLibrary? lib = await CreateLibraryAsync(cancellationToken);
+                init.SetResult(lib);
+                return lib;
+            }
+            catch
+            {
+                init.SetResult(null);
+                throw;
+            }
+        }
     }
 
     private async Task<ThemeLibrary?> CreateLibraryAsync(CancellationToken cancellationToken)
@@ -107,7 +126,8 @@ public sealed partial class GalleryViewModel : PageViewModelBase
     {
         if (await EnsureLibraryAsync(cancellationToken) is not ThemeLibrary lib) return;
         lib.Refresh();
-        lib.AppearanceChanged(_appearance.ToSettings());
+        await PendingLoad;
+        CanvasSaved();
         _verifyStarted = false;
         Rebuild();
         // 卡片（缩略图与官方标识）由画廊页按滚动位置分批准备，首批出来后再核对其余外观（StartVerification）
@@ -120,7 +140,8 @@ public sealed partial class GalleryViewModel : PageViewModelBase
     {
         if (await EnsureLibraryAsync(CancellationToken.None) is not ThemeLibrary lib) return;
         lib.Refresh();
-        lib.AppearanceChanged(_appearance.ToSettings());
+        await PendingLoad;
+        CanvasSaved();
         Rebuild();
     });
 
@@ -239,7 +260,7 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         IsBusy = true;
         try
         {
-            await work(lib);
+            await GatedAsync(() => work(lib));
         }
         catch (Exception ex) when (ThemeLibrary.IsLibraryError(ex) || ex is HttpRequestException or TaskCanceledException)
         {
@@ -292,14 +313,15 @@ public sealed partial class GalleryViewModel : PageViewModelBase
     public async Task ApplyAsync(GalleryThemeItem item)
     {
         if (Library is not ThemeLibrary lib || IsBusy) return;
-        await ApplyCoreAsync(lib, item);
+        await GuardedAsync(() => GatedAsync(() => ApplyCoreAsync(lib, item)));
         Rebuild();
     }
 
-    private async Task ApplyCoreAsync(ThemeLibrary lib, GalleryThemeItem item)
+    private async Task ApplyCoreAsync(ThemeLibrary lib, GalleryThemeItem item, string title = "已套用主题")
     {
-        AppearanceSettings? applied = await _appearance.ApplyGalleryThemeAsync(item);
-        if (applied != null) lib.MarkApplied(item.Id, applied);
+        await SaveCardCoreAsync(lib);   // 当前是自己的主题：先存完再换，改动不丢
+        item = lib.Find(item.Id) ?? item;
+        if (await _appearance.ApplyGalleryThemeAsync(item, title) != null) Opened(lib, item.Id);
     }
 
     /// <summary>从方寸绘境右上角菜单保存当前外观；即使还没打开过画廊页，也会先初始化画廊库。</summary>
@@ -313,18 +335,26 @@ public sealed partial class GalleryViewModel : PageViewModelBase
     public Task SaveCurrentAsync(string name, string author = "") => RunAsync("保存失败", async lib =>
     {
         if (name.Trim().Length == 0) return;
-        var snap = await _appearance.SnapshotForGalleryAsync(author);
-        if (snap is not { } s) return;
-        GalleryThemeItem item = await Task.Run(() => lib.SaveCurrent(s.Package, name, author, s.Current));
+        await SaveCardCoreAsync(lib);   // 从自己的主题另存：原来那张先存完
+        if (_appearance.Snapshot() is not { } now || await _appearance.SnapshotForGalleryAsync(author) is not { } s) return;
+        bool fromScratch = lib.ActiveThemeId == ThemeLibrary.ScratchId;
+        GalleryThemeItem item = await Task.Run(() =>
+        {
+            GalleryThemeItem saved = lib.SaveCurrent(s.Package, name, author);
+            if (fromScratch) lib.ClearScratch();
+            return saved;
+        });
+        Opened(lib, item.Id, now.Look);
         Feedback.Show(FeedbackSeverity.Success, "已保存到我的主题", item.Meta.Name);
     });
 
     /// <summary>用外观页当前的外观覆盖一项已有外观（签名随之清掉）。</summary>
     public Task OverwriteAsync(GalleryThemeItem item) => RunAsync("更新失败", async lib =>
     {
-        var snap = await _appearance.SnapshotForGalleryAsync(item.Meta.Author);
-        if (snap is not { } s) return;
-        await Task.Run(() => lib.Overwrite(item, s.Package, s.Current));
+        await SaveCardCoreAsync(lib);
+        if (_appearance.Snapshot() is not { } now || await _appearance.SnapshotForGalleryAsync(item.Meta.Author) is not { } s) return;
+        await Task.Run(() => lib.Overwrite(item, s.Package));
+        Opened(lib, item.Id, now.Look);
         Feedback.Show(FeedbackSeverity.Success, "主题已更新", item.Meta.Name);
     });
 
@@ -359,13 +389,16 @@ public sealed partial class GalleryViewModel : PageViewModelBase
 
     public Task DeleteAsync(GalleryThemeItem item) => RunAsync("删除失败", async lib =>
     {
+        bool active = IsActive(item);
         await Task.Run(() => lib.Delete(item));
+        if (active) Removed(lib);
         Feedback.Show(FeedbackSeverity.Success, "已从方寸画廊移除", item.Meta.Name);
     });
 
     public Task ExportAsync(GalleryThemeItem item, string outputPath) => RunAsync("导出失败", async lib =>
     {
-        await Task.Run(() => lib.Export(item, outputPath));
+        await SaveCardCoreAsync(lib);
+        await Task.Run(() => lib.Export(lib.Find(item.Id) ?? item, outputPath));
         Feedback.Show(FeedbackSeverity.Success, "已导出", item.Meta.Name);
     });
 
@@ -373,10 +406,17 @@ public sealed partial class GalleryViewModel : PageViewModelBase
     public void Move(string fromId, string toId)
     {
         Library?.Move(fromId, toId);
+        _moved = true;
         Rebuild();
     }
 
-    public void EndDrag() => Library?.PersistOrder();
+    private bool _moved;
+
+    public void EndDrag()
+    {
+        if (_moved) Library?.PersistOrder();
+        _moved = false;
+    }
 
     /// <summary>换在线画廊的下载源；null 恢复官方源。</summary>
     public async Task SetSourceAsync(Uri? url)

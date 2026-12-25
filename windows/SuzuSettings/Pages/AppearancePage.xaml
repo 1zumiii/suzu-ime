@@ -95,7 +95,7 @@
                                 <MenuFlyout Opening="ThemeMenu_Opening">
                                     <MenuFlyoutItem x:Name="OpenGalleryItem" Text="去方寸画廊找主题" Click="OpenGallery_Click" />
                                     <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem x:Name="SaveToGalleryItem" Text="保存当前主题…" Click="SaveToGallery_Click" />
+                                    <MenuFlyoutItem x:Name="SaveToGalleryItem" Text="另存为我的主题…" Click="SaveToGallery_Click" />
                                     <MenuFlyoutItem Text="导入主题包…" Click="ImportTheme_Click" />
                                     <MenuFlyoutItem Text="导出主题包…" Click="ExportTheme_Click" />
                                     <MenuFlyoutItem x:Name="RestoreItem" Text="恢复换主题前的样子" Click="RestoreTheme_Click" />

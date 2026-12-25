@@ -254,7 +254,7 @@ public sealed class GalleryMiniPreview : Grid
     /// </summary>
     public bool ShowScene(AppearanceSettings? settings, string folder, string? userDir, double scale)
     {
-        if (settings is null || AppearanceFormat.SceneCardJson(settings) is not { } json) return false;
+        if (settings is null || AppearanceFormat.SceneCardJson(settings) is not { } json) return HideScene();
         if (scale <= 0) scale = 1;
         uint dpi = (uint)Math.Max(96, Math.Round(96 * scale));
         bool dark = ThemeBrushes.Current == ElementTheme.Dark;
@@ -273,15 +273,24 @@ public sealed class GalleryMiniPreview : Grid
                     break;
                 }
             }
-            if (frame is null) return false;
+            if (frame is null) return HideScene();
             var bitmap = new WriteableBitmap(frame.FullWidth, frame.FullHeight);
             using (Stream stream = bitmap.PixelBuffer.AsStream()) stream.Write(frame.PbgraPixels, 0, frame.PbgraPixels.Length);
             bitmap.Invalidate();
             image = new SceneImage(bitmap, frame.FullWidth / scale, frame.FullHeight / scale);
+            // 改着的主题每次保存都会换一张，旧的不留
+            foreach (string old in s_scenes.Keys.Where(k => k.StartsWith(folder + "|", StringComparison.Ordinal)).ToList()) s_scenes.Remove(old);
             s_scenes[key] = image;
         }
         ShowSceneImage(image.Bitmap, image.Width, image.Height);
         return true;
+    }
+
+    private bool HideScene()
+    {
+        _sceneImage.Visibility = Visibility.Collapsed;
+        _stage.Visibility = Visibility.Visible;
+        return false;
     }
 
     private void ShowSceneImage(ImageSource source, double width, double height)

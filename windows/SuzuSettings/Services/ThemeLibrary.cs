@@ -6,7 +6,7 @@ namespace SuzuSettings.Services;
 
 /// <summary>
 /// 方寸画廊的本地外观库（Mac ThemeLibraryStore 的文件操作部分）：&lt;用户目录&gt;\gallery\themes\&lt;id&gt;\ 下每个文件夹一项，
-/// 排列顺序在 gallery\order.json，当前使用的一项在 gallery\active.txt。
+/// 手动排过的顺序在 gallery\custom-order.json，没排过就从新到旧；临时画布和打开时的原样见 ThemeLibrary.Autosave.cs，当前使用的一项在 gallery\active.txt。
 /// <para>
 /// 与 Mac 不同的是文件夹内容：Mac 存的是换过本地文件名的外观加 package\ 原样记录；Windows 直接存解开的外观包
 /// （appearance.json 与 skins\，逐字节同 ZIP），应用时再走外观页导入外观包的流程（展示图交服务端 skin.normalize，C4），
@@ -29,7 +29,8 @@ public sealed partial class ThemeLibrary
     }
 
     public string ThemesRoot => Path.Combine(_galleryDir, "themes");
-    private string OrderPath => Path.Combine(_galleryDir, "order.json");
+    /// <summary>手动拖过才有。旧的 order.json 是自动写的，不代表用户排过，不再读。</summary>
+    private string OrderPath => Path.Combine(_galleryDir, "custom-order.json");
     private string ActivePath => Path.Combine(_galleryDir, "active.txt");
 
     public IReadOnlyList<GalleryThemeItem> Items => _items;
@@ -40,10 +41,7 @@ public sealed partial class ThemeLibrary
     /// <summary>画廊页“全部”上一次显示的顺序（位置键，见 <see cref="GalleryOrdering"/>），只在本次打开期间有效。</summary>
     public List<string> DisplaySlots { get; set; } = new();
 
-    /// <summary>最近一次从画廊应用的外观；当前外观与它不同时，“当前使用”标记随之消失。</summary>
-    public AppearanceSettings? AppliedAppearance { get; private set; }
-
-    /// <summary>当前使用的外观 id，记在 gallery\active.txt。</summary>
+    /// <summary>当前使用的外观 id（含临时画布），记在 gallery\active.txt。</summary>
     public string? ActiveThemeId
     {
         get => _activeThemeId;
@@ -80,32 +78,11 @@ public sealed partial class ThemeLibrary
         }
     }
 
-    /// <summary>记下从画廊应用了哪一项（外观页应用成功后调用）。</summary>
-    public void MarkApplied(string id, AppearanceSettings applied)
-    {
-        ActiveThemeId = id;
-        AppliedAppearance = applied;
-    }
-
-    /// <summary>外观在别处被改动（外观页里调整、菜单导入、恢复上一次）时清掉“当前使用”。刚启动时以当前外观为准。</summary>
-    public void AppearanceChanged(AppearanceSettings appearance)
-    {
-        if (ActiveThemeId == null) return;
-        if (AppliedAppearance is AppearanceSettings applied)
-        {
-            if (applied != appearance) ActiveThemeId = null;
-        }
-        else
-        {
-            AppliedAppearance = appearance;
-        }
-    }
-
     // ---------------------------------------------------------------- 列表
 
     /// <summary>
     /// 重读全部外观。文件夹按名字排序后按 meta 的 id 去重（在资源管理器里复制文件夹会得到 id 相同的两份，G1），
-    /// 点开头的临时文件夹跳过。按 order.json 排序，没记过的（新导入、新保存的）排在最前。
+    /// 点开头的临时文件夹跳过。按手动排的顺序，没记过的（新导入、新保存的）排在最前，从新到旧。
     /// </summary>
     public void Refresh()
     {
@@ -137,28 +114,28 @@ public sealed partial class ThemeLibrary
 
         List<string> order = LoadOrder();
         var index = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (int i = 0; i < order.Count; i++) index.TryAdd(order[i], i);   // 手改过的 order.json 可能有重复 id
+        for (int i = 0; i < order.Count; i++) index.TryAdd(order[i], i);   // 手改过的排序文件 可能有重复 id
         loaded.Sort((a, b) =>
         {
             bool ha = index.TryGetValue(a.Id, out int ia), hb = index.TryGetValue(b.Id, out int ib);
             if (ha && hb) return ia.CompareTo(ib);
             if (ha) return 1;   // 新导入、新保存的置前
             if (hb) return -1;
-            if (a.Meta.UpdatedAt != b.Meta.UpdatedAt) return b.Meta.UpdatedAt.CompareTo(a.Meta.UpdatedAt);
+            // 按加入的时间，改内容或改名不会让它跳到前面
+            if (a.Meta.CreatedAt != b.Meta.CreatedAt) return b.Meta.CreatedAt.CompareTo(a.Meta.CreatedAt);
             return string.Compare(a.Meta.Name, b.Meta.Name, StringComparison.CurrentCultureIgnoreCase);
         });
         _items = loaded;
-        // 还没有排序文件时按当前顺序写一份，之后重命名、更新不会让外观跑到最前（G16）
-        if (loaded.Count > 0 && !File.Exists(OrderPath)) SaveOrder(loaded.Select(i => i.Id));
+        Scratch = ReadScratch();
 
         // 已不在的、内容变过（UpdatedAt 变了）的项：内存里的缩略图和核对结果作废；新出现和变过的在后台预热
-        var current = loaded.ToDictionary(i => i.Id, i => i.Meta.UpdatedAt, StringComparer.Ordinal);
+        var current = loaded.Concat(Scratch is { } s ? new[] { s } : Array.Empty<GalleryThemeItem>()).ToDictionary(i => i.Id, i => i.Meta.UpdatedAt, StringComparer.Ordinal);
         foreach (string id in _verified.Keys.Concat(_preview.Keys).Distinct().ToList())
         {
             if (!current.TryGetValue(id, out DateTimeOffset at) || (previous.TryGetValue(id, out DateTimeOffset was) && was != at))
                 InvalidateCard(id);
         }
-        var valid = new HashSet<string>(current.Keys, StringComparer.Ordinal);
+        var valid = new HashSet<string>(current.Keys, StringComparer.Ordinal) { ScratchId };
         WarmUp(previous);
         if (ActiveThemeId is string active && !valid.Contains(active)) ActiveThemeId = null;
     }
@@ -193,7 +170,7 @@ public sealed partial class ThemeLibrary
 
     public int Count(GalleryFilter filter) => Filtered(filter).Count;
 
-    public GalleryThemeItem? Find(string id) => _items.FirstOrDefault(i => i.Id == id);
+    public GalleryThemeItem? Find(string id) => id == ScratchId ? Scratch : _items.FirstOrDefault(i => i.Id == id);
 
     // ---------------------------------------------------------------- 排序
 
@@ -249,7 +226,12 @@ public sealed partial class ThemeLibrary
 
     public void PersistOrder() => SaveOrder(_items.Select(i => i.Id));
 
-    /// <summary>按界面上的合并顺序调整本地顺序（在线外观下载后占回原位），与当前不同时才写排序文件。</summary>
+    private void KeepOrder()
+    {
+        if (File.Exists(OrderPath)) PersistOrder();
+    }
+
+    /// <summary>按界面上的合并顺序调整本地顺序（在线外观下载后占回原位）。手动排过的才写进排序文件。</summary>
     public void AdoptOrder(IReadOnlyList<string> keys)
     {
         List<string> own = GalleryOrdering.Keys(_items);
@@ -258,7 +240,7 @@ public sealed partial class ThemeLibrary
         List<GalleryThemeItem> reordered = keys.Where(byKey.ContainsKey).Select(k => byKey[k]).ToList();
         if (reordered.Count != _items.Count || reordered.Select(i => i.Id).SequenceEqual(_items.Select(i => i.Id))) return;
         _items = reordered;
-        PersistOrder();
+        KeepOrder();
     }
 
     // ---------------------------------------------------------------- 收入外观
@@ -320,9 +302,8 @@ public sealed partial class ThemeLibrary
 
     /// <summary>
     /// 把当前外观存为画廊里的自制外观。package 由 <see cref="AppearanceArchive.BuildPackage"/> 从外观页当前外观打出（带作者）。
-    /// 存下后标为当前使用。
     /// </summary>
-    public GalleryThemeItem SaveCurrent(IReadOnlyDictionary<string, byte[]> package, string name, string author, AppearanceSettings current)
+    public GalleryThemeItem SaveCurrent(IReadOnlyDictionary<string, byte[]> package, string name, string author)
     {
         string trimmed = name.Trim();
         if (trimmed.Length == 0) throw new AppearanceArchive.InvalidArchiveException("请填写主题名称");
@@ -334,12 +315,11 @@ public sealed partial class ThemeLibrary
         };
         GalleryThemeItem item = Install(package, meta, existingFolder: null);
         Refresh();
-        MarkApplied(item.Id, current);
         return item;
     }
 
     /// <summary>用当前外观覆盖一项已有外观：保留 id、名字、作者、来源、收藏和创建时间，签名清掉（内容已不是签过的那份，G3）。</summary>
-    public GalleryThemeItem Overwrite(GalleryThemeItem item, IReadOnlyDictionary<string, byte[]> package, AppearanceSettings current)
+    public GalleryThemeItem Overwrite(GalleryThemeItem item, IReadOnlyDictionary<string, byte[]> package)
     {
         WaitForCard(item.Id);
         GalleryThemeMeta meta = item.Meta.Clone();
@@ -351,7 +331,6 @@ public sealed partial class ThemeLibrary
         GalleryThemeItem result = Install(package, meta, existingFolder: item.Folder);
         InvalidateCard(item.Id);
         Refresh();
-        MarkApplied(item.Id, current);
         return result;
     }
 
@@ -491,7 +470,7 @@ public sealed partial class ThemeLibrary
         InvalidateCard(item.Id);
         if (ActiveThemeId == item.Id) ActiveThemeId = null;
         _items = _items.Where(i => i.Id != item.Id).ToList();
-        PersistOrder();
+        KeepOrder();
         Refresh();
     }
 
