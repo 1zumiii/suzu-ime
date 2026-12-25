@@ -35,6 +35,10 @@ public static class SceneThemes
 
     public static IReadOnlyList<SceneThemeInfo> List(string? userDir) => List(Dirs(userDir));
 
+    /// <summary>随 Suzu 安装的 3D 模型。</summary>
+    public static IReadOnlyList<string> BundledModels() =>
+        Dirs(null).Where(Directory.Exists).SelectMany(d => Directory.EnumerateFiles(d, "*.glb")).Select(f => Path.GetFileName(f)).Distinct().Order(StringComparer.Ordinal).ToList();
+
     /// <summary>主题文件的路径，查找顺序与 <see cref="List(string?)"/> 相同；没有或过大时返回 null。</summary>
     public static string? Find(string? userDir, string id) =>
         id.Length == 0 || !AppearanceSchema.IsValidFileName(id) ? null

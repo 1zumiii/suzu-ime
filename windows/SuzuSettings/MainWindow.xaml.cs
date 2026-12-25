@@ -65,6 +65,11 @@ public sealed partial class MainWindow : Window
             ContentFrame.Navigate(typeof(Page), null, new SuppressNavigationTransitionInfo());
         };
         Activated += OnFirstActivated;
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState != WindowActivationState.Deactivated && ContentFrame.Content is Pages.GalleryPage { ViewModel: { } gallery })
+                _ = gallery.ReloadIfChangedAsync();
+        };
     }
 
     private void OnShellPointerPressed(object sender, PointerRoutedEventArgs e)

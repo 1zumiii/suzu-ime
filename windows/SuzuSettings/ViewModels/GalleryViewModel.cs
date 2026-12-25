@@ -124,6 +124,18 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         Rebuild();
     });
 
+    private DateTime _folderStamp;
+
+    /// <summary>画廊开着时，AI 经 MCP 存进来的主题要自己出现。切回窗口时调用，卡片文件夹没变就什么也不做。</summary>
+    public async Task ReloadIfChangedAsync()
+    {
+        if (Library is not { } lib || IsBusy) return;
+        DateTime now = Directory.GetLastWriteTimeUtc(lib.ThemesRoot);
+        if (now == _folderStamp) return;
+        _folderStamp = now;
+        await LoadLocalAsync();
+    }
+
     /// <summary>外观库在后台准备好一批卡片（任意线程）。</summary>
     public event Action? CardsPrepared;
 

@@ -170,6 +170,18 @@ public sealed partial class AppearancePage : Page
 
     // ---------------------------------------------------------------- 主题
 
+    private async void Mcp_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await McpDialog.ShowAsync(this, ViewModel?.UserDir ?? Services.ThemeKit.ThemeWorkshop.DefaultUserDir);
+        }
+        catch (Exception ex)
+        {
+            Models.ErrorLog.Write(nameof(AppearancePage), ex);
+        }
+    }
+
     private void ThemeMenu_Opening(object sender, object e)
     {
         RestoreItem.Visibility = ViewModel?.CanRestorePrevious == true ? Visibility.Visible : Visibility.Collapsed;

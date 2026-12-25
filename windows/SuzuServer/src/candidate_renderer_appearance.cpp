@@ -107,7 +107,7 @@ void CandidateRenderer::SyncScene(const std::wstring& user_dir) {
   if (scene_ != nullptr && scene_canvas_ == nullptr) scene_canvas_ = shared_->scenes.Borrow();
   if (scene_ == nullptr) scene_canvas_.reset();
   BOOL animate = TRUE;  // 系统设置“动画效果”
-  reduced_motion_ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) && !animate;
+  reduced_motion_ = preview_time_ < 0.0 && SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) && !animate;
 }
 
 void CandidateRenderer::ApplyScene(suzu::render::Appearance& ap) const {
@@ -201,7 +201,13 @@ void CandidateRenderer::UpdateCanvas() {
   }
 }
 
+void CandidateRenderer::SetPreviewTime(double seconds, bool restart) {
+  preview_time_ = seconds;
+  if (restart && scene_canvas_ != nullptr) scene_canvas_ = std::make_unique<SceneCanvas>();
+}
+
 double CandidateRenderer::AnimationElapsed() const noexcept {
+  if (preview_time_ >= 0.0) return preview_time_;
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - anim_epoch_).count();
 }
 

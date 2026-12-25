@@ -408,13 +408,58 @@ char* suzu_win_control_appearance(const char* method_utf8, const char* args_json
   }
 }
 
-int32_t suzu_win_control_render_preview(
-    const char* appearance_json_utf8,
-    const char* user_dir_utf8,
-    uint32_t dpi,
-    uint8_t system_dark,
-    int32_t page_size,
-    SuzuControlPreviewResult* out_result) {
+namespace {
+
+extern "C++" suzu::win::protocol::SnapshotResponse PreviewSnapshot(int32_t page_size) {
+  // 与设置页预览一致的示例候选（含首项推理标识 ◇ 与翻页状态）
+  static const char* kWords[9] = {
+      "\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C",  // 你好世界
+      "\xE4\xBD\xA0\xE5\xA5\xBD",                          // 你好
+      "\xE6\x8B\x9F\xE5\xA5\xBD",                          // 拟好
+      "\xE6\xB3\xA5\xE5\x9A\x8E",                          // 泥嚎
+      "\xE4\xBD\xA0\xE8\xB1\xAA",                          // 你豪
+      "\xE5\xA6\xAE\xE5\xA5\xBD",                          // 妮好
+      "\xE9\x9C\x93\xE8\x99\xB9",                          // 霓虹
+      "\xE9\x80\x86\xE8\xA1\x8C",                          // 逆行
+      "\xE6\xB3\xA5\xE6\xB2\xB3",                          // 泥河
+  };
+  const int count = std::clamp(page_size <= 0 ? 5 : page_size, 1, 9);
+  suzu::win::protocol::SnapshotResponse snap{};
+  snap.preedit = "ni hao shi jie";
+  snap.highlighted = 0;
+  snap.page_no = 0;
+  snap.is_last_page = false;
+  snap.ai_state = 3;  // SUZU_AI_READY (✦ AI)
+  snap.candidates.reserve(static_cast<size_t>(count));
+  for (int i = 0; i < count; ++i) {
+    suzu::win::protocol::CandidateItem item{};
+    item.label = std::to_string(i + 1);
+    item.text = kWords[i];
+    // 选中和未选中的标识颜色不同，候选够多时各给一个
+    if (i == 0 || (i == 2 && count > 3)) item.comment = "\xE2\x97\x87";  // ◇
+    snap.candidates.push_back(std::move(item));
+  }
+  return snap;
+}
+
+extern "C++" suzu::win::protocol::SnapshotResponse SampleSnapshot(const SuzuControlSample& sample) {
+  suzu::win::protocol::SnapshotResponse snap{};
+  if (sample.preedit_utf8 != nullptr) snap.preedit = sample.preedit_utf8;
+  snap.highlighted = sample.highlighted;
+  snap.ai_state = 3;
+  for (int i = 0; i < sample.count; ++i) {
+    suzu::win::protocol::CandidateItem item{};
+    item.label = std::to_string(i + 1);
+    if (sample.words_utf8[i] != nullptr) item.text = sample.words_utf8[i];
+    if (i == 1) item.comment = "\xE2\x97\x88";  // ◈
+    snap.candidates.push_back(std::move(item));
+  }
+  return snap;
+}
+
+int32_t RenderPreview(const char* appearance_json_utf8, const char* user_dir_utf8, uint32_t dpi, uint8_t system_dark,
+                      const suzu::win::protocol::SnapshotResponse& snap, SuzuControlSample* sample,
+                      SuzuControlPreviewResult* out_result) {
   if (out_result == nullptr ||
       out_result->struct_size != sizeof(SuzuControlPreviewResult) ||
       appearance_json_utf8 == nullptr || appearance_json_utf8[0] == '\0') {
@@ -443,39 +488,11 @@ int32_t suzu_win_control_render_preview(
       Utf8ToWide(user_dir_utf8, user_dir);
     }
 
-    // 与设置页预览一致的示例候选（含首项推理标识 ◇ 与翻页状态）
-    static const char* kWords[9] = {
-        "\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C",  // 你好世界
-        "\xE4\xBD\xA0\xE5\xA5\xBD",                          // 你好
-        "\xE6\x8B\x9F\xE5\xA5\xBD",                          // 拟好
-        "\xE6\xB3\xA5\xE5\x9A\x8E",                          // 泥嚎
-        "\xE4\xBD\xA0\xE8\xB1\xAA",                          // 你豪
-        "\xE5\xA6\xAE\xE5\xA5\xBD",                          // 妮好
-        "\xE9\x9C\x93\xE8\x99\xB9",                          // 霓虹
-        "\xE9\x80\x86\xE8\xA1\x8C",                          // 逆行
-        "\xE6\xB3\xA5\xE6\xB2\xB3",                          // 泥河
-    };
-    const int count = std::clamp(page_size <= 0 ? 5 : page_size, 1, 9);
-    suzu::win::protocol::SnapshotResponse snap{};
-    snap.preedit = "ni hao shi jie";
-    snap.highlighted = 0;
-    snap.page_no = 0;
-    snap.is_last_page = false;
-    snap.ai_state = 3;  // SUZU_AI_READY (✦ AI)
-    snap.candidates.reserve(static_cast<size_t>(count));
-    for (int i = 0; i < count; ++i) {
-      suzu::win::protocol::CandidateItem item{};
-      item.label = std::to_string(i + 1);
-      item.text = kWords[i];
-      // 选中和未选中的标识颜色不同，候选够多时各给一个
-      if (i == 0 || (i == 2 && count > 3)) item.comment = "\xE2\x97\x87";  // ◇
-      snap.candidates.push_back(std::move(item));
-    }
-
     if (!g_tl_preview_renderer) {
       g_tl_preview_renderer = new suzu::win::tip::CandidateRenderer(L"", PreviewCache());
     }
 
+    g_tl_preview_renderer->SetPreviewTime(sample != nullptr ? sample->seconds : -1.0, sample != nullptr && sample->restart != 0);
     suzu::win::tip::CandidateRenderer::PreviewOutput pv{};
     if (!g_tl_preview_renderer->RenderPreview(ap, user_dir, dpi == 0 ? 96u : dpi, system_dark != 0, snap, pv) ||
         pv.pbgra.empty()) {
@@ -507,7 +524,64 @@ int32_t suzu_win_control_render_preview(
     out_result->flags = (pv.animated ? SUZU_CONTROL_PREVIEW_ANIMATED : 0u) |
                         (pv.scene_failed ? SUZU_CONTROL_PREVIEW_SCENE_FAILED : 0u) |
                         (pv.clipped ? SUZU_CONTROL_PREVIEW_CLIPPED : 0u);
+    if (sample != nullptr) {
+      sample->reach[0] = pv.reach.left;
+      sample->reach[1] = pv.reach.top;
+      sample->reach[2] = pv.reach.right;
+      sample->reach[3] = pv.reach.bottom;
+    }
     return SUZU_CONTROL_OK;
+  } catch (...) {
+    return SUZU_CONTROL_INTERNAL_ERROR;
+  }
+}
+
+}  // namespace
+
+int32_t suzu_win_control_render_preview(
+    const char* appearance_json_utf8,
+    const char* user_dir_utf8,
+    uint32_t dpi,
+    uint8_t system_dark,
+    int32_t page_size,
+    SuzuControlPreviewResult* out_result) {
+  try {
+    return RenderPreview(appearance_json_utf8, user_dir_utf8, dpi, system_dark, PreviewSnapshot(page_size), nullptr, out_result);
+  } catch (...) {
+    return SUZU_CONTROL_INTERNAL_ERROR;
+  }
+}
+
+int32_t suzu_win_control_render_sample(
+    const char* appearance_json_utf8,
+    const char* user_dir_utf8,
+    uint32_t dpi,
+    SuzuControlSample* sample,
+    SuzuControlPreviewResult* out_result) {
+  if (sample == nullptr || sample->struct_size != sizeof(SuzuControlSample) || sample->count < 1 || sample->count > 9 ||
+      sample->words_utf8 == nullptr || sample->highlighted < 0 || sample->highlighted >= sample->count ||
+      !(sample->seconds >= 0.0)) {
+    return SUZU_CONTROL_INVALID_ARGUMENT;
+  }
+  try {
+    return RenderPreview(appearance_json_utf8, user_dir_utf8, dpi, 0, SampleSnapshot(*sample), sample, out_result);
+  } catch (...) {
+    return SUZU_CONTROL_INTERNAL_ERROR;
+  }
+}
+
+int32_t suzu_win_control_check_scene(const char* json_utf8, const char* user_dir_utf8, char* out_error, int32_t capacity) {
+  if (out_error == nullptr || capacity <= 0) return SUZU_CONTROL_INVALID_ARGUMENT;
+  out_error[0] = '\0';
+  try {
+    std::wstring user_dir;
+    if (user_dir_utf8 != nullptr) Utf8ToWide(user_dir_utf8, user_dir);
+    std::string error;
+    if (suzu::win::tip::SceneLibrary::Check(user_dir, json_utf8 != nullptr ? json_utf8 : "", error)) return SUZU_CONTROL_OK;
+    const size_t n = std::min(error.size(), static_cast<size_t>(capacity) - 1);
+    std::memcpy(out_error, error.data(), n);
+    out_error[n] = '\0';
+    return SUZU_CONTROL_INVALID_ARGUMENT;
   } catch (...) {
     return SUZU_CONTROL_INTERNAL_ERROR;
   }

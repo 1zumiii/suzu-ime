@@ -63,10 +63,15 @@ class CandidateRenderer {
     bool animated = false;      // 底板持续变化，或换选动画还没到位，需要按帧重画
     bool scene_failed = false;  // 选了场景主题但读不出来
     bool clipped = false;       // 四周的光影放不下，裁掉了外圈
+    render::Reach reach{};      // 模型等伸到候选框外多远
     std::vector<suzu::render::HitRegion> regions;  // 可点选的元素，整张图的物理像素
     std::vector<suzu::render::ScenePart> scene_parts;  // 场景里的部件，坐标同上
     std::vector<uint8_t> pbgra;
   };
+
+  // 之后的预览画动画的第 seconds 秒，不看实际时间，也不管系统有没有关动画。小于 0 恢复按实际时间画。
+  // restart 时忘掉上一帧的选中位置，不接着做换选动画。
+  void SetPreviewTime(double seconds, bool restart);
 
   // 设置页实时预览同源离屏渲染：直接复用同一套 DisplayList + Direct2D/DirectWrite + CandidateSkin。
   bool RenderPreview(const AppearanceConfig& ap,
@@ -226,6 +231,7 @@ class CandidateRenderer {
   // 个性装饰的图片；动画从 anim_epoch_ 起算
   CandidateSkin skin_;
   std::chrono::steady_clock::time_point anim_epoch_;
+  double preview_time_ = -1.0;  // 不小于 0 时代替实际时间
   bool anim_timer_ = false;
   UINT anim_ms_ = 0;        // 定时器正按场景动画的这个固定间隔走，0 为没有
   int last_scroll_px_ = -1;

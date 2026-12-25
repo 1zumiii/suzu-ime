@@ -398,17 +398,20 @@ public sealed partial class ThemeLibrary
     /// <summary>
     /// 写一项外观：先在 themes\.tmp-* 里写全外观包和 meta.json，再换到目标位置；失败时删掉临时文件夹，原有的一项不动。
     /// </summary>
-    private GalleryThemeItem Install(IReadOnlyDictionary<string, byte[]> package, GalleryThemeMeta meta, string? existingFolder)
+    private GalleryThemeItem Install(IReadOnlyDictionary<string, byte[]> package, GalleryThemeMeta meta, string? existingFolder) =>
+        Install(ThemesRoot, package, meta, existingFolder);
+
+    public static GalleryThemeItem Install(string root, IReadOnlyDictionary<string, byte[]> package, GalleryThemeMeta meta, string? existingFolder)
     {
-        Directory.CreateDirectory(ThemesRoot);
-        string temp = Path.Combine(ThemesRoot, ".tmp-" + NewId());
+        Directory.CreateDirectory(root);
+        string temp = Path.Combine(root, ".tmp-" + NewId());
         try
         {
             AppearanceArchive.WritePackage(package, temp);
             meta.FileHashes = ThemeVerification.FolderHashes(temp);
             meta.Write(temp);
-            string dest = existingFolder ?? Path.Combine(ThemesRoot, meta.Id);
-            ReplaceDirectory(temp, dest);
+            string dest = existingFolder ?? Path.Combine(root, meta.Id);
+            ReplaceDirectory(root, temp, dest);
             return new GalleryThemeItem(meta, dest, ReadSettings(dest) ?? throw new AppearanceArchive.InvalidArchiveException("请选择 Suzu 导出的主题包 ZIP 文件"));
         }
         catch
@@ -419,14 +422,14 @@ public sealed partial class ThemeLibrary
     }
 
     /// <summary>用 source 文件夹替换 dest：旧的先改名到 .old-*，换好后再删，中途失败时换回去。</summary>
-    private void ReplaceDirectory(string source, string dest)
+    private static void ReplaceDirectory(string root, string source, string dest)
     {
         if (!Directory.Exists(dest))
         {
             Directory.Move(source, dest);
             return;
         }
-        string old = Path.Combine(ThemesRoot, ".old-" + NewId());
+        string old = Path.Combine(root, ".old-" + NewId());
         Directory.Move(dest, old);
         try
         {

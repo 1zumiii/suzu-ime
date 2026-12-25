@@ -1495,6 +1495,7 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
   out.animated = LiveBackdrop() || settling_;
   out.scene_failed = scene_failed_;
   out.clipped = canvas_clipped_;
+  out.reach = reach_;
   out.regions = suzu::render::CollectHitRegions(dl);
   const float dx = static_cast<float>(margin_left_ - dl.panel_x);
   const float dy = static_cast<float>(margin_top_ - dl.panel_y);

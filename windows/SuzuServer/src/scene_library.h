@@ -38,6 +38,9 @@ class SceneLibrary {
   // 主题或它引用的模型改动后自动重读。id 为空时释放全部缓存。
   Result Load(const std::wstring& user_dir, const std::string& id);
 
+  // 引擎能不能用这份主题，模型从 user_dir\scenes 和安装目录里找。不能用时 error 说明在哪一项。
+  static bool Check(const std::wstring& user_dir, const std::string& json, std::string& error);
+
   // 设置页正在编辑、还没写进文件的主题：id 相同时用它代替文件。id 为空表示取消。
   void SetDraft(const std::string& id, const std::string& json);
 

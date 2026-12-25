@@ -50,6 +50,13 @@ bool IsPlainName(const std::string& s) {
 
 std::wstring Widen(const std::string& ascii) { return std::wstring(ascii.begin(), ascii.end()); }
 
+std::vector<std::wstring> SceneDirs(const std::wstring& user_dir) {
+  std::vector<std::wstring> dirs;
+  if (!user_dir.empty()) dirs.push_back(user_dir + L"\\scenes\\");
+  if (const std::wstring shared = FindSharedPath(L"scenes"); !shared.empty()) dirs.push_back(shared + L"\\");
+  return dirs;
+}
+
 }  // namespace
 
 SceneLibrary::Result SceneLibrary::Load(const std::wstring& user_dir, const std::string& id) {
@@ -79,6 +86,21 @@ SceneLibrary::Result SceneLibrary::Load(const std::wstring& user_dir, const std:
   return current_;
 }
 
+bool SceneLibrary::Check(const std::wstring& user_dir, const std::string& json, std::string& error) {
+  const std::vector<std::wstring> dirs = SceneDirs(user_dir);
+  const auto asset = [&dirs](const std::string& name, std::vector<uint8_t>& bytes) {
+    return IsPlainName(name) && std::any_of(dirs.begin(), dirs.end(), [&](const std::wstring& dir) {
+             return ReadWholeFile(dir + Widen(name), kMaxAssetBytes, bytes);
+           });
+  };
+  if (json.size() > kMaxThemeBytes) {
+    error = "theme is larger than 256 KB";
+    return false;
+  }
+  suzu::render::SceneTheme theme;
+  return suzu::render::LoadSceneTheme(json, asset, theme, error);
+}
+
 void SceneLibrary::SetDraft(const std::string& id, const std::string& json) {
   std::lock_guard<std::mutex> lock(mu_);
   if (id == draft_id_ && json == draft_) return;
@@ -97,11 +119,7 @@ void SceneLibrary::Read(const std::wstring& user_dir, const std::string& id) {
     files_.emplace_back(path, ModifiedTime(path));
     return files_.back().second != 0;
   };
-  std::vector<std::wstring> dirs;
-  if (!user_dir.empty()) dirs.push_back(user_dir + L"\\scenes\\");
-  if (const std::wstring shared = FindSharedPath(L"scenes"); !shared.empty()) {
-    dirs.push_back(shared + L"\\");
-  }
+  const std::vector<std::wstring> dirs = SceneDirs(user_dir);
   std::string error = "not found";
   const bool draft = !draft_id_.empty() && id == draft_id_;
   for (const std::wstring& dir : dirs) {
