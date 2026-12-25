@@ -25,6 +25,14 @@ enum ThemeKitSelfCheck {
         try check(mcp.reply(to: "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}") == nil, "通知不该有回应")
         try check(mcp.reply(to: "{")?["error"]?["code"]?.double == -32700, "坏的输入")
         try check(ask("tools/list", .object([]))["tools"]?.items.count == ThemeCommand.tools.count, "工具列表")
+        // 总开关默认关：能看到工具但用不了，拨动后同一个服务立即生效
+        let blocked = try call("new", ["theme": .string("不该有")])
+        try check(blocked.failed && blocked.text.contains("启用 MCP 服务") && !FileManager.default.fileExists(atPath: data.appendingPathComponent("theme-drafts").path), "默认要关闭")
+        try ThemeAccess.allow(true, in: data)
+        try check(!call("list", [:]).failed, "打开后能用")
+        try ThemeAccess.allow(false, in: data)
+        try check(call("list", [:]).failed, "关闭后不能用")
+        try ThemeAccess.allow(true, in: data)
         for topic in ["features", "format", "edit", "settings"] {
             let r = try call("guide", ["topic": .string(topic)])
             try check(!r.failed && r.text.count > 400, "说明 \(topic)")

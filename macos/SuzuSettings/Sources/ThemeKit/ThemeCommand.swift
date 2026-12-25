@@ -181,6 +181,9 @@ struct ThemeMCP {
         case "tools/call":
             guard let name = p["name"]?.string else { return fail(id, -32602, "Missing tool name") }
             do {
+                guard ThemeAccess.allowed(in: shop.userDataDir) else {
+                    throw ThemeWorkshop.Failure("用户没有打开 MCP 服务。请用户在 Suzu 设置的“方寸绘境”右上角点“MCP”，打开“启用 MCP 服务”，然后重试。不用重新添加，也不用新开对话")
+                }
                 let r = try ThemeCommand.call(name, p["arguments"] ?? .object([]), in: shop)
                 let image = r.image.map { [SceneJSON.fields(["type": .string("image"), "data": .string($0.base64EncodedString()), "mimeType": .string("image/png")])] } ?? []
                 result = .fields(["content": .array([.fields(["type": .string("text"), "text": .string(r.text)])] + image)])

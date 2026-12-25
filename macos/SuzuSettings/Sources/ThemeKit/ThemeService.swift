@@ -1,5 +1,22 @@
 import Foundation
 
+/// MCP 的总开关，默认关闭。关闭时各应用里的配置不动，只是工具不能用。服务每次调用都重新读，拨动后立即生效
+struct ThemeAccess: Codable {
+    var enabled = false
+
+    private static func file(_ dir: URL) -> URL { dir.appendingPathComponent("theme_mcp.json") }
+
+    static func allowed(in dir: URL) -> Bool {
+        guard let data = try? Data(contentsOf: file(dir)) else { return false }
+        return (try? JSONDecoder().decode(ThemeAccess.self, from: data))?.enabled ?? false
+    }
+
+    static func allow(_ on: Bool, in dir: URL) throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try JSONEncoder().encode(ThemeAccess(enabled: on)).write(to: file(dir), options: .atomic)
+    }
+}
+
 /// MCP 服务的收发循环。Suzu 换新后，趁没有请求时换成新版程序，进程号和连接都不变，AI 应用不用重连
 struct ThemeService {
     private static let resumedKey = "SUZU_MCP_RESUMED"
