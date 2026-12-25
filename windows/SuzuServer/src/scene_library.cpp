@@ -135,6 +135,7 @@ std::unique_ptr<SceneCanvas> SceneLibrary::Borrow() {
     if (!idle_.empty()) {
       auto canvas = std::move(idle_.back());
       idle_.pop_back();
+      canvas->motion.Reset();  // 上一次候选窗的选中位置与这次无关
       return canvas;
     }
   }

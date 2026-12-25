@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 #include <suzu/render/scene.h>
+#include <suzu/render/scene_motion.h>
 #include <suzu/render/scene_theme.h>
 
 #include <memory>
@@ -22,6 +23,7 @@ namespace suzu::win::tip {
 struct SceneCanvas {
   suzu::render::SceneRenderer renderer;
   suzu::render::SceneFrame frame;
+  suzu::render::SceneMotionState motion;  // 换选动画进行到哪了
   std::vector<uint8_t> pixels;
 };
 

@@ -169,7 +169,11 @@ int Run(const fs::path& themes, const fs::path& temp) {
       p.border_width = 0;
       Preview flat;
       CHECK(preview(p, flat));
-      CHECK(got.panel_w == flat.panel_w && got.panel_h == flat.panel_h);  // 只换画法，不动布局
+      if (id == "alchemy") {
+        CHECK(got.panel_w > flat.panel_w && got.panel_h > flat.panel_h);  // 主题要求的间距撑开了排版
+      } else {
+        CHECK(got.panel_w == flat.panel_w && got.panel_h == flat.panel_h);  // 只换画法，不动布局
+      }
       const Stats a = Panel(got), b = Panel(flat);
       CHECK(std::fabs(a.r - b.r) + std::fabs(a.g - b.g) + std::fabs(a.b - b.b) > 6);
       CHECK(a.range > 90);
@@ -460,6 +464,74 @@ int Run(const fs::path& themes, const fs::path& temp) {
     CHECK(r.Draw(*surface, 2, {192, 1, 3840}, {}) && !r.MayAnimate());
     CHECK(read(2, px, l));
     Dump("toast_frosted_glass", l.width, l.height, px.data());
+  }
+  // 换选动画：炼金工坊自己会灌液，另外两套和一套静止的底板配上动效
+  {
+    auto pump = [&](int ms) {
+      const DWORD seq = surface->sequence;
+      const auto start = std::chrono::steady_clock::now();
+      while (Ms(start) < ms) {
+        MsgWaitForMultipleObjectsEx(0, nullptr, 5, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+      }
+      return static_cast<int>((surface->sequence - seq) / 2);
+    };
+    auto with = [&](const char* from, const char* id, const char* select) {
+      std::ifstream f(scenes / (std::string(from) + ".json"), std::ios::binary);
+      std::string s{std::istreambuf_iterator<char>(f), {}};
+      s.insert(s.find('{') + 1, std::string(R"("transitions":{"select":)") + select + "},");
+      WriteText(scenes / (std::string(id) + ".json"), s);
+    };
+    WriteText(scenes / "still_base.json", R"({"version":1,"name":"s","materials":{"a":{"base":"#203040"},"b":{"base":"#F0E0A0"}},
+      "slots":{"panel":{"material":"a"},"selected":{"material":"b"}},"text":{"text":"#FFFFFF","selected":"#000000"},"ambient":{"intensity":1}})");
+    with("still_base", "still_jump", R"({"style":"jump"})");
+    with("still_base", "still_slide", R"({"style":"slide","duration":0.4})");
+    with("celestial_orrery", "orrery_glow", R"({"style":"glow","rise":0.2,"fade":0.4})");
+    with("frosted_glass", "glass_slide", R"({"style":"slide","duration":0.4})");
+    struct Case { const char* id; bool settles, live; };
+    for (const Case& c : {Case{"alchemy", false, true}, {"orrery_glow", true, true}, {"glass_slide", true, true},
+                          {"still_slide", true, false}, {"still_jump", false, false}}) {
+      WriteText(temp / "suzu_appearance.json", std::string(R"({"theme":"light","decorations_enabled":false,"scene_theme":")") + c.id + "\"}");
+      CandidateRenderer r(user, cache);
+      std::vector<uint8_t> still, first, mid, end;
+      render::Layout a{};
+      CHECK(r.Draw(*surface, 60, {144, 0, 3840}, Sample(0)) && read(60, still, a) && r.MayAnimate() == c.live);
+      Dump(std::string("move_") + c.id + "_0", a.width, a.height, still.data());
+      if (!c.live) CHECK(pump(100) == 0);
+      const render::Reach reach = surface->reach;
+      std::printf("%-12s reach %d,%d,%d,%d\n", c.id, reach.left, reach.top, reach.right, reach.bottom);
+      const bool juts = reach.left > 0 || reach.top > 0 || reach.right > 0 || reach.bottom > 0;
+      if (std::string(c.id) == "alchemy") CHECK(juts);
+      if (!c.live) CHECK(!juts);
+      CHECK(r.Draw(*surface, 61, {144, 0, 3840}, Sample(2)) && read(61, first, l));
+      CHECK(r.MayAnimate() == (c.settles || c.live));
+      const int frames = pump(150);
+      CHECK(read(61, mid, l) && l.width == a.width && l.height == a.height);
+      Dump(std::string("move_") + c.id + "_1", l.width, l.height, mid.data());
+      pump(600);
+      CHECK(read(61, end, l));
+      Dump(std::string("move_") + c.id + "_2", l.width, l.height, end.data());
+      std::printf("%-12s %d frames in 150 ms\n", c.id, frames);
+      if (c.settles) {
+        CHECK(frames >= 6 && mid != first && mid != end);
+        CHECK(r.MayAnimate() == c.live);
+      }
+      if (!c.live) CHECK(pump(150) == 0);  // 到位后停表
+    }
+    // 到位后，滑动与直接跳过去的画面只在文字边缘略有出入：文字颜色、位置都没变
+    std::vector<uint8_t> px2[2];
+    for (int i : {0, 1}) {
+      WriteText(temp / "suzu_appearance.json", std::string(R"({"theme":"light","scene_theme":")") + (i ? "still_slide" : "still_jump") + "\"}");
+      CandidateRenderer r(user, cache);
+      CHECK(r.Draw(*surface, 70 + i, {144, 0, 3840}, Sample(1)) && read(70 + i, px2[i], l));
+    }
+    CHECK(px2[0].size() == px2[1].size());
+    int off = 0;  // 交给场景的文字没有 ClearType 彩边，只比亮度
+    const auto luma = [](const uint8_t* c) { return 0.0722 * c[0] + 0.7152 * c[1] + 0.2126 * c[2]; };
+    for (size_t i = 0; i < px2[0].size(); i += 4) off += std::fabs(luma(&px2[0][i]) - luma(&px2[1][i])) > 48;
+    std::printf("slide at rest vs jump: %d of %zu px differ\n", off, px2[0].size() / 4);
+    CHECK(static_cast<size_t>(off) * 200 < px2[0].size() / 4);
   }
   write_config("live_none");
   {

@@ -14,6 +14,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -152,7 +153,8 @@ class CandidateSkin {
   struct Cache {
     std::mutex mu;
     std::array<std::shared_ptr<Entry>, 3 + kFramePieceCount> entries{};
-    const ULONGLONG epoch = GetTickCount64();
+    // 不用 GetTickCount64：它 15.6 ms 才走一格，紧跟着上一帧的换选会算成没过时间，动画被跳过
+    const std::chrono::steady_clock::time_point epoch = std::chrono::steady_clock::now();
     SceneLibrary scenes;
   };
 

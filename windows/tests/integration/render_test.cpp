@@ -1,4 +1,5 @@
 #include "candidate_window.h"
+#include "candidate_anchor.h"
 #include <suzu/win/transport/pipe_server.h>
 #include <algorithm>
 #include <atomic>
@@ -83,7 +84,36 @@ struct RenderTest {
     }
   };
 
+  // 装置伸出候选框时，整台不压住光标那一行，也留在屏幕内；候选框仍对齐光标
+  static int Placement() {
+    const RECT work{0, 0, 1000, 800};
+    const render::Reach out{40, 30, 50, 20};
+    const auto caret = [](LONG x, LONG y) { return RECT{x, y, x + 2, y + 20}; };
+    POINT p = PlacePanel(caret(300, 100), work, 200, 60, {});
+    CHECK(p.x == 300 && p.y == 124);
+    p = PlacePanel(caret(990, 780), work, 200, 60, {});
+    CHECK(p.x == 800 && p.y == 716);
+    p = PlacePanel(caret(300, 100), work, 200, 60, out);
+    CHECK(p.x == 300 && p.y - out.top == 124);
+    p = PlacePanel(caret(300, 700), work, 200, 60, out);
+    CHECK(p.y + 60 + out.bottom == 696);
+    p = PlacePanel(caret(5, 100), work, 200, 60, out);
+    CHECK(p.x == out.left);
+    p = PlacePanel(caret(990, 100), work, 200, 60, out);
+    CHECK(p.x + 200 + out.right == 1000);
+    // 更新时旧服务可能还没退出，它给的共享区末尾没有伸出范围：照样打得开，读到的是 0
+    const DWORD old_size = static_cast<DWORD>(offsetof(render::Surface, reach));
+    HANDLE h = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, old_size, nullptr);
+    CHECK(h != nullptr);
+    auto* view = static_cast<const render::Surface*>(MapViewOfFile(h, FILE_MAP_READ, 0, 0, sizeof(render::Surface)));
+    CHECK(view != nullptr && view->reach.left == 0 && view->reach.bottom == 0);
+    UnmapViewOfFile(view);
+    CloseHandle(h);
+    return 0;
+  }
+
   static int Async() {
+    if (const int rc = Placement()) return rc;
     using Clock = std::chrono::steady_clock;
     const std::wstring name = L"\\\\.\\pipe\\SuzuRenderAsync" + std::to_wstring(GetCurrentProcessId());
     SlowServer srv(name);

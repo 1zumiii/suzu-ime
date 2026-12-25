@@ -498,6 +498,7 @@ void CandidateRenderer::Update(const protocol::SnapshotResponse& snapshot) {
       ToRenderAppearance(appearance_, pal, scale_, work_width_, scene_ != nullptr, SceneUsesOwnColors());
   ApplyScene(render_ap);
   LiftPager(render_ap);
+  palette_ = render_ap.palette;
 
   suzu::render::CandidateSnapshot render_snap{};
   render_snap.highlighted = snapshot.highlighted;
@@ -607,7 +608,8 @@ void CandidateRenderer::Destroy() {
     }
   }
   ReleaseTextCache();
-  anim_timer_ = anim_live_ = false;
+  anim_timer_ = false;
+  anim_ms_ = 0;
   skin_.ReleaseDeviceResources();
   SafeRelease(rt_);
   ReleaseDib();
@@ -750,13 +752,16 @@ void CandidateRenderer::ReleaseDib() noexcept {
 }
 
 bool CandidateRenderer::DrawScene(double elapsed) {
+  settling_ = false;
   if (scene_ == nullptr) return false;
   SceneCanvas& c = *scene_canvas_;
   const suzu::render::DisplayList& dl = ActiveList();
-  if (!suzu::render::BuildScene(dl, *scene_, scale_, elapsed, c.frame, render::kPixels) ||
+  if (!suzu::render::BuildSceneWithMotion(dl, *scene_, scale_, elapsed, c.motion, reduced_motion_,
+                                          c.frame, render::kPixels) ||
       !c.renderer.Render(c.frame.scene, c.pixels)) {
     return false;
   }
+  settling_ = c.frame.settling;
   const UINT w = static_cast<UINT>(c.frame.scene.width);
   const UINT h = static_cast<UINT>(c.frame.scene.height);
   ID2D1Bitmap* bitmap = nullptr;
@@ -772,6 +777,102 @@ bool CandidateRenderer::DrawScene(double elapsed) {
                   D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
   bitmap->Release();
   return true;
+}
+
+suzu::render::Rgba CandidateRenderer::InkColor(const suzu::render::DrawCommand& cmd, bool lit) const {
+  using suzu::render::TextRole;
+  const suzu::render::Palette& p = palette_;
+  if (cmd.kind == suzu::render::DrawOpKind::kDrawMarker) {
+    // 平时只是一道刻痕，与注释同色，选中才亮
+    return lit ? p.hl_marker.value_or(p.marker) : p.comment;
+  }
+  const bool minimal = render_session_.CurrentList().active_template == suzu::render::RenderTemplateKind::kMinimalInline;
+  const suzu::render::Rgba on = minimal ? p.hl_bg : p.hl_fg;
+  suzu::render::Rgba soft = on;
+  soft.a = static_cast<uint8_t>(std::lround(on.a * std::clamp(appearance_.own.secondary_opacity, 0.0f, 1.0f)));
+  switch (cmd.text_role) {
+    case TextRole::kCandidate: return lit ? on : p.text;
+    case TextRole::kLabel: return lit ? p.hl_label.value_or(soft) : p.label;
+    case TextRole::kComment: return lit ? p.hl_comment.value_or(soft) : p.comment;
+    default: return cmd.color;
+  }
+}
+
+void CandidateRenderer::DrawTextCommand(const suzu::render::DrawCommand& cmd, float ox, float oy,
+                                        suzu::render::Rgba color, ID2D1SolidColorBrush* brush) {
+  const bool marker = cmd.kind == suzu::render::DrawOpKind::kDrawMarker;
+  brush->SetColor(ToD2D(color));
+  if (marker && cmd.marker_kind != suzu::render::MarkerKind::kCustom) {
+    DrawMarker(cmd, ox, oy, brush);
+    return;
+  }
+  const CachedLayout* cl = FindOrCreateLayout(render_session_.CurrentList().TextOf(cmd),
+                                              marker ? suzu::render::TextRole::kComment : cmd.text_role,
+                                              cmd.font_size_px, cmd.font_weight);
+  if (cl == nullptr || cl->layout == nullptr) return;
+  brush->SetOpacity(cmd.opacity);
+  ID2D1SolidColorBrush* dim = nullptr;
+  if (!marker && !cl->dim_ranges.empty() &&
+      SUCCEEDED(rt_->CreateSolidColorBrush(brush->GetColor(), D2D1::BrushProperties(0.45f), &dim))) {
+    for (const DWRITE_TEXT_RANGE& range : cl->dim_ranges) cl->layout->SetDrawingEffect(dim, range);
+  }
+  rt_->DrawTextLayout(D2D1::Point2F(std::round(cmd.rect.left + ox), std::round(cmd.rect.top + oy)),
+                      cl->layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+  if (dim != nullptr) {
+    for (const DWRITE_TEXT_RANGE& range : cl->dim_ranges) cl->layout->SetDrawingEffect(nullptr, range);
+    dim->Release();
+  }
+  brush->SetOpacity(1.0f);
+}
+
+void CandidateRenderer::HandInk(int full_w, int full_h) {
+  ink_dirty_ = false;
+  ink_ = false;
+  suzu::render::PixelInk ink;
+  // 中英提示仍由平台画：它要按实际底色保证看得清
+  if (!toast_mode_ && (scene_->pixel != nullptr || scene_->transitions.select.TakesText())) {
+    const suzu::render::DisplayList& dl = render_session_.CurrentList();
+    // 抬高的选中文字会超出候选框，四周多留一圈
+    ink.margin = static_cast<int>(std::ceil(24.0f * scale_));
+    ink.width = dl.canvas_w + ink.margin * 2;
+    ink.height = dl.canvas_h + ink.margin * 2;
+    ink.stride = ink.width * 4;
+    // 借候选窗的位图画，再把候选框一带搬出来。窗口外面的文字反正看不见
+    const int left = margin_left_ - dl.panel_x - ink.margin, top = margin_top_ - dl.panel_y - ink.margin;
+    const int x0 = std::max(0, left), x1 = std::min(full_w, left + ink.width);
+    const int y0 = std::max(0, top), y1 = std::min(full_h, top + ink.height);
+    ID2D1SolidColorBrush* brush = nullptr;
+    if (x0 < x1 && SUCCEEDED(rt_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), &brush))) {
+      ink_ = true;
+      for (const bool lit : {false, true}) {
+        rt_->BeginDraw();
+        rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
+        rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        rt_->SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(margin_left_), static_cast<float>(margin_top_)));
+        for (const suzu::render::DrawCommand& cmd : dl.commands) {
+          if (cmd.kind != suzu::render::DrawOpKind::kDrawText && cmd.kind != suzu::render::DrawOpKind::kDrawMarker) continue;
+          DrawTextCommand(cmd, -static_cast<float>(dl.panel_x),
+                          -static_cast<float>(dl.panel_y) - suzu::render::SceneTextLift(*scene_, cmd, scale_),
+                          InkColor(cmd, lit), brush);
+        }
+        if (FAILED(rt_->EndDraw())) {
+          ink_ = false;
+          break;
+        }
+        GdiFlush();
+        std::vector<uint8_t>& to = lit ? ink.wet : ink.dry;
+        to.resize(static_cast<size_t>(ink.stride) * ink.height);
+        for (int y = y0; y < y1; ++y) {
+          std::memcpy(&to[static_cast<size_t>(y - top) * ink.stride + static_cast<size_t>(x0 - left) * 4],
+                      static_cast<const uint8_t*>(bits_) + (static_cast<size_t>(y) * full_w + x0) * 4,
+                      static_cast<size_t>(x1 - x0) * 4);
+        }
+      }
+    }
+    SafeRelease(brush);
+    if (!ink_) ink = {};
+  }
+  scene_canvas_->renderer.SetInk(std::move(ink));
 }
 
 namespace {
@@ -888,6 +989,7 @@ void CandidateRenderer::Render() {
     if (FAILED(rt_->BindDC(mem, &rc))) {
       break;
     }
+    if (scene_ != nullptr && ink_dirty_) HandInk(full_w, full_h);
     ID2D1SolidColorBrush* brush = nullptr;
     rt_->BeginDraw();
     rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
@@ -970,6 +1072,8 @@ void CandidateRenderer::Render() {
         // 消费 suzu::render::DisplayList 指令流
         for (const suzu::render::DrawCommand& cmd : dl.commands) {
           if (scene && suzu::render::SceneConsumes(cmd)) continue;
+          const bool text = cmd.kind == suzu::render::DrawOpKind::kDrawText || cmd.kind == suzu::render::DrawOpKind::kDrawMarker;
+          if (scene && ink_ && text) continue;  // 场景已经画了
           // 选中框被场景抬起时，框里的文字和标记一起上移
           const float cmd_oy = dl_oy - (scene ? suzu::render::SceneTextLift(*scene_, cmd, s) : 0.0f);
           switch (cmd.kind) {
@@ -1114,52 +1218,9 @@ void CandidateRenderer::Render() {
               break;
             }
 
-            case suzu::render::DrawOpKind::kDrawText: {
-              const std::string_view text = dl.TextOf(cmd);
-              const CachedLayout* cl =
-                  FindOrCreateLayout(text, cmd.text_role, cmd.font_size_px, cmd.font_weight);
-              if (cl == nullptr || cl->layout == nullptr) break;
-              brush->SetColor(ToD2D(cmd.color));
-              brush->SetOpacity(cmd.opacity);
-              ID2D1SolidColorBrush* dim = nullptr;
-              if (!cl->dim_ranges.empty() &&
-                  SUCCEEDED(rt_->CreateSolidColorBrush(
-                      brush->GetColor(), D2D1::BrushProperties(0.45f), &dim))) {
-                for (const DWRITE_TEXT_RANGE& range : cl->dim_ranges) {
-                  cl->layout->SetDrawingEffect(dim, range);
-                }
-              }
-              rt_->DrawTextLayout(
-                  D2D1::Point2F(std::round(cmd.rect.left + dl_ox),
-                                std::round(cmd.rect.top + cmd_oy)),
-                  cl->layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
-              if (dim != nullptr) {
-                for (const DWRITE_TEXT_RANGE& range : cl->dim_ranges) {
-                  cl->layout->SetDrawingEffect(nullptr, range);
-                }
-                dim->Release();
-              }
-              brush->SetOpacity(1.0f);
-              break;
-            }
-
+            case suzu::render::DrawOpKind::kDrawText:
             case suzu::render::DrawOpKind::kDrawMarker:
-              brush->SetColor(ToD2D(cmd.color));
-              if (cmd.marker_kind != suzu::render::MarkerKind::kCustom) {
-                DrawMarker(cmd, dl_ox, cmd_oy, brush);
-              } else {
-                const std::string_view text = dl.TextOf(cmd);
-                const CachedLayout* cl = FindOrCreateLayout(
-                    text, suzu::render::TextRole::kComment, cmd.font_size_px, cmd.font_weight);
-                if (cl != nullptr && cl->layout != nullptr) {
-                  brush->SetOpacity(cmd.opacity);
-                  rt_->DrawTextLayout(
-                      D2D1::Point2F(std::round(cmd.rect.left + dl_ox),
-                                    std::round(cmd.rect.top + cmd_oy)),
-                      cl->layout, brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
-                  brush->SetOpacity(1.0f);
-                }
-              }
+              DrawTextCommand(cmd, dl_ox, cmd_oy, cmd.color, brush);
               break;
 
             default:
@@ -1193,7 +1254,7 @@ void CandidateRenderer::Render() {
     if (SUCCEEDED(hr)) {
       GdiFlush();
       if (surface_ != nullptr) {
-        render::Publish(*surface_, layout, bits_);
+        render::Publish(*surface_, layout, bits_, reach_);
       }
       visible_ = published_ = true;
     }
@@ -1232,6 +1293,7 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
       ToRenderAppearance(appearance_, pal, scale_, 0, scene_ != nullptr, SceneUsesOwnColors());
   ApplyScene(render_ap);
   LiftPager(render_ap);
+  palette_ = render_ap.palette;
 
   suzu::render::CandidateSnapshot render_snap{};
   render_snap.highlighted = snapshot.highlighted;
@@ -1281,7 +1343,7 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
   out.panel_y = margin_top_;
   out.panel_w = width_;
   out.panel_h = height_;
-  out.animated = LiveBackdrop();
+  out.animated = LiveBackdrop() || settling_;
   out.scene_failed = scene_failed_;
   out.clipped = canvas_clipped_;
   out.regions = suzu::render::CollectHitRegions(dl);
