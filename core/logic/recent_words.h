@@ -11,10 +11,9 @@
 #include <vector>
 
 #include "logic/candidate.h"
+#include "logic/personal_pairs.h"
 
 namespace suzu::logic {
-
-class PersonalPairs;
 
 struct RecentConfig {
     int64_t window_sec = 72 * 3600;
@@ -50,14 +49,15 @@ public:
 
     // 上屏通知（只处理可记录的类型）。pairs_off/recent_off 来自运行时选项 suzu_pairs_off/suzu_recent_off
     // 受限输入框（ai_no_log）连下一次学习用的前词也不能留下。
-    void on_commit(const CommitRecord & rec, bool pairs_off, bool recent_off, bool no_log = false);
-
-    // 撤回最近一次上屏记的“最近用过”（选词后立刻退格时调用）：只撤回词等于 word、记下不超过 max_age 秒的那条；
-    // 内存里恢复成记之前的值，recent_words.tsv 里删掉那一行。词对与选择由 PersonalPairs::undo_last 撤回
-    void undo_last(const std::string & word, int64_t max_age = 3, std::optional<int64_t> now = std::nullopt);
-
-    // 又有新的上屏，它的记录要等回执：先前那次的记录从此不再可撤回
-    void seal();
+    // 返回撤回要用的原状，text 为空表示没有记“最近用过”
+    struct Word {
+        int64_t last = 0;
+        int count = 0;
+        bool operator==(const Word & o) const { return last == o.last && count == o.count; }
+    };
+    struct Undo { std::optional<PersonalPairs::Undo> pair; std::string text, line; std::optional<Word> before; Word after; };
+    Undo on_commit(const CommitRecord & rec, bool pairs_off, bool recent_off, bool no_log = false);
+    void revert(const Undo & u);                 // 连同词对一起退回，文件里删掉那一行
 
     // 过滤：buf 为前 scan 个候选（调用方只取这么多），code 为 ctx.input。
     // 输入不是普通拼音时返回 false（调用方原样输出，不更新提示）。
@@ -69,13 +69,10 @@ public:
     static bool eligible(const std::string & type);
 
 private:
-    struct Word { int64_t last = 0; int count = 0; };
-    struct Undo { std::string text, line; std::optional<Word> before; int64_t ts = 0; };
     RecentConfig cfg_;
     PersonalPairs * pp_ = nullptr;
     std::string path_;
     std::unordered_map<std::string, Word> words_;
-    std::optional<Undo> undo_;
 };
 
 }  // namespace suzu::logic

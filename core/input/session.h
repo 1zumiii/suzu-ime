@@ -4,7 +4,7 @@
 //   - 每个事件返回一个 Output，里面是这次要上屏的文字（至多一次）和新的快照。重取快照不会带出文字。
 //   - 选词用快照里的 page_token 加页内下标。组合或查询变了，旧令牌即失效；同一次查询内翻页不失效。
 //   - 已经给出去的页不再变动；晚到的结果只能调整还没给出去的部分。
-//   - 上屏后由宿主回执，成功才学习。上屏后紧接着按退格，撤回这次学习。
+//   - 上屏后由宿主回执，成功才学习。上屏的字很快又被删掉时撤回，规则见 commit_ledger.h。
 // 同一个 Core 及其全部会话由调用方在同一线程上使用。
 #pragma once
 #include <cstdint>
@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "input/commit_ledger.h"
 #include "input/lattice.h"
 #include "input/punct.h"
 
@@ -159,14 +160,15 @@ public:
     const Options & options() const { return opt_; }
 
     static bool letters(const WordKey & key);    // 照着字母原样打出来的一段：编码是“/”加这些字母
-    void receipt(uint64_t commit_id, bool ok);   // 宿主回执；重复或不认识的提交号忽略
+    // 宿主回执。重复或不认识的提交号忽略，返回 false。有会话时走 Session::receipt
+    bool receipt(uint64_t commit_id, bool ok);
 
 private:
     friend class Session;
     // 学到哪里：用户词；短语（夹着字母的整串）；不学，只用来与前后拼接（单独的一段字母）
     enum class Into { Words, Phrases, Nowhere };
     struct Commit {
-        enum State { Waiting, Learned, Closed } state = Waiting;
+        enum State { Waiting, Learned, Plain, Closed } state = Waiting;   // Plain：收下了，没有可学的；Closed：没收下或已撤回
         WordKey word;                    // text 为空表示不学习
         std::vector<WordKey> parts;
         UserWords::Undo undo;
@@ -179,7 +181,7 @@ private:
     void assemble(Commit & c);       // 与紧挨着的前几段拼成短语
     bool in_lexicon(const WordKey & k) const;
     Dictionary dictionary() const { return {*lex_, words_, opt_.score, phrases_on_ ? &phrases_ : nullptr}; }
-    void undo(uint64_t commit_id);
+    bool undo(uint64_t commit_id);   // 已经撤回过或太久以前的返回 false
     int64_t now() const;
     int today() const;
 
@@ -207,7 +209,10 @@ public:
     virtual void begin(Base base) = 0;                           // 新的一次查询
     virtual void idle() {}                                       // 组合清空，或转去选标点：上一次查询的候选全部作废
     virtual void bind(KeyPolicy & p) const { (void)p; }          // 往按键预判里补上扩展自己处理的键
-    virtual void undone(uint64_t commit_id) { (void)commit_id; } // 刚上屏的词被退格撤回，回执可能还没到
+    // 一次上屏的结局。先 confirmed 再 undone 是学了又撤回，只有 undone 是宿主没收下或回执之前就删了。各至多一次
+    virtual void confirmed(uint64_t commit_id) { (void)commit_id; }
+    virtual void undone(uint64_t commit_id) { (void)commit_id; }
+    virtual int64_t undo_ms() const { return 10000; }            // 撤回的时限，0 为不撤回
     virtual bool next(Item & out) = 0;                           // 逐个给出最终候选
     virtual void picking(size_t index, const Candidate & c) { (void)index; (void)c; }   // 即将选中，状态还没变
     struct Segment { std::string text; Candidate::Kind kind; std::string plain = {}; };   // plain 同 Candidate
@@ -259,7 +264,9 @@ public:
     // 关掉后上屏的词都不学习（密码框、无痕窗口）。以上屏那一刻为准，与回执何时到无关
     void set_learning(bool on);
     void rekey() { if (raw_.empty()) query(); }      // 归输入法的键变了：换一个版本号
-    void break_run() { run_ = {}; }                  // 光标动过或文字改过：之后上屏的不与前面的拼成短语
+    void receipt(uint64_t commit_id, bool ok);       // 宿主回执；重复或不认识的提交号忽略
+    // 组合之外、宿主里的文字或光标变了：之后上屏的不与前面的拼成短语，删掉的上屏撤回学习
+    void host_edit(HostEdit kind, int count = 1);
 
 private:
     struct Picked { Candidate cand; uint32_t begin; };
@@ -293,6 +300,8 @@ private:
     Output confirm_all();                 // 从高亮的候选起一路选到底
     Output punct(char c);
     Output begin(char c, Output committed);   // 接着 committed 的上屏开始新的组合
+    void add_tail(Output & o, const std::string & text);   // 接在这次上屏后面一起上屏
+    void break_run() { run_ = {}; }
     std::string punct_text(char c);           // 这个键现在打出什么；Choose 类取第一个
     const Punct * punct_of(char c) const;
     bool choosing() const { return mode_ == Mode::Choose; }
@@ -323,7 +332,7 @@ private:
     std::map<char, bool> second_;         // 成对标点下一次打后一半
     bool paged_ = false;                  // 这批候选翻过页
     bool just_picked_ = false;            // 上一个操作是选词：退格先撤销它
-    uint64_t undoable_ = 0;               // 刚上屏的提交号；按过别的键后清零
+    CommitLedger ledger_;
     struct Run { uint64_t id = 0; int64_t at = 0; } run_;   // 上一次上屏的提交号与时刻
 
     uint64_t query_ = 0;

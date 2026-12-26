@@ -314,7 +314,9 @@ typedef enum SuzuCommand {
 typedef enum SuzuHostEdit {
   SUZU_HOST_EDIT_BACKSPACE = 1,      /* 不带修饰键的退格，前端确认选区已收拢 */
   SUZU_HOST_EDIT_DELETE = 2,         /* 不带修饰键的向后删除，前端确认选区已收拢 */
-  SUZU_HOST_EDIT_OTHER = 3           /* 其余编辑或光标移动：选区非空时的删除、点击、导航、撤销、粘贴等，无法推算 */
+  SUZU_HOST_EDIT_OTHER = 3,          /* 其余编辑或光标移动：选区非空时的删除、点击、导航、撤销、粘贴等，无法推算 */
+  SUZU_HOST_EDIT_WORD = 4            /* 带修饰键往前删（一个词或删到行首），前端确认选区已收拢。会话历史按 OTHER 作废，
+                                        光标前那次上屏的学习撤回。旧核心不认，返回 SUZU_E_INVALID_ARGUMENT，改报 OTHER */
 } SuzuHostEdit;
 
 /* SUZU_CMD_HOST_EDIT 的参数：低 8 位是 SuzuHostEdit，往上是次数减一，次数 1 至 SUZU_HOST_EDIT_MAX_REPEAT。 */

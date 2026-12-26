@@ -116,9 +116,9 @@ void test_settings_describe_and_read() {
     CHECK(d.find(R"("key":"llm_rerank/long_sentence_keep")") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/generate","group":"AI 重排","type":"bool")") != std::string::npos);
     CHECK(d.find(R"("default":1.5,"min":0,"max":10,"step":0.1)") != std::string::npos);
-    // 退格撤回时限：AI 与排序页（不是 safe），0～10 秒，默认 3
+    // 退格撤回时限：AI 与排序页（不是 safe），0～10 秒，默认 10
     CHECK(d.find(R"("key":"recent_boost_filter/undo_seconds","group":"最近用过的词","type":"int")") != std::string::npos);
-    CHECK(d.find(R"("default":3,"min":0,"max":10,"step":1)") != std::string::npos);
+    CHECK(d.find(R"("default":10,"min":0,"max":10,"step":1)") != std::string::npos);
 
     fs::path dir = fresh_dir("settings_read");
     // 空目录：内置默认值

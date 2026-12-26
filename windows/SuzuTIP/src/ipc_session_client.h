@@ -80,7 +80,7 @@ class IpcSessionClient {
   void SetPendingHostContext(int32_t source, bool secure_input, std::string text_before_cursor);
   bool HasPending() const noexcept { return HasPendingEdit() || pending_context_; }
   bool HasPendingEdit() const noexcept {
-    return pending_backspaces_ > 0 || pending_delete_ || pending_unsure_;
+    return pending_backspaces_ > 0 || pending_words_ > 0 || pending_delete_ || pending_unsure_;
   }
   // 发出记下的编辑（至多一条命令），成功后再推上文。只在 TSF 编辑会话之外调用。
   void FlushPending();
@@ -162,6 +162,7 @@ class IpcSessionClient {
   protocol::SnapshotResponse rebuilt_snap_;
   // 还没发出的宿主编辑与上文，见 NoteHostEdit。
   int32_t pending_backspaces_ = 0;
+  int32_t pending_words_ = 0;        // Ctrl+退格删了几个词
   bool pending_delete_ = false;
   bool pending_unsure_ = false;
   uint64_t failed_commit_id_ = 0;    // 还没回报的上屏失败，见 NoteCommitFailed

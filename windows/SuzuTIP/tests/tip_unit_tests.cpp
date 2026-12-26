@@ -790,6 +790,21 @@ void TestClientHostEditNetCount() {
   EXPECT(log.size() == 2);
   EXPECT(log.size() == 2 && log[0] == "cmd:" + std::to_string(1 | (9 << 8)) && log[1] == "key");
   EXPECT(!client.HasPending());
+
+  using Log = std::vector<std::string>;
+  for (int i = 0; i < 100; ++i) client.NoteHostEdit(1);  // 一直按住：按上限报，不改成无法推算
+  client.FlushPending();
+  EXPECT(fake.TakeLog() == Log{"cmd:" + std::to_string(1 | (63 << 8))});
+  client.NoteHostEdit(1);
+  client.NoteHostEdit(4);
+  client.NoteHostEdit(4);
+  client.FlushPending();
+  EXPECT(fake.TakeLog() == Log{"cmd:" + std::to_string(4 | (1 << 8))});
+  EXPECT(!client.HasPending());
+  client.NoteHostEdit(4);
+  client.NoteHostEdit(3);
+  client.FlushPending();
+  EXPECT(fake.TakeLog() == Log{"cmd:3"});
 }
 
 // 记下上文后又发生编辑：旧上文不能发出，编辑本身仍要送到。

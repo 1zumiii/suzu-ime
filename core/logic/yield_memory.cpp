@@ -117,19 +117,16 @@ void YieldMemory::compact(int64_t now) {
 void YieldMemory::clear() {
     path_.clear();
     rows_.clear();
-    undo_.reset();
 }
 
-bool YieldMemory::record(const std::string & input, const std::string & top, const std::string & word, int64_t ts) {
-    undo_.reset();
-    if (path_.empty() || !is_lower_alpha(input) || input.size() > 48 || !plain(top) || !plain(word) || han_count(word) < 1) return false;
-    const auto it = rows_.find(input);
+std::optional<YieldMemory::Undo> YieldMemory::record(const std::string & input, const std::string & top, const std::string & word, int64_t ts) {
+    if (path_.empty() || !is_lower_alpha(input) || input.size() > 48 || !plain(top) || !plain(word) || han_count(word) < 1) return std::nullopt;
     const int64_t minute = ts - ts % 60;
-    const std::string line = std::to_string(minute) + "\t" + input + "\t" + top + "\t" + word;
-    undo_ = Undo{input, word, line, it == rows_.end() ? std::nullopt : std::optional<Row>(it->second), ts};
+    Undo u{input, top, word, std::to_string(minute) + "\t" + input + "\t" + top + "\t" + word, rows_[input], {}};
     apply(input, top, word, minute);
-    append_text(path_, line + "\n");
-    return true;
+    u.after = rows_[input];
+    append_text(path_, u.line + "\n");
+    return u;
 }
 
 std::optional<YieldRival> YieldMemory::rival(const std::string & input, const std::string & top) const {
@@ -145,16 +142,28 @@ std::optional<YieldRival> YieldMemory::rival(const std::string & input, const st
     return r;
 }
 
-void YieldMemory::undo_last(const std::string & word, int64_t max_age, int64_t now) {
-    if (undo_ && undo_->word == word && now >= undo_->ts && now - undo_->ts <= max_age) undo();
-}
-
-void YieldMemory::undo() {
-    if (!undo_) return;
-    if (undo_->before) rows_[undo_->input] = std::move(*undo_->before);
-    else rows_.erase(undo_->input);
-    remove_recent_line(path_, undo_->line);
-    undo_.reset();
+void YieldMemory::revert(const Undo & u) {
+    const auto it = rows_.find(u.input);
+    if (it == rows_.end()) return;
+    Row & row = it->second;
+    if (row.counts == u.after.counts && row.rejects == u.after.rejects) {
+        row = u.before;
+    } else {                                     // 别的会话又记过这串拼音：只退掉这一次
+        const auto less = [](auto & list, auto && same) {
+            const auto x = std::find_if(list.begin(), list.end(), same);
+            if (x != list.end() && --x->n <= 0) list.erase(x);
+        };
+        less(row.counts, [&](const Count & c) { return c.word == u.word; });
+        if (u.word != u.top) less(row.rejects, [&](const Reject & x) { return x.top == u.top && x.word == u.word; });
+        else for (const auto & was : u.before.rejects) {   // 被它清零的连续改选接着算
+            if (was.top != u.top) continue;
+            const auto x = std::find_if(row.rejects.begin(), row.rejects.end(), [&](const Reject & r) { return r.top == was.top && r.word == was.word; });
+            if (x == row.rejects.end()) row.rejects.push_back(was);
+            else x->n += was.n;
+        }
+    }
+    if (row.counts.empty() && row.rejects.empty()) rows_.erase(it);
+    remove_recent_line(path_, u.line);
 }
 
 }  // namespace suzu::logic

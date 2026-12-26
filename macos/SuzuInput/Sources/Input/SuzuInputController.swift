@@ -103,7 +103,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
                 reader?.invalidate()
                 // Command 快捷键不经过核心：全选、粘贴、撤销、按行删除都可能改动光标前的文字。拷贝不改
                 if !(event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == "c") {
-                    noteHostEdit(SUZU_HOST_EDIT_OTHER)
+                    noteHostEdit(event.keyCode == 51 ? SUZU_HOST_EDIT_WORD : SUZU_HOST_EDIT_OTHER)
                 }
             }
             return false

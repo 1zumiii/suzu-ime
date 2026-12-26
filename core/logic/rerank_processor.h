@@ -45,9 +45,11 @@ public:
     // 前端报告组字之外的编辑（按键没有经过处理器时，例如 Windows 空闲时直接交给应用的退格）
     // 宿主里发生了 count 次同类编辑（连按退格合成一条），推算完只预热一次
     void host_edit(EditKey kind, int count = 1);
-    // 选词上屏后立刻（撤回时限内）退格时，返回那次上屏的词（取一次即清空），会话据此撤回“最近用过”
-    std::optional<std::string> take_revised();
-    // 退格撤回时限（秒）：recent_boost_filter/undo_seconds，默认 3，0 为关闭。每次读配置，设置改完即生效
+    // 刚才的 on_select 记下了什么（取一次即清空），撤回时交回 revise。撤不撤由会话的总账决定
+    struct Learned { PersonalPairs::Selection selection; std::string corpus_id; };
+    Learned take_learned();
+    void revise(const Learned & l);              // 退回选择与让位，训练语料里标上“被修改”
+    // 撤回时限（秒）：recent_boost_filter/undo_seconds，默认 10，0 为关闭。每次读配置，设置改完即生效
     int64_t undo_seconds() const;
 
     // 测试用：模型配置是否按当前方案下发过
@@ -83,11 +85,7 @@ private:
     std::string last_key_;
     int64_t last_t_ = 0, prev_commit_t_ = 0;
     int seq_ = 0;
-    std::optional<std::string> last_corpus_id_;
-    int64_t last_corpus_t_ = 0;
-    // 最近一次上屏的词与时间（与选词统计开关无关），退格撤回个人记录用
-    std::optional<std::string> last_commit_text_, revised_;
-    int64_t last_commit_t_ = 0;
+    Learned learned_;
     int fired_ = 0;
     // Android：开关对齐
     bool align_pending_ = false;

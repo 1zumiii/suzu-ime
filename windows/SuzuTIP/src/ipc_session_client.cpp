@@ -680,6 +680,7 @@ constexpr int32_t kCmdHostEdit = 10;
 constexpr int32_t kHostEditBackspace = 1;
 constexpr int32_t kHostEditDelete = 2;
 constexpr int32_t kHostEditOther = 3;
+constexpr int32_t kHostEditWord = 4;
 constexpr int32_t kHostEditMaxRepeat = 64;
 constexpr int32_t HostEditArg(int32_t kind, int32_t count) { return kind | ((count - 1) << 8); }
 }  // namespace
@@ -692,7 +693,9 @@ void IpcSessionClient::NoteHostEdit(int32_t kind) {
   pending_context_ = false;
   pending_text_.clear();
   if (kind == kHostEditBackspace) {
-    if (++pending_backspaces_ > kHostEditMaxRepeat) pending_unsure_ = true;
+    if (pending_backspaces_ < kHostEditMaxRepeat) ++pending_backspaces_;  // 再多核心也推算不了上文
+  } else if (kind == kHostEditWord) {
+    if (pending_words_ < kHostEditMaxRepeat) ++pending_words_;
   } else if (kind == kHostEditDelete) {
     pending_delete_ = true;  // 选区已收拢时光标前的文字不变，只需让快照作废
   } else {
@@ -713,7 +716,7 @@ void IpcSessionClient::SetPendingHostContext(int32_t source,
 }
 
 void IpcSessionClient::DropPending() noexcept {
-  pending_backspaces_ = 0;
+  pending_backspaces_ = pending_words_ = 0;
   pending_delete_ = false;
   pending_unsure_ = false;
   pending_context_ = false;
@@ -722,13 +725,14 @@ void IpcSessionClient::DropPending() noexcept {
 
 int32_t IpcSessionClient::PendingEditArg() const noexcept {
   if (pending_unsure_) return HostEditArg(kHostEditOther, 1);
+  if (pending_words_ > 0) return HostEditArg(kHostEditWord, pending_words_);  // 与退格混着按时，说得准的只有这么多
   if (pending_backspaces_ > 0) return HostEditArg(kHostEditBackspace, pending_backspaces_);
   return HostEditArg(kHostEditDelete, 1);
 }
 
 void IpcSessionClient::SettleCarriedEdit(bool delivered) {
   if (delivered) {
-    pending_backspaces_ = 0;
+    pending_backspaces_ = pending_words_ = 0;
     pending_delete_ = false;
     pending_unsure_ = false;
   } else {
@@ -743,7 +747,7 @@ bool IpcSessionClient::FlushPendingEdits() {
   }
   SnapshotResponse ignored;
   if (SendCommandNow(kCmdHostEdit, PendingEditArg(), ignored)) {
-    pending_backspaces_ = 0;
+    pending_backspaces_ = pending_words_ = 0;
     pending_delete_ = false;
     pending_unsure_ = false;
     return true;

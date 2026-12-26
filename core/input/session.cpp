@@ -253,8 +253,19 @@ Output Session::finish(std::string text, WordKey word, std::vector<WordKey> part
         run_ = {id, core_.now()};
         if (last.id && run_.at - last.at <= kApart) core_.commits_[id].after = last.id;
     }
+    std::vector<int> pieces;                     // 逐段记下字数；文字被工具改写过、对不上时整个算一段
+    std::string spelled_out;
+    for (const auto & p : picked_) {
+        std::string joined;
+        for (const auto & part : p.cand.parts) joined += part.text;
+        if (joined != p.cand.text) pieces.push_back(code_points(p.cand.text));
+        else for (const auto & part : p.cand.parts) pieces.push_back(code_points(part.text));
+        spelled_out += p.cand.text;
+    }
+    if (text.compare(0, spelled_out.size(), spelled_out) != 0) { pieces.clear(); spelled_out.clear(); }
+    pieces.push_back(code_points(text) - code_points(spelled_out));
+    ledger_.add(id, std::move(pieces), core_.now());
     clear();
-    undoable_ = id;
     Output o = out(true);
     o.commit = shape(std::move(text));
     o.commit_id = id;
@@ -279,6 +290,11 @@ Output Session::confirm_all() {
     Output o = cands_.empty() ? finish_raw() : pick(hl_);
     while (!o.commit_id) o = cands_.empty() ? finish_raw() : pick(0);
     return o;
+}
+
+void Session::add_tail(Output & o, const std::string & text) {
+    o.commit += text;
+    ledger_.tail(code_points(text));
 }
 
 Output Session::begin(char c, Output committed) {
@@ -325,7 +341,7 @@ Output Session::punct(char c) {
         mode_ = Mode::Choose;
         return begin(c, std::move(o));
     }
-    o.commit += punct_text(c);
+    add_tail(o, punct_text(c));
     return o;
 }
 
@@ -385,7 +401,6 @@ Output Session::key(int code, int mods) {
     if (code == kCapsLock) {                     // 开大写：默认丢掉组合，进英文；关大写：回中文。键本身交还系统
         const SwitchStyle how = core_.opt_.caps;
         if (how == SwitchStyle::None) return out(false);
-        undoable_ = 0;
         after_digit_ = false;
         if (switches_.ascii && !caps_) return out(false);   // 英文是用别的键切的：只管大小写
         caps_ = !(mods & kLock);                 // kLock 是按下之前的状态
@@ -399,14 +414,11 @@ Output Session::key(int code, int mods) {
         o.handled = false;
         return o;
     }
-    const uint64_t undoable = std::exchange(undoable_, 0);
     const bool after_digit = std::exchange(after_digit_, false);
     if (!decide_key(policy(), code, mods)) {
-        if (code < kShiftL || code > 0xffee) break_run();   // 单独按修饰键不算
-        if (code == kBackspace && !(mods & kModifiers) && undoable) {
-            core_.undo(undoable);
-            if (ext_) ext_->undone(undoable);
-        }
+        if (code < kShiftL || code > 0xffee)     // 单独按修饰键不算
+            host_edit(code == kBackspace ? (mods & kModifiers ? HostEdit::Word : HostEdit::Backspace)
+                      : code == kDelete && !(mods & (kModifiers | kShift)) ? HostEdit::Delete : HostEdit::Other);
         after_digit_ = !(mods & kModifiers) && raw_.empty() && (is_digit(code) || (code >= kKeypad0 && code <= kKeypad9));
         return out(false);
     }
@@ -452,7 +464,7 @@ Output Session::key(int code, int mods) {
         if (mode_ == Mode::Hold) {
             if ((is_digit(code) && !spells(code)) || code == kSpace) {
                 Output o = finish_raw();
-                o.commit += shape(std::string(1, c));
+                add_tail(o, shape(std::string(1, c)));
                 after_digit_ = is_digit(code);
                 return o;
             }
@@ -647,13 +659,12 @@ void Session::set_learning(bool on) {
     if (on == learning_) return;
     learning_ = on;
     break_run();
-    undoable_ = 0;                               // 换了输入框，这里的退格不再是撤回那边的词
+    ledger_.clear();                             // 换了输入框，这里的退格删的不是那边的词
 }
 
 Output Session::select(uint64_t t, int index) {
     const Candidate * c = at(t, index);
     if (!c) return out(false);
-    undoable_ = 0;
     return pick(static_cast<size_t>(c - cands_.data()));
 }
 
@@ -668,11 +679,11 @@ Output Session::forget(uint64_t t, int index) {
 Output Session::blur(Blur how) {
     shift_alone_ = false;
     break_run();
-    undoable_ = 0;
+    ledger_.clear();
     if (raw_.empty()) return out(false);
     if (how != Blur::Discard) {
         Output o = how == Blur::Commit && mode_ != Mode::Hold ? confirm_all() : finish_raw();
-        undoable_ = 0;                           // 已离开这个输入框，之后的退格与它无关
+        ledger_.clear();                         // 已离开这个输入框，之后的退格与它无关
         break_run();
         return o;
     }

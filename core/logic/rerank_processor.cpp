@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <utility>
 
 #include "logic/clock.h"
 #include "logic/context_text.h"
@@ -335,6 +336,7 @@ void RerankProcessor::host_edit(EditKey kind, int count) {
         return;
     }
     if (!host_.input().empty()) kind = EditKey::Other;   // 组字时宿主文字被改，无法推算
+    if (kind == EditKey::Word) kind = EditKey::Other;   // 删了几个字说不清
     if (kind == EditKey::Other) count = 1;
     const auto all = host_.commit_history();
     for (int i = 1; i <= count; i++) edit(kind, all, i == count);
@@ -554,12 +556,10 @@ void RerankProcessor::on_option(const std::string & name) {
         if (!done) ai_->set_enabled(v);
     }
     if (name == "ai_no_log" && host_.get_option(name)) {
-        // 进入受限输入框时切断学习和撤回链，避免退格改写上一个输入框的记录。
+        // 进入受限输入框时切断学习，不与上一个输入框连起来
         st_.formula_ctx.clear();
-        shared().pairs.reset(/*discard_undo=*/true);
-        last_commit_text_.reset();
-        last_corpus_id_.reset();
-        revised_.reset();
+        shared().pairs.reset();
+        learned_ = {};
     }
     if (name == "ai_ctx_reset" && host_.get_option(name)) {
         host_.set_option(name, false);
@@ -594,26 +594,19 @@ void RerankProcessor::on_commit() {
     st_.est_deletes = 0;
     if (stats_on_ || corpus_on_) prev_commit_t_ = now_sec();
     const auto & h = host_.commit_history();
-    const bool no_log = host_.get_option("ai_no_log");
-    if (!no_log && !h.empty()) {
-        last_commit_text_ = h.back().text;
-        last_commit_t_ = now_sec();
-    } else {
-        last_commit_text_.reset();
-    }
-    revised_.reset();
-    if (input_log_) input_log_->on_commit(h, no_log);
+    if (input_log_) input_log_->on_commit(h, host_.get_option("ai_no_log"));
 }
 
 int64_t RerankProcessor::undo_seconds() const {
-    const int v = host_.config().get_int("recent_boost_filter/undo_seconds").value_or(3);
+    const int v = host_.config().get_int("recent_boost_filter/undo_seconds").value_or(10);
     return std::max(0, std::min(10, v));
 }
 
-std::optional<std::string> RerankProcessor::take_revised() {
-    auto r = std::move(revised_);
-    revised_.reset();
-    return r;
+RerankProcessor::Learned RerankProcessor::take_learned() { return std::exchange(learned_, {}); }
+
+void RerankProcessor::revise(const Learned & l) {
+    shared().pairs.revert(l.selection);
+    if (corpus_on_ && !l.corpus_id.empty()) append_text(cpath_, "revise\t" + l.corpus_id + "\n");
 }
 
 void RerankProcessor::choice_memory(const SelectQuery & q) {
@@ -622,7 +615,7 @@ void RerankProcessor::choice_memory(const SelectQuery & q) {
     if (!s || !s->whole || !is_lower_alpha(s->input)) return;
     // 整段上屏时上屏已先发生，要用过滤器在上屏前记下的“前一个词”
     std::optional<std::string> prev = s->filled ? s->info->prev : shared().pairs.prev();
-    shared().pairs.record_selection(prev, s->input, s->text, s->sel > 1 ? 2.0 : 0.5, s->info ? s->info->raw_top : "");
+    learned_.selection = shared().pairs.record_selection(prev, s->input, s->text, s->sel > 1 ? 2.0 : 0.5, s->info ? s->info->raw_top : "");
 }
 
 void RerankProcessor::select_stats(const SelectQuery & q) {
@@ -705,8 +698,7 @@ void RerankProcessor::select_stats(const SelectQuery & q) {
                                          "\t" + ft + "\t" + of + "\t" + kind + "\t" + std::to_string(dt) + "\t" +
                                          model_kind() + "\t" + rate + "\n";
                 append(cpath_, line, 2 * 1024 * 1024);
-                last_corpus_id_ = id;
-                last_corpus_t_ = now;
+                learned_.corpus_id = id;
                 if (fresh && info->rp && info->has_nat) {
                     JValue j = JValue::object();
                     j.set("v", JValue::integer(1));
@@ -871,21 +863,9 @@ KeyResult RerankProcessor::process_key(const KeyInfo & key) {
     if (!wired_ || !g_applied_schema || *g_applied_schema != host_.schema_id()) load_llm();
     else if (ai_ && !ai_->is_daemon() && read_pleroma(host_.user_dir()).sig != g_applied_pleroma) load_llm();   // 组合设置热更新
 
-    // 与 AI 开关无关：编辑键让个人词对的“前一个词”作废；选词后立刻退格给刚记的训练语料打“被修改”标记
+    // 与 AI 开关无关：编辑键让个人词对的“前一个词”作废。学过的要不要撤回由会话的总账决定
     if (host_.input().empty() && processor_edit_key(key.repr)) {
         shared().pairs.reset();
-        // 选词后立刻退格：多半是选错了，撤回这次上屏记下的词对、纠错记忆与“最近用过”，不让选错的词以后更靠前
-        // 时限由设置项“退格撤回时限”决定，0 为关闭
-        const int64_t undo_s = key.repr == "BackSpace" && !host_.get_option("ai_no_log") ? undo_seconds() : 0;
-        if (undo_s > 0 && last_commit_text_ && now_sec() - last_commit_t_ <= undo_s) {
-            shared().pairs.undo_last(*last_commit_text_, undo_s);
-            revised_ = last_commit_text_;
-            last_commit_text_.reset();
-        }
-        if (undo_s > 0 && corpus_on_ && last_corpus_id_ && now_sec() - last_corpus_t_ <= undo_s) {
-            append_text(cpath_, "revise\t" + *last_corpus_id_ + "\n");
-            last_corpus_id_.reset();
-        }
         // AI 关闭时不维护会话历史，光标位置也就不再算已知
         if (!host_.get_option("ai_rerank")) st_.caret_known = false;
     }

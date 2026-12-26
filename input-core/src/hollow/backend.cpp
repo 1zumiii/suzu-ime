@@ -405,7 +405,7 @@ SuzuStatus command(RimeCoreState * st, RimeSessionState * ss, const Host & h, in
     set_host(ss, h);
     if (cmd == SUZU_CMD_HOST_EDIT) {
         const int32_t kind = arg & 0xFF, count = (arg >> 8) + 1;
-        if (arg < 0 || kind < SUZU_HOST_EDIT_BACKSPACE || kind > SUZU_HOST_EDIT_OTHER || count > SUZU_HOST_EDIT_MAX_REPEAT)
+        if (arg < 0 || kind < SUZU_HOST_EDIT_BACKSPACE || kind > SUZU_HOST_EDIT_WORD || count > SUZU_HOST_EDIT_MAX_REPEAT)
             return SUZU_E_INVALID_ARGUMENT;
     }
     const bool on_page = cmd == SUZU_CMD_SELECT || cmd == SUZU_CMD_HIGHLIGHT || cmd == SUZU_CMD_FORGET;
@@ -442,6 +442,7 @@ SuzuStatus command(RimeCoreState * st, RimeSessionState * ss, const Host & h, in
             const int32_t kind = arg & 0xFF;
             s->host_edit(kind == SUZU_HOST_EDIT_BACKSPACE ? logic::EditKey::Backspace
                          : kind == SUZU_HOST_EDIT_DELETE  ? logic::EditKey::Delete
+                         : kind == SUZU_HOST_EDIT_WORD    ? logic::EditKey::Word
                                                           : logic::EditKey::Other,
                          (arg >> 8) + 1);
             break;

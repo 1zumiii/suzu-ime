@@ -149,6 +149,7 @@ constexpr int32_t kContextSourceTsf = 3;
 constexpr int32_t kHostEditBackspace = 1;
 constexpr int32_t kHostEditDelete = 2;
 constexpr int32_t kHostEditOther = 3;
+constexpr int32_t kHostEditWord = 4;
 constexpr int32_t kXkCapsLock = 0xFFE5;
 
 // 点按一次 Caps Lock，还原系统的大写状态。
@@ -1796,8 +1797,8 @@ int32_t PassthroughEditKind(const KeyStateInput& ks, bool maybe_selection) {
   const bool chord = ks.ctrl || ks.alt || ks.win;
   switch (ks.vk) {
     case VK_BACK:
-      if (chord) return kHostEditOther;  // Ctrl+退格删一个词
-      return maybe_selection ? kHostEditOther : kHostEditBackspace;
+      if (maybe_selection || ks.alt || ks.win) return kHostEditOther;  // Alt+退格是撤销
+      return ks.ctrl ? kHostEditWord : kHostEditBackspace;
     case VK_DELETE:
       if (chord || ks.shift) return kHostEditOther;  // Shift+Delete 是剪切
       return maybe_selection ? kHostEditOther : kHostEditDelete;

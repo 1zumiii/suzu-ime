@@ -23,7 +23,7 @@ bool app_ctx_edit_key(const std::string & repr);
 // 编辑键按对光标前文字的影响分类（只看按键本身）。Backspace 是不带修饰键的退格，Delete 是不带修饰键的向后删除，
 // 都可能在光标与选区已知时推算结果；Other 是其余编辑键（带修饰键的删除、导航、回车、撤销、粘贴等），结果无法推算。
 // Caps Lock 的 Lock+ 前缀不算修饰键
-enum class EditKey { None, Backspace, Delete, Other };
+enum class EditKey { None, Backspace, Delete, Other, Word };   // Word：带修饰键往前删一个词，只有前端报告时才有
 EditKey edit_key_kind(const std::string & repr);
 
 // 去掉最后一个字（一个码位），用于推算宿主退格后的文字。空串返回空串。

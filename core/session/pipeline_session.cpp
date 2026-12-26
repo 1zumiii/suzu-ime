@@ -279,7 +279,7 @@ struct PipelineSession::Impl final : input::Extension {
         } else {
             options[n] = v;
             if (n == "ai_no_log") session.set_learning(!v);
-            if (n == "ai_ctx_reset" && v) session.break_run();
+            if (n == "ai_ctx_reset" && v) session.host_edit(input::HostEdit::Other);
         }
         if (changed) guarded([&] {
             if (proc) proc->on_option(n);
@@ -368,7 +368,7 @@ struct PipelineSession::Impl final : input::Extension {
     void begin(Base b) override {
         idle();
         base = std::move(b);
-        choice = 0;
+        choice = {};
         code_ = session.code();
         const char aux = core.options().aux_key;
         tag = session.start() ? std::string() : core.options().recognizer.match(aux ? code_.substr(0, code_.find(aux)) : code_);
@@ -463,7 +463,13 @@ struct PipelineSession::Impl final : input::Extension {
     }
 
     // ---------------------------------------------------------------- 选词与上屏
-    struct Pending { logic::CommitRecord rec; uint64_t choice; bool no_log, pairs_off, recent_off; };
+    // 一次上屏在业务层学到的。选择与让位在选词那一刻记下，最近用过与词对等回执；撤回时一起退回
+    struct Learned {
+        logic::CommitRecord rec;
+        logic::RerankProcessor::Learned picked;
+        bool no_log, pairs_off, recent_off;
+        logic::RecentWords::Undo recent = {};
+    };
     void picking(size_t index, const Candidate &) override {
         picked = index < shown.size() ? shown[index] : Entry{};
         if (!proc || index >= shown.size()) return;
@@ -472,10 +478,8 @@ struct PipelineSession::Impl final : input::Extension {
         q.input = session.code();
         q.selected_index = static_cast<int>(index);
         if (!history.empty()) q.last_commit = history.back();
-        logic::PersonalPairs & pairs = logic::shared().pairs;
-        const uint64_t before = pairs.choice_seq();
         guarded([&] { proc->on_select(q); });
-        choice = pairs.choice_seq() == before ? 0 : pairs.choice_seq();
+        choice = proc->take_learned();
     }
 
     void record(const std::string & text, const std::string & type) {
@@ -512,9 +516,8 @@ struct PipelineSession::Impl final : input::Extension {
         notify_commit();
     }
     void learn(logic::CommitRecord r) {          // 能不能学由上屏这一刻决定。受限输入框里的文字不留到回执
-        learned = Pending{std::move(r), choice, option("ai_no_log"), option("suzu_pairs_off"), option("suzu_recent_off")};
+        learned = Learned{std::move(r), std::exchange(choice, {}), option("ai_no_log"), option("suzu_pairs_off"), option("suzu_recent_off")};
         if (learned->no_log) learned->rec.text.clear();
-        choice = 0;
     }
     void committed_punct(const std::string & text) override {
         record(text, "punct");
@@ -524,35 +527,29 @@ struct PipelineSession::Impl final : input::Extension {
     // 上屏的词等宿主回执再记
     Output settle(Output o) {
         if (!session.composing()) guarded([&] { formula.idle(*host, state); });
-        if (o.commit_id && recent_ok) recent.seal();
         if (o.commit_id && learned) {
-            pending[o.commit_id] = std::move(*learned);
-            if (pending.size() > 64) pending.erase(pending.begin());
+            commits[o.commit_id] = std::move(*learned);
+            if (commits.size() > 64) commits.erase(commits.begin());
         }
         learned.reset();
         return o;
     }
-    void undone(uint64_t id) override { drop(pending.find(id)); }
-    void drop(std::map<uint64_t, Pending>::iterator it) {   // 不学了：选词那一刻记下的选择也撤回
-        if (it == pending.end()) return;
-        if (it->second.choice) guarded([&] { logic::shared().pairs.undo_choice(it->second.choice); });
-        pending.erase(it);
-    }
-
-    void receipt(uint64_t id, bool ok) {
-        core.receipt(id, ok);
-        const auto it = pending.find(id);
-        if (!ok) return drop(it);
-        if (it == pending.end()) return;
-        const Pending & p = it->second;
-        if (recent_ok) guarded([&] {
-            recent.on_commit(p.rec, p.pairs_off, p.recent_off, p.no_log);
-            if (!p.no_log && option("ai_no_log")) {   // 回执到时已换进受限输入框：词照记，但不能与那边的输入连起来
-                logic::shared().pairs.reset(/*discard_undo=*/true);
-                recent.seal();
-            }
+    int64_t undo_ms() const override { return proc ? proc->undo_seconds() * 1000 : Extension::undo_ms(); }
+    void confirmed(uint64_t id) override {
+        const auto it = commits.find(id);
+        if (it == commits.end() || !recent_ok) return;
+        Learned & l = it->second;
+        guarded([&] {
+            l.recent = recent.on_commit(l.rec, l.pairs_off, l.recent_off, l.no_log);
+            if (!l.no_log && option("ai_no_log")) logic::shared().pairs.reset();   // 回执到时已换进受限输入框：词照记，但不能与那边的输入连起来
         });
-        pending.erase(it);
+    }
+    void undone(uint64_t id) override {
+        const auto it = commits.find(id);
+        if (it == commits.end()) return;
+        guarded([&] { recent.revert(it->second.recent); });
+        guarded([&] { if (proc) proc->revise(it->second.picked); });
+        commits.erase(it);
     }
 
     // ---------------------------------------------------------------- 按键
@@ -636,8 +633,6 @@ struct PipelineSession::Impl final : input::Extension {
         guarded([&] {
             logic::KeyResult r = logic::KeyResult::Noop;
             if (proc) r = proc->process_key(k);
-            if (proc && recent_ok)
-                if (auto w = proc->take_revised()) recent.undo_last(*w, proc->undo_seconds());
             if (r == logic::KeyResult::Noop && app) r = app->process_key(k);
             if (r == logic::KeyResult::Rejected && app) app->on_edit();   // 编辑键归应用：宿主上文的快照作废
         });
@@ -689,9 +684,9 @@ struct PipelineSession::Impl final : input::Extension {
     std::unique_ptr<logic::AppContext> app;
     logic::RecentWords recent;
     bool recent_ok = false;
-    std::optional<Pending> learned;
-    std::map<uint64_t, Pending> pending; // 等回执的上屏
-    uint64_t choice = 0;                 // 最近一次选词记下的选择；没记时为 0
+    std::optional<Learned> learned;
+    std::map<uint64_t, Learned> commits; // 最近的上屏，等着回执或撤回
+    logic::RerankProcessor::Learned choice;   // 最近一次选词那一刻记下的
 
     Tools tools_host;
     pipeline::Pipeline tools;
@@ -744,13 +739,15 @@ Output PipelineSession::set_caret(uint32_t pos) { const auto lk = lock(); return
 Output PipelineSession::blur(input::Blur how) { const auto lk = lock(); return impl_->settle(impl_->session.blur(how)); }
 Output PipelineSession::refresh(uint64_t id) { const auto lk = lock(); return impl_->session.refresh(id); }
 Output PipelineSession::view() const { const auto lk = lock(); return impl_->session.view(); }
-void PipelineSession::receipt(uint64_t id, bool ok) { const auto lk = lock(); impl_->receipt(id, ok); }
+void PipelineSession::receipt(uint64_t id, bool ok) { const auto lk = lock(); impl_->session.receipt(id, ok); }
 bool PipelineSession::option(const std::string & n) const { const auto lk = lock(); return impl_->host->get_option(n); }
 bool PipelineSession::ascii_by_caps() const { const auto lk = lock(); return impl_->session.ascii_by_caps(); }
 Output PipelineSession::set_option(const std::string & n, bool v) { const auto lk = lock(); return impl_->change_option(n, v); }
 void PipelineSession::host_edit(logic::EditKey kind, int count) {
     const auto lk = lock();
-    impl_->session.break_run();
+    using logic::EditKey;
+    impl_->session.host_edit(kind == EditKey::Backspace ? input::HostEdit::Backspace : kind == EditKey::Word ? input::HostEdit::Word
+                             : kind == EditKey::Delete ? input::HostEdit::Delete : input::HostEdit::Other, count);
     Impl::guarded([&] {
         if (impl_->proc) impl_->proc->host_edit(kind, count);
         if (impl_->app) impl_->app->on_edit();

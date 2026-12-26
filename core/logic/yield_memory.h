@@ -27,24 +27,30 @@ class YieldMemory {
 public:
     void init(const std::string & path);
     void clear();
-    // 记一次选词，返回是否记下
-    bool record(const std::string & input, const std::string & top, const std::string & word, int64_t ts);
+    struct Count {
+        std::string word;
+        double n = 0;
+        int64_t t = 0;
+        bool operator==(const Count & o) const { return word == o.word && n == o.n && t == o.t; }
+    };
+    struct Reject {
+        std::string top, word;
+        int n = 0;
+        int64_t t = 0;
+        bool operator==(const Reject & o) const { return top == o.top && word == o.word && n == o.n && t == o.t; }
+    };
+    struct Row { std::vector<Count> counts; std::vector<Reject> rejects; };
+    struct Undo { std::string input, top, word, line; Row before, after; };
+    // 记一次选词，返回撤回要用的原状；没有记时为空
+    std::optional<Undo> record(const std::string & input, const std::string & top, const std::string & word, int64_t ts);
+    void revert(const Undo & u);
     std::optional<YieldRival> rival(const std::string & input, const std::string & top) const;
-    // 撤回最近一次：所选词等于 word 且不超过 max_age 秒
-    void undo_last(const std::string & word, int64_t max_age, int64_t now);
-    void undo();
-    void seal() { undo_.reset(); }
 
 private:
-    struct Count { std::string word; double n = 0; int64_t t = 0; };
-    struct Reject { std::string top, word; int n = 0; int64_t t = 0; };
-    struct Row { std::vector<Count> counts; std::vector<Reject> rejects; };
     void apply(const std::string & input, const std::string & top, const std::string & word, int64_t ts);
     void compact(int64_t now);
     std::string path_;
     std::unordered_map<std::string, Row> rows_;
-    struct Undo { std::string input, word, line; std::optional<Row> before; int64_t ts = 0; };
-    std::optional<Undo> undo_;
 };
 
 }  // namespace suzu::logic

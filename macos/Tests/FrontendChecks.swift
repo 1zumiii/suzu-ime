@@ -616,6 +616,7 @@ struct FrontendChecks {
         let chosen = session.command(SUZU_CMD_SELECT, 0)
         try check(chosen?.commitText == first && chosen?.candidateCount == 0, "Click selection commits the shown candidate")
         try check(session.command(SUZU_CMD_HOST_EDIT, Int32(SUZU_HOST_EDIT_BACKSPACE.rawValue)) != nil, "Report a host edit")
+        try check(session.command(SUZU_CMD_HOST_EDIT, Int32(SUZU_HOST_EDIT_WORD.rawValue)) != nil, "Report a word deletion")
         try check(session.command(SUZU_CMD_HOST_EDIT, 0) == nil, "Reject an unknown host edit")
         try check(session.deactivate()?.commitText == nil, "Deactivate without duplicate commit")
     }

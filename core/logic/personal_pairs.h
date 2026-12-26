@@ -24,29 +24,28 @@ public:
     void init(const std::string & file_path);
     bool inited() const;
 
-    // 上屏一个词：上一个词仍有效时记一条词对（no_pair 时不记），然后把当前词作为新的「前一个词」
-    void record(const std::string & text, std::optional<int64_t> ts = std::nullopt, bool no_pair = false);
-    // 记一次选择；w 为权重（选了非首位 2.0，首位 0.5）
-    void record_choice(const std::string & prev, const std::string & input, const std::string & word, double w,
-                       std::optional<int64_t> ts = std::nullopt);
+    struct Entry { double s = 0; int64_t t = 0; };
+    // 记过一条之后撤回要用的原状。什么时候撤回由会话的总账决定（见 input/commit_ledger.h）
+    struct Undo { std::string key, word, line; double w = 0; int64_t ts = 0; std::optional<Entry> before; Entry after; };
 
-    // 选词那一刻调用：有前一个词时记选择；raw_top（引擎原来的首选）不为空时另记让位（见 yield_memory.h）。
-    // 两者共用一个编号、一起撤回
-    void record_selection(const std::optional<std::string> & prev, const std::string & input, const std::string & word,
+    // 上屏一个词：上一个词仍有效时记一条词对（no_pair 时不记），然后把当前词作为新的「前一个词」。返回记下的词对
+    std::optional<Undo> record(const std::string & text, std::optional<int64_t> ts = std::nullopt, bool no_pair = false);
+    // 记一次选择；w 为权重（选了非首位 2.0，首位 0.5）
+    std::optional<Undo> record_choice(const std::string & prev, const std::string & input, const std::string & word, double w,
+                                      std::optional<int64_t> ts = std::nullopt);
+
+    // 选词那一刻调用：有前一个词时记选择；raw_top（引擎原来的首选）不为空时另记让位（见 yield_memory.h）
+    struct Selection { std::optional<Undo> choice; std::optional<YieldMemory::Undo> yield; };
+    Selection record_selection(const std::optional<std::string> & prev, const std::string & input, const std::string & word,
                           double w, const std::string & raw_top);
     std::optional<YieldRival> rival(const std::string & input, const std::string & top) const;
 
-    // 撤回最近一次上屏记的词对与最近一次选择（选词后立刻退格时调用）：只撤回所记的词等于 word、
-    // 且记下不超过 max_age 秒的那条；内存里恢复成记之前的值，文件里删掉那一行。每条只撤回一次
-    void undo_last(const std::string & word, int64_t max_age = 3, std::optional<int64_t> now = std::nullopt);
-
-    // 上屏的回执要等宿主返回时用：选择在选词那一刻就记下了，宿主拒绝或回执前退格时按编号撤回
-    uint64_t choice_seq() const;                      // 最近一次选择的编号，每记一次加一
-    void undo_choice(uint64_t seq);                   // 之后又记过别的就不动
-    void seal();                                      // 又有新的上屏：上一次的词对不再可撤回
+    // 退回记之前的值，文件里删掉那一行。之后又记过同一条时只退掉这一次的份。同一条不能退两回
+    void revert(const Undo & pair);
+    void revert(const Selection & s);
 
     std::optional<std::string> prev(std::optional<int64_t> now = std::nullopt) const;
-    void reset(bool discard_undo = false);
+    void reset();
 
     double eff(const std::string & prev, const std::string & word, std::optional<int64_t> now = std::nullopt) const;
     double choice_eff(const std::string & prev, const std::string & input, const std::string & word,
@@ -58,18 +57,15 @@ public:
     static uint64_t fnv(const std::string & s);
 
 private:
-    struct Entry { double s = 0; int64_t t = 0; };
     using Row = std::unordered_map<std::string, Entry>;
     static void bump(std::unordered_map<std::string, Row> & tbl, const std::string & key, const std::string & word,
                      double w, int64_t ts, double tau);
     int load_base(const std::string & file);
     void load_choices();
     double base_count(const std::string & prev, const std::string & word) const;
-    struct Undo { std::string key, word, line; std::optional<Entry> before; int64_t ts = 0; };
     static std::optional<Entry> lookup(const std::unordered_map<std::string, Row> & tbl, const std::string & key,
                                        const std::string & word);
-    static void undo_one(std::unordered_map<std::string, Row> & tbl, std::optional<Undo> & u, const std::string & path,
-                         const std::string & word, int64_t max_age, int64_t now);
+    static void revert(std::unordered_map<std::string, Row> & tbl, const Undo & u, const std::string & path, double tau);
 
     mutable std::mutex mu_;
     bool inited_ = false;
@@ -80,8 +76,6 @@ private:
     std::optional<std::string> base_salt_;
     std::optional<std::string> prev_text_;
     int64_t prev_ts_ = 0;
-    std::optional<Undo> undo_pair_, undo_choice_;
-    uint64_t choice_seq_ = 0;
     YieldMemory yields_;
 };
 

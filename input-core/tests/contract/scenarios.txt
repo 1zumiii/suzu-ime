@@ -224,15 +224,29 @@ key backspace
 expect doc 你
 expect learned 你好 0
 
-== 上屏后继续输入再删，不撤回学习
+== 上屏后又打了几个字母再一路删回来，删到的词撤回学习
 type nihao
 key space
 type wo
 key backspace
 key backspace
+expect learned 你好 1
 key backspace
 expect doc 你
+expect learned 你好 0
+
+== 连着删两个词，两个都撤回
+type nihao
+key space
+type xiangqu
+key space
+key backspace
+expect learned 想去 0
 expect learned 你好 1
+key backspace
+key backspace
+expect doc 你
+expect learned 你好 0
 
 == 学到的词重启后仍可召回
 type xinghe

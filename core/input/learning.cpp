@@ -53,18 +53,19 @@ uint64_t Core::record(WordKey word, std::vector<WordKey> parts, Typed typed, Int
     return id;
 }
 
-void Core::receipt(uint64_t id, bool ok) {
+bool Core::receipt(uint64_t id, bool ok) {
     auto it = commits_.find(id);
-    if (it == commits_.end() || it->second.state != Commit::Waiting) return;
+    if (it == commits_.end() || it->second.state != Commit::Waiting) return false;
     Commit & c = it->second;
-    c.state = Commit::Closed;
-    if (!ok || c.word.text.empty() || c.word.code.empty()) return;
+    c.state = ok ? Commit::Plain : Commit::Closed;
+    if (!ok || c.word.text.empty() || c.word.code.empty()) return true;
     if (phrases_on_) phrases_.on(today());
     if (c.into == Into::Words) c.undo = words_.learn(c.word, c.parts);
     if (c.into == Into::Phrases && phrases_on_) c.phrases = phrases_.learn(c.word, {});
     habits_.learn(c.typed, spelling_->pairs());
     c.state = Commit::Learned;
     assemble(c);
+    return true;
 }
 
 bool Core::in_lexicon(const WordKey & k) const {
@@ -148,9 +149,9 @@ int64_t Core::now() const {
     return opt_.clock ? opt_.clock() : duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
-void Core::undo(uint64_t id) {
+bool Core::undo(uint64_t id) {
     auto it = commits_.find(id);
-    if (it == commits_.end()) return;
+    if (it == commits_.end() || it->second.state == Commit::Closed) return false;
     if (it->second.state == Commit::Learned) {
         phrases_.revert(it->second.phrases);
         words_.revert(it->second.joined);
@@ -158,6 +159,22 @@ void Core::undo(uint64_t id) {
         habits_.learn(it->second.typed, spelling_->pairs(), -1);
     }
     it->second.state = Commit::Closed;           // 回执还没到的，到了也不再学习
+    return true;
+}
+
+void Session::receipt(uint64_t id, bool ok) {
+    if (!core_.receipt(id, ok)) return;
+    if (!ok) ledger_.drop(id);
+    if (!ext_) return;
+    if (ok) ext_->confirmed(id);
+    else ext_->undone(id);
+}
+
+void Session::host_edit(HostEdit kind, int count) {
+    break_run();
+    if (!raw_.empty()) kind = HostEdit::Other;   // 组合中宿主的文字变了，说不清变在哪里
+    for (uint64_t id : ledger_.edit(kind, count, core_.now(), ext_ ? ext_->undo_ms() : 10000))
+        if (core_.undo(id) && ext_) ext_->undone(id);
 }
 
 WordKey Session::whole(const std::string & raw, Core::Into * into) const {

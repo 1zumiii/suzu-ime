@@ -39,21 +39,17 @@ TCASE("yield_memory") {
     CHECK(!yields(m, "电子", -12.0));                  // 模型很肯定时，几次改选还不够
     CHECK(!yields(m, "点子", 0.0));                    // 反过来没有理由
 
-    // 撤回最近一次，内存与文件都回到之前；只撤回一次，过时的不撤
-    m.undo_last("点子", 3, t + 10);
+    // 撤回：内存与文件都回到之前
+    m.revert(*pick("点子"));
     CHECK_EQ(m.rival("dianzi", "电子")->rejects, 3);
-    m.undo_last("点子", 3, t + 2);
-    m.undo_last("点子", 3, t + 2);
-    CHECK_EQ(m.rival("dianzi", "电子")->rejects, 2);
-    CHECK_EQ(count_lines(file), 2u);
-    pick("点子");
+    CHECK_EQ(count_lines(file), 3u);
 
     // 要了一次原来的首选：连续次数清零，不再让位，次数还在
-    pick("电子");
+    const auto top = pick("电子");
     CHECK_EQ(m.rival("dianzi", "电子")->rejects, 0);
     CHECK_EQ(m.rival("dianzi", "电子")->count, 3.0);
     CHECK(!yields(m, "电子", 0.0));
-    m.undo_last("电子", 3, t);                         // 误选后立刻退格，连续次数也回来
+    m.revert(*top);                                    // 误选后又删掉，连续次数也回来
     CHECK_EQ(m.rival("dianzi", "电子")->rejects, 3);
 
     YieldMemory again;
@@ -71,6 +67,31 @@ TCASE("yield_memory") {
     again.init(file.string());
     CHECK(yields(again, "电子", 0.0));
     CHECK(before && again.rival("shi", "是")->count == before->count && again.rival("shi", "是")->top_count == before->top_count);
+}
+
+TCASE("yield_revert_interleaved") {
+    // 撤回之前别的会话又记过这串拼音：只退这一次，与重新读文件的结果相同
+    const auto file = t::fresh_dir("yield_mixed") / "recent_yields.tsv";
+    YieldMemory m;
+    m.init(file.string());
+    int64_t t = 1700000000;
+    const auto pick = [&](const char * w) { return *m.record("dianzi", "电子", w, t += 60); };
+    const auto check = [&](double count, double top, int rejects) {
+        YieldMemory again;
+        again.init(file.string());
+        for (const auto & r : {m.rival("dianzi", "电子"), again.rival("dianzi", "电子")})
+            CHECK(r && r->count == count && r->top_count == top && r->rejects == rejects);
+    };
+    pick("点子");
+    pick("点子");
+    const auto mistake = pick("电子");
+    pick("点子");
+    m.revert(mistake);                                 // 误选的首选没有发生过，连续改选接得上
+    check(3, 0, 3);
+    const auto wrong = pick("点子");
+    pick("点子");
+    m.revert(wrong);
+    check(4, 0, 4);
 }
 
 TCASE("yield_rerank") {
@@ -140,11 +161,10 @@ TCASE("yield_rerank") {
     CHECK_EQ(show()[0].text, std::string("电子"));
     pin = false;
 
-    const uint64_t before = shared().pairs.choice_seq();
+    p.take_learned();
     choose("电子");                                    // 要回原来的词，立刻恢复
     CHECK_EQ(show()[0].text, std::string("电子"));
-    CHECK(shared().pairs.choice_seq() == before + 1);
-    shared().pairs.undo_choice(before + 1);           // 宿主没收下这次上屏：当没选过
+    p.revise(p.take_learned());                       // 宿主没收下这次上屏：当没选过
     CHECK_EQ(show()[0].text, std::string("点子"));
     shared().pairs.reset_all();
 }

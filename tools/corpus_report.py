@@ -122,7 +122,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="+")
     ap.add_argument("--anchor-rate", type=float, default=0.1, help="记录里没有抽样率时用的锚点抽样率（llm_rerank/select_anchor_rate，默认 0.1）")
-    ap.add_argument("--keep-revised", action="store_true", help="保留选词后 3 秒内退格的记录（默认去掉，这类所选词可能本身是错的）")
+    ap.add_argument("--keep-revised", action="store_true", help="保留选词后很快又删掉的记录（默认去掉，这类所选词可能本身是错的）")
     ap.add_argument("--rescore", nargs=3, metavar=("BUILD", "MODEL", "VOCAB"))
     a = ap.parse_args()
 

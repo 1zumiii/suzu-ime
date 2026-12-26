@@ -13,7 +13,7 @@ namespace {
 
 enum class Fault {
     None, RepeatCommit, StaleClick, LateReorder, LateOldQuery, LearnOnPick, LearnTwice, LearnRejected, KeepPrefix,
-    SharedPrefix, WrongSpan, Resurrect, KeepKeys, NoUndo, UndoAlways,
+    SharedPrefix, WrongSpan, Resurrect, KeepKeys, NoUndo, UndoLastOnly,
 };
 struct FaultName { Fault f; const char * name; };
 constexpr FaultName kFaults[] = {
@@ -23,7 +23,7 @@ constexpr FaultName kFaults[] = {
     {Fault::LearnRejected, "宿主拒绝仍学习"},       {Fault::KeepPrefix, "取消后残留已选段"},
     {Fault::SharedPrefix, "已选段跨会话共享"},      {Fault::WrongSpan, "按字数反算消耗的编码"},
     {Fault::Resurrect, "删除的词重启后复活"},       {Fault::KeepKeys, "上屏后残留按键记录"},
-    {Fault::NoUndo, "立刻退格不撤回学习"},          {Fault::UndoAlways, "隔着输入的退格也撤回学习"},
+    {Fault::NoUndo, "立刻退格不撤回学习"},          {Fault::UndoLastOnly, "连删几个词只撤回最后一个"},
 };
 
 struct Cand { std::string text, code; size_t end = 0; bool tool = false; };
@@ -41,8 +41,6 @@ public:
             x.ascii = true;
             return v;
         }
-        const bool was_fresh = x.fresh;
-        if (key != kKeyBackspace || !x.raw.empty()) x.fresh = false;
         if (x.ascii) return view(x, false);
         if ((key >= 'a' && key <= 'z') || (key == '\'' && !x.raw.empty())) {
             const bool tail = x.caret == x.raw.size();
@@ -53,11 +51,7 @@ public:
             return view(x, true);
         }
         if (x.raw.empty()) {
-            if (key == kKeyBackspace && x.last_id && (was_fresh ? fault_ != Fault::NoUndo : fault_ == Fault::UndoAlways)) {
-                if (log_[x.last_id].learned) count_[log_[x.last_id].word]--;
-                log_[x.last_id].learned = 0;
-                x.fresh = false;
-            }
+            if (key == kKeyBackspace) erase_one(x); else x.tail.clear();
             return view(x, false);
         }
         if (key == kKeyEsc) { clear(x); return view(x, true); }
@@ -104,8 +98,11 @@ public:
     }
     View blur(int s) override {
         S & x = at(s);
+        x.tail.clear();
         if (x.raw.empty()) return view(x, false);
-        return commit(x, segs(x), picked_text(x) + x.raw.substr(start(x)), {});
+        View v = commit(x, segs(x), picked_text(x) + x.raw.substr(start(x)), {});
+        x.tail.clear();
+        return v;
     }
     View peek(int s) override {
         S & x = at(s);
@@ -113,7 +110,9 @@ public:
         if (fault_ == Fault::RepeatCommit) v.commit = x.last_text;
         return v;
     }
-    void receipt(int, uint64_t id, bool ok) override {
+    void receipt(int s, uint64_t id, bool ok) override {
+        auto & tail = at(s).tail;
+        if (!ok) tail.erase(std::remove_if(tail.begin(), tail.end(), [&](const Tail & t) { return t.id == id; }), tail.end());
         auto it = log_.find(id);
         if (it == log_.end() || it->second.word.first.empty()) return;
         if (!ok && fault_ != Fault::LearnRejected) return;
@@ -149,14 +148,16 @@ public:
 private:
     static constexpr size_t kPage = 5;
     using Key = std::pair<std::string, std::string>;   // 词、编码
+    struct Tail { uint64_t id; int left; };            // 光标前的一次上屏，还剩几个字
     struct S {
         std::string raw, keys;     // 编码；短按 Shift 时上屏的按键
         std::vector<Cand> picked;
         std::vector<Cand> cands;
         size_t page = 0, caret = 0;
-        uint64_t token = 0, last_id = 0;
+        uint64_t token = 0;
         std::string last_text;
-        bool can_reopen = false, ascii = false, fresh = false;
+        std::vector<Tail> tail;
+        bool can_reopen = false, ascii = false;
     };
     struct Commit { Key word; int learned = 0; };
 
@@ -177,6 +178,15 @@ private:
         x.page = 0;
         x.can_reopen = false;
         x.token = ++next_token_;
+    }
+
+    // 宿主里删掉光标前一个字：它所在的那次上屏不算数。不管时限，场景里没有等待后再删的
+    void erase_one(S & x) {
+        if (x.tail.empty()) return;
+        Commit & c = log_[x.tail.back().id];
+        if (c.learned && fault_ != Fault::NoUndo) { count_[c.word]--; c.learned = 0; }
+        if (--x.tail.back().left <= 0) x.tail.pop_back();
+        if (fault_ == Fault::UndoLastOnly) x.tail.clear();
     }
 
     // 编码 code 从 pos 起能否对上，返回结束位置，对不上返回 0
@@ -287,13 +297,13 @@ private:
         const std::string keys = x.keys;
         clear(x);
         if (fault_ == Fault::KeepKeys) x.keys = keys;
-        x.last_id = ++next_commit_;
+        const uint64_t id = ++next_commit_;
         x.last_text = text;
-        x.fresh = true;
-        log_[x.last_id] = {std::move(word), 0};
+        x.tail.push_back({id, static_cast<int>(std::count_if(text.begin(), text.end(), [](char b) { return (b & 0xC0) != 0x80; }))});
+        log_[id] = {std::move(word), 0};
         View v = view(x, true);
         v.commit = text;
-        v.commit_id = x.last_id;
+        v.commit_id = id;
         return v;
     }
 

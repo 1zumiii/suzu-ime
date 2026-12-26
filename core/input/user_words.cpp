@@ -102,9 +102,13 @@ bool UserWords::open(const std::string & path, std::string * err) {
             const WordKey k{f[0], f[1]};
             if (f[2] == "-") { words_.erase(k); continue; }
             Record r{std::atoi(f[2].c_str()), std::strtod(f[3].c_str(), nullptr), std::strtoull(f[4].c_str(), nullptr, 10)};
+            if (k.code == kDay) { days_[r.t] = std::atoi(k.text.c_str()); continue; }
             tick_ = std::max(tick_, r.t);
-            if (k.code == kDay) days_[r.t] = std::atoi(k.text.c_str());
-            else words_[k] = r;
+            words_[k] = r;
+        }
+        if (!days_.empty()) {                    // 按天计数的：撤回的不算，只看每条最后的状态
+            tick_ = days_.rbegin()->first - std::min<uint64_t>(days_.rbegin()->first, 1);   // 记的是这天第一条将用的时刻
+            for (const auto & [k, r] : words_) tick_ = std::max(tick_, r.t);
         }
     } else if (ec) {
         return fail("用户词文件无法访问");
@@ -279,6 +283,7 @@ void UserWords::revert(const Undo & u) {
             r.d = std::max(0.0, r.d - cooled(1, now.t, i->after.t));
             put(i->key, r);
         }
+        if (!days_.empty() && i->after.t == tick_) tick_--;   // 按天计数的，这次不算。用户词的时刻要与同步的快照比先后，不能倒退
     }
 }
 

@@ -254,7 +254,8 @@ bool Host::option(const std::string & name) {
     return impl_->on_session([&](hollow::Session & s) { return s.option(name); }).value_or(false);
 }
 void Host::host_edit(int kind, int count) {
-    const auto k = kind == SUZU_HOST_EDIT_BACKSPACE ? logic::EditKey::Backspace : kind == SUZU_HOST_EDIT_DELETE ? logic::EditKey::Delete : logic::EditKey::Other;
+    const auto k = kind == SUZU_HOST_EDIT_BACKSPACE ? logic::EditKey::Backspace : kind == SUZU_HOST_EDIT_DELETE ? logic::EditKey::Delete
+                 : kind == SUZU_HOST_EDIT_WORD ? logic::EditKey::Word : logic::EditKey::Other;
     impl_->on_session([&](hollow::Session & s) { s.host_edit(k, std::max(1, count)); return true; });
 }
 

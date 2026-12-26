@@ -163,7 +163,7 @@ TCASE("select_corpus") {
     p5.on_select(pick("hello", 1, "hello"));
     CHECK_EQ(lines_of(d / "select_corpus.tsv").size(), 2u);
 
-    // 选词后立刻退格：追加 revise
+    // 选词后又删掉：追加 revise
     mk(0.0);
     SessionState st7;
     RerankProcessor p7(host, st7, &ai);
@@ -174,7 +174,7 @@ TCASE("select_corpus") {
     st7.select_info = i7;
     p7.on_select(pick("精力", 1, "jingli3"));
     host.in = "";
-    p7.process_key({"BackSpace", false, false, false, 0xff08});
+    p7.revise(p7.take_learned());
     cl = lines_of(d / "select_corpus.tsv");
     CHECK_EQ(cl.size(), 4u);
     CHECK(cl.size() == 4 && cl[3] == "revise\t" + fields(cl[2])[0]);
@@ -275,7 +275,6 @@ TCASE("restricted_editor_learning") {
     };
     auto backspace = [&] {
         p.process_key({"BackSpace", false, false, false, 0xff08});
-        CHECK(!p.take_revised());
     };
     const auto snapshot = [&] {
         return std::vector<std::string>{t::slurp(d / "recent_words.tsv"), t::slurp(d / "recent_pairs.tsv"),
@@ -322,7 +321,6 @@ TCASE("restricted_editor_learning") {
     host.set_option("ai_no_log", false);
     commit("天气");
     p.process_key({"BackSpace", false, false, false, 0xff08});
-    CHECK_EQ(p.take_revised().value_or(""), std::string("天气"));
     CHECK(shared().pairs.choice_eff("明天", "tianqi", "天气") > 1.9);
     commit("明天");
     commit("晴天");
@@ -330,12 +328,10 @@ TCASE("restricted_editor_learning") {
     CHECK_EQ(shared().pairs.eff("明天", "晴天"), 0.0);
 }
 
-TCASE("backspace_undo_personal") {
-    // 选词上屏后 3 秒内退格：撤回词对与纠错记忆，并把词交给会话撤回“最近用过”；超过 3 秒不撤回
+TCASE("revise_selection") {
+    // 选词时记下的选择与训练语料交给会话，撤回时退回选择，语料标上“被修改”
     auto d = t::fresh_dir("bsundo");
-    const int64_t T = now_sec();
-    int64_t offset = 0;
-    set_clock_for_test([&] { return T + offset; });
+    t::spit(d / "select_corpus.enabled", "");
     t::FakeBackend ai;
     t::FakeHost host;
     host.ud = d.string();
@@ -345,36 +341,24 @@ TCASE("backspace_undo_personal") {
     SessionState st;
     RerankProcessor p(host, st, &ai);
     p.init();
-    auto choose = [&](const std::string & w) {
-        shared().pairs.record("昨天");
-        host.history.push_back({"昨天", "phrase"});
-        host.in = "xiaoyi";
-        auto i = info_of("xiaoyi", {}, {{w, 2}}, 3, "hit");
-        i->ft = i->of = "小姨";
-        st.select_info = i;
-        p.on_select(pick(w, 1, "xiaoyi"));
-        host.history.push_back({w, "phrase"});
-        p.on_commit();
-        shared().pairs.record(w);   // 会话里由 RecentWords::on_commit 记词对
-        host.in = "";
-    };
-    choose("校医");
-    CHECK(shared().pairs.choice_eff("昨天", "xiaoyi", "校医") > 1.9 && shared().pairs.eff("昨天", "校医") > 0.9);
-    offset += 2;
-    p.process_key({"BackSpace", false, false, false, 0xff08});
+    CHECK_EQ(p.undo_seconds(), 10);
+    shared().pairs.record("昨天");
+    host.history.push_back({"昨天", "phrase"});
+    host.in = "xiaoyi";
+    auto i = info_of("xiaoyi", {}, {{"校医", 2}}, 3, "hit");
+    i->ft = i->of = "小姨";
+    st.select_info = i;
+    p.on_select(pick("校医", 1, "xiaoyi"));
+    host.in = "";
+    const auto l = p.take_learned();
+    CHECK(l.selection.choice && !l.corpus_id.empty() && !p.take_learned().selection.choice);
+    CHECK(shared().pairs.choice_eff("昨天", "xiaoyi", "校医") > 1.9);
+    p.process_key({"BackSpace", false, false, false, 0xff08});   // 处理器自己不判断撤回
+    CHECK(shared().pairs.choice_eff("昨天", "xiaoyi", "校医") > 1.9);
+    p.revise(l);
     CHECK_EQ(shared().pairs.choice_eff("昨天", "xiaoyi", "校医"), 0.0);
-    CHECK_EQ(shared().pairs.eff("昨天", "校医"), 0.0);
-    CHECK_EQ(p.take_revised().value_or(""), std::string("校医"));
-    CHECK(!p.take_revised());
-    // 再按一次退格不再撤回
-    p.process_key({"BackSpace", false, false, false, 0xff08});
-    CHECK(!p.take_revised());
-
-    offset += 30;
-    choose("小翼");
-    offset += 5;
-    p.process_key({"BackSpace", false, false, false, 0xff08});
-    CHECK(shared().pairs.choice_eff("昨天", "xiaoyi", "小翼") > 1.9 && shared().pairs.eff("昨天", "小翼") > 0.9);
-    CHECK(!p.take_revised());
-    set_clock_for_test(nullptr);
+    CHECK(t::slurp(d / "select_corpus.tsv").find("revise\t" + l.corpus_id + "\n") != std::string::npos);
+    host.cfg.v["recent_boost_filter/undo_seconds"] = "0";
+    CHECK_EQ(p.undo_seconds(), 0);
+    shared().pairs.reset_all();
 }

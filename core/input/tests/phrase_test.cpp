@@ -80,7 +80,7 @@ void test_phrases() {
         one("ni", "你"); now += 5000; one("qu", "去");
         now += 60000; one("ni", "你"); s.key(',', 0); one("qu", "去");
         now += 60000; one("ni", "你"); s.key(kLeft, 0); one("qu", "去");
-        now += 60000; one("ni", "你"); s.break_run(); one("qu", "去");
+        now += 60000; one("ni", "你"); s.host_edit(HostEdit::Other); one("qu", "去");
         now += 60000; one("ni", "你"); s.blur(); one("qu", "去");
         now += 60000; one("ni", "你"); one("qu", "去", false);          // 没上成屏
         CHECK(c.phrases().size() == 0);
