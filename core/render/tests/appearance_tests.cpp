@@ -370,6 +370,33 @@ void TestBorderModes() {
   CHECK(mode("border", "other", "{}").Find("error") != nullptr && mode("font", "whole", "{}").Find("error") != nullptr);
 }
 
+void TestSurroundingsEdits() {
+  Doc d(Json("{}"));
+  const std::string before = d.text;
+  const auto needs = [&] { return StringOf(&d.view, "needs"); };
+  CHECK(needs().empty());
+  CHECK(d.Do(R"({"op":"environment","key":"intensity","value":0.8},{"op":"environment_color","key":"sky","color":"#112233"},{"op":"contact","value":0.6})") && d.Loads());
+  CHECK(needs() == "3.4.0" && d.text.find("#112233") != std::string::npos);
+  CHECK(d.Do(R"({"op":"environment_color","key":"sky","color":""})") && d.text.find("#112233") == std::string::npos && d.Loads());
+  // 都调到 0 就和没加过一样，旧版也能打开
+  CHECK(d.Do(R"({"op":"environment","key":"intensity","value":0},{"op":"contact","value":0})") && d.text == before && needs().empty());
+  CHECK(!d.Do(R"({"op":"environment","key":"cube","value":1})"));
+  CHECK(d.Do(R"({"op":"environment","key":"intensity","value":1},{"op":"environment","key":"size","value":9},{"op":"environment","key":"soft","value":0.25})") && d.Loads());
+  const Value* env = FindObject(&d.view, "environment");
+  CHECK(NumberOf(env, "size", 0) == 3 && NumberOf(env, "soft", 0) == 0.25 && StringOf(FindObject(env, "auto"), "sky").size() == 7);
+  CHECK(d.Do(R"({"op":"environment","key":"intensity","value":0})") && d.text == before);
+  // 玻璃：加上才能调，移除后和没加过一样
+  CHECK(d.Do(R"({"op":"slot.enable","slot":"selected","on":true})"));
+  const std::string plain = d.text;
+  CHECK(!d.Do(R"({"op":"slot.glass","slot":"selected","key":"bend","value":0})"));
+  CHECK(d.Do(R"({"op":"effect","slot":"selected","name":"glass","on":true})") && d.Loads() && needs() == "3.4.0");
+  CHECK(d.Do(R"({"op":"slot.glass","slot":"selected","key":"bend","value":0},{"op":"slot.glass","slot":"selected","key":"thickness","value":99},{"op":"slot.glass_color","slot":"selected","color":"#AABBCC"})") && d.Loads());
+  const Value* glass = FindObject(FindObject(FindObject(&d.view, "slots"), "selected"), "glass");
+  CHECK(NumberOf(glass, "bend", 1) == 0 && NumberOf(glass, "thickness", 0) == 40 && NumberOf(glass, "soft", 0) == 0.07 && StringOf(glass, "color") == "#AABBCC");
+  CHECK(!d.Do(R"({"op":"slot.glass","slot":"selected","key":"cube","value":1})"));
+  CHECK(d.Do(R"({"op":"effect","slot":"selected","name":"glass","on":false})") && d.text == plain);
+}
+
 void TestCApi() {
   char* text = suzu_appearance_call("schema", nullptr);
   CHECK(text != nullptr && std::strstr(text, "highlight_border_span_left") != nullptr);
@@ -395,5 +422,6 @@ void RunAppearanceTests() {
   TestIdentity();
   TestGlowOffWithGradient();
   TestBorderModes();
+  TestSurroundingsEdits();
   TestCApi();
 }

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "name": "黄铜铭牌",
+  "materials": {
+    "plate": { "base": "#B08D4C", "roughness": 0.32, "thickness": 2.5, "metal": 1 },
+    "key": { "base": "#E9C98A", "roughness": 0.16, "thickness": 3, "metal": 1, "reflect": 0.6 },
+    "frame": { "base": "#8C6A35", "roughness": 0.25, "thickness": 4, "metal": 1, "reflect": 0.5 }
+  },
+  "slots": {
+    "panel": { "material": "plate", "elevation": 5 },
+    "selected": { "material": "key", "elevation": 2 },
+    "base": { "material": "frame", "sides": [5, 5, 5, 5], "align": "outside", "corner": 9, "elevation": 3 }
+  },
+  "lights": [
+    { "position": [0.3, -1.2, 120], "size": [160, 40], "color": "#FFF3DE", "intensity": 0.75 }
+  ],
+  "ambient": { "color": "#E4E9F4", "intensity": 0.42 },
+  "text": {
+    "text": "#2A1E0C",
+    "selected": "#1C1205",
+    "preedit": "#3A2A12",
+    "label": "#5A431C",
+    "comment": "#5A431C",
+    "marker": "#5A431C",
+    "badge": "#5A431C"
+  },
+  "environment": { "intensity": 1 },
+  "contact": 0.9
+}

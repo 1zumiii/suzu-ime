@@ -339,6 +339,29 @@ void TestSceneModelRepaint() {
   CHECK(r.Render(s, px) && r.LastFrameRebaked() && same_as_fresh());
 }
 
+// 选中框滑动时只重算碰得到的一块，结果必须与整张重算逐字节相同
+void TestSceneSlide() {
+  using namespace suzu::render;
+  Scene s;
+  s.width = 397, s.height = 171;
+  s.ambient = LinearColor{0.5f, 0.55f, 0.6f};
+  for (const RectF& r : {RectF{12, 14, 380, 150}, RectF{30.5f, 60, 120, 100}, RectF{150, 60, 240, 100}, RectF{30, 58, 120, 102}}) {
+    SceneElement e{};
+    e.rect = r, e.corner = 9, e.elevation = 3;
+    e.material.base = LinearColor{0.3f, 0.2f, 0.4f}, e.material.metal = 0.5f, e.material.grain = 0.3f, e.material.thickness = 4;
+    s.elements.push_back(e);
+  }
+  s.elements[0].material.dot_spacing = 9, s.elements[0].material.dot_radius = 1.2f, s.elements[0].material.dot_strength = 0.2f;
+  SceneRenderer r;
+  std::vector<uint8_t> px, fresh;
+  CHECK(r.Render(s, px));
+  for (int i = 1; i < 12; ++i) {
+    s.elements[3].rect = RectF{30.0f + 26.7f * static_cast<float>(i), 58, 118.0f + 27.3f * static_cast<float>(i), 102.0f + static_cast<float>(i % 3) * 30.0f};
+    SceneRenderer other;
+    CHECK(r.Render(s, px) && r.LastFrameRebaked() && other.Render(s, fresh) && fresh == px);
+  }
+}
+
 // 主题可能来自别人：再极端的光环和模型，一帧也要画得完，画布也不超过平台的上限
 void TestSceneLimits() {
   using namespace suzu::render;
@@ -813,10 +836,12 @@ void RunSceneTests() {
   TestSceneOverlays();
   TestGlbImport();
   TestSceneModelRepaint();
+  TestSceneSlide();
   TestSceneLimits();
   TestSceneThemeStrictAndBinding();
   TestSceneDepth();
   TestSceneCApi();
   RunSceneGlowTests();
+  RunSurroundingsTests();
   RunPixelTests();
 }

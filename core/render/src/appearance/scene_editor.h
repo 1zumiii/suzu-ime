@@ -17,9 +17,20 @@ inline constexpr const char* kStrokesSince = "3.1.0";
 // 从这一版起认识反光、泛光、软影、宝石、光环远近、部件自带的灯、最小间距与像素装置
 inline constexpr const char* kRecentSceneSince = "3.3.0";
 
+// 从这一版起认识环境反射、接触阴影与玻璃
+inline constexpr const char* kSurroundingsSince = "3.4.0";
+
 Value LayoutView(const Value& root);
 bool SetLayoutNumber(Value& root, std::string_view key, double value);
 bool NeedsRecentScene(const Value& root);
+bool NeedsSurroundings(const Value& root);
+Value EnvironmentView(const Value& root);
+bool SetEnvironmentNumber(Value& root, std::string_view key, double value);
+bool SetEnvironmentColor(Value& root, std::string_view key, std::string_view hex);
+// 罩在文字前面的玻璃，没有时为 null
+Value GlassView(const Value* slot);
+bool SetGlassNumber(Value& slot, std::string_view key, double value);
+bool SetGlassColor(Value& slot, std::string_view hex);
 // 早先只有上下底座的写法换成四边，箭头用候选卡片的换成自己的底板。画出来不变
 void UpgradeSlots(Value& root);
 bool HasPartLight(const Value& root);

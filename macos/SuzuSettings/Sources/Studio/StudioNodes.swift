@@ -262,7 +262,7 @@ extension SceneStudio {
     var boxEffects: [String] { hasMaterial ? scene!.effects(slot) : [] }
     var boxEffectsToAdd: [String] {
         guard hasMaterial else { return [] }
-        let all = ["glow", "gradient", "texture", "reflect", "outline", "shadow"] + (canLift ? ["lift"] : [])
+        let all = ["glow", "gradient", "texture", "reflect", "outline", "shadow"] + (slot == .base ? [] : ["glass"]) + (canLift ? ["lift"] : [])
         return all.filter { !boxEffects.contains($0) && ($0 != "gradient" || canGradient) }
     }
     func setBoxEffect(_ name: String, _ on: Bool) {
@@ -280,6 +280,7 @@ extension SceneStudio {
         case "reflect": String(localized: "反光")
         case "outline": String(localized: "描边")
         case "shadow": String(localized: "投影")
+        case "glass": String(localized: "玻璃覆层")
         default: String(localized: "抬升")
         }
     }

@@ -22,6 +22,8 @@ add_library(suzu_render_core STATIC
   src/scene_overlays.cpp
   src/scene_adjust.cpp
   src/scene_glow.cpp
+  src/scene_environment.cpp
+  src/scene_glass.cpp
   src/scene_bloom.cpp
   src/pixel_theme.cpp
   src/pixel_place.cpp
@@ -58,6 +60,7 @@ if(SUZU_RENDER_BUILD_TESTS)
     tests/scene_tests.cpp
     tests/scene_motion_tests.cpp
     tests/scene_glow_tests.cpp
+    tests/surroundings_tests.cpp
     tests/pixel_tests.cpp
     tests/stroke_tests.cpp
     tests/appearance_tests.cpp
@@ -113,6 +116,16 @@ if(SUZU_RENDER_BUILD_TESTS)
               --max-diff 3
     )
   endforeach()
+  # 只用于测试的场景，不放进 themes/：设置程序的自检按那个目录里的名单核对
+  add_test(
+    NAME suzu_render_golden_scene_brass_plate
+    COMMAND suzu_render_headless
+            --preset pill_light_h
+            --theme "${CMAKE_CURRENT_SOURCE_DIR}/tests/scenes/brass_plate.json"
+            --out "${CMAKE_CURRENT_BINARY_DIR}/golden_scene_brass_plate_actual.png"
+            --diff "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/scene_brass_plate.png"
+            --max-diff 3
+  )
   add_test(
     NAME suzu_render_golden_scene_mac_scroll
     COMMAND suzu_render_headless

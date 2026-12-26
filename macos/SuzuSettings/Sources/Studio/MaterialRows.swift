@@ -77,8 +77,15 @@ extension AppearanceForm {
             case "texture": textureRows
             case "reflect":
             materialRow(String(localized: "强度"), .reflect, 0...100, unit: "%")
-            if studio.needsPartLight { note("反光需要内置光源。请为光环或模型启用内置光源。") }
+            if studio.needsPartLight { note("反光需要光源。请为光环或模型启用内置光源，或开启环境反射。") }
             case "outline": sceneOutline
+            case "glass":
+            materialRow(String(localized: "厚度"), .glassThickness, 1...40, step: 0.5, unit: "pt")
+            materialRow(String(localized: "折射强度"), .glassBend, 0...100, unit: "%")
+            materialRow(String(localized: "反射强度"), .glassShine, 0...400, step: 5, unit: "%")
+            materialRow(String(localized: "柔和度"), .glassSoft, 0...100, unit: "%")
+            materialRow(String(localized: "染色强度"), .glassTint, 0...100, unit: "%")
+            ColorRow(title: String(localized: "染色颜色"), hex: studio.glassColor, opacity: false) { studio.setGlassColor($0) }
             case "shadow": materialRow(String(localized: "高度"), .elevation, 0...24, step: 0.5, unit: "pt")
             default: materialRow(String(localized: "抬升高度"), .lift, 0...12, step: 0.5, unit: "pt")
         }

@@ -129,6 +129,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/SceneStudio.swift
   SuzuSettings/Sources/Studio/SceneStudio+Material.swift
   SuzuSettings/Sources/Studio/SceneStudio+Motion.swift
+  SuzuSettings/Sources/Studio/SceneStudio+Surroundings.swift
   SuzuSettings/Sources/Studio/CanvasModel.swift
   SuzuSettings/Sources/Studio/SurfacePreview.swift
   SuzuSettings/Sources/Studio/StudioCanvas.swift

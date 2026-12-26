@@ -38,6 +38,7 @@ extension AppearanceForm {
                               value: Binding(get: { studio.glare }, set: { studio.glare = $0 }),
                               range: 0...100, step: 1, unit: "%")
                 }
+                surroundings
                 fold(String(localized: "最小间距"), studio.layoutSummary) {
                     layoutRow(String(localized: "最小行高"), .itemHeight, 0...80)
                     layoutRow(String(localized: "最小候选间距"), .itemGap, 0...40)
@@ -145,6 +146,7 @@ extension AppearanceForm {
         case .model:
             partRow(String(localized: "大小"), .size, 8...128, unit: "pt")
             partRow(String(localized: "旋转速度"), .turn, -180...180, unit: "°/s")
+            partRow(String(localized: "旋转过渡"), .react, -360...360, step: 5, unit: "°")
         case .ring:
             scaleRows
             partRow(String(localized: "线宽"), .line, 0.25...12, step: 0.25, unit: "pt")

@@ -59,7 +59,7 @@ extension SceneSelfCheck {
             }
             if b.hasOwnColor { b.setMaterialColor(a.materialColor) }
             func copy() { for f in Material.allCases { b.set(f, a.value(f)) } }
-            for e in ["glow", "gradient", "texture", "reflect", "outline", "shadow", "lift"] { b.setBoxEffect(e, a.boxEffects.contains(e)) }
+            for e in ["glow", "gradient", "texture", "reflect", "outline", "shadow", "glass", "lift"] { b.setBoxEffect(e, a.boxEffects.contains(e)) }
             copy()
             b.chamfer = a.chamfer
             b.outlineAlign = a.outlineAlign
@@ -99,6 +99,8 @@ extension SceneSelfCheck {
         b.setAmbientColor(a.ambientColor)
         b.ambientIntensity = a.ambientIntensity
         b.glare = a.glare
+        for f in SceneStudio.EnvironmentField.allCases { b.set(f, a.value(f)) }
+        for f in SceneStudio.EnvironmentField.allCases { try same(a.value(f), b.value(f), "环境 \(f)") }
         b.setMarkerColor(a.markerColor)
         for f in SceneStudio.LayoutField.allCases { b.set(f, a.value(f)) }
         for f in SceneStudio.LayoutField.allCases { try same(a.value(f), b.value(f), "最小间距 \(f)") }
@@ -130,6 +132,7 @@ extension SceneSelfCheck {
             vm.partLightEnabled = true
             vm.select(.panel)
             try check(!vm.needsPartLight, "光环开自带灯后反光提示消失")
+            try surroundings(root)
             // 换选动效：从空白调出“滑过去 + 边缘亮一下”和“原地亮起 + 残辉”
             let tr = try Machine(root), tv = tr.studio
             tv.newScene()
@@ -190,5 +193,34 @@ extension SceneSelfCheck {
             tv.texture = "none"
             try check(!tv.scene!.text.contains("tremor") && !tv.scene!.text.contains("dots"), "关掉微颤和网")
         }
+    }
+
+    /// 从空白开出环境反射、接触阴影、玻璃覆层和旋转过渡，再逐项关掉
+    private static func surroundings(_ root: URL) throws {
+        func same<T: Equatable>(_ got: T, _ want: T, _ what: String) throws { try check(got == want, "\(what)：\(got) 应为 \(want)") }
+        let m = try Machine(root), vm = m.studio
+        vm.newScene()
+        vm.set(.contact, 60)
+        vm.set(.reflection, 80)
+        vm.set(.windowSize, 150)
+        vm.set(.softness, 20)
+        vm.setEnvironmentColor(.sky, "#112233")
+        try same(SceneStudio.EnvironmentField.allCases.map(vm.value), [80, 0, 150, 20, 60], "环境读写")
+        try check(vm.environmentRecolored && vm.environmentColor(.sky) == "#112233", "天光颜色")
+        vm.resetEnvironmentColors()
+        try check(!vm.environmentRecolored && vm.environmentColor(.sky) != "#112233", "恢复自动颜色")
+        try same(vm.scene!.minAppVersion, "3.4.0", "环境反射的最低版本")
+        vm.set(.reflection, 0)
+        vm.set(.contact, 0)
+        try check(vm.scene!.minAppVersion != "3.4.0", "关掉后旧版也能打开")
+        vm.select(.highlight)
+        vm.setBoxEffect("glass", true)
+        vm.set(.glassBend as Material, 0)
+        vm.set(.glassTint as Material, 30)
+        vm.setGlassColor("#AABBCC")
+        try same([vm.value(.glassThickness as Material), vm.value(.glassBend as Material), vm.value(.glassTint as Material)], [6, 0, 30], "玻璃读写")
+        try same(vm.glassColor, "#AABBCC", "玻璃颜色")
+        vm.setBoxEffect("glass", false)
+        try check(!vm.boxEffects.contains("glass") && vm.boxEffectsToAdd.contains("glass"), "移除玻璃")
     }
 }

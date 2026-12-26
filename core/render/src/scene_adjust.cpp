@@ -56,6 +56,7 @@ void SceneTheme::Adjust(const SceneAdjust& a) {
     s->elevation *= a.shadow;
     s->outline_speed *= a.speed;
   }
+  contact = std::min(1.0f, contact * a.shadow);
   if (pixel != nullptr) {
     auto own = std::make_shared<PixelTheme>(*pixel);
     own->light *= a.light, own->speed *= a.speed;

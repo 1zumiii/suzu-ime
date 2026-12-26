@@ -37,17 +37,18 @@ extension SceneStudio {
     /// 当前材质要有灯才看得出来，而场景里没有
     var needsLight: Bool {
         hasMaterial && editable && scene!.unlit
-            && (raw("roughness") < 1 || raw("thickness") > 0 || raw("grain") > 0 || raw("metal") > 0)
+            && !reflectsEnvironment && (raw("roughness") < 1 || raw("thickness") > 0 || raw("grain") > 0 || raw("metal") > 0)
     }
 
-    /// 反光映的是光环或模型自带的灯，场景里没有这种灯时提示
+    /// 反光映的是光环或模型自带的灯，和周围的环境。两样都没有时提示
     var needsPartLight: Bool {
-        hasMaterial && editable && raw("reflect") > 0 && scene?.hasPartLight != true
+        hasMaterial && editable && raw("reflect") > 0 && !reflectsEnvironment && scene?.hasPartLight != true
     }
 
     enum MaterialField: CaseIterable {
         case smooth, thickness, grain, metal, reflect, glow, opacity, elevation, lift
         case outlineWidth, outlineOpacity, outlineBloom, outlineAngle, outlineSpeed, gradientAngle, dotSpacing, dotRadius, lineWidth, dotStrength
+        case glassThickness, glassBend, glassShine, glassSoft, glassTint
     }
 
     func value(_ f: MaterialField) -> Double {
@@ -74,6 +75,11 @@ extension SceneStudio {
         case .dotRadius: return d.dotsNumber(s, "radius")
         case .lineWidth: return d.dotsNumber(s, "radius") * 2
         case .dotStrength: return (d.dotsNumber(s, "strength") * 100).rounded()
+        case .glassThickness: return d.glassNumber(s, "thickness")
+        case .glassBend: return (d.glassNumber(s, "bend") * 100).rounded()
+        case .glassShine: return (d.glassNumber(s, "shine") * 100).rounded()
+        case .glassSoft: return (d.glassNumber(s, "soft") * 100).rounded()
+        case .glassTint: return (d.glassNumber(s, "tint") * 100).rounded()
         }
     }
 
@@ -82,6 +88,7 @@ extension SceneStudio {
         let s = slot, ratio = (v * 100).rounded() / 10000
         // 没有灯时看不出质感的变化，界面上会提示（needsLight），不自动补
         func surface(_ key: String, _ x: Double) { edit { $0.setMaterial(s, key, x) } }
+        func glass(_ key: String, _ x: Double) { if boxEffects.contains("glass") { edit { $0.setGlass(s, key, x) } } }
         switch f {
         case .smooth: surface("roughness", ((100 - v) * 100).rounded() / 10000)
         case .thickness: surface("thickness", v)
@@ -108,6 +115,11 @@ extension SceneStudio {
         case .dotRadius: edit { $0.setDots(s, "radius", v) }
         case .lineWidth: edit { $0.setDots(s, "radius", v / 2) }
         case .dotStrength: edit { $0.setDots(s, "strength", ratio) }
+        case .glassThickness: glass("thickness", v)
+        case .glassBend: glass("bend", ratio)
+        case .glassShine: glass("shine", ratio)
+        case .glassSoft: glass("soft", ratio)
+        case .glassTint: glass("tint", ratio)
         }
     }
 

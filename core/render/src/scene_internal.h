@@ -59,6 +59,17 @@ inline const std::vector<float>& EncodeTable() {
   return table;
 }
 
+inline float DecodeSrgb(float v) noexcept {  // [0, 255]，在表里按比例取
+  static const std::array<float, 257> table = [] {
+    std::array<float, 257> t{};
+    for (int i = 0; i < 257; ++i) t[static_cast<size_t>(i)] = ToLinear(Rgba{static_cast<uint8_t>(std::min(i, 255)), 0, 0, 255}).r;
+    return t;
+  }();
+  const float at = std::clamp(v, 0.0f, 255.0f);
+  const size_t i = static_cast<size_t>(at);
+  return table[i] + (table[i + 1] - table[i]) * (at - static_cast<float>(i));
+}
+
 inline F4 ToneMap(F4 v) noexcept {
   constexpr float room = 1.0f - kShoulder;
   if (!AnyGt(v, kShoulder)) return Max(v, 0.0f);
@@ -166,7 +177,8 @@ inline F4 RectDistance(ShapeKind shape, const RectF& rect, float corner, const S
   const F4 ox = Max(qx, 0.0f);
   return Sqrt(ox * ox + oy * oy) + Min(Max(qx, qy), 0.0f) - c;
 }
-inline F4 ShadowAt(const SceneElement& e, const Shadow& s, F4 px, float py) noexcept {
+// 同一行上相邻四个像素到形状边缘的距离，式子与 ShapeDistance 相同
+inline F4 ShapeDistance4(const SceneElement& e, const Shadow& s, F4 px, float py) noexcept {
   F4 d = RectDistance(e.shape, e.rect, e.corner, s, px, py);
   if (!e.clip.Empty()) d = Max(d, RectDistance(e.clip_shape, e.clip, e.clip_corner, s, px, py));
   // 两边内角不同时各算一遍取里面的，差别只在角上
@@ -175,13 +187,19 @@ inline F4 ShadowAt(const SceneElement& e, const Shadow& s, F4 px, float py) noex
     const F4 r = RectDistance(e.shape, RectF{e.hole.left - e.hole.Width(), e.hole.top, e.hole.right, e.hole.bottom}, e.hole_right, s, px, py);
     d = Max(d, F4(0.0f) - Max(l, r));
   }
-  const F4 t = Clamp(F4(0.5f) - d / (4.0f * s.sigma), 0.0f, 1.0f);
+  return d;
+}
+inline F4 ShapeDistance4(const SceneElement& e, F4 px, float py) noexcept { return ShapeDistance4(e, Shadow{}, px, py); }
+inline F4 ShadowAt(const SceneElement& e, const Shadow& s, F4 px, float py) noexcept {
+  const F4 t = Clamp(F4(0.5f) - ShapeDistance4(e, s, px, py) / (4.0f * s.sigma), 0.0f, 1.0f);
   return t * t * (F4(3.0f) - t * 2.0f);
 }
 
-
 inline bool Same(const LinearColor& a, const LinearColor& b) noexcept {
   return a.r == b.r && a.g == b.g && a.b == b.b;
+}
+inline bool Same(const SceneEnvironment& a, const SceneEnvironment& b) noexcept {
+  return a.intensity == b.intensity && a.turn == b.turn && a.size == b.size && a.soft == b.soft && Same(a.sky, b.sky) && Same(a.ground, b.ground) && Same(a.window, b.window);
 }
 inline bool Same(const SurfaceMaterial& a, const SurfaceMaterial& b) noexcept {
   return a.gradient == b.gradient && a.gradient_angle == b.gradient_angle && Same(a.base_end, b.base_end) &&
@@ -190,12 +208,15 @@ inline bool Same(const SurfaceMaterial& a, const SurfaceMaterial& b) noexcept {
          a.dot_color.r == b.dot_color.r && a.dot_color.g == b.dot_color.g && a.dot_color.b == b.dot_color.b && a.lit == b.lit && Same(a.base, b.base) && a.opacity == b.opacity && a.roughness == b.roughness &&
          Same(a.emission, b.emission) && a.thickness == b.thickness && a.grain == b.grain && a.metal == b.metal && a.reflect == b.reflect;
 }
-inline bool Same(const SceneElement& a, const SceneElement& b) noexcept {
+inline bool SameShape(const SceneElement& a, const SceneElement& b) noexcept {
   return a.shape == b.shape && a.rect.left == b.rect.left && a.rect.top == b.rect.top &&
          a.rect.right == b.rect.right && a.rect.bottom == b.rect.bottom && a.corner == b.corner && a.clip_corner == b.clip_corner && a.clip_shape == b.clip_shape && a.hole_left == b.hole_left && a.hole_right == b.hole_right &&
          a.hole.left == b.hole.left && a.hole.top == b.hole.top && a.hole.right == b.hole.right && a.hole.bottom == b.hole.bottom && a.clip.left == b.clip.left && a.clip.top == b.clip.top &&
-         a.clip.right == b.clip.right && a.clip.bottom == b.clip.bottom &&
-         Same(a.material, b.material);
+         a.clip.right == b.clip.right && a.clip.bottom == b.clip.bottom;
+}
+inline bool Same(const SceneElement& a, const SceneElement& b) noexcept { return SameShape(a, b) && Same(a.material, b.material); }
+inline bool SameHeights(const std::vector<SceneElement>& a, const std::vector<SceneElement>& b) noexcept {
+  return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const SceneElement& x, const SceneElement& y) { return x.elevation == y.elevation; });
 }
 inline bool Same(const SceneModel& a, const SceneModel& b) noexcept {
   return a.mesh == b.mesh && a.x == b.x && a.y == b.y && a.radius == b.radius &&

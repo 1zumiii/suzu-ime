@@ -1,6 +1,7 @@
 #include "nodes.h"
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace suzu::appearance {
@@ -115,6 +116,7 @@ Value Nodes() {
   for (const Box& b : {Box{"panel", "", "normal", "panel", false}, Box{"frame", "panel", "normal", "base", false}, Box{"plate", "item", "normal", "item", false},
                        Box{"plate", "item", "selected", "selected", true}, Box{"plate", "pager", "normal", "pager", false}}) {
     Value effects = Strings({"glow", "gradient", "texture", "reflect", "outline", "shadow"});
+    if (std::string_view(b.slot) != "base") effects.array.push_back(String("glass"));
     if (b.lifts) effects.array.push_back(String("lift"));
     nodes.array.push_back(Object({{"id", String(b.id)}, {"type", String("box")}, {"parent", String(b.parent)}, {"states", Strings({b.state})},
                                   {"slot", String(b.slot)}, {"effects", std::move(effects)}}));

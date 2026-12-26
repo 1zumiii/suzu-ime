@@ -165,11 +165,13 @@ class GlbReader {
     auto sat = [](double d) { return static_cast<float>(std::clamp(d, 0.0, 1.0)); };
     std::array<double, 4> base{1, 1, 1, 1};
     std::array<double, 3> emissive{0, 0, 0};
-    double rough = 1.0, strength = 1.0;
+    double rough = 1.0, metal = 0.0, strength = 1.0;
     if (const Value* pbr = v->Find("pbrMetallicRoughness")) {
       if (pbr->Find("baseColorTexture") || pbr->Find("metallicRoughnessTexture")) return Fail("textures are not supported");
       Numbers(pbr->Find("baseColorFactor"), base);
       if (const Value* r = pbr->Find("roughnessFactor")) rough = r->number;
+      const Value* k = pbr->Find("metallicFactor");
+      metal = k != nullptr ? k->number : 1.0;  // glTF 规定没写就是金属
     }
     if (v->Find("normalTexture") || v->Find("emissiveTexture") || v->Find("occlusionTexture")) {
       return Fail("textures are not supported");
@@ -184,6 +186,7 @@ class GlbReader {
     m.base = LinearColor{sat(base[0]), sat(base[1]), sat(base[2])};
     m.opacity = mode != nullptr && mode->string == "BLEND" ? sat(base[3]) : 1.0f;
     m.roughness = sat(rough);
+    m.metal = sat(metal);
     const float k = static_cast<float>(strength);
     m.emission = LinearColor{sat(emissive[0]) * k, sat(emissive[1]) * k, sat(emissive[2]) * k};
     return true;

@@ -40,6 +40,7 @@ struct SceneSlot {
   float lift = 0.0f;           // 向上抬起的距离，dp，文字一起移动
   SceneOutline outline{};      // width 为 dp
   float outline_speed = 0.0f;  // 弧度/秒
+  SceneGlass glass{};          // thickness 为 dp
 };
 
 struct SceneThemeLight {
@@ -74,6 +75,7 @@ struct SceneThemeModel {
   float shadow = 0.0f;   // 投影浓度 [0, 1]
   float gem = 0.0f;
   float bloom = 0.0f;
+  float react = 0.0f;    // 弧度，见 SceneModel
   bool lit = true;
   int source = 0;
 };
@@ -133,6 +135,8 @@ struct SceneTheme {
   std::vector<SceneThemeHalo> halos;
   LinearColor ambient{};
   float glare = 0.0f;
+  SceneEnvironment environment{};
+  float contact = 0.0f;
   float frost = 0.0f;  // 底板透出多少背后模糊过的画面，见 ShowBackdrop
   Rgba panel_color{}, selected_color{};  // 主题自己的底板色与选中色，不透明度在 a
   Rgba header_color{};

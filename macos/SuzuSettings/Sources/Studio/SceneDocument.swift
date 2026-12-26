@@ -54,7 +54,7 @@ struct SceneDocument: Sendable {
     let identity: SceneIdentity
     private(set) var text: String
     private var root: SceneJSON
-    private var view: SceneJSON
+    private(set) var view: SceneJSON
     /// 全部部件，含隐藏的
     private(set) var parts: [ScenePartID] = []
     /// 从前到后，不含灯光；nil 是候选框
@@ -142,7 +142,7 @@ struct SceneDocument: Sendable {
 
     /// 做一步修改，返回新加的部件。做不了的（例如给没有描边的部位改颜色）保持原样
     @discardableResult
-    private mutating func apply(_ op: String, slot: SceneSlot? = nil, _ args: KeyValuePairs<String, SceneJSON>) -> ScenePartID? {
+    mutating func apply(_ op: String, slot: SceneSlot? = nil, _ args: KeyValuePairs<String, SceneJSON>) -> ScenePartID? {
         var step = SceneJSON.fields(args)
         step["op"] = .string(op)
         if let slot { step["slot"] = .string(slot.rawValue) }

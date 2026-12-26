@@ -53,9 +53,10 @@ struct SceneSelectTransition {
   float snap_after = 0.6f;  // 过渡进行中卡住超过此秒数直接到位
   SceneSelectPulse pulse{};
   SceneTremor tremor{};
+  bool parts = false;        // 有部件跟着换选动，由主题的部件决定
   bool behind_mesh = false;  // 有网挡在文字前面，由主题的材质决定
 
-  bool Active() const noexcept { return TakesText() || pulse.Active(); }
+  bool Active() const noexcept { return TakesText() || pulse.Active() || parts; }
   // 文字要交给场景画
   bool TakesText() const noexcept { return style != SceneSelectStyle::kJump || tremor.Active() || behind_mesh; }
 };
@@ -98,6 +99,7 @@ class SceneMotionState {
     float corner = 0.0f;
     float intensity = 1.0f;  // glow 时当前选中框的亮起进度 [0, 1]
     float pulse = 0.0f;      // “亮一下”当前包络强度 [0, 1]
+    float turns = 0.0f;      // 部件累计响应了几次换选，过渡中为小数
     int trail_count = 0;
     std::array<Trail, kMaxTrails> trails{};
     bool settling = false;
@@ -126,6 +128,8 @@ class SceneMotionState {
   float glow_level_ = 1.0f;
   int trail_count_ = 0;
   std::array<Trail, kMaxTrails> trails_{};
+  // 部件的响应：每换选一次目标加一，从当前所在处接着转
+  float turns_from_ = 0.0f, turns_ = 0.0f, turns_to_ = 0.0f, turns_progress_ = 1.0f;
   // “亮一下”脉冲状态
   bool pulse_active_ = false;
   float pulse_progress_ = 1.0f;

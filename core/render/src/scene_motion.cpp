@@ -16,6 +16,7 @@ namespace {
 using json::Value;
 
 constexpr float kEps = 0.25f;
+constexpr float kPartTurn = 0.5f;  // 部件响应一次换选用时，秒
 
 bool SameRect(const RectF& a, const RectF& b) noexcept {
   return std::fabs(a.left - b.left) <= kEps && std::fabs(a.top - b.top) <= kEps &&
@@ -205,6 +206,7 @@ void SceneMotionState::Reset() noexcept {
   trail_count_ = 0;
   pulse_active_ = false;
   pulse_progress_ = 1.0f;
+  turns_from_ = turns_ = turns_to_ = 0.0f, turns_progress_ = 1.0f;
 }
 
 bool SceneMotionState::Step(const DisplayList& list, const SceneTheme& theme, float dpi_scale,
@@ -292,6 +294,7 @@ bool SceneMotionState::Step(const DisplayList& list, const SceneTheme& theme, fl
         target_rect_ = current_rect_ = hl->rect;
         target_corner_ = current_corner_ = hl->radius;
       }
+      if (sel.parts) turns_from_ = turns_, turns_to_ += 1.0f, turns_progress_ = 0.0f;
       if (sel.pulse.Active()) {
         pulse_active_ = true;
         pulse_progress_ = 0.0f;
@@ -344,7 +347,14 @@ bool SceneMotionState::Step(const DisplayList& list, const SceneTheme& theme, fl
     }
   }
 
-  active_ = style_active || pulse_active_;
+  // 部件转到一半时接着打字也不跳，照样转完
+  if (turns_progress_ < 1.0f) {
+    const bool jump = reduced_motion || theme.transitions.speed <= 0.0f || stalled;
+    turns_progress_ = jump ? 1.0f : std::min(1.0f, turns_progress_ + static_cast<float>(std::clamp(dt, 0.0, active_ ? 1.0 : 1.0 / 60.0)) * theme.transitions.speed / kPartTurn);
+    turns_ = Lerp(turns_from_, turns_to_, Ease(sel.feel, turns_progress_));
+  }
+
+  active_ = style_active || pulse_active_ || turns_progress_ < 1.0f;
   has_rect_ = true;
   last_time_ = elapsed_s;
   content_hash_ = hash;
@@ -354,6 +364,7 @@ bool SceneMotionState::Step(const DisplayList& list, const SceneTheme& theme, fl
   out.corner = current_corner_;
   out.intensity = sel.style == SceneSelectStyle::kGlow ? glow_level_ : 1.0f;
   out.pulse = pulse_active_ ? PulseEnvelope(pulse_progress_) : 0.0f;
+  out.turns = turns_;
   out.trail_count = trail_count_;
   for (int i = 0; i < trail_count_; ++i) out.trails[static_cast<size_t>(i)] = trails_[static_cast<size_t>(i)];
   out.settling = active_;
@@ -462,6 +473,7 @@ bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, floa
   }
   if (!BuildScene(adjusted, theme, dpi_scale, elapsed_s, out, max_pixels)) return false;
   out.settling = m.settling;
+  for (SceneModel& o : out.scene.models) o.rotation.y = std::fmod(o.rotation.y + o.react * m.turns, 6.2831853f);
 
   const RectF expected{
       m.rect.left + static_cast<float>(out.origin_x),

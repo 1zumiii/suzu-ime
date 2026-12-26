@@ -71,8 +71,9 @@
 | `part.add`、`part.add_model` | `kind`；`file`、`name` |
 | `part.duplicate`、`part.delete` | `part`、`suffix`；`part` |
 | `main_light` | `name`。已经有灯时不动 |
-| `effect` | `name`（`glow`、`gradient`、`texture`、`reflect`、`outline`、`shadow`，选中项还有 `lift`）、`on`。加上或移除一种效果。改强度的操作带 `keep` 时，调到 0 也保留 |
+| `effect` | `name`（`glow`、`gradient`、`texture`、`reflect`、`outline`、`shadow`，实体边框以外还有 `glass`，选中项还有 `lift`）、`on`。加上或移除一种效果。改强度的操作带 `keep` 时，调到 0 也保留 |
 | `slot.enable`、`slot.number`、`slot.chamfer`、`slot.pager`、`slot.side` | `slot`、`on`；`key`、`value`；`on`；`on`（仅 `base`，右边框把箭头包进去）；`index`（上、右、下、左）、`value`（仅 `base`） |
+| `slot.glass`、`slot.glass_color` | 罩在文字前面的玻璃：`slot`、`key`（`thickness`、`bend`、`shine`、`soft`、`tint`）、`value`；`slot`、`color`。先用 `effect` 加上 |
 | `slot.fill` | `slot`（只能是 `base`）、`on`。边框填满候选卡片之间的缝 |
 | `slot.corner` | `slot`（只能是 `base`）、`value`。边框外沿的圆角或切角，负数为自动 |
 | `slot.align`、`outline.align` | `slot`、`value`（`inside`、`center`、`outside`）。描边方式，前者用于实体边框 |
@@ -85,5 +86,6 @@
 | `material.dots_color` | `slot`、`color`。纹理的颜色，空字符串为不着色 |
 | `material.dots`、`material.texture`、`material.texture_layer`、`material.dots_number` | `slot`、`on`；`shape`（`none`、`dot`、`square`、`hex`）；`layer`（`back`、`front`）；`key`、`value` |
 | `name`、`template`、`ambient`、`ambient_color`、`glare`、`layout`、`text_color` | 整个场景：`name`；`template`；`value`；`color`；`value`；`key`、`value`；`key`、`color` |
+| `contact`、`environment`、`environment_color` | 接触阴影：`value`。环境反射：`key`（`intensity`、`turn`、`size`、`soft`）、`value`，强度调到 0 即移除；`key`（`sky`、`ground`、`window`）、`color`，空字符串为跟随主题自己的光 |
 | `select.style`、`select.feel`、`select.number`、`select.pulse`、`select.tremor` | 换选动效：`style`；`feel`；其余为 `key`、`value`。`tremor` 是选中后的微颤：`amount`（pt）、`flicker`、`rate` |
 | `pour.number` | 像素装置换选时药液的动法：`key`、`value`。视图里的 `pour` 没有像素装置时为 null |

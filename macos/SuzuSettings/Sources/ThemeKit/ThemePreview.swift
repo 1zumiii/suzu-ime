@@ -75,10 +75,23 @@ struct ThemePreview {
     private static let start = 8.0
 
     let scene: SceneTheme
+    /// 量对比度用：玻璃不折弯文字，画出来的字才和笔画的位置对得上。没有折弯时就是 scene
+    private let straight: SceneTheme
+    private let bends: Bool
+    /// 有随换选转动的模型
+    private let turns: Bool
     private let setter: CandidateTypesetter
 
     init(_ draft: ThemeWorkshop.Draft) throws {
         scene = try draft.load().adjusted(SceneAdjust(draft.settings))
+        let bent = SceneSlot.allCases.filter { draft.scene.effects($0).contains("glass") && draft.scene.glassNumber($0, "bend") > 0 }
+        bends = !bent.isEmpty
+        turns = draft.scene.parts.contains { $0.kind == .model && draft.scene.number($0, "react", 0) != 0 }
+        if bends {
+            var flat = draft
+            for s in bent { flat.scene.setGlass(s, "bend", 0) }
+            straight = try flat.load().adjusted(SceneAdjust(draft.settings))
+        } else { straight = scene }
         guard let setter = CandidateTypesetter(style: CandidateStyle(draft.settings, scene: scene)) else { throw ThemeWorkshop.Failure("排版引擎打不开") }
         self.setter = setter
     }
@@ -168,6 +181,7 @@ struct ThemePreview {
                 if marks.contains(ms) { shots.append(tile(last, ms == 0 ? "从第 1 个换到第 \(to + 1) 个：刚换" : "换选后 \(ms) 毫秒", main, extent: extent)) }
             }
             rows += stride(from: 0, to: shots.count, by: 2).map { Array(shots[$0..<min($0 + 2, shots.count)]) }
+            if turns { rows += try rests(words, main) }
             if let ms = reel.milliseconds { notes.append(String(format: "一帧平均 %.1f 毫秒", ms) + (ms > 8 ? "，偏慢，减少会动的发光模型或缩小光晕" : "")) }
         }
         if view == .sheet || view == .idle {
@@ -221,39 +235,75 @@ struct ThemePreview {
 
     // MARK: 量一量
 
-    /// 文字看不看得清、上下多出多少。只看画出来的像素，发光、渐变和泡在液体里的文字都算得准
+    /// 接着换选几次，每次等模型停稳再画。转的角度不合适时，停下来是歪的
+    private func rests(_ words: [String], _ color: NSColor) throws -> [[Tile]] {
+        let reel = Reel(scene), first = try reel.show(layout(words, 0, scale: 2), at: Self.start), extent = first.extent(2)
+        let shots = try (1...4).map { n in
+            let l = try layout(words, n % words.count, scale: 2), from = Self.start + Double(n)
+            var last = try reel.show(l, at: from)
+            for k in 1...9 { last = try reel.show(l, at: from + Double(k) / 10) }
+            return tile(last, "连续换选 \(n) 次后停稳", color, extent: extent)
+        }
+        return [Array(shots[0..<2]), Array(shots[2..<4])]
+    }
+
+    /// 分开量的几种，低于 faint 时偏淡，低于 lost 时看不清。序号和标记本来就该比文字淡，只在快和底板分不开时提醒
+    private static let kinds: [(node: TextNode, name: String, faint: Double, lost: Double)] = [(.text, "文字", 4.5, 3), (.label, "序号", 2, 2), (.marker, "AI 标记", 2, 2)]
+
+    /// 文字、序号和 AI 标记各自看不看得清、上下多出多少。只看画出来的像素，发光、渐变和泡在液体里的文字都算得准
     private func measure(_ words: [String]) throws -> [String] {
-        let l = try layout(words, 0, scale: 2), f = try Reel(scene).show(l, at: Self.start), margin = f.margin
-        let ink = l.ink(scene: scene, margin: margin), w = Int(l.size.width), h = Int(l.size.height)
+        // 标记在第 2 个候选上，要选中它才量得到选中时的样子
+        let shots = try (words.count > 1 ? [0, 1] : [0]).map { i in
+            let l = try layout(words, i, scale: 2)
+            return (l, try Reel(straight).show(l, at: Self.start), l.ink(scene: scene, margin: Int(24 * l.scale)))
+        }
+        let (l, f, _) = shots[0], w = Int(l.size.width), h = Int(l.size.height)
         var out: [String] = []
         for (name, color) in [("深色", Self.dark), ("浅色", Self.light)] {
-            let full = PixelBoard(width: w, height: h, color: color)
-            f.draw(on: full, x: 0, y: 0)
-            func contrast(_ cells: [CGRect], selected: Bool) -> Double {
-                guard let bytes = ink.map({ selected ? $0.wet : $0.dry }) ?? (f.text?.dataProvider?.data as Data?) else { return 0 }
-                let stride = ink?.stride ?? f.text!.bytesPerRow
-                func solid(_ x: Int, _ y: Int) -> Bool { bytes[(y + margin) * stride + (x + margin) * 4 + 3] > 230 }
-                return cells.map { c in
-                    // 和紧挨着笔画的地方比，字后面的发光也算进去
-                    var text = 0.0, n = 0.0, near = 0.0, m = 0.0
-                    for y in max(3, Int(c.minY))..<min(h - 3, Int(c.maxY)) {
-                        for x in max(3, Int(c.minX))..<min(w - 3, Int(c.maxX)) where solid(x, y) {
-                            text += full.luminance(x: x, y: y); n += 1
-                            for (dx, dy) in [(-3, 0), (3, 0), (0, -3), (0, 3)] where !solid(x + dx, y + dy) { near += full.luminance(x: x + dx, y: y + dy); m += 1 }
-                        }
+            var parts: [String] = [], faint: [String] = []
+            for selected in [true, false] {
+                var found: [String] = []
+                for kind in Self.kinds {
+                    let values = shots.flatMap { l, f, ink -> [Double] in
+                        let full = PixelBoard(width: Int(l.size.width), height: Int(l.size.height), color: color)
+                        f.draw(on: full, x: 0, y: 0)
+                        return l.texts.filter { $0.node == kind.node && $0.selected == selected }.compactMap { contrast($0, l, f, ink, full) }
                     }
-                    guard n > 0, m > 0 else { return 21 }
-                    return (max(text / n, near / m) + 0.05) / (min(text / n, near / m) + 0.05)
-                }.min() ?? 21
+                    guard let v = values.min() else { continue }
+                    found.append(String(format: "%@ %.1f", kind.name, v))
+                    if v < kind.faint { faint.append((selected ? "选中的" : "没选中的") + kind.name + (v < kind.lost ? "看不清" : "偏淡")) }
+                }
+                if !found.isEmpty { parts.append((selected ? "选中 " : "没选中 ") + found.joined(separator: "、")) }
             }
-            let picked = contrast(Array(l.cells.prefix(1)), selected: true), others = contrast(Array(l.cells.dropFirst().prefix(words.count - 1)), selected: false)
-            out.append(String(format: "%@窗口上的文字对比度：选中 %.1f，没选中最低 %.1f", name, picked, others) + (min(picked, others) < 3 ? "。低于 3，看不清" : min(picked, others) < 4.5 ? "。低于 4.5，偏淡" : ""))
+            out.append("\(name)窗口上的对比度：" + parts.joined(separator: "；") + (faint.isEmpty ? "" : "。" + faint.joined(separator: "，")))
         }
+        if bends { out.append("玻璃折弯了靠边的文字，对比度按不折弯时量。认不认得清要看图，不清楚就调低 bend") }
         let up = max(0, -f.back.solid.minY), down = max(0, f.back.solid.maxY - l.size.height)
         out.append("候选框 \(w / 2) × \(h / 2) pt" + (up + down > 0 ? "，装置在上面多出 \(Int(up / 2)) pt，下面多出 \(Int(down / 2)) pt" : ""))
         if (up + down) > l.size.height { out.append("上下多出的部分比候选框还高，会占用正在打的字旁边的位置") }
         if f.back.clipped { out.append("光晕太大，外圈被裁掉了") }
         return out
+    }
+
+    /// 一段文字和紧挨着笔画的地方差多少，字后面的发光也算进去。画不出笔画时为 nil
+    private func contrast(_ t: CandidateLayout.Text, _ l: CandidateLayout, _ f: Frame, _ ink: SceneRenderer.Ink?, _ full: PixelBoard) -> Double? {
+        guard let bytes = ink.map({ t.selected ? $0.wet : $0.dry }) ?? (f.text?.dataProvider?.data as Data?), let stride = ink?.stride ?? f.text?.bytesPerRow else { return nil }
+        let up = scene.lift(selected: t.selected, scale: l.scale), box = CGRect(x: t.rect.minX, y: t.rect.minY - up, width: t.rect.width, height: t.rect.height)
+        let xs = max(3, Int(box.minX))..<max(3, min(full.width - 3, Int(box.maxX))), ys = max(3, Int(box.minY))..<max(3, min(full.height - 3, Int(box.maxY)))
+        func alpha(_ x: Int, _ y: Int) -> Int { Int(bytes[(y + f.margin) * stride + (x + f.margin) * 4 + 3]) }
+        // 笔画按这一段里最实的地方算：半透明的颜色和很细的标记没有完全不透明的像素
+        let most = ys.lazy.flatMap { y in xs.lazy.map { alpha($0, y) } }.max() ?? 0
+        guard most > 25 else { return nil }
+        func solid(_ x: Int, _ y: Int) -> Bool { alpha(x, y) * 10 > most * 9 }
+        var text = 0.0, n = 0.0, near = 0.0, m = 0.0
+        for y in ys {
+            for x in xs where solid(x, y) {
+                text += full.luminance(x: x, y: y); n += 1
+                for (dx, dy) in [(-3, 0), (3, 0), (0, -3), (0, 3)] where !solid(x + dx, y + dy) { near += full.luminance(x: x + dx, y: y + dy); m += 1 }
+            }
+        }
+        guard n > 0, m > 0 else { return nil }
+        return (max(text / n, near / m) + 0.05) / (min(text / n, near / m) + 0.05)
     }
 
     // MARK: 动图

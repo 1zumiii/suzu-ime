@@ -118,6 +118,111 @@ bool NeedsRecentScene(const Value& root) {
          AnyPartHas(root, "rings", {"light", "shadow", "bloom", "depth"});
 }
 
+bool NeedsSurroundings(const Value& root) {
+  if (root.Find("environment") != nullptr || root.Find("contact") != nullptr || AnyPartHas(root, "models", {"react"})) return true;
+  const Value* slots = FindObject(&root, "slots");
+  return slots != nullptr && std::any_of(slots->object.begin(), slots->object.end(), [](const auto& s) { return FindObject(&s.second, "glass") != nullptr; });
+}
+
+namespace {
+
+// 与引擎读主题时相同：只取色相，最亮的一项提到顶。gain 为再乘上的亮度
+std::string HueOf(const std::string& hex, double gain) {
+  const std::string c = OpaqueHex(hex);
+  double v[3] = {1, 1, 1};
+  if (!c.empty()) {
+    for (size_t i = 0; i < 3; ++i) {
+      const double x = std::stoi(c.substr(1 + i * 2, 2), nullptr, 16) / 255.0;
+      v[i] = x <= 0.04045 ? x / 12.92 : std::pow((x + 0.055) / 1.055, 2.4);
+    }
+  }
+  const double most = std::max({v[0], v[1], v[2]});
+  std::string out = "#";
+  for (const double x : v) {
+    const double y = (most > 1e-3 ? x / most : 1.0) * gain;
+    const int n = static_cast<int>(std::lround((y <= 0.0031308 ? y * 12.92 : 1.055 * std::pow(y, 1 / 2.4) - 0.055) * 255));
+    out += "0123456789ABCDEF"[n / 16];
+    out += "0123456789ABCDEF"[n % 16];
+  }
+  return out;
+}
+
+struct NumberSpec { const char* key; double lo, hi, fallback; };
+constexpr NumberSpec kEnvironment[] = {{"turn", -360, 360, 0}, {"size", 0.2, 3, 1}, {"soft", 0, 1, 0}};
+constexpr NumberSpec kGlass[] = {{"thickness", 1, 40, 6}, {"bend", 0, 1, 1}, {"shine", 0, 4, 1}, {"soft", 0, 1, 0.07}, {"tint", 0, 1, 0}};
+
+template <size_t N>
+const NumberSpec* FindSpec(const NumberSpec (&all)[N], std::string_view key) {
+  for (const NumberSpec& s : all) if (key == s.key) return &s;
+  return nullptr;
+}
+
+}  // namespace
+
+// 没写的颜色留空：引擎从主题自己的光里取，取到的写在 auto 里供界面显示
+Value EnvironmentView(const Value& root) {
+  const Value* e = FindObject(&root, "environment");
+  Value out = Object({{"intensity", Number(e != nullptr ? NumberOf(e, "intensity", 1) : 0)}});
+  for (const NumberSpec& s : kEnvironment) Set(out, s.key, Number(NumberOf(e, s.key, s.fallback)));
+  for (const char* key : {"sky", "ground", "window"}) Set(out, key, String(StringOf(e, key)));
+  const std::string ambient = StringOf(FindObject(&root, "ambient"), "color");
+  std::string lamp = ambient;
+  if (const Value* lights = root.Find("lights"); lights != nullptr && lights->Is(Value::Kind::kArray)) {
+    const auto shown = std::find_if(lights->array.begin(), lights->array.end(), [](const Value& l) { return !FlagOf(&l, "hidden"); });
+    if (shown != lights->array.end()) lamp = StringOf(&*shown, "color");
+  }
+  Set(out, "auto", Object({{"sky", String(HueOf(ambient, 1))}, {"ground", String(HueOf(ambient, 0.22))}, {"window", String(HueOf(lamp, 1))}}));
+  return out;
+}
+
+Value GlassView(const Value* slot) {
+  const Value* g = FindObject(slot, "glass");
+  if (g == nullptr) return Value{};
+  const std::string color = OpaqueHex(StringOf(g, "color"));
+  Value out = Object({{"color", String(color.empty() ? "#FFFFFF" : color)}});
+  for (const NumberSpec& s : kGlass) Set(out, s.key, Number(NumberOf(g, s.key, s.fallback)));
+  return out;
+}
+
+bool SetGlassNumber(Value& slot, std::string_view key, double value) {
+  Value* g = FindObject(slot, "glass");
+  const NumberSpec* s = FindSpec(kGlass, key);
+  if (g == nullptr || s == nullptr || !std::isfinite(value)) return false;
+  Set(*g, key, Number(RoundHundredths(std::clamp(value, s->lo, s->hi))));
+  return true;
+}
+
+bool SetGlassColor(Value& slot, std::string_view hex) {
+  Value* g = FindObject(slot, "glass");
+  const std::string color = OpaqueHex(hex);
+  if (g == nullptr || color.empty()) return false;
+  Set(*g, "color", String(color));
+  return true;
+}
+
+bool SetEnvironmentNumber(Value& root, std::string_view key, double value) {
+  const NumberSpec* s = FindSpec(kEnvironment, key);
+  if ((s == nullptr && key != "intensity") || !std::isfinite(value)) return false;
+  const double v = RoundHundredths(s != nullptr ? std::clamp(value, s->lo, s->hi) : std::clamp(value, 0.0, 2.0));
+  if (s == nullptr && v <= 0.0) {
+    Remove(root, "environment");
+    return true;
+  }
+  Value* e = FindObject(root, "environment");
+  if (e == nullptr) e = &Set(root, "environment", Object());
+  Set(*e, key, Number(v));
+  return true;
+}
+
+bool SetEnvironmentColor(Value& root, std::string_view key, std::string_view hex) {
+  Value* e = FindObject(root, "environment");
+  if (e == nullptr || (key != "sky" && key != "ground" && key != "window")) return false;
+  const std::string color = OpaqueHex(std::string(hex));
+  if (color.empty()) Remove(*e, key);
+  else Set(*e, key, String(color));
+  return true;
+}
+
 bool HasPartLight(const Value& root) {
   for (const char* list_key : {"models", "rings"}) {
     const Value* list = root.Find(list_key);
@@ -403,7 +508,7 @@ namespace {
 // 效果的名字，存在底板（slot）还是材质里、哪个键，加上时的初值（0 的由别处写）
 struct Effect { const char* name; bool slot; const char* key; double start; };
 constexpr Effect kEffects[] = {{"glow", false, "emission", 0}, {"gradient", false, "gradient", 0}, {"texture", false, "dots", 0}, {"reflect", false, "reflect", 0.3},
-                               {"outline", true, "outline", 0}, {"shadow", true, "elevation", 4}, {"lift", true, "lift", 2}};
+                               {"outline", true, "outline", 0}, {"shadow", true, "elevation", 4}, {"lift", true, "lift", 2}, {"glass", true, "glass", 0}};
 
 const Effect* FindEffect(std::string_view name) {
   for (const Effect& e : kEffects) if (name == e.name) return &e;
@@ -429,6 +534,8 @@ bool SetPlainEffect(Value& slot, Value& material, std::string_view name, bool on
   if (e == nullptr) return false;
   if (!on) Remove(e->slot ? slot : material, e->key);
   else if (name == "texture") return SetTexture(material, "dot");
+  // 折弯先用一半，字还认得清
+  else if (name == "glass") Set(slot, "glass", Object({{"thickness", Number(6)}, {"bend", Number(0.5)}}));
   else if (e->start > 0) Set(e->slot ? slot : material, e->key, Number(e->start));
   return true;
 }

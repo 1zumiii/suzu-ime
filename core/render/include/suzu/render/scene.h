@@ -78,6 +78,16 @@ inline float OutlineReach(const SceneOutline& o) noexcept {
   return o.grow * (o.segmented ? *std::max_element(o.stroke.sides.begin(), o.stroke.sides.end()) : o.width);
 }
 
+// 罩在文字前面的一层玻璃，外形与它所在的形状相同
+struct SceneGlass {
+  float thickness = 0.0f;  // 边缘鼓起的宽度，也是中间的厚度；0 为没有
+  float bend = 1.0f;       // 边缘把底下的画面折弯多少，1 为按玻璃的折射率
+  float shine = 1.0f;      // 表面映出的光的强弱
+  float soft = 0.07f;      // [0, 1]：映出的光边界有多柔和
+  float tint = 0.0f;       // [0, 1]：染上 color 多少，边缘更重
+  LinearColor color{1.0f, 1.0f, 1.0f};
+};
+
 enum class ShapeKind : uint8_t {
   kRoundedRect = 0,
   kChamferRect = 1,
@@ -95,6 +105,7 @@ struct SceneElement {
   float elevation = 0.0f;  // 高出下方表面的距离，决定投影的偏移与软硬
   SurfaceMaterial material{};
   SceneOutline outline{};
+  SceneGlass glass{};
   float presence = 1.0f;   // [0, 1]：正在亮起或熄灭时小于 1，下面形状的描边按余下的比例透出来
 };
 
@@ -150,6 +161,7 @@ struct SceneModel {
   float shadow = 0.0f, lift = 0.0f;  // 同 SceneRing
   float gem = 0.0f;                  // [0, 1]：像宝石，各切面随朝向明暗分明、颜色更浓，转到合适角度时闪光
   bool lit = true;                   // 同 SurfaceMaterial
+  float react = 0.0f;                // 每换选一次绕竖轴多转多少，弧度
   float bloom = 0.0f;                // 按打完光之后的亮度散出多少光，亮的切面多，暗的几乎没有
 };
 
@@ -176,6 +188,16 @@ struct SceneGlow {
   std::array<Point, 6> tail{};
 };
 
+// 表面映出的周围：上方的天光、下方的地面、斜上方的一扇窗和对侧的一条窄光。
+// 只写成几个颜色，不用贴图：反射方向代进公式就是亮度，越粗糙边界越宽，所以不必预先模糊
+struct SceneEnvironment {
+  float intensity = 0.0f;  // 0 为没有，画面与不认识它时完全相同
+  LinearColor sky{}, ground{}, window{};
+  float turn = 0.0f;       // 窗的方位，弧度，0 为左上
+  float size = 1.0f;       // 窗的大小，相对原来的倍数
+  float soft = 0.0f;       // [0, 1]：在材质的粗糙度之外，再把映出的光抹开多少
+};
+
 struct Scene {
   int width = 0, height = 0;
   std::vector<SceneElement> elements;  // 自下而上
@@ -187,6 +209,8 @@ struct Scene {
   std::vector<SceneRing> rings;
   LinearColor ambient{};
   float glare = 0.0f;  // 强光在镜头里的泛光
+  SceneEnvironment environment{};
+  float contact = 0.0f;  // [0, 1]：高处的边缘在旁边低处压出的暗
   float see_through = 0.0f;  // 底板透出背后的比例，大于 0 时底板底下不画它自己的投影
   float bloom_unit = 1.0f;  // 泛光的 1 dp 合多少像素
   std::shared_ptr<const PixelFrame> pixel;  // 像素装置，叠在其余内容之上
@@ -217,8 +241,21 @@ class SceneRenderer {
     std::vector<float> rough;              // 同上；Resolve 后存 GGX 的 α²
     std::vector<float> alpha, inv_alpha;
     std::vector<float> flat;               // 不受光的比例，预乘 alpha
+    std::vector<float> metal, mirror;      // 金属的比例、正对着时的反射率，预乘 alpha。场景没有环境时为空
     std::vector<int32_t> top;              // 最上层形状的下标，模型为 elements.size()
-    void Reset(size_t count);
+    void Reset(size_t count, bool reflects);
+    void Clear(size_t from, size_t to);
+    // 模型盖上来之前要留底的通道
+    template <class Fn>
+    void EachChannel(Fn&& fn) {
+      for (std::vector<float>* v : {&r, &g, &b, &nx, &ny, &rough, &alpha, &flat}) fn(*v);
+      if (!metal.empty()) fn(metal), fn(mirror);
+    }
+  };
+  // 一个像素上的材质，写进 Surface 之前
+  struct Finish {
+    float rough = 0.5f, metal = 0.0f, mirror = 0.04f;
+    bool lit = true;
   };
   // 一个发光的形状或模型，缓冲只覆盖它自己的范围
   struct Emitter {
@@ -232,15 +269,18 @@ class SceneRenderer {
     }
   };
 
-  void Bake(const Scene& s);
-  void RasterElement(const Scene& s, int index);
-  void RasterModel(const Scene& s, int index);
-  void Cover(int x, int y, float k, const LinearColor& base, float nx, float ny, float rough,
-             int top, bool on_top, bool lit = true) noexcept;
-  Emitter& AddEmitter(float height, int x0, int y0, int x1, int y1);
   struct Box { int x0 = 0, y0 = 0, x1 = 0, y1 = 0; };
+  void Bake(const Scene& s);
+  bool RebakePart(const Scene& s);
+  void RasterElement(const Scene& s, int index, Box area);
+  void RasterModel(const Scene& s, int index);
+  void Cover(int x, int y, float k, const LinearColor& base, float nx, float ny, const Finish& finish,
+             int top, bool on_top) noexcept;
+  Emitter& AddEmitter(float height, int x0, int y0, int x1, int y1);
   void Spread(const Scene& s);
   void Resolve(const Scene& s, Box area);
+  void Occlude(const Scene& s, Box area);
+  void Reflect(const Scene& s, Box area);
   void SaveBehindModels(const Scene& s);
   bool RepaintModels(const Scene& s);
   void DrawOutline(const Scene& s, int index, std::vector<uint8_t>& out);
@@ -271,7 +311,27 @@ class SceneRenderer {
   void AddBloom(const Scene& s, std::vector<uint8_t>& out);
   bool Mixed(const Scene& s, float depth, std::vector<float>& mask) const;
 
+  // 一层玻璃算好的样子：每个像素从哪里取样、加多少光
+  struct GlassShell {
+    struct Pixel {
+      float dx = 0.0f, dy = 0.0f, cover = 0.0f, tint = 0.0f;
+      LinearColor light{};
+    };
+    // 算它时的外形、玻璃、环境和画布，都没变就接着用
+    SceneElement from{};
+    SceneEnvironment env{};
+    int width = 0, height = 0;
+    float unit = 0.0f;
+    Box box;
+    std::vector<Pixel> at;
+  };
+  static void ShapeGlass(const Scene& s, const SceneElement& e, GlassShell& shell);
+  static bool StillFits(const Scene& s, const SceneElement& e, const GlassShell& shell) noexcept;
+  void DrawGlass(const Scene& s, std::vector<uint8_t>& out);
+
   Scene baked_;
+  std::vector<GlassShell> glass_;
+  std::vector<uint8_t> under_glass_;
   Order order_;
   // 每个模型盖住了多少，只覆盖它自己的范围
   struct ModelCover {

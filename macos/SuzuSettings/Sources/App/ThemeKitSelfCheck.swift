@@ -75,6 +75,32 @@ enum ThemeKitSelfCheck {
         let gif = data.appendingPathComponent("theme-drafts/自检/preview/animation.gif")
         try check(CGImageSourceCreateWithURL(gif as CFURL, nil).map(CGImageSourceGetCount) == 80, "动图帧数")
 
+        // 新加的光影走同一条路：说明里有，单步操作能加，对比度不受折弯影响
+        for (topic, words) in [("format", ["environment", "contact", "slots.*.glass", "react"]), ("edit", ["slot.glass", "environment_color"]), ("features", ["environment", "contact", "glass", "react"])] {
+            let guide = try call("guide", ["topic": .string(topic)]).text
+            for w in words { try check(guide.contains(w), "说明 \(topic) 里没有 \(w)") }
+        }
+        func ops(_ json: String) throws { let r = try call("edit", ["theme": .string("光影"), "ops": SceneJSON.parse(json)!]); try check(!r.failed, r.text) }
+        func contrast() throws -> [String] { try call("preview", ["theme": .string("光影"), "view": .string("still")]).text.split(separator: "\n").filter { $0.contains("对比度：") }.map(String.init) }
+        try check(!call("new", ["theme": .string("光影")]).failed, "新建光影")
+        try ops(#"[{"op":"environment","key":"intensity","value":1},{"op":"contact","value":0.6},{"op":"effect","slot":"selected","name":"glass","on":true},{"op":"slot.glass","slot":"selected","key":"thickness","value":14},{"op":"slot.glass","slot":"selected","key":"bend","value":0}]"#)
+        let straight = try contrast()
+        try ops(#"[{"op":"slot.glass","slot":"selected","key":"bend","value":1}]"#)
+        try check(straight.count == 2 && contrast() == straight, "折弯不该改变对比度")
+        // 标记和底板一个颜色时要点名说出来，文字清楚也不能盖过去
+        try check(straight.allSatisfy { $0.contains("序号") && !$0.contains("看不清") }, "默认的标记看得清：\(straight)")
+        try check(!call("set", ["theme": .string("光影"), "values": .fields(["highlightMarkerColorHex": .string("#E0EEFF")])]).failed, "改标记颜色")
+        try check(contrast().allSatisfy { $0.contains("选中的AI 标记看不清") }, "看不清的标记要点名")
+        // 有随换选转动的模型时，多画几张停稳的样子
+        func tall() throws -> Int {
+            let data = try call("preview", ["theme": .string("光影"), "view": .string("switch")]).image
+            return data.flatMap { NSBitmapImageRep(data: $0)?.pixelsHigh } ?? 0
+        }
+        try ops(#"[{"op":"part.add_model","file":"crystal.glb","name":"m"}]"#)
+        let still = try tall()
+        try ops(#"[{"op":"part.set","part":[2,0],"key":"react","value":90}]"#)
+        try check(still > 0 && tall() > still * 3 / 2, "停稳的画面")
+
         try check(!call("save", ["theme": name, "name": .string("成品")]).failed && !call("save", theme).failed, "存进我的主题")
         let shop = ThemeWorkshop(userDataDir: data)
         try check(shop.library().map(\.name).sorted() == ["成品", "自检"] && !FileManager.default.fileExists(atPath: AppearanceSettings.fileURL(in: data).path), "只新增卡片，不换用户的外观")

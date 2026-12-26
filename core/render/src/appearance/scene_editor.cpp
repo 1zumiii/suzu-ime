@@ -602,6 +602,7 @@ Value Scene::View() const {
       Set(o, "material", std::move(v));
       Set(o, "effects", EffectsOf(s, m));
     }
+    if (Value glass = GlassView(s); glass.Is(Value::Kind::kObject)) Set(o, "glass", std::move(glass));
     Set(slots, key, std::move(o));
   }
   Value parts = Array();
@@ -627,11 +628,11 @@ Value Scene::View() const {
   for (auto r = rows.rbegin(); r != rows.rend(); ++r) layers.array.push_back(Numbers({static_cast<double>(r->kind), static_cast<double>(r->index)}));
   return Object({{"name", String(Trim(StringOf(&root_, "name")))}, {"follows_user", Bool(colors == "user")}, {"template", String(StringOf(&root_, "template"))},
                  {"ambient_color", String(light.empty() ? "#FFFFFF" : light)}, {"ambient", Number(ambient != nullptr ? NumberOf(ambient, "intensity", 1) : 0)},
-                 {"glare", Number(NumberOf(&root_, "glare", 0))}, {"lit", Bool(Count(kLight) > 0)}, {"part_lit", Bool(HasPartLight(root_))}, {"layout", LayoutView(root_)},
+                 {"glare", Number(NumberOf(&root_, "glare", 0))}, {"environment", EnvironmentView(root_)}, {"contact", Number(NumberOf(&root_, "contact", 0))}, {"lit", Bool(Count(kLight) > 0)}, {"part_lit", Bool(HasPartLight(root_))}, {"layout", LayoutView(root_)},
                  {"transitions", TransitionsView(root_)}, {"pour", PourView(root_)},
                  {"slots", std::move(slots)}, {"parts", std::move(parts)}, {"layers", std::move(layers)},
                  // 用到了旧版不认识的键
-                 {"needs", String(NeedsRecentScene(root_) ? kRecentSceneSince : (segmented || Deep() ? kStrokesSince : ""))}});
+                 {"needs", String(NeedsSurroundings(root_) ? kSurroundingsSince : NeedsRecentScene(root_) ? kRecentSceneSince : (segmented || Deep() ? kStrokesSince : ""))}});
 }
 
 Value Error(std::string_view what) { return Object({{"error", String(what)}}); }
@@ -767,6 +768,8 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       else Set(*o, key, Number(num(op)));
       return true;
     });
+    on_slot("slot.glass", [text, num](Scene& s, const std::string& slot, const Value& op) { return s.Slot(slot) != nullptr && SetGlassNumber(*s.Slot(slot), text(op, "key"), num(op)); });
+    on_slot("slot.glass_color", [text](Scene& s, const std::string& slot, const Value& op) { return s.Slot(slot) != nullptr && SetGlassColor(*s.Slot(slot), text(op, "color")); });
     // 加上或移除一种效果，加上时用一套看得出来的初值
     on_slot("effect", [text, on](Scene& s, const std::string& slot, const Value& op) { return s.SetEffect(slot, text(op, "name"), on(op)); });
     on_slot("slot.side", [num, index](Scene& s, const std::string& slot, const Value& op) {
@@ -976,6 +979,14 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       else Remove(root, "glare");
       return true;
     };
+    (*t)["contact"] = [num](Scene&, Value& root, const Value& op, auto&) {
+      const double v = std::clamp(num(op), 0.0, 1.0);
+      if (v > 0) Set(root, "contact", Number(v));
+      else Remove(root, "contact");
+      return true;
+    };
+    (*t)["environment"] = [text, num](Scene&, Value& root, const Value& op, auto&) { return SetEnvironmentNumber(root, text(op, "key"), num(op)); };
+    (*t)["environment_color"] = [text](Scene&, Value& root, const Value& op, auto&) { return SetEnvironmentColor(root, text(op, "key"), text(op, "color")); };
     (*t)["layout"] = [text, num](Scene&, Value& root, const Value& op, auto&) {
       return SetLayoutNumber(root, text(op, "key"), num(op));
     };

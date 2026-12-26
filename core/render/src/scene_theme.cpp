@@ -61,19 +61,20 @@ class ThemeReader {
   bool Read(const Value& root, SceneTheme& t) {
     float version = 0.0f;
     if (!Keys(root, "theme", {"version", "name", "template", "colors", "materials", "slots", "lights", "models", "rings", "halos",
-                             "ambient", "glare", "frost", "text", "pixel", "layout", "transitions"}) || !Num(root, "theme", "frost", 0, 0.9f, t.frost) ||
+                             "ambient", "glare", "frost", "text", "pixel", "layout", "transitions", "environment", "contact"}) || !Num(root, "theme", "frost", 0, 0.9f, t.frost) ||
         !Num(root, "theme", "version", 1, 1, version, true) || !Str(root, "theme", "name", t.name, true) ||
         !Template(root, t) || !Choice(root, "theme", "colors", "theme", "user", t.user_colors) ||
-        !Num(root, "theme", "glare", 0, 1, t.glare) || !Pixel(root, t) || !LoadSceneTransitions(root, t.transitions, error_) || ((t.pixel == nullptr || root.Find("materials") != nullptr) && !Materials(root, t.user_colors)) || !Slots(root, t)) {
+        !Num(root, "theme", "glare", 0, 1, t.glare) || !Num(root, "theme", "contact", 0, 1, t.contact) || !Pixel(root, t) || !LoadSceneTransitions(root, t.transitions, error_) || ((t.pixel == nullptr || root.Find("materials") != nullptr) && !Materials(root, t.user_colors)) || !Slots(root, t)) {
       return false;
     }
     for (const SceneSlot* slot : {&t.panel, &t.header, &t.item, &t.selected, &t.base, &t.pager}) {
+      if (slot->enabled && slot->glass.thickness > 0.0f && t.pixel == nullptr) t.transitions.select.behind_mesh = true;
       if (slot->enabled && slot->material.texture_front && slot->material.dot_strength > 0.0f && t.pixel == nullptr) t.transitions.select.behind_mesh = true;
     }
     if (const Value* a = root.Find("ambient")) {
       if (!Keys(*a, "ambient", {"color", "intensity"}) || !Light(*a, "ambient", t.ambient)) return false;
     }
-    return Lights(root, t) && Models(root, t) && Rings(root, t) && Halos(root, t) && Text(root, t);
+    return Lights(root, t) && Environment(root, t) && Models(root, t) && Reacts(t) && Rings(root, t) && Halos(root, t) && Text(root, t);
   }
 
  private:
@@ -256,6 +257,19 @@ class ThemeReader {
     return true;
   }
 
+  bool Glass(const Value& o, const std::string& where, SceneSlot& slot) {
+    const Value* v = o.Find("glass");
+    if (v == nullptr) return true;
+    const std::string at = where + ".glass";
+    Rgba c{255, 255, 255, 255};
+    SceneGlass& g = slot.glass;
+    g.thickness = 6.0f;
+    if (!Keys(*v, at, {"thickness", "bend", "shine", "soft", "tint", "color"}) || !Num(*v, at, "thickness", 1, 40, g.thickness) || !Num(*v, at, "bend", 0, 1, g.bend) ||
+        !Num(*v, at, "shine", 0, 4, g.shine) || !Num(*v, at, "soft", 0, 1, g.soft) || !Num(*v, at, "tint", 0, 1, g.tint) || !Color(*v, at, "color", c)) return false;
+    g.color = ToLinear(c);
+    return true;
+  }
+
   bool Materials(const Value& root, bool user_colors) {
     const Value* all = root.Find("materials");
     if (all == nullptr || !all->Is(Value::Kind::kObject)) return Fail("materials", "expected object");
@@ -339,9 +353,9 @@ class ThemeReader {
       SceneSlot& slot = name == "panel" ? t.panel : name == "header" ? t.header : name == "item" ? t.item : name == "base" ? t.base : name == "pager" ? t.pager : t.selected;
       std::string material;
       bool chamfer = false;
-      if (!Keys(v, at, {"material", "shape", "elevation", "lift", "outline", "height", "pager", "caps", "sides", "align", "fill", "corner"}) || !Str(v, at, "material", material, true) ||
+      if (!Keys(v, at, {"material", "shape", "elevation", "lift", "outline", "height", "pager", "caps", "sides", "align", "fill", "corner", "glass"}) || !Str(v, at, "material", material, true) ||
           !Choice(v, at, "shape", "rounded", "chamfer", chamfer) || !Num(v, at, "elevation", 0, 40, slot.elevation) ||
-          !Num(v, at, "lift", 0, 20, slot.lift) || !Outline(v, at, slot)) {
+          !Num(v, at, "lift", 0, 20, slot.lift) || !Outline(v, at, slot) || !Glass(v, at, slot)) {
         return false;
       }
       if (name == "base" ? !Frame(v, at, t) : v.Find("height") != nullptr || v.Find("caps") != nullptr || v.Find("sides") != nullptr || v.Find("align") != nullptr || v.Find("fill") != nullptr || v.Find("corner") != nullptr) {
@@ -429,6 +443,31 @@ class ThemeReader {
     return true;
   }
 
+  // 没写的颜色从主题自己的光里取：天光随环境光，窗随第一盏灯。只取色相，不取强弱，灯在呼吸时映出的画面不跟着闪
+  bool Environment(const Value& root, SceneTheme& t) {
+    const Value* v = root.Find("environment");
+    SceneEnvironment& e = t.environment;
+    const auto hue = [](const LinearColor& c) {
+      const float most = std::max({c.r, c.g, c.b});
+      return most > 1e-3f ? LinearColor{c.r / most, c.g / most, c.b / most} : LinearColor{1.0f, 1.0f, 1.0f};
+    };
+    e.sky = hue(t.ambient);
+    e.window = t.lights.empty() ? e.sky : hue(t.lights.front().color);
+    e.ground = LinearColor{e.sky.r * 0.22f, e.sky.g * 0.22f, e.sky.b * 0.22f};
+    if (v == nullptr) return true;  // 颜色仍然算好：玻璃没有环境也要有东西可映
+    e.intensity = 1.0f;
+    const auto color = [&](const char* key, LinearColor& out) {
+      Rgba c{};
+      if (!Color(*v, "environment", key, c)) return false;
+      if (v->Find(key) != nullptr) out = ToLinear(c);
+      return true;
+    };
+    return Keys(*v, "environment", {"intensity", "sky", "ground", "window", "turn", "size", "soft"}) &&
+           Num(*v, "environment", "intensity", 0, 2, e.intensity) && Deg(*v, "environment", "turn", e.turn) &&
+           Num(*v, "environment", "size", 0.2f, 3, e.size) && Num(*v, "environment", "soft", 0, 1, e.soft) &&
+           color("sky", e.sky) && color("ground", e.ground) && color("window", e.window);
+  }
+
   bool Glow(const Value& o, const std::string& where, SceneThemeGlow& out) {
     const Value* v = o.Find("light");
     const std::string at = where + ".light";
@@ -446,7 +485,7 @@ class ThemeReader {
       SceneThemeModel m{};
       std::string file;
       bool hidden = false, back = false;
-      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "z", "motion", "light", "shadow", "gem", "bloom", "lit"}) || !Flag(v, at, "lit", m.lit) || !Num(v, at, "bloom", 0, 8, m.bloom) ||
+      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "z", "motion", "light", "shadow", "gem", "bloom", "lit", "react"}) || !Deg(v, at, "react", m.react) || !Flag(v, at, "lit", m.lit) || !Num(v, at, "bloom", 0, 8, m.bloom) ||
           !Glow(v, at, m.light) || !Num(v, at, "shadow", 0, 1, m.shadow) || !Num(v, at, "gem", 0, 1, m.gem) ||
           !Label(v, at, hidden) ||
           !Motion(v, at, 400, m.motion, true) ||
@@ -480,6 +519,11 @@ class ThemeReader {
       m.source = static_cast<int>(i);
       if (!hidden) t.models.push_back(std::move(m));
     }
+    return true;
+  }
+
+  static bool Reacts(SceneTheme& t) {
+    t.transitions.select.parts = std::any_of(t.models.begin(), t.models.end(), [](const SceneThemeModel& m) { return m.react != 0.0f; });
     return true;
   }
 
@@ -667,6 +711,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   Scene& sc = out.scene;
   sc.ambient = theme.ambient;
   sc.glare = theme.glare, sc.bloom_unit = s;
+  sc.environment = theme.environment, sc.contact = theme.contact;
 
   const Anchors anchors(list, theme, s);
   auto add = [&](const SceneSlot& slot, const RectF& rect, float corner) {
@@ -681,6 +726,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     e.material.dot_spacing *= s;
     e.material.dot_radius *= s;
     e.outline = slot.outline;
+    e.glass = slot.glass, e.glass.thickness *= s;
     e.outline.width *= s;
     for (float& w : e.outline.stroke.sides) w *= s;
     for (float& w : e.outline.stroke.corners) w *= s;
@@ -773,7 +819,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     o.radius = m.size * s * 0.5f;
     o.rotation = Vec3{turn(m.rotation.x, m.spin.x), turn(m.rotation.y, m.spin.y), turn(m.rotation.z, m.spin.z)};
     o.z = m.z + Swing(m.motion, elapsed_s);
-    o.shadow = m.shadow, o.lift = kModelLift * s, o.gem = m.gem, o.lit = m.lit, o.bloom = m.bloom * Brightness(m.light.pulse, elapsed_s);
+    o.shadow = m.shadow, o.lift = kModelLift * s, o.gem = m.gem, o.lit = m.lit, o.react = m.react, o.bloom = m.bloom * Brightness(m.light.pulse, elapsed_s);
     AddModelGlow(m.light, o, s, Brightness(m.light.pulse, elapsed_s), sc.glows);
     sc.models.push_back(o);
   }
