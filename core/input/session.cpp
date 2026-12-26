@@ -14,7 +14,10 @@ namespace {
 constexpr int kModifiers = kControl | kAlt | kSuper;
 bool is_letter(int k) { return k >= 'a' && k <= 'z'; }
 bool is_digit(int k) { return k >= '0' && k <= '9'; }
-bool is_shift(int k) { return k == kShiftL || k == kShiftR; }
+// 能单独按一下来切换中英的修饰键，不分左右；别的键为 0
+int tap_modifier(int k) {
+    return k == kShiftL || k == kShiftR ? kShift : k == kControlL || k == kControlR ? kControl : k == kAltL || k == kAltR ? kAlt : 0;
+}
 bool printable(int k) { return k > 0x20 && k < 0x7f; }
 bool navigation(int k) {
     return k == kSpace || k == kBackspace || k == kTab || k == kReturn || k == kEscape || k == kDelete || (k >= kHome && k <= kEnd);
@@ -385,19 +388,30 @@ Output Session::switch_ascii(SwitchStyle how) {
     return o;
 }
 
+Output Session::toggle_ascii() {
+    const auto & opt = core_.opt_;
+    const SwitchStyle how = opt.shift_left != SwitchStyle::None ? opt.shift_left : opt.shift_right;
+    return switch_ascii(how != SwitchStyle::None ? how : SwitchStyle::CommitCode);
+}
+
 Output Session::key(int code, int mods) {
     // 能开始一段拼写的键：小写字母，以及方案另外用到的（双拼的分号、九键的数字）
     const auto spells = [&](int k) { return is_letter(k) || (printable(k) && core_.extra_keys_.find(static_cast<char>(k)) != std::string::npos); };
-    if (is_shift(code)) {
-        if (!(mods & kRelease)) { shift_alone_ = !(mods & kModifiers); return out(false); }
+    if (const int mod = tap_modifier(code)) {        // 键本身总是交还应用
+        if (!(mods & kRelease)) {
+            alone_ = mods & (kModifiers | (mod == kShift ? 0 : kShift)) & ~mod ? 0 : mod;
+            if (mod != kShift) after_digit_ = false;
+            return out(false);
+        }
+        if (std::exchange(alone_, 0) != mod || mod != switch_key_) return out(false);
         const SwitchStyle how = code == kShiftR ? core_.opt_.shift_right : core_.opt_.shift_left;
-        if (!std::exchange(shift_alone_, false) || how == SwitchStyle::None) return out(false);
-        Output o = switch_ascii(how);
+        if (mod == kShift && how == SwitchStyle::None) return out(false);
+        Output o = mod == kShift ? switch_ascii(how) : toggle_ascii();
         o.handled = false;
         return o;
     }
     if (mods & kRelease) return out(false);
-    shift_alone_ = false;
+    alone_ = 0;
     if (code == kCapsLock) {                     // 开大写：默认丢掉组合，进英文；关大写：回中文。键本身交还系统
         const SwitchStyle how = core_.opt_.caps;
         if (how == SwitchStyle::None) return out(false);
@@ -677,7 +691,7 @@ Output Session::forget(uint64_t t, int index) {
 }
 
 Output Session::blur(Blur how) {
-    shift_alone_ = false;
+    alone_ = 0;
     break_run();
     ledger_.clear();
     if (raw_.empty()) return out(false);

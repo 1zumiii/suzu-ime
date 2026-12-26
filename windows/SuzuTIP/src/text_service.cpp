@@ -14,6 +14,7 @@
 
 #include "cursor_swap.h"
 #include "diag_log.h"
+#include "input_watch.h"
 #include "edit_session.h"
 #include "preedit_caret.h"
 #include "key_translator.h"
@@ -486,6 +487,8 @@ STDMETHODIMP TextService::Deactivate() {
     // 切走输入法（如 Win+Space）时在组合所在的文档里结束它，不留预编辑残字。
     EndCompositionIfAny();
     key_flow_.Reset();
+    ctrl_tap_.Reset();
+    InputWatch::Stop();
     focus_secure_ = false;
     focus_info_known_ = false;
     candidate_window_.Destroy();
@@ -595,6 +598,8 @@ void TextService::ResetInputState() {
   english_key_ms_ = 0;
   candidate_window_.Hide();
   key_flow_.Reset((GetKeyState(VK_SHIFT) & 0x8000) != 0);
+  ctrl_tap_.Reset();
+  InputWatch::Stop();
 }
 
 STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
@@ -649,6 +654,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
     }
     NoteTypingKey(ks.vk);
     NoteShiftPress(ks.vk, lparam);
+    NoteCtrlPress(ks, lparam);
     // Caps Lock：和 Shift 松开一样，在先到的回调里发给 Rime（见 KeyFlow::OnCapsDown）。
     if (ks.vk == VK_CAPITAL) {
       *eaten = HandleCapsDown(context, ks, lparam) ? TRUE : FALSE;
@@ -731,6 +737,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
     }
     NoteTypingKey(ks.vk);
     NoteShiftPress(ks.vk, lparam);
+    NoteCtrlPress(ks, lparam);
     if (ks.vk == VK_CAPITAL) {
       *eaten = HandleCapsDown(context, ks, lparam) ? TRUE : FALSE;
       return S_OK;
@@ -891,9 +898,13 @@ bool TextService::SendKeyToServer(ITfContext* context, const KeyStateInput& ks,
     }
   }
 
+  const bool prev_ascii = key_flow_.ascii_mode();
   key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
   if (snap.handled || !snap.commit_text.empty() || composition_ != nullptr) {
     ApplySnapshot(context, snap);
+  }
+  if (snap.handled && (ks.ctrl || ks.alt || (ks.vk >= VK_F1 && ks.vk <= VK_F12))) {
+    ShowModeToast(context, snap, prev_ascii);  // 切换键设成了组合键或 F 键
   }
   if (!snap.commit_text.empty()) {
     PushHostContext(context);
@@ -973,6 +984,11 @@ bool TextService::HandleKeyUp(ITfContext* context, WPARAM wparam,
   if (ks.vk == VK_CAPITAL) {
     return key_flow_.OnCapsUp(GetTickCount64());
   }
+  if (ctrl_tap_.pending()) {
+    const bool ctrl = CtrlTap::IsCtrlKey(ks.vk);
+    const bool other = ctrl && (InputWatch::Stop() | MouseUsedSinceLastCheck());
+    if (ctrl_tap_.OnKeyUp(ks, GetTickCount64(), other)) return SendModifierTap(context, ks);
+  }
   const KeyFlow::ShiftUp action = key_flow_.OnKeyUp(
       ks, static_cast<uint32_t>(GetMessageTime()), GetTickCount64(),
       key_flow_.shift_press_seen() && MouseUsedSinceLastCheck());
@@ -994,7 +1010,7 @@ bool TextService::HandleKeyUp(ITfContext* context, WPARAM wparam,
     case KeyFlow::ShiftUp::kToggle:
       break;
   }
-  const bool eaten = SendShiftTap(context, ks);
+  const bool eaten = SendModifierTap(context, ks);
   key_flow_.SetShiftUpEaten(eaten);
   return eaten;
 }
@@ -1049,11 +1065,12 @@ bool TextService::SendCapsLock(ITfContext* context, int32_t modifiers) {
   return snap.handled;
 }
 
-bool TextService::SendShiftTap(ITfContext* context, const KeyStateInput& ks) {
+bool TextService::SendModifierTap(ITfContext* context, const KeyStateInput& ks) {
   // 服务刚重启时先校正镜像，下面的“模式是否变了”才按真实状态比较。
   RestoreServerSession(context, /*may_edit=*/true);
   NoteEnglishKey();
-  const int32_t keysym = ks.vk == VK_RSHIFT ? 0xFFE2 : 0xFFE1;
+  const bool ctrl = CtrlTap::IsCtrlKey(ks.vk);
+  const int32_t keysym = ctrl ? 0xFFE3 : ks.vk == VK_RSHIFT ? 0xFFE2 : 0xFFE1;
   protocol::SnapshotResponse press;
   if (!ipc_client_.ProcessKey(keysym, 0, press)) {
     SUZU_DIAG("shift-tap ipc press failed err=%d connected=%d", static_cast<int>(ipc_client_.last_error()),
@@ -1061,7 +1078,7 @@ bool TextService::SendShiftTap(ITfContext* context, const KeyStateInput& ks) {
     return false;
   }
   protocol::SnapshotResponse release;
-  if (!ipc_client_.ProcessKey(keysym, kRimeShiftMask | kRimeReleaseMask,
+  if (!ipc_client_.ProcessKey(keysym, (ctrl ? kRimeControlMask : kRimeShiftMask) | kRimeReleaseMask,
                               release)) {
     SUZU_DIAG("shift-tap ipc release failed err=%d", static_cast<int>(ipc_client_.last_error()));
     return false;
@@ -1074,6 +1091,15 @@ bool TextService::SendShiftTap(ITfContext* context, const KeyStateInput& ks) {
       composition_ != nullptr) {
     ApplySnapshot(context, release);
   }
+  ShowModeToast(context, release, prev_ascii);
+  if (!release.commit_text.empty()) {
+    PushHostContext(context);
+  }
+  return release.handled;
+}
+
+// 按切换键换了中英：在光标旁提示一下。
+void TextService::ShowModeToast(ITfContext* context, const protocol::SnapshotResponse& release, bool prev_ascii) {
   if (!release.composing && release.ascii_mode != prev_ascii &&
       host_caps_.can_show_floating_window && !focus_secure_) {
     RECT anchor{};
@@ -1122,10 +1148,6 @@ bool TextService::SendShiftTap(ITfContext* context, const KeyStateInput& ks) {
               release.ascii_mode != prev_ascii ? 1 : 0, host_caps_.can_show_floating_window ? 1 : 0,
               focus_secure_ ? 1 : 0);
   }
-  if (!release.commit_text.empty()) {
-    PushHostContext(context);
-  }
-  return release.handled;
 }
 
 STDMETHODIMP TextService::OnPreservedKey(ITfContext* /*context*/,
@@ -1732,6 +1754,14 @@ void TextService::NoteShiftPress(UINT vk, LPARAM lparam) noexcept {
   if (repeat || (vk != VK_SHIFT && vk != VK_LSHIFT && vk != VK_RSHIFT)) return;
   MouseUsedSinceLastCheck();  // 清掉按 Shift 之前的点击；还按着的键松开 Shift 时会再查到
   key_flow_.OnShiftPressed(GetTickCount64());
+}
+
+void TextService::NoteCtrlPress(const KeyStateInput& ks, LPARAM lparam) noexcept {
+  if (!ipc_client_.ctrl_switch() && !ctrl_tap_.pending()) return;
+  const bool repeat = ((static_cast<ULONG_PTR>(lparam) >> 30) & 1) != 0;
+  if (!ctrl_tap_.OnKeyDown(ks, repeat, GetTickCount64())) return;
+  MouseUsedSinceLastCheck();  // 清掉之前的点击
+  InputWatch::Start();
 }
 
 void TextService::NoteTypingKey(UINT vk) noexcept {

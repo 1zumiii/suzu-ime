@@ -3,6 +3,7 @@
 #include <string>
 #include <string_view>
 
+#include "logic/switch_key.h"
 #include "settings/settings.h"
 
 namespace suzu::input::settings {
@@ -162,8 +163,12 @@ const Field kFields[] = {
     {"快捷键", "key_binder/select_last_character", Type::Key, 0, 0, 0, 0, "以词定字（末字）",
      "上屏高亮候选的最后一个字。", true, "bracketright"},
     // 以下随时可按（不输入时也生效），由输入引擎的按键入口处理
+    {"快捷键", logic::kSwitchKeyPath, Type::Key, 0, 0, 0, 0, "中英切换",
+     "输入中切换会把已打的字母上屏。可以录制单独的 Shift 或 Ctrl，也可以录制组合键或 F 键。单独的键短按才切换。", true, logic::kSwitchKeyDefault},
     {"快捷键", "key_binder/toggle_ascii_punct", Type::Key, 0, 0, 0, 0, "中英标点",
      "", true, "Control+Shift+3"},
+    {"快捷键", "key_binder/toggle_full_shape", Type::Key, 0, 0, 0, 0, "全半角切换",
+     "", true, ""},
     {"快捷键", "key_binder/toggle_traditionalization", Type::Key, 0, 0, 0, 0, "简繁切换",
      "", true, "Control+Shift+4"},
     {"快捷键", "key_binder/toggle_ai_rerank", Type::Key, 0, 0, 0, 0, "AI 排序开关",

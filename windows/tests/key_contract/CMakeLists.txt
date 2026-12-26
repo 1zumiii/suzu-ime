@@ -23,6 +23,7 @@ target_include_directories(suzu_win_key_contract_test
   PRIVATE
     "${_srv}/src"
     "${_tip}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../core"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../../input-core/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../../input-core/src"
 )

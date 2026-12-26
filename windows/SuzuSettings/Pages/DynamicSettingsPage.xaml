@@ -222,8 +222,14 @@
                                     Content="{x:Bind RecordButtonText, Mode=OneWay}"
                                     Click="{x:Bind ToggleRecording}"
                                     PreviewKeyDown="KeyRecorder_PreviewKeyDown"
+                                    PreviewKeyUp="KeyRecorder_PreviewKeyUp"
                                     LostFocus="KeyRecorder_LostFocus"
                                     AutomationProperties.Name="{x:Bind Label}" />
+                                <Button
+                                    Content="清空"
+                                    Click="{x:Bind Clear}"
+                                    IsEnabled="{x:Bind CanClear, Mode=OneWay}"
+                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(IsClearable)}" />
                                 <Button
                                     Content="恢复默认"
                                     Click="{x:Bind ResetDefault}"

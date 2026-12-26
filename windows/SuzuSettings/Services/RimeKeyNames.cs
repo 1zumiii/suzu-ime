@@ -67,6 +67,15 @@ public static class RimeKeyNames
     public static bool IsModifier(int vk) => vk is 0x10 or 0x11 or 0x12 or 0x14 or 0x5B or 0x5C
         or (>= 0xA0 and <= 0xA5);
 
+    /// <summary>修饰键的 Rime 名称，不分左右；Win、大写锁定与其他键返回 null。</summary>
+    public static string? ModifierName(int vk) => vk switch
+    {
+        0x10 or 0xA0 or 0xA1 => "Shift",
+        0x11 or 0xA2 or 0xA3 => "Control",
+        0x12 or 0xA4 or 0xA5 => "Alt",
+        _ => null,
+    };
+
     /// <summary>按键换成 Rime 键名；不支持的键返回 null。</summary>
     public static string? FromKey(int vk, bool ctrl, bool alt, bool shift)
     {
@@ -132,7 +141,8 @@ public static class RimeKeyNames
             });
         }
         string label;
-        if (DisplayNames.TryGetValue(last, out var display)) label = display;
+        if (last == "Control") label = "Ctrl";
+        else if (DisplayNames.TryGetValue(last, out var display)) label = display;
         else if (AsciiByName.TryGetValue(last, out var ch)) label = ch.ToString();
         else if (last.Length == 1 && char.IsAsciiLetter(last[0]) && shown.Count > 0) label = last.ToUpperInvariant();
         else label = last;

@@ -37,6 +37,8 @@ public class RimeKeyNamesTests
     [InlineData("Control+Shift+space", "Ctrl+Shift+空格")]
     [InlineData("Alt+Page_Down", "Alt+Page Down")]
     [InlineData("a", "a")]
+    [InlineData("Control", "Ctrl")]
+    [InlineData("Shift", "Shift")]
     public void Display_is_readable(string spec, string expected)
     {
         Assert.Equal(expected, RimeKeyNames.Display(spec));
@@ -101,6 +103,83 @@ public class KeyFieldViewModelTests
         Assert.Equal("Control+d", f.KeySpec);
     }
 
+    private static SettingFieldMeta SwitchMeta() =>
+        new("快捷键", "key_binder/toggle_ascii_mode", "key", 0, 0, 0, "中英切换", "", true, DefaultText: "Shift",
+            LoneModifier: true);
+
+    [Fact]
+    public void Lone_modifier_is_recorded_on_release()
+    {
+        var f = new KeyFieldViewModel(SwitchMeta(), null, "Shift");
+        f.ToggleRecording();
+        Assert.True(f.HandleKey(0x11, true, false, false, false));
+        Assert.True(f.HandleKey(0x11, true, false, false, false));   // 自动重复
+        Assert.True(f.IsRecording);
+        Assert.True(f.HandleKeyUp(0x11));
+        Assert.False(f.IsRecording);
+        Assert.Equal("Control", f.KeySpec);
+
+        // 先按 Ctrl 再按 M：录成组合键，之后的松开不再改
+        f.ToggleRecording();
+        f.HandleKey(0x11, true, false, false, false);
+        f.HandleKey(0x10, true, false, true, false);
+        f.HandleKey('M', true, false, true, false);
+        Assert.Equal("Control+Shift+m", f.KeySpec);
+        Assert.False(f.HandleKeyUp(0x11));
+        Assert.Equal("Control+Shift+m", f.KeySpec);
+
+        // 两个修饰键、单独的 Alt、Win 都不录
+        f.ToggleRecording();
+        f.HandleKey(0x11, true, false, false, false);
+        f.HandleKey(0x12, true, true, false, false);
+        f.HandleKeyUp(0x11);
+        f.HandleKeyUp(0x12);
+        Assert.True(f.IsRecording);
+        f.HandleKey(0x12, false, true, false, false);
+        f.HandleKeyUp(0x12);
+        Assert.True(f.IsRecording && f.HasError);
+        f.HandleKey(0x5B, false, false, false, true);
+        f.HandleKeyUp(0x5B);
+        Assert.True(f.IsRecording);
+        Assert.Equal("Control+Shift+m", f.KeySpec);
+    }
+
+    [Fact]
+    public void Lone_modifier_is_ignored_by_other_shortcuts()
+    {
+        var f = new KeyFieldViewModel(Meta(), null, "Control+d");
+        f.ToggleRecording();
+        f.HandleKey(0x11, true, false, false, false);
+        Assert.True(f.HandleKeyUp(0x11));
+        Assert.True(f.IsRecording);
+        Assert.False(f.IsClearable || f.CanClear);
+    }
+
+    [Fact]
+    public void Clearable_shortcut_can_be_emptied_and_reset()
+    {
+        var meta = SwitchMeta() with { Path = "key_binder/toggle_full_shape", DefaultText = "", LoneModifier = false, Clearable = true };
+        var f = new KeyFieldViewModel(meta, null, "F6");
+        int changes = 0;
+        f.ValueChanged += (_, _) => changes++;
+        f.Clear();
+        Assert.Equal(("", "未设置", 1), (f.KeySpec, f.DisplayText, changes));
+        Assert.False(f.CanClear);
+        Assert.True(f.TryCollect(out object? value));
+        Assert.Equal("", value);
+
+        var g = new KeyFieldViewModel(meta, null, "F6");
+        Assert.True(g.CanReset);
+        g.ResetDefault();
+        Assert.Equal("", g.KeySpec);
+        Assert.True(g.IsDefault);
+
+        var s = new KeyFieldViewModel(SwitchMeta(), null, "Control");   // 中英切换不能清空，只能恢复默认
+        Assert.False(s.IsClearable || s.CanClear);
+        s.ResetDefault();
+        Assert.Equal("Shift", s.KeySpec);
+    }
+
     [Fact]
     public void ParseFieldsJson_keeps_string_default()
     {
@@ -110,6 +189,10 @@ public class KeyFieldViewModelTests
         Assert.Equal("key", fields[0].Type);
         Assert.Equal("Control+x", fields[0].DefaultText);
         Assert.Equal(5, fields[1].Default);
+        Assert.False(fields[0].Clearable || fields[0].LoneModifier);
+        var s = SettingsService.ParseFieldsJson(
+            "[{\"key\":\"key_binder/toggle_full_shape\",\"type\":\"key\",\"default\":\"\",\"clearable\":true,\"lone_modifier\":true}]")[0];
+        Assert.True(s.Clearable && s.LoneModifier);
     }
 
     [Fact]

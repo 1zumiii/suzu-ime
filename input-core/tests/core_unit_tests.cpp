@@ -22,6 +22,7 @@
 #include "settings/settings.h"
 #include "lexicon/lexicon_sources.h"
 #include "logic/runtime_overrides.h"
+#include "logic/switch_key.h"
 #include "dicts/dict_pack.h"
 #include "dicts/user_dicts.h"
 #include "unit_check.h"
@@ -755,6 +756,36 @@ void test_settings_write() {
                                   R"({"key_binder/toggle_ascii_punct": null, "key_binder/toggle_ai_rerank": null, "key_binder/switcher": null})",
                                   &errors),
              SUZU_OK);
+
+    // 中英切换键：可以是单独的修饰键、组合键或 F 键，不能留空；全半角默认留空
+    const auto put = [&](const char * key, const std::string & v) {
+        return settings::write_json(dir.u8string(), std::string("{\"key_binder/") + key + "\": \"" + v + "\"}", &errors);
+    };
+    const auto shown = [&](const char * key, const std::string & v) {
+        return read_settings(dir).find(std::string("\"key_binder/") + key + "\":\"" + v + "\"") != std::string::npos;
+    };
+    CHECK(shown("toggle_ascii_mode", "Shift") && shown("toggle_full_shape", ""));
+    for (const char * ok : {"Control", "Control+Shift+m", "F9", "Shift"}) {
+        CHECK_EQ(put("toggle_ascii_mode", ok), SUZU_OK);
+        CHECK(shown("toggle_ascii_mode", ok));
+    }
+    CHECK_EQ(put("toggle_ascii_mode", "Alt"), suzu::logic::kLoneAlt ? SUZU_OK : SUZU_E_VALIDATION);
+    CHECK_EQ(put("toggle_ascii_mode", "Shift"), SUZU_OK);
+    for (const char * bad : {"", "Super", "Caps_Lock", "a", "3", "space", "Shift+space", "Return", "Tab", "BackSpace", "F4", "Control+space",
+                             "Control+Shift+3", "Control+d"}) {
+        CHECK_EQ(put("toggle_ascii_mode", bad), SUZU_E_VALIDATION);
+        CHECK(!errors.empty());
+    }
+    CHECK_EQ(put("toggle_full_shape", "Shift"), SUZU_E_VALIDATION);      // 单独的修饰键只给中英切换
+    CHECK_EQ(put("drop_cand", "Control"), SUZU_E_VALIDATION);
+    CHECK_EQ(put("drop_cand", ""), SUZU_E_VALIDATION);
+    CHECK_EQ(put("toggle_full_shape", "F9"), SUZU_OK);
+    CHECK_EQ(put("toggle_ascii_mode", "F9"), SUZU_E_VALIDATION);
+    CHECK(errors.find("全半角切换") != std::string::npos);
+    CHECK_EQ(put("toggle_full_shape", ""), SUZU_OK);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/toggle_ascii_mode": null, "key_binder/toggle_full_shape": null})", &errors),
+             SUZU_OK);
+    CHECK(shown("toggle_ascii_mode", "Shift") && shown("toggle_full_shape", ""));
 
     // 删除学到的词可以改键；与固定按键（打字、选词、翻页、编辑键、系统切换输入法）相同时拒绝
     j = read_settings(dir);

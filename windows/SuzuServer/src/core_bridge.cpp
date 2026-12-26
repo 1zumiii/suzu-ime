@@ -2,6 +2,7 @@
 
 #include "appearance_store.h"
 #include "chord_rule.h"
+#include "logic/switch_key.h"
 #include "server_log.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -700,6 +701,10 @@ void CoreBridge::NoteEnglish(uint64_t session_id, bool switched, protocol::Snaps
   english_due_ = english_idle_.DueAt();
   snap.english_focus_hint = english_prefs_.focus_hint;
   snap.english_idle_revert = english_prefs_.idle_revert;
+  const auto it = sessions_.find(session_id);
+  if (it != sessions_.end() && api_->session_get_option != nullptr) {
+    (void)api_->session_get_option(it->second, logic::kCtrlSwitchOption, &snap.ctrl_switch);
+  }
 }
 
 void CoreBridge::EnglishCommand(const protocol::CommandRequest& req, SuzuSession* session,

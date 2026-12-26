@@ -324,12 +324,8 @@ final class SettingsStore: ObservableObject {
     }
 
     func shortcutValue(for key: String, fallback: String) -> String {
-        if let v = values[key]?.stringValue, !v.isEmpty { return v }
-        if let f = fields.first(where: { $0.key == key }) {
-            let d = f.defaultValue.stringValue
-            if !d.isEmpty { return d }
-        }
-        return fallback
+        if case .string(let v)? = values[key] { return v }   // 空字符串是用户清空了
+        return shortcutDefault(for: key, fallback: fallback)
     }
 
     func shortcutDefault(for key: String, fallback: String) -> String {

@@ -15,6 +15,7 @@
 #include <suzu/win/tip/host_adapter.h>
 
 #include "candidate_window.h"
+#include "ctrl_tap.h"
 #include "cursor_swap.h"
 #include "ipc_session_client.h"
 #include "key_flow.h"
@@ -177,6 +178,7 @@ class TextService final : public ITfTextInputProcessorEx,
   // 记下打字类按键的时间：之后片刻内的光标移动是打字带来的，不触发换词
   void NoteTypingKey(UINT vk) noexcept;
   void NoteShiftPress(UINT vk, LPARAM lparam) noexcept;
+  void NoteCtrlPress(const KeyStateInput& ks, LPARAM lparam) noexcept;
   bool MouseUsedSinceLastCheck() noexcept;
   // 交给应用的按键（没在组字）：记下它对宿主文字的影响，让核心在用上文之前先作废或推算。
   void NotePassthroughKey(const KeyStateInput& ks, LPARAM lparam);
@@ -208,7 +210,8 @@ class TextService final : public ITfTextInputProcessorEx,
   bool HandleKeyUp(ITfContext* context, WPARAM wparam, LPARAM lparam,
                    bool is_test);
   // 把 Shift 按下+松开发给 Rime，按需画中/英提示。返回 Rime 是否处理了这个键。
-  bool SendShiftTap(ITfContext* context, const KeyStateInput& ks);
+  bool SendModifierTap(ITfContext* context, const KeyStateInput& ks);
+  void ShowModeToast(ITfContext* context, const protocol::SnapshotResponse& release, bool prev_ascii);
   // Caps Lock 按下：OnTestKeyDown 与 OnKeyDown 共用，先到的发给 Rime，返回是否吞掉。
   bool HandleCapsDown(ITfContext* context, const KeyStateInput& ks, LPARAM lparam);
   // 把一次 Caps_Lock 按下发给 Rime，并把结果（清掉的组字、上屏的文字、中英状态）落到宿主。
@@ -263,6 +266,7 @@ class TextService final : public ITfTextInputProcessorEx,
   std::vector<char32_t> swap_scalars_;  // before + after 的码位，请求文字
   size_t swap_cursor_cp_ = 0;           // 光标在 swap_scalars_ 中的位置
   uint32_t mouse_toggles_ = 0;
+  CtrlTap ctrl_tap_;
   ULONGLONG last_typing_ms_ = 0;        // 最近一次打字类按键（不含移动光标的键），见 NoteTypingKey
   std::vector<SwapOption> swap_options_;
   // 宿主上文跟踪（见 TrackHostEdit）。选区状态未知时 host_sel_known_ 为 false。

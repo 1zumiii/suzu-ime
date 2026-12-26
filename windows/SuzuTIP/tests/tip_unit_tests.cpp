@@ -18,6 +18,7 @@
 
 #include <suzu/win/tip/host_adapter.h>
 #include "core_store.h"
+#include "ctrl_tap.h"
 #include "cursor_swap.h"
 #include "ipc_session_client.h"
 #include "key_flow.h"
@@ -304,6 +305,66 @@ void TestKeyFlowShiftTap() {
   EXPECT(flow.OnKeyUp(a_up, ++t, ++now) == SU::kPass);
 }
 
+// 切换键设成单独的 Ctrl：短按才算，组合键、鼠标、滚轮、长按与 AltGr 都不算
+void TestCtrlTap() {
+  CtrlTap tap;
+  uint64_t now = 50000;
+  KeyStateInput down = Key(VK_CONTROL);
+  down.ctrl = true;
+  KeyStateInput up = Key(VK_CONTROL);
+  up.key_up = true;
+  const auto press = [&] { return tap.OnKeyDown(down, false, now); };
+  const auto release = [&](uint64_t held, bool other = false) { return tap.OnKeyUp(up, now += held, other); };
+
+  EXPECT(press() && !press());                      // 同一次按下的两个回调
+  EXPECT(!tap.OnKeyDown(down, true, now + 30));      // 自动重复
+  EXPECT(release(100) && !release(0));               // 先到的回调算，后到的不算
+  EXPECT(!release(100));                             // 没看到按下
+
+  KeyStateInput c = Key('C');
+  c.ctrl = true;
+  press();
+  tap.OnKeyDown(c, false, now);
+  EXPECT(!release(100));                             // Ctrl+C
+  press();
+  EXPECT(!release(100, /*other=*/true));             // Ctrl+点击、Ctrl+滚轮
+  press();
+  EXPECT(!release(CtrlTap::kTapMs + 1));             // 长按
+  press();
+  EXPECT(release(100));                              // 之后照常
+
+  // AltGr：左 Ctrl 先按下，右 Alt 跟着；松开时 Ctrl 在前，Alt 还按着
+  KeyStateInput alt = Key(VK_MENU);
+  alt.ctrl = alt.alt = true;
+  press();
+  tap.OnKeyDown(alt, false, now);
+  EXPECT(!release(50));
+  press();                                           // 宿主没送来右 Alt 的按下
+  KeyStateInput up_alt = up;
+  up_alt.alt = true;
+  EXPECT(!tap.OnKeyUp(up_alt, now += 50, false));
+
+  // 已按着 Shift 再按 Ctrl，或按着 Ctrl 再按 Shift
+  KeyStateInput with_shift = down;
+  with_shift.shift = true;
+  tap.OnKeyDown(with_shift, false, now);
+  EXPECT(!release(50));
+  press();
+  tap.OnKeyDown(Key(VK_SHIFT, true), false, now);
+  EXPECT(!release(50));
+
+  // 上一个字母键在按下 Ctrl 之后才松开：仍算单按
+  KeyStateInput a_up = Key('A');
+  a_up.key_up = true;
+  press();
+  EXPECT(!tap.OnKeyUp(a_up, now, false) && tap.pending() && release(50));
+
+  // 按着时换了焦点；换到新焦点后只看到自动重复
+  press();
+  tap.Reset();
+  EXPECT(!tap.OnKeyDown(down, true, now) && !release(50));
+}
+
 // Ctrl/Alt 组合键（issue #8）：不在 TIP 里猜 key_binder 绑了什么，先到的回调发给
 // Rime，按结果吞或放行；同一次按下的后一个回调只报告结果，不再发。
 void TestCoreConfig() {
@@ -526,7 +587,7 @@ struct FakeServer {
         s.session_id = req.session_id;
         s.focus_gen = req.focus_gen;
         s.ascii_mode = activate_ascii.load();
-        s.english_focus_hint = s.english_idle_revert = english_prefs.load();
+        s.english_focus_hint = s.english_idle_revert = s.ctrl_switch = english_prefs.load();
         EncodeSnapshotResponse(s, out);
         conn.SendFrame(static_cast<uint16_t>(MessageType::kSnapshotResponse), f.header.request_id, out, 1000);
       } else if (type == MessageType::kProcessKeyRequest) {
@@ -933,10 +994,10 @@ void TestClientEnglishPrefs() {
   suzu::win::protocol::SnapshotResponse snap;
   IpcSessionClient client(pipe);
   EXPECT(client.Activate("notepad.exe", false, snap));
-  EXPECT(!client.english_focus_hint() && !client.english_idle_revert());
+  EXPECT(!client.english_focus_hint() && !client.english_idle_revert() && !client.ctrl_switch());
   fake.english_prefs = true;
   EXPECT(client.Activate("notepad.exe", false, snap));
-  EXPECT(client.english_focus_hint() && client.english_idle_revert());
+  EXPECT(client.english_focus_hint() && client.english_idle_revert() && client.ctrl_switch());
   fake.TakeLog();
   client.NoteHostEdit(1);
   EXPECT(client.NoteEnglishKey(700, snap) && client.HasPendingEdit());
@@ -993,6 +1054,7 @@ int main() {
   TestKeyFlowCapsDown();
   TestKeyFlowCapsResync();
   TestKeyFlowShiftTap();
+  TestCtrlTap();
   TestCoreConfig();
   TestKeyFlowRefusedChord();
   TestKeyFlowChord();

@@ -330,6 +330,7 @@ void TestInputSessionMessagesRoundTrip() {
     snap.composing = true;
     snap.ascii_mode = false;
     snap.english_idle_revert = true;
+    snap.ctrl_switch = true;
     snap.is_last_page = false;
     snap.preedit_caret = 5;
     snap.preedit_sel_start = 0;
@@ -354,6 +355,7 @@ void TestInputSessionMessagesRoundTrip() {
     EXPECT(out.preedit == "ni hao" && out.schema_id == "rime_ice" &&
            out.candidates.size() == 2 && out.candidates[0].text == "你好");
     EXPECT(out.page_token == 0 && out.commit_id == 0);
+    EXPECT(out.english_idle_revert && !out.english_focus_hint && out.ctrl_switch);
 
     // 页令牌与提交号：都为 0 时不占字节，旧 TIP 照常解码；截断则报错。
     SnapshotResponse paged = snap;

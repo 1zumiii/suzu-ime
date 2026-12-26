@@ -16,6 +16,7 @@
 #include "logic/rerank_filter.h"
 #include "logic/rerank_processor.h"
 #include "logic/runtime_overrides.h"
+#include "logic/switch_key.h"
 #include "pipeline/formula_step.h"
 #include "pipeline/recent_filter.h"
 #include "pipeline/rerank_ledger.h"
@@ -556,7 +557,7 @@ struct PipelineSession::Impl final : input::Extension {
     // 随时可按的快捷键，键位读设置；组合中另有删除候选
     struct Hotkey { addons::KeySpec key; const char * option; };
     std::vector<Hotkey> toggles;
-    addons::KeySpec delete_key;
+    addons::KeySpec delete_key, ascii_key;
     void read_hotkeys() {
         const auto spec = [&](const char * path, const char * def) {
             const auto k = addons::parse_key_spec(overlay.get_string(path).value_or(def));
@@ -565,13 +566,21 @@ struct PipelineSession::Impl final : input::Extension {
         };
         toggles = {{spec("key_binder/toggle_ascii_punct", "Control+Shift+3"), "ascii_punct"},
                    {spec("key_binder/toggle_traditionalization", "Control+Shift+4"), "traditionalization"},
-                   {spec("key_binder/toggle_ai_rerank", "Control+Shift+5"), "ai_rerank"}};
+                   {spec("key_binder/toggle_ai_rerank", "Control+Shift+5"), "ai_rerank"},
+                   {spec("key_binder/toggle_full_shape", ""), "full_shape"}};
+        // 切换中英：单独的修饰键由会话判断短按，其余是普通的快捷键
+        const std::string sw = overlay.get_string(logic::kSwitchKeyPath).value_or(logic::kSwitchKeyDefault);
+        ascii_key = spec(logic::kSwitchKeyPath, "");
+        const bool lone = logic::lone_switch_key(sw);
+        // 留空的、写错的、这一端不支持的（从别的设备带来的）按默认，免得没有键可以切回中文
+        session.set_switch_key(ascii_key.valid ? 0 : lone && sw == "Control" ? input::kControl : lone && sw == "Alt" ? input::kAlt : input::kShift);
         delete_key = spec("key_binder/delete_candidate", "Control+Delete");
     }
     // 与下面 hotkey()、key() 里实际收下的键一致，宿主据此预判
     void bind(input::KeyPolicy & p) const override {
         std::vector<pipeline::KeyEvent> keys;
         for (const auto & t : toggles) if (t.key.valid) keys.push_back({t.key.keycode, t.key.mask});
+        if (ascii_key.valid) keys.push_back({ascii_key.keycode, ascii_key.mask});
         const bool highlighted = session.highlighted() != nullptr;
         if (highlighted && delete_key.valid) keys.push_back({delete_key.keycode, delete_key.mask});
         if (session.spelling()) for (const auto & t : procs) t->keys(highlighted, keys);
@@ -580,6 +589,11 @@ struct PipelineSession::Impl final : input::Extension {
     std::optional<Output> hotkey(int code, int mods) {
         if (mods & input::kRelease) return std::nullopt;
         const pipeline::KeyEvent ev{code, mods};
+        if (ascii_key.matches(ev)) {
+            Output o = session.toggle_ascii();
+            o.handled = true;
+            return o;
+        }
         for (const auto & t : toggles) {
             if (!t.key.matches(ev)) continue;
             Output o = change_option(t.option, !option(t.option));
@@ -740,7 +754,12 @@ Output PipelineSession::blur(input::Blur how) { const auto lk = lock(); return i
 Output PipelineSession::refresh(uint64_t id) { const auto lk = lock(); return impl_->session.refresh(id); }
 Output PipelineSession::view() const { const auto lk = lock(); return impl_->session.view(); }
 void PipelineSession::receipt(uint64_t id, bool ok) { const auto lk = lock(); impl_->session.receipt(id, ok); }
-bool PipelineSession::option(const std::string & n) const { const auto lk = lock(); return impl_->host->get_option(n); }
+bool PipelineSession::option(const std::string & n) const {
+    const auto lk = lock();
+    if (n != logic::kCtrlSwitchOption) return impl_->host->get_option(n);
+    if (!impl_->session.composing()) impl_->refresh_tools();   // 停在英文时没有按键会来读新设置
+    return impl_->session.switch_key() == input::kControl;
+}
 bool PipelineSession::ascii_by_caps() const { const auto lk = lock(); return impl_->session.ascii_by_caps(); }
 Output PipelineSession::set_option(const std::string & n, bool v) { const auto lk = lock(); return impl_->change_option(n, v); }
 void PipelineSession::host_edit(logic::EditKey kind, int count) {

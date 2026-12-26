@@ -58,6 +58,8 @@ class IpcSessionClient {
   // 最近一次快照里的两个英文状态开关。旧服务不带，一直为 false。
   bool english_focus_hint() const noexcept { return english_focus_hint_; }
   bool english_idle_revert() const noexcept { return english_idle_revert_; }
+  // 设置里把中英切换键改成了单独的 Ctrl。
+  bool ctrl_switch() const noexcept { return ctrl_switch_; }
   // 停在英文时按了键，ms_ago 是已过去的毫秒数。回复里的 ascii_mode 是服务现在的状态。
   bool NoteEnglishKey(uint32_t ms_ago, protocol::SnapshotResponse& out_snap);
   // 焦点停在输入框里，问服务要不要提示“英”。
@@ -143,6 +145,7 @@ class IpcSessionClient {
   std::string server_instance_id_;
   bool english_focus_hint_ = false;
   bool english_idle_revert_ = false;
+  bool ctrl_switch_ = false;
   uint64_t server_caps_ = 0;  // 握手协商出的能力
   uint64_t session_id_ = 0;
   uint32_t focus_gen_ = 1;

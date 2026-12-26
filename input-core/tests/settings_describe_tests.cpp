@@ -40,7 +40,7 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)44);
+    CHECK_EQ(n, (size_t)46);
     // 每页候选数由 Windows 外观页改，能写、不列出
     CHECK(d.find("menu/page_size") == std::string::npos);
     {
@@ -107,6 +107,9 @@ void test_settings_describe_and_read() {
     CHECK(d.find("pair_gamma") == std::string::npos && d.find("freq_beta") == std::string::npos);
     CHECK(d.find(R"("key":"emoji_defer_filter/min_position","group":"候选显示","type":"int")") != std::string::npos);
     CHECK(d.find(R"("key":"key_binder/drop_cand","group":"快捷键","type":"key")") != std::string::npos);
+    // 可以清空的快捷键只有全半角，能录单独修饰键的只有中英切换
+    CHECK(d.find(R"("default":"Shift","safe":true,"lone_modifier":true})") != std::string::npos);
+    CHECK(d.find(R"("default":"","safe":true,"clearable":true})") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/mixed_ambiguous","group":"中英混输","type":"bool")") != std::string::npos);
     CHECK(d.find(R"("default":false,"safe":true})") != std::string::npos);
     CHECK(d.find(R"("key":"suzu_fix/cursor_swap","group":"输入编辑","type":"bool")") != std::string::npos);

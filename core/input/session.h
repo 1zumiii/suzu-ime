@@ -29,7 +29,7 @@ enum : int {
     kSpace = 0x20, kBackspace = 0xff08, kTab = 0xff09, kReturn = 0xff0d, kEscape = 0xff1b, kHome = 0xff50, kLeft = 0xff51,
     kUp = 0xff52, kRight = 0xff53, kDown = 0xff54, kPageUp = 0xff55, kPageDown = 0xff56, kEnd = 0xff57,
     kKeypadEnter = 0xff8d, kKeypadMultiply = 0xffaa, kKeypadAdd = 0xffab, kKeypadSubtract = 0xffad, kKeypadDecimal = 0xffae,
-    kKeypadDivide = 0xffaf, kKeypad0 = 0xffb0, kKeypad9 = 0xffb9, kShiftL = 0xffe1, kShiftR = 0xffe2, kCapsLock = 0xffe5,
+    kKeypadDivide = 0xffaf, kKeypad0 = 0xffb0, kKeypad9 = 0xffb9, kShiftL = 0xffe1, kShiftR = 0xffe2, kControlL = 0xffe3, kControlR = 0xffe4, kCapsLock = 0xffe5, kAltL = 0xffe9, kAltR = 0xffea,
     kDelete = 0xffff,
 };
 
@@ -244,6 +244,10 @@ public:
     std::vector<Candidate> lookup(const std::string & code, uint32_t from, size_t limit) const;
 
     Output key(int code, int mods);
+    // 短按哪个修饰键切换中英：kShift（默认，左右各按方案里写的办）、kControl、kAlt，0 为都不切换
+    void set_switch_key(int modifier) { switch_key_ = modifier; }
+    int switch_key() const { return switch_key_; }
+    Output toggle_ascii();                // 按下了切换中英的快捷键，组合的处理与按 Shift 一致
     Output select(uint64_t page_token, int index);
     Output forget(uint64_t page_token, int index);   // 删除用户词；系统词不受影响
     Output blur(Blur how = Blur::CommitRaw);         // 失去焦点
@@ -327,7 +331,8 @@ private:
     uint32_t upto() const { return caret_ > start() ? caret_ : static_cast<uint32_t>(raw_.size()); }
     std::vector<Picked> picked_;
     Switches switches_;
-    bool shift_alone_ = false, after_digit_ = false, learning_ = true;
+    int switch_key_ = kShift, alone_ = 0; // alone_：按下后还没碰过别的键的修饰键
+    bool after_digit_ = false, learning_ = true;
     bool caps_ = false;                   // 英文是开大写时进的，关大写就回中文
     std::map<char, bool> second_;         // 成对标点下一次打后一半
     bool paged_ = false;                  // 这批候选翻过页

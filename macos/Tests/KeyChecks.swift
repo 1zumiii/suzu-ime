@@ -42,6 +42,45 @@ extension FrontendChecks {
         _ = keys.translateModifier(UInt16(kVK_Command), flags: .shift, now: 40.1)
         try check(keys.translateModifier(UInt16(kVK_Shift), flags: [], now: 40.15).isEmpty, "Chord Shift release suppressed")
         try check(keys.translateModifier(UInt16(kVK_CapsLock), flags: .capsLock, now: 50.0) == [RimeKey(code: 0xffe5, modifiers: 0)], "Caps Lock old mask")
+        try loneModifiers()
+    }
+
+    /// 单独的 Control、Option 与 Shift 规则相同，另外要排除滚轮和被系统拦下的快捷键
+    private static func loneModifiers() throws {
+        var keys = RimeKeyTranslator()
+        var last: TimeInterval = 0
+        keys.lastInput = { last }
+        func send(_ code: Int, _ flags: NSEvent.ModifierFlags, _ now: TimeInterval) -> [RimeKey] {
+            keys.translateModifier(UInt16(code), flags: flags, now: now)
+        }
+        for (code, flag, keysym, mask) in [(kVK_Control, NSEvent.ModifierFlags.control, Int32(0xffe3), Int32(4)), (kVK_RightControl, .control, 0xffe4, 4),
+                                           (kVK_Option, .option, 0xffe9, 8), (kVK_RightOption, .option, 0xffea, 8)] {
+            let tap = [RimeKey(code: keysym, modifiers: mask), RimeKey(code: keysym, modifiers: 1 << 30)]
+            last = 9.9   // 按下之前刚打过字
+            try check(send(code, flag, 10).isEmpty && send(code, flag, 10.02).isEmpty && send(code, [], 10.1) == tap, "Short tap emits press+release")
+            try check(send(code, flag, 20).isEmpty && send(code, [], 20.5).isEmpty, "Long press does nothing")
+            _ = send(code, flag, 30)
+            keys.markModifiersUsed()
+            try check(send(code, [], 30.1).isEmpty, "A key or click in between does nothing")
+            _ = send(code, flag, 40)
+            last = 40.05
+            try check(send(code, [], 40.1).isEmpty, "Scrolling or a system shortcut in between does nothing")
+            _ = send(code, flag, 50)
+            last = 50.2  // 松开之后马上打字，处理到松开时已经按下了
+            try check(send(code, [], 50.1) == tap, "Typing right after the tap does not cancel it")
+            for (other, extra) in [(kVK_Command, NSEvent.ModifierFlags.command), (kVK_Shift, .shift)] {
+                _ = send(code, flag, 60); _ = send(other, [flag, extra], 60.05); _ = send(other, flag, 60.1)
+                try check(send(code, [], 60.15).isEmpty, "Another modifier in between does nothing")
+                _ = send(other, extra, 70); _ = send(code, [flag, extra], 70.05); _ = send(code, extra, 70.1)
+                try check(send(other, [], 70.15).allSatisfy { $0.code == 0xffeb }, "Nor when the other modifier came first")
+            }
+            try check(send(code, flag, 80).isEmpty && send(code, [], 80.1) == tap, "The next tap works again")
+            _ = send(code, flag, 90)   // 松开时焦点在别处
+            try check(send(kVK_Shift, .shift, 95).isEmpty && send(kVK_Shift, [], 95.1).count == 2, "A missed release does not break Shift")
+        }
+        _ = send(kVK_Control, .control, 100); _ = send(kVK_RightControl, .control, 100.05); _ = send(kVK_RightControl, .control, 100.1)
+        try check(send(kVK_Control, [], 100.15).isEmpty, "Both Control keys together do nothing")
+        try check(RimeKeyTranslator.systemLastInput() <= ProcessInfo.processInfo.systemUptime, "System input time is in the past")
     }
 
     static func focusHint() throws {

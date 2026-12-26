@@ -36,6 +36,10 @@ bool is_global_key(const Field & f) {
            std::string_view(f.path) == "key_binder/switcher";
 }
 
+bool is_switch_key(const Field & f) { return std::string_view(f.path) == logic::kSwitchKeyPath; }
+// 可以留空（不用按键）的快捷键
+bool clearable(const Field & f) { return std::string_view(f.path) == "key_binder/toggle_full_shape"; }
+
 const Field * find_field(const std::string & path) {
     for (const Field & f : kFields)
         if (path == f.path) return &f;
@@ -286,7 +290,8 @@ std::map<std::string, std::string> yaml_scalars(const std::string & text) {
 std::optional<SettingVal> parse_value(const Field & f, const std::string & raw) {
     std::string s = strip(raw);
     if (f.type == Type::Key) {
-        if (!valid_key_spec(s)) return std::nullopt;
+        if (s.empty() && clearable(f)) return SettingVal::from_str(s);
+        if (!valid_key_spec(s) || (logic::is_modifier_name(s) && !(is_switch_key(f) && logic::lone_switch_key(s)))) return std::nullopt;
         return SettingVal::from_str(s);
     }
     if (f.type == Type::Bool) {
@@ -336,6 +341,11 @@ std::optional<SettingVal> check_value(const Field & f, const json::Value & v, st
             return std::nullopt;
         }
         std::string s = strip(v.str);
+        if ((s.empty() && clearable(f)) || (is_switch_key(f) && logic::lone_switch_key(s))) return SettingVal::from_str(s);
+        if (logic::is_modifier_name(s)) {
+            *why = label + (is_switch_key(f) ? " 不支持单独使用这个键" : " 不能只用一个修饰键");
+            return std::nullopt;
+        }
         if (!valid_key_spec(s)) {
             *why = label + " 不是有效的快捷键";
             return std::nullopt;
@@ -571,6 +581,8 @@ std::string describe_json(const DeviceAvailability & av, const Profile & p) {
         if (f.experimental) o += ",\"experimental\":true";
         if (f.safe) o += ",\"safe\":true";
         if (device_only(f)) o += ",\"device\":true";
+        if (f.type == Type::Key && clearable(f)) o += ",\"clearable\":true";
+        if (is_switch_key(f)) o += ",\"lone_modifier\":true";
         auto list = [&](const char * name, const char * items) {
             if (!items) return;
             o += std::string(",\"") + name + "\":[";
@@ -701,9 +713,10 @@ SuzuStatus write_json(const std::string & user_data_dir, const std::string & cha
             return default_val(f, p).str;
         };
         for (const Field & f : kFields)
-            if (f.type == Type::Key && !clean.count(f.path)) taken.emplace(canonical_key(key_of(f)), &f);
+            if (f.type == Type::Key && !clean.count(f.path) && !key_of(f).empty()) taken.emplace(canonical_key(key_of(f)), &f);
         for (const Field & f : kFields) {
             if (f.type != Type::Key || !clean.count(f.path)) continue;
+            if (key_of(f).empty()) continue;
             const std::string c = canonical_key(key_of(f));
             if (auto it = taken.find(c); it != taken.end())
                 errors[f.path] = std::string(f.label) + " 与“" + it->second->label + "”的快捷键相同";

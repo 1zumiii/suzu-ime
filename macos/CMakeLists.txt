@@ -53,6 +53,7 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/TextGlow.swift
   Shared/Sources/CandidateSurface.swift
   Shared/Sources/CalmMotion.swift
+  Shared/Sources/LoneModifier.swift
   Shared/Sources/AppUpdater.swift
   Shared/Sources/ReleaseMirror.swift
   Shared/Sources/NetworkRoutes.swift

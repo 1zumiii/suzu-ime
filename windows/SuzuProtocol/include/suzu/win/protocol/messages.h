@@ -175,6 +175,7 @@ struct SnapshotResponse {
   // 两个英文状态开关是否打开。旧 TIP 忽略，旧服务不带
   bool english_focus_hint = false;
   bool english_idle_revert = false;
+  bool ctrl_switch = false;  // 中英切换键设成了单独的 Ctrl，由 TIP 判断短按
   int32_t preedit_caret = 0;
   int32_t preedit_sel_start = 0;
   int32_t preedit_sel_end = 0;

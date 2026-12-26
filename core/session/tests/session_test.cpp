@@ -1,4 +1,5 @@
 // 完整会话：AI 重排、生成候选、最近使用、回执、快捷键与工具处理器。用假的推理后端，只写参数给出的临时目录。
+#include "logic/switch_key.h"
 #include "session/lunar.h"
 
 #include <iterator>
@@ -220,6 +221,56 @@ void test_policy() {   // 宿主按快照预判的结果与实际一致，快捷
         agree(keys[rnd() % std::size(keys)], mods[rnd() % std::size(mods)]);
         if (rnd() % 50 == 0) s.set_option("ascii_mode", rnd() % 3 == 0);
         if (rnd() % 20 == 0 && !o.view.candidates.empty()) s.select(o.view.page_token, static_cast<int>(rnd() % o.view.candidates.size()));
+    }
+}
+
+void test_switch_key_setting() {   // 设置里的中英切换键与全半角快捷键，改了立即生效
+    Fixture f("switch-key");
+    auto s = f.make();
+    const auto set = [&](const std::string & lines) {
+        std::ofstream(f.env.user_dir + "/suzu_settings.yaml") << "patch:\n  \"llm_rerank/max_candidates\": 10\n" << lines;
+        logic::RuntimeOverrides::notify_changed();
+    };
+    const auto ascii = [&] { return s.option("ascii_mode"); };
+    const auto press = [&](int key, int mods) {            // 宿主的预判要与实际一致
+        const bool want = input::decide_key(s.view().view.policy, key, mods);
+        const input::Output o = s.key(key, mods);
+        CHECK(want == o.handled);
+        return o;
+    };
+    const auto tap = [&](int key) { s.key(key, 0); return s.key(key, input::kRelease); };
+    const int f6 = 0xffc3;
+    tap(input::kControlL);
+    CHECK(!ascii() && !s.option(logic::kCtrlSwitchOption));
+    CHECK(tap(input::kShiftL).view.policy.ascii && !tap(input::kShiftL).view.policy.ascii);
+    CHECK(!press(' ', input::kControl).handled && !s.option("full_shape"));       // 全半角默认没有键
+
+    set("  \"key_binder/toggle_ascii_mode\": \"Control\"\n  \"key_binder/toggle_full_shape\": \"F6\"\n");
+    CHECK(s.option(logic::kCtrlSwitchOption));             // 不用先按键
+    tap(input::kShiftL);
+    CHECK(!ascii());
+    CHECK(tap(input::kControlL).view.policy.ascii && !tap(input::kControlR).view.policy.ascii);
+    CHECK(press(f6, 0).handled && s.option("full_shape") && press(f6, 0).handled && !s.option("full_shape"));
+
+    set("  \"key_binder/toggle_ascii_mode\": \"Control+Shift+m\"\n");
+    CHECK(!s.option(logic::kCtrlSwitchOption));
+    CHECK(press('M', input::kControl | input::kShift).handled && ascii());        // 英文时也能切回
+    CHECK(press('m', input::kControl | input::kShift).handled && !ascii());
+    type(s, "nihao");
+    const input::Output o = press('M', input::kControl | input::kShift);
+    CHECK(o.handled && o.commit == "nihao" && ascii());
+    press('M', input::kControl | input::kShift);
+    tap(input::kShiftL), tap(input::kControlL);
+    CHECK(!ascii() && !press(f6, 0).handled);
+
+    set("  \"key_binder/toggle_ascii_mode\": \"Alt\"\n");
+    tap(input::kAltL);
+    CHECK(ascii() == logic::kLoneAlt);                     // Windows 不支持单独的 Alt，仍按 Shift
+    if (ascii()) tap(input::kAltL);
+    for (const char * bad : {"", "m", "Super", "nonsense", "Shift"}) {           // 留空、写错的按默认
+        set(std::string("  \"key_binder/toggle_ascii_mode\": \"") + bad + "\"\n");
+        CHECK(!press('m', input::kControl).handled);
+        CHECK(tap(input::kShiftL).view.policy.ascii && !tap(input::kShiftL).view.policy.ascii);
     }
 }
 
@@ -518,6 +569,7 @@ int main(int argc, char ** argv) {
     test_undo_before_receipt();
     test_stale_candidates();
     test_policy();
+    test_switch_key_setting();
     test_key_options();
     test_keys();
     test_word_keys();

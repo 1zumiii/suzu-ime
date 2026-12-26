@@ -171,7 +171,9 @@ public sealed class SettingsService : ISettingsService
                 Options: Strings(item, "options"),
                 // 各选项的说明，设置页按当前选项显示
                 OptionHelp: Strings(item, "option_help"),
-                Device: item.TryGetProperty("device", out var dv) && dv.ValueKind == JsonValueKind.True));
+                Device: item.TryGetProperty("device", out var dv) && dv.ValueKind == JsonValueKind.True,
+                Clearable: item.TryGetProperty("clearable", out var cl) && cl.ValueKind == JsonValueKind.True,
+                LoneModifier: item.TryGetProperty("lone_modifier", out var lm) && lm.ValueKind == JsonValueKind.True));
         }
         return fields;
     }

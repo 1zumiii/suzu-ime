@@ -30,7 +30,6 @@ public static class ShortcutReference
         }),
         new ShortcutRefGroup("开关", new[]
         {
-            new ShortcutRef("中英切换", "Shift", "输入中按 Shift 会把已打的字母上屏。"),
             new ShortcutRef("方案菜单", "F4", "切换中英、全半角、简繁等。另一个快捷键可在上方修改。"),
         }),
         new ShortcutRefGroup("输入工具", new[]

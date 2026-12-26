@@ -9,6 +9,8 @@ private struct EditableShortcutSpec: Identifiable {
     let settingKey: String
     let defaultRimeKey: String
     let help: String
+    var clearable = false      // 可以留空，不用按键
+    var loneModifier = false   // 可以录单独的修饰键
     var id: String { settingKey }
 }
 
@@ -70,10 +72,24 @@ private let editableShortcuts: [EditableShortcutSpec] = [
         help: String(localized: "上屏高亮候选的最后一个字。")
     ),
     EditableShortcutSpec(
+        label: String(localized: "中英切换"),
+        settingKey: "key_binder/toggle_ascii_mode",
+        defaultRimeKey: "Shift",
+        help: String(localized: "输入中切换会把已打的字母上屏。可以录制单独的 ⇧、⌃ 或 ⌥，也可以录制组合键或 F 键。单独的键短按才切换。"),
+        loneModifier: true
+    ),
+    EditableShortcutSpec(
         label: String(localized: "中英标点"),
         settingKey: "key_binder/toggle_ascii_punct",
         defaultRimeKey: "Control+Shift+3",
         help: ""
+    ),
+    EditableShortcutSpec(
+        label: String(localized: "全半角切换"),
+        settingKey: "key_binder/toggle_full_shape",
+        defaultRimeKey: "",
+        help: "",
+        clearable: true
     ),
     EditableShortcutSpec(
         label: String(localized: "简繁切换"),
@@ -125,19 +141,35 @@ private final class ShortcutRecorder: ObservableObject {
     @Published var recordingKey: String?
     @Published var hintText: String?
     nonisolated(unsafe) private var monitor: Any?
+    private var lone = LoneModifier()
 
-    func toggle(for key: String, onRecorded: @escaping (String) -> Void) {
+    func toggle(for key: String, loneModifier: Bool, onRecorded: @escaping (String) -> Void) {
         if recordingKey == key {
             stop()
             return
         }
         stop()
         hintText = nil
+        lone = LoneModifier()
         recordingKey = key
         NSApp.activate(ignoringOtherApps: true)
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             guard let self else { return event }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if event.type == .flagsChanged {
+                guard loneModifier else { return event }
+                guard let mod = LoneModifier.keys.first(where: { $0.code == event.keyCode }) else {
+                    self.lone.used()
+                    return event
+                }
+                if self.lone.changed(code: mod.code, flag: mod.flag, flags: flags, now: event.timestamp) != nil {
+                    self.hintText = nil
+                    self.stop()
+                    onRecorded(mod.name)
+                }
+                return event
+            }
+            self.lone.used()
             if event.keyCode == UInt16(kVK_Escape), flags.isEmpty {
                 self.hintText = nil
                 self.stop()
@@ -200,14 +232,18 @@ struct ShortcutsView: View {
                         isRecording: recorder.recordingKey == item.settingKey,
                         onToggleRecord: {
                             store.shortcutErrorText = nil
-                            recorder.toggle(for: item.settingKey) { newKey in
+                            recorder.toggle(for: item.settingKey, loneModifier: item.loneModifier) { newKey in
                                 store.saveShortcut(item.settingKey, value: newKey)
                             }
                         },
                         onReset: {
                             recorder.stop()
                             store.saveShortcut(item.settingKey, value: def)
-                        }
+                        },
+                        onClear: item.clearable && !current.isEmpty ? {
+                            recorder.stop()
+                            store.saveShortcut(item.settingKey, value: "")
+                        } : nil
                     )
                 }
             } header: {
@@ -261,6 +297,7 @@ private struct EditableShortcutRow: View {
     let isRecording: Bool
     let onToggleRecord: () -> Void
     let onReset: () -> Void
+    let onClear: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -277,7 +314,7 @@ private struct EditableShortcutRow: View {
                         .help(String(localized: "按 Esc 取消"))
                     } else {
                         Button(action: onToggleRecord) {
-                            Text(RimeShortcutFormatter.displayString(for: currentRimeKey))
+                            Text(currentRimeKey.isEmpty ? String(localized: "未设置") : RimeShortcutFormatter.displayString(for: currentRimeKey))
                                 .font(.system(.callout, design: .monospaced))
                                 .frame(minWidth: 52)
                         }
@@ -286,7 +323,17 @@ private struct EditableShortcutRow: View {
                         .help(String(localized: "点击修改快捷键"))
                     }
 
-                    if currentRimeKey != defaultRimeKey {
+                    if let onClear {
+                        Button(action: onClear) {
+                            Image(systemName: "xmark")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help(String(localized: "清空快捷键"))
+                    }
+
+                    if currentRimeKey != defaultRimeKey, !defaultRimeKey.isEmpty {
                         Button(action: onReset) {
                             Image(systemName: "arrow.uturn.backward")
                                 .font(.caption)
@@ -360,6 +407,7 @@ private enum RimeShortcutFormatter {
         "bracketleft": "[", "bracketright": "]", "minus": "-", "equal": "=", "grave": "`",
         "comma": ",", "period": ".", "slash": "/", "backslash": "\\", "semicolon": ";",
         "apostrophe": "'", "plus": "+", "underscore": "_",
+        "Shift": "⇧ Shift", "Control": "⌃ Control", "Alt": "⌥ Option",
     ]
 
     static func rimeString(from event: NSEvent) -> String? {

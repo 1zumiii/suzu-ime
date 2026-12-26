@@ -174,6 +174,7 @@ public sealed partial class KeyFieldViewModel : SettingFieldViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayText))]
     [NotifyPropertyChangedFor(nameof(CanReset))]
+    [NotifyPropertyChangedFor(nameof(CanClear))]
     private string _keySpec;
 
     [ObservableProperty]
@@ -181,14 +182,28 @@ public sealed partial class KeyFieldViewModel : SettingFieldViewModel
     [NotifyPropertyChangedFor(nameof(RecordButtonText))]
     private bool _isRecording;
 
-    public string DisplayText => IsRecording ? "请按下新的快捷键，Esc 取消" : RimeKeyNames.Display(KeySpec);
+    public string DisplayText => IsRecording ? "请按下新的快捷键，Esc 取消"
+        : KeySpec.Length == 0 ? "未设置" : RimeKeyNames.Display(KeySpec);
     public string RecordButtonText => IsRecording ? "取消" : "录制";
-    public bool CanReset => Meta.DefaultText.Length > 0 && KeySpec != Meta.DefaultText;
+    public bool CanReset => (Meta.DefaultText.Length > 0 || Meta.Clearable) && KeySpec != Meta.DefaultText;
+    public bool IsClearable => Meta.Clearable;
+    public bool CanClear => Meta.Clearable && KeySpec.Length > 0;
+
+    /// <summary>录制时按下、还没碰过别的键的修饰键；松开时仍是它，才录成单独的修饰键。</summary>
+    private string? _lone;
 
     public void ToggleRecording()
     {
         ClearError();
+        _lone = null;
         IsRecording = !IsRecording;
+    }
+
+    public void Clear()
+    {
+        IsRecording = false;
+        ClearError();
+        if (CanClear) SetKey("");
     }
 
     public void ResetDefault()
@@ -214,7 +229,14 @@ public sealed partial class KeyFieldViewModel : SettingFieldViewModel
     public bool HandleKey(int key, bool ctrl, bool alt, bool shift, bool win)
     {
         if (!IsRecording) return false;
-        if (RimeKeyNames.IsModifier(key)) return true;
+        if (RimeKeyNames.IsModifier(key))
+        {
+            string? name = RimeKeyNames.ModifierName(key);
+            bool others = win || (ctrl && name != "Control") || (alt && name != "Alt") || (shift && name != "Shift");
+            _lone = others ? null : name;
+            return true;
+        }
+        _lone = null;
         if (key == RimeKeyNames.Escape && !ctrl && !alt && !shift)
         {
             IsRecording = false;
@@ -234,6 +256,25 @@ public sealed partial class KeyFieldViewModel : SettingFieldViewModel
         ClearError();
         IsRecording = false;
         SetKey(spec);
+        return true;
+    }
+
+    /// <summary>录制时松开按键。中间没按别的键的单独修饰键在这里录下。返回 true 表示已处理。</summary>
+    public bool HandleKeyUp(int key)
+    {
+        if (!IsRecording || !RimeKeyNames.IsModifier(key)) return false;
+        string? name = RimeKeyNames.ModifierName(key);
+        bool alone = name != null && name == _lone;
+        _lone = null;
+        if (!alone || !Meta.LoneModifier) return true;
+        if (name == "Alt")
+        {
+            ErrorMessage = "单独按 Alt 会打开应用的菜单，请改用 Shift、Ctrl 或组合键。";
+            return true;
+        }
+        ClearError();
+        IsRecording = false;
+        SetKey(name!);
         return true;
     }
 

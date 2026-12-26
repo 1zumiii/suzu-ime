@@ -138,6 +138,11 @@ public sealed partial class DynamicSettingsPage : Page
             Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows));
     }
 
+    private void KeyRecorder_PreviewKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is KeyFieldViewModel field) e.Handled = field.HandleKeyUp((int)e.Key);
+    }
+
     private void KeyRecorder_LostFocus(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is KeyFieldViewModel { IsRecording: true } field)

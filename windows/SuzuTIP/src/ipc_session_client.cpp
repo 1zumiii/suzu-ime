@@ -544,6 +544,7 @@ bool IpcSessionClient::RefreshCandidates(SnapshotResponse& out_snap) {
 void IpcSessionClient::NoteEnglishPrefs(const SnapshotResponse& snap) noexcept {
   english_focus_hint_ = snap.english_focus_hint;
   english_idle_revert_ = snap.english_idle_revert;
+  ctrl_switch_ = snap.ctrl_switch;
 }
 
 bool IpcSessionClient::NoteEnglishKey(uint32_t ms_ago, SnapshotResponse& out_snap) {

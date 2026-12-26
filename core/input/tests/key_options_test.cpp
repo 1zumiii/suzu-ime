@@ -1,5 +1,6 @@
 // 可以在配置里改的键：切换中英、翻页等按键绑定、选词键
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -103,6 +104,47 @@ void test_switch_keys() {               // ascii_composer/switch_key 的几种�
     CHECK(!s.view().view.policy.composing && has(type(s, "ni"), "你"));   // 删光了也回到中文
 }
 
+void test_lone_modifiers() {            // 设置里把切换键换成别的修饰键
+    Core core(lexicon(), pinyin(), {});
+    Session s(core);
+    const auto tap = [&](int key) { s.key(key, 0); return s.key(key, kRelease); };
+    const auto ascii = [&] { return s.view().view.policy.ascii; };
+    tap(kControlL), tap(kAltL);
+    CHECK(!ascii());                                       // 默认只有 Shift
+    for (const auto & [mod, left, right] : {std::array<int, 3>{kControl, kControlL, kControlR}, std::array<int, 3>{kAlt, kAltL, kAltR}}) {
+        s.set_switch_key(mod);
+        tap(kShiftL), tap(mod == kControl ? kAltL : kControlL);
+        CHECK(!ascii());                                   // 原来的 Shift 不再切换
+        type(s, "nihao");
+        const Output o = tap(left);
+        CHECK(!o.handled && o.commit == "nihao" && ascii());   // 组字时与按 Shift 一致
+        s.key(right, mod);                                 // 有的宿主按下时就带着自己的掩码
+        CHECK(!s.key(right, mod | kRelease).handled && !ascii());
+        s.key(left, 0), s.key('c', mod);
+        CHECK(!s.key(left, kRelease).handled && !ascii());     // Ctrl+C
+        s.key(left, kShift), s.key(left, kRelease);
+        CHECK(!ascii());                                   // 已经按着别的修饰键
+        s.key(left, 0), s.key(kShiftL, mod), s.key(kShiftL, mod | kRelease), s.key(left, kRelease);
+        CHECK(!ascii());
+        s.key(left, kRelease);
+        CHECK(!ascii());                                   // 没有按下的松开
+    }
+    s.set_switch_key(0);
+    tap(kShiftL), tap(kShiftR), tap(kControlL), tap(kAltR);
+    CHECK(!ascii());
+
+    Options opt;                                           // 方案里关掉了 Shift，换的键照样能切
+    opt.shift_left = opt.shift_right = SwitchStyle::None;
+    Core off(lexicon(), pinyin(), opt);
+    Session t(off);
+    CHECK(t.toggle_ascii().view.policy.ascii && !t.toggle_ascii().view.policy.ascii);
+    opt.shift_right = SwitchStyle::CommitText;
+    Core text(lexicon(), pinyin(), opt);
+    Session u(text);
+    type(u, "nihao");
+    CHECK(u.toggle_ascii().commit == "你好");
+}
+
 void test_bindings() {
     using B = KeyBinding;
     Options opt;
@@ -149,6 +191,7 @@ int main(int argc, char ** argv) {
     fs::remove_all(g_dir);
     fs::create_directories(g_dir);
     test_switch_keys();
+    test_lone_modifiers();
     test_bindings();
     std::printf("%d 项失败\n", g_failed);
     return g_failed ? 1 : 0;
