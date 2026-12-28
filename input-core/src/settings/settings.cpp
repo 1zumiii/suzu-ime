@@ -28,7 +28,7 @@ namespace {
 const char * const kHook = "__patch: suzu_settings:/patch?";
 
 // 跟设备走的字段：设置备份与设备同步不带
-bool device_only(const Field & f) { return std::string_view(f.path) == kT9Enabled; }
+bool device_only(const Field & f) { return std::string_view(f.path) == kHwAccelPath || std::string_view(f.path) == kT9Enabled; }
 
 // 随时可按的快捷键：必须带 Ctrl、Alt 或 Win，或者是 F1～F12，否则会吞掉正常打字的键
 bool is_global_key(const Field & f) {
@@ -558,16 +558,26 @@ std::mutex & write_mutex() {
 const Profile kDesktop{"rime_ice", "suzu_settings.yaml", true, 1, 2};
 const Profile kAndroid{"suzu", "suzu_rank.yaml", false, 0, 0, true};
 
-std::string describe_json(const Profile & p) {
+std::string describe_json(const DeviceAvailability & av, const Profile & p) {
     std::string o = "[";
     bool first = true;
     for (const Field & f : kFields) {
         if (unlisted(f) || !on_platform(f, p)) continue;
+        if (std::find(av.hidden.begin(), av.hidden.end(), f.path) != av.hidden.end()) continue;
+        const char * help = f.help;
+        bool available = true;
+        for (const auto & u : av.unavailable) {
+            if (u.first == f.path) {
+                help = u.second.c_str();
+                available = false;
+            }
+        }
         if (!first) o += ",";
         first = false;
         o += "{\"key\":" + json::quote(f.path) + ",\"group\":" + json::quote(f.group) +
              ",\"type\":" + json::quote(type_name(f.type)) + ",\"label\":" + json::quote(f.label) +
-             ",\"help\":" + json::quote(f.help) + ",\"default\":" + fmt_json(f, default_val(f, p));
+             ",\"help\":" + json::quote(help) + ",\"default\":" + fmt_json(f, default_val(f, p));
+        if (!available) o += ",\"available\":false";
         if (f.experimental) o += ",\"experimental\":true";
         if (f.safe) o += ",\"safe\":true";
         if (device_only(f)) o += ",\"device\":true";

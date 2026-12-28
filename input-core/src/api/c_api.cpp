@@ -320,7 +320,19 @@ extern "C" SuzuStatus suzu_formula_validate_json(const char * yaml_utf8, char **
 extern "C" SuzuStatus suzu_settings_describe_json(char ** out_json) {
     if (!out_json) return SUZU_E_INVALID_ARGUMENT;
     namespace st = suzu::input::settings;
-    *out_json = suzu::input::json::dup(st::describe_json());
+    st::DeviceAvailability av;
+#if defined(SUZU_HAS_AI)
+    // GPU 加速：没编入 Vulkan 后端的构建（macOS、Android）不列出；编入了就检测一次设备，没有可用显卡时置灰
+    if (!suzu::infer::gpu_compiled()) {
+        av.hidden.push_back(st::kHwAccelPath);
+    } else if (!suzu::infer::gpu_available()) {
+        av.unavailable.emplace_back(st::kHwAccelPath,
+                                    "没有找到支持 Vulkan 1.3 的显卡。");
+    }
+#else
+    av.hidden.push_back(st::kHwAccelPath);
+#endif
+    *out_json = suzu::input::json::dup(st::describe_json(av));
     return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
 }
 

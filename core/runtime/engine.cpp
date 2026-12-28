@@ -197,7 +197,7 @@ bool load_affecting_changed(const EngineConfig & a, const EngineConfig & b) {
     return plan_key(a) != plan_key(b) || a.n_threads != b.n_threads ||
            a.small_batch_threads != b.small_batch_threads ||
            a.context_chars != b.context_chars || a.max_candidates != b.max_candidates ||
-           a.poll != b.poll || a.identify_model != b.identify_model ||
+           a.poll != b.poll || a.hw_accel != b.hw_accel || a.identify_model != b.identify_model ||
            a.lexicon_dir.empty() != b.lexicon_dir.empty() || a.gen_beam != b.gen_beam;   // 词典目录换成另一个不在此列：只重读词典
 }
 
@@ -1458,6 +1458,13 @@ void Engine::worker_main() {
             // 被取消的解码可能停在半途：清空模型的上文缓存（只有本线程碰模型，这里是安全的）
             const bool aborted = abort_flag_.exchange(false, std::memory_order_relaxed);
             if (aborted && model_) model_->reset();
+            if (model_) {
+                std::string note = model_->gpu_note();
+                if (note != gpu_note_) {
+                    gpu_note_ = std::move(note);
+                    if (!gpu_note_.empty()) log_event("hw accel: %s", gpu_note_.c_str());
+                }
+            }
             lk.lock();
             running_async_.reset();
             running_since_ms_ = 0;
@@ -1540,7 +1547,7 @@ namespace {
 
 std::string model_pool_key(const std::string & path, const std::string & vocab, const ModelOptions & o) {
     char opts[160];
-    std::snprintf(opts, sizeof opts, "|%d|%d|%d|%d|%d|%d|%d", o.n_threads, o.small_batch_threads,
+    std::snprintf(opts, sizeof opts, "|%d|%d|%d|%d|%d|%d|%d|%d", o.gpu ? 1 : 0, o.n_threads, o.small_batch_threads,
                   o.max_candidates, o.gen_beam, o.poll, o.identify_model ? 1 : 0, o.context_slots);
     return path + '\t' + vocab + opts;
 }
@@ -1571,6 +1578,7 @@ void Engine::do_load(const EngineConfig & cfg) {
     // 组合且同时算、线程对半分：两个模型各用一半，总线程数不变
     if (plan.fused && cfg.fusion_schedule == 1) mo.n_threads = std::max(1, mo.n_threads / 2);
     mo.small_batch_threads = cfg.small_batch_threads > 0 ? std::min(cfg.small_batch_threads, mo.n_threads) : 0;
+    mo.gpu = cfg.hw_accel;
     mo.max_candidates = cfg.max_candidates;
     mo.gen_beam = cfg.lexicon_dir.empty() ? 0 : std::max(0, cfg.gen_beam);
     mo.context_slots = kContextSlots;

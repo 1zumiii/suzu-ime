@@ -282,9 +282,12 @@ Recovery Engine::plan_recovery(std::set<std::string> & seen) {
 void read_snapshots(Recovery & r) {
     const std::string id = sync::installation_id(r.user_dir);
     if (id.empty()) return;
-    const fs::path dir = fs::u8path(sync::sync_dir(r.user_dir)) / fs::u8path(id);
+    const fs::path root = fs::u8path(sync::sync_dir(r.user_dir)), dir = root / fs::u8path(id);
     std::error_code ec;
-    if (!fs::is_directory(dir, ec)) return;      // 连不上时只等这一次
+    if (!fs::is_directory(dir, ec)) {            // 连不上时只等这一次
+        r.reached = fs::is_directory(root, ec);
+        return;
+    }
     for (auto & d : r.dicts) {
         const fs::path path = dir / fs::u8path(d.name + ".userdb.txt");
         if (!fs::is_regular_file(path, ec) || (!d.wanted && snapshot_tick(path.u8string()) <= r.tick)) continue;
@@ -292,7 +295,14 @@ void read_snapshots(Recovery & r) {
     }
 }
 
-void Engine::recover(const Recovery & r) {
+void Engine::recover(const Recovery & r, std::set<std::string> & seen) {
+    if (!r.reached) {
+        for (const auto & d : r.dicts) {
+            seen.erase(d.name);
+            if (d.wanted) lost_.push_back(d.name);
+        }
+        return;
+    }
     for (const auto & d : r.dicts) {
         if (d.found.damaged || d.found.entries.empty()) continue;
         core_.words().merge(d.found.entries, d.found.tick);

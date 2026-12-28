@@ -1,0 +1,82 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// Q8 权重 × 量化后的激活。一个工作组算一行的 64 个输出；权重按 64 个输出一组交错存放。
+// 各层的矩阵乘后面紧跟的逐元素运算并在这里做，少一次派发和屏障。
+
+layout(constant_id = 0) const uint kMode = 0;
+const uint kAhead = 8;      // 块数都是 8 的倍数（24、96）
+const uint kQkv = 0, kAdd = 1, kUp = 2, kHead = 3;
+
+layout(push_constant, scalar) uniform Push {
+    Uints w;           // [组][块][8][64]
+    Floats scale;      // [组][块][64]
+    Floats bias;
+    Uints q;           // [行][块][8]
+    Floats d;          // [行][块]
+    Floats src;        // kAdd：残差
+    Floats dst;
+    Uints dst_q;       // kQkv：KV；kUp：量化后的输出
+    Floats dst_d;
+    Uints map;         // kQkv：每行的格子；kAdd：每行取残差的第几行
+    uint blocks;
+    uint stride;       // 输出的行宽
+    uint q_groups;     // kQkv：Q 占几组
+    uint cells;
+    uint mapped;
+} p;
+
+shared float s_y[64];
+
+void main() {
+    const uint lane = gl_LocalInvocationID.x, g = gl_WorkGroupID.x, r = gl_WorkGroupID.y;
+    precise float acc = 0;
+    // 一次取 kAhead 块，读显存的等待只付一次；累加仍按块的顺序，与 CPU 相同
+    for (uint b = 0; b < p.blocks; b += kAhead) {
+        uint w[kAhead * 8], q[kAhead * 8];
+        float s[kAhead], d[kAhead];
+        const uint at = g * p.blocks + b, row = r * p.blocks + b;
+        [[unroll]] for (uint k = 0; k < kAhead * 8; k++) w[k] = p.w.v[(at * 8 + k) * 64 + lane];
+        [[unroll]] for (uint k = 0; k < kAhead * 8; k++) q[k] = p.q.v[row * 8 + k];
+        [[unroll]] for (uint k = 0; k < kAhead; k++) { s[k] = p.scale.v[(at + k) * 64 + lane]; d[k] = p.d.v[row + k]; }
+        [[unroll]] for (uint i = 0; i < kAhead; i++) {
+            int dot = 0;
+            [[unroll]] for (uint k = 0; k < 8; k++) dot += dotPacked4x8EXT(int(w[i * 8 + k]), int(q[i * 8 + k]));
+            precise float scale = s[i] * d[i];
+            acc = fma(float(dot), scale, acc);
+        }
+    }
+    const uint col = g * 64 + lane;
+    if (kMode == kHead) {
+        p.dst.v[r * p.stride + col] = acc;
+        return;
+    }
+    precise float y = acc + p.bias.v[col];
+    if (kMode == kAdd) {
+        const uint from = p.mapped != 0 ? p.map.v[r] : r;
+        p.dst.v[r * p.stride + col] = p.src.v[from * kWidth + col] + y;
+    } else if (kMode == kQkv) {
+        if (g < p.q_groups || g >= p.q_groups + 24) {
+            p.dst.v[r * p.stride + col] = y;
+            return;
+        }
+        s_y[lane] = y;
+        barrier();
+        if (lane < 32)
+            p.dst_q.v[((g - p.q_groups) * p.cells + p.map.v[r]) * 32 + lane] =
+                to_half(s_y[2 * lane]) | to_half(s_y[2 * lane + 1]) << 16;
+    } else {
+        precise float t = (-1.59576912160573081145 * y) * fma(0.044715 * y, y, 1.0);
+        s_y[lane] = div(y, 1.0 + vexp(t));
+        barrier();
+        const uint at = lane & 32;     // 这个工作组正好是两块
+        float m = 0;
+        for (uint i = 0; i < 32; i++) m = max(m, abs(s_y[at + i]));
+        const uint block = (r * p.stride + col) / 32;
+        if ((lane & 31) == 0) p.dst_d.v[block] = block_scale(m);
+        if ((lane & 31) < 8) {
+            const uint i = at + (lane & 7) * 4;
+            p.dst_q.v[block * 8 + (lane & 7)] = pack4(vec4(s_y[i], s_y[i + 1], s_y[i + 2], s_y[i + 3]), m != 0 ? div(127.0, m) : 0.0);
+        }
+    }
+}

@@ -32,9 +32,18 @@ extern const Profile kDesktop;
 // Android：suzu 方案，suzu_rank.yaml（gen_assets.py 接在方案 __patch 链末尾），由 JNI 调用，混输默认关闭
 extern const Profile kAndroid;
 
+// 依赖设备的字段（目前只有硬件加速）：hidden 里的字段不列出（这个构建没有该功能）；
+// unavailable 里的字段照常列出，加 "available":false，说明换成对应的文字（设置应用把开关置灰）
+struct DeviceAvailability {
+    std::vector<std::string> hidden;
+    std::vector<std::pair<std::string, std::string>> unavailable;   // 路径、说明
+};
+// 硬件加速开关的路径，核心按它决定模型放在哪个设备上
+inline constexpr char kHwAccelPath[] = "suzu_ai/hw_accel";
+
 // 字段说明。只列出本端有的字段（快捷键只在桌面端，选错修正提示只在 Android）。
-// "device":true 的字段跟设备走（如九宫格开关），设置备份与设备同步不带它
-std::string describe_json(const Profile & p = kDesktop);
+// "device":true 的字段跟设备走（如 GPU 加速），设置备份与设备同步不带它
+std::string describe_json(const DeviceAvailability & av = {}, const Profile & p = kDesktop);
 SuzuStatus read_json(const std::string & user_data_dir, std::string * out_json, const Profile & p = kDesktop);
 // 核心内部读单个开关：覆盖值、编译产物、字段默认值依次取。目录不可用时返回 def
 bool read_bool(const std::string & user_data_dir, const char * path, bool def, const Profile & p = kDesktop);

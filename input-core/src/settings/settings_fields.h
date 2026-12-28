@@ -137,6 +137,10 @@ const Field kFields[] = {
      "长句候选来不及显示时，稍后自动补上。", true},
     {"AI 重排", "suzu_ai/crash_breaker", Type::Bool, 0, 0, 0, 0, "崩溃保护",
      "AI 重排开启时，输入法连续崩溃 3 次就停用 AI 重排，直到在菜单里手动恢复。", true},
+    // 只有编入 GPU 后端的构建才列出；设备不满足要求时说明由 c_api 换掉（见 DeviceAvailability）
+    {"AI 重排", kHwAccelPath, Type::Bool, 0, 0, 0, 0, "GPU 加速",
+     "AI 排序延迟最多降低约 50%，会占用部分显存。",
+     true},
     {"候选显示", "emoji_defer_filter/min_position", Type::Int, 0, 20, 1, 5, "Emoji 推迟位置",
      "排在几个文字候选之后。0 为不调整。", true},
     {"候选显示", "llm_rerank/sentence_keep", Type::Int, 0, 10, 1, 2, "整句候选上限",
@@ -174,12 +178,12 @@ const Field kFields[] = {
     {"候选栏", kPageSize, Type::Int, 3, 9, 1, 5, "每页候选数", "", true},
 };
 
-// 只在一端有的功能：快捷键、崩溃保护只在桌面端；中英混输在手机上不方便按 Shift，Android 固定关闭、不列出；
+// 只在一端有的功能：快捷键、崩溃保护、GPU 加速只在桌面端；中英混输在手机上不方便按 Shift，Android 固定关闭、不列出；
 // 选错修正提示是 Android 工具栏的功能，联想目前只在 Android 候选栏
 enum class Platform { All, Desktop, Android };
 Platform field_platform(const Field & f) {
     const std::string_view p(f.path);
-    if (p.rfind("key_binder/", 0) == 0 || p == "suzu_ai/crash_breaker" || p == kMixedMode ||
+    if (p.rfind("key_binder/", 0) == 0 || p == "suzu_ai/crash_breaker" || p == kHwAccelPath || p == kMixedMode ||
         p == "llm_rerank/mixed_ambiguous")
         return Platform::Desktop;
     if (p.rfind("suzu_fix/hint", 0) == 0 || p == "suzu_fix/predict" || p == kT9Enabled) return Platform::Android;

@@ -564,7 +564,7 @@ void test_mixed_mode_settings() {
     auto android_new = fresh_dir("mixed_mode_android_new");
     CHECK(settings::init_mixed_mode(android_new.u8string(), settings::kAndroid));
     CHECK(slurp(android_new / "suzu_rank.yaml").find("\"llm_rerank/mixed_mode\": 0") != std::string::npos);
-    CHECK(settings::describe_json(settings::kAndroid).find("llm_rerank/mixed_mode") == std::string::npos);   // Android 设置页不列出
+    CHECK(settings::describe_json({}, settings::kAndroid).find("llm_rerank/mixed_mode") == std::string::npos);   // Android 设置页不列出
     {
         std::string err;
         CHECK_EQ(settings::write_json(android_new.u8string(), R"({"llm_rerank/mixed_mode":2})", &err, settings::kAndroid), SUZU_OK);

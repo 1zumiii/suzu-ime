@@ -113,6 +113,7 @@ bool SuzuModel::init_context(std::string * err) {
     so.persistent_threads = opt_.persistent_threads;
     so.poll = opt_.poll;
     so.cache_prefixes = opt_.incremental && opt_.kv_unified;
+    so.gpu = opt_.gpu;
     ctx_ = infer::new_session(weights_, so, nullptr, err);
     if (!ctx_) return false;
 
@@ -243,8 +244,7 @@ int SuzuModel::ensure_context(const TokenSeq & ctx, DecodeStats * st) {
     }
     const infer::Row out = rc == 0 ? ctx_->row(batch.size() - 1) : infer::Row{};
     if (!out.logits) {
-        ctx_->seq_rm(slot.seq, 0);
-        slot.tokens.clear();
+        reset();   // 显卡出错时全部 KV 都丢了，别的槽也不能再用
         return -1;
     }
     slot.tokens = ctx;

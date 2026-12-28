@@ -235,6 +235,14 @@ void test_trim(const fs::path & dir) {   // 只留最近见过的，重开后一
     }
     UserWords w;
     CHECK(w.open(path, &err) && w.size() == 101 && !w.find({"a", "2"}));
+    // 删除记录攒得再多，在用的没多出一成也不整理：否则满了以后每次上屏都要重写整个文件
+    for (int i = 0; i < 40; i++) w.ban({"b", std::to_string(i)});
+    for (int i = 0; i < 5; i++) {
+        w.learn({"c", std::to_string(i)}, {});
+        const auto before = fs::file_size(path);
+        w.trim(100);
+        CHECK(fs::file_size(path) == before && w.size() == static_cast<size_t>(142 + i));
+    }
 }
 
 }  // namespace

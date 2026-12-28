@@ -379,6 +379,23 @@ void test_own_snapshot(const fs::path & shared, const fs::path & user) {
     CHECK(read_text(own) == kept);
 }
 
+// 启动时同步目录没连上（网盘、移动硬盘），用户词又丢了：连上以后第一次同步要先补回来，不能拿不全的盖掉快照
+void test_own_snapshot_offline(const fs::path & shared, const fs::path & user) {
+    const fs::path disk = user.parent_path() / "disk", away = user.parent_path() / "disk-away";
+    write_text(user / "installation.yaml", "installation_id: me\nsync_dir: \"" + disk.generic_u8string() + "\"\n");
+    write_text(away / "me" / "mini.userdb.txt", "# Rime user dictionary\n#@/db_name\tmini\n#@/db_type\tuserdb\n#@/rime_version\t1.11.2\n#@/tick\t40\n#@/user_id\tme\n"
+               "ni hao \t拟好\tc=7 d=3 t=40\n");
+    Box b(shared, user);
+    b.pick("gongshi", "攻势");
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));                               // 后台那一次已经看过，没连上
+    fs::rename(away, disk);
+    CHECK(b.until([&] { return suzu_core_sync_user_data(b.core) == SUZU_OK; }));
+    CHECK(b.until([&] { return !suzu_core_is_maintaining(b.core); }));
+    const std::string kept = read_text(disk / "me" / "mini.userdb.txt");
+    CHECK(kept.find("拟好\tc=7 ") != std::string::npos && kept.find("攻势\tc=1 ") != std::string::npos);
+    CHECK(b.type("nihao").cands[0] == "拟好");
+}
+
 void test_sync(const fs::path & shared, const fs::path & user) {
     Box b(shared, user);
     b.pick("gongshi", "攻势");
@@ -641,7 +658,7 @@ void test_startup(const fs::path & shared, const fs::path & user) {
     const auto from = std::chrono::steady_clock::now();
     for (char c : std::string("nihao")) CHECK(!b.key(c).handled);        // 交给应用，不吞也不卡
     CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(1));
-    CHECK(b.diag().find("\"loading\":false") != std::string::npos && suzu_core_deploy_state(b.core) == SUZU_DEPLOY_FAILED && g_bad >= 1);
+    CHECK(b.diag().find("\"loading\":false") != std::string::npos && suzu_core_deploy_state(b.core) == SUZU_DEPLOY_FAILED && b.until([&] { return g_bad >= 1; }));
     char * j = nullptr;
     CHECK(suzu_core_deleted_word_restore_json(b.core, "mini", "ni hao", "你好", &j) == SUZU_E_NOT_READY);
     suzu_string_free(j);
@@ -683,7 +700,7 @@ int main(int argc, char ** argv) {
     struct Case { const char * name; void (*run)(const fs::path &, const fs::path &); };
     const std::vector<Case> cases = {
         {"view", test_view}, {"traditional", test_traditional}, {"learning", test_learning}, {"deleted", test_deleted}, {"legacy", test_legacy}, {"legacy_late", test_legacy_late}, {"legacy_busy", test_legacy_busy},
-        {"own_snapshot", test_own_snapshot}, {"sync", test_sync}, {"sync_reset", test_sync_after_reset},
+        {"own_snapshot", test_own_snapshot}, {"own_snapshot_offline", test_own_snapshot_offline}, {"sync", test_sync}, {"sync_reset", test_sync_after_reset},
         {"update", test_update}, {"packs", test_packs}, {"kept", test_kept}, {"startup", test_startup}, {"prebuild", test_prebuild},
     };
     for (const Case & c : cases) {

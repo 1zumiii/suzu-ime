@@ -75,8 +75,9 @@ void recover_later_locked(RimeCoreState * st) {
             read_snapshots(plan);
             std::lock_guard<std::mutex> lk(st->rime_mu);
             if (b.engine && !b.stopping) {
-                b.engine->recover(plan);
-                plan = b.engine->plan_recovery(b.recovered);
+                b.engine->recover(plan, b.recovered);
+                if (plan.reached) plan = b.engine->plan_recovery(b.recovered);
+                else plan.dicts.clear();        // 不在这里反复等，同步前再看
             }
             if (!b.engine || b.stopping || plan.dicts.empty()) { b.recovering = false; return; }
         }
@@ -522,6 +523,17 @@ SuzuStatus start_sync(RimeCoreState * st, std::shared_ptr<UserSyncResult> result
         const std::string & ud = st->core->user_data_dir;
         settings::backup_config_files(ud);
         // 读写同步目录时不持锁，免得网盘慢时打不了字
+        // 启动时同步目录没连上，自己的快照就还没看过：先补回来，再写出自己的
+        Recovery own;
+        {
+            std::lock_guard<std::mutex> hold(st->rime_mu);
+            if (b.engine) own = b.engine->plan_recovery(b.recovered);
+        }
+        if (!own.dicts.empty()) {
+            read_snapshots(own);
+            std::lock_guard<std::mutex> hold(st->rime_mu);
+            if (b.engine) b.engine->recover(own, b.recovered);
+        }
         std::optional<SyncJob> job;
         {
             std::lock_guard<std::mutex> hold(st->rime_mu);

@@ -19,6 +19,7 @@ struct ModelOptions {
     std::string vocab_path;
     int n_threads = 4;
     int max_candidates = 16;     // 一次最多打分的候选数
+    bool gpu = false;            // 有显卡且更快时改用显卡，见 infer::SessionOptions
     int gen_beam = 0;            // 候选生成每层最多展开的节点数（0 = 不生成）；序列池按 2 倍预留
     int context_slots = 2;       // 缓存几条上文
     int candidate_max_chars = 12;
@@ -85,6 +86,7 @@ public:
     virtual void set_prefix_epoch(uint64_t) {}
     virtual void reset() = 0;
     virtual void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) = 0;
+    virtual std::string gpu_note() const { return {}; }   // 见 infer::Session
 };
 
 class Monad {

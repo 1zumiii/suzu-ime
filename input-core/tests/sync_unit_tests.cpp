@@ -87,8 +87,9 @@ void test_sync_settings_merge() {
     namespace st = suzu::input::settings;
     const fs::path a = fresh_dir("sync_a"), b = fresh_dir("sync_b");
     std::string err;
-    // 选错修正提示只在 Android，桌面端不导出
+    // GPU 加速跟设备走、选错修正提示只在 Android，桌面端都不导出
     std::string ea = st::export_shared(a.u8string());
+    CHECK(ea.find("suzu_ai/hw_accel") == std::string::npos);
     CHECK(ea.find("suzu_fix/hint") == std::string::npos);
     CHECK(ea.find("suzu_fix/predict") == std::string::npos);
     CHECK(ea.find("key_binder/drop_cand") != std::string::npos);
@@ -116,7 +117,7 @@ void test_sync_settings_merge() {
     CHECK_EQ(st::read_json(b.u8string(), &rb), SUZU_OK);
     CHECK(rb.find(R"("llm_rerank/unified/top_gate":2.5)") != std::string::npos);
 
-    // Android：快捷键、旧版的 GPU 加速、中英混输、不合法的值、不认识的项都跳过
+    // Android：快捷键、GPU 加速、中英混输、不合法的值、不认识的项都跳过
     const fs::path phone = fresh_dir("sync_phone");
     const std::string from_desktop =
         R"({"key_binder/drop_cand":"Control+k","suzu_ai/hw_accel":true,"llm_rerank/mixed_mode":2,)"

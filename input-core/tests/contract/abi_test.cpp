@@ -96,7 +96,8 @@ public:
 
     // 以 Rime 导出的词典快照为准，避免依赖候选顺序
     int learned(const std::string & text) override {
-        suzu_core_sync_user_data(core_);
+        // 刚启动时后台还在看自己的快照，这时不能同步，等它看完
+        for (int i = 0; i < 1000 && suzu_core_sync_user_data(core_) == SUZU_E_NOT_READY; i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         settle();
         int n = 0;
         std::error_code ec;

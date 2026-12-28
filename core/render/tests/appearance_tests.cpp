@@ -86,6 +86,7 @@ void TestStyles() {
   CHECK(NumberOf(&styled, "commentFontSize", 0) == 8 && NumberOf(&styled, "panelPaddingLeft", -1) == 0 && StringOf(&styled, "highlightLabelColorHex") == "#112233");
   CHECK(StringOf(&styled, "labelFontFamily") == "A" && styled.Find("preeditHeight") == nullptr && StringOf(&styled, "minAppVersion") == "3.1.0");
   CHECK(Ask("to_package", Object({{"flat", Json("{}")}})).Find("minAppVersion") == nullptr);
+  CHECK(StringOf(FindObject(&(package = Ask("to_package", Object({{"flat", Json("{}")}, {"colors", Json(R"({"frame_piece_top":"a.png"})")}}))), "framePieces"), "top").empty());
 }
 
 class Doc {

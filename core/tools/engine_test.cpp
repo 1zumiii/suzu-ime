@@ -4,6 +4,8 @@
 // 每个场景单独一个进程（exit_* 检查的是带着工作线程退出）。输出 PASS/FAIL 行，全部通过时退出码为 0。
 #include "tools/engine_test_util.h"
 
+#include <cstdlib>
+
 using namespace engine_test;
 
 namespace {
@@ -314,9 +316,14 @@ int run_ctx_miss(Caller & c) {
     };
     // 让工作线程忙一阵：长上文整段解码，1 ms 就返回，任务在后台继续算
     auto busy = [&](const std::string & ctx) {
-        c.budget_ms = 1;
+        // 停顿 30 ms 占住工作线程：显卡上一次打分不到 1 ms，只靠打分占不住
+        suzu::Engine::FaultInjection f;
+        f.stall_ms = 30;
+        c.e.set_fault_injection(f);
+        c.budget_ms = 5;
         c.score(ctx, kCands, false);
         c.budget_ms = 0;
+        c.e.set_fault_injection({});
     };
     const std::string LONG1 = "昨天下午我们在图书馆的二楼讨论了很久关于明年春天出去旅行的具体安排";
     const std::string LONG2 = "早上起来发现外面下了很大的雪于是决定今天在家里好好整理一下房间和书架";
@@ -488,10 +495,21 @@ int run_reinit(std::unique_ptr<Engine> & e, const std::string & model, const std
     c.config([](suzu::EngineConfig & cfg) { cfg.idle_unload_sec = 1; });
     check("re-created engine can load", wait_ready(c));
     int th2 = self_threads();
-    check("no thread leak across re-init", th2 <= th1, std::to_string(th1) + " -> " + std::to_string(th2));
+    // 显卡在系统线程池里释放，第一次用会常驻几个线程，所以只在 CPU 上与第一轮比
+    if (!std::getenv("SUZU_GPU")) check("no thread leak across re-init", th2 <= th1, std::to_string(th1) + " -> " + std::to_string(th2));
     sleep_ms(2000);
     check("idle unload still works after re-init", !c.e.is_ready());
     check("works again afterwards", wait_ready(c));
+    bool loaded = true;
+    for (int i = 0; i < 4; i++) {
+        e.reset();
+        e = std::make_unique<Engine>();
+        Caller again{*e};
+        setup(again, model, vocab);
+        loaded = wait_ready(again) && loaded;
+    }
+    const int th3 = self_threads();
+    check("thread count does not grow over repeated re-init", loaded && th3 <= th2, std::to_string(th2) + " -> " + std::to_string(th3));
     return finish();
 }
 

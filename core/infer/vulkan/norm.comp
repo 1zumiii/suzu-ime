@@ -1,0 +1,79 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// 层归一化并量化，一个工作组一行。kEmbed 时先展开词嵌入加位置，写进残差
+
+layout(constant_id = 0) const uint kEmbed = 0;
+
+layout(push_constant, scalar) uniform Push {
+    Floats x;
+    Floats w;
+    Floats b;
+    Uints dst_q;
+    Floats dst_d;
+    Uints tok;           // 输出矩阵的权重（与词嵌入共用）
+    Floats tok_scale;
+    Floats pos;
+    Uints items;         // [行] 字；[行 + rows_max] 位置
+    uint rows_max;
+    float eps;
+} p;
+
+shared float s_x[768];
+shared float s_sum[32];
+shared float s_id[24];
+shared float s_mean, s_scale;
+
+float total() {          // 与 CPU 相同的相加次序
+    precise float t[8];
+    for (uint i = 0; i < 8; i++) t[i] = (s_sum[i] + s_sum[8 + i]) + (s_sum[16 + i] + s_sum[24 + i]);
+    precise float s = ((t[0] + t[4]) + (t[2] + t[6])) + ((t[1] + t[5]) + (t[3] + t[7]));
+    return s;
+}
+
+void main() {
+    const uint lane = gl_LocalInvocationID.x, r = gl_WorkGroupID.x;
+    if (kEmbed != 0) {
+        const uint tok = p.items.v[r], pos = p.items.v[p.rows_max + r];
+        for (uint i = lane; i < kWidth; i += 64) {
+            const uint b = (tok / 64) * 24 + i / 32;
+            const int q = bitfieldExtract(int(p.tok.v[(b * 8 + (i % 32) / 4) * 64 + tok % 64]), int(i % 4) * 8, 8);
+            precise float v = fma(float(q), p.tok_scale.v[b * 64 + tok % 64], p.pos.v[pos * kWidth + i]);
+            p.x.v[r * kWidth + i] = v;
+            s_x[i] = v;
+        }
+    } else {
+        for (uint i = lane; i < kWidth; i += 64) s_x[i] = p.x.v[r * kWidth + i];
+    }
+    barrier();
+    if (lane < 32) {
+        precise float s = 0;
+        for (uint i = lane; i < kWidth; i += 32) s += s_x[i];
+        s_sum[lane] = s;
+    }
+    barrier();
+    if (lane == 0) s_mean = div(total(), float(kWidth));
+    barrier();
+    if (lane < 32) {
+        precise float s = 0;
+        for (uint i = lane; i < kWidth; i += 32) { precise float y = s_x[i] - s_mean; s = fma(y, y, s); }
+        s_sum[lane] = s;
+    }
+    barrier();
+    if (lane == 0) s_scale = div(1.0, root(div(total(), float(kWidth)) + p.eps));
+    barrier();
+    for (uint i = lane; i < kWidth; i += 64) {
+        precise float t = (s_x[i] - s_mean) * s_scale;
+        s_x[i] = fma(t, p.w.v[i], p.b.v[i]);
+    }
+    barrier();
+    if (lane < 24) {
+        float m = 0;
+        for (uint i = 0; i < 32; i++) m = max(m, abs(s_x[lane * 32 + i]));
+        p.dst_d.v[r * 24 + lane] = block_scale(m);
+        s_id[lane] = m != 0 ? div(127.0, m) : 0.0;
+    }
+    barrier();
+    for (uint i = lane; i < kWidth / 4; i += 64)
+        p.dst_q.v[r * (kWidth / 4) + i] = pack4(vec4(s_x[4 * i], s_x[4 * i + 1], s_x[4 * i + 2], s_x[4 * i + 3]), s_id[i / 8]);
+}

@@ -260,7 +260,7 @@ void PixelPainter::BuildPart(const PixelFrame& f, const PixelPart& p, int row, i
           if (!k.fire || gx < gx_ || gy < gy_ || gx >= gx_ + gw_ || gy >= gy_ + gh_) continue;
           if (fire_top < 0) fire_top = static_cast<int>(j);
           fire_low = static_cast<int>(j);
-          fires_.push_back({static_cast<size_t>(gy - gy_) * gw_ + (gx - gx_), gx, gy, static_cast<int>(j) - fire_top, 1, k.ramp});
+          fires_.push_back({static_cast<size_t>(gy - gy_) * gw_ + (gx - gx_), p.front, gx, gy, static_cast<int>(j) - fire_top, 1, k.ramp});
         }
       }
       for (Fire& q : fires_) {
@@ -405,7 +405,7 @@ void PixelPainter::Fill(const PixelFrame& f) {
   for (const Fire& q : fires_) {
     const float lick = static_cast<float>(Wave(t, 2.5 * kPi, q.x * 1.9) + Wave(t, -4 * kPi, q.x * 0.8));
     const float d = static_cast<float>(q.depth) / static_cast<float>(q.tall), rise = 0.62f - lick * 0.13f;
-    front_.v[q.at] = d > 0.76f ? 6.6f : d > rise ? 5.0f + 0.8f * static_cast<float>(Wave(t, 1.5 * kPi, q.x * 2.3)) : d > rise - 0.2f ? 2.6f : 0.6f;
+    (q.front ? front_ : back_).v[q.at] = d > 0.76f ? 6.6f : d > rise ? 5.0f + 0.8f * static_cast<float>(Wave(t, 1.5 * kPi, q.x * 2.3)) : d > rise - 0.2f ? 2.6f : 0.6f;
   }
 }
 

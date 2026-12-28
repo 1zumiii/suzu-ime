@@ -39,7 +39,7 @@ std::string encode_object(const std::vector<std::pair<std::string, json::Value>>
 // 从 describe_json(p) 中提取本端支持且不跟设备走（非 device:true）的字段名集合
 std::set<std::string> shared_field_keys(const Profile & p) {
     std::set<std::string> keys;
-    const std::string desc = describe_json(p);
+    const std::string desc = describe_json({}, p);
     size_t pos = 0;
     while (pos < desc.size()) {
         const size_t obj_start = desc.find('{', pos);

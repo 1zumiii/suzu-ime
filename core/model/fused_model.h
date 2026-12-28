@@ -63,6 +63,10 @@ public:
     }
     void reset() override;
     void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) override;
+    std::string gpu_note() const override {
+        const std::string a = a_->gpu_note(), b = b_->gpu_note();
+        return a.empty() && b.empty() ? std::string() : "A " + a + "; B " + b;
+    }
 
 private:
     FusedModel() = default;

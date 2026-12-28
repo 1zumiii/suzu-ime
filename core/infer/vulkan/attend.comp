@@ -1,0 +1,107 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// 注意力：一个工作组算一行的一个 KV 头，只读这条路径上的格子。结果直接量化，供输出矩阵使用。
+
+layout(constant_id = 0) const uint kDiff = 0;   // 差分注意力（Pleroma）
+const uint kMaxPath = 1024;
+
+layout(push_constant, scalar) uniform Push {
+    Floats qkv;
+    Uints kv;           // [K、V][头][格][64] 半精度
+    Uints path;
+    Uints begin;
+    Uints map;
+    Uints dst_q;
+    Floats dst_d;
+    uint stride;
+    uint cells;
+    uint lam;           // λ 的起始列
+    uint mapped;
+} p;
+
+shared float s_p[kMaxPath];
+shared float s_part[64];
+shared float s_out[64];
+
+float hsum(vec4 lo, vec4 hi) { precise float s = ((lo.x + hi.x) + (lo.z + hi.z)) + ((lo.y + hi.y) + (lo.w + hi.w)); return s; }
+
+vec4 half4(uint at) { return vec4(unpackHalf2x16(p.kv.v[at]), unpackHalf2x16(p.kv.v[at + 1])); }
+
+// 结果留在返回值里，每个调用算第 lane 维
+float attend(uint qat, uint head, uint from, uint n) {
+    const uint lane = gl_LocalInvocationID.x;
+    for (uint c = lane; c < n; c += 64) {
+        const uint k = (head * p.cells + p.path.v[from + c]) * 32;
+        precise vec4 a0, a1, b0, b1;
+        [[unroll]] for (uint i = 0; i < 4; i++) {      // 与 CPU 相同：偶数组累加到 a，奇数组累加到 b
+            const uint q = qat + i * 16, h = k + i * 8;
+            const vec4 q0 = vec4(p.qkv.v[q], p.qkv.v[q + 1], p.qkv.v[q + 2], p.qkv.v[q + 3]) * 0.125;
+            const vec4 q1 = vec4(p.qkv.v[q + 4], p.qkv.v[q + 5], p.qkv.v[q + 6], p.qkv.v[q + 7]) * 0.125;
+            const vec4 q2 = vec4(p.qkv.v[q + 8], p.qkv.v[q + 9], p.qkv.v[q + 10], p.qkv.v[q + 11]) * 0.125;
+            const vec4 q3 = vec4(p.qkv.v[q + 12], p.qkv.v[q + 13], p.qkv.v[q + 14], p.qkv.v[q + 15]) * 0.125;
+            if (i == 0) {
+                a0 = q0 * half4(h); a1 = q1 * half4(h + 2); b0 = q2 * half4(h + 4); b1 = q3 * half4(h + 6);
+            } else {
+                a0 = fma(q0, half4(h), a0); a1 = fma(q1, half4(h + 2), a1);
+                b0 = fma(q2, half4(h + 4), b0); b1 = fma(q3, half4(h + 6), b1);
+            }
+        }
+        precise vec4 lo = a0 + b0, hi = a1 + b1;
+        s_p[c] = hsum(lo, hi);
+    }
+    barrier();
+    float m = -1e30;
+    for (uint c = lane; c < n; c += 64) m = max(m, s_p[c]);
+    s_part[lane] = m;
+    barrier();
+    float peak = -1e30;
+    for (uint i = 0; i < 64; i++) peak = max(peak, s_part[i]);
+    barrier();
+    for (uint c = lane; c < n; c += 64) s_p[c] = vexp(s_p[c] - peak);
+    barrier();
+    if (lane < 8) {
+        precise float t = 0;
+        for (uint c = lane; c < n; c += 8) t += s_p[c];
+        s_part[lane] = t;
+    }
+    barrier();
+    const float inv = div(1.0, hsum(vec4(s_part[0], s_part[1], s_part[2], s_part[3]), vec4(s_part[4], s_part[5], s_part[6], s_part[7])));
+    precise float o = 0;
+    const uint v = (12 + head) * p.cells;
+    for (uint c = 0; c < n; c += 8) {       // 一次取 8 格，仍按格子的顺序累加
+        uint h[8];
+        [[unroll]] for (uint i = 0; i < 8; i++) h[i] = p.path.v[from + min(c + i, n - 1)];
+        [[unroll]] for (uint i = 0; i < 8; i++) h[i] = p.kv.v[(v + h[i]) * 32 + lane / 2];
+        [[unroll]] for (uint i = 0; i < 8; i++)
+            if (c + i < n) o = fma(s_p[c + i], unpackHalf2x16(h[i])[lane & 1], o);
+    }
+    barrier();
+    return o * inv;
+}
+
+void main() {
+    const uint lane = gl_LocalInvocationID.x, head = gl_WorkGroupID.x, r = gl_WorkGroupID.y;
+    const uint row = p.mapped != 0 ? p.map.v[r] : r;
+    const uint from = p.begin.v[row], n = min(p.begin.v[row + 1] - from, kMaxPath), base = row * p.stride;
+    float y;
+    if (kDiff != 0) {
+        const float a = attend(base + 2 * head * kHeadDim, head, from, n);
+        const float b = attend(base + (2 * head + 1) * kHeadDim, head, from, n);
+        const float g = div(1.0, 1.0 + vexp(-p.qkv.v[base + p.lam + head]));
+        y = fma(-g, b, a);
+    } else {
+        y = attend(base + head * kHeadDim, head, from, n);
+    }
+    s_out[lane] = y;
+    barrier();
+    const uint at = lane & 32;
+    float m = 0;
+    for (uint i = 0; i < 32; i++) m = max(m, abs(s_out[at + i]));
+    const uint block = (r * kWidth + head * kHeadDim + lane) / 32;
+    if ((lane & 31) == 0) p.dst_d.v[block] = block_scale(m);
+    if ((lane & 31) < 8) {
+        const uint i = at + (lane & 7) * 4;
+        p.dst_q.v[block * 8 + (lane & 7)] = pack4(vec4(s_out[i], s_out[i + 1], s_out[i + 2], s_out[i + 3]), m != 0 ? div(127.0, m) : 0.0);
+    }
+}

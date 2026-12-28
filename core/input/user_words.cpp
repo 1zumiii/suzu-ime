@@ -228,7 +228,7 @@ void UserWords::trim(size_t keep) {
     if (words_.size() <= keep + keep / 10) return;
     std::vector<uint64_t> at;
     for (const auto & [k, r] : words_) if (r.c >= 0) at.push_back(r.t);
-    if (at.size() <= keep) return;
+    if (at.size() < keep + std::max<size_t>(keep / 10, 1)) return;   // 上面的数目连删除记录也算在内，这里只看在用的
     const auto cut = at.begin() + static_cast<std::ptrdiff_t>(at.size() - keep);
     std::nth_element(at.begin(), cut, at.end());
     const uint64_t oldest = *cut;

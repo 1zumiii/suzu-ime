@@ -18,7 +18,7 @@ void test_shuangpin_settings() {
         std::string want = "\"options\":[\"全拼\"";
         for (const auto & s : sp::kSchemes) want += std::string(",\"") + s.label + "\"";
         CHECK(d.find(want + "]") != std::string::npos);
-        CHECK(settings::describe_json(settings::kAndroid).find("suzu_shuangpin/scheme") != std::string::npos);
+        CHECK(settings::describe_json({}, settings::kAndroid).find("suzu_shuangpin/scheme") != std::string::npos);
     }
     auto dir = fresh_dir(g_case);
     const auto file = dir / "suzu_settings.yaml";
@@ -81,7 +81,7 @@ void test_t9_settings() {
     namespace t9 = suzu::logic::t9;
     namespace sp = suzu::logic::shuangpin;
     const auto & A = settings::kAndroid;
-    CHECK(settings::describe_json(A).find("\"suzu_t9/enabled\"") != std::string::npos);
+    CHECK(settings::describe_json({}, A).find("\"suzu_t9/enabled\"") != std::string::npos);
     CHECK(settings::describe_json().find("suzu_t9/enabled") == std::string::npos);
     auto dir = fresh_dir(g_case);
     const auto file = dir / A.file;
@@ -122,7 +122,7 @@ void test_t9_settings() {
     CHECK(yaml.find("    - flypy\n") != std::string::npos);
     // 跟设备走：字段说明带 "device":true，设置备份与设备同步不带它
     {
-        const std::string d = settings::describe_json(A);
+        const std::string d = settings::describe_json({}, A);
         const size_t at = d.find("\"suzu_t9/enabled\"");
         CHECK(at != std::string::npos && d.find("\"device\":true", at) < d.find('}', at));
     }

@@ -70,6 +70,7 @@ struct Recovery {
     std::string user_dir;
     uint64_t tick = 0;
     std::vector<Dict> dicts;
+    bool reached = true;         // 同步目录连得上。连不上时等于没看过
 };
 void read_snapshots(Recovery & r);
 
@@ -102,7 +103,7 @@ public:
     void import_legacy();
     // 还没看过快照的词典，看过的记进 seen；都看过了时 dicts 为空
     Recovery plan_recovery(std::set<std::string> & seen);
-    void recover(const Recovery & r);
+    void recover(const Recovery & r, std::set<std::string> & seen);   // 同步目录没连上的从 seen 里划掉，下次再看
     // 依次是 begin_sync、read_peers、merge_peers、write_own。不能同步时为空
     std::optional<SyncJob> begin_sync(const std::string & sync_dir, const std::string & own_id);
     void merge_peers(SyncJob & job);

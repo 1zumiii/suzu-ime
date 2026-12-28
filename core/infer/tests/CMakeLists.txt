@@ -22,6 +22,7 @@ endif()
 set(CORE "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 find_package(Threads REQUIRED)
 add_executable(suzu_infer_test native_test.cpp
+  ${CORE}/model/suzu_model.cpp ${CORE}/model/prefix_tree.cpp ${CORE}/model/vocab.cpp
   ${CORE}/infer/native/engine.cpp ${CORE}/infer/native/gguf.cpp ${CORE}/infer/native/pool.cpp
   ${CORE}/infer/native/kernels.cpp ${CORE}/infer/native/kernels_scalar.cpp
   ${CORE}/infer/native/kernels_x86.cpp ${CORE}/infer/native/kernels_neon.cpp)
@@ -34,3 +35,17 @@ foreach(k scalar avx2 avxvnni avx512vnni neon)
   set_tests_properties(infer_${k} PROPERTIES ENVIRONMENT
     "SUZU_KERNEL=${k};SUZU_R8_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/scratch-${k}/cache")
 endforeach()
+# 显卡后端：同样的用例换成在第一块显卡上算，与 CPU 逐位对照。需要 Vulkan SDK 和一块显卡
+option(SUZU_VULKAN "同时测试 Vulkan 后端" OFF)
+if(SUZU_VULKAN)
+  include(${CORE}/infer/vulkan/vulkan.cmake)
+  suzu_add_vulkan(suzu_infer_test)
+  add_test(NAME infer_vulkan COMMAND suzu_infer_test "${CMAKE_CURRENT_BINARY_DIR}/scratch-vulkan")
+  set_tests_properties(infer_vulkan PROPERTIES ENVIRONMENT "SUZU_GPU=0")
+  add_test(NAME infer_vulkan_swap COMMAND suzu_infer_test "${CMAKE_CURRENT_BINARY_DIR}/scratch-vulkan-swap")
+  set_tests_properties(infer_vulkan_swap PROPERTIES ENVIRONMENT "SUZU_GPU=swap")
+  add_test(NAME infer_vulkan_switch COMMAND suzu_infer_test "${CMAKE_CURRENT_BINARY_DIR}/scratch-vulkan-switch")
+  set_tests_properties(infer_vulkan_switch PROPERTIES ENVIRONMENT "SUZU_GPU=late")
+  add_test(NAME infer_vulkan_fail COMMAND suzu_infer_test "${CMAKE_CURRENT_BINARY_DIR}/scratch-vulkan-fail")
+  set_tests_properties(infer_vulkan_fail PROPERTIES ENVIRONMENT "SUZU_GPU=fail")
+endif()

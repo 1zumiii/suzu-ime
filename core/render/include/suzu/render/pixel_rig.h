@@ -153,6 +153,7 @@ class PixelPainter {
   };
   struct Fire {
     size_t at = 0;
+    bool front = false;  // 画在哪一层
     int x = 0, y = 0, depth = 0, tall = 1;  // 离火口顶多少格、火口多高
     int ramp = 0;
   };

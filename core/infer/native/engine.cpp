@@ -12,6 +12,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <chrono>
+#include <thread>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -25,12 +27,16 @@
 #include <sys/mman.h>
 #endif
 
+#include "infer/cells.h"
 #include "infer/infer.h"
 #include "infer/native/gguf.h"
 #include "infer/native/kernels.h"
+#include "infer/native/model.h"
 #include "infer/native/pool.h"
-#include "infer/native/prefix_cache.h"
 #include "infer/r8_cache.h"
+#ifdef SUZU_VULKAN
+#include "infer/vulkan/vulkan.h"
+#endif
 
 namespace suzu::nn {
 
@@ -109,28 +115,20 @@ struct Matrix {
     const void * group(int g) const { return static_cast<const char *>(data.get()) + (size_t)g * group_bytes; }
 };
 
-struct Layer {
-    const float *norm1_w, *norm1_b, *norm2_w, *norm2_b;
-    const float *qkv_b, *out_b, *up_b, *down_b;
+struct Layer : LayerSource {
     Matrix qkv, out, up, down;
 };
 
 }  // namespace
 
-class NativeWeights final : public infer::Weights {
+class NativeWeights final : public infer::Weights, public ModelSource {
 public:
     static std::shared_ptr<NativeWeights> load(const infer::LoadOptions & opt, std::string * err);
     const infer::Meta & meta() const override { return meta_; }
 
     const Kernels & k = best_kernels();
     infer::Meta meta_;
-    bool diff = false;          // 差分注意力（Pleroma）
-    int q_dim = 0;              // Q 的总宽：768 或 1536
-    int qkv_rows = 0;
     int vocab_stride = 0;       // 输出层补齐到整组后的行数
-    float eps = 0;
-    const Q8Block * tok = nullptr;
-    const float *pos = nullptr, *norm_w = nullptr, *norm_b = nullptr;
     Matrix head;
     std::vector<Layer> layers;
 
@@ -247,6 +245,11 @@ std::shared_ptr<NativeWeights> NativeWeights::load(const infer::LoadOptions & op
                        need(b + "attn_output.weight", Gguf::kQ8, kWidth, kWidth),
                        need(b + "ffn_up.weight", Gguf::kQ8, kWidth, kFfn),
                        need(b + "ffn_down.weight", Gguf::kQ8, kFfn, kWidth)});
+        const auto q8 = [](const Gguf::Tensor * t) { return static_cast<const Q8Block *>(t->data); };
+        l.qkv_w = q8(src.back().qkv);
+        l.out_w = q8(src.back().out);
+        l.up_w = q8(src.back().up);
+        l.down_w = q8(src.back().down);
         w->layers.push_back(std::move(l));
     }
     if (!missing.empty()) return fail("unsupported model (tensor " + missing + "): " + opt.path);
@@ -268,15 +271,18 @@ std::shared_ptr<NativeWeights> NativeWeights::load(const infer::LoadOptions & op
     return w;
 }
 
+#ifdef SUZU_VULKAN
+double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+#endif
+
 class NativeSession final : public infer::Session, private Job {
 public:
     NativeSession(std::shared_ptr<NativeWeights> w, const infer::SessionOptions & opt, std::shared_ptr<Pool> pool)
         : w_(std::move(w)), k_(w_->k), pool_(std::move(pool)), n_cells_(opt.n_ctx), max_batch_(opt.n_batch),
-          seqs_((size_t)opt.seq_max), refs_((size_t)opt.n_ctx, 0),
-          tokens_(opt.cache_prefixes ? (size_t)opt.n_ctx : 0) {}
+          cells_(opt.seq_max, opt.n_ctx, opt.cache_prefixes) {}
 
     bool init(std::string * err) {
-        if (n_cells_ < 1 || seqs_.empty() || max_batch_ < 1) {
+        if (!cells_.valid() || max_batch_ < 1) {
             if (err) *err = "cannot create context";
             return false;
         }
@@ -287,45 +293,36 @@ public:
         }
         return true;
     }
+#ifdef SUZU_VULKAN
+    ~NativeSession() override {
+        gpu_cancel_ = true;
+        if (gpu_thread_.joinable()) gpu_thread_.join();
+        for (auto * d : {&gpu_, &gpu_ready_, &gpu_parked_, &gpu_dead_}) release_in_background(std::move(*d), w_);
+    }
+    enum class GpuTest { None, Force, Swap, Fail };    // 测试用：不比速度；Swap 每 3 次解码换一次设备，Fail 在第 3 次解码时当作显卡出错
+    // index 小于 0：先用 CPU，后台准备显卡，实测更快才切换；之后显卡变慢就回到 CPU，过会儿再试。
+    // 否则现在就用这块显卡（测试）
+    bool start_gpu(const infer::SessionOptions & opt, int index, std::string * err, GpuTest test = GpuTest::None);
+    std::string gpu_note() const override { return gpu_note_; }
+#endif
 
     int decode(const infer::Batch & batch, int n_threads) override;
     int decoded_rows(int before) const override {
-        if (before < 0) return (int)pending_.size();
-        return (int)(std::lower_bound(pending_.begin(), pending_.end(), before) - pending_.begin());
+        const auto & rows = place_.rows;
+        return before < 0 ? (int)rows.size() : (int)(std::lower_bound(rows.begin(), rows.end(), before) - rows.begin());
     }
     infer::Row row(int i) override {
-        if (i < 0) i = last_output_;
-        if (i < 0 || (size_t)i >= out_of_.size()) return {};
-        if (const auto & hit = hits_[(size_t)i]) return {hit->logits.data(), hit->peak, hit->lse};
-        if (out_of_[(size_t)i] < 0) return {};
-        const int r = out_of_[(size_t)i];
-        return {logits_.get() + (size_t)r * w_->vocab_stride, peaks_[(size_t)r], lses_[(size_t)r]};
+        if (i < 0) i = place_.last_output;
+        if (i < 0 || (size_t)i >= place_.out_of.size()) return {};
+        if (const auto & hit = place_.hits[(size_t)i]) return {hit->logits.data(), hit->peak, hit->lse};
+        const int r = place_.out_of[(size_t)i];
+        return r < 0 ? infer::Row{} : output((size_t)r);
     }
 
-    void clear_prefix_cache() override {
-        for (int c; (c = cache_.evict()) >= 0;) release_cell(c);
-    }
-    void clear() override {
-        cache_.clear();
-        hits_.clear();
-        out_of_.clear();
-        for (auto & s : seqs_) s.clear();
-        std::fill(refs_.begin(), refs_.end(), (uint16_t)0);
-        lowest_free_ = 0;
-    }
-    void seq_rm(int seq, int from) override {
-        auto & s = seqs_[(size_t)seq];
-        while ((int)s.size() > std::max(0, from)) pop(s);
-    }
-    void seq_cp(int src, int dst, int n) override {
-        if (src == dst) return;
-        seq_rm(dst, 0);
-        const auto & s = seqs_[(size_t)src];
-        const size_t count = n < 0 ? s.size() : std::min(s.size(), (size_t)n);
-        auto & d = seqs_[(size_t)dst];
-        d.assign(s.begin(), s.begin() + (long)count);
-        for (int32_t c : d) refs_[(size_t)c]++;
-    }
+    void clear() override { cells_.clear(); }
+    void clear_prefix_cache() override { cells_.clear_cache(); }
+    void seq_rm(int seq, int from) override { cells_.rm(seq, from); }
+    void seq_cp(int src, int dst, int n) override { cells_.cp(src, dst, n); }
     void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) override {
         flag_ = flag;
         beats_ = beats;
@@ -336,16 +333,11 @@ private:
     enum class Op : uint8_t { Embed, AttnIn, Qkv, StoreKv, Attend, Out, FfnIn, Up, Gelu, Down, HeadIn, Head, Normalize };
     struct Phase { Op op; int layer; int units; int step; };   // units 个单位，每块 step 个
 
-    void pop(std::vector<int32_t> & s) {
-        const int32_t c = s.back();
-        s.pop_back();
-        release_cell(c);
+    infer::Row output(size_t r) const { return {out_ + r * out_stride_, peaks_[r], lses_[r]}; }
+    int finish() {
+        cells_.remember(place_, w_->meta_.n_vocab, [this](size_t r) { return output(r); });
+        return 0;
     }
-    void remember();
-    void release_cell(int c) {
-        if (--refs_[(size_t)c] == 0) lowest_free_ = std::min(lowest_free_, (int)c);
-    }
-    bool place(const infer::Batch & batch);
     void plan(int n_threads);
     void add_phase(Op op, int layer, int units, int step) {
         phases_.push_back({op, layer, units, step});
@@ -376,20 +368,42 @@ private:
 
     PageBuffer kv_;                              // [层][K、V][头][格][64]
     size_t layer_kv_ = 0;
-    std::vector<std::vector<int32_t>> seqs_;     // 序列 → 各位置的格子
-    std::vector<uint16_t> refs_;                 // 格子被几条序列引用
-    TokenSeq tokens_, key_;
-    PrefixCache cache_;
-    std::vector<PrefixCache::Hit> hits_;
-    std::vector<int> pending_;                   // 实际计算的行 → 调用者的批次下标
-    int last_output_ = -1;
-    int lowest_free_ = 0;                        // 比它小的格子都在用：格子总是从低处取，碰过的内存页最少
+    Cells cells_;
+    const float * out_ = nullptr;                // 这次解码的输出，每行 out_stride_ 个
+    size_t out_stride_ = 0;
+#ifdef SUZU_VULKAN
+    static constexpr int kProbeSmall = 8, kProbeLarge = 64, kProbeCells = 128;
+    static constexpr int kWatch = 12;
+    static constexpr double kGpuGain = 0.9, kGpuReturn = 0.7, kGpuSlow = 1.0;      // 显卡与 CPU 用时之比：首次启用、停用后重新启用、停用
+    static constexpr double kRetryMinMs = 10'000, kRetryMaxMs = 60'000;
+    double probe_gpu(VulkanDecoder & gpu) const;
+    bool probe_cpu(const infer::SessionOptions & opt);
+    bool choose_device();
+    void retry_gpu();
+    void enter_gpu(std::unique_ptr<VulkanDecoder> gpu);
+    void park_gpu(std::unique_ptr<VulkanDecoder> gpu);
+    void lose_gpu();
+    void watch_gpu(double ms);
+    std::unique_ptr<VulkanDecoder> gpu_;         // 非空时在显卡上算，CPU 的 KV 不再更新
+    std::unique_ptr<VulkanDecoder> gpu_dead_;    // 出过错的，不再用
+    std::unique_ptr<VulkanDecoder> gpu_ready_;   // 后台线程准备好的，gpu_done_ 之后才能碰
+    std::unique_ptr<VulkanDecoder> gpu_parked_;  // 太慢而停用的，重测时归后台线程
+    std::string gpu_ready_note_, gpu_note_;
+    GpuTest gpu_test_ = GpuTest::None;
+    int swap_count_ = 0, fail_count_ = 0;
+    double cpu_small_ms_ = 0, cpu_large_ms_ = 0;
+    bool gpu_slow_ = false;
+    int watched_ = 0;
+    double gpu_ms_ = 0, cpu_ms_ = 0;             // 最近 watched_ 次解码：显卡实际用时、CPU 的估计
+    double gpu_since_ms_ = 0, retry_at_ms_ = 0, retry_wait_ms_ = kRetryMinMs;
+    std::atomic<bool> gpu_done_{false}, gpu_cancel_{false};
+    std::thread gpu_thread_;
+#endif
 
     // 一次解码的状态
-    int n_ = 0;                                  // 字数
+    int n_ = 0;                                  // 要算的行数
     const infer::Batch * batch_ = nullptr;
-    std::vector<int32_t> cell_, path_, path_begin_;   // 第 i 个字的格子；它能看到的格子（按位置，含自己）
-    std::vector<int> out_rows_, out_of_, placed_;
+    Placement place_;
     std::vector<Phase> phases_;
     Buffer<float> x_, xo_, qkv_, y_, up_, logits_, d_, fd_;   // xo_：最后一层起只剩要输出的行
     Buffer<uint8_t> q_, fq_;
@@ -400,89 +414,10 @@ private:
     std::atomic<uint64_t> * beats_ = nullptr;
 };
 
-// 给每个字分配格子，记下它的路径。失败时撤销已分配的
-bool NativeSession::place(const infer::Batch & batch) {
-    cell_.clear(); path_.clear(); path_begin_.assign(1, 0); out_rows_.clear(); placed_.clear();
-    out_of_.assign(batch.items.size(), -1);
-    pending_.clear();
-    hits_.assign(batch.items.size(), {});
-    last_output_ = -1;
-    bool ok = true;
-    for (size_t i = 0; i < batch.items.size() && ok; i++) {
-        const auto & it = batch.items[i];
-        ok = it.n_seq > 0 && it.seq_begin >= 0 && (size_t)it.seq_begin + it.n_seq <= batch.seqs.size() &&
-             it.token >= 0 && it.token < w_->meta_.n_vocab && it.pos >= 0 && it.pos < w_->meta_.n_ctx_train;
-        for (int s = 0; s < it.n_seq && ok; s++) {
-            const int seq = batch.seqs[(size_t)(it.seq_begin + s)];
-            ok = seq >= 0 && (size_t)seq < seqs_.size() && (int)seqs_[(size_t)seq].size() == it.pos;   // 位置必须接着上一个字
-        }
-        if (!ok) break;
-        const auto & path = seqs_[(size_t)batch.seqs[(size_t)it.seq_begin]];
-        if (it.logits) last_output_ = (int)i;
-        if (!tokens_.empty()) {
-            // 共写的格子只能有一种历史，否则后续用第二条序列查缓存时会拿到第一条的 KV。
-            for (int s = 1; s < it.n_seq && ok; s++) {
-                const auto & other = seqs_[(size_t)batch.seqs[(size_t)(it.seq_begin + s)]];
-                ok = std::equal(path.begin(), path.end(), other.begin(),
-                                [&](int a, int b) { return tokens_[(size_t)a] == tokens_[(size_t)b]; });
-            }
-            if (!ok) break;
-            key_.clear();
-            for (int c : path) key_.push_back(tokens_[(size_t)c]);
-            key_.push_back(it.token);
-            hits_[i] = cache_.find(key_);
-        }
-        int c = hits_[i] ? hits_[i]->cell : -1;
-        if (c < 0) {
-            // 缓存不能挤占正在解码的容量。格子不足时先释放缓存的引用。
-            while (lowest_free_ < n_cells_ && refs_[(size_t)lowest_free_]) lowest_free_++;
-            while (lowest_free_ == n_cells_) {
-                const int old = cache_.evict();
-                if (old < 0) { ok = false; break; }
-                release_cell(old);
-            }
-            if (!ok) break;
-            c = lowest_free_++;
-            if (!tokens_.empty()) tokens_[(size_t)c] = it.token;
-        }
-        for (int s = 0; s < it.n_seq; s++) {
-            const int seq = batch.seqs[(size_t)(it.seq_begin + s)];
-            seqs_[(size_t)seq].push_back(c);
-            refs_[(size_t)c]++;
-            placed_.push_back(seq);
-        }
-        if (hits_[i]) {
-            if (!it.logits) hits_[i].reset();
-            continue;
-        }
-        pending_.push_back((int)i);
-        cell_.push_back(c);
-        path_.insert(path_.end(), path.begin(), path.end());
-        path_begin_.push_back((int32_t)path_.size());
-        if (it.logits) { out_of_[i] = (int)out_rows_.size(); out_rows_.push_back((int)pending_.size() - 1); }
-    }
-    if (!ok) for (; !placed_.empty(); placed_.pop_back()) pop(seqs_[(size_t)placed_.back()]);
-    return ok;
-}
-
-void NativeSession::remember() {
-    if (tokens_.empty()) return;
-    for (int i : out_rows_) {
-        key_.clear();
-        for (int j = path_begin_[i]; j < path_begin_[i + 1]; j++)
-            key_.push_back(tokens_[(size_t)path_[j]]);
-        const int c = cell_[i];
-        if (cache_.insert(key_, c, row(pending_[i]), w_->meta_.n_vocab)) {
-            refs_[(size_t)c]++;
-            if (cache_.over_limit()) release_cell(cache_.evict());
-        }
-    }
-}
-
 void NativeSession::plan(int n_threads) {
     phases_.clear();
     chunks_.clear();
-    const int n_out = (int)out_rows_.size(), last = (int)w_->layers.size() - 1;
+    const int n_out = (int)place_.out_rows.size(), last = (int)w_->layers.size() - 1;
     // 矩阵乘按组切块。块数取线程数的 3 倍：有线程掉队时别的线程能多做几块
     auto mat = [&](Op op, int layer, const Matrix & m) {
         const int parts = n_threads > 1 ? n_threads * 3 : 1;
@@ -526,14 +461,14 @@ void NativeSession::run_chunk(uint32_t phase, uint32_t chunk) {
     const int a = (int)chunk * ph.step, b = std::min(a + ph.step, ph.units);
     const Layer & L = w_->layers[(size_t)ph.layer];
     const bool last = ph.layer + 1 == (int)w_->layers.size();
-    const int n_out = (int)out_rows_.size();
+    const int n_out = (int)place_.out_rows.size();
     const int m = last ? n_out : n_;                  // 注意力之后还要算的行数
     const int qkv_stride = w_->qkv_rows;
     switch (ph.op) {
         case Op::Embed:
             for (int i = a; i < b; i++) {
                 float * x = x_.get() + (size_t)i * kWidth;
-                const auto & it = batch_->items[(size_t)pending_[i]];
+                const auto & it = batch_->items[(size_t)place_.rows[(size_t)i]];
                 k_.embed(w_->tok + (size_t)it.token * kWidthBlocks, w_->pos + (size_t)it.pos * kWidth, kWidth, x);
                 norm_and_quantize(x, L.norm1_w, L.norm1_b, i);
             }
@@ -551,7 +486,7 @@ void NativeSession::run_chunk(uint32_t phase, uint32_t chunk) {
         case Op::StoreKv:
             for (int i = a; i < b; i++) {
                 const float * k = qkv_.get() + (size_t)i * qkv_stride + w_->q_dim;
-                const size_t at = (size_t)cell_[(size_t)i] * kHeadDim;
+                const size_t at = (size_t)place_.cell[(size_t)i] * kHeadDim;
                 for (int h = 0; h < kKvHeads; h++) {
                     k_.to_half(k + h * kHeadDim, kHeadDim, kv_at(ph.layer, false, h) + at);
                     k_.to_half(k + kWidth + h * kHeadDim, kHeadDim, kv_at(ph.layer, true, h) + at);
@@ -563,9 +498,9 @@ void NativeSession::run_chunk(uint32_t phase, uint32_t chunk) {
             thread_local std::vector<float> scratch;
             for (int u = a; u < b; u++) {
                 const int r = u / kKvHeads, h = u % kKvHeads;
-                const int i = last ? out_rows_[(size_t)r] : r;
-                const int32_t * cells = path_.data() + path_begin_[(size_t)i];
-                const int len = path_begin_[(size_t)i + 1] - path_begin_[(size_t)i];
+                const int i = last ? place_.out_rows[(size_t)r] : r;
+                const int32_t * cells = place_.path.data() + place_.path_begin[(size_t)i];
+                const int len = place_.path_begin[(size_t)i + 1] - place_.path_begin[(size_t)i];
                 if (scratch.size() < (size_t)len + 8) scratch.resize((size_t)len + 64);
                 const float * row = qkv_.get() + (size_t)i * qkv_stride;
                 const half * k = kv_at(ph.layer, false, h);
@@ -590,7 +525,7 @@ void NativeSession::run_chunk(uint32_t phase, uint32_t chunk) {
                 float * x = x_.get() + (size_t)r * kWidth;
                 if (last) {
                     float * o = xo_.get() + (size_t)r * kWidth;
-                    std::memcpy(o, x_.get() + (size_t)out_rows_[(size_t)r] * kWidth, kWidth * sizeof(float));
+                    std::memcpy(o, x_.get() + (size_t)place_.out_rows[(size_t)r] * kWidth, kWidth * sizeof(float));
                     x = o;
                 }
                 k_.add(x, y_.get() + (size_t)r * kWidth, kWidth);
@@ -632,9 +567,32 @@ void NativeSession::run_chunk(uint32_t phase, uint32_t chunk) {
 int NativeSession::decode(const infer::Batch & batch, int n_threads) {
     if (batch.items.empty() || batch.size() > max_batch_) return -1;
     batch_ = &batch;
-    if (!place(batch)) { out_of_.clear(); out_rows_.clear(); return 1; }
-    n_ = (int)pending_.size();
-    const size_t n = (size_t)n_, n_out = out_rows_.size();
+#ifdef SUZU_VULKAN
+    if (!choose_device()) return 2;
+#endif
+    if (!cells_.place(batch, w_->meta_, &place_)) return 1;
+    n_ = place_.size();
+    const size_t n = (size_t)n_, n_out = place_.out_rows.size();
+    peaks_.resize(n_out);
+    lses_.resize(n_out);
+#ifdef SUZU_VULKAN
+    if (gpu_) {
+        if (!enter(0)) { cells_.undo(&place_); return 2; }
+        if (!n_) return 0;                       // 全部命中缓存
+        const double t0 = now_ms();
+        const bool fail = gpu_test_ == GpuTest::Fail && ++fail_count_ == 3;
+        if (fail || !gpu_->compute(batch, place_, beats_)) {
+            cells_.undo(&place_);
+            lose_gpu();
+            return 2;
+        }
+        watch_gpu(now_ms() - t0);
+        out_ = gpu_->logits();
+        out_stride_ = (size_t)gpu_->stride();
+        for (size_t r = 0; r < n_out; r++) k_.normalizer(out_ + r * out_stride_, w_->meta_.n_vocab, &peaks_[r], &lses_[r]);
+        return finish();
+    }
+#endif
     x_.reserve(n * kWidth);
     xo_.reserve(n_out * kWidth);
     y_.reserve(n * kWidth);
@@ -644,9 +602,8 @@ int NativeSession::decode(const infer::Batch & batch, int n_threads) {
     d_.reserve(n * kWidthBlocks);
     fq_.reserve(n * kFfn);
     fd_.reserve(n * kFfnBlocks);
-    logits_.reserve(n_out * (size_t)w_->vocab_stride);
-    peaks_.resize(n_out);
-    lses_.resize(n_out);
+    out_stride_ = (size_t)w_->vocab_stride;
+    out_ = logits_.reserve(n_out * out_stride_);
     if (n_) plan(n_threads);
     start();
     bool ok = enter(0);
@@ -654,12 +611,182 @@ int NativeSession::decode(const infer::Batch & batch, int n_threads) {
         pool_->run(*this, n_threads);
         ok = !aborted();
     }
-    if (ok) { remember(); return 0; }
-    for (; !placed_.empty(); placed_.pop_back()) pop(seqs_[(size_t)placed_.back()]);
-    out_of_.clear();
-    out_rows_.clear();
+    if (ok) return finish();
+    cells_.undo(&place_);
     return 2;
 }
+
+#ifdef SUZU_VULKAN
+namespace {
+
+// 一次典型解码（24 字上文后接 cands 个候选字）的耗时中位数。失败返回负数
+template<class Decode>
+double typical_ms(const infer::Meta & meta, const std::atomic<bool> & cancel, int cands, int runs, Decode decode) {
+    constexpr int kContext = 24;
+    const int skip = runs / 2;
+    Cells cells(cands + 1, kContext + cands);
+    Placement place;
+    infer::Batch ctx, next;
+    for (int i = 0; i < kContext; i++) ctx.add(1 + i % 64, i, 0, i + 1 == kContext);
+    for (int i = 0; i < cands; i++) next.add(1 + i, kContext, 1 + i, true);
+    if (meta.n_ctx_train <= kContext || meta.n_vocab <= 65 || !cells.place(ctx, meta, &place) || !decode(ctx, place)) return -1;
+    std::vector<double> ms;
+    for (int t = 0; t < skip + runs; t++) {
+        if (cancel) return -1;
+        for (int i = 0; i < cands; i++) cells.cp(0, 1 + i, -1);
+        const double t0 = now_ms();
+        if (!cells.place(next, meta, &place) || !decode(next, place)) return -1;
+        if (t >= skip) ms.push_back(now_ms() - t0);
+    }
+    std::nth_element(ms.begin(), ms.begin() + runs / 2, ms.end());
+    return ms[(size_t)runs / 2];
+}
+
+std::string gpu_text(const char * state, const VulkanDecoder & gpu, double g, double c) {
+    char ms[64];
+    std::snprintf(ms, sizeof ms, " (gpu %.2f ms, cpu %.2f ms)", g, c);
+    return state + gpu.device() + ms;
+}
+
+}  // namespace
+
+double NativeSession::probe_gpu(VulkanDecoder & gpu) const {
+    if (n_cells_ < kProbeCells || max_batch_ < kProbeCells) return -1;
+    return typical_ms(w_->meta_, gpu_cancel_, kProbeSmall, 15, [&](const infer::Batch & b, const Placement & p) { return gpu.compute(b, p, nullptr); });
+}
+
+// 空闲时 CPU 上两种批大小各要多久，其余按直线估
+bool NativeSession::probe_cpu(const infer::SessionOptions & opt) {
+    infer::SessionOptions o;
+    o.seq_max = kProbeLarge + 1; o.n_ctx = kProbeCells; o.n_batch = kProbeLarge; o.n_threads = opt.n_threads;
+    NativeSession cpu(w_, o, std::make_shared<Pool>(std::max(1, opt.n_threads), opt.poll));
+    if (!cpu.init(nullptr)) return false;
+    const auto run = [&](int cands, int runs) {
+        cpu.clear();
+        return typical_ms(w_->meta_, gpu_cancel_, cands, runs, [&](const infer::Batch & b, const Placement &) {
+            if (b.items[0].pos) for (int i = 1; i <= cands; i++) cpu.seq_cp(0, i, -1);
+            return cpu.decode(b, opt.n_threads) == 0;
+        });
+    };
+    cpu_small_ms_ = run(kProbeSmall, 15);
+    cpu_large_ms_ = run(kProbeLarge, 5);
+    return cpu_small_ms_ > 0 && cpu_large_ms_ > 0;
+}
+
+bool NativeSession::start_gpu(const infer::SessionOptions & opt, int index, std::string * err, GpuTest test) {
+    VulkanModel m{&w_->meta_, w_.get(), {}};
+    for (const auto & l : w_->layers) m.layers.push_back(&l);
+    gpu_test_ = test;
+    if (index >= 0) {
+        gpu_ = new_vulkan_decoder(m, n_cells_, max_batch_, index, err);
+        if (gpu_) gpu_note_ = "on: " + gpu_->device();
+        return gpu_ != nullptr;
+    }
+    gpu_note_ = "preparing";
+    gpu_thread_ = std::thread([this, m, opt] {
+        std::string why;
+        auto gpu = new_vulkan_decoder(m, n_cells_, max_batch_, -1, &why);
+        if (!gpu) {
+            gpu_ready_note_ = "off: " + why;
+        } else if (gpu_test_ != GpuTest::None) {
+            gpu_ready_note_ = "on: " + gpu->device();
+            gpu_ready_ = std::move(gpu);
+        } else {
+            const double g = probe_gpu(*gpu);
+            if (g <= 0 || !probe_cpu(opt)) {
+                gpu_ready_note_ = "off: decode failed, " + gpu->device();
+            } else if (g < cpu_small_ms_ * kGpuGain) {
+                gpu_ready_note_ = gpu_text("on: ", *gpu, g, cpu_small_ms_);
+                gpu_ready_ = std::move(gpu);
+            } else {
+                gpu_ready_note_ = gpu_text("off: slower than cpu, ", *gpu, g, cpu_small_ms_);
+                if (gpu->discrete()) gpu_parked_ = std::move(gpu);   // 独显可能只是正忙，过会儿再试；核显就是慢，不留
+            }
+        }
+        if (gpu) release_in_background(std::move(gpu), w_);
+        gpu_done_.store(true, std::memory_order_release);
+    });
+    return true;
+}
+
+// 停用着的显卡再测一次，够快就准备切回去
+void NativeSession::retry_gpu() {
+    gpu_thread_ = std::thread([this] {
+        const double g = probe_gpu(*gpu_parked_);
+        if (g <= 0) {
+            gpu_ready_note_ = "off: " + gpu_parked_->device() + " failed";
+            release_in_background(std::move(gpu_parked_), w_);
+        } else if (g < cpu_small_ms_ * kGpuReturn) {
+            gpu_ready_note_ = gpu_text("on: ", *gpu_parked_, g, cpu_small_ms_);
+            gpu_ready_ = std::move(gpu_parked_);
+        }
+        gpu_done_.store(true, std::memory_order_release);
+    });
+}
+
+// 每次解码之前：接手后台的结果，决定这次在哪边算。返回 false 时显存里的 KV 丢了，序列已清空
+bool NativeSession::choose_device() {
+    if (gpu_done_.load(std::memory_order_acquire)) {
+        gpu_done_ = false;
+        gpu_thread_.join();
+        if (!gpu_ready_note_.empty()) gpu_note_ = std::move(gpu_ready_note_);
+        gpu_ready_note_.clear();
+        if (gpu_ready_) enter_gpu(std::move(gpu_ready_));
+        else if (gpu_parked_) park_gpu(std::move(gpu_parked_));
+    }
+    if (gpu_test_ == GpuTest::Swap && ++swap_count_ % 3 == 0) {
+        if (!gpu_) { enter_gpu(std::move(gpu_parked_)); return gpu_ != nullptr; }
+        gpu_slow_ = true;
+    }
+    if (gpu_ && gpu_slow_) {
+        if (!gpu_->save_kv(static_cast<half *>(kv_.get()), cells_.high())) { lose_gpu(); return false; }
+        if (now_ms() - gpu_since_ms_ > kRetryMaxMs) retry_wait_ms_ = kRetryMinMs;   // 稳定用过一阵，重新从短间隔试起
+        gpu_note_ = gpu_text("paused: busy, ", *gpu_, gpu_ms_ / kWatch, cpu_ms_ / kWatch);
+        park_gpu(std::move(gpu_));
+    }
+    if (gpu_parked_ && !gpu_thread_.joinable() && gpu_test_ == GpuTest::None && now_ms() >= retry_at_ms_) retry_gpu();
+    return true;
+}
+
+void NativeSession::enter_gpu(std::unique_ptr<VulkanDecoder> gpu) {
+    if (!gpu->load_kv(static_cast<const half *>(kv_.get()), cells_.high())) {
+        gpu_note_ = "off: cannot copy kv";
+        gpu_dead_ = std::move(gpu);
+        return;
+    }
+    gpu_ = std::move(gpu);
+    gpu_since_ms_ = now_ms();
+    gpu_slow_ = false;
+    watched_ = 0;
+    gpu_ms_ = cpu_ms_ = 0;
+}
+
+void NativeSession::park_gpu(std::unique_ptr<VulkanDecoder> gpu) {
+    gpu_parked_ = std::move(gpu);
+    retry_at_ms_ = now_ms() + retry_wait_ms_;
+    retry_wait_ms_ = std::min(retry_wait_ms_ * 2, kRetryMaxMs);
+}
+
+// 显卡出错：KV 在显存里，跟着丢了。清空序列，上层下一次解码会失败并重建，之后在 CPU 上算
+void NativeSession::lose_gpu() {
+    gpu_note_ = "off: " + gpu_->device() + " failed";
+    gpu_dead_ = std::move(gpu_);                 // 释放要几百毫秒，留到会话销毁
+    cells_.clear();
+}
+
+// 每 kWatch 次解码结一次账：显卡用时超过 CPU 的估计就停用。单次封顶，免得一次卡顿就切换
+void NativeSession::watch_gpu(double ms) {
+    if (gpu_test_ != GpuTest::None) return;
+    const double per = std::max(0.0, (cpu_large_ms_ - cpu_small_ms_) / (kProbeLarge - kProbeSmall));
+    const double cpu = std::max(cpu_small_ms_ * 0.5, cpu_small_ms_ + per * (n_ - kProbeSmall));
+    gpu_ms_ += std::min(ms, cpu * 4);
+    cpu_ms_ += cpu;
+    if (++watched_ < kWatch) return;
+    if (gpu_ms_ > cpu_ms_ * kGpuSlow) { gpu_slow_ = true; return; }
+    watched_ = 0;
+    gpu_ms_ = cpu_ms_ = 0;
+}
+#endif
 
 }  // namespace suzu::nn
 
@@ -669,6 +796,17 @@ std::shared_ptr<Weights> load_weights(const LoadOptions & opt, std::string * err
     return nn::NativeWeights::load(opt, err);
 }
 
+#ifdef SUZU_VULKAN
+bool gpu_compiled() { return true; }
+bool gpu_available() {
+    static const bool ok = nn::vulkan_available();
+    return ok;
+}
+#else
+bool gpu_compiled() { return false; }
+bool gpu_available() { return false; }
+#endif
+
 std::unique_ptr<Session> new_session(std::shared_ptr<Weights> weights, const SessionOptions & opt,
                                      std::shared_ptr<Threads> share, std::string * err) {
     auto w = std::static_pointer_cast<nn::NativeWeights>(weights);
@@ -676,6 +814,17 @@ std::unique_ptr<Session> new_session(std::shared_ptr<Weights> weights, const Ses
     if (!pool) pool = std::make_shared<nn::Pool>(std::max(1, opt.n_threads), opt.poll);
     auto s = std::make_unique<nn::NativeSession>(std::move(w), opt, std::move(pool));
     if (!s->init(err)) return nullptr;
+#ifdef SUZU_VULKAN
+    // 测试：一开始就用第几块显卡；late 为准备好了再切过去；swap 为来回切换；fail 为第 3 次解码时显卡出错。都不比速度
+    if (const char * test = std::getenv("SUZU_GPU")) {
+        using T = nn::NativeSession::GpuTest;
+        const bool late = std::strcmp(test, "late") == 0, swap = std::strcmp(test, "swap") == 0,
+                   fail = std::strcmp(test, "fail") == 0;
+        if (!s->start_gpu(opt, late ? -1 : std::atoi(test), err, swap ? T::Swap : fail ? T::Fail : T::Force)) return nullptr;
+    } else if (opt.gpu) {
+        s->start_gpu(opt, -1, nullptr);
+    }
+#endif
     return s;
 }
 

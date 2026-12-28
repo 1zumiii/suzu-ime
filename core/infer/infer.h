@@ -82,6 +82,7 @@ struct SessionOptions {
     bool persistent_threads = true;
     int poll = 0;             // 线程池做完一批后自旋等待的程度（0~100）
     bool cache_prefixes = false;  // 在本会话内复用完整前缀及输出
+    bool gpu = false;         // 有显卡且实测比 CPU 快时改用显卡（SUZU_VULKAN 构建）。先用 CPU，后台准备好再切换，结果逐位相同
 };
 
 class Session {
@@ -105,7 +106,13 @@ public:
     // 解码途中不断给 beats 加一；flag 为 true 时中止。指针都可为空，须比 Session 活得久
     virtual void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) = 0;
     virtual std::shared_ptr<Threads> threads() const = 0;
+    // 显卡的使用情况，写日志用。没开时为空。与 decode 在同一线程上调用
+    virtual std::string gpu_note() const { return {}; }
 };
+
+// 这个构建有没有显卡后端；有的话，这台机器上有没有能用的显卡（第一次调用会查询驱动，之后用缓存）
+bool gpu_compiled();
+bool gpu_available();
 
 // share 非空时与别的 Session 共用线程池（不能同时解码）
 std::unique_ptr<Session> new_session(std::shared_ptr<Weights> weights, const SessionOptions & opt,

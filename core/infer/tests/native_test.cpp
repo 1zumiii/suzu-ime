@@ -16,6 +16,7 @@
 
 #include "infer/infer.h"
 #include "infer/native/kernels.h"
+#include "model/suzu_model.h"
 
 using namespace suzu;
 namespace fs = std::filesystem;
@@ -441,6 +442,64 @@ void test_model(const fs::path & path, const std::string & tag) {
     check(child && child->decode(b, 4) == 0 && same(logits(*child, n - 1), ref[(size_t)n - 1]), tag + "共用线程池，父会话销毁后可用");
 }
 
+// 解码途中从 CPU 切到显卡：前几个字的 KV 在 CPU 上算，切换后接着算，结果不变
+void test_gpu_switch(const fs::path & path, const std::string & tag) {
+    const char * mode = std::getenv("SUZU_GPU");
+    if (!mode || std::string(mode) != "late") return;
+    auto w = load(path);
+    const std::vector<Token> toks = {2, 5, 9, 33, 100, 7, 8, 1, 64, 20, 3, 77};
+    auto run = [&](infer::Session & s, int from, int to) {
+        infer::Batch b;
+        for (int i = from; i < to; i++) b.add(toks[(size_t)i], i, 0, i + 1 == to);
+        return s.decode(b, 2) == 0 ? logits(s, to - from - 1) : std::vector<float>();
+    };
+    auto ref = session(w, 1);
+    const auto want = run(*ref, 0, 12);          // 准备显卡要几百毫秒，这一次还在 CPU 上
+    const bool cpu = ref->gpu_note() == "preparing";
+    auto s = session(w, 2);
+    const auto head = run(*s, 0, 6);
+    for (int t = 0; t < 500 && s->gpu_note() == "preparing"; t++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        infer::Batch b;
+        b.add(3, 0, 1, true);
+        s->decode(b, 2);
+        s->seq_rm(1, 0);
+    }
+    const bool on = s->gpu_note().rfind("on: ", 0) == 0;
+    check(cpu && on && !head.empty() && same(run(*s, 6, 12), want), tag + "途中切到显卡后接着解码，结果不变");
+}
+
+// 显卡中途出错：那一次失败，之后换任何上文都能在 CPU 上接着算，分数与从头计算一致
+void test_gpu_fail(const fs::path & dir, const std::string & file, const std::string & tag) {
+    const fs::path vocab = dir / "vocab.txt";
+    std::string lines;
+    for (int i = 0; i < kVocab; i++) lines += "t" + std::to_string(i) + "\n";
+    write(vocab, lines);
+    ModelOptions opt;
+    opt.model_path = (dir / file).string();
+    opt.vocab_path = vocab.string();
+    opt.n_threads = 2;
+    std::string err;
+    auto m = SuzuModel::load(opt, &err);
+    check(m != nullptr, tag + "加载模型 " + err);
+    if (!m) return;
+    auto ctx = [](Token first) {
+        TokenSeq t{kBosToken};
+        for (int i = 0; i < 6; i++) t.push_back(first + i);
+        return t;
+    };
+    const std::vector<TokenSeq> cands = {{20, 30}, {21, 31}, {22}};
+    const bool two = m->prepare(ctx(10), nullptr) && m->prepare(ctx(30), nullptr);   // 两个上文槽都有内容
+    const bool on = m->gpu_note().rfind("on: ", 0) == 0;
+    const bool failed = !m->prepare(ctx(50), nullptr);
+    check(two && on && failed && m->gpu_note().rfind("off: ", 0) == 0, tag + "第 3 次解码时显卡出错，改用 CPU");
+    check(!m->has_context(ctx(10)) && !m->has_context(ctx(30)), tag + "出错后不再把丢失的上文当作有效");
+    std::vector<double> got, want;
+    check(m->score(ctx(70), cands, &got, nullptr), tag + "出错后换新上文，下一次就能打分");
+    m->reset();
+    check(m->score(ctx(70), cands, &want, nullptr) && got == want, tag + "出错后的分数与从头计算一致");
+}
+
 void test_bad_files(const fs::path & dir, const std::string & good) {
     const auto p = dir / "bad.gguf";
     std::string err;
@@ -506,8 +565,17 @@ int main(int argc, char ** argv) {
     const std::string uer = make_model(false), pleroma = make_model(true);
     write(dir / "uer.gguf", uer);
     write(dir / "pleroma.gguf", pleroma);
+    const char * gpu = std::getenv("SUZU_GPU");
+    if (gpu && std::string(gpu) == "fail") {
+        test_gpu_fail(dir, "uer.gguf", "uer: ");
+        test_gpu_fail(dir, "pleroma.gguf", "pleroma: ");
+        std::printf(g_fail ? "%d FAILED\n" : "ALL OK\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     test_model(dir / "uer.gguf", "uer: ");
     test_model(dir / "pleroma.gguf", "pleroma: ");
+    test_gpu_switch(dir / "uer.gguf", "uer: ");
+    test_gpu_switch(dir / "pleroma.gguf", "pleroma: ");
     test_bad_files(dir, uer);
     test_cache(dir, dir / "uer.gguf");
     std::printf(g_fail ? "%d FAILED\n" : "ALL OK\n", g_fail);

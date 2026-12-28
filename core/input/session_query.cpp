@@ -2,6 +2,7 @@
 #include "input/session.h"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>

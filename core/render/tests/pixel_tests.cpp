@@ -63,6 +63,20 @@ struct Stage {
 
 }  // namespace
 
+// 火在两层都会跳：不写 layer 时在后层
+void TestFire() {
+  // 球里会冒泡，换掉，剩下会动的只有火。火口两行高时没有起伏，加高
+  const std::string rig = Swap(Swap(kRig, R"("kind":"orb",)", R"("kind":"collar","ramp":"a",)"), R"(".x.","xxx")", R"(".x.","xxx","xxx","xxx","xxx")");
+  for (const bool front : {false, true}) {
+    Stage s;
+    std::string error;
+    CHECK(Load(front ? Swap(rig, R"("kind":"sprite",)", R"("kind":"sprite","layer":"front",)") : rig, s.theme, error));
+    CHECK(s.Draw(-1, 10.0));
+    const std::vector<uint8_t> before = s.out;
+    CHECK(s.Draw(-1, 10.25) && s.out != before);
+  }
+}
+
 // 药液的动法读主题：不写和写成默认值一样，写慢了途中就更低，晃动可以关掉
 void TestPour() {
   std::string error;
@@ -81,6 +95,7 @@ void TestPour() {
 }
 
 void RunPixelTests() {
+  TestFire();
   TestPour();
   std::string error;
   Stage s;

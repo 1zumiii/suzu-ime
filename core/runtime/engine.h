@@ -148,6 +148,7 @@ inline int effective_context_chars(int want) { return want > 0 && want < kContex
 
 struct EngineConfig {
     bool identify_model = false;
+    bool hw_accel = false;             // GPU 加速（设置项 suzu_ai/hw_accel）
     std::string model_path;
     std::string vocab_path;
     int n_threads = default_thread_plan().n_threads;
@@ -444,6 +445,7 @@ private:
     std::unordered_map<std::string, double> lattice_word_cache_;
     uint64_t lattice_word_wgen_ = 0;
 
+    std::string gpu_note_;             // 上次写进日志的显卡使用情况，只在工作线程上用
     StandIns english_;                 // 双视角用的英文词中文意思（见 fused_model.h）；只在工作线程上用
 
     // 词图神经束搜索的完整结果快照缓存（受 mu_ 保护；退格或重输同一编码时秒回）

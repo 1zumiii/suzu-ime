@@ -491,15 +491,18 @@ Value FromPackage(const Value& args) {
 Value ToPackage(const Value& args) {
   Value flat = Tidy(args, "flat");
   if (const Value* colors = FindObject(&args, "colors")) {
-    for (const auto& c : colors->object) Set(flat, c.first, c.second);
+    for (const auto& c : colors->object) {
+      const Key* k = FindKey(c.first);  // 只收颜色：别的键没经过整理，混进来会缺配套的键
+      if (k != nullptr && (k->kind == Kind::kColor || k->kind == Kind::kOptionalColor)) Set(flat, c.first, c.second);
+    }
   }
   const Value* names = FindObject(&args, "names");
   auto packed = [&](const Value& v) { return String(StringOf(names, v.string, v.string)); };
   Value mac = Object(), nested = Object();
   for (const Key& k : Keys()) {
-    const Value& v = *flat.Find(k.key);
-    if (k.mac.empty() || (k.sparse && Same(v, k.def))) continue;
-    Set(k.nested ? nested : mac, k.mac, k.kind == Kind::kFile && !v.string.empty() ? packed(v) : v);
+    const Value* v = flat.Find(k.key);  // 没用到的切片，整理时不写它的键
+    if (v == nullptr || k.mac.empty() || (k.sparse && Same(*v, k.def))) continue;
+    Set(k.nested ? nested : mac, k.mac, k.kind == Kind::kFile && !v->string.empty() ? packed(*v) : *v);
   }
   if (!nested.object.empty()) Set(mac, "nodeStyles", std::move(nested));
   Value pieces = Object(), sources = Object(), parts = Object();

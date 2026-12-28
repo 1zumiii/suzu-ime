@@ -92,6 +92,7 @@ public:
     // 取消与进展：解码途中不断给 beats 加一（进展心跳），
     // flag 为 true 时中止本次解码（本次打分或生成以失败返回）。两个指针都可为空，须比本对象活得久
     void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) override;
+    std::string gpu_note() const override { return ctx_ ? ctx_->gpu_note() : std::string(); }
 
     // 组合推理的候选生成：两个模型逐层解码同一棵前缀树，按 wa·lp_a + wb·lp_b 挑选展开的节点，
     // 等价于在加权和上做 generate 的束搜索。words 是组合词表的编号，树的形状只由它决定；to_a、to_b 映射到各自的词表。
