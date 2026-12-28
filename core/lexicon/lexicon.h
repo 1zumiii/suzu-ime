@@ -16,6 +16,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "lexicon/stand_in.h"
 #include "model/vocab.h"
 
 namespace suzu {
@@ -38,7 +39,7 @@ struct LatticeWord {
     uint64_t lexicon_id = 0;  // 产出它的索引代次；编码时核对
     TokenSeq tokens;          // 只由 LexiconSnapshot 经 ModelBinding::encode 填写；文本查询不填
     int32_t weight = 0;
-    bool english = false;     // 英文边：不进模型打分，分数只取 prior
+    bool english = false;     // 英文边：tokens 有替身时按替身打分，没有时不进模型，分数只取 prior
     float prior = 0.f;        // 加在这条边上的先验分（与模型对数概率同一口径）
 };
 
@@ -85,6 +86,7 @@ public:
     // 编码一个词：必须来自同一代索引，每个字都映射到词表内的有效编号。失败返回 false，out 清空
     bool encode(const LatticeWord & w, TokenSeq * out) const;
     bool encode(const Lexicon & lex, uint32_t entry, TokenSeq * out) const;
+    bool encode_text(const std::string & text, TokenSeq * out) const;   // 任意文字；有词表外的字时失败
 
 private:
     friend class Lexicon;
@@ -111,6 +113,8 @@ public:
 
     // 英文词典（雾凇的 en_dicts，每行“词\t编码[\t词频]”）。只收编码全是字母、长度不超过 kEnglishMaxLen 的词
     void load_english(const std::vector<std::string> & files);
+    // 英文词的中文替身（en_gloss.txt），见 stand_in.h
+    bool load_stand_ins(const std::string & path) { return stand_ins_.load(path); }
 
     uint64_t id() const { return id_; }   // 每次成功加载唯一
     // 为一个模型词表建视图（O(字表 + 词条)）。词表须在视图存活期间有效，按 shared_ptr 持有
@@ -222,6 +226,7 @@ private:
 
     static constexpr size_t kEnglishMaxLen = 24;
     std::unordered_map<std::string, std::pair<std::string, int32_t>> en_;
+    StandIns stand_ins_;
 };
 
 // 同一次查询持有的不可变“索引 + 视图”快照。make 核对二者属于同一代，不匹配或视图不可用时返回空指针。
@@ -247,6 +252,9 @@ public:
                           size_t * rejected = nullptr) const;
     TypoLattice typo_lattice(const std::string & input, int max_homophones, int max_abbrev, const Keyboard & kb,
                              const TypoOptions & opt, size_t * rejected = nullptr) const;
+
+    // 这句里的英文都按替身打过分
+    bool latin_scored(const std::string & text) const { return model_ && lex_->stand_ins_.covers_latin(text, *model_); }
 
     int word_weight(const std::string & text) const;
     std::vector<std::string> homophones(const std::string & text, size_t max) const;

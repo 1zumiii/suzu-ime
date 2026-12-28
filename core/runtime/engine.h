@@ -86,6 +86,7 @@ struct MixedResult {
     std::vector<double> scores;
     bool has_plain = false;
     double plain = 0.0;
+    bool latin_scored = false;   // 首选里的英文按中文替身打过分，可与纯中文的分数直接比
 };
 
 // 键盘误触纠错：纠错词图上的分池束搜索（零编辑池与纠错池各自剪枝），零编辑池用主模型上下文，
@@ -475,6 +476,7 @@ private:
     FusedModel * typo_fused_ = nullptr;
     ModelOptions typo_mo_;
     ModelPlan typo_plan_;
+    StandIns english_;                 // 双视角用的英文词中文意思（见 fused_model.h）；只在工作线程上用
     int typo_sched_ = 1;
     bool typo_load_failed_ = false;
     TokenSeq typo_word_ctx_;

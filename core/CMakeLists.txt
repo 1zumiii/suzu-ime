@@ -65,7 +65,7 @@ add_library(suzu_model STATIC
   model/gpu_backend.cpp)
 
 # ---------------------------------------------------------------- 词典索引（候选生成用；只依赖词表）
-add_library(suzu_lexicon STATIC lexicon/lexicon.cpp lexicon/lexicon_sources.cpp lexicon/lexicon_typo.cpp lexicon/lexicon_predict.cpp)
+add_library(suzu_lexicon STATIC lexicon/lexicon.cpp lexicon/lexicon_sources.cpp lexicon/lexicon_typo.cpp lexicon/lexicon_predict.cpp lexicon/stand_in.cpp)
 target_link_libraries(suzu_lexicon PUBLIC suzu_vocab)
 target_include_directories(suzu_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(suzu_model PRIVATE ${SUZU_LLAMA_DIR}/vendor/hash)

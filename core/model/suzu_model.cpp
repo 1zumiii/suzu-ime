@@ -269,10 +269,10 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
         return nullptr;
     }
     if (!self->init_context(nullptr, err)) return nullptr;
+    self->identity_.name = meta(self->model_, "general.name");
+    self->identity_.layers = llama_model_n_layer(self->model_);
+    self->identity_.vocab_size = self->n_vocab_;
     if (file) {
-        self->identity_.name = meta(self->model_, "general.name");
-        self->identity_.layers = llama_model_n_layer(self->model_);
-        self->identity_.vocab_size = self->n_vocab_;
         // Hash the handle used by llama: the path may already refer to a replacement.
         try {
             self->identity_.hash = std::async(std::launch::async, hash_prefix, std::move(file)).share();

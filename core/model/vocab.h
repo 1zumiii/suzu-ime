@@ -29,6 +29,14 @@ public:
     // 上文：句首符 + 最后至多 max_chars 个字。不足 2 个字返回空（与训练时的最短上文一致，不重排）。
     TokenSeq encode_context(const std::string & text, int max_chars) const;
 
+    // 上文的文字 → 编号，不加句首符、不截断。登记过的英文词（见 set_latin_words）逐字母给专用编号，其余同 encode
+    TokenSeq encode_text(const std::string & text) const;
+
+    // 登记上文里要单独认出的英文词（全小写，匹配时不计大小写，整段字母相同才算）。编号从 size() 起，每个字母一个，
+    // 所以长度、截断与缓存的口径都不变；它们只出现在上文里，模型那一层必须先换成自己认识的编号
+    void set_latin_words(const std::vector<std::string> & words);
+    bool is_latin(Token t) const { return t >= (Token)size_ && t < latin_end_; }
+
     // 候选：各字的编号；空串记为一个填充符（与旧核心一致）。
     TokenSeq encode_candidate(const std::string & text) const;
 
@@ -41,7 +49,7 @@ public:
     // 候选与词典里要当作“词表外”的编号：<unk>，以及组合词表里只有部分模型认识的字（见 make_union）。
     // 单个模型的词表只有 <unk> 一项，行为与只比较 kUnkToken 相同
     bool is_unknown(Token t) const {
-        return t == kUnkToken || ((size_t)t < unknown_.size() && unknown_[(size_t)t]);
+        return t == kUnkToken || is_latin(t) || ((size_t)t < unknown_.size() && unknown_[(size_t)t]);
     }
 
     // 两个模型的组合词表（组合推理用）：a 的编号原样保留，b 独有的字接在后面。
@@ -60,6 +68,8 @@ private:
     std::vector<std::string> pieces_;   // 编号 → 字
     std::vector<char> unknown_;         // 组合词表：只有部分模型认识的字（单个模型为空）
     size_t size_ = 0;
+    std::unordered_map<std::string, Token> latin_;   // 英文词 → 首字母的编号
+    Token latin_end_ = 0;
 };
 
 }  // namespace suzu

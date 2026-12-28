@@ -291,6 +291,12 @@ if(SUZU_INPUT_CORE_TESTS)
   add_executable(suzu_prefix_tree_test tests/prefix_tree_test.cpp "${SUZU_REPO_ROOT}/core/model/prefix_tree.cpp")
   target_include_directories(suzu_prefix_tree_test PRIVATE "${SUZU_REPO_ROOT}/core")
   add_test(NAME suzu_prefix_tree_test COMMAND suzu_prefix_tree_test)
+  add_executable(suzu_context_words_test tests/context_words_test.cpp "${SUZU_REPO_ROOT}/core/model/vocab.cpp")
+  target_include_directories(suzu_context_words_test PRIVATE "${SUZU_REPO_ROOT}/core")
+  if(MSVC)
+    target_compile_options(suzu_context_words_test PRIVATE /utf-8)
+  endif()
+  add_test(NAME suzu_context_words_test COMMAND suzu_context_words_test "${CMAKE_CURRENT_BINARY_DIR}")
 
   # 设备同步模块单元测试（ime-201）：配置导出覆盖、词典快照、加密通道、习惯合并与服务状态机
   add_executable(suzu_sync_unit_tests

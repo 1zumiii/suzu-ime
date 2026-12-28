@@ -10,7 +10,7 @@
 namespace suzu {
 
 std::unique_ptr<FusedModel> FusedModel::create(std::shared_ptr<SuzuModel> a, std::shared_ptr<SuzuModel> b,
-                                               bool parallel, std::string * err) {
+                                               bool parallel, std::string * err, const Meanings * meanings) {
     if (!a || !b) {
         if (err) *err = "fusion needs two models";
         return nullptr;
@@ -31,8 +31,38 @@ std::unique_ptr<FusedModel> FusedModel::create(std::shared_ptr<SuzuModel> a, std
     f->identity_.layers = std::max(ia.layers, ib.layers);
     f->identity_.vocab_size = (int)f->vocab_.size();
     f->identity_.hash = ia.hash;
+    if (meanings) f->set_view(*meanings);
     if (parallel) f->helper_ = std::thread([p = f.get()] { p->helper_main(); });
     return f;
+}
+
+void FusedModel::set_view(const Meanings & meanings) {
+    const auto pg200 = [](const SuzuModel & m) { return m.identity().layers == 6 && m.identity().name.rfind("uer-", 0) == 0; };
+    const bool a = pg200(*a_), b = pg200(*b_);
+    if (a == b) return;
+    const Vocab & v = a ? a_->vocab() : b_->vocab();
+    // 按字母序登记：主上下文和纠错上下文各建一个组合，同一个词的编号要一样
+    std::vector<std::pair<std::string, TokenSeq>> words;
+    for (const auto & [word, list] : meanings) {
+        for (const auto & text : list) {
+            TokenSeq t = v.encode(text);
+            // 不长于原词：换过之后上文仍在训练过的位置数以内
+            if (t.empty() || t.size() > word.size() || std::any_of(t.begin(), t.end(), [&](Token x) { return v.is_unknown(x); })) continue;
+            words.emplace_back(word, std::move(t));
+            break;
+        }
+    }
+    std::sort(words.begin(), words.end());
+    std::vector<std::string> keys;
+    View view;
+    for (auto & [word, t] : words) {
+        keys.push_back(word);
+        view.push_back(std::move(t));
+        view.resize(view.size() + word.size() - 1);
+    }
+    vocab_.set_latin_words(keys);
+    ident_a_ = ident_b_ = false;
+    (a ? view_a_ : view_b_) = std::move(view);
 }
 
 FusedModel::~FusedModel() {
@@ -87,11 +117,15 @@ void FusedModel::set_weight_a(double wa) {
     wb_ = 1.0 - wa_;
 }
 
-TokenSeq FusedModel::map_seq(const TokenSeq & t, const std::vector<Token> & m, bool ident) {
+TokenSeq FusedModel::map_seq(const TokenSeq & t, const std::vector<Token> & m, bool ident, const View & view) const {
     if (ident) return t;
     TokenSeq out;
     out.reserve(t.size());
-    for (Token x : t) out.push_back((x >= 0 && (size_t)x < m.size()) ? m[(size_t)x] : kUnkToken);
+    for (Token x : t) {
+        const size_t k = vocab_.is_latin(x) ? (size_t)x - vocab_.size() : view.size();
+        if (k < view.size()) out.insert(out.end(), view[k].begin(), view[k].end());
+        else out.push_back((x >= 0 && (size_t)x < m.size()) ? m[(size_t)x] : kUnkToken);
+    }
     return out;
 }
 

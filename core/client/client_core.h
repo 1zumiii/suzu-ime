@@ -79,6 +79,7 @@ struct MixedReply {
     std::vector<double> scores;
     bool has_plain = false;
     double plain = 0;
+    bool latin_scored = false;
 };
 // 失败时 why 为 down、unsupported（旧守护进程应答 ERR）或守护进程给的原因
 bool mixed(const std::string & ctx, const std::string & input, long long beam, long long max_h, int budget,

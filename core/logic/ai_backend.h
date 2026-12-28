@@ -60,6 +60,7 @@ struct MixedOutcome {
     std::string why;
     std::vector<PathScore> paths;
     std::optional<double> plain;
+    bool latin_scored = false;   // 首选里的英文按中文替身打过分，可与纯中文的分数直接比
 };
 
 // 键盘误触纠错（单处邻键替换）：最好的纠错整句，它的纠错代价与相对精确首选的模型分差

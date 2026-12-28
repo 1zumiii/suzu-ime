@@ -121,6 +121,10 @@ for d in opencc en_dicts; do
     cp -R "$RIME_CONFIG_DIR/$d" "$STAGE_TMP/$d"
   fi
 done
+# 英文词的中文替身（中英混输打分用），放在英文词典旁边
+if [[ -d "$STAGE_TMP/en_dicts" ]]; then
+  cp -p "$REPO_ROOT/shared/en_gloss.txt" "$STAGE_TMP/en_dicts/en_gloss.txt"
+fi
 # 补齐简繁转换 OpenCC 数据（s2t.json + STCharacters/STPhrases.txt）
 if [[ -d "$REPO_ROOT/shared/opencc" ]]; then
   mkdir -p "$STAGE_TMP/opencc"

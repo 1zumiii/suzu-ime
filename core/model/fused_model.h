@@ -6,6 +6,8 @@
 //
 // 打分、整句词图与候选生成都在加权和上做（加权和对每个字可加，词图与生成的束搜索因此直接按融合分展开）。
 // 两个模型的权重文件、上文缓存（KV）与计算状态各自独立；共享的是调度层的队列、结果缓存、词表映射与词典索引。
+// 双视角：上文里的英文两个模型都不认识。组合里恰有一个 PG200 时，它看到的是英文的中文意思，另一个照旧看原文，
+// 不增加推理次数。只对测过的 PG200 启用（2026-12-27 真实选词 2,287 次：83.8% → 85.3%，两边都换则没有收益）。
 // 权重为 0 的模型不在这里：调度层此时只加载另一个模型，走单模型路径。
 #pragma once
 
@@ -15,6 +17,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "model/suzu_model.h"
@@ -24,8 +27,10 @@ namespace suzu {
 class FusedModel : public Scorer {
 public:
     // parallel：两个模型在两个线程上同时算（各自的线程池），否则依次算
+    // meanings：英文词 → 中文意思（en_gloss），供双视角用；为空则两个模型看同样的上文
+    using Meanings = std::unordered_map<std::string, std::vector<std::string>>;
     static std::unique_ptr<FusedModel> create(std::shared_ptr<SuzuModel> a, std::shared_ptr<SuzuModel> b, bool parallel,
-                                              std::string * err);
+                                              std::string * err, const Meanings * meanings = nullptr);
     ~FusedModel() override;
 
     // 模型 a 的权重（0 < wa < 1，b 为 1 − wa）。只在工作线程上、两次操作之间调用
@@ -57,9 +62,12 @@ public:
 
 private:
     FusedModel() = default;
-    TokenSeq to_a(const TokenSeq & t) const { return map_seq(t, map_a_, ident_a_); }
-    TokenSeq to_b(const TokenSeq & t) const { return map_seq(t, map_b_, ident_b_); }
-    static TokenSeq map_seq(const TokenSeq & t, const std::vector<Token> & m, bool ident);
+    TokenSeq to_a(const TokenSeq & t) const { return map_seq(t, map_a_, ident_a_, view_a_); }
+    TokenSeq to_b(const TokenSeq & t) const { return map_seq(t, map_b_, ident_b_, view_b_); }
+    // view：英文词专用编号 − 词表大小 → 换成的编号（首字母带整个词的意思，其余字母为空）；空表按 <unk>
+    using View = std::vector<TokenSeq>;
+    TokenSeq map_seq(const TokenSeq & t, const std::vector<Token> & m, bool ident, const View & view) const;
+    void set_view(const Meanings & meanings);
     std::vector<TokenSeq> to_a(const std::vector<TokenSeq> & v) const;
     std::vector<TokenSeq> to_b(const std::vector<TokenSeq> & v) const;
     // 两个模型各算一份：并行时 fb 交给常驻的辅助线程，fa 在当前线程上算，两者都完成才返回
@@ -70,6 +78,7 @@ private:
     std::shared_ptr<SuzuModel> a_, b_;
     Vocab vocab_;
     std::vector<Token> map_a_, map_b_;
+    View view_a_, view_b_;
     bool ident_a_ = false, ident_b_ = false;   // 映射是恒等的（同一份词表），省掉复制
     double wa_ = 0.5, wb_ = 0.5;
     ModelIdentity identity_;

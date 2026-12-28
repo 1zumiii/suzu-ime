@@ -35,6 +35,7 @@ struct FilterConfig {
     bool mixed_ambiguous = false;   // 高歧义英文识别（设置项，默认关）：wozaixiebug 这类能整串切成全拼的输入也走小写混输
     double mixed_lower_show = 1;
     double mixed_lower_first = 8;
+    double mixed_scored_show = -2;  // 英文按替身打过分时：高过中文首选就排第一，低得不超过这么多时排第二
     bool mixed_lower_base = true;   // 小写混输的基线取 max(词图纯中文分, 中文首选的模型分)
     bool mixed_debug = false;
     // 键盘误触纠错：纠错整句的模型分差 / 纠错代价 >= typo_threshold 时显示，>= typo_first 时排到首位

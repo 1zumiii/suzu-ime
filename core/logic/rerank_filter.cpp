@@ -209,6 +209,7 @@ struct RerankFilter::Impl {
     bool gen_off = false;
     shuangpin::InputView sp;   // 双拼方案与这一键还原成的全拼；全拼时为空
     std::vector<Cand> latin;    // 词图里认出英文、排在最前的整句：哪一段是英文听它的，模型只挑两边的汉字
+    bool latin_yields = false;  // 英文按替身打过分，比不过中文首选：上面这些让出首位
     bool pinned_head = false;   // 最前面有置顶候选：重排后的首位不是最终首位，不挂模型标记
     const std::chrono::steady_clock::time_point t_start = std::chrono::steady_clock::now();
     double ms_since(std::chrono::steady_clock::time_point t) const {
@@ -673,6 +674,20 @@ struct RerankFilter::Impl {
     }
 
     // ------------------------------------------------ 中英混输
+    // 整段中文首选的模型分：重排已经打过就直接用，没有时补打一次；上文不足打不了分时用认简拼的词图最好分
+    std::optional<double> whole_zh_score(const std::string & zh, const std::string & input, const std::string & context, int beam) {
+        if (st.rerank && st.rerank->score_input == input) {
+            const auto it = st.rerank->scores.find(zh);
+            if (it != st.rerank->scores.end()) return it->second;
+        }
+        const ScoreOutcome o = llm->score(context, {zh, "的"}, false);   // 至少两个候选才打分
+        const auto it = o.scores.find(zh);
+        if (o.ok && it != o.scores.end()) return it->second;
+        if (!llm->has_lattice()) return std::nullopt;
+        const auto ll = llm->lattice(context, input, beam, cfg.lattice_homophones, cfg.mixed_budget_ms, std::max(cfg.lattice_abbrev, 3));
+        return ll && !ll->empty() ? std::optional<double>(ll->front().s) : std::nullopt;
+    }
+
     std::optional<std::vector<Cand>> mixed_insert(const std::vector<Cand> & all, const std::string & input,
                                                   bool lower_only) {
         if (!(cfg.mixed && llm && llm->has_mixed() && (!all.empty() || !latin.empty()))) return std::nullopt;
@@ -687,7 +702,8 @@ struct RerankFilter::Impl {
         if (beam <= 0) beam = llm->is_daemon() ? 1 : 2;
         MixedOptions opts = cfg.mixed_opts;
         opts.lower = cfg.mixed_lower;
-        opts.lower_ambiguous = cfg.mixed_lower && cfg.mixed_ambiguous;
+        // 引擎已经把一段看作英文排在前面时，一定要算出它的分来和中文比，不看这项设置
+        opts.lower_ambiguous = cfg.mixed_lower && (cfg.mixed_ambiguous || !latin.empty());
         MixedOutcome r = llm->mixed(context, input, beam, cfg.lattice_homophones, cfg.mixed_budget_ms, opts, cfg.mixed_async);
         if (!r.ok || r.paths.empty()) {
             dbg("mixed: no result " + r.why);
@@ -701,7 +717,11 @@ struct RerankFilter::Impl {
         const bool agreed = !latin.empty() && same_latin(best.w, latin.front().text);
         if (all.empty() && !agreed) return std::nullopt;
         if (lower_only) {
-            if (!has_alpha(best.w)) return std::nullopt;
+            const auto zh = std::find_if(all.begin(), all.end(), [&](const Cand & c) { return c.end == input.size() && !has_alpha(c.text); });
+            if (!has_alpha(best.w)) {   // 同一张词图里纯中文赢了英文
+                latin_yields = zh != all.end();
+                return std::nullopt;
+            }
             text = mixed_spaces(best.w);
             // 基线：词图的纯中文路径认不出 Rime 能容错的拼写（zhon），这时用实际展示的中文首选的模型分
             std::optional<double> base = r.plain;
@@ -721,8 +741,16 @@ struct RerankFilter::Impl {
                     break;
                 }
             }
+            if (r.latin_scored && zh != all.end()) {
+                const auto s = whole_zh_score(zh->text, input, context, beam);
+                if (s && (!base || *s > *base)) base = s;
+            }
             margin = base ? best.s - *base : kInf;
-            if (agreed) pos = 1;
+            if (r.latin_scored && margin != kInf) {   // 同一把尺子量出来的分：谁高谁在前
+                latin_yields = margin <= 0;
+                if (margin < cfg.mixed_scored_show && !agreed) return std::nullopt;
+                pos = latin_yields ? 2 : 1;
+            } else if (agreed) pos = 1;
             else if (margin == kInf) pos = 2;
             else if (margin >= cfg.mixed_lower_first) pos = zh_unscored || !latin.empty() ? 2 : 1;
             else if (margin >= cfg.mixed_lower_show) pos = 2;
@@ -1312,6 +1340,8 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     cap = keep_demoted(std::move(cap), native);
     const Yielded yielded = yield_top(cap, host_.input(), cfg.badge, st_, !host_.get_option("suzu_corr_off"));
     const std::string lead = cap.empty() ? "" : cap[0].text;
+    if (im.latin_yields && !cap.empty())
+        for (auto & m : mapped) if (m.anchor.empty() && !m.head && latin_sentence(m.c)) m.anchor = lead;
     if (!mapped.empty()) { cap = place_mapped(std::move(cap), mapped); SUZU_EX(ex_step(ex_, "mapped", cap)); }
     input_now_ = host_.input();
     long_seen_ = 0;

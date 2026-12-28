@@ -80,6 +80,12 @@ bool ModelBinding::encode(const Lexicon & lex, uint32_t entry, TokenSeq * out) c
     return encode_chars(e.tok, e.n, out);
 }
 
+bool ModelBinding::encode_text(const std::string & text, TokenSeq * out) const {
+    *out = vocab_->encode(text);
+    for (Token t : *out) if (t <= kBosToken || vocab_->is_unknown(t)) return false;
+    return !out->empty();
+}
+
 std::shared_ptr<const ModelBinding> Lexicon::bind(std::shared_ptr<const Vocab> vocab) const {
     if (!vocab || id_ == 0) return nullptr;
     std::shared_ptr<ModelBinding> b(new ModelBinding());
@@ -1074,11 +1080,14 @@ Lattice LexiconSnapshot::mixed_lattice(const std::string & input, int max_homoph
     if (rejected) *rejected = 0;
     Lattice lat = lex_->build_mixed_lattice(input, max_homophones, max_abbrev, opt, model_.get());
     if (!model_) return lat;
+    // 带大写的本来就是要打英文，仍按固定分；全小写的才要和拼音读法比，按替身交给模型
+    const bool lower = std::none_of(input.begin(), input.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
     for (auto & spans : lat)
         for (auto & sp : spans) {
             std::vector<LatticeWord> kept;
             kept.reserve(sp.words.size());
             for (auto & w : sp.words) {
+                if (w.english && lower && lex_->stand_ins_.expand(w, *model_, &kept)) continue;
                 if (w.english || model_->encode(w, &w.tokens)) kept.push_back(std::move(w));
                 else if (rejected) (*rejected)++;
             }

@@ -87,8 +87,41 @@ TokenSeq Vocab::encode(const std::string & text) const {
     return out;
 }
 
+void Vocab::set_latin_words(const std::vector<std::string> & words) {
+    latin_.clear();
+    latin_end_ = (Token)size_;
+    for (const auto & w : words)
+        if (!w.empty() && latin_.emplace(w, latin_end_).second) latin_end_ += (Token)w.size();
+}
+
+TokenSeq Vocab::encode_text(const std::string & text) const {
+    if (latin_.empty()) return encode(text);
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    TokenSeq out;
+    for (size_t i = 0; i < text.size();) {
+        size_t j = i;
+        if (!letter(text[i])) {
+            while (j < text.size() && !letter(text[j])) j++;
+            const TokenSeq t = encode(text.substr(i, j - i));
+            out.insert(out.end(), t.begin(), t.end());
+        } else {
+            std::string key;
+            for (; j < text.size() && letter(text[j]); j++) key += (char)(text[j] | 0x20);
+            const auto it = latin_.find(key);
+            if (it == latin_.end()) {
+                const TokenSeq t = encode(text.substr(i, j - i));
+                out.insert(out.end(), t.begin(), t.end());
+            } else {
+                for (size_t k = 0; k < key.size(); k++) out.push_back(it->second + (Token)k);
+            }
+        }
+        i = j;
+    }
+    return out;
+}
+
 TokenSeq Vocab::encode_context(const std::string & text, int max_chars) const {
-    TokenSeq ids = encode(text);
+    TokenSeq ids = encode_text(text);
     if (ids.size() < 2) return {};
     if (max_chars > 0 && (int)ids.size() > max_chars) ids.erase(ids.begin(), ids.end() - max_chars);
     ids.insert(ids.begin(), kBosToken);

@@ -452,6 +452,7 @@ bool mixed(const std::string & ctx, const std::string & input, long long beam, l
         out->texts.push_back(rep[i]);
         out->scores.push_back(atof(rep[i + 1].c_str()));
     }
+    out->latin_scored = rep.size() % 2 == 1 && rep.back() == "S";
     if (rep[1] != "-") {
         out->has_plain = true;
         out->plain = atof(rep[1].c_str());

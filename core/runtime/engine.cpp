@@ -690,7 +690,7 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
             longest = std::max(longest, n);
         }
         if (longest >= kNoContextMinChars) {
-            job->ctx = vocab->encode(context);
+            job->ctx = vocab->encode_text(context);
             job->ctx.insert(job->ctx.begin(), kBosToken);
         }
     }
@@ -936,6 +936,10 @@ MixedResult Engine::mixed_decode(const std::string & context, const std::string 
         out.scores = std::move(m.scores);
         out.has_plain = has_plain;
         out.plain = plain;
+        std::shared_ptr<const LexiconSnapshot> lex;
+        { std::lock_guard<std::mutex> lk(mu_); lex = lexicon_; }
+        const bool upper = std::any_of(input.begin(), input.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+        out.latin_scored = !upper && lex && !out.texts.empty() && lex->latin_scored(out.texts[0]);
     }
     const WaitOutcome wo = (policy == WaitPolicy::AsyncRefresh && out.status == ScoreStatus::Timeout)
                                ? WaitOutcome::Deferred
@@ -993,7 +997,7 @@ LatticeResult Engine::lattice_decode_impl(const std::string & context, const std
     if (!lex || !vocab) { res.status = ScoreStatus::NoLexicon; return res; }
     const std::string lex_key = lex->cache_key();
 
-    TokenSeq ctx = vocab->encode(context);
+    TokenSeq ctx = vocab->encode_text(context);
     if (chars > 0 && (int)ctx.size() > chars) ctx.erase(ctx.begin(), ctx.end() - chars);
     ctx.insert(ctx.begin(), kBosToken);
 
@@ -1682,7 +1686,7 @@ void Engine::start_gpu_warmup(const EngineConfig & cfg, const ModelPlan & plan, 
             std::shared_ptr<Scorer> m;
             FusedModel * fm = nullptr;
             if (plan.fused) {
-                std::unique_ptr<FusedModel> f = FusedModel::create(ma, mb, cfg.fusion_schedule != 0, &err);
+                std::unique_ptr<FusedModel> f = FusedModel::create(ma, mb, cfg.fusion_schedule != 0, &err, &english_.entries());
                 if (f) {
                     f->set_weight_a(cfg.weight_a);
                     fm = f.get();
@@ -1825,6 +1829,9 @@ void Engine::do_load(const EngineConfig & cfg) {
     typo_mo_.compact_prefix_max = 31;
     typo_mo_.identify_model = false;   // 状态页只用主模型的身份，避免再次读取整份权重计算哈希
     typo_plan_ = plan;
+    english_ = StandIns();
+    if (plan.fused && !cfg.lexicon_dir.empty())
+        english_.load((std::filesystem::path(cfg.lexicon_dir).parent_path() / "en_dicts" / "en_gloss.txt").string());
     typo_sched_ = cfg.fusion_schedule;
     typo_load_failed_ = false;
 
@@ -1933,7 +1940,7 @@ void Engine::do_load(const EngineConfig & cfg) {
     FusedModel * fm = nullptr;
     if (ma && (!plan.fused || mb)) {
         if (plan.fused) {
-            std::unique_ptr<FusedModel> f = FusedModel::create(ma, mb, cfg.fusion_schedule != 0, &err);
+            std::unique_ptr<FusedModel> f = FusedModel::create(ma, mb, cfg.fusion_schedule != 0, &err, &english_.entries());
             if (f) {
                 f->set_weight_a(cfg.weight_a);
                 fm = f.get();
@@ -2107,6 +2114,7 @@ void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
             // 中英混输用的英文词典：在词库目录旁边的 en_dicts/（与 cn_dicts 同为雾凇方案的一部分）
             const std::filesystem::path en = std::filesystem::path(cfg.lexicon_dir).parent_path() / "en_dicts";
             lex->load_english({(en / "en.dict.yaml").string(), (en / "en_ext.dict.yaml").string()});
+            lex->load_stand_ins((en / "en_gloss.txt").string());
         }
         if (!ok) {
             std::lock_guard<std::mutex> lk(mu_);
@@ -2450,7 +2458,7 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
                     if (span.words.empty()) continue;
                     Work w{&st, &span, prefix, std::vector<double>(span.words.size(), 0.0), {}, {}, {}};
                     for (size_t i = 0; i < span.words.size(); i++) {
-                        if (span.words[i].english) continue;   // 英文边不进模型
+                        if (span.words[i].tokens.empty()) continue;   // 没有替身的英文边不进模型
                         std::string wk = make_word_key(prefix, span.words[i].tokens);
                         auto it = lattice_word_cache_.find(wk);
                         if (it != lattice_word_cache_.end()) {
@@ -2515,7 +2523,7 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
                     const LatticeWord & lw = w.span->words[i];
                     BeamState nxt;
                     nxt.tokens = st.tokens;
-                    if (!lw.english) {
+                    if (!lw.tokens.empty()) {
                         nxt.tokens.insert(nxt.tokens.end(), lw.tokens.begin(), lw.tokens.end());
                     } else if (job->ctx_mode == 0) {
                         nxt.tokens.assign(1, kBosToken);
@@ -2525,7 +2533,7 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
                         nxt.tokens.push_back(kUnkToken);
                     }
                     nxt.text = st.text + lw.text;
-                    nxt.score = st.score + (lw.english ? 0.0 : w.wscores[i]) + (double)lw.prior;
+                    nxt.score = st.score + w.wscores[i] + (double)lw.prior;
                     dst_beam.push_back(std::move(nxt));
                 }
             }
@@ -2634,7 +2642,7 @@ bool Engine::ensure_typo_model() {
     FusedModel * fm = nullptr;
     if (ma && (!typo_plan_.fused || mb)) {
         if (typo_plan_.fused) {
-            std::unique_ptr<FusedModel> f = FusedModel::create(ma, mb, typo_sched_ != 0, &err);
+            std::unique_ptr<FusedModel> f = FusedModel::create(ma, mb, typo_sched_ != 0, &err, &english_.entries());
             if (f) {
                 f->set_weight_a(fused_ ? fused_->weight_a() : 0.5);
                 fm = f.get();
@@ -2702,7 +2710,7 @@ TypoResult Engine::typo_decode(const std::string & context, const std::string & 
     chars = effective_context_chars(cfg_.context_chars);
     lk.unlock();
     if (!lex || !vocab) return finish(ScoreStatus::NoLexicon);
-    TokenSeq ctx = vocab->encode(context);
+    TokenSeq ctx = vocab->encode_text(context);
     if (chars > 0 && (int)ctx.size() > chars) ctx.erase(ctx.begin(), ctx.end() - chars);
     ctx.insert(ctx.begin(), kBosToken);
 

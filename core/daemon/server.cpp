@@ -173,6 +173,7 @@ struct Worker {
             out.push_back(r.texts[i]);
             out.push_back(buf);
         }
+        if (r.latin_scored) out.push_back("S");   // 末尾单独一段：英文按替身打过分。旧客户端两段两段地读，会略过它
         return out;
     }
 

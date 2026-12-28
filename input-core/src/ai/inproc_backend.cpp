@@ -183,6 +183,7 @@ public:
         o.ok = true;
         o.paths = paths_of(r.texts, r.scores);
         if (r.has_plain) o.plain = r.plain;
+        o.latin_scored = r.latin_scored;
         return o;
     }
 

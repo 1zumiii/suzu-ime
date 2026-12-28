@@ -208,6 +208,11 @@ if ($RimeConfigDir) {
     $srcD = Join-Path $RimeConfigDir $d
     if (Test-Path $srcD) { Copy-Item -Path $srcD -Destination (Join-Path $shareDir $d) -Recurse -Force }
   }
+  # 英文词的中文替身（中英混输打分用），放在英文词典旁边
+  $enDicts = Join-Path $shareDir "en_dicts"
+  if (Test-Path -LiteralPath $enDicts) {
+    Copy-Item -LiteralPath (Join-Path $repoRoot "shared\en_gloss.txt") -Destination (Join-Path $enDicts "en_gloss.txt") -Force
+  }
   # 随包自带的 OpenCC 简繁转换数据（s2t.json + STCharacters/STPhrases.txt），
   # 补齐 rime-suzu/opencc 只带 emoji 词表导致 Windows 简繁切换找不到 s2t.json 的缺失
   $bundledOpencc = Join-Path $repoRoot "shared\opencc"

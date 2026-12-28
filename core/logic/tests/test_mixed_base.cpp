@@ -26,7 +26,7 @@ std::vector<std::string> run(const std::string & input, const std::vector<Cand> 
                              const std::map<std::string, double> & scores, const std::string & mixed_text,
                              double mixed_score, std::optional<double> plain, bool use_base,
                              const char * ambiguous = nullptr, std::vector<MixedOptions> * seen = nullptr,
-                             const char * score_fail = nullptr) {
+                             const char * score_fail = nullptr, bool latin_scored = false) {
     t::FakeHost host;
     host.ud = "/nonexistent/suzu-mixed-base";
     host.cfg.v["translator/dictionary"] = "suzu";
@@ -47,6 +47,7 @@ std::vector<std::string> run(const std::string & input, const std::vector<Cand> 
     m.ok = true;
     m.paths.push_back({mixed_text, mixed_score});
     m.plain = plain;
+    m.latin_scored = latin_scored;
     ai.mix = m;
     shared().filter_cache.reset();
     shared().cand_cap.reset();
@@ -160,4 +161,34 @@ TCASE("mixed_mode_setting") {
     CHECK(upper.mixed && !upper.mixed_lower);
     auto both = load("2", "false");
     CHECK(both.mixed && both.mixed_lower);
+}
+
+TCASE("mixed_latin_scored") {
+    // 英文按中文替身打过分：引擎把“开户 ill”排在最前，模型分比不过整段中文首选时让到第二
+    Cand en = sent("开户 ill", 8);
+    en.base = BaseScore{};
+    const std::vector<Cand> native = {en, sent("开回来了", 8), sent("开回来", 8)};
+    const std::map<std::string, double> zs = {{"开回来了", -12.7}, {"开回来", -15}};
+    auto zh = run("kaihuill", native, zs, "开户ill", -24.8, std::nullopt, true, nullptr, nullptr, nullptr, true);
+    CHECK(zh.size() >= 2 && zh[0] == "开回来了" && zh[1] == "开户 ill");
+
+    // 英文说得通时照样排第一，只出现一次
+    auto lat = run("kaihuill", native, zs, "开户ill", -9, std::nullopt, true, nullptr, nullptr, nullptr, true);
+    CHECK(lat.size() >= 2 && lat[0] == "开户 ill" && lat[1] == "开回来了");
+
+    // 词典没收录、仍是固定分的英文：照旧听引擎的
+    auto fixed = run("kaihuill", native, zs, "开户ill", -24.8, std::nullopt, true);
+    CHECK(!fixed.empty() && fixed[0] == "开户 ill");
+
+    // 词图里最好的整句就是纯中文：英文同样让到第二
+    auto pure = run("kaihuill", native, zs, "开回来了", -12.7, std::nullopt, true);
+    CHECK(pure.size() >= 2 && pure[0] == "开回来了" && pure[1] == "开户 ill");
+
+    // 引擎没认出英文、只有模型给出：分数高就排第一，差得远不显示
+    const std::vector<Cand> only = {sent("我在写不过", 11), sent("我在", 5)};
+    const std::map<std::string, double> os = {{"我在写不过", -24}, {"我在", -6}};
+    auto up = run("wozaixiebug", only, os, "我在写bug", -18, -24, true, "true", nullptr, nullptr, true);
+    CHECK(!up.empty() && up[0] == "我在写 bug");
+    auto hide = run("wozaixiebug", only, os, "我在写bug", -30, -24, true, "true", nullptr, nullptr, true);
+    CHECK(!has(hide, "我在写 bug"));
 }

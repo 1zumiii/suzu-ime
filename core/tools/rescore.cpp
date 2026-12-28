@@ -1,9 +1,11 @@
 // 只用模型给候选打分（tools/corpus_report.py --rescore 的辅助程序）。
 // 从标准输入逐行读“上文<Tab>词|词…”，向标准输出逐行写“分|分…”（与输入同序）；上文不足 2 个字等不能打分时写 skip。
 // 不写任何文件（日志也不写）。
-// 用法：suzu_rescore <suzu.gguf> <suzu.vocab.txt>
+// 用法：suzu_rescore <suzu.gguf> <suzu.vocab.txt> [<模型 B> <词表 B> <A 的权重> [<词典目录 cn_dicts>]]
+// 给出模型 B 时按组合推理打分；给出词典目录时启用上文英文的双视角
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <string>
@@ -22,6 +24,12 @@ int main(int argc, char ** argv) {
     suzu::EngineConfig cfg = e.config();
     cfg.model_path = argv[1];
     cfg.vocab_path = argv[2];
+    if (argc >= 6) {
+        cfg.model_b_path = argv[3];
+        cfg.vocab_b_path = argv[4];
+        cfg.weight_a = std::atof(argv[5]);
+        if (argc >= 7) cfg.lexicon_dir = argv[6];
+    }
     e.set_config(cfg);
 
     auto t0 = std::chrono::steady_clock::now();

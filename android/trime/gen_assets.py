@@ -264,6 +264,9 @@ def main():
     clean_shared(shared)
     copy_config(a.rime_suzu, shared)
     shutil.copytree(os.path.join(repo, "shared", "opencc"), os.path.join(shared, "opencc"))
+    # 英文词的中文替身（中英混输打分用），放在英文词典旁边
+    if os.path.isdir(os.path.join(shared, "en_dicts")):
+        shutil.copy2(os.path.join(repo, "shared", "en_gloss.txt"), os.path.join(shared, "en_dicts", "en_gloss.txt"))
     keep_lunar_only(shared)
     n_native = make_suzu(a.rime_suzu, shared, labels[a.pack])
     if not os.path.isfile(os.path.join(shared, "lua", "lunar.db")):
