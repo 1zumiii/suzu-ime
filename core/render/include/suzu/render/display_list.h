@@ -58,7 +58,9 @@ struct DrawCommand {
   uint32_t material_id = 0;  // 0 = 纯色 color；非 0 指向 DisplayList::materials
   float opacity = 1.0f;      // 图层与元素叠加后的透明度 [0, 1]
   RectF rect{};
-  float radius = 0.0f;
+  float radius = 0.0f;       // 四个角不同时是最大的那个
+  Corners corners{};         // split 时才有值
+  bool split = false;
   float stroke_width = 0.0f;
   Rgba color{};
   // 文字 / 徽标指令参数
@@ -75,6 +77,9 @@ struct DrawCommand {
   bool flip_x = false;
   bool pixelated = false;
   float shadow_sigma = 0.0f;
+
+  void SetCorners(const Corners& c) noexcept { corners = c, radius = Largest(c), split = Uneven(c); }
+  Corners AllCorners() const noexcept { return split ? corners : EvenCorners(radius); }
 };
 
 struct DisplayList {

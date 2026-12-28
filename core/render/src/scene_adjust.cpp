@@ -30,6 +30,8 @@ void Recolor(SurfaceMaterial& m, const Rgba& from, const Rgba& to, float opacity
   m.gradient = m.gradient && keep_gradient;
   // 另一端没有单独写发光时，跟着这一端
   if (m.emission_end.r == glow.r && m.emission_end.g == glow.g && m.emission_end.b == glow.b) m.emission_end = m.emission;
+  if (!m.gradient) m.stops = 0;
+  m.stop_base[0] = m.base, m.stop_glow[0] = m.emission;
 }
 
 }  // namespace
@@ -52,8 +54,9 @@ void SceneTheme::Adjust(const SceneAdjust& a) {
   for (SceneThemeLight& l : lights) {
     l.color = LinearColor{l.color.r * a.light, l.color.g * a.light, l.color.b * a.light};
   }
-  for (SceneSlot* s : {&panel, &header, &item, &selected, &base}) {
+  for (SceneSlot* s : {&panel, &header, &item, &selected, &base, &pager}) {
     s->elevation *= a.shadow;
+    s->shadow.opacity = std::min(1.0f, s->shadow.opacity * a.shadow);
     s->outline_speed *= a.speed;
   }
   contact = std::min(1.0f, contact * a.shadow);

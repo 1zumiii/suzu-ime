@@ -390,11 +390,13 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
                            ? std::clamp(ap.scroll_x * s, 0.0f, std::max(0.0f, list_.rows_w - list_.viewport.Width()))
                            : 0.0f;
   const float half_short = std::min(panel_w, panel_h) * 0.5f;
-  // 经典模板照搬 Windows 现役规则（0–16 pt，仅受面板短边一半限制）；
+  // 经典模板照搬 Windows 现役规则（仅受面板短边一半限制）；
   // 胶囊模板在单行横排下全圆角，竖排/多行时限制为单行高度的 55% 以防跑道形裁切内容。
   const float radius = pill_requested
                            ? (single_row_pill ? half_short : std::min(half_short, single_line_h * 0.55f))
-                           : std::min(std::clamp(ap.corner_radius, 0.0f, 16.0f) * s * corner_scale, half_short);
+                           : std::min(std::clamp(ap.corner_radius, 0.0f, kMostCorner) * s * corner_scale, half_short);
+
+  const Corners panel_corners = ResolveCorners(ap.corners, radius, s, half_short);
 
   // 3. 阴影层（MinimalInline 模板默认无外框阴影）
   if (!minimal_inline && l_backdrop.visible &&
@@ -423,7 +425,8 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     bg.material_id = panel_material_id;
     bg.opacity = minimal_inline ? (l_panel.opacity * 0.85f) : l_panel.opacity;
     bg.rect = RectF{ox, oy, ox + panel_w, oy + panel_h};
-    bg.radius = minimal_inline ? std::min(radius, 4.0f * s) : radius;
+    if (minimal_inline) bg.radius = std::min(radius, 4.0f * s);
+    else bg.SetCorners(panel_corners);
     bg.color = ap.palette.bg;
     list_.commands.push_back(bg);
   }
@@ -487,21 +490,22 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       return rect;
     };
     // 选中框和未选中的卡片用同一个圆角，换选时外形不变
-    auto cell_radius = [&](const RectF& rect) {
-      return std::min(ap.hl_corner_radius >= 0.0f ? ap.hl_corner_radius * s : radius, rect.Height() * 0.5f);
+    auto cell_corners = [&](const RectF& rect) {
+      const float most = rect.Height() * 0.5f;
+      return ResolveCorners(ap.hl_corners, std::min(ap.hl_corner_radius >= 0.0f ? ap.hl_corner_radius * s : radius, most), s, most);
     };
     // CardGrid 模板：未选中候选也绘制独立卡片底板与轻描边
     const RectF card_rect = clip(RectF{std::round(ox + cell_x), std::round(oy + cell_y - hl_pad_y),
                                        std::round(ox + cell_x + cell_w), std::round(oy + cell_y + cell_h + hl_pad_y)});
-    if (card_grid && !r.selected && l_hl.visible && card_rect.Width() >= 2.0f) {
-      const float card_r = cell_radius(card_rect);
+    if (card_grid && (!r.selected || !ap.show_highlight) && l_hl.visible && card_rect.Width() >= 2.0f) {
+      const Corners card_r = cell_corners(card_rect);
       DrawCommand cf{};
       cf.kind = DrawOpKind::kFillRoundedRect;
       cf.layer = RenderLayer::kHighlight;
       cf.blend = l_hl.blend;
       cf.opacity = l_hl.opacity * 0.10f;
       cf.rect = card_rect;
-      cf.radius = card_r;
+      cf.SetCorners(card_r);
       cf.color = ap.palette.text;
       list_.commands.push_back(cf);
 
@@ -512,7 +516,9 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       cs.opacity = l_hl.opacity * 0.22f;
       cs.rect = RectF{card_rect.left + 0.5f, card_rect.top + 0.5f,
                       card_rect.right - 0.5f, card_rect.bottom - 0.5f};
-      cs.radius = std::max(0.0f, card_r - 0.5f);
+      Corners line = card_r;
+      for (float& c : line) c = std::max(0.0f, c - 0.5f);
+      cs.SetCorners(line);
       cs.stroke_width = 1.0f;
       cs.color = ap.palette.text;
       list_.commands.push_back(cs);
@@ -526,8 +532,8 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
         hl_rect.top += inset;
         hl_rect.bottom -= inset;
       }
-      const float hl_r = cell_radius(hl_rect);
-      if (ap.highlight_shadow && !minimal_inline) {
+      const Corners hl_r = cell_corners(hl_rect);
+      if (ap.highlight_shadow && ap.show_highlight && !minimal_inline) {
         DrawCommand hsh{};
         hsh.kind = DrawOpKind::kDrawShadow;
         hsh.layer = RenderLayer::kHighlight;
@@ -538,7 +544,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
                          hl_rect.top - sp + std::round(ap.hl_shadow.offset_y * s),
                          hl_rect.right + sp + std::round(ap.hl_shadow.offset_x * s),
                          hl_rect.bottom + sp + std::round(ap.hl_shadow.offset_y * s)};
-        hsh.radius = hl_r + sp;
+        hsh.radius = Largest(hl_r) + sp;
         hsh.shadow_sigma = ap.hl_shadow.radius * s;
         hsh.color = ap.hl_shadow.color;
         list_.commands.push_back(hsh);
@@ -557,10 +563,11 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
         hl.radius = bar_h * 0.5f;
       } else {
         hl.rect = hl_rect;
-        hl.radius = hl_r;
+        hl.SetCorners(hl_r);
       }
       hl.color = ap.palette.hl_bg;
       hl.selected = true;
+      if (!ap.show_highlight) hl.opacity = 0.0f;   // 位置还要留给点选
       list_.commands.push_back(hl);
     }
 

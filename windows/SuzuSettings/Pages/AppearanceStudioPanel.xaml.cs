@@ -26,9 +26,11 @@ public sealed partial class AppearanceStudioPanel : UserControl
     public void Attach(AppearanceViewModel? viewModel)
     {
         ViewModel = viewModel;
+        if (viewModel != null) viewModel.PickImage = AppearanceDecorForm.PickImageAsync;
         Bindings.Update();
         Themes.Attach(viewModel);
         if (viewModel != null) viewModel.PropertyChanged += OnViewModelChanged;
+        ShowSelection();
     }
 
     public void Detach()
@@ -41,8 +43,43 @@ public sealed partial class AppearanceStudioPanel : UserControl
     /// <summary>在画布上点选后，把对应的一行滚到看得见的地方。</summary>
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is not (nameof(AppearanceViewModel.SelectedChildIndex) or nameof(AppearanceViewModel.SelectedParts))) return;
+        ShowSelection();
         if (e.PropertyName == nameof(AppearanceViewModel.SelectedChildIndex) && ViewModel is { SelectedChildIndex: >= 0 } vm)
             ChildList.ScrollIntoView(vm.GroupItems[vm.SelectedChildIndex]);
+    }
+
+    /// <summary>正在互相同步选中的行，这时列表报来的变化不是用户点的。</summary>
+    private bool _syncing;
+
+    /// <summary>让图层列表亮着的行和视图模型一致。</summary>
+    private void ShowSelection()
+    {
+        if (_syncing || ViewModel is not { } vm) return;
+        List<StructureItem> want = vm.GroupItems.Where(i => !i.IsDivider && (i.Target == vm.Selected || vm.SelectedParts.Contains(i.Part))).ToList();
+        if (want.Count == ChildList.SelectedItems.Count && want.All(ChildList.SelectedItems.Contains)) return;
+        _syncing = true;
+        try
+        {
+            ChildList.SelectedItems.Clear();
+            foreach (StructureItem item in want) ChildList.SelectedItems.Add(item);
+        }
+        finally { _syncing = false; }
+    }
+
+    /// <summary>单击选一个，按住 Shift 选一段，按住 Ctrl 逐个加减。</summary>
+    private void Layer_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncing || ViewModel is not { } vm) return;
+        List<StructureItem> rows = ChildList.SelectedItems.OfType<StructureItem>().Where(i => !i.IsDivider).ToList();
+        if (rows.Count > 0)
+        {
+            StructureItem latest = e.AddedItems.OfType<StructureItem>().LastOrDefault(i => !i.IsDivider) ?? rows[^1];
+            _syncing = true;
+            try { vm.SelectLayers(rows.Select(i => i.Target), latest.Target); }
+            finally { _syncing = false; }
+        }
+        DispatcherQueue.TryEnqueue(ShowSelection);   // 列表报完这次变化才能再改它
     }
 
     private void Tab_Checked(object sender, RoutedEventArgs e)
@@ -65,13 +102,13 @@ public sealed partial class AppearanceStudioPanel : UserControl
         if (e.ClickedItem is StructureItem item) ViewModel?.Select(item.Target);
     }
 
-    /// <summary>右键（或菜单键）先选中这一行，再弹出它的菜单。</summary>
+    /// <summary>右键（或菜单键）先选中这一行，再弹出它的菜单；它在选中的几行里时，菜单对这几行都有效。</summary>
     private void Layer_ContextRequested(UIElement sender, ContextRequestedEventArgs e)
     {
         object? row = e.OriginalSource is ListViewItem container ? container.Content : (e.OriginalSource as FrameworkElement)?.DataContext;
         if (ViewModel is not { } vm || row is not StructureItem item) return;
         e.Handled = true;
-        vm.Select(item.Target);
+        if (vm.SelectedParts.Count < 2 || !vm.SelectedParts.Contains(item.Part)) vm.Select(item.Target);
         if (LayerMenu.Create(vm, item.Target) is not { } menu) return;
         if (e.TryGetPosition(sender, out Windows.Foundation.Point at)) menu.ShowAt(sender, at);
         else menu.ShowAt((FrameworkElement)e.OriginalSource);
@@ -85,7 +122,7 @@ public sealed partial class AppearanceStudioPanel : UserControl
 
     private void Layer_DragStarting(object sender, DragItemsStartingEventArgs e)
     {
-        if (e.Items.FirstOrDefault() is not StructureItem { CanDrag: true }) e.Cancel = true;
+        if (e.Items.Count != 1 || e.Items[0] is not StructureItem { CanDrag: true }) e.Cancel = true;   // 一次只挪一层
     }
 
     /// <summary>列表已经挪好了位置，等它收尾再改场景：改完会换掉整个列表。</summary>

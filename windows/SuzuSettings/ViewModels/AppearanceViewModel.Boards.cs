@@ -4,8 +4,8 @@ using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
-/// <summary>边框的种类：线条、实体、贴图。</summary>
-public enum BorderKind { Line, Solid, Image }
+/// <summary>边框的种类：线条、实体、贴图，或者没有。</summary>
+public enum BorderKind { Line, Solid, Image, None }
 
 /// <summary>底板和边框：用哪一种边框、有哪些效果，以及它们在属性栏里的各项。规则与 Mac 的 SceneStudio 相同。</summary>
 public sealed partial class AppearanceViewModel
@@ -24,12 +24,72 @@ public sealed partial class AppearanceViewModel
 
     /// <summary>现在用的是哪一种边框。</summary>
     public BorderKind BorderInUse => SceneActive && HasBoard(SceneDocument.Base) ? BorderKind.Solid
-        : DecorationsEnabled && (IsFramePieces ? PieceCount > 0 : HasFrameImage) ? BorderKind.Image : BorderKind.Line;
+        : DecorationsEnabled && (IsFramePieces ? PieceCount > 0 : HasFrameImage) ? BorderKind.Image : HasLine ? BorderKind.Line : BorderKind.None;
 
+    /// <summary>候选框的描边看得见。</summary>
+    private bool HasLine => !SceneActive ? PanelStroke.Segmented || BorderPerSide ? PanelStroke.WidthOf(StrokeModel.All) > 0 : BorderWidth > 0
+        : _scene is { } s && s.OutlineColors(SceneDocument.Panel) != null && s.OutlineNumber(SceneDocument.Panel, "opacity", 1) > 0 &&
+          (s.OutlineParts(SceneDocument.Panel) is { Segmented: true } p ? p.Sides.Concat(p.Corners).Max() : s.OutlineNumber(SceneDocument.Panel, "width", 1)) > 0;
+
+    /// <summary>选“无”去掉正在用的边框；没有边框时选“线条”就画一条。实体和贴图还要在下面启用、挑图片。</summary>
     private void PickBorder(BorderKind kind)
+    {
+        BorderKind now = BorderInUse;
+        ShowBorder(kind);
+        if (kind == BorderKind.None) RemoveBorder();
+        else if (kind == BorderKind.Line && now == BorderKind.None) AddLine();
+    }
+
+    private void ShowBorder(BorderKind kind)
     {
         SelectedElement = kind == BorderKind.Image ? CanvasElement.Frame : CanvasElement.Base;
         Border = kind;
+    }
+
+    /// <summary>看着“无”时撤销或换了主题，边框又有了：换到那一种。</summary>
+    private void SyncBorder()
+    {
+        if (SelectedElement == CanvasElement.Base && Border == BorderKind.None && BorderInUse is not BorderKind.None and var kind) ShowBorder(kind);
+    }
+
+    private void RemoveBorder()
+    {
+        if (SceneActive)
+        {
+            if (SceneEditable && (HasLine || HasBoard(SceneDocument.Base)))
+            {
+                EditScene(s =>
+                {
+                    if (s.HasSlot(SceneDocument.Base)) s.SetSlot(SceneDocument.Base, false);
+                    if (s.OutlineColors(SceneDocument.Panel) != null) s.SetOutlineWidth(SceneDocument.Panel, 0);   // 颜色留着，再选“线条”时还是它
+                });
+                NotifyMaterial();
+            }
+        }
+        else if (HasLine)
+        {
+            SetAll(Enumerable.Range(0, 4).SelectMany(i => new[] { StrokeKey("border", "sides", i), StrokeKey("border", "corners", i) })
+                .Append("border_width").Select(k => new KeyValuePair<string, object>(k, 0.0)));
+        }
+        if (BorderInUse == BorderKind.Image) DropFrameImages();
+    }
+
+    private void AddLine()
+    {
+        if (!SceneActive)
+        {
+            PanelStroke.Whole();
+            BorderWidth = 1;
+        }
+        else if (SceneEditable && _scene!.HasSlot(SceneDocument.Panel))
+        {
+            EditScene(s =>
+            {
+                s.SetOutlineWidth(SceneDocument.Panel, 1);
+                if (s.OutlineNumber(SceneDocument.Panel, "opacity", 1) <= 0) s.SetOutlineNumber(SceneDocument.Panel, "opacity", 1);
+            });
+            NotifyMaterial();
+        }
     }
 
     private void SetFrame(bool same, Action<SceneDocument> change)
@@ -43,6 +103,12 @@ public sealed partial class AppearanceViewModel
     public double FrameSide(int index) => _scene?.FrameSide(index) ?? 0;
     public void SetFrameSide(int index, double value) =>
         SetFrame(double.IsNaN(value) || value == FrameSide(index), s => s.SetFrameSide(index, value));
+
+    /// <summary>四边一样粗。</summary>
+    private void SetFrameSides(double value) => SetFrame(double.IsNaN(value) || Enumerable.Range(0, 4).All(i => value == FrameSide(i)), s =>
+    {
+        for (int i = 0; i < 4; i++) s.SetFrameSide(i, value);
+    });
 
     /// <summary>实体边框画在边的哪一侧：inside、center、outside。</summary>
     public string FrameAlign
@@ -109,22 +175,24 @@ public sealed partial class AppearanceViewModel
 
     // ---------------------------------------------------------------- 效果
 
-    private static readonly string[] SurfaceEffects = { "glow", "gradient", "texture", "reflect", "outline", "shadow", "lift" };
+    private static readonly string[] SurfaceEffects = { "glow", "texture", "reflect", "outline", "shadow", "glass", "lift" };
 
-    /// <summary>选中的底板可以有的效果。背景的描边归在“边框”里；没有场景时只有画得出来的几种。</summary>
+    /// <summary>选中的底板可以有的效果。场景里的渐变是“填充”的一种，不在这里。背景的描边归在“边框”里；没有场景时只有画得出来的几种。</summary>
     private IReadOnlyList<string> BoxEffects
     {
         get
         {
             bool panel = SelectedElement == CanvasElement.Panel;
-            if (!SceneActive) return panel ? new[] { "gradient", "shadow" } : SelectedElement == CanvasElement.Highlight ? new[] { "gradient", "outline", "shadow" } : Array.Empty<string>();
+            if (AddOns.Count > 0 && !panel) return AddOnsEditable ? AddOns.Where(e => e.Can?.Invoke() != false).Select(e => e.Id).ToList() : Array.Empty<string>();
+            if (!SceneActive) return panel ? new[] { "gradient", "sheen", "shadow" } : SelectedElement == CanvasElement.Highlight ? new[] { "gradient", "outline", "shadow" } : Array.Empty<string>();
             if (!HasMaterial || !SceneEditable || (SelectedElement == CanvasElement.Base && Border != BorderKind.Solid)) return Array.Empty<string>();
-            return SurfaceEffects.Where(e => !(panel && e == "outline") && (e != "gradient" || MaterialCanGradient) && (e != "lift" || ShapeCanLift)).ToList();
+            return SurfaceEffects.Where(e => !(panel && e == "outline") && (e != "lift" || ShapeCanLift) && (e != "glass" || MaterialSlot != SceneDocument.Base)).ToList();
         }
     }
 
     private bool HasBoxEffect(string effect)
     {
+        if (AddOnOf(effect) is { } addOn) return addOn.On() || (addOn.Keeps && _keptEffects.Contains(KeptName(effect)));
         if (SceneActive) return HasMaterial && _scene!.Effects(MaterialSlot).Contains(effect);
         if (_keptEffects.Contains(KeptName(effect))) return true;
         bool panel = SelectedElement == CanvasElement.Panel;
@@ -140,6 +208,14 @@ public sealed partial class AppearanceViewModel
     private void SetBoxEffect(string effect, bool on)
     {
         if (!Effects.Contains(effect) || HasBoxEffect(effect) == on) return;
+        if (AddOnOf(effect) is { } addOn)
+        {
+            if (!on) _keptEffects.Remove(KeptName(effect));
+            else if (addOn.Keeps) _keptEffects.Add(KeptName(effect));
+            if (addOn.On() != on) addOn.Set(on);
+            OnPropertyChanged(nameof(ElementChanged));
+            return;
+        }
         if (SceneActive)
         {
             SetShape(false, (s, slot) => s.SetEffect(slot, effect, on));
@@ -189,7 +265,7 @@ public sealed partial class AppearanceViewModel
 
     private static ElementField Tint(string title, Func<string> get, Action<string> set, string group = "") => new()
     {
-        Title = title, Kind = ElementFieldKind.Color, Group = group, Get = () => get(), Set = v => set((string)v),
+        Title = title, Kind = ElementFieldKind.Color, Opaque = true, Group = group, Get = () => get(), Set = v => set((string)v),
     };
 
     private static ElementField Pick(string title, Func<string> get, Action<string> set, params (string Name, string Value)[] choices) => new()
@@ -235,10 +311,10 @@ public sealed partial class AppearanceViewModel
     private IEnumerable<ElementField> BorderFields()
     {
         yield return Pick("类型", () => Border.ToString(), v => PickBorder(Enum.Parse<BorderKind>(v)),
-            ("线条", nameof(BorderKind.Line)), ("实体", nameof(BorderKind.Solid)), ("贴图", nameof(BorderKind.Image)));
+            ("线条", nameof(BorderKind.Line)), ("实体", nameof(BorderKind.Solid)), ("贴图", nameof(BorderKind.Image)), ("无", nameof(BorderKind.None)));
         IEnumerable<ElementField> rest = Border switch
         {
-            BorderKind.Image => Array.Empty<ElementField>(),
+            BorderKind.Image or BorderKind.None => Array.Empty<ElementField>(),
             BorderKind.Solid => PlateFields(SceneDocument.Base),
             _ when SceneActive => In("", OutlineFields(), enabled: () => SceneEditable),
             _ => PlainBorder(),
@@ -259,10 +335,17 @@ public sealed partial class AppearanceViewModel
         if (solid)
         {
             string[] names = { "上", "右", "下", "左" };
-            IEnumerable<ElementField> sides = Enumerable.Range(0, 4).Select(i => Always(names[i], 0, 24, 0.5, "px", () => FrameSide(i), v => SetFrameSide(i, v)))
-                .Prepend(Align(() => FrameAlign, v => FrameAlign = v))
-                .Append(When(Switch("右侧边框包含翻页箭头", () => FrameHoldsPager, v => FrameHoldsPager = v), () => FrameSide(1) > 0));
-            foreach (ElementField f in In("边框宽度", sides, Has, () => SceneEditable)) yield return f;
+            IEnumerable<ElementField> sides = new[]
+                {
+                    Always("边框宽度", 0, 24, 0.5, "px", () => Enumerable.Range(0, 4).Max(FrameSide), SetFrameSides),
+                    Fine(Align(() => FrameAlign, v => FrameAlign = v)),
+                    Fine(When(Switch("右侧边框包含翻页箭头", () => FrameHoldsPager, v => FrameHoldsPager = v), () => FrameSide(1) > 0)),
+                }
+                .Concat(Enumerable.Range(0, 4).Select(i => new ElementField
+                {
+                    Title = names[i], Side = i, Group = "各边宽度", Advanced = true, Maximum = 24, Get = () => FrameSide(i), Set = v => SetFrameSide(i, (double)v),
+                }));
+            foreach (ElementField f in In("", sides, Has, () => SceneEditable)) yield return f;
         }
         foreach (ElementField f in BoxFields()) yield return When(f, Has);
     }
@@ -281,24 +364,36 @@ public sealed partial class AppearanceViewModel
 
     private IEnumerable<ElementField> PlainBorder()
     {
-        yield return PlainColor("描边颜色", "border_color");
         yield return When(Always("描边宽度", 0, 8, 0.5, "px", () => BorderWidth, v => BorderWidth = v), () => BorderUniform);
+        foreach (ElementField f in StrokeColor("border_color")) yield return f;
+        yield return Shortcuts(PanelStroke);
         // 旧样式只分四边粗细，这里只让已有的外观还能调
         (string Title, int Side, string Key)[] sides = { ("上边", 0, "border_top"), ("右边", 1, "border_right"), ("下边", 2, "border_bottom"), ("左边", 3, "border_left") };
         foreach (var (title, side, key) in sides)
         {
             yield return new()
             {
-                Title = title, Side = side, Minimum = 0, Maximum = 8, Step = 0.5, Available = () => BorderPerSide,
+                Title = title, Side = side, Group = "各边宽度", Advanced = true, Minimum = 0, Maximum = 8, Step = 0.5, Available = () => BorderPerSide,
                 Get = () => N(key), Set = v => SetNumber(key, (double)v), IsSet = () => BorderPerSide && N(key) > 0,
             };
         }
-        yield return new() { Title = "边与角", Kind = ElementFieldKind.Stroke, Stroke = PanelStroke };
+        yield return Corners(PanelStroke);
+    }
+
+    private static ElementField Shortcuts(StrokeModel stroke) => new() { Title = "快捷样式", Kind = ElementFieldKind.StrokePresets, Stroke = stroke };
+    private static ElementField Corners(StrokeModel stroke) => new() { Title = "边与角", Kind = ElementFieldKind.Stroke, Stroke = stroke, Advanced = true };
+
+    private IEnumerable<ElementField> StrokeColor(string key)
+    {
+        var (color, opacity) = SplitOpacity(PlainColor("描边颜色", key));
+        yield return color;
+        yield return opacity!;
     }
 
     private IEnumerable<ElementField> PlainPanelEffects() => In(EffectSection, EffectGroup("gradient",
             GradientEnd("panel_gradient_end", () => DisplayColors.PanelBackground),
             GradientAngle("panel_gradient_angle", "panel_gradient_end"))
+        .Concat(EffectGroup("sheen", GlassSheen()))
         .Concat(EffectGroup("shadow", new[]
         {
             Pick("类型", () => IsCustomShadow ? "custom" : "system", v => SetX("shadow_mode", v), ("系统默认", "system"), ("自定义", "custom")),
@@ -307,10 +402,9 @@ public sealed partial class AppearanceViewModel
     private IEnumerable<ElementField> PlainHighlightEffects() => In(EffectSection, EffectGroup("gradient",
             GradientEnd("highlight_gradient_end", () => DisplayColors.HighlightBackground),
             GradientAngle("highlight_gradient_angle", "highlight_gradient_end"))
-        .Concat(EffectGroup("outline",
-            PlainColor("描边颜色", "highlight_border_color"),
-            When(Always("描边宽度", 0, 8, 0.5, "px", () => HighlightBorderWidth, v => HighlightBorderWidth = v), () => HighlightBorderUniform),
-            new() { Title = "边与角", Kind = ElementFieldKind.Stroke, Stroke = HighlightStroke }))
+        .Concat(EffectGroup("outline", StrokeColor("highlight_border_color")
+            .Prepend(When(Always("描边宽度", 0, 8, 0.5, "px", () => HighlightBorderWidth, v => HighlightBorderWidth = v), () => HighlightBorderUniform))
+            .Append(Shortcuts(HighlightStroke)).Append(Corners(HighlightStroke)).ToArray()))
         .Concat(EffectGroup("shadow", Shadow("highlight_shadow_").ToArray())), () => SceneInactive);
 
     private IEnumerable<ElementField> Shadow(string name)
@@ -350,11 +444,19 @@ public sealed partial class AppearanceViewModel
         {
             When(Act("当前没有灯光，添加主灯可呈现材质效果。", new ElementButton("添加主灯", AddMainLight)), () => MaterialNeedsLight),
             // 场景没有背景时，卡片和拼音行用的就是背景颜色
-            Tint("颜色", () => MaterialHasOwnColor ? MaterialColor : GetColor(BoardColorKey), v =>
+            When(Pick("填充", () => MaterialFill.Count > 1 ? "ramp" : "solid", v => SetMaterialFill(v != "ramp" ? MaterialFill.Take(1).ToList() : MaterialFill.Count > 1 ? MaterialFill : new[] { MaterialFill[0], new ColorStop(1, Shaded(MaterialFill[0].Hex)) }),
+                ("纯色", "solid"), ("渐变", "ramp")), () => MaterialCanGradient),
+            When(Tint("颜色", () => MaterialHasOwnColor ? MaterialColor : GetColor(BoardColorKey)[..7], v =>
             {
                 if (MaterialHasOwnColor) SetMaterialColor("base", v);
-                else SetColor(BoardColorKey, v);
-            }),
+                else SetBoardColor(v);
+            }), () => !MaterialHasGradient),
+            new()
+            {
+                Title = "色标颜色", Kind = ElementFieldKind.Ramp, Available = () => MaterialHasGradient, Get = () => MaterialFill,
+                Set = v => SetMaterialFill((IReadOnlyList<ColorStop>)v),
+            },
+            When(Always("渐变角度", 0, 360, 5, "°", () => MaterialGradientAngle, v => MaterialGradientAngle = v), () => MaterialHasGradient),
             Always("不透明度", 0, 100, 1, "%", () => MaterialOpacity, v => MaterialOpacity = v),
             Switch("光照响应", () => MaterialLit, v => MaterialLit = v, note: LitNote),
             Switch("切角", () => ShapeChamfer, v => ShapeChamfer = v),
@@ -370,7 +472,7 @@ public sealed partial class AppearanceViewModel
         };
         foreach (ElementField f in details)
         {
-            f.Collapsed = f.Group == Texture;
+            f.Advanced = f.Group == Texture || f.Title == "光照响应";
             yield return When(f, () => HasMaterial);
         }
     }
@@ -382,9 +484,6 @@ public sealed partial class AppearanceViewModel
         EffectGroup("glow",
             Always("强度", 0, 300, 5, "%", () => MaterialGlow, v => MaterialGlow = v),
             When(Tint("颜色", () => MaterialGlowColor, v => SetMaterialColor("glow", v)), () => MaterialGlows))
-        .Concat(EffectGroup("gradient",
-            Tint("结束颜色", () => MaterialGradientColor, v => SetMaterialColor("gradient", v)),
-            Always("渐变角度", 0, 360, 5, "°", () => MaterialGradientAngle, v => MaterialGradientAngle = v)).Select(f => When(f, () => MaterialHasGradient)))
         .Concat(EffectGroup("texture",
             Pick("纹理", () => MaterialTexture, v => MaterialTexture = v, ("圆点", "dot"), ("方格", "square"), ("蜂窝", "hex")),
             Tint("纹理颜色", () => TextureColor, v => SetMaterialColor("texture", v)),
@@ -395,28 +494,40 @@ public sealed partial class AppearanceViewModel
             Always("纹理强度", 0, 100, 1, "%", () => DotStrength, v => DotStrength = v)))
         .Concat(EffectGroup("reflect",
             Always("强度", 0, 100, 1, "%", () => MaterialReflect, v => MaterialReflect = v),
-            When(Act("反光需要内置光源。请为光环或模型启用内置光源。"), () => ReflectNeedsLight)))
+            When(Act("反光需要光源。请为光环或模型启用内置光源，或开启环境反射。"), () => ReflectNeedsLight)))
         .Concat(EffectGroup("outline", OutlineFields().ToArray()).Select(f => When(f, () => SelectedElement != CanvasElement.Panel)))
-        .Concat(EffectGroup("shadow", Always("高度", 0, 24, 0.5, "px", () => ShapeElevation, v => ShapeElevation = v)))
+        .Concat(EffectGroup("shadow", SurfaceShadow().ToArray()))
+        .Concat(GlassFields())
         .Concat(EffectGroup("lift", Always("抬升高度", 0, 12, 0.5, "px", () => ShapeLift, v => ShapeLift = v)));
+
+    private IEnumerable<ElementField> SurfaceShadow()
+    {
+        yield return Pick("类型", () => ShadowIsOwn ? "own" : "light", v => ShadowIsOwn = v == "own", ("跟随灯光", "light"), ("自定义", "own"));
+        yield return When(Always("高度", 0, 24, 0.5, "px", () => ShapeElevation, v => ShapeElevation = v), () => !ShadowIsOwn);
+        yield return When(Tint("阴影颜色", () => OwnShadowColor, v => OwnShadowColor = v), () => ShadowIsOwn);
+        yield return When(Always("不透明度", 0, 100, 1, "%", () => Math.Round(ShadowNumber("opacity") * 100), v => SetShadowNumber("opacity", v / 100)), () => ShadowIsOwn);
+        (string Title, string Key, double Min, double Max)[] rows =
+            { ("模糊", "blur", 0, 40), ("扩展", "spread", 0, 20), ("X 轴偏移", "x", -40, 40), ("Y 轴偏移", "y", -40, 40) };
+        foreach (var (title, key, min, max) in rows)
+            yield return When(Always(title, min, max, 0.5, "px", () => ShadowNumber(key), v => SetShadowNumber(key, v)), () => ShadowIsOwn);
+    }
 
     private IEnumerable<ElementField> OutlineFields()
     {
         yield return When(Always("描边宽度", 0, 8, 0.25, "px", () => OutlineWidth, v => OutlineWidth = v), () => OutlineIsWhole);
-        yield return When(Align(() => OutlineAlign, v => OutlineAlign = v), () => HasOutline);
-        yield return new() { Title = "边与角", Kind = ElementFieldKind.Stroke, Stroke = SceneStroke };
         ElementField[] rows =
         {
-            Tint("起始颜色", () => OutlineFrom, v => SetOutlineColor(false, v)),
-            When(Tint("中间色标", () => OutlineMiddle1, v => SetOutlineMiddle(0, v)), () => HasOutlineMiddle),
-            When(Tint("中间色标 2", () => OutlineMiddle2, v => SetOutlineMiddle(1, v)), () => HasOutlineMiddle2),
-            Tint("结束颜色", () => OutlineTo, v => SetOutlineColor(true, v)),
-            Act("", new ElementButton("添加色标", AddOutlineMiddle, () => CanAddOutlineMiddle), new ElementButton("移除色标", RemoveOutlineMiddle, () => HasOutlineMiddle)),
+            FirstColor("颜色", () => OutlineIsRamp, () => OutlineRamp.Count > 0 ? OutlineRamp[0].Hex : "#000000", v => SetOutlineRamp(new[] { new ColorStop(0, v) }), () => OutlineRamp, SetOutlineRamp),
             Always("不透明度", 0, 100, 1, "%", () => OutlineOpacity, v => OutlineOpacity = v),
-            Always("泛光", 0, 400, 5, "%", () => OutlineBloom, v => OutlineBloom = v),
-            When(Always("渐变角度", 0, 360, 5, "°", () => OutlineAngle, v => OutlineAngle = v), () => OutlineCanFlow),
-            When(Always("流动速度", -180, 180, 5, "°/s", () => OutlineSpeed, v => OutlineSpeed = v), () => OutlineCanFlow),
+            Fine(Align(() => OutlineAlign, v => OutlineAlign = v)),
+            Fine(Pick("填充", () => OutlineIsRamp ? "ramp" : "solid", v => OutlineIsRamp = v == "ramp", ("纯色", "solid"), ("渐变", "ramp"))),
+            new() { Title = "色标颜色", Kind = ElementFieldKind.Ramp, Advanced = true, Available = () => OutlineIsRamp, Get = () => OutlineRamp, Set = v => SetOutlineRamp((IReadOnlyList<ColorStop>)v) },
+            Fine(When(Always("渐变角度", 0, 360, 5, "°", () => OutlineAngle, v => OutlineAngle = v), () => OutlineCanFlow)),
+            Fine(When(Always("流动速度", -180, 180, 5, "°/s", () => OutlineSpeed, v => OutlineSpeed = v), () => OutlineCanFlow)),
+            Fine(Always("泛光", 0, 400, 5, "%", () => OutlineBloom, v => OutlineBloom = v)),
         };
         foreach (ElementField f in rows) yield return When(f, () => HasOutline);
+        yield return Shortcuts(SceneStroke);
+        yield return Corners(SceneStroke);
     }
 }

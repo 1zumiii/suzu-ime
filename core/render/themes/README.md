@@ -11,12 +11,13 @@
 |---|---|
 | `template` | 主题要求的排版模板：`classic`、`pill`、`card_grid` 或 `minimal_inline`。省略时使用用户的设置 |
 | `colors` | `theme`（默认）使用文件里的颜色；`user` 跟随用户的配色和深浅色。跟随时，`base` 只用于表示材质内部的明暗关系，`text` 可省略 |
-| `materials.<名称>` | `base`（必填）、`opacity`、`roughness`（0 光滑，1 漫射）、`thickness`（0–40）、`grain`（磨砂或纸纹）、`metal`（0–1，上亮下暗的反光和横向拉丝）、`reflect`（0–1，像釉面一样映出模型和光环自带的灯；与 `metal` 同用时为抛光金属）、`lit`（光照响应，写 `false` 即不受光源影响，只显示底色和自发光，需要 3.3.0 及以上版本）、`emission`（`color`、`intensity`）、`gradient`（另一端的 `base`、`emission` 和方向 `angle`）、`dots`（可带 `color`，规则纹理：`shape` 为 `dot`（默认）、`square` 方格或 `hex` 蜂窝，`spacing`、`radius`、`strength`；画网时 `radius` 是线宽的一半。`layer` 为 `back`（默认，在文字后面提亮）或 `front`（只用于网，挡在文字和光的前面，`strength` 是遮掉多少光），`shape` 和 `layer` 需要 3.3.0 及以上版本） |
+| `materials.<名称>` | `base`（必填）、`opacity`、`roughness`（0 光滑，1 漫射）、`thickness`（0–40）、`grain`（磨砂或纸纹）、`metal`（0–1，上亮下暗的反光和横向拉丝）、`reflect`（0–1，像釉面一样映出模型和光环自带的灯；与 `metal` 同用时为抛光金属）、`lit`（光照响应，写 `false` 即不受光源影响，只显示底色和自发光，需要 3.3.0 及以上版本）、`emission`（`color`、`intensity`）、`gradient`（另一端的 `base`、`emission` 和方向 `angle`；要两种以上的颜色或自己排位置时写 `colors`（2–4 个看上去的颜色，第一个与 `base` 相同）和 `stops`（0–1，由小到大，省略时均匀排开），需要 3.4.0 及以上版本）、`dots`（可带 `color`，规则纹理：`shape` 为 `dot`（默认）、`square` 方格或 `hex` 蜂窝，`spacing`、`radius`、`strength`；画网时 `radius` 是线宽的一半。`layer` 为 `back`（默认，在文字后面提亮）或 `front`（只用于网，挡在文字和光的前面，`strength` 是遮掉多少光），`shape` 和 `layer` 需要 3.3.0 及以上版本） |
 | `slots.panel`、`slots.header`、`slots.item`、`slots.selected` | `material`（必填）、`shape`（`rounded` 或 `chamfer`）、`elevation`（决定投影）、`outline`。`header` 是拼音行的底板；`item` 仅在卡片模板中生效；`selected` 另有 `lift`（上浮距离，文字随之移动）。省略 `panel` 时没有整块底板 |
 | `slots.base` | 实体边框。`align`（`inside` 默认、`center`、`outside`，画在候选框的边的哪一侧）、`fill`（`true` 时同一种材质垫在候选卡片后面，填满卡片之间的缝，没有 `item` 时不起作用）、`corner`（外沿的圆角或切角，不写时按粗细自动）、`sides`（上、右、下、左的粗细，0–24，0 为没有）、`pager`（右边加宽，把翻页箭头包进去），其余同上。需要 3.3.0 及以上版本 |
 | `slots.pager` | 翻页箭头的底板，字段同 `slots.item`。需要 3.3.0 及以上版本 |
+| `slots.*.shadow` | 自己指定的投影，写了就不按 `elevation` 和灯光算。`color`（默认 `#000000`）、`opacity`（0–1，默认 0.35）、`blur`（0–40，默认 8，向外散开多远）、`spread`（0–20，默认 0）、`x`、`y`（−40–40，默认 0 和 3，向下为正）。需要 3.4.0 及以上版本 |
 | `slots.*.glass` | 罩在文字前面的一层玻璃，外形与底板相同。`thickness`（1–40，默认 6，边缘鼓起的宽度；到半个高度就成了圆管）、`bend`（0–1，边缘把底下的字折弯多少）、`shine`（0–4，表面映出的光）、`soft`（0–1，默认 0.07，映出的光边界有多柔和）、`tint` 与 `color`（染色的程度和颜色，边缘更重）。用到它时文字由场景画。需要 3.4.0 及以上版本 |
-| `slots.*.outline` | `width`、`opacity`、`colors`（1–4 个，沿渐变方向排列）、`angle`、`speed`（度/秒，颜色绕边缘流动）、`segments`、`align`（`inside` 默认、`center`、`outside`） |
+| `slots.*.outline` | `width`、`opacity`、`colors`（1–4 个，沿渐变方向排列）、`stops`（每个颜色的位置，0–1，由小到大，个数与 `colors` 相同；省略时均匀排开，用到它时需要 3.4.0 及以上版本）、`angle`、`speed`（度/秒，颜色绕边缘流动）、`segments`、`align`（`inside` 默认、`center`、`outside`） |
 | `slots.*.outline.segments` | 四边和四角分别设置，写了就不看 `width`。`sides`（上、右、下、左的粗细）、`corners`（左上、右上、右下、左下的粗细）、`spans`（每条边占多长，0–1，默认 0.8，其余归两头的角）、`caps`（`flat` 或 `round`，断开处的形状）。需要 3.1.0 及以上版本，旧版会拒绝整个场景 |
 | `lights[]`（最多 4 盏） | `anchor`（`panel` 或 `selected`）、`position`（`[u, v, 高度]`，u、v 为锚点矩形内的比例）、`size`、`color`、`intensity`、`motion`、`pulse` |
 | `models[]`（最多 8 个） | `file`、`anchor`、`position`（`[u, v]`）、`offset`（`[x, y]`，再平移的固定距离，不随面板大小变）、`size`（直径）、`rotation`、`spin`（度/秒）、`layer`（`front` 或 `back`）、`z`、`motion` |

@@ -26,10 +26,15 @@ struct Module {
 // 文字的属性，五种文字同一份
 const std::vector<Module>& TextModules() {
   static const auto* all = new std::vector<Module>{
-      {"color", Tier::kBasic, {{"color"}}},
-      {"type", Tier::kType, {{"font"}, {"size", 0.5, "pt"}, {"weight", 50}, {"scale", 0.05, "%"}, {"stroke", 0.05, "%"}, {"spacing", 0.5, "pt"}}},
+      {"color", Tier::kBasic, {{"color"}, {"fill"}, {"fill_ramp"}, {"fill_angle", 5, "°"}, {"fill_image"}}},
+      {"type", Tier::kType, {{"font"}, {"size", 0.5, "pt"}, {"weight", 50}, {"scale", 0.05, "%"}, {"stroke", 0.05, "%"}, {"spacing", 0.5, "pt"}, {"letter_spacing", 0.25, "pt"}, {"italic"}}},
+      {"outline", Tier::kExtra, {{"outline_width", 0.25, "pt"}, {"outline_color"}, {"outline_position"}, {"outline_ramp"}, {"outline_angle", 5, "°"}}},
       {"glow", Tier::kExtra, {{"glow_color"}, {"glow_size", 0.5, "pt"}, {"glow_strength", 0.05, "%"}}},
-      {"offset", Tier::kExtra, {{"offset_x", 0.5, "pt"}, {"offset_y", 0.5, "pt"}}},
+      {"shadow", Tier::kExtra, {{"shadow_color"}, {"shadow_x", 0.5, "pt"}, {"shadow_y", 0.5, "pt"}, {"shadow_blur", 0.5, "pt"}}},
+      {"inner_glow", Tier::kExtra, {{"inner_glow_color"}, {"inner_glow_size", 0.5, "pt"}, {"inner_glow_strength", 0.05, "%"}}},
+      {"inner_shadow", Tier::kExtra, {{"inner_shadow_color"}, {"inner_shadow_x", 0.5, "pt"}, {"inner_shadow_y", 0.5, "pt"}, {"inner_shadow_blur", 0.5, "pt"}}},
+      {"blur", Tier::kExtra, {{"blur", 0.25, "pt"}}},
+      {"offset", Tier::kType, {{"offset_x", 0.5, "pt"}, {"offset_y", 0.5, "pt"}}},
   };
   return *all;
 }
@@ -48,9 +53,13 @@ struct TextNode {
   std::vector<Slot> normal, active;   // active 里没有的属性两种状态共用
 };
 
+// 填充和模糊各设各的；描边和几种效果的跟随关系相同
 std::vector<Slot> Glow(const std::string& name, const std::string& follow) {
   std::vector<Slot> out;
   for (const char* p : {"glow_color", "glow_size", "glow_strength"}) out.push_back({p, name + "_" + p, follow.empty() ? "" : follow + "_" + p});
+  for (const char* p : {"fill", "fill_ramp", "fill_angle", "fill_image", "blur"}) out.push_back({p, name + "_" + p, ""});
+  for (const char* p : {"outline_color", "outline_width", "outline_position", "outline_ramp", "outline_angle", "shadow_color", "shadow_x", "shadow_y", "shadow_blur",
+                        "inner_glow_color", "inner_glow_size", "inner_glow_strength", "inner_shadow_color", "inner_shadow_x", "inner_shadow_y", "inner_shadow_blur"}) out.push_back({p, name + "_" + p, follow.empty() ? "" : follow + "_" + p});
   return out;
 }
 
@@ -63,17 +72,17 @@ const std::vector<TextNode>& TextNodes() {
   static const auto* all = new std::vector<TextNode>{
       {"text", "item", "selected",
        Join({{"color", "color_text", ""}, {"font", "font_family", ""}, {"size", "font_size", ""}, {"weight", "font_weight", ""},
-             {"offset_x", "text_offset_x", ""}, {"offset_y", "text_offset_y", ""}}, Glow("text", "")),
+             {"offset_x", "text_offset_x", ""}, {"offset_y", "text_offset_y", ""}, {"letter_spacing", "text_letter_spacing", ""}, {"italic", "text_italic", ""}}, Glow("text", "")),
        Join({{"color", "color_highlight_text", ""}, {"size", "highlight_font_size", "font_size"}, {"weight", "highlight_font_weight", "font_weight"}},
             Glow("highlight_text", "text"))},
       {"label", "item", "selected",
        Join({{"color", "color_label", ""}, {"font", "label_font_family", "font_family"}, {"size", "label_font_size", ""}, {"weight", "label_font_weight", "font_weight"},
-             {"spacing", "label_spacing", ""}, {"offset_x", "label_offset_x", ""}, {"offset_y", "label_offset_y", ""}}, Glow("label", "text")),
+             {"spacing", "label_spacing", ""}, {"offset_x", "label_offset_x", ""}, {"offset_y", "label_offset_y", ""}, {"letter_spacing", "label_letter_spacing", ""}, {"italic", "label_italic", ""}}, Glow("label", "text")),
        Join({{"color", "color_highlight_label", "color_highlight_text"}}, Glow("highlight_label", "highlight_text"))},
       {"comment", "item", "selected",
        Join({{"color", "color_comment", ""}, {"font", "comment_font_family", "font_family"}, {"size", "comment_font_size", "label_font_size"},
              {"weight", "comment_font_weight", "label_font_weight"}, {"spacing", "comment_spacing", ""},
-             {"offset_x", "comment_offset_x", ""}, {"offset_y", "comment_offset_y", ""}}, Glow("comment", "text")),
+             {"offset_x", "comment_offset_x", ""}, {"offset_y", "comment_offset_y", ""}, {"letter_spacing", "comment_letter_spacing", ""}, {"italic", "comment_italic", ""}}, Glow("comment", "text")),
        Join({{"color", "color_highlight_comment", "color_highlight_text"}}, Glow("highlight_comment", "highlight_text"))},
       {"marker", "item", "selected",
        Join({{"color", "color_marker", "color_comment"}, {"scale", "badge_scale", ""}, {"stroke", "badge_stroke", ""}, {"spacing", "badge_offset_x", ""},

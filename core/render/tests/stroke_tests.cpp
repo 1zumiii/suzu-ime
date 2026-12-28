@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "suzu/render/c_api.h"
+#include "suzu/render/image_ops.h"
 #include "suzu/render/scene_theme.h"
 #include "test_util.h"
 
@@ -116,6 +117,84 @@ void TestStrokeTheme() {
   CHECK(r.Render(s, px));
   auto green = [&](int x, int y) { return px[(static_cast<size_t>(y) * 80 + x) * 4 + 1]; };
   CHECK(green(1, 20) < 8 && green(1, 3) > 247 && green(40, 1) > 247 && green(78, 20) > 247);
+
+  // 色标的位置：红到绿的过渡挤在 0.6 和 0.8 之间
+  const char* ramp = R"({"version":1,"name":"t","materials":{"m":{"base":"#FFFFFF"}},"slots":{"panel":{"material":"m","outline":{"colors":["#FF0000","#00FF00"],"stops":[0.6,0.8],"width":3}}}})";
+  CHECK(LoadSceneTheme(ramp, none, t, error) && t.panel.outline.placed);
+  s.elements[0].outline = t.panel.outline;
+  CHECK(r.Render(s, px));
+  CHECK(green(4, 1) < 8 && green(44, 1) < 8 && green(56, 1) > 90 && green(56, 1) < 165 && green(70, 1) > 247);
+  bad = ramp;
+  bad.replace(bad.find("0.6,0.8"), 7, "0.8,0.6");
+  CHECK(!LoadSceneTheme(bad, none, t, error) && error.find("outline.stops") != std::string::npos);
+  bad.replace(bad.find("0.8,0.6"), 7, "0.8");
+  CHECK(!LoadSceneTheme(bad, none, t, error));
+}
+
+// 四个角各自的圆角：分段描边、场景形状和投影蒙版都照它画
+void TestUnevenCorners() {
+  const Corners c{0, 16, 0, 0};
+  std::vector<float> k;
+  SegmentedStroke line;
+  line.sides.fill(3), line.corners.fill(3), line.spans.fill(1);
+  RasterizeLoops(BuildSegmentedStroke(RectF{0, 0, 80, 40}, c, false, line), 0, 0, 80, 40, k);
+  CHECK(k[0] > 0.9f && k[79] < 0.01f && k[39 * 80] > 0.9f && k[39 * 80 + 79] > 0.9f && k[20 * 80 + 40] < 0.01f);
+
+  Scene s;
+  s.width = 80, s.height = 40;
+  SceneElement e;
+  e.rect = RectF{0, 0, 80, 40}, e.corner = 16, e.corners = c, e.split = true;
+  e.material.base = LinearColor{1, 1, 1};
+  s.elements.push_back(e);
+  s.ambient = LinearColor{1, 1, 1};
+  SceneRenderer r;
+  std::vector<uint8_t> px;
+  CHECK(r.Render(s, px));
+  auto alpha = [&](int x, int y) { return px[(static_cast<size_t>(y) * 80 + x) * 4 + 3]; };
+  CHECK(alpha(0, 0) > 250 && alpha(79, 0) < 5 && alpha(0, 39) > 250 && alpha(79, 39) > 250);
+
+  int pad = 0;
+  const std::vector<uint8_t> mask = BlurredRoundedRectMask(80, 40, c, 0.0f, pad);
+  const size_t w = static_cast<size_t>(80 + pad * 2);
+  CHECK(mask[static_cast<size_t>(pad) * w + pad] > 250 && mask[static_cast<size_t>(pad) * w + pad + 79] < 5);
+
+  // 自己指定的投影：有颜色、按给的方向偏，自己身上不沾
+  s.width = 120, s.height = 80;
+  s.elements[0].rect = RectF{20, 20, 80, 50};
+  SceneShadow& w2 = s.elements[0].shadow;
+  w2.on = true, w2.color = Rgba{255, 0, 0, 255}, w2.opacity = 1.0f, w2.blur = 0.0f, w2.dx = 10.0f, w2.dy = 10.0f;
+  CHECK(r.Render(s, px));
+  auto at = [&](int x, int y) { return &px[(static_cast<size_t>(y) * 120 + x) * 4]; };
+  CHECK(at(85, 55)[2] > 250 && at(85, 55)[1] < 5 && at(85, 55)[3] > 250 && at(10, 35)[3] == 0 && at(50, 35)[1] > 250);
+  w2.blur = 12.0f, w2.dx = w2.dy = 0.0f;
+  CHECK(r.Render(s, px) && at(82, 35)[3] > at(88, 35)[3] && at(88, 35)[3] > 0 && at(95, 35)[3] == 0 && SceneElementMargin(s.elements[0], s.lights) == 13.0f);
+}
+
+// 填充的色标：绿色排在 0.3，底板和发光都照这个位置
+void TestFillStops() {
+  const char* json = R"({"version":1,"name":"t","materials":{"m":{"base":"#FF0000","gradient":{"angle":0,"base":"#0000FF","colors":["#FF0000","#00FF00","#0000FF"],"stops":[0,0.3,1]}}},
+    "ambient":{"color":"#FFFFFF","intensity":1},"slots":{"panel":{"material":"m"}}})";
+  auto none = [](const std::string&, std::vector<uint8_t>&) { return false; };
+  SceneTheme t;
+  std::string error;
+  CHECK(LoadSceneTheme(json, none, t, error) && t.panel.material.stops == 3);
+  for (float grain : {0.0f, 0.5f}) {
+    Scene s;
+    s.width = 100, s.height = 40;
+    SceneElement e;
+    e.rect = RectF{0, 0, 100, 40};
+    e.material = t.panel.material, e.material.grain = grain;
+    s.elements.push_back(e);
+    s.ambient = LinearColor{1, 1, 1};
+    SceneRenderer r;
+    std::vector<uint8_t> px;
+    CHECK(r.Render(s, px));
+    auto at = [&](int x) { return &px[(static_cast<size_t>(20) * 100 + x) * 4]; };
+    CHECK(at(2)[2] > 230 && at(30)[1] > 230 && at(30)[2] < 60 && at(97)[0] > 230 && at(97)[1] < 80);
+  }
+  std::string bad = json;
+  bad.replace(bad.find("0,0.3,1"), 7, "0,0.3");
+  CHECK(!LoadSceneTheme(bad, none, t, error) && error.find("gradient.stops") != std::string::npos);
 }
 
 void TestStrokeCApi() {
@@ -138,6 +217,8 @@ void TestStrokeCApi() {
 
 void RunStrokeTests() {
   TestStrokeUniformMatchesRing();
+  TestUnevenCorners();
+  TestFillStops();
   TestStrokeSingleSide();
   TestStrokeCorners();
   TestStrokeTheme();

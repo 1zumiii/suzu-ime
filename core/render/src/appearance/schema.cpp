@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -12,14 +13,15 @@
 #include "json_edit.h"
 #include "nodes.h"
 #include "scene_editor.h"
+#include "suzu/render/text_style.h"
 
 namespace suzu::appearance {
 namespace {
 
-enum class Kind { kNumber, kInteger, kAnchor, kBool, kColor, kOptionalColor, kChoice, kText, kFile, kScene };
+enum class Kind { kNumber, kInteger, kAnchor, kBool, kColor, kOptionalColor, kChoice, kText, kFile, kScene, kRamp };
 // 行为项不随个性装饰开关变化，也不进外观包；other_* 是旧版给装饰开关另一种状态存的样式，只原样保留；分块边框只写有图片的位置
 enum class Group { kBehavior, kBasic, kDecoration, kPiece };
-constexpr const char* kKindNames[] = {"number", "integer", "anchor", "bool", "color", "optional_color", "choice", "text", "file", "scene"};
+constexpr const char* kKindNames[] = {"number", "integer", "anchor", "bool", "color", "optional_color", "choice", "text", "file", "scene", "ramp"};
 constexpr const char* kGroupNames[] = {"behavior", "basic", "decoration", "piece"};
 
 struct Key {
@@ -34,6 +36,7 @@ struct Key {
   bool sparse = false;     // 外观包里等于默认值时不写，旧版读到的和以前一样
   bool recent = false;     // kStrokesSince 才有的：外观包用到时标上最低版本
   bool latest = false;     // kRecentSceneSince 才有的，同上
+  bool newest = false;     // kSurroundingsSince 才有的，同上
   bool nested = false;     // Mac 的键收在 nodeStyles 里，新增时 Swift 不用加字段
   bool can_off = false;    // 颜色可以写 none：明确不要，也不跟随
 };
@@ -107,7 +110,7 @@ const std::vector<Key>& Keys() {
     color(S, "color_highlight_text", "#0F4C9C", "highlightTextColorHex");
     color(S, "color_label", "#1F2937", "labelColorHex");
     color(S, "color_comment", "#6B7280", "commentColorHex");
-    num(S, "corner_radius", 6, 0, 16);
+    num(S, "corner_radius", 6, 0, 40);
     num(S, "item_height", 24, 18, 44);
     num(S, "item_padding_x", 8, 0, 28);
     num(S, "item_spacing", 6, 0, 16);
@@ -182,7 +185,7 @@ const std::vector<Key>& Keys() {
                           "preedit_padding_x"}) {
       recent(num(S, k, -1, -1, 60));
     }
-    recent(num(S, "highlight_corner_radius", -1, -1, 24));
+    recent(num(S, "highlight_corner_radius", -1, -1, 40));
     follow(num(S, "highlight_height", 0, 0, 60), 8);
     follow(num(S, "preedit_height", 0, 0, 60), 16);
     follow(num(S, "panel_min_width", 0, 0, 800), 40);
@@ -205,6 +208,49 @@ const std::vector<Key>& Keys() {
     }
     Key& disabled = color(S, "color_disabled_pager", "", "disabledPagerColorHex");
     disabled.sparse = disabled.latest = disabled.nested = true;
+    // 四个角分开设，-1 跟随统一的圆角；选中底板可以不画
+    const auto newest = [](Key& k) -> Key& { k.sparse = k.newest = k.nested = true; return k; };
+    for (const char* p : {"corner_", "highlight_corner_"}) {
+      for (const char* c : {"top_left", "top_right", "bottom_right", "bottom_left"}) newest(num(S, (std::string(p) + c).c_str(), -1, -1, 40));
+    }
+    newest(flag(S, "show_highlight", true));
+    // 字间距和斜体，两种状态共用
+    for (const char* k : {"text", "label", "comment", "preedit", "ai_badge"}) {
+      newest(num(S, (std::string(k) + "_letter_spacing").c_str(), 0, -2, 20));
+      newest(flag(S, (std::string(k) + "_italic").c_str(), false));
+    }
+    // 文字的填充和模糊各状态自己设；描边、投影、内发光、内阴影的跟随关系与发光相同，没写颜色时整组跟随，写了颜色就整组用自己的
+    for (const char* k : {"text", "highlight_text", "label", "highlight_label", "comment", "highlight_comment", "marker", "highlight_marker", "pager", "disabled_pager"}) {
+      const std::string prefix = std::string(k) + "_outline_";
+      newest(color(S, (prefix + "color").c_str(), "", (Camel(prefix + "color") + "Hex").c_str())).can_off = std::string_view(k) != "text";
+      newest(num(S, (prefix + "width").c_str(), 1, 0, 4));
+      newest(pick(S, (prefix + "position").c_str(), {"outside", "center", "inside"}));
+      name(Kind::kRamp, S, (prefix + "ramp").c_str());
+      newest(t->back());
+      newest(num(S, (prefix + "angle").c_str(), 90, 0, 360));
+      const std::string own = std::string(k) + "_";
+      newest(pick(S, (own + "fill").c_str(), {"solid", "linear", "radial", "image"}));
+      name(Kind::kRamp, S, (own + "fill_ramp").c_str());
+      newest(t->back());
+      newest(num(S, (own + "fill_angle").c_str(), 90, 0, 360));
+      name(Kind::kFile, S, (own + "fill_image").c_str());
+      newest(t->back());
+      newest(num(S, (own + "blur").c_str(), 0, 0, 8));
+      const auto effect = [&](const char* id) {
+        const std::string head = own + id + "_";
+        newest(color(S, (head + "color").c_str(), "", (Camel(head + "color") + "Hex").c_str())).can_off = std::string_view(k) != "text";
+        return head;
+      };
+      for (const char* id : {"shadow", "inner_shadow"}) {
+        const std::string head = effect(id);
+        newest(num(S, (head + "x").c_str(), 0, -20, 20));
+        newest(num(S, (head + "y").c_str(), 1, -20, 20));
+        newest(num(S, (head + "blur").c_str(), 2, 0, 20));
+      }
+      const std::string head = effect("inner_glow");
+      newest(num(S, (head + "size").c_str(), 2, 0, 12));
+      newest(num(S, (head + "strength").c_str(), 1, 0, 2));
+    }
     pick(S, "render_template", {"classic", "pill", "card_grid", "minimal_inline"});
     color(S, "panel_gradient_end", "", "panelGradientEndHex");
     num(S, "panel_gradient_angle", 135, -360, 360);
@@ -329,6 +375,22 @@ Value Coerce(const Key& k, const Value* v, std::string& why) {
       if (text && IsFontFamily(v->string)) return *v;
       why = "必须是不含控制字符、引号和反斜杠，不超过 128 字节的字体名";
       return k.def;
+    case Kind::kRamp: {
+      if (text && v->string.empty()) return *v;
+      render::ColorRamp ramp;
+      if (text && render::ParseRamp(v->string, ramp)) {
+        std::string s;
+        char one[24];
+        for (size_t i = 0; i < static_cast<size_t>(ramp.count); ++i) {
+          const render::Rgba& c = ramp.color[i];
+          std::snprintf(one, sizeof(one), "%s#%02X%02X%02X@", i > 0 ? "," : "", c.r, c.g, c.b);
+          s += one + Text(std::round(ramp.at[i] * 1000.0) / 1000.0);
+        }
+        return String(s);
+      }
+      why = "必须是 2 到 4 个由小到大排的色标，如 #FF0000@0,#0000FF@1";
+      return k.def;
+    }
     case Kind::kFile:
     case Kind::kScene:
       if (text && IsFileName(v->string)) return *v;
@@ -525,7 +587,10 @@ Value ToPackage(const Value& args) {
     const bool used = (k.recent || k.latest) && !Same(*flat.Find(k.key), k.def);
     newer |= used && k.recent, newest |= used && k.latest;
   }
-  if (newest) {
+  const bool round = NumberOf(&flat, "corner_radius", 0) > 16 || NumberOf(&flat, "highlight_corner_radius", 0) > 24;   // 旧版的圆角没有这么大
+  if (round || std::any_of(Keys().begin(), Keys().end(), [&](const Key& k) { return k.newest && !Same(*flat.Find(k.key), k.def); })) {
+    Set(mac, "minAppVersion", String(kSurroundingsSince));
+  } else if (newest) {
     Set(mac, "minAppVersion", String(kRecentSceneSince));
   } else if (newer || FlagOf(&flat, "border_segmented") || FlagOf(&flat, "highlight_border_segmented") || NumberOf(&flat, "highlight_border_width", 0) > 0) {
     Set(mac, "minAppVersion", String(kStrokesSince));

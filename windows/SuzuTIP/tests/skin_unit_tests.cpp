@@ -121,7 +121,7 @@ void TestFontWeights() {
   EXPECT(cfg.has_pager_color && cfg.pager_color == 0x112233FF);
 
   // 发光：没设不发光；选中跟随平时，其余文字跟随同状态的候选文字，箭头不跟随，none 是明确关掉
-  for (const auto& states : cfg.glows) EXPECT(!states[0].on && !states[1].on);
+  for (const auto& states : cfg.styles) EXPECT(!states[0].Any() && !states[1].Any());
   cfg = Parse("{\"text_glow_color\":\"#FF8800\",\"text_glow_size\":6,\"highlight_text_glow_strength\":0,\"label_glow_color\":\"none\","
               "\"highlight_comment_glow_color\":\"#00FF00\",\"color_disabled_pager\":\"#445566\",\"color_text\":\"#010203\",\"label_color_from\":\"text\"}");
   const TextGlow plain = cfg.Glow(GlowText::kText, false), lit = cfg.Glow(GlowText::kText, true);
@@ -131,6 +131,21 @@ void TestFontWeights() {
   EXPECT(cfg.Glow(GlowText::kMarker, false) == plain && cfg.Glow(GlowText::kComment, true).color == 0x00FF00FF);
   EXPECT(!cfg.Glow(GlowText::kPager, false).on && !cfg.Glow(GlowText::kPager, true).on);
   EXPECT(cfg.has_disabled_pager_color && cfg.disabled_pager_color == 0x445566FF);
+  // 描边和几种效果整组跟随，写了颜色就整组用自己的；填充和模糊不跟随
+  {
+    using namespace suzu::render;
+    const AppearanceConfig t = Parse(
+        "{\"text_outline_color\":\"#FF000080\",\"text_outline_width\":2,\"text_outline_position\":\"inside\",\"text_outline_ramp\":\"#FF0000@0,#0000FF@1\","
+        "\"highlight_text_outline_color\":\"#00FF00\",\"label_outline_color\":\"none\",\"text_shadow_color\":\"#000000\",\"text_shadow_x\":3,\"text_fill\":\"radial\","
+        "\"text_fill_ramp\":\"#FF0000@0,#0000FF@1\",\"text_blur\":2,\"comment_fill\":\"image\",\"comment_fill_image\":\"a.png\",\"marker_fill\":\"image\"}");
+    const TextStyle &a = t.Style(GlowText::kText, false), &b = t.Style(GlowText::kText, true);
+    EXPECT(a.edge.width == 2 && a.edge.color == 0xFF000080 && a.edge.side == EdgeSide::kInside && a.edge.ramp.count == 2);
+    EXPECT(b.edge.width == 1 && b.edge.color == 0x00FF00FF && b.edge.side == EdgeSide::kOutside && b.edge.ramp.count == 0);
+    EXPECT(!t.Style(GlowText::kLabel, false).edge.on && t.Style(GlowText::kLabel, true).edge.color == 0x00FF00FF && t.Style(GlowText::kComment, false).edge.width == 2);
+    EXPECT(a.shadow.on && a.shadow.x == 3 && a.shadow.y == 1 && b.shadow.x == 3 && !t.Style(GlowText::kPager, false).shadow.on);
+    EXPECT(a.fill.kind == TextPaint::kRadial && a.blur == 2 && b.fill.kind == TextPaint::kSolid && b.blur == 0);
+    EXPECT(t.Style(GlowText::kComment, false).fill.kind == TextPaint::kImage && t.fill_images[2][0] == "a.png" && t.Style(GlowText::kMarker, false).fill.kind == TextPaint::kSolid);
+  }
   EXPECT(cfg.label == 0x010203FF && cfg.comment == 0x6B7280FF);
 }
 
@@ -611,7 +626,7 @@ std::vector<uint8_t> DrawBorder(const std::string& json, float radius, float sca
   EXPECT(SUCCEEDED(rt->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Black), &brush)));
   rt->BeginDraw();
   rt->Clear(D2D1::ColorF(0, 0, 0, 0));
-  DrawPanelBorder(d2d.Get(), rt.Get(), brush.Get(), Parse(json), kW, kH, radius, scale);
+  DrawPanelBorder(d2d.Get(), rt.Get(), brush.Get(), Parse(json), kW, kH, suzu::render::EvenCorners(radius), scale);
   EXPECT(SUCCEEDED(rt->EndDraw()));
   std::vector<uint8_t> px(kW * kH * 4);
   EXPECT(SUCCEEDED(bitmap->CopyPixels(nullptr, kW * 4, static_cast<UINT>(px.size()), px.data())));

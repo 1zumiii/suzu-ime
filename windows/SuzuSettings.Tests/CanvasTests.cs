@@ -58,7 +58,7 @@ public class CanvasTests
         vm.SelectedElement = CanvasElement.Frame;
         Assert.Equal((BorderKind.Image, "边框"), (vm.Border, vm.ElementNames[vm.SelectedElementIndex]));
         vm.SelectedElement = CanvasElement.Base;
-        Assert.Equal((BorderKind.Line, "边框"), (vm.Border, vm.ElementNames[vm.SelectedElementIndex]));
+        Assert.Equal((BorderKind.None, "边框"), (vm.Border, vm.ElementNames[vm.SelectedElementIndex]));
     }
 
     [Fact]

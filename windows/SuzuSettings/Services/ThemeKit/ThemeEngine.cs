@@ -11,7 +11,7 @@ public sealed record ThemeFrame(int Width, int Height, int X, int Y, int PanelWi
 /// <summary>图里的一处文字或底板，Kind 见 suzu::render::HitKind。</summary>
 public readonly record struct ThemeRegion(int Kind, double X, double Y, double W, double H)
 {
-    public const int Text = 3, SelectedText = 4;
+    public const int Text = 3, SelectedText = 4, Label = 5, Marker = 10;
 }
 
 /// <summary>主题工具用的渲染，和候选窗同一套引擎。时间由调用方给，同样的输入每次画出来都一样。只能一直在同一个线程上用。</summary>

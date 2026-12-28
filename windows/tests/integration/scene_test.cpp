@@ -138,6 +138,41 @@ int Run(const fs::path& themes, const fs::path& temp) {
   CHECK(regions_ok(plain));
   Dump("plain", plain.full_w, plain.full_h, plain.pbgra.data());
 
+  // 基础样式：四角分开、字间距、斜体、文字描边、不画选中底板。普通样式和场景里都要有
+  WriteText(scenes / "basics.json", R"({"version":1,"name":"基础","colors":"user","materials":{"a":{"base":"#FFFFFF","lit":false},"b":{"base":"#FFFFFF","lit":false}},
+    "slots":{"panel":{"material":"a"},"selected":{"material":"b"}}})");
+  for (const char* scene : {"", "basics"}) {
+    auto look = [&](const std::string& more, Preview& out) {
+      AppearanceConfig c;
+      return tip::ParseAppearanceJson(R"({"theme":"custom","shadow_mode":"none","border_width":0,"corner_radius":12,"scene_theme":")" + std::string(scene) + "\"" + more + "}", c) && preview(c, out) && !out.scene_failed;
+    };
+    auto alpha = [](const Preview& p, bool right, bool bottom) {
+      const int x = p.panel_x + (right ? p.panel_w - 1 : 0), y = p.panel_y + (bottom ? p.panel_h - 1 : 0);
+      return p.pbgra[(static_cast<size_t>(y) * p.full_w + x) * 4 + 3];
+    };
+    auto count = [](const Preview& p, auto&& is) {
+      int n = 0;
+      for (size_t i = 0; i < p.pbgra.size(); i += 4) n += is(p.pbgra[i + 2], p.pbgra[i + 1], p.pbgra[i]) ? 1 : 0;
+      return n;
+    };
+    const auto red = [](int r, int g, int b) { return r > 200 && g < 60 && b < 60; };
+    Preview was, now;
+    CHECK(look("", was) && alpha(was, false, false) < 60 && alpha(was, true, true) < 60 && count(was, red) == 0);
+    CHECK(look(R"(,"corner_top_left":0,"corner_bottom_right":0)", now));
+    CHECK(alpha(now, false, false) > 240 && alpha(now, true, false) < 60 && alpha(now, true, true) > 240 && alpha(now, false, true) < 60);
+    CHECK(now.panel_w == was.panel_w && now.panel_h == was.panel_h);
+    CHECK(look(R"(,"text_letter_spacing":6)", now) && now.panel_w > was.panel_w + 10 && now.panel_h == was.panel_h);
+    CHECK(look(R"(,"text_italic":true)", now) && now.pbgra != was.pbgra);
+    CHECK(look(R"(,"text_outline_color":"#FF0000","text_outline_width":2)", now) && now.panel_w == was.panel_w && count(now, red) > 100);
+    Dump(std::string("outline-") + (scene[0] != 0 ? scene : "plain"), now.full_w, now.full_h, now.pbgra.data());
+    CHECK(look(R"(,"text_outline_color":"#FF0000","text_outline_width":2,"highlight_text_outline_color":"none","label_outline_color":"none")", was) && count(was, red) > 0 && count(was, red) < count(now, red));
+    if (scene[0] != 0) continue;
+    // 普通样式的选中底板可以不画，点选的位置还在
+    const std::string lit = R"(,"color_highlight_bg":"#FF0000","color_panel_bg":"#FFFFFF","highlight_border_width":2,"highlight_border_color":"#FF0000","highlight_shadow":true,"highlight_shadow_color":"#FF0000")";
+    CHECK(look(lit, was) && count(was, red) > 500 && look(lit + R"(,"show_highlight":false)", now) && count(now, red) == 0 && now.regions.size() == was.regions.size());
+    CHECK(look(lit + R"(,"highlight_corner_radius":10,"highlight_corner_top_left":0)", now) && now.pbgra != was.pbgra);
+  }
+
   // 找不到主题：与普通样式逐像素相同，并如实报告
   AppearanceConfig ap;
   ap.scene_theme = "missing";

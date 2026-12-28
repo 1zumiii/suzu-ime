@@ -26,20 +26,7 @@
                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasFrameImage), Mode=OneWay}" />
                     </StackPanel>
                 </ui:SettingRow>
-                <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasFrameSource), Mode=OneWay}">
-                    <ui:SettingRow Title="去除纯色背景">
-                        <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.FrameRemoveBackground, Mode=TwoWay}" />
-                    </ui:SettingRow>
-                    <ui:SettingRow Title="还原像素画">
-                        <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.FrameRestorePixels, Mode=TwoWay}" />
-                    </ui:SettingRow>
-                </StackPanel>
                 <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowFrameControls), Mode=OneWay}">
-                    <ui:SettingRow Title="切片位置">
-                        <Button Content="自动识别" Click="AutoSlices_Click" />
-                    </ui:SettingRow>
-                    <ui:SideSelectorBar x:Name="SliceBar" />
-                    <ui:SliderRow x:Name="SliceSlider" Minimum="0" Maximum="128" Step="1" Unit="px" />
                     <ui:SettingRow Title="边缘填充">
                         <ComboBox SelectedIndex="{x:Bind ViewModel.FrameEdgeIndex, Mode=TwoWay}">
                             <ComboBoxItem Content="平铺" />
@@ -53,6 +40,23 @@
                                   Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.FrameNotPixelated), Mode=OneWay}"
                                   Value="{x:Bind ViewModel.FrameScalePercent, Mode=TwoWay}" />
                 </StackPanel>
+                <ui:SettingGroup Title="高级" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowFrameControls), Mode=OneWay}">
+                    <StackPanel Spacing="10">
+                        <ui:SettingRow Title="切片位置">
+                            <Button Content="自动识别" Click="AutoSlices_Click" />
+                        </ui:SettingRow>
+                        <ui:SideSelectorBar x:Name="SliceBar" />
+                        <ui:SliderRow x:Name="SliceSlider" Minimum="0" Maximum="128" Step="1" Unit="px" />
+                        <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasFrameSource), Mode=OneWay}">
+                            <ui:SettingRow Title="去除纯色背景">
+                                <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.FrameRemoveBackground, Mode=TwoWay}" />
+                            </ui:SettingRow>
+                            <ui:SettingRow Title="还原像素画">
+                                <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.FrameRestorePixels, Mode=TwoWay}" />
+                            </ui:SettingRow>
+                        </StackPanel>
+                    </StackPanel>
+                </ui:SettingGroup>
             </StackPanel>
 
             <!-- 分块 -->
@@ -104,14 +108,18 @@
                                   Step="{x:Bind ViewModel.PieceScaleStep, Mode=OneWay}"
                                   Unit="{x:Bind ViewModel.PieceScaleUnit, Mode=OneWay}"
                                   Value="{x:Bind ViewModel.PieceScale, Mode=TwoWay}" />
-                    <ui:SliderRow Title="X 偏移" Minimum="-64" Maximum="64" Step="0.5" Unit="px" Value="{x:Bind ViewModel.PieceX, Mode=TwoWay}" />
-                    <ui:SliderRow Title="Y 偏移" Minimum="-64" Maximum="64" Step="0.5" Unit="px" Value="{x:Bind ViewModel.PieceY, Mode=TwoWay}" />
-                    <ui:SettingRow Title="去除纯色背景">
-                        <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PieceRemoveBackground, Mode=TwoWay}" />
-                    </ui:SettingRow>
-                    <ui:SettingRow Title="还原像素画">
-                        <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PieceRestorePixels, Mode=TwoWay}" />
-                    </ui:SettingRow>
+                    <ui:SettingGroup Title="高级">
+                        <StackPanel Spacing="10">
+                            <ui:SliderRow Title="X 偏移" Minimum="-64" Maximum="64" Step="0.5" Unit="px" Value="{x:Bind ViewModel.PieceX, Mode=TwoWay}" />
+                            <ui:SliderRow Title="Y 偏移" Minimum="-64" Maximum="64" Step="0.5" Unit="px" Value="{x:Bind ViewModel.PieceY, Mode=TwoWay}" />
+                            <ui:SettingRow Title="去除纯色背景">
+                                <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PieceRemoveBackground, Mode=TwoWay}" />
+                            </ui:SettingRow>
+                            <ui:SettingRow Title="还原像素画">
+                                <ToggleSwitch MinWidth="0" OnContent="" OffContent="" IsOn="{x:Bind ViewModel.PieceRestorePixels, Mode=TwoWay}" />
+                            </ui:SettingRow>
+                        </StackPanel>
+                    </ui:SettingGroup>
                 </StackPanel>
             </StackPanel>
             <TextBlock Style="{StaticResource CardDescriptionStyle}" Margin="0,12,0,0" Text="导入一张边框图，自动识别四角和四边。"

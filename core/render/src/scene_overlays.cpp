@@ -9,6 +9,35 @@
 
 namespace suzu::render {
 
+// 自己指定的投影：落在下面的形状和窗口背后，自己身上不画
+void SceneRenderer::DrawShadow(const Scene& s, int index, std::vector<uint8_t>& out) {
+  const SceneElement& e = s.elements[static_cast<size_t>(index)];
+  const SceneShadow& w = e.shadow;
+  if (!w.on || w.opacity <= 0.0f || e.rect.Empty()) return;
+  Shadow at;
+  at.dx = w.dx, at.dy = w.dy;
+  const float far = w.blur + w.spread + 1.0f, soft = 0.5f / std::max(0.5f, w.blur);
+  const int x0 = std::clamp(static_cast<int>(e.rect.left + w.dx - far), 0, s.width) / 4 * 4, x1 = std::min(s.width, static_cast<int>(e.rect.right + w.dx + far) + 1);
+  const int y0 = std::max(0, static_cast<int>(e.rect.top + w.dy - far)), y1 = std::min(s.height, static_cast<int>(e.rect.bottom + w.dy + far) + 1);
+  for (int y = y0; y < y1; ++y) {
+    const float py = y + 0.5f;
+    const float* noise = NoiseRow(y + 59);
+    const int32_t* top = &surface_.top[static_cast<size_t>(y) * stride_];
+    for (int x = x0; x < x1; x += 4) {
+      if (top[x] >= index && top[x + 1] >= index && top[x + 2] >= index && top[x + 3] >= index) continue;
+      const float xs[4] = {x + 0.5f, x + 1.5f, x + 2.5f, x + 3.5f};
+      const F4 px = F4::Load(xs), t = Clamp(F4(0.5f) - (ShapeDistance4(e, at, px, py) - w.spread) * soft, 0.0f, 1.0f);
+      const F4 own = Clamp(F4(0.5f) - ShapeDistance4(e, px, py), 0.0f, 1.0f);
+      float k[4];
+      (t * t * (F4(3.0f) - t * 2.0f) * (F4(1.0f) - own) * (w.opacity * e.presence)).Store(k);
+      for (int i = 0; i < std::min(4, x1 - x); ++i) {
+        if (top[x + i] >= index || k[i] <= 0.002f) continue;
+        BlendOver(&out[(static_cast<size_t>(y) * s.width + x + i) * 4], w.color, k[i], noise[(x + i) & (kNoiseSide - 1)] * 0.4f + 0.5f);
+      }
+    }
+  }
+}
+
 void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>& out) {
   SceneElement e = s.elements[static_cast<size_t>(index)];
   const SceneOutline o = e.outline;
@@ -19,7 +48,9 @@ void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>&
     auto w = [&](size_t i) { return (o.segmented ? o.stroke.sides[i] : o.width) * o.grow; };
     const float all = OutlineReach(o);
     e.rect = RectF{e.rect.left - w(3), e.rect.top - w(0), e.rect.right + w(1), e.rect.bottom + w(2)};
-    if (e.corner > 0.0f) e.corner += e.shape == ShapeKind::kChamferRect ? all * 0.586f : all;
+    const float more = e.shape == ShapeKind::kChamferRect ? all * 0.586f : all;
+    if (e.corner > 0.0f) e.corner += more;
+    for (float& c : e.corners) c = c > 0.0f ? c + more : 0.0f;
   }
   const Ramp ramp(e.rect, o.angle);
   // 被更上层的形状或模型挡住时看不见，上层还没完全显现时露出一部分
@@ -29,9 +60,14 @@ void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>&
     return static_cast<size_t>(top) < s.elements.size() ? 1.0f - s.elements[static_cast<size_t>(top)].presence : 0.0f;
   };
   auto paint = [&](int x, int y, float px, float py, float k, float noise) {
-    const float at = ramp.At(px, py) * static_cast<float>(o.count - 1);
-    const int i = std::min(static_cast<int>(at), std::max(0, o.count - 2)), j = std::min(i + 1, o.count - 1);
-    const float t = at - i;
+    const float along = ramp.At(px, py), at = along * static_cast<float>(o.count - 1);
+    int i = std::min(static_cast<int>(at), std::max(0, o.count - 2));
+    if (o.placed) {
+      for (i = 0; i < o.count - 2 && along >= o.stops[static_cast<size_t>(i + 1)];) ++i;
+    }
+    const int j = std::min(i + 1, o.count - 1);
+    const float from = o.stops[static_cast<size_t>(i)], span = o.stops[static_cast<size_t>(j)] - from;
+    const float t = !o.placed ? at - i : span > 0.0f ? std::clamp((along - from) / span, 0.0f, 1.0f) : along < from ? 0.0f : 1.0f;
     const Rgba &a = o.colors[static_cast<size_t>(i)], &b = o.colors[static_cast<size_t>(j)];
     if (o.bloom > 0.0f) AddBright(x, y, Mix(ToLinear(a), ToLinear(b), t), k * o.bloom);
     auto lerp = [t](uint8_t u, uint8_t v) { return static_cast<uint8_t>(u + (v - u) * t + 0.5f); };
@@ -42,7 +78,7 @@ void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>&
     const int left = std::max(0, static_cast<int>(std::floor(e.rect.left))), right = std::min(s.width, static_cast<int>(std::ceil(e.rect.right)));
     const int top = std::max(0, static_cast<int>(std::floor(e.rect.top))), bottom = std::min(s.height, static_cast<int>(std::ceil(e.rect.bottom)));
     std::vector<float> cover;
-    RasterizeLoops(BuildSegmentedStroke(e.rect, e.corner, e.shape == ShapeKind::kChamferRect, o.stroke), left, top, right - left, bottom - top, cover);
+    RasterizeLoops(BuildSegmentedStroke(e.rect, e.split ? e.corners : EvenCorners(e.corner), e.shape == ShapeKind::kChamferRect, o.stroke), left, top, right - left, bottom - top, cover);
     for (int y = top; y < bottom && right > left; ++y) {
       const float* noise = NoiseRow(y + 41);
       const float* row = &cover[static_cast<size_t>(y - top) * static_cast<size_t>(right - left)];

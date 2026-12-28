@@ -96,6 +96,23 @@ public class AppearanceSkinViewModelTests
         Assert.Equal("图片处理后是空的", _feedback.Last.Message);
     }
 
+    /// <summary>文字的填充图片与装饰开关无关；换图后旧图不留。</summary>
+    [Fact]
+    public async Task Text_fill_image_works_without_decorations()
+    {
+        AppearanceViewModel vm = await LoadAsync("{}");
+        vm.PickImage = () => Task.FromResult<string?>(@"C:\pics\sky.png");
+        vm.SelectedElement = CanvasElement.Text;
+        vm.ElementFields.Single(f => f.Title == "填充").Set("image");
+        await vm.ImportFillAsync("text_fill_image");
+        Assert.Equal(("image", "widget-1.png"), (Saved.Text("text_fill"), Saved.Text("text_fill_image")));
+        Assert.Equal(new[] { "widget-original-1.png", "widget-1.svg" }, _service.RemovedSkins);
+        await vm.ImportFillAsync("text_fill_image");
+        Assert.Equal("widget-2.png", Saved.Text("text_fill_image"));
+        Assert.Contains("widget-1.png", _service.RemovedSkins);
+        Assert.DoesNotContain("widget-2.png", _service.RemovedSkins);
+    }
+
     [Fact]
     public async Task Images_cannot_change_while_decorations_are_off()
     {
@@ -237,6 +254,26 @@ public class AppearanceSkinViewModelTests
         Assert.Equal(0, vm.PieceCount);
     }
 
+    /// <summary>边框选“无”只是不用图片，不删文件，撤销还能找回来。</summary>
+    [Fact]
+    public async Task Choosing_no_border_keeps_the_image_files_for_undo()
+    {
+        AppearanceViewModel vm = await LoadAsync("""{"decorations_enabled":true}""");
+        await vm.ImportFrameAsync(@"C:\pics\frame.png");
+        string image = Saved.Text("frame_image");
+        int removed = _service.RemovedSkins.Count;
+        vm.SelectedElement = CanvasElement.Frame;
+        Assert.Equal((BorderKind.Image, true), (vm.BorderInUse, image.Length > 0));
+        vm.ElementFields[0].Set("None");
+        Assert.Equal((BorderKind.None, CanvasElement.Base), (vm.BorderInUse, vm.SelectedElement));
+        await vm.PendingSave;
+        Assert.Equal(("", removed), (Saved.Text("frame_image"), _service.RemovedSkins.Count));
+        vm.UndoCommand.Execute(null);
+        Assert.Equal((BorderKind.Image, CanvasElement.Frame), (vm.BorderInUse, vm.SelectedElement));
+        await vm.PendingSave;
+        Assert.Equal(image, Saved.Text("frame_image"));
+    }
+
     [Fact]
     public async Task Decor_preview_lists_piece_sizes_from_import_results()
     {
@@ -335,7 +372,7 @@ public class AppearanceSkinViewModelTests
             Assert.Equal((0, 0), vm.Offset);
             vm.MoveOffset(4, -5);
             Assert.Equal((4, -5), vm.Offset);
-            Assert.Equal(4.0, Field(vm, e, "X 轴偏移").Get());
+            Assert.Equal(4.0, vm.ElementFields.First(f => f.Title == "X 轴偏移" && f.Effect.Length == 0).Get());
         }
         vm.SelectedElement = CanvasElement.Label;
         vm.ResetElement();
@@ -369,7 +406,7 @@ public class AppearanceSkinViewModelTests
                 Assert.False(f.Changed, $"{e} {f.Title}");
                 IEnumerable<object> values = f.Kind switch
                 {
-                    ElementFieldKind.Color => new object[] { "#12345680", "#ABCDEF" },
+                    ElementFieldKind.Color => new object[] { f.Opaque ? "#123456" : "#12345680", "#ABCDEF" },
                     ElementFieldKind.Font => new object[] { "Consolas" },
                     ElementFieldKind.Toggle => new object[] { true },
                     ElementFieldKind.Choice => f.Choices.Select(c => (object)c.Value).Where(c => !Equals(c, before)).ToArray(),
@@ -379,40 +416,49 @@ public class AppearanceSkinViewModelTests
                 {
                     f.Set(v);
                     Assert.Equal((e, f.Title, v), (e, f.Title, f.Get()));
-                    if (f.Reset != null && !((f.Minimum < 0 || f.Title == "渐变角度") && Equals(v, 0.0))) Assert.True(f.Changed, $"{e} {f.Title}");
+                    if (f.Reset != null && !((f.Minimum < 0 || f.Title is "渐变角度" or "描边宽度" or "模糊") && Equals(v, 0.0))) Assert.True(f.Changed, $"{e} {f.Title}");
                 }
                 if (f.Reset != null) f.Reset();
                 else f.Set(before);
                 Assert.Equal((e, f.Title, before), (e, f.Title, f.Get()));
             }
-            Assert.False(vm.ElementChanged);
+            // 不透明度没有单独的重置，跟着整个元素一起重置
+            if (vm.ElementFields.Any(f => f.Param == "color")) vm.ResetElement();
+            Assert.False(vm.ElementChanged, $"{e} " + string.Join(" ", vm.ElementFields.Where(f => f.Changed).Select(f => f.Title)));
         }
     }
 
     /// <summary>没有场景时改得了的：场景的几项和按钮不算，边框种类只是切换要看的。</summary>
     private static bool Editable(ElementField f) =>
-        f.Kind is not (ElementFieldKind.Buttons or ElementFieldKind.Stroke) && f.Enabled?.Invoke() != false && f.Title != "类型" &&
-        f.Section is not ("材质" or "边框宽度") && (f.Section != "效果" || f.Reset != null);
+        f.Kind is not (ElementFieldKind.Buttons or ElementFieldKind.Stroke or ElementFieldKind.StrokePresets or ElementFieldKind.Ramp or ElementFieldKind.Mark) && f.Enabled?.Invoke() != false && f.Title != "类型" &&
+        f.Section != "材质" && f.Group != "质感" && f.Title != "光照响应" && (f.Section != "效果" || f.Reset != null);
 
     [Fact]
     public async Task Gradient_sheen_and_template_are_saved()
     {
         AppearanceViewModel vm = await LoadAsync("""{"theme":"light","highlight_gradient_end":"#112233","highlight_gradient_angle":-45}""");
-        ElementField end = Field(vm, CanvasElement.Panel, "结束颜色"), angle = Field(vm, CanvasElement.Panel, "渐变角度");
+        ElementField end = Field(vm, CanvasElement.Panel, "结束颜色"), angle = vm.ElementFields.Single(f => (f.Effect, f.Title) == ("gradient", "渐变角度"));
         Assert.Equal((vm.DisplayColors.PanelBackground, true, false), (end.Get(), end.Following, angle.Available!()));
         end.Set(vm.DisplayColors.PanelBackground);                  // 打开取色器时回填当前值
         Assert.True(end.Following);
         end.Set("#ABCDEF");
         angle.Set(90.0);
         Assert.True(angle.Available!());
-        Field(vm, CanvasElement.Panel, "玻璃高光").Set(true);
+        vm.SelectedElement = CanvasElement.Panel;
+        vm.AddEffect("sheen");
         Field(vm, CanvasElement.Overall, "版式").Set("pill");
-        Assert.Equal(315.0, Field(vm, CanvasElement.Highlight, "渐变角度").Get());
+        Assert.Equal(315.0, Angle(CanvasElement.Highlight));
         await vm.PendingSave;
         Assert.Equal(("#ABCDEF", 90.0, true, "pill"),
             (Saved.Text("panel_gradient_end"), Saved.Number("panel_gradient_angle"), Saved.Flag("glass_sheen"), Saved.Text("render_template")));
         end.Reset!();
         Assert.False(angle.Available!());
+
+        object Angle(CanvasElement e)
+        {
+            vm.SelectedElement = e;
+            return vm.ElementFields.Single(f => (f.Effect, f.Title) == ("gradient", "渐变角度")).Get();
+        }
     }
 
     [Fact]
@@ -472,22 +518,32 @@ public class AppearanceSkinViewModelTests
         Assert.Equal(EffectState.None, vm.EffectOf("glow"));
         vm.AddEffect("glow");
         Assert.Equal((EffectState.Own, "#FFFFFF", 4.0, 100.0),      // 深色字垫浅光
-            (vm.EffectOf("glow"), Of("发光", "颜色").Get(), Of("发光", "大小").Get(), Of("发光", "强度").Get()));
-        Of("发光", "大小").Set(6.0);
+            (vm.EffectOf("glow"), Of("外发光", "颜色").Get(), Of("外发光", "大小").Get(), Of("外发光", "强度").Get()));
+        Of("外发光", "大小").Set(6.0);
 
         vm.StateIndex = 1;
         Assert.Equal((CanvasElement.HighlightText, EffectState.Inherited, "跟随默认状态", 6.0),
-            (vm.SelectedElement, vm.EffectOf("glow"), vm.EffectNote("glow"), Of("发光", "大小").Get()));
+            (vm.SelectedElement, vm.EffectOf("glow"), vm.EffectNote("glow"), Of("外发光", "大小").Get()));
         vm.SelectedElement = CanvasElement.Label;                   // 状态不变
         Assert.Equal((1, EffectState.Inherited, "跟随候选文字"), (vm.StateIndex, vm.EffectOf("glow"), vm.EffectNote("glow")));
-        Of("发光", "强度").Set(0.0);
-        Assert.Equal((EffectState.Own, 0.0, 6.0), (vm.EffectOf("glow"), Of("发光", "强度").Get(), Of("发光", "大小").Get()));
+        Of("外发光", "强度").Set(0.0);
+        Assert.Equal((EffectState.Own, 0.0, 6.0), (vm.EffectOf("glow"), Of("外发光", "强度").Get(), Of("外发光", "大小").Get()));
         vm.RemoveEffect("glow");                                    // 跟随来的要明确关掉
         Assert.Equal((EffectState.Off, true), (vm.EffectOf("glow"), vm.ElementChanged));
         await vm.PendingSave;
         Assert.Equal(("none", -1.0), (Saved.Text("highlight_label_glow_color"), Saved.Number("highlight_label_glow_strength")));
         vm.FollowEffect("glow");
         Assert.Equal((EffectState.Inherited, false), (vm.EffectOf("glow"), vm.ElementChanged));
+
+        vm.SelectedElement = CanvasElement.HighlightText;           // 跟着很淡的光时换颜色，要看得出来；自己设过的强度不动
+        Of("外发光", "强度").Set(20.0);
+        vm.SelectedElement = CanvasElement.Marker;
+        Assert.Equal(20.0, Of("外发光", "强度").Get());
+        Of("外发光", "颜色").Set("#A2A306");
+        Assert.Equal(100.0, Of("外发光", "强度").Get());
+        Of("外发光", "强度").Set(30.0);
+        Of("外发光", "颜色").Set("#00FF00");
+        Assert.Equal(30.0, Of("外发光", "强度").Get());
 
         vm.SelectedElement = CanvasElement.Pager;                   // 箭头和候选文字无关，两个状态各设各的
         Assert.Equal((0, EffectState.None), (vm.StateIndex, vm.EffectOf("glow")));
@@ -505,22 +561,19 @@ public class AppearanceSkinViewModelTests
     }
 
     [Fact]
-    public async Task Offset_is_shared_by_both_states_and_stays_at_zero()
+    public async Task Offset_is_advanced_and_shared_by_both_states()
     {
         AppearanceViewModel vm = await LoadAsync("""{"theme":"light"}""");
         vm.SelectedElement = CanvasElement.Comment;
-        Assert.Equal(EffectState.None, vm.EffectOf("offset"));
-        vm.AddEffect("offset");
-        Assert.Equal(EffectState.Own, vm.EffectOf("offset"));       // 0 也留着
+        Assert.DoesNotContain("offset", vm.Effects);
+        ElementField X() => vm.ElementFields.Single(f => f.Title == "X 轴偏移" && f.Effect.Length == 0);
+        Assert.Equal(("", true), (X().Group, X().Advanced));
         vm.StateIndex = 1;
-        Assert.Equal((EffectState.Own, "所有状态共用"), (vm.EffectOf("offset"), vm.EffectNote("offset")));
-        Assert.Contains(vm.ElementFields, f => (f.Group, f.Title) == ("所有状态共用", "字号"));
-        vm.MoveOffset(3, 0);
-        vm.MoveOffset(0, 0);
-        Assert.Equal(EffectState.Own, vm.EffectOf("offset"));
+        Assert.Equal(("所有状态共用", true), (X().Group, X().Advanced));
+        Assert.Contains(vm.ElementFields, f => (f.Group, f.Title, f.Advanced) == ("所有状态共用", "字号", false));
+        X().Set(3.0);
         vm.StateIndex = 0;
-        vm.RemoveEffect("offset");
-        Assert.Equal(EffectState.None, vm.EffectOf("offset"));
+        Assert.Equal(3.0, X().Get());
     }
 
     [Fact]
@@ -683,7 +736,7 @@ public class AppearanceSkinViewModelTests
     }
 
     [Fact]
-    public async Task Layout_fields_live_on_items_and_per_side_padding_starts_collapsed()
+    public async Task Layout_fields_live_on_items_and_per_side_padding_is_advanced()
     {
         AppearanceViewModel vm = await LoadAsync("""{"theme":"light"}""");
         vm.SelectedElement = CanvasElement.Item;
@@ -691,19 +744,19 @@ public class AppearanceSkinViewModelTests
         {
             Assert.Contains(vm.ElementFields, f => f.Title == title);
         }
-        Assert.True(vm.ElementFields.Single(f => f.Title == "左").Collapsed);
-        Assert.True(vm.ElementFields.Single(f => f.Title == "右").Collapsed);
-        Assert.False(vm.ElementFields.Single(f => f.Title == "行高").Collapsed);
+        Assert.True(vm.ElementFields.Single(f => f.Title == "左").Advanced);
+        Assert.True(vm.ElementFields.Single(f => f.Title == "右").Advanced);
+        Assert.False(vm.ElementFields.Single(f => f.Title == "行高").Advanced);
 
         vm.SelectedElement = CanvasElement.Highlight;
-        Assert.Equal(new[] { "背景颜色", "高度", "圆角半径", "类型", "预设" }.Where(t => t != "类型"), vm.ElementFields.Where(f => f.Available?.Invoke() != false).Select(f => f.Title));
+        Assert.Equal(new[] { "显示底板", "背景颜色", "不透明度", "高度", "圆角半径", "预设", "左上", "右上", "右下", "左下" }, vm.ElementFields.Where(f => f.Available?.Invoke() != false).Select(f => f.Title));
 
         vm.SelectedElement = CanvasElement.Panel;
         foreach (string side in new[] { "左", "上", "右", "下" })
         {
-            Assert.True(vm.ElementFields.Single(f => f.Title == side).Collapsed);
+            Assert.True(vm.ElementFields.Single(f => f.Title == side).Advanced);
         }
-        Assert.False(vm.ElementFields.Single(f => f.Title == "水平内边距").Collapsed);
+        Assert.False(vm.ElementFields.Single(f => f.Title == "水平内边距").Advanced);
     }
 
     [Fact]

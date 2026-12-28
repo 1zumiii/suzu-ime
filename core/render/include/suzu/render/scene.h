@@ -52,6 +52,10 @@ struct SurfaceMaterial {
   bool gradient = false;
   float gradient_angle = 0.0f;  // 弧度，0 为从左到右
   LinearColor base_end{}, emission_end{};
+  // 两种以上的颜色或自己排的位置：stops 不为 0 时取这几个，首尾与 base、base_end 相同
+  int stops = 0;
+  std::array<LinearColor, 4> stop_base{}, stop_glow{};
+  std::array<float, 4> stop_at{};
   // 规则纹理：底色在圆点或网线处提亮。间距为 0 时没有，画网时 dot_radius 是线宽的一半
   SurfaceTexture texture = SurfaceTexture::kDots;
   bool texture_front = false;  // 网挡在文字和光的前面：不发亮，只遮光，dot_strength 是遮掉多少
@@ -67,6 +71,8 @@ struct SceneOutline {
   float angle = 0.0f;
   int count = 0;
   std::array<Rgba, 4> colors{};
+  bool placed = false;       // 每种颜色的位置取 stops，否则均匀排开
+  std::array<float, 4> stops{};
   bool segmented = false;    // 边和角分别设置，粗细取 stroke，不看 width
   SegmentedStroke stroke{};
   float bloom = 0.0f;        // 向四周散出多少光，1 为按描边自己的亮度
@@ -77,6 +83,16 @@ struct SceneOutline {
 inline float OutlineReach(const SceneOutline& o) noexcept {
   return o.grow * (o.segmented ? *std::max_element(o.stroke.sides.begin(), o.stroke.sides.end()) : o.width);
 }
+
+// 自己指定的投影，不看灯光。on 时代替按高度算出来的那一份
+struct SceneShadow {
+  bool on = false;
+  Rgba color{0, 0, 0, 255};
+  float opacity = 0.35f;
+  float blur = 8.0f;      // 向外散开多远
+  float spread = 0.0f;    // 比形状大出多少
+  float dx = 0.0f, dy = 3.0f;
+};
 
 // 罩在文字前面的一层玻璃，外形与它所在的形状相同
 struct SceneGlass {
@@ -96,7 +112,9 @@ enum class ShapeKind : uint8_t {
 struct SceneElement {
   ShapeKind shape = ShapeKind::kRoundedRect;
   RectF rect{};
-  float corner = 0.0f;
+  float corner = 0.0f;     // 四个角不同时是最大的那个
+  bool split = false;      // 四个角各取 corners
+  Corners corners{};
   RectF clip{};            // 不为空时再按这个外形裁一次：边框切了角，里面的东西不能从角上露出来
   float clip_corner = 0.0f;
   ShapeKind clip_shape = ShapeKind::kRoundedRect;
@@ -105,6 +123,7 @@ struct SceneElement {
   float elevation = 0.0f;  // 高出下方表面的距离，决定投影的偏移与软硬
   SurfaceMaterial material{};
   SceneOutline outline{};
+  SceneShadow shadow{};
   SceneGlass glass{};
   float presence = 1.0f;   // [0, 1]：正在亮起或熄灭时小于 1，下面形状的描边按余下的比例透出来
 };
@@ -301,6 +320,7 @@ class SceneRenderer {
   void DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, const Overlay& how, std::vector<uint8_t>& out);
   static void DrawHalo(const SceneHalo& h, int w, int ht, const Overlay& how, std::vector<uint8_t>& out);
   static void Blend(const Overlay& how, size_t at, uint8_t* o, const Rgba& c, float k, float bias) noexcept;
+  void DrawShadow(const Scene& s, int index, std::vector<uint8_t>& out);
   void DrawOverlays(const Scene& s, float glow, std::vector<uint8_t>& out);
   void CastSoftShadows(const Scene& s);
   void CoverRow(const Scene& s, int y, std::vector<float>& row) const;

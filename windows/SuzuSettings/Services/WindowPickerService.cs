@@ -69,6 +69,10 @@ public sealed class WindowPickerService : IPickerService
     public Task<string?> PickThemeSaveFileAsync(string suggestedName) =>
         SaveAsync("导出主题包", "theme", string.IsNullOrWhiteSpace(suggestedName) ? "Suzu 主题" : suggestedName.Trim(), "Suzu 主题包", ".zip");
 
+    /// <summary>导出预览动画：GIF 到处能看，APNG 颜色更准，MP4 是视频。</summary>
+    public Task<string?> PickAnimationSaveFileAsync(string suggestedName) =>
+        SaveAsync("导出预览动画", "animation", suggestedName.Trim(), ("GIF 动图", ".gif"), ("APNG 动图", ".png"), ("MP4 视频", ".mp4"));
+
     /// <summary>导出像素画挂件的 SVG。</summary>
     public Task<string?> PickSvgSaveFileAsync() => SaveAsync("导出挂件", "svg", "挂件", "SVG", ".svg");
 
@@ -84,13 +88,17 @@ public sealed class WindowPickerService : IPickerService
     private async Task<string?> OpenAsync(string title, string kind, params (string Name, string[] Extensions)[] types) =>
         (await Opener(title, kind, types).PickSingleFileAsync())?.Path;
 
-    private async Task<string?> SaveAsync(string title, string kind, string name, string typeName, string extension)
+    private Task<string?> SaveAsync(string title, string kind, string name, string typeName, string extension) =>
+        SaveAsync(title, kind, name, (typeName, extension));
+
+    /// <summary>types 里第一种是默认的。</summary>
+    private async Task<string?> SaveAsync(string title, string kind, string name, params (string Name, string Extension)[] types)
     {
         var picker = new FileSavePicker(Window)
         {
-            Title = title, SettingsIdentifier = Id(kind), SuggestedFileName = name, DefaultFileExtension = extension,
+            Title = title, SettingsIdentifier = Id(kind), SuggestedFileName = name, DefaultFileExtension = types[0].Extension,
         };
-        picker.FileTypeChoices.Add(typeName, new List<string> { extension });
+        foreach (var (type, extension) in types) picker.FileTypeChoices.Add(type, new List<string> { extension });
         return (await picker.PickSaveFileAsync())?.Path;
     }
 }

@@ -1,3 +1,4 @@
+using SuzuSettings.Models;
 using CommunityToolkit.Mvvm.ComponentModel;
 using SuzuSettings.Services;
 
@@ -83,7 +84,7 @@ public sealed partial class AppearanceViewModel
     // ---------------------------------------------------------------- 有哪几块底板
 
     public bool BoardsEditable =>
-        SelectedElement is CanvasElement.Panel or CanvasElement.Card or CanvasElement.Base or CanvasElement.PagerPlate && SceneEditable;
+        SelectedElement is CanvasElement.Panel or CanvasElement.Card or CanvasElement.Base or CanvasElement.PagerPlate or CanvasElement.Highlight && SceneEditable;
 
     public bool HasPanelBoard
     {
@@ -102,6 +103,17 @@ public sealed partial class AppearanceViewModel
     {
         get => _scene?.HasSlot(SceneDocument.Header) == true;
         set => SetBoard(SceneDocument.Header, value);
+    }
+
+    /// <summary>选中的候选下面有没有底板。</summary>
+    public bool HasHighlightBoard
+    {
+        get => SceneActive ? HasBoard(SceneDocument.Selected) : F("show_highlight");
+        set
+        {
+            if (SceneActive) SetBoard(SceneDocument.Selected, value);
+            else SetX("show_highlight", value);
+        }
     }
 
     private bool HasBoard(string slot) => slot == SceneDocument.Item ? HasItemBoard : _scene?.HasSlot(slot) == true;
@@ -232,8 +244,8 @@ public sealed partial class AppearanceViewModel
         set => SetShape(double.IsNaN(value) || value == MaterialReflect, (s, slot) => s.SetMaterialNumber(slot, "reflect", Math.Round(value / 100, 4), keep: true));
     }
 
-    /// <summary>场景里没有这种灯，反光看不出来。</summary>
-    public bool ReflectNeedsLight => HasMaterial && SceneEditable && Raw("reflect") > 0 && !_scene!.HasPartLight;
+    /// <summary>场景里没有这种灯，也没有环境可映，反光看不出来。</summary>
+    public bool ReflectNeedsLight => HasMaterial && SceneEditable && Raw("reflect") > 0 && !ReflectsEnvironment && !_scene!.HasPartLight;
 
     /// <summary>受不受场景的光照。</summary>
     public bool MaterialLit
@@ -346,6 +358,35 @@ public sealed partial class AppearanceViewModel
 
     public string MaterialGradientColor => HasMaterial ? _scene!.Gradient(MaterialSlot)?.Color ?? "#FFFFFF" : "#FFFFFF";
 
+    /// <summary>背景和选中框的颜色在配色里，填充的第一个颜色就是它。</summary>
+    private bool FillStartsWithUserColor => HasMaterial && !MaterialHasOwnColor && SceneFollowsColors;
+
+    /// <summary>填充的全部色标，纯色只有一个。</summary>
+    public IReadOnlyList<ColorStop> MaterialFill
+    {
+        get
+        {
+            if (!HasMaterial) return Array.Empty<ColorStop>();
+            IReadOnlyList<ColorStop> own = _scene!.Fill(MaterialSlot);
+            return FillStartsWithUserColor ? own.Select((s, i) => i == 0 ? s with { Hex = GetColor(BoardColorKey)[..7] } : s).ToList() : own;
+        }
+    }
+
+    public void SetMaterialFill(IReadOnlyList<ColorStop> stops)
+    {
+        if (!MaterialCanGradient || !SceneEditable || ColorRamp.Clean(stops) is not { } next || next.SequenceEqual(MaterialFill)) return;
+        if (FillStartsWithUserColor && !next[0].Hex.Equals(MaterialFill[0].Hex, StringComparison.OrdinalIgnoreCase)) SetBoardColor(next[0].Hex);
+        SetShape(false, (s, slot) => s.SetFill(slot, next));
+    }
+
+    /// <summary>改配色里的颜色，它自己的透明度不变。自己的场景用自己的配色时改在场景里，渐变才留得住。</summary>
+    private void SetBoardColor(string hex)
+    {
+        if (AppearanceHex.Normalize(hex) is not { Length: >= 7 } c) return;
+        if (SceneIsOwn && SceneOwnsColors && RecoloredKey == null) SetShape(c[..7].Equals(MaterialColor, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetMainColor(slot, c[..7]));
+        else SetColor(BoardColorKey, c[..7] + GetColor(BoardColorKey)[7..]);
+    }
+
     public double MaterialGradientAngle
     {
         get => HasMaterial ? Math.Round(_scene!.Gradient(MaterialSlot)?.Angle ?? 0) : 0;
@@ -377,6 +418,28 @@ public sealed partial class AppearanceViewModel
         get => HasMaterial ? _scene!.SlotNumber(MaterialSlot, "elevation") : 0;
         set => SetShape(double.IsNaN(value) || value == ShapeElevation, (s, slot) => s.SetSlotNumber(slot, "elevation", value));
     }
+
+    /// <summary>投影自己指定颜色和远近，不按高度和灯光算。</summary>
+    public bool ShadowIsOwn
+    {
+        get => HasMaterial && _scene!.HasOwnShadow(MaterialSlot);
+        set => SetShape(value == ShadowIsOwn, (s, slot) => s.SetOwnShadow(slot, value));
+    }
+
+    public string OwnShadowColor
+    {
+        get => HasMaterial ? _scene!.ShadowColor(MaterialSlot) : "#000000";
+        set
+        {
+            if (AppearanceHex.Normalize(value) is { Length: >= 7 } c)
+                SetShape(!ShadowIsOwn || c[..7].Equals(OwnShadowColor, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetShadowColor(slot, c[..7]));
+        }
+    }
+
+    /// <summary>opacity、blur、spread、x、y。</summary>
+    public double ShadowNumber(string key) => HasMaterial ? _scene!.ShadowNumber(MaterialSlot, key) : 0;
+    public void SetShadowNumber(string key, double value) =>
+        SetShape(double.IsNaN(value) || !ShadowIsOwn || value == ShadowNumber(key), (s, slot) => s.SetShadowNumber(slot, key, value));
 
     public bool ShapeCanLift => HasMaterial && MaterialSlot == SceneDocument.Selected;
 
@@ -432,14 +495,23 @@ public sealed partial class AppearanceViewModel
         set => SetShape(value == OutlineAlign, (s, slot) => s.SetOutlineAlign(slot, value));
     }
 
-    public string OutlineFrom => Outline?.From ?? "#FFFFFF";
-    public string OutlineTo => Outline?.To ?? "#FFFFFF";
+    /// <summary>描边的渐变，1 到 4 个色标。</summary>
+    public IReadOnlyList<ColorStop> OutlineRamp => HasOutline ? _scene!.OutlineRamp(MaterialSlot) : Array.Empty<ColorStop>();
 
-    public void SetOutlineColor(bool end, string hex)
+    /// <summary>纯色只有一个颜色。改成纯色留下第一个，改成渐变从现在的颜色开始。</summary>
+    public bool OutlineIsRamp
     {
-        if (Models.AppearanceHex.Normalize(hex) is not { Length: >= 7 } c || !HasOutline) return;
-        c = c[..7];
-        SetShape(c.Equals(end ? OutlineTo : OutlineFrom, StringComparison.OrdinalIgnoreCase), (s, slot) => s.SetOutlineColor(slot, end, c));
+        get => OutlineRamp.Count > 1;
+        set
+        {
+            if (HasOutline && value != OutlineIsRamp) SetOutlineRamp(value ? ColorRamp.Add(OutlineRamp).Stops : OutlineRamp.Take(1).ToList());
+        }
+    }
+
+    public void SetOutlineRamp(IReadOnlyList<ColorStop> stops)
+    {
+        IReadOnlyList<ColorStop>? next = ColorRamp.Clean(stops);
+        SetShape(!HasOutline || next == null || next.SequenceEqual(OutlineRamp), (s, slot) => s.SetOutlineRamp(slot, next!));
     }
 
     /// <summary>有不同的颜色时，才能绕着边缘流动、才有方向。</summary>
@@ -449,29 +521,6 @@ public sealed partial class AppearanceViewModel
     {
         get => HasOutline ? Math.Round(_scene!.OutlineNumber(MaterialSlot, "angle", 0)) : 0;
         set => SetShape(double.IsNaN(value) || value == OutlineAngle, (s, slot) => s.SetOutlineNumber(slot, "angle", value));
-    }
-
-    private IReadOnlyList<string> OutlineMiddle => HasOutline ? _scene!.OutlineMiddle(MaterialSlot) : Array.Empty<string>();
-    public bool HasOutlineMiddle => OutlineMiddle.Count > 0;
-    public bool HasOutlineMiddle2 => OutlineMiddle.Count > 1;
-    public bool CanAddOutlineMiddle => HasOutline && OutlineMiddle.Count < 2;
-    public string OutlineMiddle1 => HasOutlineMiddle ? OutlineMiddle[0] : "#FFFFFF";
-    public string OutlineMiddle2 => HasOutlineMiddle2 ? OutlineMiddle[1] : "#FFFFFF";
-
-    public void AddOutlineMiddle() =>
-        SetShape(!CanAddOutlineMiddle, (s, slot) => s.SetOutlineMiddle(slot, OutlineMiddle.Append("#FFFFFF").ToList()));
-
-    public void RemoveOutlineMiddle() =>
-        SetShape(!HasOutlineMiddle, (s, slot) => s.SetOutlineMiddle(slot, OutlineMiddle.SkipLast(1).ToList()));
-
-    public void SetOutlineMiddle(int index, string hex)
-    {
-        if (Models.AppearanceHex.Normalize(hex) is not { Length: >= 7 } c || index >= OutlineMiddle.Count) return;
-        c = c[..7];
-        List<string> next = OutlineMiddle.ToList();
-        bool same = c.Equals(next[index], StringComparison.OrdinalIgnoreCase);
-        next[index] = c;
-        SetShape(same, (s, slot) => s.SetOutlineMiddle(slot, next));
     }
 
     public double OutlineSpeed
@@ -485,12 +534,12 @@ public sealed partial class AppearanceViewModel
         nameof(HasMaterialSlots), nameof(MaterialSlotNames), nameof(MaterialSlotIndex), nameof(MaterialShown), nameof(MaterialEditable),
         nameof(MaterialDetails), nameof(MaterialIndex), nameof(MaterialSmooth), nameof(MaterialThickness), nameof(MaterialGrain), nameof(MaterialMetal),
         nameof(MaterialGlow), nameof(MaterialGlows), nameof(MaterialGlowColor), nameof(MaterialCanGradient), nameof(MaterialHasGradient),
-        nameof(MaterialGradientColor), nameof(MaterialGradientAngle), nameof(MaterialOpacity), nameof(ShapeChamfer), nameof(ShapeElevation), nameof(ShapeCanLift), nameof(ShapeLift),
-        nameof(MaterialReflect), nameof(MaterialLit), nameof(MaterialTexture), nameof(TextureColor), nameof(OutlineBloom), nameof(OutlineAlign),
+        nameof(MaterialGradientColor), nameof(MaterialGradientAngle), nameof(MaterialFill), nameof(HasHighlightBoard), nameof(ShadowIsOwn), nameof(OwnShadowColor), nameof(MaterialOpacity), nameof(ShapeChamfer), nameof(ShapeElevation), nameof(ShapeCanLift), nameof(ShapeLift),
+        nameof(MaterialReflect), nameof(ReflectNeedsLight), nameof(GlassThickness), nameof(GlassBend), nameof(GlassShine), nameof(GlassSoft), nameof(GlassTint), nameof(GlassColor),
+        nameof(MaterialLit), nameof(MaterialTexture), nameof(TextureColor), nameof(OutlineBloom), nameof(OutlineAlign),
         nameof(BoardsEditable), nameof(HasPanelBoard), nameof(HasItemBoard), nameof(HasHeaderBoard), nameof(MaterialHasOwnColor), nameof(MaterialColor),
-        nameof(DotSpacing), nameof(DotRadius), nameof(DotStrength), nameof(OutlineAngle), nameof(HasOutlineMiddle),
-        nameof(HasOutlineMiddle2), nameof(CanAddOutlineMiddle), nameof(OutlineMiddle1), nameof(OutlineMiddle2),
-        nameof(HasOutline), nameof(OutlineIsWhole), nameof(MaterialNeedsLight), nameof(LightAdded), nameof(LightNotice), nameof(OutlineWidth), nameof(OutlineOpacity), nameof(OutlineFrom), nameof(OutlineTo), nameof(OutlineCanFlow),
+        nameof(DotSpacing), nameof(DotRadius), nameof(DotStrength), nameof(OutlineAngle), nameof(OutlineRamp),
+        nameof(HasOutline), nameof(OutlineIsWhole), nameof(MaterialNeedsLight), nameof(LightAdded), nameof(LightNotice), nameof(OutlineWidth), nameof(OutlineOpacity), nameof(OutlineCanFlow),
         nameof(OutlineSpeed), nameof(DisplayColors), nameof(SceneMoves), nameof(HasMotionSettings), nameof(NoMotionSettings), nameof(SceneDraft),
     };
 

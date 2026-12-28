@@ -243,7 +243,7 @@ std::array<int, 3> BoxBlurRadii(float sigma) noexcept {
   return out;
 }
 
-std::vector<uint8_t> BlurredRoundedRectMask(int shape_w, int shape_h, float corner, float sigma,
+std::vector<uint8_t> BlurredRoundedRectMask(int shape_w, int shape_h, const Corners& corners, float sigma,
                                             int& pad) {
   const std::array<int, 3> radii = BoxBlurRadii(sigma);
   pad = radii[0] + radii[1] + radii[2] + 1;
@@ -254,11 +254,12 @@ std::vector<uint8_t> BlurredRoundedRectMask(int shape_w, int shape_h, float corn
   std::vector<float> b(a.size(), 0.0f);
   const float hw = shape_w * 0.5f;
   const float hh = shape_h * 0.5f;
-  const float r = std::clamp(corner, 0.0f, std::min(hw, hh));
   const float cx = pad + hw;
   const float cy = pad + hh;
   for (int y = 0; y < h; ++y) {
     for (int x = 0; x < w; ++x) {
+      const size_t at = y + 0.5f < cy ? (x + 0.5f < cx ? 0 : 1) : (x + 0.5f < cx ? 3 : 2);
+      const float r = std::clamp(corners[at], 0.0f, std::min(hw, hh));
       const float qx = std::fabs(x + 0.5f - cx) - (hw - r);
       const float qy = std::fabs(y + 0.5f - cy) - (hh - r);
       const float ox = std::max(qx, 0.0f);

@@ -363,11 +363,12 @@ class Scene {
       // 已有候选底板时，背景先用它的颜色
       const std::string back = Slot("item") != nullptr ? MainColor("item") : "#FCFCFD";
       Set(Materials(), name, slot == "panel" ? Object({{"base", String(back)}, {"roughness", Number(1)}})
+                             : slot == "selected" ? Object({{"base", String("#808894")}, {"opacity", Number(StringOf(&root_, "colors") == "user" ? 1 : 0.3)}, {"roughness", Number(1)}})
                              : slot == "base" ? Object({{"base", String("#2A2B30")}, {"roughness", Number(0.45)}, {"thickness", Number(2)}})
                                              : Object({{"base", String("#808894")}, {"opacity", Number(0.16)}, {"roughness", Number(1)}}));
       Set(*FindObject(root_, "slots"), slot, Object({{"material", String(name)}}));
       if (slot == "base") Set(*Slot(slot), "sides", Numbers({4, 4, 4, 4})), Set(*Slot(slot), "align", String("outside")), Set(*Slot(slot), "fill", Bool(true));
-      if (slot != "panel" && slot != "base") SetOutline(slot, 0.75, "#808894", 0.35);
+      if (slot != "panel" && slot != "base" && slot != "selected") SetOutline(slot, 0.75, "#808894", 0.35);
     } else {
       Remove(*slots, slot);
     }
@@ -407,6 +408,93 @@ class Scene {
     if (colors == nullptr) return out;
     for (const Value& c : colors->array) out.push_back(Opaque(c.string).empty() ? "#FFFFFF" : Opaque(c.string));
     return out;
+  }
+
+  static double EvenStop(size_t i, size_t count) { return count > 1 ? static_cast<double>(i) / static_cast<double>(count - 1) : 0.0; }
+  std::vector<double> OutlineStops(const std::string& slot, size_t count) const {
+    const Value* line = Line(slot);
+    const Value* stops = line != nullptr ? line->Find("stops") : nullptr;
+    std::vector<double> out;
+    for (size_t i = 0; i < count; ++i) out.push_back(stops != nullptr && i < stops->array.size() ? stops->array[i].number : EvenStop(i, count));
+    return out;
+  }
+  // 颜色连同位置整个换掉；均匀排开的不写位置，旧版也能用
+  struct Ramp {
+    std::vector<std::string> colors;
+    std::vector<double> stops;   // 均匀排开时为空
+  };
+  static bool ReadRamp(const Value& op, Ramp& out) {
+    if (const Value* c = op.Find("colors")) {
+      for (const Value& v : c->array) out.colors.push_back(Opaque(v.string));
+    }
+    if (const Value* at = op.Find("stops")) {
+      for (const Value& v : at->array) out.stops.push_back(v.number);
+    }
+    const size_t n = out.colors.size();
+    if (n == 0 || n > 4 || (!out.stops.empty() && out.stops.size() != n)) return false;
+    bool even = n == 1;
+    if (n > 1) {
+      even = true;
+      for (size_t i = 0; i < out.stops.size(); ++i) {
+        out.stops[i] = std::round(std::clamp(out.stops[i], 0.0, 1.0) * 1000.0) / 1000.0;
+        if (i > 0 && out.stops[i] < out.stops[i - 1]) return false;
+        even = even && std::fabs(out.stops[i] - EvenStop(i, n)) < 0.005;
+      }
+    }
+    if (even) out.stops.clear();
+    return std::none_of(out.colors.begin(), out.colors.end(), [](const std::string& c) { return c.empty(); });
+  }
+  static void WriteStops(Value& o, const Ramp& ramp) {
+    if (ramp.stops.empty()) Remove(o, "stops");
+    else Set(o, "stops", Numbers(ramp.stops));
+  }
+  bool SetRamp(const std::string& slot, const Ramp& ramp) {
+    Value* line = Line(slot);
+    if (line == nullptr) return false;
+    Set(*line, "colors", Strings(ramp.colors));
+    WriteStops(*line, ramp);
+    return true;
+  }
+  // 填充：一种颜色是纯色；两种均匀排开的照旧版的写法存，旧版也能用
+  bool SetFill(const std::string& slot, const Ramp& ramp) {
+    Value* m = OwnMaterial(slot);
+    if (m == nullptr) return false;
+    if (ramp.colors.size() == 1) {
+      Remove(*m, "gradient");
+      SetMainColor(slot, ramp.colors[0]);
+      return true;
+    }
+    if (FindObject(*m, "gradient") == nullptr) Set(*m, "gradient", Object({{"angle", Number(90)}}));
+    for (const char* k : {"colors", "stops"}) Remove(*FindObject(*m, "gradient"), k);
+    SetMainColor(slot, ramp.colors.front());
+    SetGradientColor(slot, ramp.colors.back());
+    if (ramp.colors.size() == 2 && ramp.stops.empty()) return true;
+    Value& g = *FindObject(*Material(slot), "gradient");
+    Set(g, "colors", Strings(ramp.colors));
+    WriteStops(g, ramp);
+    return true;
+  }
+  // 填充的全部颜色和位置；没有渐变时只有一个
+  Ramp Fill(const std::string& slot) const {
+    Ramp out;
+    const Value* g = FindObject(static_cast<const Value*>(Material(slot)), "gradient");
+    if (g == nullptr) return Ramp{{MainColor(slot)}, {0}};
+    if (const Value* colors = g->Find("colors")) {
+      for (const Value& c : colors->array) out.colors.push_back(Opaque(c.string).empty() ? "#FFFFFF" : Opaque(c.string));
+    } else {
+      std::string end = Opaque(StringOf(FindObject(g, "emission"), "color"));
+      if (end.empty()) end = Opaque(StringOf(g, "base"));
+      out.colors = {MainColor(slot), end.empty() ? MainColor(slot) : end};
+    }
+    const Value* stops = g->Find("stops");
+    for (size_t i = 0; i < out.colors.size(); ++i) out.stops.push_back(stops != nullptr && i < stops->array.size() ? stops->array[i].number : EvenStop(i, out.colors.size()));
+    return out;
+  }
+  // 改了首尾的颜色，多色渐变里的那一个跟着改
+  static void SyncFill(Value& m, bool end, const std::string& hex) {
+    Value* g = FindObject(m, "gradient");
+    Value* colors = g != nullptr ? Find(*g, "colors") : nullptr;
+    if (colors != nullptr && !colors->array.empty()) (end ? colors->array.back() : colors->array.front()) = String(hex);
   }
 
   // 四边四角分开设置。关掉时取最粗的一段作为统一粗细
@@ -509,6 +597,7 @@ class Scene {
     Value* e = FindObject(*m, "emission");
     if (e != nullptr) Set(*e, "color", String(hex));
     Set(*m, "base", String(e != nullptr ? Darker(hex) : hex));
+    SyncFill(*m, false, hex);
   }
   void SetGradientColor(const std::string& slot, const std::string& hex) {
     if (FindObject(Material(slot), "gradient") == nullptr) return;
@@ -521,6 +610,7 @@ class Scene {
       Set(g, "emission", Object({{"color", String(hex)}, {"intensity", Number(k)}}));
     }
     Set(g, "base", String(glow != nullptr ? Darker(hex) : hex));
+    SyncFill(m, true, hex);
   }
   // 另一端先用 color 压暗的颜色
   void SetGradient(const std::string& slot, bool on, const std::string& color) {
@@ -576,7 +666,7 @@ Value Scene::View() const {
       segmented = segmented || part != nullptr;
       const double w = NumberOf(line, "width", 1);
       Value v = Object({{"width", Number(w)}, {"align", String(StringOf(line, "align", "inside"))}, {"opacity", Number(NumberOf(line, "opacity", 1))}, {"angle", Number(NumberOf(line, "angle", 0))},
-                        {"speed", Number(NumberOf(line, "speed", 0))}, {"bloom", Number(NumberOf(line, "bloom", 0))}, {"colors", Strings(c)},
+                        {"speed", Number(NumberOf(line, "speed", 0))}, {"bloom", Number(NumberOf(line, "bloom", 0))}, {"colors", Strings(c)}, {"stops", Numbers(OutlineStops(key, c.size()))},
                         {"gradient", Bool(std::any_of(c.begin(), c.end(), [&](const std::string& x) { return Upper(x) != Upper(c[0]); }))},
                         {"segmented", Bool(part != nullptr)}, {"round", Bool(StringOf(part, "caps") == "round")}});
       for (const char* group : {"sides", "corners", "spans"}) {
@@ -590,9 +680,8 @@ Value Scene::View() const {
       if (!GlowColor(key).empty()) Set(v, "glow_color", String(GlowColor(key)));
       for (const char* n : {"opacity", "roughness", "thickness", "grain", "metal", "reflect"}) Set(v, n, Number(NumberOf(m, n, MaterialDefault(n))));
       if (const Value* g = FindObject(m, "gradient")) {
-        std::string end = Opaque(StringOf(FindObject(g, "emission"), "color"));
-        if (end.empty()) end = Opaque(StringOf(g, "base"));
-        Set(v, "gradient", Object({{"color", String(end.empty() ? MainColor(key) : end)}, {"angle", Number(NumberOf(g, "angle", 0))}}));
+        const Ramp fill = Fill(key);
+        Set(v, "gradient", Object({{"color", String(fill.colors.back())}, {"angle", Number(NumberOf(g, "angle", 0))}, {"colors", Strings(fill.colors)}, {"stops", Numbers(fill.stops)}}));
       }
       const Value* lit = m->Find("lit");
       Set(v, "lit", Bool(lit == nullptr || lit->boolean));
@@ -602,6 +691,7 @@ Value Scene::View() const {
       Set(o, "material", std::move(v));
       Set(o, "effects", EffectsOf(s, m));
     }
+    if (Value shadow = ShadowView(s); shadow.Is(Value::Kind::kObject)) Set(o, "shadow", std::move(shadow));
     if (Value glass = GlassView(s); glass.Is(Value::Kind::kObject)) Set(o, "glass", std::move(glass));
     Set(slots, key, std::move(o));
   }
@@ -770,6 +860,10 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
     });
     on_slot("slot.glass", [text, num](Scene& s, const std::string& slot, const Value& op) { return s.Slot(slot) != nullptr && SetGlassNumber(*s.Slot(slot), text(op, "key"), num(op)); });
     on_slot("slot.glass_color", [text](Scene& s, const std::string& slot, const Value& op) { return s.Slot(slot) != nullptr && SetGlassColor(*s.Slot(slot), text(op, "color")); });
+    // 投影自己指定颜色和远近，不看灯光；关掉时换回按高度算的
+    on_slot("slot.shadow", [on](Scene& s, const std::string& slot, const Value& op) { return s.Slot(slot) != nullptr && SetOwnShadow(*s.Slot(slot), on(op)); });
+    on_slot("slot.shadow_number", [text, num](Scene& s, const std::string& slot, const Value& op) { return s.Slot(slot) != nullptr && SetShadowNumber(*s.Slot(slot), text(op, "key"), num(op)); });
+    on_slot("slot.shadow_color", [text](Scene& s, const std::string& slot, const Value& op) { return s.Slot(slot) != nullptr && SetShadowColor(*s.Slot(slot), text(op, "color")); });
     // 加上或移除一种效果，加上时用一套看得出来的初值
     on_slot("effect", [text, on](Scene& s, const std::string& slot, const Value& op) { return s.SetEffect(slot, text(op, "name"), on(op)); });
     on_slot("slot.side", [num, index](Scene& s, const std::string& slot, const Value& op) {
@@ -839,6 +933,7 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       all[FlagOf(&op, "end") ? all.size() - 1 : 0] = hex;
       if (all.size() == 2 && Upper(all[0]) == Upper(all[1])) all.pop_back();
       Set(*s.Line(slot), "colors", Strings(all));
+      if (all.size() == 1) Remove(*s.Line(slot), "stops");
       return true;
     });
     on_slot("outline.middle", [](Scene& s, const std::string& slot, const Value& op) {
@@ -850,7 +945,16 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       all.push_back(old.back());
       if (std::any_of(all.begin(), all.end(), [](const std::string& c) { return c.empty(); })) return false;
       Set(*s.Line(slot), "colors", Strings(all));
+      if (all.size() != old.size()) Remove(*s.Line(slot), "stops");
       return true;
+    });
+    on_slot("outline.ramp", [](Scene& s, const std::string& slot, const Value& op) {
+      Scene::Ramp ramp;
+      return Scene::ReadRamp(op, ramp) && s.SetRamp(slot, ramp);
+    });
+    on_slot("material.ramp", [](Scene& s, const std::string& slot, const Value& op) {
+      Scene::Ramp ramp;
+      return Scene::ReadRamp(op, ramp) && s.SetFill(slot, ramp);
     });
     on_slot("outline.segmented", [on](Scene& s, const std::string& slot, const Value& op) {
       s.SetSegmented(slot, on(op));
@@ -911,7 +1015,7 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
     on_material("material.glow_color", [text](Scene&, const std::string&, Value& m, const Value& op) {
       Value* e = FindObject(m, "emission");
       const std::string hex = Opaque(text(op, "color"));
-      if (e != nullptr && !hex.empty()) Set(*e, "color", String(hex));
+      if (e != nullptr && !hex.empty()) Set(*e, "color", String(hex)), Scene::SyncFill(m, false, hex);
       return e != nullptr && !hex.empty();
     });
     on_material("material.gradient", [text, on](Scene& s, const std::string& slot, Value&, const Value& op) {
@@ -1096,6 +1200,7 @@ Value SceneBlank(const Value& args) {
   // 没有描边时，普通样式边上有一条细线
   if (!outline("panel", "border_") && shadow) scene.SetOutline("panel", 1, "#808894", 0.33);
   outline("selected", "highlight_border_");
+  if (!FlagOf(style, "show_highlight", true)) scene.SetSlot("selected", false);
   return Result(root);
 }
 

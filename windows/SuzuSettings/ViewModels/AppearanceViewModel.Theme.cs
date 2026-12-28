@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
+using SuzuSettings.Services.ThemeKit;
 
 namespace SuzuSettings.ViewModels;
 
@@ -331,6 +332,7 @@ public sealed partial class AppearanceViewModel
         yield return ("background_image", "background", "background_pixelated");
         yield return ("widget_image", "widget", "widget_pixelated");
         yield return ("frame_image", "frame", "frame_pixelated");
+        foreach (string key in AppearanceSchema.FillImages) yield return (key, "widget", "");
         foreach (var (piece, _) in AppearanceSchema.Pieces)
         {
             yield return ("frame_piece_" + piece, "piece", "frame_part_" + piece + "_pixelated");
@@ -381,6 +383,36 @@ public sealed partial class AppearanceViewModel
             catch (Exception ex) when (IsArchiveError(ex))
             {
                 Feedback.Show(FeedbackSeverity.Error, "导出失败", ArchiveMessage(ex));
+                return false;
+            }
+        });
+    }
+
+    /// <summary>导出预览动画：候选轮流选中，和 MCP 的 animate 同一套画法。格式看扩展名。</summary>
+    public async Task ExportAnimationAsync(string path)
+    {
+        if (!_loaded || SkinBusy || UserDir is not string folder) return;
+        await FlushAsync();
+        AppearanceSettings s = ToSettings();
+        SceneDocument scene = _scene ?? SceneDocument.Parse("none", """{"version":1,"name":"","materials":{},"slots":{}}""")!;
+        scene = SceneDocument.Parse(scene.Id, scene.Text)!;
+        var draft = new ThemeDraft("", folder, s, scene);
+        Feedback.Show(FeedbackSeverity.Informational, "正在导出预览动画…", "");
+        await RunSkinJobAsync(async () =>
+        {
+            try
+            {
+                await Task.Run(() =>
+                {
+                    try { new ThemePreview(draft).Animate(path, ThemePreview.ShowWords); }
+                    finally { ThemeEngine.Release(); }
+                });
+                Feedback.Show(FeedbackSeverity.Success, "预览动画已导出", Path.GetFileName(path));
+                return true;
+            }
+            catch (Exception ex) when (ex is ThemeFailure or IOException or UnauthorizedAccessException)
+            {
+                Feedback.Show(FeedbackSeverity.Error, "导出失败", ex.Message);
                 return false;
             }
         });
@@ -440,7 +472,7 @@ public sealed partial class AppearanceViewModel
         await _service.RemoveSkinsAsync(remove);
     }
 
-    private static readonly string[] PrunablePrefixes = { "01-", "02-", "03-", "background-", "widget-", "frame-", "piece-" };
+    private static readonly string[] PrunablePrefixes = { "01-", "02-", "03-", "04-", "background-", "widget-", "frame-", "piece-" };
 
     internal static bool IsPrunable(string name, IReadOnlySet<string> keep)
     {

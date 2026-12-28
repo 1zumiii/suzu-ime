@@ -231,7 +231,7 @@ public sealed partial class AppearanceViewModel
     }
 
     /// <summary>当前材质要有灯才看得出来，而场景里没有。</summary>
-    public bool MaterialNeedsLight => HasMaterial && SceneEditable && _scene!.Unlit &&
+    public bool MaterialNeedsLight => HasMaterial && SceneEditable && _scene!.Unlit && !ReflectsEnvironment &&
         (Raw("roughness") < 1 || Raw("thickness") > 0 || Raw("grain") > 0 || Raw("metal") > 0);
 
     public void AddMainLight()

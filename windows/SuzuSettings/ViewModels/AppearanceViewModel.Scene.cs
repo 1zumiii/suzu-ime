@@ -234,6 +234,13 @@ public sealed partial class AppearanceViewModel
         OnPropertyChanged(nameof(SceneAmbientColor));
         OnPropertyChanged(nameof(SceneAmbientPercent));
         OnPropertyChanged(nameof(SceneGlarePercent));
+        OnPropertyChanged(nameof(SceneContact));
+        OnPropertyChanged(nameof(ReflectsEnvironment));
+        OnPropertyChanged(nameof(EnvironmentStrength));
+        OnPropertyChanged(nameof(EnvironmentRecolored));
+        OnPropertyChanged(nameof(WindowTurn));
+        OnPropertyChanged(nameof(WindowSize));
+        OnPropertyChanged(nameof(EnvironmentSoft));
     }
 
     private void NotifyScene()

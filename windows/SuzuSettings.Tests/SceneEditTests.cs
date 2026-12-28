@@ -454,6 +454,40 @@ public sealed class SceneEditTests : IDisposable
         Assert.Empty(OwnFiles());
     }
 
+    /// <summary>图层列表里选几个一起隐藏、删除，撤销一步回来；删的顺序不影响剩下的是谁。</summary>
+    [Fact]
+    public async Task Several_layers_can_be_hidden_and_deleted_at_once()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.NewScene();
+        for (int i = 0; i < 4; i++) { vm.AddPart(ScenePartKind.Halo); vm.PartName = $"光柱 {i}"; }
+        vm.AddPart(ScenePartKind.Light);
+        await vm.PendingSave;
+        CanvasTarget Halo(int i) => new(CanvasElement.ScenePart, new(ScenePartKind.Halo, i));
+        SceneDocument Now() => SceneDocument.Parse(vm.SceneDraft.Id, vm.SceneDraft.Text)!;
+        CanvasTarget light = new(CanvasElement.ScenePart, new(ScenePartKind.Light, 0));
+
+        vm.Select(Halo(0));
+        vm.SelectLayers(new[] { Halo(0), Halo(2), light }, light);
+        Assert.Equal((Halo(0), 3), (vm.Selected, vm.SelectedParts.Count));   // 属性栏还是先点的那个
+        vm.ShowSelectedParts(false);
+        Assert.Equal(new[] { true, false, true, false }, Enumerable.Range(0, 4).Select(i => Now().IsHidden(Halo(i).Part)));
+        await vm.PendingSave;
+        vm.DeletePart();
+        Assert.Equal(new[] { "光柱 1", "光柱 3" }, Now().Parts.Select(Now().NameOf));
+        Assert.Equal((CanvasElement.Scene, 0), (vm.SelectedElement, vm.SelectedParts.Count));
+        await vm.PendingSave;
+        vm.UndoCommand.Execute(null);
+        Assert.Equal(5, Now().Parts.Count);
+
+        // 再点其中一个就只剩它；别的分组不能多选
+        vm.SelectLayers(new[] { Halo(1), Halo(2) }, Halo(2));
+        vm.Select(vm.Selected);
+        Assert.Single(vm.SelectedParts);
+        vm.SelectLayers(new CanvasTarget[] { new(CanvasElement.Panel), new(CanvasElement.Preedit) }, new(CanvasElement.Preedit));
+        Assert.Equal((CanvasElement.Preedit, 0), (vm.SelectedElement, vm.SelectedParts.Count));
+    }
+
     [Fact]
     public async Task Adding_stops_at_the_engine_limit_and_works_without_a_scene()
     {

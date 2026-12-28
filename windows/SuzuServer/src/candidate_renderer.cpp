@@ -3,6 +3,7 @@
 
 #include <d2d1.h>
 #include <dwrite.h>
+#include <dwrite_1.h>
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include <iterator>
 #include <string>
 
+#include <suzu/win/skin/skin_codec.h>
 #include <suzu/win/transport/pipe_endpoint.h>
 
 namespace suzu::win::tip {
@@ -106,6 +108,7 @@ suzu::render::Appearance ToRenderAppearance(const AppearanceConfig& ap,
   out.label_weight = ap.LabelWeight();
   out.highlight_weight = ap.HighlightWeight();
   out.corner_radius = ap.corner_radius;
+  if (in_scene) out.show_highlight = true;   // 场景里有没有选中底板由场景决定
   out.padding_x = ap.panel_padding_x;
   out.padding_y = ap.panel_padding_y;
   out.item_gap = ap.item_spacing;
@@ -364,6 +367,14 @@ IDWriteTextLayout* CandidateRenderer::BuildDWriteLayout(
     }
     layout->SetFontFamilyName(own.c_str(), all);
   }
+  if (appearance_.role_italic[static_cast<size_t>(role)]) layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC, all);
+  if (const float gap = appearance_.role_letter_spacing[static_cast<size_t>(role)] * scale_; gap != 0.0f) {
+    IDWriteTextLayout1* more = nullptr;
+    if (SUCCEEDED(layout->QueryInterface(__uuidof(IDWriteTextLayout1), reinterpret_cast<void**>(&more)))) {
+      more->SetCharacterSpacing(gap * 0.5f, gap * 0.5f, 0.0f, all);   // 两边各一半，整段仍居中
+      more->Release();
+    }
+  }
   ApplyEmojiFont(layout, wide, bundled ? system_fonts_ : nullptr);
   if (font_size_px > 0.0f && std::fabs(font_size_px - format_->GetFontSize()) > 0.05f) {
     layout->SetFontSize(font_size_px, all);
@@ -585,8 +596,7 @@ void CandidateRenderer::ShowModeToast(bool ascii_mode) {
     panel.selected = !scene_->panel.enabled;
     panel.layer = panel.selected ? suzu::render::RenderLayer::kHighlight : suzu::render::RenderLayer::kPanelFill;
     panel.rect = suzu::render::RectF{0, 0, static_cast<float>(width_), static_cast<float>(height_)};
-    panel.radius = std::min(std::clamp(appearance_.corner_radius, 0.0f, 16.0f) * s,
-                            std::min(panel.rect.right, panel.rect.bottom) * 0.5f);
+    panel.SetCorners(PanelCorners());
     toast_list_.commands.push_back(panel);
   }
 
@@ -779,65 +789,11 @@ bool CandidateRenderer::DrawScene(double elapsed) {
   return true;
 }
 
-namespace {
-
-// 三次方框模糊，近似高斯。radii 之和就是向外扩多远
-void BoxBlur(std::vector<float>& a, int w, int h, const std::array<int, 3>& radii) {
-  std::vector<float> line(static_cast<size_t>(std::max(w, h)));
-  const auto run = [&](size_t at, size_t step, int n) {
-    for (const int r : radii) {
-      if (r <= 0) continue;
-      float sum = 0.0f;
-      for (int i = 0; i < std::min(r, n); ++i) sum += a[at + step * i];
-      const float k = 1.0f / static_cast<float>(2 * r + 1);
-      for (int i = 0; i < n; ++i) {
-        if (i + r < n) sum += a[at + step * (i + r)];
-        if (i - r - 1 >= 0) sum -= a[at + step * (i - r - 1)];
-        line[static_cast<size_t>(i)] = sum * k;
-      }
-      for (int i = 0; i < n; ++i) a[at + step * i] = line[static_cast<size_t>(i)];
-    }
-  };
-  for (int y = 0; y < h; ++y) run(static_cast<size_t>(y) * w, 1, w);
-  for (int x = 0; x < w; ++x) run(static_cast<size_t>(x), static_cast<size_t>(w), h);
+suzu::render::Corners CandidateRenderer::PanelCorners() const {
+  const float half = std::min(width_, height_) * 0.5f;
+  const float radius = std::min(std::clamp(appearance_.corner_radius, 0.0f, suzu::render::kMostCorner) * scale_, half);
+  return suzu::render::ResolveCorners(appearance_.own.corners, radius, scale_, half);
 }
-
-// 把 text（预乘 BGRA）里的字晕开、染色，叠到 out 上
-void AddGlow(const uint8_t* text, int w, int h, const TextGlow& g, float scale, std::vector<uint8_t>& out) {
-  int x0 = w, y0 = h, x1 = 0, y1 = 0;
-  for (int y = 0; y < h; ++y) {
-    for (int x = 0; x < w; ++x) {
-      if (text[(static_cast<size_t>(y) * w + x) * 4 + 3] == 0) continue;
-      x0 = std::min(x0, x), x1 = std::max(x1, x + 1), y0 = std::min(y0, y), y1 = std::max(y1, y + 1);
-    }
-  }
-  if (x0 >= x1) return;
-  // 与 Mac 的 CGContext 阴影一致：模糊半径是标准差的两倍
-  const std::array<int, 3> radii = skin::BoxBlurRadii(g.size * scale * 0.5f);
-  const int pad = radii[0] + radii[1] + radii[2];
-  x0 = std::max(0, x0 - pad), y0 = std::max(0, y0 - pad), x1 = std::min(w, x1 + pad), y1 = std::min(h, y1 + pad);
-  const int bw = x1 - x0, bh = y1 - y0;
-  std::vector<float> a(static_cast<size_t>(bw) * bh);
-  for (int y = 0; y < bh; ++y) {
-    for (int x = 0; x < bw; ++x) a[static_cast<size_t>(y) * bw + x] = text[(static_cast<size_t>(y + y0) * w + x + x0) * 4 + 3] / 255.0f;
-  }
-  BoxBlur(a, bw, bh, radii);
-  const suzu::render::Rgba c = suzu::render::Rgba::FromHexRgba(g.color);
-  const float own = c.a / 255.0f, first = own * std::min(g.strength, 1.0f), more = own * std::max(g.strength - 1.0f, 0.0f);
-  const float rgb[3] = {static_cast<float>(c.b), static_cast<float>(c.g), static_cast<float>(c.r)};
-  for (int y = 0; y < bh; ++y) {
-    for (int x = 0; x < bw; ++x) {
-      const float m = a[static_cast<size_t>(y) * bw + x];
-      if (m < 0.002f) continue;
-      const float k = 1.0f - (1.0f - m * first) * (1.0f - m * more);
-      uint8_t* o = &out[(static_cast<size_t>(y + y0) * w + x + x0) * 4];
-      for (int i = 0; i < 3; ++i) o[i] = static_cast<uint8_t>(std::min(255.0f, rgb[i] * k + o[i] * (1.0f - k) + 0.5f));
-      o[3] = static_cast<uint8_t>(std::min(255.0f, 255.0f * k + o[3] * (1.0f - k) + 0.5f));
-    }
-  }
-}
-
-}  // namespace
 
 suzu::render::Rgba CandidateRenderer::TextColor(const suzu::render::DrawCommand& cmd, Look look) const {
   using suzu::render::TextRole;
@@ -845,12 +801,13 @@ suzu::render::Rgba CandidateRenderer::TextColor(const suzu::render::DrawCommand&
   if (OwnDisabledPager(cmd)) return suzu::render::Rgba::FromHexRgba(appearance_.disabled_pager_color);
   if (look == Look::kShown) return cmd.color;
   const bool lit = look == Look::kWet;
-  if (cmd.kind == suzu::render::DrawOpKind::kDrawMarker) {
-    // 平时只是一道刻痕，与注释同色，选中才亮
-    return lit ? p.hl_marker.value_or(p.marker) : p.comment;
-  }
   const bool minimal = render_session_.CurrentList().active_template == suzu::render::RenderTemplateKind::kMinimalInline;
   const suzu::render::Rgba on = minimal ? p.hl_bg : p.hl_fg;
+  if (cmd.kind == suzu::render::DrawOpKind::kDrawMarker) {
+    // 像素场景里平时只是一道刻痕，与注释同色，泡到才亮
+    if (scene_ != nullptr && scene_->pixel != nullptr) return lit ? p.hl_marker.value_or(p.marker) : p.comment;
+    return lit ? p.hl_marker.value_or(on) : p.marker;
+  }
   suzu::render::Rgba soft = on;
   soft.a = static_cast<uint8_t>(std::lround(on.a * std::clamp(appearance_.own.secondary_opacity, 0.0f, 1.0f)));
   switch (cmd.text_role) {
@@ -866,19 +823,40 @@ bool CandidateRenderer::OwnDisabledPager(const suzu::render::DrawCommand& cmd) c
          cmd.text_role == suzu::render::TextRole::kPager;
 }
 
-const TextGlow* CandidateRenderer::GlowOf(const suzu::render::DrawCommand& cmd, Look look) const {
+bool CandidateRenderer::TextKind(const suzu::render::DrawCommand& cmd, Look look, GlowText& which, bool& active) const {
   using suzu::render::TextRole;
-  GlowText which;
   if (cmd.kind == suzu::render::DrawOpKind::kDrawMarker) which = GlowText::kMarker;
-  else if (cmd.kind != suzu::render::DrawOpKind::kDrawText) return nullptr;
+  else if (cmd.kind != suzu::render::DrawOpKind::kDrawText) return false;
   else if (cmd.text_role == TextRole::kCandidate) which = GlowText::kText;
   else if (cmd.text_role == TextRole::kLabel) which = GlowText::kLabel;
   else if (cmd.text_role == TextRole::kComment) which = GlowText::kComment;
   else if (cmd.text_role == TextRole::kPager) which = GlowText::kPager;
-  else return nullptr;
-  const bool active = which == GlowText::kPager ? cmd.dim : look == Look::kShown ? cmd.selected : look == Look::kWet;
-  const TextGlow& g = appearance_.Glow(which, active);
-  return g.on && g.strength > 0.0f ? &g : nullptr;
+  else return false;
+  active = which == GlowText::kPager ? cmd.dim : look == Look::kShown ? cmd.selected : look == Look::kWet;
+  return true;
+}
+
+const TextStyle* CandidateRenderer::StyleOf(const suzu::render::DrawCommand& cmd, Look look) const {
+  GlowText which{};
+  bool active = false;
+  if (toast_mode_ || !TextKind(cmd, look, which, active)) return nullptr;
+  const TextStyle& s = appearance_.Style(which, active);
+  return s.Any() ? &s : nullptr;
+}
+
+suzu::render::TextImage CandidateRenderer::FillImageOf(const std::string& name) {
+  if (!::suzu::win::skin::IsValidSkinName(name)) return {};
+  const std::wstring path = ::suzu::win::skin::SkinsDir(preview_dir_.empty() ? user_dir_ : preview_dir_) + L"\\" + std::wstring(name.begin(), name.end());   // 合规的名字只有 ASCII
+  WIN32_FILE_ATTRIBUTE_DATA attr{};
+  if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attr)) return {};
+  if (fill_images_.size() >= 20 && fill_images_.count(name) == 0) fill_images_.clear();
+  FillImage& image = fill_images_[name];
+  if (CompareFileTime(&image.mtime, &attr.ftLastWriteTime) != 0) {
+    image = LoadFillImage(path);
+    image.mtime = attr.ftLastWriteTime;
+  }
+  if (image.width == 0) return {};
+  return {image.pixels.data(), image.width, image.height};
 }
 
 float CandidateRenderer::TextTop(const suzu::render::DrawCommand& cmd) const {
@@ -886,39 +864,57 @@ float CandidateRenderer::TextTop(const suzu::render::DrawCommand& cmd) const {
   return -static_cast<float>(render_session_.CurrentList().panel_y) - lift;
 }
 
-std::vector<uint8_t> CandidateRenderer::MakeGlow(Look look, int full_w, int full_h) {
-  std::vector<uint8_t> out;
-  if (toast_mode_) return out;
+std::vector<uint8_t> CandidateRenderer::MakeStyled(Look look, int full_w, int full_h) {
   const suzu::render::DisplayList& dl = render_session_.CurrentList();
-  std::vector<TextGlow> kinds;  // 设置相同的光一次画完
-  for (const suzu::render::DrawCommand& cmd : dl.commands) {
-    const TextGlow* g = GlowOf(cmd, look);
-    if (g != nullptr && std::find(kinds.begin(), kinds.end(), *g) == kinds.end()) kinds.push_back(*g);
-  }
-  for (const TextGlow& kind : kinds) {
+  std::vector<uint8_t> back, front;
+  // 每种文字的每个状态画一次
+  for (size_t k = 0; k < appearance_.styles.size() * 2; ++k) {
+    const GlowText kind = static_cast<GlowText>(k / 2);
+    const bool lit = k % 2 != 0;
+    const TextStyle& style = appearance_.Style(kind, lit);
+    if (toast_mode_ || !style.Any()) continue;
     ID2D1SolidColorBrush* brush = nullptr;
     if (FAILED(rt_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), &brush))) return {};
+    std::vector<suzu::render::TextRun> runs;
     rt_->BeginDraw();
     rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
     rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     rt_->SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(margin_left_), static_cast<float>(margin_top_)));
     for (const suzu::render::DrawCommand& cmd : dl.commands) {
-      const TextGlow* g = GlowOf(cmd, look);
-      if (g == nullptr || !(*g == kind)) continue;
+      GlowText which{};
+      bool active = false;
+      if (!TextKind(cmd, look, which, active) || which != kind || active != lit) continue;
       // 字淡，光也淡
-      DrawTextCommand(cmd, -static_cast<float>(dl.panel_x), TextTop(cmd), {255, 255, 255, TextColor(cmd, look).a}, brush);
+      const suzu::render::Rgba color = TextColor(cmd, look);
+      const float ox = -static_cast<float>(dl.panel_x), oy = TextTop(cmd);
+      DrawTextCommand(cmd, ox, oy, {255, 255, 255, color.a}, brush);
+      suzu::render::RectF box{cmd.rect.left + ox + margin_left_, cmd.rect.top + oy + margin_top_, cmd.rect.right + ox + margin_left_, cmd.rect.bottom + oy + margin_top_};
+      if (const float spare = (box.Height() - cmd.font_size_px) * 0.5f; cmd.kind == suzu::render::DrawOpKind::kDrawText && cmd.font_size_px > 0.0f && spare > 0.0f) {
+        box.top += spare, box.bottom -= spare;   // 行高里的空白不算，渐变从字的上沿铺到下沿
+      }
+      runs.push_back({box, color});
     }
     const HRESULT hr = rt_->EndDraw();
     SafeRelease(brush);
     if (FAILED(hr)) return {};
+    if (runs.empty()) continue;
     GdiFlush();
-    if (out.empty()) out.assign(static_cast<size_t>(full_w) * full_h * 4, 0);
-    AddGlow(static_cast<const uint8_t*>(bits_), full_w, full_h, kind, scale_, out);
+    if (back.empty()) {
+      back.assign(static_cast<size_t>(full_w) * full_h * 4, 0);
+      front = back;
+    }
+    suzu::render::PaintText(static_cast<const uint8_t*>(bits_), full_w, full_h, runs, style, FillImageOf(appearance_.fill_images[k / 2][k % 2]), scale_, back, front);
   }
-  return out;
+  // 所有的光和投影都在所有的字下面
+  for (size_t p = 0; p < front.size(); p += 4) {
+    const int rest = 255 - front[p + 3];
+    if (rest == 255) std::memcpy(&front[p], &back[p], 4);
+    else if (rest > 0) for (size_t i = p; i < p + 4; ++i) front[i] = static_cast<uint8_t>(std::min(255, front[i] + (back[i] * rest + 127) / 255));
+  }
+  return front;
 }
 
-void CandidateRenderer::DrawGlow(const std::vector<uint8_t>& pixels, int full_w, int full_h) {
+void CandidateRenderer::DrawStyled(const std::vector<uint8_t>& pixels, int full_w, int full_h) {
   if (pixels.empty()) return;
   ID2D1Bitmap* bitmap = nullptr;
   if (FAILED(rt_->CreateBitmap(D2D1::SizeU(full_w, full_h), pixels.data(), full_w * 4,
@@ -976,14 +972,15 @@ void CandidateRenderer::HandInk(int full_w, int full_h) {
       ink_ = true;
       for (const bool lit : {false, true}) {
         const Look look = lit ? Look::kWet : Look::kDry;
-        const std::vector<uint8_t> glow = MakeGlow(look, full_w, full_h);
+        const std::vector<uint8_t> styled = MakeStyled(look, full_w, full_h);
         rt_->BeginDraw();
         rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
         rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         rt_->SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(margin_left_), static_cast<float>(margin_top_)));
-        DrawGlow(glow, full_w, full_h);
+        DrawStyled(styled, full_w, full_h);
         for (const suzu::render::DrawCommand& cmd : dl.commands) {
           if (cmd.kind != suzu::render::DrawOpKind::kDrawText && cmd.kind != suzu::render::DrawOpKind::kDrawMarker) continue;
+          if (const TextStyle* s = StyleOf(cmd, look); s != nullptr && s->Replaces() && !styled.empty()) continue;
           DrawTextCommand(cmd, -static_cast<float>(dl.panel_x), TextTop(cmd), TextColor(cmd, look), brush);
         }
         if (FAILED(rt_->EndDraw())) {
@@ -1063,9 +1060,7 @@ void CandidateRenderer::Render() {
   const float s = scale_;
   const float w = static_cast<float>(width_);
   const float h = static_cast<float>(height_);
-  const float radius =
-      std::min(std::clamp(appearance_.corner_radius, 0.0f, 16.0f) * s,
-               std::min(w, h) * 0.5f);
+  const suzu::render::Corners round = PanelCorners();
   const AppearanceConfig& ap = appearance_;
   const double elapsed = AnimationElapsed();
   last_scroll_px_ = skin_.ScrollPixelOffset(ap, w, h, elapsed, s);
@@ -1124,7 +1119,7 @@ void CandidateRenderer::Render() {
       text_dirty_ = false;
       ink_ = false;
       if (scene_ != nullptr) HandInk(full_w, full_h);
-      glow_ = ink_ ? std::vector<uint8_t>{} : MakeGlow(Look::kShown, full_w, full_h);
+      styled_ = ink_ ? std::vector<uint8_t>{} : MakeStyled(Look::kShown, full_w, full_h);
     }
     ID2D1SolidColorBrush* brush = nullptr;
     rt_->BeginDraw();
@@ -1139,22 +1134,22 @@ void CandidateRenderer::Render() {
                                                     static_cast<float>(margin_top_)));
     if (SUCCEEDED(rt_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), &brush))) {
       auto draw_custom_shadow = [&](int slot, const ShadowStyle& st, float l, float t,
-                                    float r, float b, float corner) {
+                                    float r, float b, suzu::render::Corners corners) {
         const float sp = std::round(st.spread * s);
+        for (float& c : corners) c += sp;
         skin_.DrawShadow(rt_, slot,
                          skin::RectF{std::round(l) - sp, std::round(t) - sp,
                                      std::round(r) + sp, std::round(b) + sp},
-                         corner + sp, st.radius * s, st.color, std::round(st.offset_x * s),
+                         corners, st.radius * s, st.color, std::round(st.offset_x * s),
                          std::round(st.offset_y * s));
       };
       auto draw_system_shadow = [&] {
         for (int k = kShadowSteps; k >= 1; --k) {
           const float e = static_cast<float>(sys_shadow_) * k / kShadowSteps;
           brush->SetColor(D2D1::ColorF(0, 0, 0, 0.022f));
-          rt_->FillRoundedRectangle(
-              D2D1::RoundedRect(D2D1::RectF(-e, -e + e * 0.3f, w + e, h + e * 1.3f),
-                                radius + e, radius + e),
-              brush);
+          suzu::render::Corners out = round;
+          for (float& c : out) c += e;
+          FillBox(d2d_, rt_, D2D1::RectF(-e, -e + e * 0.3f, w + e, h + e * 1.3f), out, brush);
         }
       };
 
@@ -1165,24 +1160,19 @@ void CandidateRenderer::Render() {
           if (ap.shadow_mode == ShadowMode::kSystem) {
             draw_system_shadow();
           } else if (ap.shadow_mode == ShadowMode::kCustom) {
-            draw_custom_shadow(0, ap.shadow, 0, 0, w, h, radius);
+            draw_custom_shadow(0, ap.shadow, 0, 0, w, h, round);
           }
           brush->SetColor(pal.bg);
-          rt_->FillRoundedRectangle(
-              D2D1::RoundedRect(D2D1::RectF(0, 0, w, h), radius, radius), brush);
+          FillBox(d2d_, rt_, D2D1::RectF(0, 0, w, h), round, brush);
           // 背景图和蒙版与候选框一样画：配色是照着它们选的，只画底色会出现白底白字
           const bool image = ap.decorations_enabled && skin_.HasBackground();
           if (image) {
-            PanelClip clip(d2d_, rt_, w, h, radius);
+            PanelClip clip(d2d_, rt_, w, h, round);
             skin_.DrawBackground(rt_, ap, w, h, elapsed, s);
           }
           if (!image || ap.HasBorder() || ap.shadow_mode == ShadowMode::kSystem) {
             brush->SetColor(pal.border);
-            rt_->DrawRoundedRectangle(
-                D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f),
-                                  std::max(0.0f, radius - 0.5f),
-                                  std::max(0.0f, radius - 0.5f)),
-                brush, 1.0f);
+            StrokeBox(d2d_, rt_, D2D1::RectF(0, 0, w, h), round, 0.5f, brush, 1.0f);
           }
         }
         if (toast_layout_ != nullptr) {
@@ -1212,16 +1202,16 @@ void CandidateRenderer::Render() {
         const auto is_text = [](const suzu::render::DrawCommand& c) {
           return c.kind == suzu::render::DrawOpKind::kDrawText || c.kind == suzu::render::DrawOpKind::kDrawMarker;
         };
-        // 有发光的文字时先画完各候选的底板，再画光，最后画字，光不会被旁边的底板盖住
-        if (!glow_.empty()) std::stable_partition(order.begin(), order.end(), [&](const auto* c) { return !is_text(*c); });
-        bool glow_drawn = glow_.empty();
+        // 有样式的文字时先画完各候选的底板，再画光和投影，最后画字，不会被旁边的底板盖住
+        if (!styled_.empty()) std::stable_partition(order.begin(), order.end(), [&](const auto* c) { return !is_text(*c); });
+        bool styled_drawn = styled_.empty();
         for (const suzu::render::DrawCommand* next : order) {
           const suzu::render::DrawCommand& cmd = *next;
           if (scene && suzu::render::SceneConsumes(cmd)) continue;
           if (scene && ink_ && is_text(cmd)) continue;  // 场景已经画了
-          if (!glow_drawn && is_text(cmd)) {
-            DrawGlow(glow_, full_w, full_h);
-            glow_drawn = true;
+          if (!styled_drawn && is_text(cmd)) {
+            DrawStyled(styled_, full_w, full_h);
+            styled_drawn = true;
           }
           // 选中框被场景抬起时，框里的文字和标记一起上移
           const float cmd_oy = dl_oy - (scene ? suzu::render::SceneTextLift(*scene_, cmd, s) : 0.0f);
@@ -1231,11 +1221,11 @@ void CandidateRenderer::Render() {
                 if (ap.shadow_mode == ShadowMode::kSystem) {
                   draw_system_shadow();
                 } else if (ap.shadow_mode == ShadowMode::kCustom) {
-                  draw_custom_shadow(0, ap.shadow, 0, 0, w, h, radius);
+                  draw_custom_shadow(0, ap.shadow, 0, 0, w, h, round);
                 }
               } else if (cmd.layer == suzu::render::RenderLayer::kHighlight &&
                          ap.highlight_shadow) {
-                PanelClip clip(d2d_, rt_, w, h, radius);
+                PanelClip clip(d2d_, rt_, w, h, round);
                 const float sp = std::round(ap.hl_shadow.spread * s);
                 const float ox_s = std::round(ap.hl_shadow.offset_x * s);
                 const float oy_s = std::round(ap.hl_shadow.offset_y * s);
@@ -1243,16 +1233,21 @@ void CandidateRenderer::Render() {
                 const float hl_t = cmd.rect.top + dl_oy + sp - oy_s;
                 const float hl_r = cmd.rect.right + dl_ox - sp - ox_s;
                 const float hl_b = cmd.rect.bottom + dl_oy - sp - oy_s;
-                draw_custom_shadow(1, ap.hl_shadow, hl_l, hl_t, hl_r, hl_b,
-                                   std::max(0.0f, cmd.radius - sp));
+                // 这条指令的圆角已经加过扩展，下面还会再加
+                suzu::render::Corners own = suzu::render::EvenCorners(std::max(0.0f, cmd.radius - sp));
+                for (const suzu::render::DrawCommand& c : dl.commands) {
+                  if (c.selected && c.kind == suzu::render::DrawOpKind::kFillRoundedRect && c.layer == suzu::render::RenderLayer::kHighlight) own = c.AllCorners();
+                }
+                draw_custom_shadow(1, ap.hl_shadow, hl_l, hl_t, hl_r, hl_b, own);
               }
               break;
 
             case suzu::render::DrawOpKind::kFillRoundedRect: {
+              if (cmd.selected && !ap.own.show_highlight) break;   // 不画选中底板，描边和高光也不画
+              const suzu::render::Corners corners = cmd.AllCorners();
               const D2D1_RECT_F rc_d2d = D2D1::RectF(
                   std::round(cmd.rect.left + dl_ox), std::round(cmd.rect.top + dl_oy),
                   std::round(cmd.rect.right + dl_ox), std::round(cmd.rect.bottom + dl_oy));
-              const D2D1_ROUNDED_RECT rrect = D2D1::RoundedRect(rc_d2d, cmd.radius, cmd.radius);
               const suzu::render::MaterialSpec* mat = nullptr;
               if (cmd.material_id != 0) {
                 for (const suzu::render::MaterialSpec& m : dl.materials) {
@@ -1265,23 +1260,23 @@ void CandidateRenderer::Render() {
               if (mat != nullptr && mat->kind == suzu::render::MaterialKind::kLinearGradient) {
                 if (ID2D1LinearGradientBrush* grad =
                         CreateLinearGradientBrush(rt_, rc_d2d, *mat, cmd.opacity)) {
-                  rt_->FillRoundedRectangle(rrect, grad);
+                  FillBox(d2d_, rt_, rc_d2d, corners, grad);
                   grad->Release();
                 }
               } else {
                 brush->SetColor(ToD2D(cmd.color));
                 brush->SetOpacity(cmd.opacity);
-                rt_->FillRoundedRectangle(rrect, brush);
+                FillBox(d2d_, rt_, rc_d2d, corners, brush);
                 brush->SetOpacity(1.0f);
               }
               if (cmd.layer == suzu::render::RenderLayer::kPanelFill) {
                 if (ap.decorations_enabled && skin_.HasBackground()) {
-                  PanelClip clip(d2d_, rt_, w, h, cmd.radius);
+                  PanelClip clip(d2d_, rt_, w, h, corners);
                   skin_.DrawBackground(rt_, ap, w, h, elapsed, s);
                 }
                 if (ap.glass_sheen) {
                   // 顶部柔和琉璃反光带 + 1px 冰晶内高光描边
-                  PanelClip clip(d2d_, rt_, w, h, cmd.radius);
+                  PanelClip clip(d2d_, rt_, w, h, corners);
                   suzu::render::MaterialSpec sheen{};
                   sheen.kind = suzu::render::MaterialKind::kLinearGradient;
                   sheen.primary_color = suzu::render::Rgba{255, 255, 255, 52};
@@ -1305,25 +1300,17 @@ void CandidateRenderer::Render() {
                     }
                   }
                   brush->SetColor(D2D1::ColorF(0.82f, 0.92f, 1.0f, 0.28f));
-                  rt_->DrawRoundedRectangle(
-                      D2D1::RoundedRect(D2D1::RectF(1.0f, 1.0f, w - 1.0f, h - 1.0f),
-                                        std::max(0.0f, cmd.radius - 1.0f),
-                                        std::max(0.0f, cmd.radius - 1.0f)),
-                      brush, 1.0f);
+                  StrokeBox(d2d_, rt_, D2D1::RectF(0, 0, w, h), corners, 1.0f, brush, 1.0f);
                 }
                 if (!ap.HasBorder() && ap.shadow_mode == ShadowMode::kSystem &&
                     dl.active_template != suzu::render::RenderTemplateKind::kMinimalInline) {
                   brush->SetColor(pal.border);
-                  rt_->DrawRoundedRectangle(
-                      D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f),
-                                        std::max(0.0f, cmd.radius - 0.5f),
-                                        std::max(0.0f, cmd.radius - 0.5f)),
-                      brush, 1.0f);
+                  StrokeBox(d2d_, rt_, D2D1::RectF(0, 0, w, h), corners, 0.5f, brush, 1.0f);
                 }
               } else if (cmd.layer == suzu::render::RenderLayer::kHighlight && cmd.selected) {
                 if (ap.highlight_border.Visible()) {
                   brush->SetColor(Hex(ap.highlight_border_color));
-                  FillSegmentedStroke(d2d_, rt_, brush, ap.highlight_border, rc_d2d, cmd.radius, s);
+                  FillSegmentedStroke(d2d_, rt_, brush, ap.highlight_border, rc_d2d, corners, s);
                 }
                 if (!ap.glass_sheen) break;
                 if (Luma(pal.bg) > kLightPanelLuma && ap.render_template != "minimal_inline") {
@@ -1337,20 +1324,14 @@ void CandidateRenderer::Render() {
                   const D2D1_RECT_F gloss_rc = D2D1::RectF(rc_d2d.left, rc_d2d.top, rc_d2d.right, mid);
                   if (ID2D1LinearGradientBrush* gb = CreateLinearGradientBrush(rt_, gloss_rc, gloss, 1.0f)) {
                     rt_->PushAxisAlignedClip(gloss_rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                    rt_->FillRoundedRectangle(D2D1::RoundedRect(rc_d2d, cmd.radius, cmd.radius), gb);
+                    FillBox(d2d_, rt_, rc_d2d, corners, gb);
                     rt_->PopAxisAlignedClip();
                     gb->Release();
                   }
                 }
                 // 选中高亮胶囊顶部 1px 冰晶镜面内高光线
                 brush->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.42f));
-                rt_->DrawRoundedRectangle(
-                    D2D1::RoundedRect(
-                        D2D1::RectF(rc_d2d.left + 0.75f, rc_d2d.top + 0.75f,
-                                    rc_d2d.right - 0.75f, rc_d2d.bottom - 0.75f),
-                        std::max(0.0f, cmd.radius - 0.75f),
-                        std::max(0.0f, cmd.radius - 0.75f)),
-                    brush, 1.0f);
+                StrokeBox(d2d_, rt_, rc_d2d, corners, 0.75f, brush, 1.0f);
               }
               break;
             }
@@ -1361,14 +1342,14 @@ void CandidateRenderer::Render() {
               const D2D1_RECT_F rc_d2d = D2D1::RectF(
                   cmd.rect.left + dl_ox, cmd.rect.top + dl_oy,
                   cmd.rect.right + dl_ox, cmd.rect.bottom + dl_oy);
-              rt_->DrawRoundedRectangle(
-                  D2D1::RoundedRect(rc_d2d, cmd.radius, cmd.radius), brush, cmd.stroke_width);
+              StrokeBox(d2d_, rt_, rc_d2d, cmd.AllCorners(), 0.0f, brush, cmd.stroke_width);
               brush->SetOpacity(1.0f);
               break;
             }
 
             case suzu::render::DrawOpKind::kDrawText:
             case suzu::render::DrawOpKind::kDrawMarker:
+              if (const TextStyle* own = StyleOf(cmd, Look::kShown); own != nullptr && own->Replaces() && !styled_.empty()) break;   // 已经画了
               DrawTextCommand(cmd, dl_ox, cmd_oy, TextColor(cmd, Look::kShown), brush);
               break;
 
@@ -1381,9 +1362,9 @@ void CandidateRenderer::Render() {
         if (!scene && ap.HasBorder()) {
           brush->SetColor(Hex(ap.border_color));
           if (ap.border_segmented) {
-            FillSegmentedStroke(d2d_, rt_, brush, ap.border_segments, D2D1::RectF(0, 0, w, h), radius, s);
+            FillSegmentedStroke(d2d_, rt_, brush, ap.border_segments, D2D1::RectF(0, 0, w, h), round, s);
           } else {
-            DrawPanelBorder(d2d_, rt_, brush, ap, w, h, radius, s);
+            DrawPanelBorder(d2d_, rt_, brush, ap, w, h, round, s);
           }
         }
         if (ap.decorations_enabled && skin_.HasFrame()) skin_.DrawFrame(rt_, ap, w, h, s);
@@ -1433,6 +1414,7 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
           (appearance_.theme == ThemeMode::kSystem && system_dark);
   skin_.BeginSync(appearance_, skin_user_dir, nullptr, 0, /*synchronous=*/true);
   SyncScene(skin_user_dir);
+  preview_dir_ = skin_user_dir;
   reduced_motion_ = false;
 
   if (!EnsureTextFormat(dpi_)) return false;

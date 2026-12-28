@@ -264,7 +264,7 @@ void TestAppearanceStore(const std::filesystem::path& dir) {
       "{\"theme\":\"neon\"}",
       "{\"color_text\":\"red\"}",
       "{\"color_text\":\"#12345G\"}",
-      "{\"corner_radius\":17}",
+      "{\"corner_radius\":41}",
       "{\"item_height\":10}",
       "{\"show_pagination\":1}",
       "{\"font_family\":\"a\\nb\"}",

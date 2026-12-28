@@ -803,7 +803,7 @@ void CandidateSkin::DrawWidget(ID2D1RenderTarget* rt, const AppearanceConfig& cf
 }
 
 void CandidateSkin::DrawShadow(ID2D1RenderTarget* rt, int slot, const skin::RectF& shape,
-                               float corner, float sigma, uint32_t color, float dx, float dy) {
+                               const suzu::render::Corners& corners, float sigma, uint32_t color, float dx, float dy) {
   if (slot < 0 || slot >= static_cast<int>(shadows_.size()) || (color & 0xFF) == 0) return;
   const int sw = static_cast<int>(std::lround(shape.Width()));
   const int sh = static_cast<int>(std::lround(shape.Height()));
@@ -812,18 +812,20 @@ void CandidateSkin::DrawShadow(ID2D1RenderTarget* rt, int slot, const skin::Rect
   ShadowCache& c = shadows_[slot];
   const std::array<int, 3> radii = skin::BoxBlurRadii(sigma);
   const int pad = radii[0] + radii[1] + radii[2] + 1;
-  const float rc = std::clamp(corner, 0.0f, std::min(sw, sh) * 0.5f);
+  suzu::render::Corners rc = corners;
+  for (float& c : rc) c = std::clamp(c, 0.0f, std::min(sw, sh) * 0.5f);
+  const float most = suzu::render::Largest(rc);
   // 蒙版只生成够用的大小，宽高变了（每次按键都可能变）多半不用重算
-  const int mw = skin::ShadowMaskSpan(sw, rc, pad);
-  const int mh = skin::ShadowMaskSpan(sh, rc, pad);
-  if (c.shape_w != mw || c.shape_h != mh || c.corner != rc || c.sigma != sigma ||
+  const int mw = skin::ShadowMaskSpan(sw, most, pad);
+  const int mh = skin::ShadowMaskSpan(sh, most, pad);
+  if (c.shape_w != mw || c.shape_h != mh || c.corners != rc || c.sigma != sigma ||
       c.color != color) {
     SafeRelease(c.bitmap);
     int mask_pad = 0;
     const std::vector<uint8_t> mask = skin::BlurredRoundedRectMask(mw, mh, rc, sigma, mask_pad);
     c.shape_w = mw;
     c.shape_h = mh;
-    c.corner = rc;
+    c.corners = rc;
     c.sigma = sigma;
     c.color = color;
     c.pad = mask_pad;
@@ -949,10 +951,67 @@ void AddRoundedFigure(ID2D1GeometrySink* sink, const D2D1_RECT_F& rc, const D2D1
   sink->EndFigure(D2D1_FIGURE_END_CLOSED);
 }
 
+D2D1_SIZE_F Round(float r) { return D2D1::SizeF(r, r); }
+
+// 四角相同时是普通的圆角矩形，画出来与以前一样
+ID2D1Geometry* BoxGeometry(ID2D1Factory* factory, const D2D1_RECT_F& rc, const suzu::render::Corners& corners) {
+  if (!suzu::render::Uneven(corners)) {
+    const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(rc, corners[0], corners[0]);
+    ID2D1RoundedRectangleGeometry* even = nullptr;
+    return SUCCEEDED(factory->CreateRoundedRectangleGeometry(&rr, &even)) ? even : nullptr;
+  }
+  ID2D1PathGeometry* path = nullptr;
+  ID2D1GeometrySink* sink = nullptr;
+  bool ok = SUCCEEDED(factory->CreatePathGeometry(&path)) && SUCCEEDED(path->Open(&sink));
+  if (ok) {
+    AddRoundedFigure(sink, rc, {Round(corners[0]), Round(corners[1]), Round(corners[2]), Round(corners[3])});
+    ok = SUCCEEDED(sink->Close());
+  }
+  SafeRelease(sink);
+  if (!ok) SafeRelease(path);
+  return path;
+}
+
 }  // namespace
 
+FillImage LoadFillImage(const std::wstring& path) {
+  FillImage out;
+  ::suzu::win::skin::Animation anim;
+  if (!::suzu::win::skin::DecodeFile(path, anim, 1, kFrameLimits) || anim.width <= 0 || anim.height <= 0 || anim.frames.empty() ||
+      anim.frames[0].size() < static_cast<size_t>(anim.width) * anim.height * 4) return out;
+  out.width = anim.width, out.height = anim.height;
+  out.pixels = std::move(anim.frames[0]);
+  for (size_t p = 0; p + 3 < out.pixels.size(); p += 4) {
+    const uint8_t r = out.pixels[p], g = out.pixels[p + 1], b = out.pixels[p + 2], a = out.pixels[p + 3];
+    out.pixels[p] = Premul(b, a), out.pixels[p + 1] = Premul(g, a), out.pixels[p + 2] = Premul(r, a);
+  }
+  return out;
+}
+
+void FillBox(ID2D1Factory* factory, ID2D1RenderTarget* rt, const D2D1_RECT_F& rc, const suzu::render::Corners& corners, ID2D1Brush* brush) {
+  if (!suzu::render::Uneven(corners)) {
+    rt->FillRoundedRectangle(D2D1::RoundedRect(rc, corners[0], corners[0]), brush);
+  } else if (ID2D1Geometry* box = BoxGeometry(factory, rc, corners)) {
+    rt->FillGeometry(box, brush);
+    box->Release();
+  }
+}
+
+void StrokeBox(ID2D1Factory* factory, ID2D1RenderTarget* rt, const D2D1_RECT_F& rc, const suzu::render::Corners& corners, float inset,
+               ID2D1Brush* brush, float width) {
+  const D2D1_RECT_F in = D2D1::RectF(rc.left + inset, rc.top + inset, rc.right - inset, rc.bottom - inset);
+  suzu::render::Corners c = corners;
+  for (float& r : c) r = std::max(0.0f, r - inset);
+  if (!suzu::render::Uneven(c)) {
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(in, c[0], c[0]), brush, width);
+  } else if (ID2D1Geometry* box = BoxGeometry(factory, in, c)) {
+    rt->DrawGeometry(box, brush, width);
+    box->Release();
+  }
+}
+
 void DrawPanelBorder(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* brush,
-                     const AppearanceConfig& cfg, float w, float h, float radius, float scale) {
+                     const AppearanceConfig& cfg, float w, float h, const suzu::render::Corners& corners, float scale) {
   float t = 0, r = 0, b = 0, l = 0;
   cfg.BorderInsets(t, r, b, l);
   t *= scale;
@@ -961,17 +1020,18 @@ void DrawPanelBorder(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* b
   l *= scale;
   const float widest = std::max(std::max(t, r), std::max(b, l));
   if (factory == nullptr || !(widest > 0) || w <= 0 || h <= 0) return;
-  const float outer_r = std::max(0.0f, std::min(radius, std::min(w, h) * 0.5f));
+  suzu::render::Corners outer = corners;
+  for (float& c : outer) c = std::clamp(c, 0.0f, std::min(w, h) * 0.5f);
   const float iw = w - l - r;
   const float ih = h - t - b;
 
   // 内侧每个角按相邻两条边各自的粗细收窄。两边都是 0 时与外框重合，不画出东西；
   // 四边一样粗时就是普通的圆角描边
-  const auto corner = [outer_r](float side_x, float side_y) {
-    const D2D1_SIZE_F c = D2D1::SizeF(outer_r - side_x, outer_r - side_y);
+  const auto corner = [&outer](size_t i, float side_x, float side_y) {
+    const D2D1_SIZE_F c = D2D1::SizeF(outer[i] - side_x, outer[i] - side_y);
     return c.width > 0 && c.height > 0 ? c : D2D1::SizeF(0, 0);
   };
-  D2D1_SIZE_F inner[4] = {corner(l, t), corner(r, t), corner(r, b), corner(l, b)};
+  D2D1_SIZE_F inner[4] = {corner(0, l, t), corner(1, r, t), corner(2, r, b), corner(3, l, b)};
   const auto fit = [](float room, float used) { return used > room ? room / used : 1.0f; };
   const float shrink = std::min(std::min(fit(iw, inner[0].width + inner[1].width),
                                          fit(iw, inner[3].width + inner[2].width)),
@@ -982,8 +1042,7 @@ void DrawPanelBorder(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* b
   ID2D1GeometrySink* sink = nullptr;
   if (SUCCEEDED(factory->CreatePathGeometry(&path)) && SUCCEEDED(path->Open(&sink))) {
     sink->SetFillMode(D2D1_FILL_MODE_ALTERNATE);
-    const D2D1_SIZE_F o = D2D1::SizeF(outer_r, outer_r);
-    AddRoundedFigure(sink, D2D1::RectF(0, 0, w, h), {o, o, o, o});
+    AddRoundedFigure(sink, D2D1::RectF(0, 0, w, h), {Round(outer[0]), Round(outer[1]), Round(outer[2]), Round(outer[3])});
     if (iw > 0 && ih > 0) {
       for (D2D1_SIZE_F& c : inner) c = D2D1::SizeF(c.width * shrink, c.height * shrink);
       AddRoundedFigure(sink, D2D1::RectF(l, t, w - r, h - b), inner);
@@ -995,12 +1054,12 @@ void DrawPanelBorder(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* b
 }
 
 void FillSegmentedStroke(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* brush,
-                         suzu::render::SegmentedStroke stroke, const D2D1_RECT_F& rc, float radius,
-                         float scale) {
+                         suzu::render::SegmentedStroke stroke, const D2D1_RECT_F& rc,
+                         const suzu::render::Corners& corners, float scale) {
   for (float& w : stroke.sides) w *= scale;
   for (float& w : stroke.corners) w *= scale;
   const auto loops = suzu::render::BuildSegmentedStroke(
-      suzu::render::RectF{rc.left, rc.top, rc.right, rc.bottom}, radius, false, stroke);
+      suzu::render::RectF{rc.left, rc.top, rc.right, rc.bottom}, corners, false, stroke);
   if (factory == nullptr || loops.empty()) return;
   ID2D1PathGeometry* path = nullptr;
   ID2D1GeometrySink* sink = nullptr;
@@ -1018,14 +1077,11 @@ void FillSegmentedStroke(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brus
 }
 
 PanelClip::PanelClip(ID2D1Factory* factory, ID2D1RenderTarget* rt, float w, float h,
-                     float radius)
+                     const suzu::render::Corners& corners)
     : rt_(rt) {
   if (factory == nullptr || rt == nullptr) return;
-  const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(0, 0, w, h), radius, radius);
-  if (FAILED(factory->CreateRoundedRectangleGeometry(&rr, &geometry_))) {
-    geometry_ = nullptr;
-    return;
-  }
+  geometry_ = BoxGeometry(factory, D2D1::RectF(0, 0, w, h), corners);
+  if (geometry_ == nullptr) return;
   if (FAILED(rt->CreateLayer(nullptr, &layer_))) {
     layer_ = nullptr;
     return;

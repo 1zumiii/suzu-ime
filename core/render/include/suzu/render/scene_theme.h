@@ -40,6 +40,7 @@ struct SceneSlot {
   float lift = 0.0f;           // 向上抬起的距离，dp，文字一起移动
   SceneOutline outline{};      // width 为 dp
   float outline_speed = 0.0f;  // 弧度/秒
+  SceneShadow shadow{};        // 长度为 dp
   SceneGlass glass{};          // thickness 为 dp
 };
 

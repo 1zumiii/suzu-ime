@@ -484,6 +484,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
         RebuildSceneChoices();
         OnPropertyChanged(nameof(DisplayColors));
         NotifyAllExtras();
+        SyncBorder();
     }
 
     /// <summary>改动后等待多久再保存。连续拖动滑块时只在停下后写一次。</summary>

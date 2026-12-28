@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "json_reader.h"
+#include "scene_internal.h"
 #include "suzu/render/pixel_rig.h"
 #include "suzu/render/scene_theme.h"
 
@@ -129,11 +130,13 @@ void ScaleElementIntensity(SceneElement& e, float k) noexcept {
   k = std::clamp(k, 0.0f, 1.0f);
   e.presence = k;
   e.material.opacity *= k;
-  e.material.emission = LinearColor{e.material.emission.r * k, e.material.emission.g * k, e.material.emission.b * k};
-  e.material.emission_end = LinearColor{e.material.emission_end.r * k, e.material.emission_end.g * k, e.material.emission_end.b * k};
+  EachGlow(e.material, [k](LinearColor& c) { c = LinearColor{c.r * k, c.g * k, c.b * k}; });
   e.outline.opacity *= k;
   e.outline.bloom *= k;
 }
+
+// 文字按哪个圆角分选中没选中：四角不同时取最小的，字不会在直角里被切掉
+float TextCorner(const SceneElement& e) noexcept { return e.split ? *std::min_element(e.corners.begin(), e.corners.end()) : e.corner; }
 
 void ApplyPulse(SceneElement& e, const SceneSelectPulse& p, float k) noexcept {
   if (!(k > 0.0f)) return;
@@ -158,6 +161,11 @@ void ApplyPulse(SceneElement& e, const SceneSelectPulse& p, float k) noexcept {
       e.material.emission_end.r += tint_end.r * add;
       e.material.emission_end.g += tint_end.g * add;
       e.material.emission_end.b += tint_end.b * add;
+      for (size_t i = 0; i < static_cast<size_t>(e.material.stops); ++i) {
+        LinearColor& glow = e.material.stop_glow[i];
+        const LinearColor c = pick(glow, e.material.stop_base[i]);
+        glow = LinearColor{glow.r + c.r * add, glow.g + c.g * add, glow.b + c.b * add};
+      }
     }
   }
   if (p.scale > 0.0f) {
@@ -168,7 +176,9 @@ void ApplyPulse(SceneElement& e, const SceneSelectPulse& p, float k) noexcept {
     e.rect.right += dx;
     e.rect.top -= dy;
     e.rect.bottom += dy;
-    e.corner = std::min(e.corner, std::max(0.0f, e.rect.Height() * 0.5f));
+    const float most = std::max(0.0f, e.rect.Height() * 0.5f);
+    e.corner = std::min(e.corner, most);
+    for (float& c : e.corners) c = std::min(c, most);
   }
 }
 
@@ -299,6 +309,9 @@ bool SceneMotionState::Step(const DisplayList& list, const SceneTheme& theme, fl
         pulse_active_ = true;
         pulse_progress_ = 0.0f;
       }
+    } else if (target_corner_ != hl->radius) {  // 没换选，是设置里改了圆角
+      target_corner_ = hl->radius;
+      if (sel.style != SceneSelectStyle::kSlide || progress_ >= 1.0f) current_corner_ = target_corner_;
     }
 
     if (sel.style == SceneSelectStyle::kSlide) {
@@ -533,7 +546,7 @@ bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, floa
     dy = static_cast<int>(std::lround(shake.y * sel.tremor.amount * dpi_scale));
     if (sel_idx >= 0) {
       SceneElement& cur = out.scene.elements[static_cast<size_t>(sel_idx + (sel.style == SceneSelectStyle::kGlow ? m.trail_count : 0))];
-      for (LinearColor* c : {&cur.material.emission, &cur.material.emission_end}) c->r *= shake.level, c->g *= shake.level, c->b *= shake.level;
+      EachGlow(cur.material, [&](LinearColor& c) { c = LinearColor{c.r * shake.level, c.g * shake.level, c.b * shake.level}; });
       cur.outline.bloom *= shake.level;
     }
     for (SceneLight& l : out.scene.lights) {
@@ -552,7 +565,7 @@ bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, floa
     ts.spot_count = 0;
     // 没有找到选中框时，文字仍在原处
     const RectF cur_rect = sel_idx >= 0 ? out.scene.elements[static_cast<size_t>(sel_idx + (sel.style == SceneSelectStyle::kGlow ? m.trail_count : 0))].rect : expected;
-    const float cur_corner = sel_idx >= 0 ? out.scene.elements[static_cast<size_t>(sel_idx + (sel.style == SceneSelectStyle::kGlow ? m.trail_count : 0))].corner : m.corner;
+    const float cur_corner = sel_idx >= 0 ? TextCorner(out.scene.elements[static_cast<size_t>(sel_idx + (sel.style == SceneSelectStyle::kGlow ? m.trail_count : 0))]) : m.corner;
     ts.spots[static_cast<size_t>(ts.spot_count++)] = SceneTextSpot{cur_rect, cur_corner, m.intensity * shake.level, dx, dy};
     if (sel.style == SceneSelectStyle::kGlow) {
       for (int i = 0; i < m.trail_count && ts.spot_count < SceneTextSlide::kMaxSpots; ++i) {

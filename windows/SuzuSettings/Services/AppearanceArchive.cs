@@ -47,6 +47,7 @@ public static class AppearanceArchive
         yield return ("widget_source", "02-widget-original");
         yield return ("frame_image", "03-frame");
         yield return ("frame_source", "03-frame-original");
+        foreach (string key in AppearanceSchema.FillImages) yield return (key, "04-" + key.Replace("_fill_image", "").Replace('_', '-'));
         foreach (var (piece, mac) in AppearanceSchema.Pieces)
         {
             yield return ("frame_piece_" + piece, "03-" + mac);
@@ -323,6 +324,10 @@ public static class AppearanceArchive
         foreach (string key in new[] { "backgroundImage", "backgroundSource", "widgetImage", "widgetSource", "frameImage", "frameSource" })
         {
             if (mac.TryGetProperty(key, out JsonElement v) && v.ValueKind == JsonValueKind.String) names.Add(v.GetString()!);
+        }
+        if (mac.TryGetProperty("nodeStyles", out JsonElement styles) && styles.ValueKind == JsonValueKind.Object)
+        {
+            names.AddRange(styles.EnumerateObject().Where(p => p.Name.EndsWith("FillImage", StringComparison.Ordinal) && p.Value.ValueKind == JsonValueKind.String).Select(p => p.Value.GetString()!));
         }
         foreach (string map in new[] { "framePieces", "framePieceSources" })
         {

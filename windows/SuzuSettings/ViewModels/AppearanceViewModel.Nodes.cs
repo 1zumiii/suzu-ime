@@ -92,15 +92,34 @@ public sealed partial class AppearanceViewModel
     /// <summary>已经加上的效果，值全是 0 也留着，移除才消失。只在这次打开期间记得，换主题后按文件里的值算。</summary>
     private readonly HashSet<string> _keptEffects = new();
 
-    public static string EffectTitle(string id) => id switch
+    public string EffectTitle(string id) => id switch
     {
-        "glow" => "发光",
-        "offset" => "偏移",
+        "glow" => Node.Id.Length > 0 ? "外发光" : "发光",
         "gradient" => "渐变",
         "texture" => "纹理",
         "reflect" => "反光",
         "outline" => "描边",
         "shadow" => "投影",
+        "glass" => "玻璃覆层",
+        "inner_glow" => "内发光",
+        "inner_shadow" => "内阴影",
+        "blur" => "模糊",
+        "sheen" => "玻璃高光",
+        "bloom" => "泛光",
+        "contact" => "接触阴影",
+        "environment" => "环境反射",
+        "emphasis" => "强调效果",
+        "tremble" => "震颤",
+        "breathe" => "呼吸",
+        "sway" => "摆动",
+        "turn" => "旋转动画",
+        "react" => "旋转过渡",
+        "soft_shadow" => "柔和阴影",
+        "ring_glow" => "外发光",
+        "trail" => "拖尾",
+        "light" => "内置光源",
+        "scroll" => "自动滚动",
+        "overlay" => "颜色叠加",
         _ => "抬升",
     };
 
@@ -113,9 +132,9 @@ public sealed partial class AppearanceViewModel
         IReadOnlyList<NodeParam> all = EffectParams(effect);
         if (all.Count == 0) return EffectState.None;
         bool own = all.Any(p => IsSet(p.Key));
-        if (!all[0].IsColor) return own || _keptEffects.Contains(KeptName(effect)) ? EffectState.Own : EffectState.None;
-        if (T(all[0].Key) == "none") return EffectState.Off;
-        if (!HasColor(all[0])) return EffectState.None;
+        if (all.FirstOrDefault(p => p.IsColor) is not { } color) return own || _keptEffects.Contains(KeptName(effect)) ? EffectState.Own : EffectState.None;
+        if (T(color.Key) == "none") return EffectState.Off;
+        if (!HasColor(color)) return EffectState.None;
         return own ? EffectState.Own : EffectState.Inherited;
     }
 
@@ -129,7 +148,7 @@ public sealed partial class AppearanceViewModel
 
     /// <summary>去掉自己的设置后，会从别处跟随来同一种效果。</summary>
     public bool EffectInherits(string effect) =>
-        Node.Id.Length > 0 && EffectParams(effect) is [{ IsColor: true } first, ..] && NodeTable.Find(first.Follow) is { } from && HasColor(from);
+        Node.Id.Length > 0 && EffectParams(effect).FirstOrDefault(p => p.IsColor) is { } color && NodeTable.Find(color.Follow) is { } from && HasColor(from);
 
     public void AddEffect(string effect)
     {
@@ -147,6 +166,9 @@ public sealed partial class AppearanceViewModel
                 SetX(p.Key, p.IsColor ? GlowStart(text) : p.Id == "glow_size" ? GlowSizeDefault : 1.0, save: false);
             ScheduleSave();
         }
+        else if (effect == "outline") SetGroup(effect, ("width", 1.0));
+        else if (effect is "shadow" or "inner_shadow" or "inner_glow") SetGroup(effect);
+        else if (effect == "blur") SetX(EffectParams(effect)[0].Key, 1.0);
         OnPropertyChanged(nameof(ElementChanged));
     }
 
@@ -166,7 +188,7 @@ public sealed partial class AppearanceViewModel
         _keptEffects.Remove(KeptName(effect));
         bool changed = false;
         for (int i = 0; i < all.Count; i++)
-            changed |= SetX(all[i].Key, i == 0 && off ? "none" : AppearanceExtras.DefaultOf(all[i].Key), save: false);
+            changed |= SetX(all[i].Key, all[i].IsColor && off ? "none" : AppearanceExtras.DefaultOf(all[i].Key), save: false);
         if (changed) ScheduleSave();
         OnPropertyChanged(nameof(ElementChanged));
     }
@@ -182,7 +204,7 @@ public sealed partial class AppearanceViewModel
     private bool EffectShared(string effect) =>
         Node.State != NodeTable.Normal && NodeTable.Modules.First(m => m.Id == effect).Params.All(id => NodeTable.Find(Node.Id, Node.State, id) == null);
 
-    private string KeptName(string effect) => Node.Id.Length == 0 ? $"{SelectedElement}/{effect}" : $"{Node.Id}/{(EffectShared(effect) ? NodeTable.Normal : Node.State)}/{effect}";
+    private string KeptName(string effect) => Node.Id.Length == 0 ? $"{SelectedElement}/{(PartKind == ScenePartKind.None ? "" : SelectedPart)}/{effect}" : $"{Node.Id}/{(EffectShared(effect) ? NodeTable.Normal : Node.State)}/{effect}";
 
     /// <summary>顺着跟随关系找到自己设过的那个键。</summary>
     private string? SetKey(NodeParam p) => IsSet(p.Key) ? p.Key : NodeTable.Find(p.Follow) is { } from ? SetKey(from) : null;
@@ -192,22 +214,28 @@ public sealed partial class AppearanceViewModel
     /// <summary>刚加上发光时的颜色：深色字垫浅光，浅色字用自己的颜色。</summary>
     private static string GlowStart(string text)
     {
-        if (!AppearanceHex.TryParse(text, out uint c)) return "#FFFFFF";
-        double luma = 0.299 * (c >> 16) + 0.587 * ((c >> 8) & 0xFF) + 0.114 * (c & 0xFF);
-        return luma < 127.5 ? "#FFFFFF" : $"#{c:X6}";
+        return !AppearanceHex.TryParse(text, out uint c) || IsDark(text) ? "#FFFFFF" : $"#{c:X6}";
     }
+
+    private static bool IsDark(string text) =>
+        AppearanceHex.TryParse(text, out uint c) && 0.299 * (c >> 16) + 0.587 * ((c >> 8) & 0xFF) + 0.114 * (c & 0xFF) < 127.5;
 
     // ---------------------------------------------------------------- 属性栏的字段
 
     private IEnumerable<ElementField> NodeFields()
     {
         var (node, state) = Node;
-        var shared = new List<ElementField>();
+        List<ElementField> shared = new(), effects = new();
         foreach (NodeModule m in NodeTable.Modules)
         {
             if (m.Extra)
             {
-                foreach (NodeParam p in EffectParams(m.Id)) yield return EffectField(m.Id, p);
+                effects.AddRange(m.Id == "outline" ? TextStrokeFields().Select(f => InEffect(f, m.Id)) : m.Id is "shadow" or "inner_shadow" or "inner_glow" ? GroupEffectFields(m.Id).Select(f => InEffect(f, m.Id)) : EffectParams(m.Id).Select(p => EffectField(m.Id, p)));
+                continue;
+            }
+            if (m.Id == "color")
+            {
+                foreach (ElementField f in TextFillFields(NodeField(NodeTable.Find(node, state, "color")!, ""), FollowsTextField(node, state))) yield return f;
                 continue;
             }
             foreach (string id in m.Params)
@@ -215,17 +243,19 @@ public sealed partial class AppearanceViewModel
                 if (NodeTable.Find(node, state, id) is { } own)
                 {
                     if (NodeField(own, "") is { } field) yield return field;
-                    if (id == "color" && FollowsTextField(node, state) is { } follows) yield return follows;
                 }
                 else if (NodeTable.Find(node, NodeTable.Normal, id) is { } plain && NodeField(plain, SharedGroup) is { } both) shared.Add(both);
             }
         }
         foreach (ElementField f in shared) yield return f;
+        foreach (ElementField f in In(EffectSection, effects)) yield return f;
     }
 
     private static string ParamTitle(string id) => id switch
     {
         "color" or "glow_color" => "颜色",
+        "letter_spacing" => "字间距",
+        "blur" => "模糊",
         "font" => "字体",
         "size" => "字号",
         "weight" => "字重",
@@ -252,6 +282,7 @@ public sealed partial class AppearanceViewModel
             _ when p.IsColor => OwnColor("颜色", p.Key, () => DisplayColors.HighlightText),
             "font_family" => MainFont(),
             _ when p.Id == "font" => Font(p.Key),
+            _ when p.Id == "italic" => Italic(p.Key),
             "font_size" => Slider(p, () => FontSize, v => FontSize = v),
             "label_font_size" => Slider(p, () => LabelFontSize, v => LabelFontSize = v),
             "font_weight" => Slider(p, () => TextWeight, v => TextWeight = v),
@@ -269,6 +300,7 @@ public sealed partial class AppearanceViewModel
         if (f == null) return null;
         f.Param = p.Id;
         f.Group = group;
+        f.Advanced = p.Id is "letter_spacing" or "offset_x" or "offset_y";
         return f;
     }
 
@@ -294,32 +326,44 @@ public sealed partial class AppearanceViewModel
     }
 
     /// <summary>不受场景配色影响、直接存在外观文件里的颜色。</summary>
-    private ElementField KeyColor(NodeParam p, Func<string> shown) => new()
+    private ElementField KeyColor(NodeParam p, Func<string> shown, Action? changed = null) => new()
     {
         Title = "颜色", Kind = ElementFieldKind.Color, Follows = true,
         Get = () => IsSet(p.Key) && T(p.Key) != "none" ? T(p.Key) : shown(),
         Set = v =>
         {
             string? norm = AppearanceHex.Normalize((string)v);
-            if (norm != null && (IsSet(p.Key) || norm != shown())) SetX(p.Key, norm);   // 打开取色器时会回填当前值
+            bool changedNow = false;
+            if (norm != null && (IsSet(p.Key) || norm != shown())) changedNow = SetX(p.Key, norm);   // 打开取色器时会回填当前值
+            if (changedNow) changed?.Invoke();
         },
         IsSet = () => IsSet(p.Key), Reset = () => ResetKey(p.Key),
     };
+
+    /// <summary>发光换了颜色，强度却还跟着别处很淡的光时，换什么颜色都看不出来：改用自己的 100%。</summary>
+    private void ShowGlow()
+    {
+        if (EffectParams("glow").FirstOrDefault(p => p.Id == "glow_strength") is { } p && !IsSet(p.Key) && SetKey(p) is { } from && N(from) < 1) SetX(p.Key, 1.0);
+    }
 
     private ElementField EffectField(string effect, NodeParam p)
     {
         ElementField f = p.Id switch
         {
-            "glow_color" => KeyColor(p, () => HasColor(p) ? T(SetKey(p)!) : "#FFFFFF"),
+            "glow_color" => KeyColor(p, () => HasColor(p) ? T(SetKey(p)!) : "#FFFFFF", ShowGlow),
             "glow_size" => Slider(p, () => SetKey(p) is { } key ? N(key) : GlowSizeDefault),
             "glow_strength" => Slider(p, () => SetKey(p) is { } key ? N(key) : 1),
             _ => Slider(p, null),
         };
         f.Param = p.Id;
+        return InEffect(f, effect);
+    }
+
+    private ElementField InEffect(ElementField f, string effect)
+    {
         f.Effect = effect;
         f.Group = EffectTitle(effect);
-        f.Available = () => EffectOf(effect) is EffectState.Own or EffectState.Inherited;
-        return f;
+        return When(f, () => EffectOf(effect) is EffectState.Own or EffectState.Inherited);
     }
 
     /// <summary>颜色跟随同状态的候选文字。候选文字自己、箭头和默认状态的标记没有这一项。</summary>

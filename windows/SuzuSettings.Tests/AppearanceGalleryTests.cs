@@ -213,6 +213,7 @@ public class AppearanceGalleryTests
                 {"layout":"vertical","theme":"custom","color_text":"#FAFAFA","decorations_enabled":true,
                  "background_image":"bg-1.png","widget_source":"w-src.gif","frame_mode":"pieces",
                  "frame_piece_top":"top-1.png","frame_part_top_y":-2.5,"badge_scale":1.05,
+                 "highlight_text_fill":"image","highlight_text_fill_image":"bg-1.png",
                  "other_style_saved":true,"other_theme":"dark"}
                 """);
             string zip = Path.Combine(dir, "theme.zip");
@@ -243,6 +244,9 @@ public class AppearanceGalleryTests
             Assert.StartsWith("03-top-", top);
             Assert.EndsWith(".png", top);
             Assert.EndsWith(".gif", c.Settings.Extras.Text("widget_source"));
+            string fill = c.Settings.Extras.Text("highlight_text_fill_image");
+            Assert.Equal("image", c.Settings.Extras.Text("highlight_text_fill"));
+            Assert.Equal(png, c.Images[fill]);
             Assert.Equal(3, c.Images.Count);
 
             string target = Path.Combine(dir, "skins2");

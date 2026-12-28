@@ -120,8 +120,15 @@ bool NeedsRecentScene(const Value& root) {
 
 bool NeedsSurroundings(const Value& root) {
   if (root.Find("environment") != nullptr || root.Find("contact") != nullptr || AnyPartHas(root, "models", {"react"})) return true;
+  if (const Value* materials = FindObject(&root, "materials"); materials != nullptr && std::any_of(materials->object.begin(), materials->object.end(), [](const auto& m) {
+        const Value* g = FindObject(&m.second, "gradient");
+        return g != nullptr && g->Find("colors") != nullptr;
+      })) return true;
   const Value* slots = FindObject(&root, "slots");
-  return slots != nullptr && std::any_of(slots->object.begin(), slots->object.end(), [](const auto& s) { return FindObject(&s.second, "glass") != nullptr; });
+  return slots != nullptr && std::any_of(slots->object.begin(), slots->object.end(), [](const auto& s) {
+    const Value* line = FindObject(&s.second, "outline");
+    return FindObject(&s.second, "glass") != nullptr || FindObject(&s.second, "shadow") != nullptr || (line != nullptr && line->Find("stops") != nullptr);
+  });
 }
 
 namespace {
@@ -520,7 +527,7 @@ const Effect* FindEffect(std::string_view name) {
 bool HasEffect(const Value* slot, const Value* material, std::string_view name) {
   const Effect* e = FindEffect(name);
   const Value* owner = e == nullptr ? nullptr : e->slot ? slot : material;
-  return owner != nullptr && owner->Find(e->key) != nullptr;
+  return owner != nullptr && (owner->Find(e->key) != nullptr || (name == "shadow" && owner->Find("shadow") != nullptr));
 }
 
 Value EffectsOf(const Value* slot, const Value* material) {
@@ -532,11 +539,59 @@ Value EffectsOf(const Value* slot, const Value* material) {
 bool SetPlainEffect(Value& slot, Value& material, std::string_view name, bool on) {
   const Effect* e = FindEffect(name);
   if (e == nullptr) return false;
-  if (!on) Remove(e->slot ? slot : material, e->key);
+  if (!on) {
+    Remove(e->slot ? slot : material, e->key);
+    if (name == "shadow") Remove(slot, "shadow");
+  }
   else if (name == "texture") return SetTexture(material, "dot");
   // 折弯先用一半，字还认得清
   else if (name == "glass") Set(slot, "glass", Object({{"thickness", Number(6)}, {"bend", Number(0.5)}}));
   else if (e->start > 0) Set(e->slot ? slot : material, e->key, Number(e->start));
+  return true;
+}
+
+namespace {
+
+struct ShadowField { const char* key; double lo, hi, fallback; };
+constexpr ShadowField kShadow[] = {{"opacity", 0, 1, 0.35}, {"blur", 0, 40, 8}, {"spread", 0, 20, 0}, {"x", -40, 40, 0}, {"y", -40, 40, 3}};
+
+}  // namespace
+
+// 没有自己指定时为 null
+Value ShadowView(const Value* slot) {
+  const Value* w = FindObject(slot, "shadow");
+  if (w == nullptr) return Value{};
+  const std::string color = OpaqueHex(StringOf(w, "color"));
+  Value out = Object({{"color", String(color.empty() ? "#000000" : color)}});
+  for (const ShadowField& f : kShadow) Set(out, f.key, Number(NumberOf(w, f.key, f.fallback)));
+  return out;
+}
+
+bool SetOwnShadow(Value& slot, bool on) {
+  if (on == (FindObject(slot, "shadow") != nullptr)) return true;
+  if (on) {
+    Set(slot, "shadow", Object({{"color", String("#000000")}, {"opacity", Number(0.35)}, {"blur", Number(8)}, {"y", Number(3)}}));
+    return true;
+  }
+  Remove(slot, "shadow");
+  if (slot.Find("elevation") == nullptr) Set(slot, "elevation", Number(4));   // 投影还在，只是换成按高度算
+  return true;
+}
+
+bool SetShadowNumber(Value& slot, std::string_view key, double value) {
+  Value* w = FindObject(slot, "shadow");
+  if (w == nullptr || !std::isfinite(value)) return false;
+  for (const ShadowField& f : kShadow) {
+    if (key == f.key) return Set(*w, f.key, Number(RoundHundredths(std::clamp(value, f.lo, f.hi)))), true;
+  }
+  return false;
+}
+
+bool SetShadowColor(Value& slot, std::string_view color) {
+  Value* w = FindObject(slot, "shadow");
+  const std::string hex = OpaqueHex(color);
+  if (w == nullptr || hex.empty()) return false;
+  Set(*w, "color", String(hex));
   return true;
 }
 

@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "suzu/render/types.h"
+
 namespace suzu::render {
 
 struct ResizeOptions {
@@ -26,7 +28,10 @@ std::array<int, 3> BoxBlurRadii(float sigma) noexcept;
 
 // 生成模糊圆角矩形透明度蒙版（每像素 1 字节，宽 shape_w+2*pad，高 shape_h+2*pad）
 std::vector<uint8_t> BlurredRoundedRectMask(int shape_w, int shape_h,
-                                            float corner, float sigma, int& pad);
+                                            const Corners& corners, float sigma, int& pad);
+inline std::vector<uint8_t> BlurredRoundedRectMask(int shape_w, int shape_h, float corner, float sigma, int& pad) {
+  return BlurredRoundedRectMask(shape_w, shape_h, EvenCorners(corner), sigma, pad);
+}
 
 // 阴影蒙版最小生成边长（九宫格拉伸优化）
 int ShadowMaskSpan(int span, float corner, int pad) noexcept;

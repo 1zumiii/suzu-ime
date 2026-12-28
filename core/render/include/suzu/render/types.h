@@ -31,6 +31,25 @@ struct RectF {
   bool Empty() const noexcept { return !(right > left && bottom > top); }
 };
 
+// 左上、右上、右下、左下的圆角
+using Corners = std::array<float, 4>;
+inline constexpr Corners EvenCorners(float r) noexcept { return {r, r, r, r}; }
+// own 里小于 0 的角跟随 radius（像素），其余是 dp；都不超过 most
+inline Corners ResolveCorners(const Corners& own, float radius, float scale, float most) noexcept {
+  Corners out = EvenCorners(radius);
+  for (size_t i = 0; i < 4; ++i) {
+    if (own[i] >= 0.0f) out[i] = own[i] * scale;
+    out[i] = out[i] < most ? out[i] : most;
+  }
+  return out;
+}
+inline bool Uneven(const Corners& c) noexcept { return c[0] != c[1] || c[1] != c[2] || c[2] != c[3]; }
+inline float Largest(const Corners& c) noexcept {
+  float r = c[0];
+  for (const float v : c) r = v > r ? v : r;
+  return r;
+}
+
 struct PixelRect {
   int x = 0, y = 0, w = 0, h = 0;
 };
@@ -104,6 +123,8 @@ struct Palette {
   std::optional<Rgba> hl_label, hl_comment, hl_marker;   // 选中候选的序号、注释、标记，没有值时按 hl_fg
 };
 
+inline constexpr float kMostCorner = 40.0f;  // 圆角最多多大，dp
+
 struct Appearance {
   LayoutOrientation orientation = LayoutOrientation::kHorizontal;
   float font_size = 16.0f;
@@ -112,6 +133,7 @@ struct Appearance {
   int label_weight = 400;
   int highlight_weight = 400;
   float corner_radius = 10.0f;
+  Corners corners = EvenCorners(-1.0f);     // 单独设的角（dp），小于 0 的跟随 corner_radius
   float padding_x = 12.0f;
   float padding_y = 8.0f;
   float item_gap = 12.0f;
@@ -165,6 +187,8 @@ struct Appearance {
   float line_gap = -1.0f;
   float ai_badge_gap = -1.0f;       // AI 状态与拼音行文字至少隔多少，跟随时 12 dp
   float hl_corner_radius = -1.0f;   // 选中项的圆角，跟随时同候选框
+  Corners hl_corners = EvenCorners(-1.0f);  // 选中项单独设的角，小于 0 的跟随 hl_corner_radius
+  bool show_highlight = true;       // 不画选中项的底板，文字照旧
   float hl_height = 0.0f;           // 选中项画多高，在格子里居中，不大于 0 时与格子同高
   ShadowMode shadow_mode = ShadowMode::kSystem;
   ShadowStyle shadow{};

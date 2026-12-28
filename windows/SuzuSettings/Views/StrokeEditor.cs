@@ -33,10 +33,11 @@ public sealed class StrokeEditor : UserControl
     private readonly StackPanel _details = new() { Spacing = 11 };
     private bool _syncing;
 
-    public StrokeEditor()
+    /// <summary>presets 为真时只有一行快捷样式，否则是各边各角的细调。</summary>
+    public StrokeEditor(bool presets)
     {
         // 一行快捷预设
-        var presets = new Grid { ColumnSpacing = 6 };
+        var shortcuts = new Grid { ColumnSpacing = 6 };
         (string Label, string Tip, Action<StrokeModel> Run)[] presetDefs =
         {
             ("完整", "四边统一的完整边框", m => m.Whole()),
@@ -46,7 +47,7 @@ public sealed class StrokeEditor : UserControl
         };
         for (int i = 0; i < presetDefs.Length; i++)
         {
-            presets.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            shortcuts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var (label, tip, run) = presetDefs[i];
             var btn = new Button
             {
@@ -63,7 +64,7 @@ public sealed class StrokeEditor : UserControl
                 if (Model is { } m) run(m);
             };
             Grid.SetColumn(btn, i);
-            presets.Children.Add(btn);
+            shortcuts.Children.Add(btn);
         }
 
         // Word 风格紧凑单行边框图标条：全部 | 上 右 下 左 | 四角
@@ -118,9 +119,12 @@ public sealed class StrokeEditor : UserControl
         _details.Children.Add(new SettingRow { Title = "圆头端点", Control = _round });
 
         var all = new StackPanel { Spacing = 11 };
-        all.Children.Add(new SettingRow { Title = "独立设置边角", Control = _segmented });
-        all.Children.Add(presets);
-        all.Children.Add(_details);
+        if (presets) all.Children.Add(shortcuts);
+        else
+        {
+            all.Children.Add(new SettingRow { Title = "独立设置边角", Control = _segmented });
+            all.Children.Add(_details);
+        }
         Content = all;
 
         _segmented.Toggled += (_, _) => Push(m => m.Segmented = _segmented.IsOn);

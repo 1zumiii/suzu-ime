@@ -26,7 +26,10 @@ struct StrokePoint {
 using StrokeLoop = std::vector<StrokePoint>;
 
 // 描边贴着形状内侧。返回若干条闭合折线，按非零或奇偶规则填充结果相同
-std::vector<StrokeLoop> BuildSegmentedStroke(const RectF& rect, float corner, bool chamfer, const SegmentedStroke& stroke);
+std::vector<StrokeLoop> BuildSegmentedStroke(const RectF& rect, const Corners& corners, bool chamfer, const SegmentedStroke& stroke);
+inline std::vector<StrokeLoop> BuildSegmentedStroke(const RectF& rect, float corner, bool chamfer, const SegmentedStroke& stroke) {
+  return BuildSegmentedStroke(rect, EvenCorners(corner), chamfer, stroke);
+}
 
 // 把闭合折线画成 [0, 1] 的覆盖率，写进 width × height 的 out，左上角对应 (x0, y0)
 void RasterizeLoops(const std::vector<StrokeLoop>& loops, int x0, int y0, int width, int height, std::vector<float>& out);

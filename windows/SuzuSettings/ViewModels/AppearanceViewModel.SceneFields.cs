@@ -5,13 +5,25 @@ namespace SuzuSettings.ViewModels;
 /// <summary>场景、场景部件和切换动画在属性栏里的各项。范围和默认值与 Mac 相同。</summary>
 public sealed partial class AppearanceViewModel
 {
-    private const string Motion = "动画", Builtin = "内置光源";
-
     // ---------------------------------------------------------------- 场景
 
     private IEnumerable<ElementField> SceneFields()
     {
         yield return When(Act("", new ElementButton("添加场景", NewScene, () => CanChangeTheme)), () => T("scene_theme").Length == 0);
+        const string least = "最小间距";
+        ElementField[] own = new[]
+        {
+            Pick("布局", () => SceneTemplates[SceneTemplateIndex], v => SceneTemplateIndex = Array.IndexOf(SceneTemplates, v),
+                ("默认", ""), ("常规", "classic"), ("胶囊", "pill"), ("独立卡片", CardGrid), ("极简", "minimal_inline")),
+            Tint("环境光颜色", () => SceneAmbientColor, SetSceneAmbientColor),
+            Always("环境光强度", 0, 200, 5, "%", () => SceneAmbientPercent, v => SceneAmbientPercent = v),
+            Least("最小行高", "item_height", 80),
+            Least("最小候选间距", "item_gap", 40),
+            Least("最小条目内边距", "item_padding", 40),
+            Least("横排最小行距", "row_gap", 60),
+            Least("竖排最小行距", "column_gap", 60),
+            Least("翻页箭头向外偏移", "pager_shift", 40),
+        }.Concat(In(EffectSection, SurroundingFields())).ToArray();
         ElementField[] whole =
         {
             Always("灯光强度", 0, 200, 5, "%", () => SceneLightPercent, v => SceneLightPercent = v),
@@ -19,37 +31,18 @@ public sealed partial class AppearanceViewModel
             When(Always("动画速度", 0, 200, 5, "%", () => SceneSpeedPercent, v => SceneSpeedPercent = v), () => SceneMoves),
             When(Act("", new ElementButton("恢复场景原有配色", ResetSceneColors)), () => SceneRecolored),
         };
-        foreach (ElementField f in whole) yield return When(f, () => SceneActive);
+        own.First(f => f.Advanced).Summary = () => own.Any(f => f.Advanced && (double)f.Get() > 0) ? "已设置" : "";
+        foreach (ElementField f in own) f.Enabled = () => SceneEditable;
+        foreach (ElementField f in own.Take(1).Concat(whole).Concat(own.Skip(1))) yield return When(f, () => SceneActive);
+        ElementField remove = When(Act("", new ElementButton("移除场景", RemoveScene, () => CanChangeTheme)), () => T("scene_theme").Length > 0);
+        remove.Last = true;
+        yield return remove;
 
-        const string air = "环境光与泛光", least = "最小间距";
-        ElementField[] own =
-        {
-            Pick("布局", () => SceneTemplates[SceneTemplateIndex], v => SceneTemplateIndex = Array.IndexOf(SceneTemplates, v),
-                ("默认", ""), ("常规", "classic"), ("胶囊", "pill"), ("独立卡片", CardGrid), ("极简", "minimal_inline")),
-            Tint("环境光颜色", () => SceneAmbientColor, SetSceneAmbientColor, air),
-            Always("环境光强度", 0, 200, 5, "%", () => SceneAmbientPercent, v => SceneAmbientPercent = v, air),
-            Always("泛光", 0, 100, 1, "%", () => SceneGlarePercent, v => SceneGlarePercent = v, air),
-            Least("最小行高", "item_height", 80),
-            Least("最小候选间距", "item_gap", 40),
-            Least("最小条目内边距", "item_padding", 40),
-            Least("横排最小行距", "row_gap", 60),
-            Least("竖排最小行距", "column_gap", 60),
-            Least("翻页箭头向外偏移", "pager_shift", 40),
-        };
-        own.First(f => f.Group == least).Summary = () => own.Any(f => f.Group == least && (double)f.Get() > 0) ? "已设置" : Off;
-        foreach (ElementField f in own)
-        {
-            f.Collapsed = f.Group.Length > 0;
-            f.Enabled = () => SceneEditable;
-            yield return When(f, () => SceneActive);
-        }
-        yield return When(Act("", new ElementButton("移除场景", RemoveScene, () => CanChangeTheme)), () => T("scene_theme").Length > 0);
-
-        ElementField Least(string title, string key, double max) => Always(title, 0, max, 0.5, "px", () => _scene?.LayoutNumber(key) ?? 0, v =>
+        ElementField Least(string title, string key, double max) => Fine(Always(title, 0, max, 0.5, "px", () => _scene?.LayoutNumber(key) ?? 0, v =>
         {
             SetWhole(double.IsNaN(v) || v == _scene?.LayoutNumber(key), s => s.SetLayout(key, v));
             OnPropertyChanged(nameof(ElementFields));
-        }, least);
+        }, least));
     }
 
     // ---------------------------------------------------------------- 切换动画
@@ -65,33 +58,32 @@ public sealed partial class AppearanceViewModel
             Pour("注入", "rise", 0.05, 2), Pour("流动", "flow", 0.05, 2), Pour("消退", "drain", 0.05, 2), Pour("余韵", "linger", 0.05, 4),
             Pour("晃动", "stir", 0, 200, 5, "%", 100), When(Pour("平静", "calm", 0.05, 4), () => _scene?.PourNumber("stir") > 0),
         };
-        foreach (ElementField f in In("切换动画", pour, () => SceneActive && ScenePours, () => SceneEditable)) yield return f;
+        foreach (ElementField f in In("", pour, () => SceneActive && ScenePours, () => SceneEditable)) yield return Fine(f, Change);
 
         bool Style(string style) => _scene?.SelectStyle == style;
         ElementField[] change =
         {
             Pick("切换方式", () => _scene?.SelectStyle ?? "jump", v => SetSelect(s => s.SetSelectStyle(v)), ("无动画", "jump"), ("滑动", "slide"), ("原位点亮", "glow")),
-            When(Select("时长", "duration", 0.18, 0.05, 1, 0.01), () => Style("slide")),
-            When(Pick("缓动", () => _scene?.SelectFeel ?? "smooth", v => SetSelect(s => s.SetSelectFeel(v)), ("平滑", "smooth"), ("回弹", "bounce"), ("快速", "snappy")), () => Style("slide")),
-            When(Select("点亮时长", "rise", 0.05, 0.02, 0.5, 0.01), () => Style("glow")),
-            When(Select("余辉时长", "fade", 0.35, 0.05, 1.5, 0.05), () => Style("glow")),
-            Switch("强调效果", () => SelectPulses, v => SelectPulses = v),
-            When(SelectPart("持续时长", "pulse", "duration", 0.05, 1, 0.01, "s", 1, 0.25), () => SelectPulses),
-            When(SelectPart("描边泛光", "pulse", "outline_bloom", 0, 400, 5, "%", 100), () => SelectPulses),
-            When(SelectPart("自发光", "pulse", "glow", 0, 300, 5, "%", 100), () => SelectPulses),
-            When(SelectPart("缩放幅度", "pulse", "scale", 0, 25, 1, "%", 100), () => SelectPulses),
+            Fine(When(Select("时长", "duration", 0.18, 0.05, 1, 0.01), () => Style("slide")), Change),
+            Fine(When(Pick("缓动", () => _scene?.SelectFeel ?? "smooth", v => SetSelect(s => s.SetSelectFeel(v)), ("平滑", "smooth"), ("回弹", "bounce"), ("快速", "snappy")), () => Style("slide")), Change),
+            Fine(When(Select("点亮时长", "rise", 0.05, 0.02, 0.5, 0.01), () => Style("glow")), Change),
+            Fine(When(Select("余辉时长", "fade", 0.35, 0.05, 1.5, 0.05), () => Style("glow")), Change),
         };
-        foreach (ElementField f in In("切换动画", change, () => SceneActive && !ScenePours, () => SceneEditable)) yield return f;
+        foreach (ElementField f in In("", change, () => SceneActive && !ScenePours, () => SceneEditable)) yield return f;
 
-        ElementField[] still =
-        {
-            Switch("震颤", () => SelectTrembles, v => SelectTrembles = v),
-            When(SelectPart("位移", "tremor", "amount", 0, 2, 0.25, "px", 1), () => SelectTrembles),
-            When(SelectPart("闪烁", "tremor", "flicker", 0, 100, 5, "%", 100), () => SelectTrembles),
-            When(SelectPart("频率", "tremor", "rate", 1, 20, 1, "Hz", 1), () => SelectTrembles),
-        };
-        foreach (ElementField f in In("选中动画", still, () => SceneActive && !ScenePours, () => SceneEditable)) yield return f;
+        IEnumerable<ElementField> effects = EffectGroup("emphasis",
+                SelectPart("持续时长", "pulse", "duration", 0.05, 1, 0.01, "s", 1, 0.25),
+                SelectPart("描边泛光", "pulse", "outline_bloom", 0, 400, 5, "%", 100),
+                SelectPart("自发光", "pulse", "glow", 0, 300, 5, "%", 100),
+                SelectPart("缩放幅度", "pulse", "scale", 0, 25, 1, "%", 100))
+            .Concat(EffectGroup("tremble",
+                SelectPart("位移", "tremor", "amount", 0, 2, 0.25, "px", 1),
+                SelectPart("闪烁", "tremor", "flicker", 0, 100, 5, "%", 100),
+                SelectPart("频率", "tremor", "rate", 1, 20, 1, "Hz", 1)));
+        foreach (ElementField f in In(EffectSection, effects, () => SceneActive && !ScenePours, () => SceneEditable)) yield return f;
     }
+
+    private const string Change = "切换动画";
 
     private void SetSelect(Action<SceneDocument> change)
     {
@@ -161,19 +153,22 @@ public sealed partial class AppearanceViewModel
         {
             new() { Title = "名称", Kind = ElementFieldKind.Text, Get = () => PartName, Set = v => PartName = (string)v },
             Switch("显示", () => PartShown, v => PartShown = v),
-            new()
-            {
-                Title = "联动重合图层", Kind = ElementFieldKind.Toggle, Note = () => PartLinkSummary, Available = () => PartHasLinks,
-                Get = () => PartLinked, Set = v => PartLinked = (bool)v,
-            },
         };
         if (!model) all.Add(Tint("颜色", () => PartColor, SetPartColor));
         if (light)
         {
             all.Add(Always("亮度", 0, 300, 5, "%", () => PartStrength, v => PartStrength = v));
             all.Add(Always("Z 轴高度", 5, 500, 5, "px", () => PartHeight, v => PartHeight = v));
+            all.Add(Always("光源宽度", 0, 400, 10, "px", () => PartLightWidth, v => PartLightWidth = v));
+            all.Add(Always("光源高度", 0, 400, 10, "px", () => PartLightHeight, v => PartLightHeight = v));
         }
-        if (model) all.Add(Always("大小", 8, 128, 1, "px", () => PartSize, v => PartSize = v));
+        if (model)
+        {
+            all.Add(Always("大小", 8, 128, 1, "px", () => PartSize, v => PartSize = v));
+            all.Add(Always("X 轴旋转", -90, 90, 1, "°", () => PartTilt, v => PartTilt = v));
+            all.Add(Always("Y 轴旋转", -180, 180, 5, "°", () => PartYaw, v => PartYaw = v));
+            all.Add(Always("Z 轴旋转", -180, 180, 5, "°", () => PartRoll, v => PartRoll = v));
+        }
         if (halo) all.Add(When(Always("大小", 10, 300, 2, "px", () => PartDiameter, v => PartDiameter = v), () => PartFixedSize));
         if (ring || halo)
         {
@@ -185,7 +180,6 @@ public sealed partial class AppearanceViewModel
             all.Add(Always("线宽", 0.25, 12, 0.25, "px", () => PartLine, v => PartLine = v));
             all.Add(Always("旋转角度", -90, 90, 1, "°", () => PartTilt, v => PartTilt = v));
         }
-        if (model || ring) all.Add(Always("旋转速度", -180, 180, 1, "°/s", () => PartTurn, v => PartTurn = v));
         if (halo)
         {
             all.Add(Always("不透明度", 0, 100, 1, "%", () => PartOpacity, v => PartOpacity = v));
@@ -194,85 +188,82 @@ public sealed partial class AppearanceViewModel
         if (!light) all.Add(Always("Z 轴位置", -200, 200, 1, "px", () => PartDepth, v => PartDepth = v));
         all.Add(Pick("锚点", () => PartAnchorIndex == 1 ? "selected" : "panel", v => PartAnchorIndex = v == "selected" ? 1 : 0, ("候选框", "panel"), ("选中项", "selected")));
         all.Add(Act("对齐", new("水平居中", () => CenterPart(0)), new("垂直居中", () => CenterPart(1))));
-        if (model || ring)
+
+        int basic = all.Count;
+        all.Add(new()
         {
-            all.Add(Always("柔和阴影", 0, 100, 1, "%", () => PartShadow, v => PartShadow = v));
-            all.Add(Always("泛光", 0, 400, 5, "%", () => PartBloom, v => PartBloom = v));
-        }
+            Title = "联动重合图层", Kind = ElementFieldKind.Toggle, Note = () => PartLinkSummary, Available = () => PartHasLinks,
+            Get = () => PartLinked, Set = v => PartLinked = (bool)v,
+        });
         if (model)
         {
             all.Add(Switch("光照响应", () => PartLit, v => PartLit = v, note: LitNote));
             all.Add(Always("宝石质感", 0, 100, 1, "%", () => PartGem, v => PartGem = v));
         }
-        if (ring) all.Add(Always("纵深", 0, 100, 1, "%", () => PartRingDepth, v => PartRingDepth = v));
-
-        int folded = all.Count;
-        if (light)
-        {
-            all.Add(Always("光源宽度", 0, 400, 10, "px", () => PartLightWidth, v => PartLightWidth = v, "光源尺寸"));
-            all.Add(Always("光源高度", 0, 400, 10, "px", () => PartLightHeight, v => PartLightHeight = v, "光源尺寸"));
-        }
-        if (model)
-        {
-            all.Add(Always("Y 轴旋转", -180, 180, 5, "°", () => PartYaw, v => PartYaw = v, "旋转"));
-            all.Add(Always("Z 轴旋转", -180, 180, 5, "°", () => PartRoll, v => PartRoll = v, "旋转"));
-            all.Add(Always("X 轴旋转", -90, 90, 1, "°", () => PartTilt, v => PartTilt = v, "旋转"));
-        }
         if (ring)
         {
-            const string line = "线条样式";
-            all.Add(Always("前侧不透明度", 0, 100, 1, "%", () => PartFront, v => PartFront = v, line));
-            all.Add(Always("后侧不透明度", 0, 100, 1, "%", () => PartBack, v => PartBack = v, line));
-            all.Add(Always("外发光", 0, 24, 0.5, "px", () => PartRingGlow, v => PartRingGlow = v, line));
-            all.Add(When(Always("圆弧角度", 10, 360, 5, "°", () => PartArc, v => PartArc = v, line), () => PartHasArc));
-            all.Add(When(Switch("拖尾", () => PartTrail, v => PartTrail = v, group: line), () => PartHasArc));
-            all.Add(Always("分段数", 1, 36, 1, "", () => PartCount, v => PartCount = v, line));
-            all.Add(Always("起始角度", -180, 360, 5, "°", () => PartStart, v => PartStart = v, line));
-            all.Add(Always("刻度长度（0 表示线条）", 0, 20, 0.5, "px", () => PartTicks, v => PartTicks = v, line));
+            all.Add(Always("纵深", 0, 100, 1, "%", () => PartRingDepth, v => PartRingDepth = v));
+            all.Add(Always("前侧不透明度", 0, 100, 1, "%", () => PartFront, v => PartFront = v));
+            all.Add(Always("后侧不透明度", 0, 100, 1, "%", () => PartBack, v => PartBack = v));
+            all.Add(When(Always("圆弧角度", 10, 360, 5, "°", () => PartArc, v => PartArc = v), () => PartHasArc));
+            all.Add(Always("起始角度", -180, 360, 5, "°", () => PartStart, v => PartStart = v));
+            all.Add(Always("分段数", 1, 36, 1, "", () => PartCount, v => PartCount = v));
+            all.Add(Always("刻度长度（0 表示线条）", 0, 20, 0.5, "px", () => PartTicks, v => PartTicks = v));
         }
-        if (model || ring) all.AddRange(BuiltinLight());
-        if (!ring) all.AddRange(PartMotion(light));
-        for (int i = folded; i < all.Count; i++) all[i].Collapsed = true;
+        foreach (ElementField f in all.Skip(basic)) f.Advanced = true;
+        all.AddRange(In(EffectSection, PartEffects(kind)));
         foreach (ElementField f in all) f.Enabled = () => SceneEditable;
         return all;
     }
 
-    private IEnumerable<ElementField> BuiltinLight()
+    private IEnumerable<ElementField> PartEffects(ScenePartKind kind)
     {
-        ElementField on = Switch("启用", () => PartGlowsItself, v => PartGlowsItself = v, group: Builtin);
-        on.Summary = () => PartGlowsItself ? "已开启" : Off;
-        yield return on;
-        yield return When(Tint("颜色", () => PartOwnLightColor, SetPartOwnLightColor, Builtin), () => PartGlowsItself);
-        yield return When(Always("亮度", 0, 500, 5, "%", () => PartOwnLightStrength, v => PartOwnLightStrength = v, Builtin), () => PartGlowsItself);
-        yield return When(Always("高度", 1, 200, 1, "px", () => PartOwnLightHeight, v => PartOwnLightHeight = v, Builtin), () => PartGlowsItself);
-        yield return When(Switch("呼吸", () => PartOwnLightPulses, v => PartOwnLightPulses = v, group: Builtin), () => PartGlowsItself);
-        yield return When(Always("呼吸幅度", 5, 100, 5, "%", () => PartOwnLightAmount, v => PartOwnLightAmount = v, Builtin), () => PartOwnLightPulses);
-        yield return When(Always("呼吸周期", 0.5, 20, 0.5, "s", () => PartOwnLightPeriod, v => PartOwnLightPeriod = v, Builtin), () => PartOwnLightPulses);
-        yield return When(Always("呼吸相位", -180, 360, 5, "°", () => PartOwnLightPhase, v => PartOwnLightPhase = v, Builtin), () => PartOwnLightPulses);
-    }
-
-    /// <summary>灯光按跟随矩形的百分比摆，其余按 px，也只有后者能前后摆。</summary>
-    private IEnumerable<ElementField> PartMotion(bool light)
-    {
-        var all = new List<ElementField>();
-        if (PartKind != ScenePartKind.Model)
+        bool light = kind == ScenePartKind.Light, model = kind == ScenePartKind.Model, ring = kind == ScenePartKind.Ring;
+        IEnumerable<ElementField> all = Array.Empty<ElementField>();
+        if (model || ring) all = all.Concat(EffectGroup("turn", Always("旋转速度", -180, 180, 1, "°/s", () => PartTurn, v => PartTurn = v)));
+        if (model) all = all.Concat(EffectGroup("react", Always("每次转动", -360, 360, 5, "°", () => PartReact, v => PartReact = v)));
+        if (model || ring)
         {
-            all.Add(Switch("呼吸", () => PartPulses, v => PartPulses = v, group: Motion));
-            all.Add(When(Always("呼吸幅度", 5, 100, 5, "%", () => PartPulseAmount, v => PartPulseAmount = v, Motion), () => PartPulses));
-            all.Add(When(Always("呼吸周期", 0.5, 20, 0.5, "s", () => PartPulsePeriod, v => PartPulsePeriod = v, Motion), () => PartPulses));
-            all.Add(When(Always("呼吸相位", -180, 360, 5, "°", () => PartPulsePhase, v => PartPulsePhase = v, Motion), () => PartPulses));
+            all = all.Concat(EffectGroup("soft_shadow", Always("强度", 0, 100, 1, "%", () => PartShadow, v => PartShadow = v)))
+                .Concat(EffectGroup("bloom", Always("强度", 0, 400, 5, "%", () => PartBloom, v => PartBloom = v)));
         }
-        all.Add(Switch("摆动", () => PartSways, v => PartSways = v, group: Motion));
-        double x = light ? 100 : 300, step = light ? 5 : 1;
-        string unit = light ? "%" : "px";
-        all.Add(When(Always("X 轴振幅", -x, x, step, unit, () => PartSwayX, v => PartSwayX = v, Motion), () => PartSways));
-        all.Add(When(Always("Y 轴振幅", -100, 100, step, unit, () => PartSwayY, v => PartSwayY = v, Motion), () => PartSways));
-        all.Add(When(Always("Z 轴振幅", -200, 200, 1, "px", () => PartSwayZ, v => PartSwayZ = v, Motion), () => PartSwaysByDistance));
-        all.Add(When(Always("摆动周期", 0.5, 20, 0.5, "s", () => PartSwayPeriod, v => PartSwayPeriod = v, Motion), () => PartSways));
-        all.Add(When(Always("X 轴相位", -180, 360, 5, "°", () => PartSwayPhaseX, v => PartSwayPhaseX = v, Motion), () => PartSways));
-        all.Add(When(Always("Y 轴相位", -180, 360, 5, "°", () => PartSwayPhaseY, v => PartSwayPhaseY = v, Motion), () => PartSways));
-        all.Add(When(Always("Z 轴相位", -180, 360, 5, "°", () => PartSwayPhaseZ, v => PartSwayPhaseZ = v, Motion), () => PartSwaysByDistance));
-        all[0].Summary = () => PartMotionSummary;
+        if (ring)
+        {
+            all = all.Concat(EffectGroup("ring_glow", Always("大小", 0, 24, 0.5, "px", () => PartRingGlow, v => PartRingGlow = v)))
+                .Concat(EffectGroup("trail", When(new ElementField { Title = "拖尾", Kind = ElementFieldKind.Mark }, () => PartHasArc)));
+        }
+        if (!model && !ring)
+        {
+            all = all.Concat(EffectGroup("breathe",
+                Always("呼吸幅度", 5, 100, 5, "%", () => PartPulseAmount, v => PartPulseAmount = v),
+                Always("呼吸周期", 0.5, 20, 0.5, "s", () => PartPulsePeriod, v => PartPulsePeriod = v),
+                Fine(Always("呼吸相位", -180, 360, 5, "°", () => PartPulsePhase, v => PartPulsePhase = v))));
+        }
+        if (!ring)
+        {
+            // 灯光按跟随矩形的百分比摆，其余按 px，也只有后者能前后摆
+            double x = light ? 100 : 300, step = light ? 5 : 1;
+            string unit = light ? "%" : "px";
+            all = all.Concat(EffectGroup("sway",
+                Always("左右摆幅", -x, x, step, unit, () => PartSwayX, v => PartSwayX = v),
+                Always("上下摆幅", -100, 100, step, unit, () => PartSwayY, v => PartSwayY = v),
+                When(Always("前后摆幅", -200, 200, 1, "px", () => PartSwayZ, v => PartSwayZ = v), () => PartSwaysByDistance),
+                Always("摆动周期", 0.5, 20, 0.5, "s", () => PartSwayPeriod, v => PartSwayPeriod = v),
+                Fine(Always("X 轴相位", -180, 360, 5, "°", () => PartSwayPhaseX, v => PartSwayPhaseX = v)),
+                Fine(Always("Y 轴相位", -180, 360, 5, "°", () => PartSwayPhaseY, v => PartSwayPhaseY = v)),
+                Fine(When(Always("Z 轴相位", -180, 360, 5, "°", () => PartSwayPhaseZ, v => PartSwayPhaseZ = v), () => PartSwaysByDistance))));
+        }
+        if (model || ring)
+        {
+            all = all.Concat(EffectGroup("light",
+                Tint("颜色", () => PartOwnLightColor, SetPartOwnLightColor),
+                Always("亮度", 0, 500, 5, "%", () => PartOwnLightStrength, v => PartOwnLightStrength = v),
+                Always("高度", 1, 200, 1, "px", () => PartOwnLightHeight, v => PartOwnLightHeight = v),
+                Switch("呼吸", () => PartOwnLightPulses, v => PartOwnLightPulses = v),
+                When(Always("呼吸幅度", 5, 100, 5, "%", () => PartOwnLightAmount, v => PartOwnLightAmount = v), () => PartOwnLightPulses),
+                When(Always("呼吸周期", 0.5, 20, 0.5, "s", () => PartOwnLightPeriod, v => PartOwnLightPeriod = v), () => PartOwnLightPulses),
+                Fine(When(Always("呼吸相位", -180, 360, 5, "°", () => PartOwnLightPhase, v => PartOwnLightPhase = v), () => PartOwnLightPulses))));
+        }
         return all;
     }
 

@@ -6,7 +6,7 @@ using SuzuSettings.Views;
 
 namespace SuzuSettings.Pages;
 
-/// <summary>属性栏里的背景图片、小挂件、边缘装饰，由 <see cref="AppearanceInspector"/> 按选中的元素显示。</summary>
+/// <summary>属性栏里的小挂件、边缘装饰，由 <see cref="AppearanceInspector"/> 按选中的元素显示。</summary>
 public sealed partial class AppearanceDecorForm : UserControl
 {
     public AppearanceDecorForm()
@@ -27,22 +27,6 @@ public sealed partial class AppearanceDecorForm : UserControl
     {
         Bindings.StopTracking();
         FrameCard.Detach();
-    }
-
-    private void Swatch_ColorPicked(object? sender, string hex)
-    {
-        if (sender is ColorSwatchButton swatch) ViewModel?.SetColor(swatch.Key, hex);
-    }
-
-    private async void PickBackground_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel is not { } vm || await PickImageAsync() is not string path) return;
-        await vm.ImportBackgroundAsync(path);
-    }
-
-    private async void ClearBackground_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel is { } vm) await vm.ClearBackgroundAsync();
     }
 
     private async void PickWidget_Click(object sender, RoutedEventArgs e)

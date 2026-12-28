@@ -13,6 +13,7 @@
         <KeyboardAccelerator Key="D" Modifiers="Control" Invoked="Duplicate_Invoked" />
         <KeyboardAccelerator Key="Number0" Modifiers="Control" Invoked="FitView_Invoked" />
         <KeyboardAccelerator Key="Delete" Invoked="Delete_Invoked" />
+        <KeyboardAccelerator Key="Back" Invoked="Delete_Invoked" />
     </Page.KeyboardAccelerators>
     <Grid x:Name="Root" SizeChanged="Root_SizeChanged">
         <Grid.RowDefinitions>
@@ -98,6 +99,7 @@
                                     <MenuFlyoutItem x:Name="SaveToGalleryItem" Text="另存为我的主题…" Click="SaveToGallery_Click" />
                                     <MenuFlyoutItem Text="导入主题包…" Click="ImportTheme_Click" />
                                     <MenuFlyoutItem Text="导出主题包…" Click="ExportTheme_Click" />
+                                    <MenuFlyoutItem Text="导出预览动画…" Click="ExportAnimation_Click" />
                                     <MenuFlyoutItem x:Name="RestoreItem" Text="恢复换主题前的样子" Click="RestoreTheme_Click" />
                                 </MenuFlyout>
                             </Button.Flyout>

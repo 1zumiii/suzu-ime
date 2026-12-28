@@ -71,6 +71,8 @@ std::array<int, 3> BoxBlurRadii(float sigma) noexcept;
 // 蒙版四周各多出 pad 像素，宽 shape_w+2*pad、高 shape_h+2*pad，每像素一个字节。
 std::vector<uint8_t> BlurredRoundedRectMask(int shape_w, int shape_h, float corner, float sigma,
                                             int& pad);
+std::vector<uint8_t> BlurredRoundedRectMask(int shape_w, int shape_h, const suzu::render::Corners& corners,
+                                            float sigma, int& pad);
 
 // 阴影蒙版只按“够用”的尺寸生成，中间一列（行）拉伸到实际宽（高）。返回生成用的形状边长。
 int ShadowMaskSpan(int span, float corner, int pad) noexcept;

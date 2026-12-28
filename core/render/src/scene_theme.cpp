@@ -17,6 +17,7 @@ namespace {
 using json::Value;
 constexpr float kDeg = 3.14159265f / 180.0f;
 constexpr size_t kMaxLights = 4;
+constexpr double kGlowBase = 0.35;  // 发光材质的底色压到光的颜色的几成，与编辑器的 Darker 相同
 constexpr size_t kMaxModels = 8;
 constexpr size_t kMaxRings = 8;
 constexpr size_t kMaxHalos = 8;
@@ -242,7 +243,7 @@ class ThemeReader {
     SceneOutline& line = slot.outline;
     line.width = 1.0f;
     const Value* colors = v->Find("colors");
-    if (!Keys(*v, at, {"width", "opacity", "colors", "angle", "speed", "segments", "bloom", "align"}) || !Align(*v, at, line.grow) || !Num(*v, at, "bloom", 0, 8, line.bloom) || !Num(*v, at, "width", 0, 8, line.width) ||
+    if (!Keys(*v, at, {"width", "opacity", "colors", "stops", "angle", "speed", "segments", "bloom", "align"}) || !Align(*v, at, line.grow) || !Num(*v, at, "bloom", 0, 8, line.bloom) || !Num(*v, at, "width", 0, 8, line.width) ||
         !Num(*v, at, "opacity", 0, 1, line.opacity) || !Deg(*v, at, "angle", line.angle) ||
         !Deg(*v, at, "speed", slot.outline_speed) || !Segments(*v, at, line)) {
       return false;
@@ -254,7 +255,32 @@ class ThemeReader {
     for (const Value& c : colors->array) {
       if (!Hex(c, at + ".colors", line.colors[static_cast<size_t>(line.count++)])) return false;
     }
+    return Stops(*v, at, colors->array.size(), line.stops, line.placed);
+  }
+  // 每个颜色的位置，由小到大；没写时 placed 不变
+  bool Stops(const Value& o, const std::string& at, size_t count, std::array<float, 4>& out, bool& placed) {
+    const Value* stops = o.Find("stops");
+    if (stops == nullptr) return true;
+    if (!stops->Is(Value::Kind::kArray) || stops->array.size() != count) return Fail(at + ".stops", "expected one number per color");
+    for (size_t i = 0; i < count; ++i) {
+      const Value& n = stops->array[i];
+      out[i] = static_cast<float>(n.number);
+      if (!n.Is(Value::Kind::kNumber) || !(n.number >= 0.0 && n.number <= 1.0) || (i > 0 && out[i] < out[i - 1])) {
+        return Fail(at + ".stops", "expected ascending numbers from 0 to 1");
+      }
+    }
+    placed = true;
     return true;
+  }
+
+  bool ShadowOf(const Value& o, const std::string& where, SceneSlot& slot) {
+    const Value* v = o.Find("shadow");
+    if (v == nullptr) return true;
+    const std::string at = where + ".shadow";
+    SceneShadow& w = slot.shadow;
+    w.on = true;
+    return Keys(*v, at, {"color", "opacity", "blur", "spread", "x", "y"}) && Color(*v, at, "color", w.color) && Num(*v, at, "opacity", 0, 1, w.opacity) &&
+           Num(*v, at, "blur", 0, 40, w.blur) && Num(*v, at, "spread", 0, 20, w.spread) && Num(*v, at, "x", -40, 40, w.dx) && Num(*v, at, "y", -40, 40, w.dy);
   }
 
   bool Glass(const Value& o, const std::string& where, SceneSlot& slot) {
@@ -267,6 +293,32 @@ class ThemeReader {
     if (!Keys(*v, at, {"thickness", "bend", "shine", "soft", "tint", "color"}) || !Num(*v, at, "thickness", 1, 40, g.thickness) || !Num(*v, at, "bend", 0, 1, g.bend) ||
         !Num(*v, at, "shine", 0, 4, g.shine) || !Num(*v, at, "soft", 0, 1, g.soft) || !Num(*v, at, "tint", 0, 1, g.tint) || !Color(*v, at, "color", c)) return false;
     g.color = ToLinear(c);
+    return true;
+  }
+
+  // 两种以上的颜色，或自己排的位置。colors 写看上去的颜色；发光的材质里它是光的颜色，底色跟着压暗
+  bool FillStops(const Value& material, const Value& g, const std::string& where, SurfaceMaterial& m) {
+    const Value* colors = g.Find("colors");
+    if (colors == nullptr) return g.Find("stops") == nullptr || Fail(where + ".stops", "needs 'colors'");
+    const size_t n = colors->array.size();
+    if (!colors->Is(Value::Kind::kArray) || n < 2 || n > m.stop_at.size()) return Fail(where + ".colors", "expected 2 to 4 colors");
+    const Value* glow = material.Find("emission");
+    float intensity = 1.0f;
+    if (glow != nullptr && !Num(*glow, where, "intensity", 0, 20, intensity)) return false;
+    for (size_t i = 0; i < n; ++i) {
+      Rgba c{};
+      if (!Hex(colors->array[i], where + ".colors", c)) return false;
+      const LinearColor l = ToLinear(c);
+      const auto dim = [](uint8_t v) { return static_cast<uint8_t>(v * kGlowBase); };
+      m.stop_glow[i] = glow != nullptr ? LinearColor{l.r * intensity, l.g * intensity, l.b * intensity} : LinearColor{};
+      m.stop_base[i] = glow != nullptr ? ToLinear(Rgba{dim(c.r), dim(c.g), dim(c.b), 255}) : l;
+      m.stop_at[i] = static_cast<float>(i) / static_cast<float>(n - 1);
+    }
+    bool placed = false;
+    if (!Stops(g, where, n, m.stop_at, placed)) return false;
+    m.stops = static_cast<int>(n);
+    m.base_end = m.stop_base[n - 1], m.emission_end = m.stop_glow[n - 1];
+    m.stop_base[0] = m.base, m.stop_glow[0] = m.emission;   // 第一个就是材质自己的颜色
     return true;
   }
 
@@ -296,7 +348,7 @@ class ThemeReader {
         Rgba end = c;
         m.gradient = true;
         m.emission_end = m.emission;
-        if (!Keys(*g, where, {"angle", "base", "emission"}) || !Deg(*g, where, "angle", m.gradient_angle) ||
+        if (!Keys(*g, where, {"angle", "base", "emission", "colors", "stops"}) || !Deg(*g, where, "angle", m.gradient_angle) ||
             !Color(*g, where, "base", end)) {
           return false;
         }
@@ -304,6 +356,7 @@ class ThemeReader {
         if (const Value* e = g->Find("emission")) {
           if (!Keys(*e, where + ".emission", {"color", "intensity"}) || !Light(*e, where + ".emission", m.emission_end)) return false;
         }
+        if (!FillStops(v, *g, where, m)) return false;
       }
       if (const Value* d = v.Find("dots")) {
         const std::string where = at + ".dots";
@@ -353,7 +406,7 @@ class ThemeReader {
       SceneSlot& slot = name == "panel" ? t.panel : name == "header" ? t.header : name == "item" ? t.item : name == "base" ? t.base : name == "pager" ? t.pager : t.selected;
       std::string material;
       bool chamfer = false;
-      if (!Keys(v, at, {"material", "shape", "elevation", "lift", "outline", "height", "pager", "caps", "sides", "align", "fill", "corner", "glass"}) || !Str(v, at, "material", material, true) ||
+      if (!Keys(v, at, {"material", "shape", "elevation", "lift", "outline", "height", "pager", "caps", "sides", "align", "fill", "corner", "glass", "shadow"}) || !ShadowOf(v, at, slot) || !Str(v, at, "material", material, true) ||
           !Choice(v, at, "shape", "rounded", "chamfer", chamfer) || !Num(v, at, "elevation", 0, 40, slot.elevation) ||
           !Num(v, at, "lift", 0, 20, slot.lift) || !Outline(v, at, slot) || !Glass(v, at, slot)) {
         return false;
@@ -714,12 +767,14 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   sc.environment = theme.environment, sc.contact = theme.contact;
 
   const Anchors anchors(list, theme, s);
-  auto add = [&](const SceneSlot& slot, const RectF& rect, float corner) {
+  auto add = [&](const SceneSlot& slot, const RectF& rect, const Corners& corners) {
     if (!slot.enabled) return;
     SceneElement e{};
     e.shape = slot.shape;
     e.rect = rect;
-    e.corner = corner;
+    e.corner = Largest(corners), e.corners = corners, e.split = Uneven(corners);
+    e.shadow = slot.shadow;
+    for (float* v : {&e.shadow.blur, &e.shadow.spread, &e.shadow.dx, &e.shadow.dy}) *v *= s;
     e.elevation = slot.elevation * s;
     e.material = slot.material;
     e.material.thickness *= s;
@@ -748,16 +803,16 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
       // 边框在外面贴着直边，里面的底板不留圆角，免得四角漏缝
       const auto& w = theme.base_sides;
       const bool framed = theme.base.enabled && theme.base_grow > 0.0f && ((w[0] > 0.0f && w[2] > 0.0f) || (w[1] > 0.0f && w[3] > 0.0f));
-      add(theme.panel, c.rect, framed || cut ? 0.0f : c.radius);
+      add(theme.panel, c.rect, framed || cut ? Corners{} : c.AllCorners());
       // 没有候选卡片时整块都是缝，不填
       if (theme.base.enabled && theme.base_fill && theme.item.enabled) {
         SceneSlot fill = theme.base;
-        fill.elevation = 0.0f, fill.outline = SceneOutline{}, fill.shape = ShapeKind::kRoundedRect;
-        add(fill, c.rect, framed || cut ? 0.0f : c.radius);
+        fill.elevation = 0.0f, fill.shadow = SceneShadow{}, fill.outline = SceneOutline{}, fill.shape = ShapeKind::kRoundedRect;
+        add(fill, c.rect, framed || cut ? Corners{} : c.AllCorners());
       }
       if (header.bottom > header.top) {
         add(theme.header, RectF{std::round(c.rect.left + 8.0f * s), std::round(header.top - 4.5f * s),
-                                std::round(c.rect.right - 8.0f * s), std::round(header.bottom + 4.5f * s)}, c.radius);
+                                std::round(c.rect.right - 8.0f * s), std::round(header.bottom + 4.5f * s)}, EvenCorners(c.radius));
       }
       continue;
     }
@@ -767,25 +822,25 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
       rect.top -= lift;
       rect.bottom -= lift;
     }
-    add(c.selected ? theme.selected : theme.item, rect, c.radius);
+    add(c.selected ? theme.selected : theme.item, rect, c.AllCorners());
   }
 
   if (RectF rect; theme.pager.enabled && PagerCard(list, s, rect)) {
     const auto card = std::find_if(list.commands.begin(), list.commands.end(), [](const DrawCommand& c) { return c.kind == DrawOpKind::kFillRoundedRect && c.layer == RenderLayer::kHighlight; });
-    add(theme.pager, rect, card->radius);
+    add(theme.pager, rect, card->AllCorners());
   }
 
   if (theme.base.enabled) {
     if (cut) {
       for (SceneElement& e : sc.elements) e.clip = frame.outer, e.clip_corner = cut_corner, e.clip_shape = theme.base.shape;
-      add(theme.base, frame.outer, cut_corner);
+      add(theme.base, frame.outer, EvenCorners(cut_corner));
       SceneElement& ring = sc.elements.back();
       ring.hole = frame.inner;
       // 斜边与直边一样厚
       const float in = std::max(0.0f, cut_corner - frame.width * (theme.base.shape == ShapeKind::kChamferRect ? 0.586f : 1.0f));
       ring.hole_left = in, ring.hole_right = frame.block ? std::min(in, frame.corner) : in;
     } else {
-      for (const RectF& bar : frame.bars) add(theme.base, bar, frame.corner);
+      for (const RectF& bar : frame.bars) add(theme.base, bar, EvenCorners(frame.corner));
     }
     if (theme.base_grow > 0.0f && !frame.bars.empty()) {
       const RectF& o = frame.outer;

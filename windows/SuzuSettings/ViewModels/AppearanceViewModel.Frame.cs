@@ -130,6 +130,10 @@ public sealed partial class AppearanceViewModel
     public Task ClearFrameAsync() => ClearAsync(
         new Dictionary<string, object> { ["frame_image"] = "", ["frame_source"] = "" });
 
+    /// <summary>不再用边框图片，整张的和分块的都算。图片文件留着，撤销时还要用。</summary>
+    private void DropFrameImages() => SetAll(AppearanceSchema.Pieces.SelectMany(p => new[] { "frame_piece_" + p.Key, "frame_piece_" + p.Key + "_source" })
+        .Append("frame_image").Append("frame_source").Select(k => new KeyValuePair<string, object>(k, "")));
+
     /// <summary>自动识别分割线（服务端 skin.slices）。</summary>
     public async Task AutoFrameSlicesAsync()
     {

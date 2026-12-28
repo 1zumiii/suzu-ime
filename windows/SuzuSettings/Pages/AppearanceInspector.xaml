@@ -101,6 +101,6 @@
             </StackPanel>
         </ContentControl>
         <local:AppearanceDecorForm x:Name="DecorForm"
-                                   Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Decor Background Widget Frame'), Mode=OneWay}" />
+                                   Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Decor Widget Frame'), Mode=OneWay}" />
     </StackPanel>
 </UserControl>

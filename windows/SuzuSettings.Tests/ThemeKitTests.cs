@@ -1,3 +1,4 @@
+using SuzuSettings.ViewModels;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -185,6 +186,85 @@ public sealed class ThemeKitTests : IDisposable
         Refused("preview", """{"theme":"自检","background":"red"}""");
     }
 
+    /// <summary>菜单里的“导出预览动画”：有没有场景都能导出，导完提示一声。</summary>
+    [Fact]
+    public async Task Preview_animation_exports_as_gif_apng_or_mp4()
+    {
+        var service = new FakeSettingsService { Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { UserDir = _dir }), Appearance = new("horizontal", 16, 5, true, "light") };
+        var vm = new AppearanceViewModel(service, new RecordingFeedback(), new CountingBusy()) { SaveDelay = TimeSpan.FromMilliseconds(20) };
+        await vm.ActivateAsync(CancellationToken.None);
+        Directory.CreateDirectory(_dir);
+        string gif = Path.Combine(_dir, "a.gif"), png = Path.Combine(_dir, "a.png"), mp4 = Path.Combine(_dir, "a.mp4");
+        await vm.ExportAnimationAsync(gif);
+        vm.NewScene();
+        await vm.ExportAnimationAsync(png);
+        await vm.ExportAnimationAsync(mp4);
+        Assert.Equal("ftyp", System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(mp4), 4, 4));
+        Assert.Equal("GIF89a", System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(gif), 0, 6));
+        Assert.Contains("acTL", System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(png), 0, 64));
+        Assert.True(vm.CanChangeTheme);
+        Assert.DoesNotContain(Directory.GetFiles(_dir), f => f.EndsWith(".tmp"));
+    }
+
+    /// <summary>环境光影、玻璃和旋转过渡走同一条路：说明里有，单步操作能加，对比度不受折弯影响。</summary>
+    [Fact]
+    public async Task Surroundings_glass_and_turning_models_work_through_the_tools()
+    {
+        ThemeAccess.Allow(true, _dir);
+        foreach (var (topic, words) in new[] { ("format", "environment contact slots.*.glass react"), ("edit", "slot.glass environment_color contact"), ("features", "environment contact glass react") })
+        {
+            string guide = Ok("guide", $"{{\"topic\":\"{topic}\"}}");
+            foreach (string w in words.Split(' ')) Assert.Contains(w, guide);
+        }
+        void Ops(string json) => Ok("edit", $"{{\"theme\":\"光影\",\"ops\":{json}}}");
+        string[] Contrast() => Ok("preview", """{"theme":"光影","view":"still"}""").Split('\n').Where(l => l.Contains("对比度：")).ToArray();
+        Ok("new", """{"theme":"光影"}""");
+        Ops("""[{"op":"environment","key":"intensity","value":1},{"op":"environment_color","key":"window","color":"#FFAA00"},{"op":"contact","value":0.6},{"op":"effect","slot":"selected","name":"glass","on":true},{"op":"slot.glass","slot":"selected","key":"thickness","value":14},{"op":"slot.glass","slot":"selected","key":"bend","value":0}]""");
+        Assert.Equal("3.4.0", _shop.Open("光影").Scene.MinAppVersion);
+        string[] straight = Contrast();
+        Ops("""[{"op":"slot.glass","slot":"selected","key":"bend","value":1}]""");
+        Assert.Equal(2, straight.Length);
+        Assert.Equal(straight, Contrast());
+        Assert.Contains("按不折弯时量", Ok("preview", """{"theme":"光影","view":"still"}"""));
+        Assert.All(straight, l =>
+        {
+            foreach (string part in new[] { "选中 文字", "没选中 文字", "序号", "AI 标记" }) Assert.Contains(part, l);
+            Assert.DoesNotContain("看不清", l);
+        });
+        // 标记和底板一个颜色时要点名说出来，文字清楚也不能盖过去
+        Ok("set", """{"theme":"光影","values":{"highlightMarkerColorHex":"#E0EEFF"}}""");
+        Assert.All(Contrast(), l => Assert.Contains("选中的AI 标记看不清", l));
+
+        // 绘境接着上一帧画：设了切换动画时，改选中底板的圆角也要马上看得见
+        Ops("""[{"op":"select.style","style":"slide"}]""");
+        ThemeDraft d = _shop.Open("光影");
+        byte[] Rounded(double radius, double time, bool restart) => ThemeEngine.Draw(d.Settings with { Extras = d.Settings.Extras.With("highlight_corner_radius", radius) },
+            d.Scene, d.Folder, 192, ThemePreview.Words, 0, "", time, restart).Pixels;
+        byte[] round = Rounded(12, 8, true), square = Rounded(2, 8.1, false);
+        Assert.NotEqual(round, square);
+        Assert.Equal(Rounded(2, 8.1, true), square);
+        // 没选中的 AI 标记也用自己的颜色，不跟注释走
+        byte[] Marked(string color)
+        {
+            SceneDocument s = SceneDocument.Parse(d.Scene.Id, d.Scene.Text)!;
+            s.SetTextColor("marker", color);
+            return ThemeEngine.Draw(d.Settings, s, d.Folder, 192, ThemePreview.Words, 0, "", 8, true).Pixels;
+        }
+        Assert.NotEqual(Marked("#00FF00"), Marked("#FF0000"));
+        ThemeEngine.Release();
+
+        // 有随换选转动的模型时，多画几张停稳的样子
+        string repo = AppContext.BaseDirectory, scenes = Path.Combine(_shop.Open("光影").Folder, "scenes"), model = Path.Combine("core", "render", "themes", "crystal.glb");
+        while (!File.Exists(Path.Combine(repo, model))) repo = Path.GetDirectoryName(repo)!;
+        Directory.CreateDirectory(scenes);
+        File.Copy(Path.Combine(repo, model), Path.Combine(scenes, "crystal.glb"));
+        async Task<uint> Tall() => (await Decode(Call("preview", """{"theme":"光影","view":"switch"}""").Image!)).PixelHeight;
+        Ops("""[{"op":"part.add_model","file":"crystal.glb","name":"m"}]""");
+        uint still = await Tall();
+        Ops("""[{"op":"part.set","part":[2,0],"key":"react","value":90}]""");
+        Assert.True(await Tall() > still * 3 / 2);
+    }
+
     [Theory]
     [InlineData("gif", "animation.gif")]
     [InlineData("apng", "animation.png")]
@@ -213,6 +293,48 @@ public sealed class ThemeKitTests : IDisposable
     }
 
     private static async Task<BitmapDecoder> Decode(byte[] bytes) => await BitmapDecoder.CreateAsync(new MemoryStream(bytes).AsRandomAccessStream());
+
+    /// <summary>灯光来回一趟 7 秒，动图就录 7 秒；没有会动的还是每个停 0.8 秒。</summary>
+    [Theory]
+    [InlineData("""{"lights":[]}""", 5, 40, 1)]
+    [InlineData("""{"lights":[{"motion":{"period":7}}]}""", 5, 35, 2)]
+    [InlineData("""{"lights":[{"motion":{"period":7},"pulse":{"period":2}}]}""", 2, 44, 4)]
+    [InlineData("""{"halos":[{"pulse":{"period":1}}]}""", 5, 20, 1)]
+    [InlineData("""{"halos":[{"pulse":{"period":20}}]}""", 5, 40, 1)]
+    public void Animation_covers_a_whole_swing(string scene, int words, int hold, int rounds) => Assert.Equal((hold, rounds), ThemePreview.Pace(scene, words));
+
+    /// <summary>视频能解开，长短、大小和方向都对，颜色和 GIF 里的同一处差不多。</summary>
+    [Fact]
+    public async Task Mp4_plays_and_matches_the_picture()
+    {
+        ThemeAccess.Allow(true, _dir);
+        Ok("new", """{"theme":"自检"}""");
+        foreach (string format in new[] { "apng", "mp4" }) Ok("animate", $$"""{"theme":"自检","format":"{{format}}","words":["一","二"]}""");
+        string dir = Path.Combine(_dir, "theme-drafts", "自检", "preview");
+        BitmapFrame still = await (await Decode(File.ReadAllBytes(Path.Combine(dir, "animation.png")))).GetFrameAsync(0);
+        var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(Path.Combine(dir, "animation.mp4"));
+        var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(file);
+        var video = clip.GetVideoEncodingProperties();
+        Assert.Equal((still.PixelWidth + 1 & ~1u, still.PixelHeight + 1 & ~1u, 1.6), (video.Width, video.Height, Math.Round(clip.OriginalDuration.TotalSeconds, 2)));
+        var film = new Windows.Media.Editing.MediaComposition();
+        film.Clips.Add(clip);
+        using var shot = await film.GetThumbnailAsync(TimeSpan.Zero, (int)video.Width, (int)video.Height, Windows.Media.Editing.VideoFramePrecision.NearestFrame);
+        BitmapDecoder seen = await BitmapDecoder.CreateAsync(shot);
+        byte[] a = await Pixels(still), b = await Pixels(await seen.GetFrameAsync(0));
+        double off = 0;
+        int n = 0;
+        for (int y = 0; y < still.PixelHeight; y++)
+        {
+            for (int x = 0; x < still.PixelWidth; x++, n++)
+            {
+                for (int k = 0; k < 3; k++) off += Math.Abs(a[(y * still.PixelWidth + x) * 4 + k] - b[(y * seen.PixelWidth + x) * 4 + k]);
+            }
+        }
+        Assert.True(off / n / 3 < 4, $"平均差 {off / n / 3:0.0}");
+
+        static async Task<byte[]> Pixels(BitmapFrame f) =>
+            (await f.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, new(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage)).DetachPixelData();
+    }
 
     [Fact]
     public void Saving_again_updates_the_same_card_unless_the_user_changed_it()

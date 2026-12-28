@@ -66,12 +66,13 @@ public sealed partial class AppearanceViewModel
         AddPart(kind, s => s.Duplicate(part));
     }
 
+    /// <summary>删掉选中的部件，选了几个就删几个，撤销时算一步。</summary>
     public void DeletePart()
     {
         if (PartKind == ScenePartKind.None || !SceneEditable) return;
-        ScenePartId part = SelectedPart;
-        Select(new(CanvasElement.Scene));   // 后面的部件序号会前移，先放开选择
-        EditScene(s => s.Delete(part));
+        ScenePartId[] parts = SelectedParts.OrderByDescending(p => p.Index).ToArray();   // 后面的部件序号会前移，从后往前删
+        Select(new(CanvasElement.Scene));
+        EditScene(s => { foreach (ScenePartId p in parts) s.Delete(p); });
         PartsChanged();
     }
 

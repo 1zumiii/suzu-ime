@@ -85,13 +85,12 @@ public static class ThemeCommand
         }),
         new("animate", "导出动图给人看：候选轮流选中，每秒 50 帧", new[]
         {
-            Theme, new Option("format", "gif（默认）到处能看，apng 颜色更准、文件更大", Choices: new[] { "gif", "apng" }), WordList, Background,
+            Theme, new Option("format", "gif（默认）到处能看，apng 颜色更准、文件更大，mp4 是视频", Choices: new[] { "gif", "apng", "mp4" }), WordList, Background,
         }, (w, a) =>
         {
             ThemeDraft d = w.Open(Text(a, "theme"));
-            bool gif = Maybe(a, "format") != "apng";
-            string file = Output(d, gif ? "animation.gif" : "animation.png");
-            new ThemePreview(d).Animate(file, gif, Words(a) ?? new[] { "方寸", "绘境", "候选", "主题" }, Color(a));
+            string file = Output(d, "animation" + (Maybe(a, "format") switch { "apng" => ".png", "mp4" => ".mp4", _ => ".gif" }));
+            new ThemePreview(d).Animate(file, Words(a) ?? ThemePreview.ShowWords, Color(a));
             return new($"动图在 {file}");
         }),
         new("save", "存进“我的主题”。同一个主题再存时更新上次那张卡片。用户改过、改了名或正在用的卡片不动，另存一张。不替用户换上。用户满意后再存", new[]

@@ -87,6 +87,15 @@ void TestStyles() {
   CHECK(StringOf(&styled, "labelFontFamily") == "A" && styled.Find("preeditHeight") == nullptr && StringOf(&styled, "minAppVersion") == "3.1.0");
   CHECK(Ask("to_package", Object({{"flat", Json("{}")}})).Find("minAppVersion") == nullptr);
   CHECK(StringOf(FindObject(&(package = Ask("to_package", Object({{"flat", Json("{}")}, {"colors", Json(R"({"frame_piece_top":"a.png"})")}}))), "framePieces"), "top").empty());
+  // 这一版才有的键，和旧版放不下的圆角
+  for (const char* flat : {R"({"corner_top_left":0})", R"({"show_highlight":false})", R"({"text_italic":true})", R"({"comment_outline_color":"none"})", R"({"text_fill":"linear"})", R"({"label_shadow_blur":4})", R"({"corner_radius":24})"}) {
+    CHECK(StringOf(&static_cast<const Value&>(Ask("to_package", Object({{"flat", Json(flat)}}))), "minAppVersion") == "3.4.0");
+  }
+  CHECK(Ask("to_package", Object({{"flat", Json(R"({"corner_radius":16})")}})).Find("minAppVersion") == nullptr);
+  // 色标写法统一，写错的当没设
+  const Value ramps = Ask("to_package", Object({{"flat", Json(R"({"text_fill_ramp":"#ff0000@0,#00FF00@0.50,#0000FF@1","label_fill_ramp":"#FF0000@0"})")}}));
+  const Value* styles = FindObject(&ramps, "nodeStyles");
+  CHECK(StringOf(styles, "textFillRamp") == "#FF0000@0,#00FF00@0.5,#0000FF@1" && StringOf(styles, "labelFillRamp").empty());
 }
 
 class Doc {
@@ -143,7 +152,31 @@ void TestOutlineEdits() {
   CHECK(d.Do(R"({"op":"outline.width","slot":"selected","value":2})"));
   CHECK(d.Line("selected")->Find("corners")->array[2].number == 2 && FlagOf(d.Line("selected"), "round"));
   CHECK(d.Do(R"({"op":"outline.segmented","slot":"selected","on":false})") && !FlagOf(d.Line("selected"), "segmented") && NumberOf(d.Line("selected"), "width", 0) == 2);
+  // 色标带位置；均匀排开时不写，旧版也能用
+  CHECK(d.Do(R"({"op":"outline.ramp","slot":"selected","colors":["#FF0000","#00FF00","#0000FF"],"stops":[0,0.2,1]})") && d.Loads());
+  CHECK(d.Line("selected")->Find("stops")->array[1].number == 0.2 && StringOf(&d.view, "needs") == "3.4.0");
+  CHECK(d.Do(R"({"op":"outline.color","slot":"selected","end":true,"color":"#FFFFFF"})") && d.Line("selected")->Find("stops")->array[1].number == 0.2);
+  CHECK(!d.Do(R"({"op":"outline.ramp","slot":"selected","colors":["#FF0000","#00FF00"],"stops":[0.5,0.2]})") && !d.Do(R"({"op":"outline.ramp","slot":"selected","colors":[]})"));
+  CHECK(d.Do(R"({"op":"outline.ramp","slot":"selected","colors":["#FF0000","#00FF00","#0000FF"],"stops":[0,0.5,1]})") && d.text.find("stops") == std::string::npos);
+  CHECK(d.Do(R"({"op":"outline.ramp","slot":"selected","colors":["#FF0000"],"stops":[0.4]})") && d.Line("selected")->Find("colors")->array.size() == 1 && d.Loads());
   CHECK(d.Do(R"({"op":"outline.width","slot":"selected","value":0})") && d.Line("selected") == nullptr);
+  // 填充：两种颜色照旧版的写法存，三种的多写一份；发光时存的是光的颜色
+  CHECK(d.Do(R"({"op":"material.ramp","slot":"selected","colors":["#FF0000","#0000FF"],"stops":[0,1]})") && d.Loads() && d.text.find("stops") == std::string::npos && StringOf(&d.view, "needs").empty());
+  CHECK(d.Do(R"({"op":"material.ramp","slot":"selected","colors":["#FF0000","#00FF00","#0000FF"],"stops":[0,0.3,1]},{"op":"material.glow","slot":"selected","value":1})") && d.Loads());
+  auto fill = [&] { return FindObject(FindObject(FindObject(d.view.Find("slots"), "selected"), "material"), "gradient"); };
+  CHECK(StringOf(&d.view, "needs") == "3.4.0" && fill()->Find("stops")->array[1].number == 0.3);
+  CHECK(d.Do(R"({"op":"material.color","slot":"selected","color":"#112233"},{"op":"material.gradient_color","slot":"selected","color":"#445566"})") && d.Loads());
+  CHECK(fill()->Find("colors")->array[0].string == "#112233" && fill()->Find("colors")->array[1].string == "#00FF00" && fill()->Find("colors")->array[2].string == "#445566");
+  CHECK(d.Do(R"({"op":"material.ramp","slot":"selected","colors":["#FF8800"]})") && fill() == nullptr && d.Loads() && StringOf(&d.view, "needs").empty());
+  // 投影自己指定；换回按高度算时投影还在，移除时两份都没有
+  auto shadow = [&] { return FindObject(FindObject(d.view.Find("slots"), "selected"), "shadow"); };
+  CHECK(d.Do(R"({"op":"slot.shadow","slot":"selected","on":true},{"op":"slot.shadow_number","slot":"selected","key":"x","value":-99},{"op":"slot.shadow_color","slot":"selected","color":"#8250DFFF"})") && d.Loads());
+  CHECK(NumberOf(shadow(), "x", 0) == -40 && StringOf(shadow(), "color") == "#8250DF" && StringOf(&d.view, "needs") == "3.4.0");
+  CHECK(d.Do(R"({"op":"slot.shadow","slot":"selected","on":false})") && shadow() == nullptr && d.text.find("elevation") != std::string::npos);
+  CHECK(d.Do(R"({"op":"slot.shadow","slot":"selected","on":true},{"op":"effect","slot":"selected","name":"shadow","on":false})") && shadow() == nullptr);
+  // 选中底板可以没有
+  CHECK(d.Do(R"({"op":"slot.enable","slot":"selected","on":false})") && d.Loads() && d.view.Find("slots")->Find("selected") == nullptr);
+  CHECK(d.Do(R"({"op":"slot.enable","slot":"selected","on":true})") && d.Loads() && d.view.Find("slots")->Find("selected") != nullptr);
   CHECK(!d.Do(R"({"op":"outline.segment","slot":"selected","group":"size","index":0,"value":3})") && !d.Do(R"({"op":"nope"})") && !d.Do(R"({"op":"outline.width","slot":"foo","value":3})"));
 }
 

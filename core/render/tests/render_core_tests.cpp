@@ -236,7 +236,7 @@ void TestClassicCornerRadiusAndLargeLabelBaseline() {
   snap.highlighted = 0;
   snap.candidates = {{"1", "Cand", ""}, {"2", "Two", ""}};
 
-  // 1) 经典模板圆角 16 在 16pt 1x 下不被单行高度压小，超过 16 封顶 16（与 Windows 一致）
+  // 1) 经典模板圆角 16 在 16pt 1x 下不被单行高度压小，再大也不超过候选框高度的一半
   Appearance ap;
   ap.font_size = 16.0f;
   ap.corner_radius = 16.0f;
@@ -256,7 +256,7 @@ void TestClassicCornerRadiusAndLargeLabelBaseline() {
   for (const DrawCommand& c : dl24.commands) {
     if (c.kind == DrawOpKind::kFillRoundedRect && c.layer == RenderLayer::kPanelFill) r24 = c.radius;
   }
-  CHECK(std::fabs(r24 - 16.0f) < 0.01f);
+  CHECK(std::fabs(r24 - std::min(24.0f, dl24.panel_h * 0.5f)) < 0.01f && r24 > 16.0f);
 
   // 2) 标签字号 28pt 大于候选字号 12pt 时，基线对齐不得把标签顶出高亮块或面板
   Appearance ap_big;
@@ -903,6 +903,7 @@ int main() {
   RunSceneTests();
   RunSceneMotionTests();
   RunStrokeTests();
+  RunTextStyleTests();
   RunAppearanceTests();
   if (g_failed == 0) {
     std::cout << "suzu_render_tests: ALL PASSED\n";

@@ -199,7 +199,7 @@ public sealed class ThemeWorkshop(string userDir)
             string Text(string field) => k![field]?.GetValue<string>() ?? "";
             string key = Text("key"), name = Text("mac"), kind = Text("kind");
             if (name.Length == 0 || Text("group") != "basic" || kind is "file" or "scene") continue;
-            if (!kept.Any(p => key.StartsWith(p, StringComparison.Ordinal)) && skipped.Any(key.Contains)) continue;
+            if (NodeTable.Find(key) == null && !kept.Any(p => key.StartsWith(p, StringComparison.Ordinal)) && skipped.Any(key.Contains)) continue;
             // 场景有自己的配色，其余颜色写在场景里
             if (kind.EndsWith("color", StringComparison.Ordinal) && NodeTable.Find(key) == null) continue;
             list.Add(new(name, key, kind, k!["min"]?.GetValue<double>() ?? 0, k["max"]?.GetValue<double>() ?? 0,
@@ -245,6 +245,7 @@ public sealed class ThemeWorkshop(string userDir)
         "bool" => "true 或 false",
         "color" or "optional_color" => "#RRGGBB 或 #RRGGBBAA",
         "text" => "文字",
+        "ramp" => "2 到 4 个色标，由小到大，如 #FF0000@0,#0000FF@1",
         _ => $"{AppearanceSchema.FormatNumber(p.Min)} 到 {AppearanceSchema.FormatNumber(p.Max)}",
     };
 

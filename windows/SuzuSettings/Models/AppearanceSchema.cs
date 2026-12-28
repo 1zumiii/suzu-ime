@@ -48,6 +48,9 @@ public static class AppearanceSchema
 
     public static AppearanceKey? Find(string key) => ByKey.GetValueOrDefault(key);
 
+    /// <summary>文字填充用的图片，每种文字、每个状态一张。</summary>
+    public static readonly IReadOnlyList<string> FillImages = Keys.Where(k => k.Kind == AppearanceKind.File && k.Key.EndsWith("_fill_image", StringComparison.Ordinal)).Select(k => k.Key).ToList();
+
     public static IEnumerable<AppearanceKey> BasicKeys => Keys.Where(k => k.Group == AppearanceGroup.Basic);
 
     /// <summary>把值收进字段范围；类型不对或取值无效时返回默认值。</summary>

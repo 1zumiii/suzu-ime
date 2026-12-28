@@ -492,6 +492,32 @@ void TestPulseEffectsAndSettle() {
   CHECK(std::fabs(f2.scene.elements[1].rect.Height() - 36.0f) < 0.5f);
 }
 
+// 绘境里改圆角：选中的候选没换，也要马上照新的画
+void TestCornerChangesInPlace() {
+  for (const char* style : {"slide", "glow", "jump"}) {
+    std::string json = kSlideTheme;
+    json.replace(json.find("slide"), 5, style);
+    SceneTheme theme;
+    std::string err;
+    CHECK(LoadSceneTheme(json, nullptr, theme, err));
+    const auto corner = [&](int selected, float radius, double at, SceneMotionState& state) {
+      DisplayList list = MakeList(selected);
+      list.commands.back().radius = radius;
+      SceneFrame f;
+      CHECK(BuildSceneWithMotion(list, theme, 1.0f, at, state, false, f));
+      return f.scene.elements.back().corner;
+    };
+    SceneMotionState state;
+    CHECK(corner(0, 13, 1.0, state) == 13);
+    CHECK(corner(0, 4, 1.1, state) == 4);
+    // 滑到一半时改，停下来也是新的
+    corner(1, 4, 1.2, state);
+    corner(1, 9, 1.25, state);
+    for (int i = 1; i <= 40; ++i) corner(1, 9, 1.25 + i * 0.05, state);
+    CHECK(corner(1, 9, 3.5, state) == 9);
+  }
+}
+
 void TestInvalidTransitionsRejected() {
   SceneTheme theme;
   std::string err;
@@ -513,6 +539,7 @@ void RunSceneMotionTests() {
   TestCardsUnderTransition();
   TestPulseEffectsAndSettle();
   TestTremor();
+  TestCornerChangesInPlace();
   TestInvalidTransitionsRejected();
   if (g_motion_failed > 0) std::exit(1);
 }

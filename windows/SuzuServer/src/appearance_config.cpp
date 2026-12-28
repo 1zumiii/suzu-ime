@@ -199,6 +199,12 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
   own.ai_badge_gap = num("ai_badge_spacing");
   own.hl_corner_radius = num("highlight_corner_radius");
   own.hl_height = num("highlight_height");
+  own.show_highlight = f.Flag("show_highlight");
+  constexpr const char* corner_names[] = {"top_left", "top_right", "bottom_right", "bottom_left"};
+  for (size_t i = 0; i < 4; ++i) {
+    own.corners[i] = num(std::string("corner_") + corner_names[i]);
+    own.hl_corners[i] = num(std::string("highlight_corner_") + corner_names[i]);
+  }
   own.min_width = num("panel_min_width");
   own.max_width = num("panel_max_width");
   own.comment_weight = whole("comment_font_weight");
@@ -218,30 +224,60 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
   if (f.Text("label_color_from") == "text") cfg.label = cfg.text;
   if (f.Text("comment_color_from") == "text") cfg.comment = cfg.text;
 
-  // 发光：选中跟随平时，序号、注释、标记跟随同状态的候选文字，箭头没设就是不发光。颜色写 none 是明确不要
-  struct Glow { std::string color; float size = 0.0f, strength = -1.0f; };
-  const auto glow = [&](const std::string& name, const Glow& from) {
-    const std::string hex = f.Text(name + "_glow_color");
-    if (hex == "none") return Glow{};
-    const float size = num(name + "_glow_size"), strength = num(name + "_glow_strength");
-    return Glow{hex.empty() ? from.color : hex, size > 0.0f ? size : from.size, strength >= 0.0f ? strength : from.strength};
+  // 文字的样式：选中跟随平时，序号、注释、标记跟随同状态的候选文字，箭头不跟随。颜色写 none 是明确不要。
+  // 发光的大小和强度可以单独改，其余几种没写颜色就整组跟随，写了就整组用自己的；填充和模糊不跟随
+  const auto color_of = [&](const std::string& key, auto& to) {
+    const std::string hex = f.Text(key);
+    if (hex == "none") to = {};
+    if (hex.empty() || hex == "none" || !ParseHexColor(hex, to.color)) return false;
+    return to.on = true;
   };
-  const auto set_glow = [&](GlowText text, const Glow& normal, const Glow& active) {
-    const Glow* both[] = {&normal, &active};
-    for (size_t i = 0; i < 2; ++i) {
-      TextGlow& to = cfg.glows[static_cast<size_t>(text)][i];
-      to.on = ParseHexColor(both[i]->color, to.color);
-      if (both[i]->size > 0.0f) to.size = both[i]->size;
-      if (both[i]->strength >= 0.0f) to.strength = both[i]->strength;
+  const auto style_of = [&](GlowText text, bool active, const std::string& name, const TextStyle& from) -> const TextStyle& {
+    TextStyle& s = cfg.styles[static_cast<size_t>(text)][active ? 1 : 0];
+    s = from;
+    if (f.Text(name + "_glow_color") != "none") {
+      if (const float size = num(name + "_glow_size"); size > 0.0f) s.glow.size = size;
+      if (const float strength = num(name + "_glow_strength"); strength >= 0.0f) s.glow.strength = strength;
     }
+    color_of(name + "_glow_color", s.glow);
+    if (color_of(name + "_outline_color", s.edge)) {
+      s.edge.width = num(name + "_outline_width");
+      const std::string side = f.Text(name + "_outline_position");
+      s.edge.side = side == "inside" ? suzu::render::EdgeSide::kInside : side == "center" ? suzu::render::EdgeSide::kCenter : suzu::render::EdgeSide::kOutside;
+      suzu::render::ParseRamp(f.Text(name + "_outline_ramp"), s.edge.ramp);
+      s.edge.angle = num(name + "_outline_angle");
+    }
+    for (const auto& [id, shadow] : {std::pair{"_shadow_", &s.shadow}, {"_inner_shadow_", &s.inner_shadow}}) {
+      if (!color_of(name + id + "color", *shadow)) continue;
+      shadow->x = num(name + id + "x"), shadow->y = num(name + id + "y"), shadow->blur = num(name + id + "blur");
+    }
+    if (color_of(name + "_inner_glow_color", s.inner_glow)) s.inner_glow.size = num(name + "_inner_glow_size"), s.inner_glow.strength = num(name + "_inner_glow_strength");
+    const std::string fill = f.Text(name + "_fill");
+    s.fill = {};
+    s.fill.angle = num(name + "_fill_angle");
+    if (fill == "image") {
+      std::string& file = cfg.fill_images[static_cast<size_t>(text)][active ? 1 : 0];
+      file = f.Text(name + "_fill_image");
+      if (!file.empty()) s.fill.kind = suzu::render::TextPaint::kImage;
+    } else if (fill != "solid" && suzu::render::ParseRamp(f.Text(name + "_fill_ramp"), s.fill.ramp)) {
+      s.fill.kind = fill == "radial" ? suzu::render::TextPaint::kRadial : suzu::render::TextPaint::kLinear;
+    }
+    s.blur = num(name + "_blur");
+    return s;
   };
-  const Glow text_glow = glow("text", {}), lit_glow = glow("highlight_text", text_glow);
-  set_glow(GlowText::kText, text_glow, lit_glow);
-  set_glow(GlowText::kLabel, glow("label", text_glow), glow("highlight_label", lit_glow));
-  set_glow(GlowText::kComment, glow("comment", text_glow), glow("highlight_comment", lit_glow));
-  set_glow(GlowText::kMarker, glow("marker", text_glow), glow("highlight_marker", lit_glow));
-  set_glow(GlowText::kPager, glow("pager", {}), glow("disabled_pager", {}));
+  const TextStyle plain_text = style_of(GlowText::kText, false, "text", {}), lit_text = style_of(GlowText::kText, true, "highlight_text", plain_text);
+  for (const auto& [text, name] : {std::pair{GlowText::kLabel, "label"}, {GlowText::kComment, "comment"}, {GlowText::kMarker, "marker"}}) {
+    style_of(text, false, name, plain_text);
+    style_of(text, true, std::string("highlight_") + name, lit_text);
+  }
+  style_of(GlowText::kPager, false, "pager", {});
+  style_of(GlowText::kPager, true, "disabled_pager", {});
   using suzu::render::TextRole;
+  for (const auto& [role, name] : {std::pair{TextRole::kCandidate, "text"}, {TextRole::kLabel, "label"}, {TextRole::kComment, "comment"},
+                                   {TextRole::kPreedit, "preedit"}, {TextRole::kAiBadge, "ai_badge"}}) {
+    cfg.role_letter_spacing[static_cast<size_t>(role)] = num(std::string(name) + "_letter_spacing");
+    cfg.role_italic[static_cast<size_t>(role)] = f.Flag(std::string(name) + "_italic");
+  }
   for (const auto& [role, key] : {std::pair{TextRole::kLabel, "label_font_family"}, {TextRole::kComment, "comment_font_family"},
                                   {TextRole::kPreedit, "preedit_font_family"}, {TextRole::kAiBadge, "ai_badge_font_family"},
                                   {TextRole::kPager, "pager_font_family"}}) {

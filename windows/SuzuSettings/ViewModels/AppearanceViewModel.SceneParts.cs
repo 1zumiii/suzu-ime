@@ -141,6 +141,28 @@ public sealed partial class AppearanceViewModel
     /// <summary><see cref="SelectedElement"/> 为 ScenePart 时，选中的是哪一个。</summary>
     public ScenePartId SelectedPart { get; private set; }
 
+    private IReadOnlyList<ScenePartId> _picked = Array.Empty<ScenePartId>();
+
+    /// <summary>图层列表里选中的全部部件，可以有好几个；属性栏和画布只看 <see cref="SelectedPart"/>。</summary>
+    public IReadOnlyList<ScenePartId> SelectedParts =>
+        PartKind == ScenePartKind.None ? Array.Empty<ScenePartId>() : _picked.Count > 1 ? _picked : new[] { SelectedPart };
+
+    /// <summary>图层列表里选中了这几行，latest 是刚点的那行。只有场景部件能选好几个，别的只留刚点的。</summary>
+    public void SelectLayers(IEnumerable<CanvasTarget> targets, CanvasTarget latest)
+    {
+        List<ScenePartId> parts = targets.Where(t => t.Element == CanvasElement.ScenePart).Select(t => t.Part).Distinct().ToList();
+        bool keep = parts.Count > 1 && SelectedElement == CanvasElement.ScenePart && parts.Contains(SelectedPart);
+        Select(keep ? Selected : parts.Count > 0 && !parts.Contains(latest.Part) ? new(CanvasElement.ScenePart, parts[^1]) : latest);
+        if (parts.Count > 1) PickParts(parts);
+    }
+
+    private void PickParts(IReadOnlyList<ScenePartId> parts)
+    {
+        if (_picked.SequenceEqual(parts)) return;
+        _picked = parts;
+        OnPropertyChanged(nameof(SelectedParts));
+    }
+
     public ScenePartKind PartKind => SelectedElement == CanvasElement.ScenePart ? SelectedPart.Kind : ScenePartKind.None;
 
     /// <summary>画布上灯光标记的颜色。</summary>
@@ -177,6 +199,15 @@ public sealed partial class AppearanceViewModel
         });
     }
 
+    /// <summary>选中的部件一起显示或隐藏，撤销时算一步。</summary>
+    public void ShowSelectedParts(bool shown)
+    {
+        ScenePartId[] parts = SelectedParts.Where(p => _scene!.IsHidden(p) == shown).ToArray();
+        if (parts.Length == 0) return;
+        EditScene(s => { foreach (ScenePartId p in parts) s.SetHidden(p, !shown); });
+        NotifyScenePart();
+    }
+
     private void SetPartShown(ScenePartId part, bool shown)
     {
         if (_scene == null || _scene.IsHidden(part) != shown) return;
@@ -199,8 +230,8 @@ public sealed partial class AppearanceViewModel
         nameof(PartFixedSize), nameof(PartProportional), nameof(PartDiameter), nameof(PartLine), nameof(PartOpacity),
         nameof(PartFront), nameof(PartBack), nameof(SceneDraft),
         nameof(PartLightWidth), nameof(PartLightHeight), nameof(PartIsHalo), nameof(PartPulsePhase), nameof(PartSwayPhaseX), nameof(PartSwayPhaseY),
-        nameof(PartRingGlow), nameof(PartCount), nameof(PartStart), nameof(PartTicks), nameof(PartYaw), nameof(PartRoll),
-        nameof(PartMotionSummary), nameof(PartPulses), nameof(PartPulseAmount), nameof(PartPulsePeriod), nameof(PartSways), nameof(PartSwaysByRatio),
+        nameof(PartRingGlow), nameof(PartCount), nameof(PartStart), nameof(PartTicks), nameof(PartYaw), nameof(PartRoll), nameof(PartReact),
+        nameof(PartPulses), nameof(PartPulseAmount), nameof(PartPulsePeriod), nameof(PartSways), nameof(PartSwaysByRatio),
         nameof(PartSwaysByDistance), nameof(PartSwayX), nameof(PartSwayY), nameof(PartSwayPeriod), nameof(PartSwayZ), nameof(PartSwayPhaseZ),
     };
 
@@ -469,8 +500,6 @@ public sealed partial class AppearanceViewModel
     public void CenterPart(int axis) => SetPart(false, (s, p) => s.Center(p, axis), shared: true);
 
     // ---------------------------------------------------------------- 呼吸和摆动
-
-    public string PartMotionSummary => Listed((PartPulses, "呼吸"), (PartSways, "摆动"));
 
     public bool PartPulses
     {

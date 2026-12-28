@@ -83,17 +83,17 @@ public sealed partial class SceneDocument
 
     public void SetOutlineNumber(string slot, string key, double value) => Apply("outline.number", ("slot", slot), ("key", key), ("value", value));
 
-    /// <summary>改渐变的一端，中间的颜色不动；两端相同且中间没有别的颜色时并成一种。</summary>
-    public void SetOutlineColor(string slot, bool end, string hex) => Apply("outline.color", ("slot", slot), ("end", end), ("color", hex));
-
     /// <summary>描边是渐变：几个颜色里有不同的。</summary>
     public bool OutlineIsGradient(string slot) => Outline(slot)?["gradient"]?.GetValue<bool>() == true;
 
-    /// <summary>描边两端之间的颜色，最多两个。</summary>
-    public IReadOnlyList<string> OutlineMiddle(string slot) => Colors(slot) is { Count: > 2 } c ? c.Skip(1).SkipLast(1).ToList() : Array.Empty<string>();
+    /// <summary>描边的全部色标，1 到 4 个。</summary>
+    public IReadOnlyList<ColorStop> OutlineRamp(string slot) => Colors(slot) is not { } c ? Array.Empty<ColorStop>()
+        : c.Select((hex, i) => new ColorStop(Real(Outline(slot)?["stops"], i) ?? 0, hex)).ToList();
 
-    public void SetOutlineMiddle(string slot, IReadOnlyList<string> middle) =>
-        Apply("outline.middle", ("slot", slot), ("colors", new JsonArray(middle.Select(c => (JsonNode)c).ToArray())));
+    public void SetOutlineRamp(string slot, IReadOnlyList<ColorStop> stops) => ApplyRamp("outline.ramp", slot, stops);
+
+    private void ApplyRamp(string op, string slot, IReadOnlyList<ColorStop> stops) => Apply(op, ("slot", slot),
+        ("colors", new JsonArray(stops.Select(s => (JsonNode)s.Hex).ToArray())), ("stops", new JsonArray(stops.Select(s => (JsonNode)s.At).ToArray())));
 
     private List<string>? Colors(string slot) => (Outline(slot)?["colors"] as JsonArray)?.Select(c => c!.GetValue<string>()).ToList();
 
@@ -159,6 +159,23 @@ public sealed partial class SceneDocument
     public void SetGradient(string slot, bool on, string color) => Apply("material.gradient", ("slot", slot), ("on", on), ("color", color));
     public void SetGradientColor(string slot, string hex) => Apply("material.gradient_color", ("slot", slot), ("color", hex));
     public void SetGradientAngle(string slot, double angle) => Apply("material.gradient_angle", ("slot", slot), ("value", angle));
+
+    /// <summary>填充的全部颜色，纯色只有一个。</summary>
+    public IReadOnlyList<ColorStop> Fill(string slot) => Material(slot)?["gradient"] is not JsonObject g ? new[] { new ColorStop(0, MainColor(slot)) }
+        : (g["colors"] as JsonArray)!.Select((c, i) => new ColorStop(Real(g["stops"], i) ?? 0, c!.GetValue<string>())).ToList();
+    public void SetFill(string slot, IReadOnlyList<ColorStop> stops) => ApplyRamp("material.ramp", slot, stops);
+
+    // ---------------------------------------------------------------- 自己指定的投影
+
+    private JsonObject? Shadow(string slot) => Slot(slot)?["shadow"] as JsonObject;
+
+    /// <summary>不按高度和灯光算，颜色、模糊、偏移自己定。</summary>
+    public bool HasOwnShadow(string slot) => Shadow(slot) != null;
+    public void SetOwnShadow(string slot, bool on) => Apply("slot.shadow", ("slot", slot), ("on", on));
+    public double ShadowNumber(string slot, string key) => Real(Shadow(slot)?[key], -1) ?? 0;
+    public void SetShadowNumber(string slot, string key, double value) => Apply("slot.shadow_number", ("slot", slot), ("key", key), ("value", value));
+    public string ShadowColor(string slot) => Shadow(slot)?["color"]?.GetValue<string>() ?? "#000000";
+    public void SetShadowColor(string slot, string hex) => Apply("slot.shadow_color", ("slot", slot), ("color", hex));
 
     // ---------------------------------------------------------------- 整个场景
 

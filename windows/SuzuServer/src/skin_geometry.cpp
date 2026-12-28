@@ -107,6 +107,11 @@ std::vector<uint8_t> BlurredRoundedRectMask(int shape_w, int shape_h, float corn
   return ::suzu::render::BlurredRoundedRectMask(shape_w, shape_h, corner, sigma, pad);
 }
 
+std::vector<uint8_t> BlurredRoundedRectMask(int shape_w, int shape_h, const suzu::render::Corners& corners,
+                                            float sigma, int& pad) {
+  return ::suzu::render::BlurredRoundedRectMask(shape_w, shape_h, corners, sigma, pad);
+}
+
 int ShadowMaskSpan(int span, float corner, int pad) noexcept {
   return ::suzu::render::ShadowMaskSpan(span, corner, pad);
 }

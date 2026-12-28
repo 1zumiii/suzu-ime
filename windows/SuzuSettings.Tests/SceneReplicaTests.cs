@@ -28,7 +28,7 @@ public sealed class SceneReplicaTests : IDisposable
         "PartTrail", "PartRingGlow", "PartCount", "PartStart", "PartOpacity", "PartFront", "PartBack",
         "PartPulses", "PartPulseAmount", "PartPulsePeriod", "PartPulsePhase",
         "PartSways", "PartSwayX", "PartSwayY", "PartSwayPeriod", "PartSwayPhaseX", "PartSwayPhaseY", "PartSwayZ", "PartSwayPhaseZ",
-        "PartShadow", "PartBloom", "PartRingDepth", "PartGem", "PartLit", "PartGlowsItself", "PartOwnLightStrength", "PartOwnLightHeight",
+        "PartShadow", "PartBloom", "PartRingDepth", "PartGem", "PartReact", "PartLit", "PartGlowsItself", "PartOwnLightStrength", "PartOwnLightHeight",
         "PartOwnLightPulses", "PartOwnLightAmount", "PartOwnLightPeriod", "PartOwnLightPhase",
     };
 
@@ -132,16 +132,10 @@ public sealed class SceneReplicaTests : IDisposable
             if (a.MaterialHasGradient) b.SetMaterialColor("gradient", a.MaterialGradientColor);
             if (a.HasOutline)
             {
-                b.SetOutlineColor(false, a.OutlineFrom);
-                b.SetOutlineColor(true, a.OutlineTo);
-                while (b.HasOutlineMiddle) b.RemoveOutlineMiddle();
-                if (a.HasOutlineMiddle) b.AddOutlineMiddle();
-                if (a.HasOutlineMiddle2) b.AddOutlineMiddle();
-                b.SetOutlineMiddle(0, a.OutlineMiddle1);
-                b.SetOutlineMiddle(1, a.OutlineMiddle2);
+                b.SetOutlineRamp(a.OutlineRamp);
                 b.OutlineAngle = a.OutlineAngle;
-                Assert.Equal((a.OutlineFrom, a.OutlineTo, a.OutlineMiddle1, a.OutlineMiddle2, a.OutlineAngle),
-                    (b.OutlineFrom, b.OutlineTo, b.OutlineMiddle1, b.OutlineMiddle2, b.OutlineAngle));
+                Assert.Equal(a.OutlineRamp, b.OutlineRamp);
+                Assert.Equal(a.OutlineAngle, b.OutlineAngle);
             }
             Assert.Equal(a.MaterialGradientColor, b.MaterialGradientColor);
         }

@@ -29,8 +29,10 @@ public static class ThemeGuide
     private static string Follows(ThemeWorkshop.Parameter p)
     {
         if (NodeTable.Find(p.Key) is not { Follow.Length: > 0 } node) return "";
+        // 描边、投影、内发光、内阴影整组跟随，单独写这几项不起作用
+        if (!node.IsColor && (node.Id.StartsWith("outline_") || node.Id.StartsWith("shadow_") || node.Id.StartsWith("inner_"))) return "，同组设了颜色才起作用";
         string from = ThemeWorkshop.Parameters.FirstOrDefault(o => o.Key == node.Follow)?.Name ?? node.Follow;
-        return $"，不设时跟随 {from}" + (node.Id == "glow_color" ? "，none 为关闭" : "");
+        return $"，不设时跟随 {from}" + (node.IsColor && node.Id != "color" ? "，none 为关闭" : "");
     }
 
     private static string Load(string name)

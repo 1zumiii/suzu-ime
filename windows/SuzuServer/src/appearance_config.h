@@ -11,6 +11,7 @@
 
 #include "suzu/render/display_list.h"
 #include "suzu/render/stroke.h"
+#include "suzu/render/text_style.h"
 #include "suzu/render/types.h"
 
 namespace suzu::win::tip {
@@ -49,13 +50,8 @@ struct FramePart {
 // suzu_appearance.json 的内容。尺寸单位是 96 DPI 下的像素，取值范围与服务端校验一致。
 // 各项含义与 Mac 的 AppearanceSettings 相同：item_padding_x 是候选左右留白之和，
 // corner_radius 同时用于面板和高亮块。颜色一律是 0xRRGGBBAA。
-struct TextGlow {
-  bool on = false;
-  uint32_t color = 0;
-  float size = 4.0f;      // 96 DPI 像素
-  float strength = 1.0f;  // 超过 1 的部分再叠一层
-  bool operator==(const TextGlow& o) const { return on == o.on && color == o.color && size == o.size && strength == o.strength; }
-};
+using suzu::render::TextGlow;
+using suzu::render::TextStyle;
 enum class GlowText { kText, kLabel, kComment, kMarker, kPager };
 
 struct AppearanceConfig {
@@ -127,13 +123,17 @@ struct AppearanceConfig {
   // 每种文字和容器单独设的基础属性，直接用排版的字段，默认都是跟随。只看 ParseAppearanceJson 里填的那些
   suzu::render::Appearance own{};
   std::array<std::wstring, 6> role_fonts;   // 按 TextRole，空为跟随 font_family
+  std::array<float, 6> role_letter_spacing{};   // 字间距，96 DPI 像素
+  std::array<bool, 6> role_italic{};
   bool has_marker_color = false;
   uint32_t marker_color = 0;
   bool has_preedit_color = false;
   uint32_t preedit_color = 0;
   // 文字背后的光：哪种文字、是否选中（箭头是翻不动）。跟随关系在读取时已经算好
-  std::array<std::array<TextGlow, 2>, 5> glows{};
-  const TextGlow& Glow(GlowText which, bool active) const { return glows[static_cast<size_t>(which)][active ? 1 : 0]; }
+  std::array<std::array<TextStyle, 2>, 5> styles{};
+  std::array<std::array<std::string, 2>, 5> fill_images{};   // 填充用的图片，skins 目录下的文件名
+  const TextStyle& Style(GlowText which, bool active) const { return styles[static_cast<size_t>(which)][active ? 1 : 0]; }
+  const TextGlow& Glow(GlowText which, bool active) const { return Style(which, active).glow; }
   bool has_disabled_pager_color = false;
   uint32_t disabled_pager_color = 0;
 

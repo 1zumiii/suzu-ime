@@ -88,8 +88,14 @@ inline float RectDistance(ShapeKind shape, const RectF& rect, float corner, floa
   const float ox = std::max(qx, 0.0f), oy = std::max(qy, 0.0f);
   return std::sqrt(ox * ox + oy * oy) + std::min(std::max(qx, qy), 0.0f) - c;
 }
+// 所在那一角的圆角。圆角不超过短边的一半，换角的地方距离是连续的
+inline float CornerAt(const SceneElement& e, float px, float py) noexcept {
+  if (!e.split) return e.corner;
+  const bool left = px * 2.0f < e.rect.left + e.rect.right, top = py * 2.0f < e.rect.top + e.rect.bottom;
+  return e.corners[top ? (left ? 0 : 1) : (left ? 3 : 2)];
+}
 inline float ShapeDistance(const SceneElement& e, float px, float py) noexcept {
-  float d = RectDistance(e.shape, e.rect, e.corner, px, py);
+  float d = RectDistance(e.shape, e.rect, CornerAt(e, px, py), px, py);
   if (!e.clip.Empty()) d = std::max(d, RectDistance(e.clip_shape, e.clip, e.clip_corner, px, py));
   if (!e.hole.Empty()) d = std::max(d, -RectDistance(e.shape, e.hole, px * 2.0f < e.hole.left + e.hole.right ? e.hole_left : e.hole_right, px, py));
   return d;
@@ -179,7 +185,15 @@ inline F4 RectDistance(ShapeKind shape, const RectF& rect, float corner, const S
 }
 // 同一行上相邻四个像素到形状边缘的距离，式子与 ShapeDistance 相同
 inline F4 ShapeDistance4(const SceneElement& e, const Shadow& s, F4 px, float py) noexcept {
-  F4 d = RectDistance(e.shape, e.rect, e.corner, s, px, py);
+  F4 d = 0.0f;
+  if (e.split) {
+    // 左右两角各算一遍，按在哪半边取
+    const bool top = (py - s.dy) * 2.0f < e.rect.top + e.rect.bottom;
+    d = SelectGt(px, s.dx + (e.rect.left + e.rect.right) * 0.5f, RectDistance(e.shape, e.rect, e.corners[top ? 1 : 2], s, px, py),
+                 RectDistance(e.shape, e.rect, e.corners[top ? 0 : 3], s, px, py));
+  } else {
+    d = RectDistance(e.shape, e.rect, e.corner, s, px, py);
+  }
   if (!e.clip.Empty()) d = Max(d, RectDistance(e.clip_shape, e.clip, e.clip_corner, s, px, py));
   // 两边内角不同时各算一遍取里面的，差别只在角上
   if (!e.hole.Empty()) {
@@ -201,7 +215,15 @@ inline bool Same(const LinearColor& a, const LinearColor& b) noexcept {
 inline bool Same(const SceneEnvironment& a, const SceneEnvironment& b) noexcept {
   return a.intensity == b.intensity && a.turn == b.turn && a.size == b.size && a.soft == b.soft && Same(a.sky, b.sky) && Same(a.ground, b.ground) && Same(a.window, b.window);
 }
+inline bool SameStops(const SurfaceMaterial& a, const SurfaceMaterial& b) noexcept {
+  if (a.stops != b.stops) return false;
+  for (size_t i = 0; i < static_cast<size_t>(a.stops); ++i) {
+    if (a.stop_at[i] != b.stop_at[i] || !Same(a.stop_base[i], b.stop_base[i]) || !Same(a.stop_glow[i], b.stop_glow[i])) return false;
+  }
+  return true;
+}
 inline bool Same(const SurfaceMaterial& a, const SurfaceMaterial& b) noexcept {
+  if (!SameStops(a, b)) return false;
   return a.gradient == b.gradient && a.gradient_angle == b.gradient_angle && Same(a.base_end, b.base_end) &&
          Same(a.emission_end, b.emission_end) && a.dot_spacing == b.dot_spacing && a.dot_radius == b.dot_radius &&
          a.dot_strength == b.dot_strength && a.texture == b.texture && a.texture_front == b.texture_front && a.dot_tint == b.dot_tint &&
@@ -210,7 +232,7 @@ inline bool Same(const SurfaceMaterial& a, const SurfaceMaterial& b) noexcept {
 }
 inline bool SameShape(const SceneElement& a, const SceneElement& b) noexcept {
   return a.shape == b.shape && a.rect.left == b.rect.left && a.rect.top == b.rect.top &&
-         a.rect.right == b.rect.right && a.rect.bottom == b.rect.bottom && a.corner == b.corner && a.clip_corner == b.clip_corner && a.clip_shape == b.clip_shape && a.hole_left == b.hole_left && a.hole_right == b.hole_right &&
+         a.rect.right == b.rect.right && a.rect.bottom == b.rect.bottom && a.corner == b.corner && a.split == b.split && (!a.split || a.corners == b.corners) && a.clip_corner == b.clip_corner && a.clip_shape == b.clip_shape && a.hole_left == b.hole_left && a.hole_right == b.hole_right &&
          a.hole.left == b.hole.left && a.hole.top == b.hole.top && a.hole.right == b.hole.right && a.hole.bottom == b.hole.bottom && a.clip.left == b.clip.left && a.clip.top == b.clip.top &&
          a.clip.right == b.clip.right && a.clip.bottom == b.clip.bottom;
 }
@@ -252,6 +274,20 @@ struct Ramp {
 };
 inline LinearColor Mix(const LinearColor& a, const LinearColor& b, float t) noexcept {
   return LinearColor{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+}
+
+// 渐变在 t 处的颜色，at 由小到大
+inline LinearColor StopColor(const std::array<LinearColor, 4>& c, const std::array<float, 4>& at, int n, float t) noexcept {
+  size_t i = 0;
+  while (static_cast<int>(i) < n - 2 && t >= at[i + 1]) ++i;
+  const float span = at[i + 1] - at[i];
+  return Mix(c[i], c[i + 1], span > 0.0f ? Sat((t - at[i]) / span) : t < at[i] ? 0.0f : 1.0f);
+}
+// 材质里每一处自发光
+template <class F>
+inline void EachGlow(SurfaceMaterial& m, F&& f) {
+  f(m.emission), f(m.emission_end);
+  for (size_t i = 0; i < static_cast<size_t>(m.stops); ++i) f(m.stop_glow[i]);
 }
 
 // 叠加层直接在 8 位输出上按显示空间混合，与平台后端画文字的方式一致。bias 为 [0, 1) 抖动

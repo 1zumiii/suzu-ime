@@ -77,7 +77,9 @@
 | `slot.fill` | `slot`（只能是 `base`）、`on`。边框填满候选卡片之间的缝 |
 | `slot.corner` | `slot`（只能是 `base`）、`value`。边框外沿的圆角或切角，负数为自动 |
 | `slot.align`、`outline.align` | `slot`、`value`（`inside`、`center`、`outside`）。描边方式，前者用于实体边框 |
-| `outline.width`、`outline.number`、`outline.color`、`outline.middle` | `slot`、`value`；`key`、`value`；`end`、`color`；`colors` |
+| `outline.width`、`outline.number`、`outline.color`、`outline.middle`、`outline.ramp` | `slot`、`value`；`key`、`value`；`end`、`color`；`colors`；`colors`、`stops`（整个换掉，`stops` 省略时均匀排开） |
+| `material.ramp` | `slot`、`colors`、`stops`；填充的颜色整个换掉，一种颜色即纯色 |
+| `slot.shadow`、`slot.shadow_number`、`slot.shadow_color` | `slot`、`on`（投影自己指定，不看灯光）；`key`（`opacity`、`blur`、`spread`、`x`、`y`）、`value`；`color` |
 | `outline.segmented`、`outline.segment`、`outline.round`、`outline.left_bar` | `slot`、`on`；`group`、`index`、`value`；`on`；无 |
 | `material.number`、`material.color` | `slot`、`key`、`value`；`color` |
 | `material.glow`、`material.glow_color` | `slot`、`value`；`color` |

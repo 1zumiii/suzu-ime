@@ -22,6 +22,7 @@ LinearColor ToLinear(Rgba c) noexcept {
 }
 
 float SceneElementMargin(const SceneElement& e, const std::vector<SceneLight>& lights) noexcept {
+  if (e.shadow.on) return std::ceil(std::max(0.0f, std::max(std::fabs(e.shadow.dx), std::fabs(e.shadow.dy)) + e.shadow.blur + e.shadow.spread + 1.0f));
   float m = lights.empty() ? e.elevation * kSkySlope + 2.0f * std::max(0.5f, e.elevation * kSkySoftness) : 0.0f;
   for (const SceneLight& l : lights) {
     m = std::max(m, e.elevation * kMaxSlope + 2.0f * std::max(0.5f, e.elevation * ShadowSoftness(l)));
@@ -116,6 +117,8 @@ void SceneRenderer::RasterElement(const Scene& s, int index, Box area) {
   const float normal_grain = m.grain * 0.05f, base_grain = m.grain * 0.06f;
   std::vector<float> mix(m.gradient && flat ? static_cast<size_t>(x1 - x0) : 0);
   LinearColor from = m.base, to_end = m.base_end;  // 这一行的底色
+  std::array<LinearColor, 4> row_stops = m.stop_base;
+  const bool many = m.gradient && m.stops > 1;
   auto fill_flat = [&](int y, float row_ny, const float* n0, const float* n1) {
     const size_t row = static_cast<size_t>(y) * stride_;
     std::fill(&surface_.rough[row] + fx0, &surface_.rough[row] + fx1, m.roughness);
@@ -133,7 +136,13 @@ void SceneRenderer::RasterElement(const Scene& s, int index, Box area) {
       const float *a = n0 + c0, *b = n1 + c1;
       float *r = &surface_.r[row + x], *g = &surface_.g[row + x], *bl = &surface_.b[row + x];
       float *nx = &surface_.nx[row + x], *ny = &surface_.ny[row + x];
-      if (m.gradient) {
+      if (many) {
+        for (int i = 0; i < n; ++i) {
+          const LinearColor c = StopColor(row_stops, m.stop_at, m.stops, ramp.At(x + i + 0.5f, y + 0.5f));
+          const float k = 1.0f + a[i] * base_grain;
+          r[i] = c.r * k, g[i] = c.g * k, bl[i] = c.b * k;
+        }
+      } else if (m.gradient) {
         for (int i = 0; i < n; ++i) mix[static_cast<size_t>(i)] = ramp.At(x + i + 0.5f, y + 0.5f);
         auto blend = [&](float* to, float start, float end) {
           for (int i = 0; i < n; ++i) to[i] = (start + (end - start) * mix[static_cast<size_t>(i)]) * (1.0f + a[i] * base_grain);
@@ -160,6 +169,10 @@ void SceneRenderer::RasterElement(const Scene& s, int index, Box area) {
       from = Metal(m.base, m.metal, t, streak);
       to_end = Metal(m.base_end, m.metal, t, streak);
       if (m.reflect > 0.0f) from = Polish(from, m.metal, t), to_end = Polish(to_end, m.metal, t);
+      for (size_t i = 0; many && i < static_cast<size_t>(m.stops); ++i) {
+        row_stops[i] = Metal(m.stop_base[i], m.metal, t, streak);
+        if (m.reflect > 0.0f) row_stops[i] = Polish(row_stops[i], m.metal, t);
+      }
     }
     const bool flat_row = flat && fx1 > fx0 && depth >= 0.5f;
     if (flat_row) {
@@ -182,7 +195,7 @@ void SceneRenderer::RasterElement(const Scene& s, int index, Box area) {
       }
       if (crown.any) nx += crown.Column(px), ny += crown.Row(py, n1[7]);
       const float at = m.gradient ? ramp.At(px, py) : 0.0f;
-      LinearColor base = m.gradient ? Mix(from, to_end, at) : from;
+      LinearColor base = many ? StopColor(row_stops, m.stop_at, m.stops, at) : m.gradient ? Mix(from, to_end, at) : from;
       if (m.grain > 0.0f) {
         const float n = n0[x & (kNoiseSide - 1)];
         nx += n * normal_grain;
@@ -194,7 +207,7 @@ void SceneRenderer::RasterElement(const Scene& s, int index, Box area) {
       Cover(x, y, k, base, nx, ny, finish, index, shape > 0.5f);
       // 中心的发光路径更长，略亮于边缘
       if (light != nullptr) {
-        AddScaled(light->At(x, y), m.gradient ? Mix(m.emission, m.emission_end, at) : m.emission,
+        AddScaled(light->At(x, y), many ? StopColor(m.stop_glow, m.stop_at, m.stops, at) : m.gradient ? Mix(m.emission, m.emission_end, at) : m.emission,
                   k * (0.7f + 0.3f * Sat(-d / half_short)));
       }
     }
@@ -668,7 +681,7 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
       bool any = false;
       for (size_t i = 0; i < s.elements.size(); ++i) {
         const SceneElement& e = s.elements[i];
-        if (e.elevation <= 0.0f) continue;
+        if (e.elevation <= 0.0f || e.shadow.on) continue;
         const Shadow sh = MakeShadow(e, light);
         if (py < sh.bounds.top || py > sh.bounds.bottom) continue;
         if (!any) std::fill(cast.begin(), cast.end(), 0.0f);
@@ -810,6 +823,7 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
     glow = lo;
   }
 
+  for (size_t i = 0; i < s.elements.size(); ++i) DrawShadow(s, static_cast<int>(i), out);
   for (size_t i = 0; i < s.elements.size(); ++i) DrawOutline(s, static_cast<int>(i), out);
   DrawOverlays(s, glow, out);
   if (blooms) AddBloom(s, out);

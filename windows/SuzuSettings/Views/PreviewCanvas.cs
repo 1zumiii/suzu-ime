@@ -73,12 +73,12 @@ public sealed class PreviewCanvas : UserControl
     private CanvasPanel _panel;
     private List<CanvasRegion> _composed = new();   // 引擎给的原样
     private List<CanvasRegion> _regions = new();    // 画布外的灯光标记挪到边上之后的
-    private DispatcherQueueTimer? _timer;
     private bool _queued;
     private bool _rendering, _again;   // 后台正在画一张；画的时候又变了，画完再画最新的
     private int _generation;           // 换了外观或离开页面后，迟到的图不再显示
     private byte[]? _spare;            // 上上张图的像素，留给下一张用
-    private bool _animated;
+    private bool _animating;
+    private double _nextFrame;   // 下一张最早什么时候画，毫秒
     private readonly CanvasView _view = new();
     private readonly TranslateTransform _dotsShift = new();
     private double _shownZoom;
@@ -266,7 +266,7 @@ public sealed class PreviewCanvas : UserControl
 
     public void Detach()
     {
-        _timer?.Stop();
+        Animate(false);
         SetLoadingVisible(false);
         if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelChanged;
         ViewModel = null;
@@ -384,7 +384,7 @@ public sealed class PreviewCanvas : UserControl
         _unavailable.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;
         if (!ok)
         {
-            _timer?.Stop();
+            Animate(false);
             return;
         }
 
@@ -416,24 +416,24 @@ public sealed class PreviewCanvas : UserControl
             Arrange();
         }
         vm.SceneFailed = _frame.SceneFailed;
-        _animated = _frame.Animated || (vm.DecorationsEnabled && vm.BackgroundScroll);
-        UpdateTimer();
+        Animate(_frame.Animated || (vm.DecorationsEnabled && vm.BackgroundScroll));
     }
 
-    private void UpdateTimer()
+    /// <summary>会动的外观每秒画 60 张，与屏幕刷新同步。</summary>
+    private void Animate(bool on)
     {
-        if (!_animated)
-        {
-            _timer?.Stop();
-            return;
-        }
-        if (_timer is null)
-        {
-            _timer = DispatcherQueue.CreateTimer();
-            _timer.Interval = TimeSpan.FromMilliseconds(33);
-            _timer.Tick += (_, _) => { if (!_rendering) Render(); };
-        }
-        if (!_timer.IsRunning) _timer.Start();
+        if (on == _animating) return;
+        _animating = on;
+        if (on) CompositionTarget.Rendering += OnScreenFrame;
+        else CompositionTarget.Rendering -= OnScreenFrame;
+    }
+
+    private void OnScreenFrame(object? sender, object e)
+    {
+        double now = ((RenderingEventArgs)e).RenderingTime.TotalMilliseconds;
+        if (_rendering || now < _nextFrame - 4) return;   // 高刷新率的屏幕不必每次都画
+        _nextFrame = Math.Max(_nextFrame + 1000.0 / 60, now);
+        Render();
     }
 
     private void Arrange()

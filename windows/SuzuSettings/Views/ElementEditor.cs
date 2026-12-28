@@ -20,6 +20,7 @@ public sealed class ElementEditor : UserControl
     private readonly ToggleSwitch _shown = new() { MinWidth = 0, OnContent = "", OffContent = "" };
     private readonly SettingRow _shownRow;
     private readonly TextBlock _note = new() { FontSize = 12, Opacity = 0.85, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _footnote = new() { FontSize = 12, Opacity = 0.85, TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _body = new() { Spacing = 11 };
     /// <summary>重置整页，由属性栏放在最下面。</summary>
     public Button ResetButton => _reset;
@@ -37,7 +38,7 @@ public sealed class ElementEditor : UserControl
     private IReadOnlyList<string> _stateNames = Array.Empty<string>();
     private readonly List<Row> _rows = new();
     private readonly List<Action> _syncs = new();
-    private readonly List<(SettingGroup View, List<ElementField> Fields)> _groups = new();
+    private readonly List<(SettingGroup View, List<ElementField> Fields, string Key)> _groups = new();
 
     /// <summary>换选别的元素再回来，分组展开与否和选中的边保持不变。</summary>
     private readonly Dictionary<string, bool> _expanded = new();
@@ -73,6 +74,7 @@ public sealed class ElementEditor : UserControl
         all.Children.Add(_note);
         all.Children.Add(_top);
         all.Children.Add(_body);
+        all.Children.Add(_footnote);
         Content = all;
     }
 
@@ -118,6 +120,8 @@ public sealed class ElementEditor : UserControl
         _shown.IsOn = shown;
         _note.Text = vm.ElementNote;
         _note.Visibility = Shown(_note.Text.Length > 0);
+        _footnote.Text = vm.ElementFootnote;
+        _footnote.Visibility = Shown(_footnote.Text.Length > 0);
         _body.Visibility = Shown(shown);
         SyncTop(vm, shown);
         _reset.Visibility = Shown(shown && vm.ElementChanged);
@@ -128,7 +132,7 @@ public sealed class ElementEditor : UserControl
             r.Sync();
         }
         foreach (Action sync in _syncs) sync();
-        foreach (var (view, fields) in _groups)
+        foreach (var (view, fields, _) in _groups)
         {
             view.Visibility = Shown(fields.Any(Available));
             view.Summary = fields[0].Summary is { } summary ? summary() : fields[0].Effect is { Length: > 0 } effect ? vm.EffectNote(effect) : fields.Any(f => f.Changed) ? "已修改" : "";
@@ -159,11 +163,11 @@ public sealed class ElementEditor : UserControl
         if (_vm is not { } vm) return;
         foreach (string effect in vm.Effects.Where(e => vm.EffectOf(e) == EffectState.None))
         {
-            var item = new MenuFlyoutItem { Text = AppearanceViewModel.EffectTitle(effect) };
+            var item = new MenuFlyoutItem { Text = vm.EffectTitle(effect) };
             item.Click += (_, _) =>
             {
                 _expanded[item.Text] = true;   // 加上就是要调
-                foreach (var (view, _) in _groups.Where(g => g.View.Title == item.Text)) view.IsExpanded = true;
+                foreach (var (view, _, _) in _groups.Where(g => g.View.Title == item.Text)) view.IsExpanded = true;
                 vm.AddEffect(effect);
             };
             _addMenu.Items.Add(item);
@@ -176,49 +180,134 @@ public sealed class ElementEditor : UserControl
 
     private void Build(IReadOnlyList<ElementField> fields)
     {
-        foreach (var (view, _) in _groups) _expanded[view.Title] = view.IsExpanded;
+        foreach (var (view, _, key) in _groups) _expanded[key] = view.IsExpanded;
         _rows.Clear();
         _syncs.Clear();
         _groups.Clear();
         _body.Children.Clear();
         string section = "";
-        foreach (List<ElementField> items in Blocks(fields))
+        foreach (List<ElementField> items in Blocks(fields, f => (f.Section, Box(f))))
         {
             ElementField first = items[0];
             if (first.Section != section && (section = first.Section).Length > 0)
                 AddSectionTitle(first, fields.Where(f => f.Section == first.Section).ToList());
-            Panel into = _body;
-            if (first.Group.Length > 0)
+            if (first.Kind == ElementFieldKind.Mark)
             {
-                into = new StackPanel { Spacing = 11 };
-                bool defaultExpanded = !items.All(f => f.Collapsed) || items.Any(f => f.Changed);
-                var view = new SettingGroup { Title = first.Group, Body = into, IsExpanded = _expanded.GetValueOrDefault(first.Group, defaultExpanded) };
-                _groups.Add((view, items));
-                _body.Children.Add(view);
-                if (first.Effect.Length > 0) AddEffectControls(view, first.Effect);
+                AddMark(first);
+                continue;
+            }
+            string box = Box(first);
+            if (box.Length == 0)
+            {
+                AddRows(_body, items);
+                continue;
+            }
+            bool advanced = box == Advanced;
+            string key = advanced ? $"{_vm!.SelectedElement}/{box}" : box;
+            var into = new StackPanel { Spacing = 11 };
+            var view = new SettingGroup { Title = box, Body = into, IsExpanded = _expanded.GetValueOrDefault(key, !advanced) };
+            _groups.Add((view, items, key));
+            _body.Children.Add(view);
+            if (first.Effect.Length == 0)
+            {
+                AddRows(into, items, captions: advanced);
+                continue;
+            }
+            AddEffectControls(view, first.Effect);
+            AddRows(into, items.Where(f => !f.Advanced).ToList());
+            if (items.Where(f => f.Advanced).ToList() is { Count: > 0 } fine) AddFold(into, box, fine);
+            AddFollowButton(into, first.Effect);
+        }
+    }
+
+    private const string Advanced = "高级";
+
+    /// <summary>放在哪个可折叠的框里，空的直接平铺。</summary>
+    private static string Box(ElementField f) => f.Effect.Length == 0 && f.Advanced ? Advanced : f.Group;
+
+    /// <summary>一组控件；captions 为真时，组名写成一行小标题。</summary>
+    private void AddRows(Panel into, IReadOnlyList<ElementField> fields, bool captions = false)
+    {
+        string caption = "";
+        foreach (List<ElementField> items in Blocks(fields, f => (f.Group, IsSide(f))))
+        {
+            ElementField first = items[0];
+            if (captions && first.Group != caption && (caption = first.Group).Length > 0)
+            {
+                var title = new TextBlock { Text = caption, FontSize = 11.5, Opacity = 0.75, Margin = new Thickness(0, 4, 0, 0) };
+                List<ElementField> under = fields.Where(f => f.Group == first.Group).ToList();
+                into.Children.Add(title);
+                _syncs.Add(() => title.Visibility = Shown(under.Any(Available)));
             }
             if (items.Count > 1 && IsSide(first))
             {
                 BuildSideGroup(into, first.Group, items);
                 continue;
             }
-            List<Row> rows = items.Select(MakeRow).ToList();
-            _rows.AddRange(rows);
-            foreach (Row r in rows) into.Children.Add(r.View);
-            if (first.Effect.Length > 0) AddFollowButton(into, first.Effect);
+            foreach (Row r in items.Select(MakeRow))
+            {
+                _rows.Add(r);
+                into.Children.Add(r.View);
+            }
         }
+    }
+
+    /// <summary>效果里的“高级”：一行标题，点开才显示。</summary>
+    private void AddFold(Panel into, string effect, List<ElementField> fields)
+    {
+        string key = $"{effect}/{Advanced}";
+        var body = new StackPanel { Spacing = 11 };
+        var arrow = new FontIcon { FontSize = 10 };
+        var text = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new TextBlock { Text = Advanced, FontSize = 12 }, arrow } };
+        var toggle = new Button
+        {
+            Content = text, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(-6, 0, 0, 0), MinWidth = 0, BorderThickness = new Thickness(0),
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        };
+        void Refresh()
+        {
+            bool open = _expanded.GetValueOrDefault(key), any = fields.Any(Available);
+            arrow.Glyph = open ? "\uE70E" : "\uE70D";
+            AutomationProperties.SetName(toggle, $"{effect}高级，{(open ? "已展开" : "已收起")}");
+            toggle.Visibility = Shown(any);
+            body.Visibility = Shown(any && open);
+        }
+        toggle.Click += (_, _) =>
+        {
+            _expanded[key] = !_expanded.GetValueOrDefault(key);
+            Refresh();
+        };
+        AddRows(body, fields);
+        into.Children.Add(toggle);
+        into.Children.Add(body);
+        _syncs.Add(Refresh);
+    }
+
+    /// <summary>没有参数的效果：一行名字和“－”。</summary>
+    private void AddMark(ElementField f)
+    {
+        var remove = new Button { Content = new FontIcon { Glyph = "\uE738", FontSize = 11 }, Padding = new Thickness(6, 5, 6, 5), MinWidth = 0 };
+        AutomationProperties.SetName(remove, $"移除{f.Group}");
+        ToolTipService.SetToolTip(remove, $"移除{f.Group}");
+        remove.Click += (_, _) => _vm?.RemoveEffect(f.Effect);
+        var row = new SettingRow { Title = f.Group, Control = remove };
+        _body.Children.Add(row);
+        _syncs.Add(() =>
+        {
+            row.Visibility = Shown(Available(f));
+            remove.IsEnabled = f.Enabled?.Invoke() != false;
+        });
     }
 
     private static bool IsSide(ElementField f) => f.Side >= 0 && f.Kind == ElementFieldKind.Slider;
 
-    /// <summary>按表里的顺序，相邻的同一段、同一组放在一起。</summary>
-    private static IEnumerable<List<ElementField>> Blocks(IReadOnlyList<ElementField> fields)
+    /// <summary>按表里的顺序，相邻的同一类放在一起。</summary>
+    private static IEnumerable<List<ElementField>> Blocks<T>(IReadOnlyList<ElementField> fields, Func<ElementField, T> key)
     {
-        static (string, string, bool) Key(ElementField f) => (f.Section, f.Group, IsSide(f));
         var block = new List<ElementField>();
         foreach (ElementField f in fields)
         {
-            if (block.Count > 0 && Key(f) != Key(block[0]))
+            if (block.Count > 0 && !Equals(key(f), key(block[0])))
             {
                 yield return block;
                 block = new();
@@ -320,7 +409,7 @@ public sealed class ElementEditor : UserControl
         {
             case ElementFieldKind.Color:
             {
-                var view = new ColorSwatchButton { Title = f.Title, ResetFollows = f.Follows };
+                var view = new ColorSwatchButton { Title = f.Title, ResetFollows = f.Follows, Opaque = f.Opaque };
                 view.ColorPicked += (_, hex) => Push(hex);
                 view.ResetClick += (_, _) => f.Reset?.Invoke();
                 return new(f, view, () =>
@@ -388,8 +477,14 @@ public sealed class ElementEditor : UserControl
                     for (int i = 0; i < f.Buttons.Count; i++) ((Button)panel.Children[i]).IsEnabled = f.Buttons[i].Enabled?.Invoke() != false;
                 });
             }
-            case ElementFieldKind.Stroke:
-                return new(f, new StrokeEditor { Model = f.Stroke }, () => { });
+            case ElementFieldKind.Ramp:
+            {
+                var view = new GradientBar { Title = f.Title };
+                view.Changed += (_, stops) => Push(stops);
+                return new(f, view, () => view.Stops = (IReadOnlyList<ColorStop>)f.Get());
+            }
+            case ElementFieldKind.Stroke or ElementFieldKind.StrokePresets:
+                return new(f, new StrokeEditor(presets: f.Kind == ElementFieldKind.StrokePresets) { Model = f.Stroke }, () => { });
             default:
             {
                 var view = new SliderRow { Title = f.Title, Minimum = f.Minimum, Maximum = f.Maximum, Step = f.Step, Unit = f.Unit, ResetFollows = f.Follows };

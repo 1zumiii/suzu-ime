@@ -70,10 +70,10 @@ class CandidateSkin {
                  float scale);
   void DrawWidget(ID2D1RenderTarget* rt, const AppearanceConfig& cfg, const skin::RectF& rect,
                   double elapsed_s);
-  // 模糊阴影：shape 是投下阴影的圆角矩形（已含 spread，取整到像素），corner 是它的圆角，
+  // 模糊阴影：shape 是投下阴影的圆角矩形（已含 spread，取整到像素），corners 是它的圆角，
   // sigma 是模糊程度，(dx, dy) 是偏移。slot 0 给面板、1 给选中候选，各缓存一份。
-  void DrawShadow(ID2D1RenderTarget* rt, int slot, const skin::RectF& shape, float corner,
-                  float sigma, uint32_t color, float dx, float dy);
+  void DrawShadow(ID2D1RenderTarget* rt, int slot, const skin::RectF& shape,
+                  const suzu::render::Corners& corners, float sigma, uint32_t color, float dx, float dy);
 
   // 离下一次需要重画还有多少毫秒；0 表示没有动画
   UINT NextFrameDelayMs(const AppearanceConfig& cfg, bool widget_shown, double elapsed_s,
@@ -122,7 +122,7 @@ class CandidateSkin {
     int mask_h = 0;
     int shape_w = -1;
     int shape_h = -1;
-    float corner = -1.0f;
+    suzu::render::Corners corners = suzu::render::EvenCorners(-1.0f);
     float sigma = -1.0f;
     uint32_t color = 0;
     int pad = 0;
@@ -192,17 +192,30 @@ class CandidateSkin {
 
 // 描边：外框圆角矩形减去按四边粗细内缩的圆角矩形（奇偶填充）。内侧圆角逐角计算，粗细为 0 的边不画
 void DrawPanelBorder(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* brush,
-                     const AppearanceConfig& cfg, float w, float h, float radius, float scale);
+                     const AppearanceConfig& cfg, float w, float h, const suzu::render::Corners& corners, float scale);
 
-// 四边、四角分别设置的描边，贴着 rc 的内侧。stroke 按 96 DPI，rc 和 radius 是像素
+// 文字填充用的图片，预乘 BGRA；读不出来时 width 为 0
+struct FillImage {
+  FILETIME mtime{};
+  int width = 0, height = 0;
+  std::vector<uint8_t> pixels;
+};
+FillImage LoadFillImage(const std::wstring& path);
+
+// 四边、四角分别设置的描边，贴着 rc 的内侧。stroke 按 96 DPI，rc 和 corners 是像素
 void FillSegmentedStroke(ID2D1Factory* factory, ID2D1RenderTarget* rt, ID2D1Brush* brush,
-                         suzu::render::SegmentedStroke stroke, const D2D1_RECT_F& rc, float radius,
-                         float scale);
+                         suzu::render::SegmentedStroke stroke, const D2D1_RECT_F& rc,
+                         const suzu::render::Corners& corners, float scale);
+
+// 四个角各有圆角的矩形，inset 是往里收多少
+void FillBox(ID2D1Factory* factory, ID2D1RenderTarget* rt, const D2D1_RECT_F& rc, const suzu::render::Corners& corners, ID2D1Brush* brush);
+void StrokeBox(ID2D1Factory* factory, ID2D1RenderTarget* rt, const D2D1_RECT_F& rc, const suzu::render::Corners& corners, float inset,
+               ID2D1Brush* brush, float width);
 
 // 把之后的绘制裁到候选框的圆角矩形里，析构时恢复
 class PanelClip {
  public:
-  PanelClip(ID2D1Factory* factory, ID2D1RenderTarget* rt, float w, float h, float radius);
+  PanelClip(ID2D1Factory* factory, ID2D1RenderTarget* rt, float w, float h, const suzu::render::Corners& corners);
   ~PanelClip();
   PanelClip(const PanelClip&) = delete;
   PanelClip& operator=(const PanelClip&) = delete;
@@ -210,7 +223,7 @@ class PanelClip {
  private:
   ID2D1RenderTarget* rt_ = nullptr;
   ID2D1Layer* layer_ = nullptr;
-  ID2D1RoundedRectangleGeometry* geometry_ = nullptr;
+  ID2D1Geometry* geometry_ = nullptr;
 };
 
 }  // namespace suzu::win::tip

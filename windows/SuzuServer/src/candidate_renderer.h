@@ -13,6 +13,7 @@
 #include <suzu/win/protocol/render.h>
 
 #include <chrono>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -126,10 +127,17 @@ class CandidateRenderer {
   void HandInk(int full_w, int full_h);
   suzu::render::Rgba TextColor(const suzu::render::DrawCommand& cmd, Look look) const;
   bool OwnDisabledPager(const suzu::render::DrawCommand& cmd) const;
-  const TextGlow* GlowOf(const suzu::render::DrawCommand& cmd, Look look) const;
-  // 文字背后的光，与整个窗口一样大的预乘 BGRA；没有发光的文字时为空。借候选窗的位图画，要在 BeginDraw 之前调用
-  std::vector<uint8_t> MakeGlow(Look look, int full_w, int full_h);
-  void DrawGlow(const std::vector<uint8_t>& pixels, int full_w, int full_h);
+  // 这条指令画的是哪种文字、哪个状态；没有样式可用的返回 false
+  bool TextKind(const suzu::render::DrawCommand& cmd, Look look, GlowText& which, bool& active) const;
+  // 与直接写字不同的样式，没有时为空
+  const TextStyle* StyleOf(const suzu::render::DrawCommand& cmd, Look look) const;
+  suzu::render::TextImage FillImageOf(const std::string& name);
+  // 候选框四角，像素
+  suzu::render::Corners PanelCorners() const;
+  // 有样式的文字：投影、发光、描边，和要自己画的字（StyleOf()->Replaces()），与整个窗口一样大的预乘 BGRA；没有时为空。
+  // 借候选窗的位图画，要在 BeginDraw 之前调用
+  std::vector<uint8_t> MakeStyled(Look look, int full_w, int full_h);
+  void DrawStyled(const std::vector<uint8_t>& pixels, int full_w, int full_h);
   // 文字指令的原点到候选框左上角；场景抬起选中框时，里面的文字一起上移
   float TextTop(const suzu::render::DrawCommand& cmd) const;
   void DrawTextCommand(const suzu::render::DrawCommand& cmd, float ox, float oy, suzu::render::Rgba color,
@@ -222,7 +230,9 @@ class CandidateRenderer {
   std::unique_ptr<SceneCanvas> scene_canvas_;
   suzu::render::Palette palette_{};  // 当前候选的配色，已并入场景的
   bool text_dirty_ = true;  // 文字或排版变了，光和交给场景的文字要重做
-  std::vector<uint8_t> glow_;
+  std::vector<uint8_t> styled_;
+  std::map<std::string, FillImage> fill_images_;
+  std::wstring preview_dir_;   // 画预览时图片从这里读，平时为空
   bool ink_ = false;        // 文字由场景画
   bool settling_ = false;   // 换选动画还没到位
   bool reduced_motion_ = false;  // 只显示静止画面，预览不受影响

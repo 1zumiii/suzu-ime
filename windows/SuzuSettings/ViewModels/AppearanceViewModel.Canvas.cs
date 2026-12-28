@@ -31,7 +31,8 @@ public sealed partial class AppearanceViewModel
             case CanvasElement.Card or CanvasElement.Text: ItemActive = false; break;
             case CanvasElement.Frame: Border = BorderKind.Image; break;
             case CanvasElement.Base:   // 先看正在用的
-                Border = BorderInUse == BorderKind.Solid || (oldValue == CanvasElement.Frame && HasBoard(SceneDocument.Base)) ? BorderKind.Solid : BorderKind.Line;
+                Border = BorderInUse == BorderKind.Solid || (oldValue == CanvasElement.Frame && HasBoard(SceneDocument.Base)) ? BorderKind.Solid
+                    : BorderInUse == BorderKind.None ? BorderKind.None : BorderKind.Line;
                 break;
         }
         NotifySelection();
@@ -43,6 +44,7 @@ public sealed partial class AppearanceViewModel
 
     public void Select(CanvasTarget target)
     {
+        PickParts(Array.Empty<ScenePartId>());
         if (target == Selected) return;
         NoteLight(null);
         bool samePage = target.Element == SelectedElement;

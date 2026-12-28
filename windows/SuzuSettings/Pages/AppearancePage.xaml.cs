@@ -231,6 +231,15 @@ public sealed partial class AppearancePage : Page
         }, "导出失败");
     }
 
+    private async void ExportAnimation_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || WindowPickerService.Shared is not { } pickers) return;
+        await RunUiActionAsync(vm, async () =>
+        {
+            if (await pickers.PickAnimationSaveFileAsync(vm.DefaultGallerySaveName?.Invoke() ?? "Suzu 主题") is string path) await vm.ExportAnimationAsync(path);
+        }, "导出失败");
+    }
+
     private async void RestoreTheme_Click(object sender, RoutedEventArgs e)
     {
         if (ViewModel is not { } vm) return;

@@ -36,13 +36,14 @@ public sealed class ColorSwatchButton : UserControl
     };
     private readonly ColorPicker _picker = new()
     {
-        // 颜色都可以带透明度（与 Mac 的 #RRGGBBAA 相同），阴影颜色尤其需要
+        // 与 Mac 的 #RRGGBBAA 相同；透明度另有滑块或用不上的，见 Opaque
         IsAlphaEnabled = true,
         IsAlphaTextInputVisible = true,
         IsMoreButtonVisible = false,
         IsColorSliderVisible = true,
         IsHexInputVisible = true,
     };
+    private readonly TextBlock _heading = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _reset;
     private bool _syncing;
 
@@ -53,7 +54,16 @@ public sealed class ColorSwatchButton : UserControl
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         content.Children.Add(_swatch);
         content.Children.Add(_hexText);
-        var flyout = new Flyout { Content = _picker, Placement = FlyoutPlacementMode.Bottom };
+        var grip = new FontIcon { Glyph = "\uE76F", FontSize = 14, HorizontalAlignment = HorizontalAlignment.Right };
+        var head = new Grid { MinHeight = 28, Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        head.Children.Add(_heading);
+        head.Children.Add(grip);
+        ToolTipService.SetToolTip(head, "拖动可移开");
+        var box = new StackPanel { Spacing = 6 };
+        box.Children.Add(head);
+        box.Children.Add(_picker);
+        var flyout = new Flyout { Content = box, Placement = FlyoutPlacementMode.Bottom };
+        _ = new FlyoutDrag(flyout, head);
         flyout.Opening += (_, _) =>
         {
             _syncing = true;
@@ -63,7 +73,8 @@ public sealed class ColorSwatchButton : UserControl
         _picker.ColorChanged += (_, e) =>
         {
             if (_syncing) return;
-            ColorPicked?.Invoke(this, UiConverters.ColorToHex(e.NewColor));
+            string hex = UiConverters.ColorToHex(e.NewColor);
+            ColorPicked?.Invoke(this, Opaque ? hex[..7] : hex);
         };
         var button = new Button
         {
@@ -116,6 +127,13 @@ public sealed class ColorSwatchButton : UserControl
         set => SetValue(HexProperty, value);
     }
 
+    /// <summary>只选颜色，不带透明度。</summary>
+    public bool Opaque
+    {
+        get => !_picker.IsAlphaEnabled;
+        set => _picker.IsAlphaEnabled = _picker.IsAlphaTextInputVisible = !value;
+    }
+
     /// <summary>没有单独设，用的是别处的值。</summary>
     public bool Following
     {
@@ -145,7 +163,7 @@ public sealed class ColorSwatchButton : UserControl
 
     private void Refresh()
     {
-        _title.Text = Title;
+        _title.Text = _heading.Text = Title;
         _swatch.Background = UiConverters.HexBrush(Hex);
         _hexText.Text = Following ? "跟随" : Hex;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, Title);

@@ -7,6 +7,8 @@ namespace SuzuSettings.Views;
 /// <summary>一个图层的右键菜单，图层列表和画布共用。没有能做的事时为空。</summary>
 public static class LayerMenu
 {
+    private const string DeleteKey = "Backspace";
+
     public static MenuFlyout? Create(AppearanceViewModel vm, CanvasTarget target)
     {
         if (!vm.CanChangeTheme || vm.Structure.FirstOrDefault(i => i.Target == target) is not { } item) return null;
@@ -16,6 +18,14 @@ public static class LayerMenu
             var entry = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph }, KeyboardAcceleratorTextOverride = keys, IsEnabled = enabled };
             entry.Click += (_, _) => run();
             menu.Items.Add(entry);
+        }
+        if (vm.SelectedParts is { Count: > 1 } parts && parts.Contains(target.Part))
+        {
+            bool hidden = vm.Structure.Where(i => parts.Contains(i.Part)).All(i => !i.Shown);
+            Add(hidden ? "显示" : "隐藏", hidden ? "\uE7B3" : "\uED1A", () => vm.ShowSelectedParts(hidden));
+            menu.Items.Add(new MenuFlyoutSeparator());
+            Add($"删除 {parts.Count} 个图层", "\uE74D", vm.DeletePart, DeleteKey);
+            return menu;
         }
         if (item.CanHide) Add(item.Shown ? "隐藏" : "显示", item.Shown ? "\uED1A" : "\uE7B3", item.Toggle);
         if (target.Element == CanvasElement.ScenePart)
@@ -33,7 +43,7 @@ public static class LayerMenu
             }
             Add("复制", "\uE8C8", vm.DuplicatePart, "Ctrl+D");
             menu.Items.Add(new MenuFlyoutSeparator());
-            Add("删除", "\uE74D", vm.DeletePart, "Delete");
+            Add("删除", "\uE74D", vm.DeletePart, DeleteKey);
         }
         return menu.Items.Count > 0 ? menu : null;
     }

@@ -51,6 +51,10 @@ Value EffectsOf(const Value* slot, const Value* material);
 // 只需增删一个键的几种，移除对每一种都管用
 bool SetPlainEffect(Value& slot, Value& material, std::string_view name, bool on);
 // 操作带 keep 且已经有这一项时，调到 0 也留着
+Value ShadowView(const Value* slot);
+bool SetOwnShadow(Value& slot, bool on);
+bool SetShadowNumber(Value& slot, std::string_view key, double value);
+bool SetShadowColor(Value& slot, std::string_view color);
 bool Keeps(const Value& op, const Value& target, std::string_view key);
 bool SetLit(Value& target, bool on);
 bool SetTexture(Value& material, std::string_view shape);
