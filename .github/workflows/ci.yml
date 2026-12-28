@@ -15,18 +15,12 @@ jobs:
     name: 构建 core 并跑不需要模型的测试（Linux）
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      IME_DEPS: ${{ github.workspace }}/ime-deps
     steps:
       - uses: actions/checkout@v4
         # Android 的子模块与 CI 无关，不取
 
       - name: 安装构建工具
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
-
-      # 第三方源码的版本与 core/README.md 一致：llama.cpp 固定在 b11632
-      - name: 取 llama.cpp 源码
-        run: git clone --depth 1 --branch b11632 https://github.com/ggml-org/llama.cpp.git "$IME_DEPS/llama.cpp"
 
       - name: 配置
         run: cmake -G Ninja -S core -B core/build -DSUZU_BUILD_TOOLS=ON
@@ -37,7 +31,7 @@ jobs:
 
       - name: 业务层、方案工具、管线运行器、客户端与渲染核心的单测（不需要模型）
         run: |
-          for t in logic addons pipeline client; do
+          for t in infer logic addons pipeline client; do
             cmake -G Ninja -S "core/$t/tests" -B "tmp/$t-build" || exit 1
             cmake --build "tmp/$t-build" || exit 1
             ctest --test-dir "tmp/$t-build" --output-on-failure || exit 1

@@ -2,12 +2,12 @@
 #
 # 产物 suzu_input_core 是一个动态库（macOS 上为 libsuzu_input_core.dylib），里面有：
 #   - C ABI 的实现（src/）
-#   - 进程内推理核心 core/runtime（静态链入，含 llama.cpp）
+#   - 进程内推理核心 core/runtime（静态链入，含自研推理引擎）
 #   - 新输入引擎的接入层（src/hollow/），桌面客户端只用它
 #
 # Android 不用这个动态库：它在 android/trime 里直接编译 src/mobile/ 与所需的源文件，推理在另一个进程。
 #
-# 依赖位置与 core/ 相同：环境变量 IME_DEPS，其次 ~/Dev/ime-deps。
+# 不需要第三方源码。
 #
 # 可以单独构建，也可以被前端工程（macos/）用 add_subdirectory 引入。
 cmake_minimum_required(VERSION 3.20)
@@ -346,12 +346,6 @@ if(SUZU_INPUT_CORE_TESTS)
   set_tests_properties(suzu_breaker_engine_test PROPERTIES SKIP_RETURN_CODE 77)
 
   if(NOT WIN32)
-    if(APPLE AND SUZU_ARM_Q8_R8 AND GGML_CPU_REPACK)
-      add_executable(suzu_q8_r8_test tests/q8_r8_test.cpp)
-      target_link_libraries(suzu_q8_r8_test PRIVATE ggml)
-      add_test(NAME suzu_q8_r8_test COMMAND suzu_q8_r8_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch")
-    endif()
-
     # 崩溃熔断的故障注入：经过 C ABI，在子进程里制造段错误、被杀与计划内退出
     add_executable(suzu_breaker_crash_test tests/breaker_crash_test.c)
     suzu_utf8_codepage(suzu_breaker_crash_test)
@@ -369,7 +363,7 @@ if(SUZU_INPUT_CORE_TESTS)
     add_executable(suzu_score_admission_test
       tests/score_admission_test.cpp "${SUZU_REPO_ROOT}/core/runtime/engine.cpp")
     target_compile_definitions(suzu_score_admission_test PRIVATE
-      SUZU_TEST_SCORE_ADMISSION=1 SUZU_REPACK_DEFAULT=$<BOOL:${SUZU_REPACK}>)
+      SUZU_TEST_SCORE_ADMISSION=1)
     target_link_libraries(suzu_score_admission_test PRIVATE suzu_runtime)
     add_test(NAME suzu_score_admission_test COMMAND suzu_score_admission_test)
     set_tests_properties(suzu_score_admission_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 45)

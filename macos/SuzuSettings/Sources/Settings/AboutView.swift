@@ -57,7 +57,7 @@ struct AboutView: View {
             } header: {
                 Text("作者与许可")
             } footer: {
-                Text("感谢 Rime、llama.cpp 与雾凇拼音等开源项目。")
+                Text("感谢 Rime 与雾凇拼音等开源项目。")
             }
         }
     }

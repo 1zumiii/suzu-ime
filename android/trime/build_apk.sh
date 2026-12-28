@@ -4,8 +4,8 @@
 #   （均由 core/ 构建）→ Gradle → 签名。客户端与输入引擎都编进 libsuzu_jni.so，由 Gradle 的 CMake 一并编译
 # 用法：android/trime/build_apk.sh [输出.apk]
 # 前提：JDK 17（brew install openjdk@17）、Android SDK（Gradle 会自动装平台）、NDK r28c（Trime 与推理部分共用）、
-#       CMake 3.31.6 的官方预编译包、llama.cpp 源码（见 core/README.md）、签名密钥（见 sign_apk.sh）。
-# 路径都可以用环境变量覆盖：工作目录 WORK 默认是仓库旁边的 rime-android-port/；CMake 与第三方源码在 IME_DEPS（默认 ~/Dev/ime-deps）；NDK 在 Android SDK 的 ndk/28.2.13676358；推理部分的 CMake 构建目录 HOST_BUILD 默认是 WORK 下的 build_host（见第 2 步）。
+#       CMake 3.31.6 的官方预编译包、签名密钥（见 sign_apk.sh）。
+# 路径都可以用环境变量覆盖：工作目录 WORK 默认是仓库旁边的 rime-android-port/；CMake 在 IME_DEPS（默认 ~/Dev/ime-deps）；NDK 在 Android SDK 的 ndk/28.2.13676358；推理部分的 CMake 构建目录 HOST_BUILD 默认是 WORK 下的 build_host（见第 2 步）。
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -48,7 +48,6 @@ python3 -I "$SRC/gen_assets.py" --rime-suzu "$RS" --assets "$SRC/app/src/main/as
   --sources "suzu-ime $REV" "rime-suzu $RS_REV"
 
 # 2. 守护进程与应用内推理服务（由 core/ 交叉编译；客户端已并进 libsuzu_jni.so，不构建 rime_llm_client）
-DEPS="${DEPS:-$IME_DEPS}"     # llama.cpp 源码所在目录（布局见 core/README.md）
 # 构建目录默认是 $W/build_host。CMake 缓存记着源码目录，同一父目录下的另一个 git worktree 也会用到这个工作目录，
 # 缓存属于别的工作树时 CMake 会拒绝配置，所以改用带源码路径散列的构建目录。可用 HOST_BUILD 指定
 if [[ -z "${HOST_BUILD:-}" ]]; then
@@ -61,7 +60,7 @@ if [[ -z "${HOST_BUILD:-}" ]]; then
 fi
 cmake -S "$REPO/core" -B "$HOST_BUILD" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DCMAKE_BUILD_TYPE=Release \
-  -DSUZU_ANDROID_ARM_ARCH="$ARM_ARCH" -DSUZU_DEPS_ROOT="$DEPS" -DSUZU_BUILD_DAEMON=ON >/dev/null
+  -DSUZU_ANDROID_ARM_ARCH="$ARM_ARCH" -DSUZU_BUILD_DAEMON=ON >/dev/null
 cmake --build "$HOST_BUILD" --target suzud suzu_ai_service -j8
 JL="$SRC/app/src/main/jniLibs/arm64-v8a"; mkdir -p "$JL"
 # 旧版本残留不能打进包里：librime_llm.so 已并进 libsuzu_jni.so，librimellmd.so、librimellm_service.so 是改名前的产物

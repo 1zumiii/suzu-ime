@@ -42,7 +42,7 @@ public sealed partial class StatusViewModel
             {
                 var (fields, all) = await _service.LoadSettingsAsync();
                 if (all.Count == 0) throw new IOException("读不到当前设置，请确认输入法服务正在运行");
-                // 核心也返回别的平台才有的字段；只导出本机有、不跟设备走的（GPU 加速不导出）
+                // 核心也返回别的平台才有的字段；只导出本机有、不跟设备走的
                 var shared = fields.Where(f => !f.Device).Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
                 var values = all.Where(kv => shared.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
                 AppearanceSettings? appearance = await _service.ReadAppearanceAsync();

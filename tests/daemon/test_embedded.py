@@ -71,7 +71,7 @@ try:
     proc = subprocess.Popen(
         [binp, "--model", model, "--student-vocab", vocab, "--rime-dir", rime, "--log-dir", d, "--port", str(PORT),
          "--threads", "2", "--idle-sec", "0", "--n-seq-max", "10", "--budget-ms", "500", "--sync-budget-ms", "500",
-         "--gen-beam", "10", "--repack", "--restarts", "3", "--last-exit", "LOW_MEMORY"],
+         "--gen-beam", "10", "--restarts", "3", "--last-exit", "LOW_MEMORY"],
         stdout=open(os.path.join(d, "out.txt"), "w"), stderr=subprocess.STDOUT)
     time.sleep(1.5)
     check("port busy -> keeps running", proc.poll() is None, f"exit {proc.poll()}")
@@ -113,7 +113,7 @@ try:
 
     check("typo: lexicon ready", wait_for(lambda: typo() != ["N", "no_lexicon"], 10))
     r = typo()
-    check("typo: adjacent key with repack", r == ["Y", "今天", "2", "-"], str(r))
+    check("typo: adjacent key", r == ["Y", "今天", "2", "-"], str(r))
     check("typo: no applicable path", rpc(s, ["Y", "60", "2", "1", "7", "7", "", "J"]) == ["Y"])
     check("typo: release", rpc(s, ["C", "drop_typo", "1"]) == ["OK"])
     check("typo: reload", typo() == r)

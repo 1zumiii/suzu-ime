@@ -25,7 +25,6 @@
 #include "lexicon/lexicon.h"
 #include "lexicon/lexicon_typo.h"
 #include "model/fused_model.h"
-#include "model/gpu_backend.h"
 #include "model/suzu_model.h"
 #include "runtime/clock.h"
 #include "runtime/result_cache.h"
@@ -158,7 +157,6 @@ struct EngineConfig {
     // 128 字上文会崩，96 + 候选 32 字正好用满。超过 kContextCharsMax 的按上限算
     int context_chars = kContextCharsMax;
     int max_candidates = 16;
-    bool repack = false;
     int poll = 0;                      // 常驻线程池做完一批后自旋等待的程度（0~100）
     int idle_unload_sec = 0;           // 0 = 不自动卸载
     std::string lexicon_dir;           // 候选生成的词典目录（雾凇的 cn_dicts）；空 = 不生成
@@ -176,20 +174,7 @@ struct EngineConfig {
     // 两个模型怎么算：0 依次（各用全部线程），1 同时（线程对半分，总线程数不变），2 同时（各用全部线程）。
     // M1 Pro 实测（ime Pleroma 探针）：1 比 0 的 P50 低约 18%、P99 与 CPU 时间也更低；2 线程超订，延迟高一个数量级
     int fusion_schedule = 1;
-    // 硬件加速（ime-188，设置项 suzu_ai/hw_accel）：有可用独显时把模型放到 GPU 上；加载后实测不比 CPU 快就退回 CPU
-    bool hw_accel = false;
 };
-
-// 硬件加速这次加载的结果（状态 JSON 的 hw_accel 字段）
-struct HwAccelState {
-    bool requested = false;   // 设置打开了
-    bool active = false;      // 模型实际在 GPU 上
-    std::string device;       // 选中的显卡
-    std::string reason;       // 没启用的原因：warming_up、gpu_probe 的 reason、gpu_load_failed、slower_than_cpu
-    double warmup_ms = 0, gpu_ms = 0, cpu_ms = 0;
-};
-// GPU 单次解码要低于 CPU 的这个比例才启用（留余量，避免两边差不多时白白占用显卡）
-constexpr double kHwAccelMinGain = 0.9;
 
 // 实际要加载哪些模型（权重为 0 的不算）
 struct ModelPlan {
@@ -336,11 +321,6 @@ private:
     void worker_main();
     void do_load(const EngineConfig & cfg);
     void do_unload(const char * why, bool keep_pool);
-    struct PendingGpuSwap;
-    void start_gpu_warmup(const EngineConfig & cfg, const ModelPlan & plan, const ModelOptions & gpu_mo, uint64_t gen,
-                          const HwAccelState & base_accel);
-    void cancel_and_join_gpu();
-    void apply_pending_gpu(std::unique_ptr<PendingGpuSwap> swap);
     void start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen);
     void run_score(const std::shared_ptr<ScoreJob> & job);
     void run_lattice(const std::shared_ptr<ScoreJob> & job);
@@ -392,9 +372,6 @@ private:
     std::condition_variable cv_;       // 唤醒工作线程
     std::thread worker_;
     std::thread lexicon_thread_;       // 读词典索引（只由工作线程启动；下一次加载前与 shutdown 时回收）
-    std::thread gpu_thread_;           // 后台加载与预热 GPU 模型（CPU 先顶班期间运行；由工作线程启动与回收）
-    std::atomic<bool> gpu_cancel_{false};
-    std::unique_ptr<PendingGpuSwap> pending_gpu_;   // 受 mu_ 保护：后台 GPU 准备好后交给工作线程热切
     bool worker_running_ = false;
     bool stop_ = false;
 
@@ -409,7 +386,7 @@ private:
     bool release_typo_requested_ = false;
     bool typo_wanted_ = false;          // 纠错在用：模型就绪后空闲时预建纠错上下文；release_typo 清掉
     // 预热期：模型刚就绪，到第一次按时拿到结果或做完 kWarmJobs 个任务为止。期间的超时多半是冷启动
-    // （首次分配、GPU 管线按需编译），按 Deferred 上报，不计入机器忙；卡死检测照常
+    // （首次分配等），按 Deferred 上报，不计入机器忙；卡死检测照常
     std::atomic<bool> warm_{false};
     int warm_jobs_ = 0;                 // 预热期内做完的任务，锁内读写
     std::atomic<uint64_t> warm_timeouts_{0};
@@ -442,7 +419,6 @@ private:
     uint64_t weights_gen_ = 0;
     std::string fusion_error_;             // 最近一次加载失败的原因（只含路径与数字）
     std::string fusion_loaded_;            // 已加载的组合描述（JSON 片段）
-    HwAccelState hw_;                      // 最近一次加载的硬件加速结果
     // 词表解耦（ime-172 D2）：纯文本词典索引与按 Vocab::same_as 缓存的模型视图。
     // 换模型但词典文件未变时直接在同一代文本索引上重绑/复用视图，不再整份重读词典；换代时清空视图缓存。
     std::shared_ptr<const Lexicon> lex_base_;

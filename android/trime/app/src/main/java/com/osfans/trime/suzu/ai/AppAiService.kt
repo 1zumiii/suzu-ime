@@ -141,7 +141,7 @@ class AppAiService : Service() {
         return arrayOf(
             "--model", model.path, "--student-vocab", vocab.path,
             *fused.toTypedArray(),
-            "--n-seq-max", "17", "--gen-beam", "10", "--repack",
+            "--n-seq-max", "17", "--gen-beam", "10",
             "--rime-dir", rimeDir, "--log-dir", AiEvents.dir(ctx).path,
             "--port", PortProbe.PORT.toString(), "--idle-sec", "0",
             "--restarts", restarts.toString(), "--last-exit", lastExit,

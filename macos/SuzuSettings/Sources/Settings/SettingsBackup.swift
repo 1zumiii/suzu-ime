@@ -40,7 +40,7 @@ enum SettingsBackup {
     static func export(userDataDir: URL) throws -> Data {
         let values = try SettingsBridge.readValues(userDataDir: userDataDir)
         var settings: [String: Any] = [:]
-        // 核心会返回其他平台的字段，只导出本机构建可设置的字段；跟设备走的（GPU 加速）不导出。
+        // 核心会返回其他平台的字段，只导出本机构建可设置的字段；跟设备走的不导出。
         let known = Set(try SettingsBridge.describeFields().filter { !$0.isDeviceOnly }.map(\.key))
         for (key, value) in values where known.contains(key) {
             switch value {

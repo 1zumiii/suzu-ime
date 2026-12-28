@@ -20,7 +20,7 @@ Suzu for macOS 是基于 macOS 原生输入法框架开发的独立输入法，�
 
 ## 从源码构建
 
-依赖的 llama.cpp 等的准备方法见 [input-core/README.md](../input-core/README.md)。在仓库根目录执行：
+在仓库根目录执行：
 
 ```bash
 cmake -G Ninja -S macos -B tmp/build-macos

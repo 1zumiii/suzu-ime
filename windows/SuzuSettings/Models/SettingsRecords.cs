@@ -106,7 +106,7 @@ public sealed record SettingFieldMeta(
     bool Experimental = false,
     IReadOnlyList<string>? Options = null,
     IReadOnlyList<string>? OptionHelp = null,
-    // 跟设备走的字段（如 GPU 加速）：设置备份与设备同步不带
+    // 跟设备走的字段：设置备份与设备同步不带
     bool Device = false,
     // 快捷键可以清空（不用按键）
     bool Clearable = false,

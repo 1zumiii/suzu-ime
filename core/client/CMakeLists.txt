@@ -1,4 +1,4 @@
-# 守护进程客户端（不依赖 llama.cpp 与 Lua）：连接、计数与各 RPC、宿主上文与选错修正的内存状态、JNI 导出，
+# 守护进程客户端（不依赖推理引擎）：连接、计数与各 RPC、宿主上文与选错修正的内存状态、JNI 导出，
 # 以及 AiBackend 的实现 suzu::client::daemon_backend()。
 # 能被别的工程单独 add_subdirectory（需要先 add_subdirectory(core/logic)，目标 suzu_logic）：
 #   add_subdirectory(core/logic)

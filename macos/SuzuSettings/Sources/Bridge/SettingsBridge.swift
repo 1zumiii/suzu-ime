@@ -71,7 +71,7 @@ struct SettingField: Identifiable, Decodable {
     let options: [String]?
     /// 各选项的说明，设置页按当前选项显示
     let optionHelp: [String]?
-    /// 跟设备走的字段（如 GPU 加速）：设置备份与设备同步不带
+    /// 跟设备走的字段：设置备份与设备同步不带
     let device: Bool?
 
     var id: String { key }

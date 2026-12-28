@@ -107,8 +107,7 @@ object AiDaemonLauncher {
         """
         D=/data/local/tmp/suzu_ai
         mkdir -p ${'$'}D || exit 11
-        # --repack：CPU 权重重排。手机离线回放 5671 条选词，首位只变 3 条，打分快约 45%，常驻内存多约 41 MiB
-        ARGS="--model ${'$'}D/suzu.gguf --student-vocab ${'$'}D/suzu.vocab.txt --n-seq-max 17 --gen-beam 10 --repack"
+        ARGS="--model ${'$'}D/suzu.gguf --student-vocab ${'$'}D/suzu.vocab.txt --n-seq-max 17 --gen-beam 10"
         TAIL="--rime-dir $rimeDir --log-dir ${'$'}D --port 17920 --idle-sec 0"
         ${if (onlyIfRunning) "pidof $DAEMON_NAMES >/dev/null 2>&1 || { echo NOT_RUNNING; exit 0; }" else ""}
         if pidof $DAEMON_NAMES >/dev/null 2>&1; then

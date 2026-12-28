@@ -18,10 +18,10 @@ tests/run_all.sh <core 的构建目录> <suzu.gguf> <suzu.vocab.txt> [--quick]
 
 ## 业务层、方案工具与管线（不需要模型）
 
-四个独立的 CMake 工程，各自用 `ctest` 跑，CI 在 Linux 上也跑：
+五个独立的 CMake 工程，各自用 `ctest` 跑，CI 在 Linux 上也跑：
 
 ```bash
-for t in logic addons pipeline client; do
+for t in infer logic addons pipeline client; do
   cmake -G Ninja -S core/$t/tests -B tmp/$t-build && cmake --build tmp/$t-build && ctest --test-dir tmp/$t-build
 done
 ```
@@ -40,12 +40,13 @@ done
 | `suzu_engine_test idle` | 空闲卸载、内存归还、透明重载 | 是 |
 | `suzu_engine_test race`、`loading`、`reinit`、`toggles`、`exit_wait`、`exit_window` | 卸载与输入交错、加载中输入、引擎销毁后重建、配置反复切换、带着工作线程退出 | 是 |
 | `core/tools/ctx_slots_test.cpp`（`suzu_ctx_test`） | 上文缓存的两个槽：两段上文交替、逐次上屏、第一与第二阶段交替、退格、窗口滑动时实际解码的上文字数，以及分数与从头计算一致 | 是 |
-| `core/tools/score_gen_test.cpp`（`suzu_sg_test`） | 打分与生成共用一次解码：随机构造前缀大量重叠的上文、原生候选与生成词，核对与分别调用 `score`、`generate` 的结果一致。llama.cpp 的结果随同批的其他序列有微小浮动，分数差容许 0.15，束宽边缘近乎同分时展开到的词可能不同，不一致的不超过 1%。另报两种做法送进模型的字数 | 是 |
+| `core/tools/score_gen_test.cpp`（`suzu_sg_test`） | 打分与生成共用一次解码：随机构造前缀大量重叠的上文、原生候选与生成词，核对与分别调用 `score`、`generate` 的结果一致。另报两种做法送进模型的字数 | 是 |
 | `core/tools/parity_cases.cpp`（`suzu_parity_cases`）、`parity/compare.py`、`parity/data/` | 1293 题留出集逐题打分，与所用权重的固定基准对照 | 是 |
 | `parity/ab_compare.sh` | 同一份权重下，改动前后两个构建逐题对照（不在 `run_all.sh` 里，手动运行） | 是 |
 | `daemon/test_daemon.py` | 守护进程：协议、认证、非法输入、时限、并发、换词典与附加词库变化后重读，合并请求 `U` 与分别请求 `Q`、`W` 的应答逐字相同。`--chaos` 做 kill -9、SIGSTOP、删除模型的恢复测试。`--host` 在本机运行，不加则经 adb 测手机上的守护进程 | 是 |
 | `daemon/test_embedded.py` | 应用内推理服务的嵌入入口（`suzu_ai_embedded`，与 Android 的 JNI 入口走同一个 `run_embedded`）：端口被占时等待而不退出、监听成功后才写令牌、认证与打分、`host` 字段为 `app`、没有监督进程、被杀后不自行重启 | 是 |
 | `daemon/test_student.py` | 在手机上另起一个守护进程核对排序与延迟（经 adb） | 是 |
+| `core/infer/tests/` | 推理引擎：各指令集内核与标量参照逐位一致，合批、分叉、截断、取消与逐字解码一致，损坏的 GGUF 与重排缓存 | 否 |
 | `core/logic/tests/` | 业务层：重排、统一排序、个人词对、选词统计、输入事件流、上文接入层、中英混输，以及两项差分对照 | 否 |
 | `core/addons/tests/` | 方案工具的原生实现，逐个工具单测 | 否 |
 | `core/pipeline/tests/` | 管线运行器：惰性拉取、翻页续跑、翻译器插入位置、未启用的过滤器跳过 | 否 |
@@ -68,7 +69,7 @@ done
 
 两种对照只检查打分是否改变，不检查准确率。同一份权重在 macOS 上重复运行、换线程数，结果逐题相同。基准在 macOS（R8 重排）上生成，其他平台的结果与基准有极小的浮点差，由 99.9% 的容差覆盖。
 
-新增模型，或有意改动打分（如改评分规则、升级 llama.cpp）时，重新生成基准，在 `run_all.sh` 的 `parity_base` 里登记 sha256 前缀，并在提交说明里写明原因：
+新增模型，或有意改动打分（如改评分规则、改推理内核）时，重新生成基准，在 `run_all.sh` 的 `parity_base` 里登记 sha256 前缀，并在提交说明里写明原因：
 
 ```bash
 <构建目录>/suzu_parity_cases <模型.gguf> <词表.txt> tests/parity/data/cases.tsv tests/parity/data/res_<模型>.tsv 2

@@ -141,7 +141,7 @@ adb push ./suzu-rime-backup.zip /sdcard/Download/
 
 ### 编译安装包
 
-整套产物（改版 APK、守护进程、推理服务）由 `trime/build_apk.sh` 一次完成。前提：JDK 17、Android NDK r28c（`28.2.13676358`，默认取 Android SDK 的 `ndk/` 目录）、CMake 3.31.6，以及 llama.cpp 源码（布局见 [core/README.md](../core/README.md)）。CMake 和 llama.cpp 源码默认放在 `~/Dev/ime-deps`，可用环境变量 `IME_DEPS` 指定。工作目录默认是仓库旁边的 `rime-android-port/`，可用 `WORK` 指定。推理部分默认按通用指令集 `armv8.2-a+dotprod+fp16` 编译。只装支持 i8mm 的手机时，可用环境变量 `ARM_ARCH` 指定更高的指令集，如骁龙 8 Gen 2 用 `ARM_ARCH=armv8.6-a+dotprod+fp16+i8mm`。没有 i8mm 的芯片运行这种包会直接崩溃。
+整套产物（改版 APK、守护进程、推理服务）由 `trime/build_apk.sh` 一次完成。前提：JDK 17、Android NDK r28c（`28.2.13676358`，默认取 Android SDK 的 `ndk/` 目录）和 CMake 3.31.6。CMake 默认放在 `~/Dev/ime-deps`，可用环境变量 `IME_DEPS` 指定。工作目录默认是仓库旁边的 `rime-android-port/`，可用 `WORK` 指定。推理部分默认按通用指令集 `armv8.2-a+dotprod+fp16` 编译。只装支持 i8mm 的手机时，可用环境变量 `ARM_ARCH` 指定更高的指令集，如骁龙 8 Gen 2 用 `ARM_ARCH=armv8.6-a+dotprod+fp16+i8mm`。没有 i8mm 的芯片运行这种包会直接崩溃。
 
 单独编译守护进程的命令见 [core/README.md](../core/README.md) 的 Android 一节。交叉编译 `core/` 时只构建 `suzud` 与 `suzu_ai_service`。客户端随 Gradle 的 CMake 编进 `libsuzu_jni.so`，不需要预先解出 `libsuzu_jni.so`。
 

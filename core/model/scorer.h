@@ -22,19 +22,16 @@ struct ModelOptions {
     int gen_beam = 0;            // 候选生成每层最多展开的节点数（0 = 不生成）；序列池按 2 倍预留
     int context_slots = 2;       // 缓存几条上文
     int candidate_max_chars = 12;
-    bool repack = false;         // CPU 权重重排，macOS 的 R8 内核优先使用只读文件映射
     // 以下用于对照测量，正常使用保持默认
     bool share_prefix = true;    // false = 每个候选单独解码（旧核心的做法）
     bool incremental = true;     // false = 上文每次从头解码
     bool kv_unified = true;      // KV 缓存在各序列间共享存储（序列复制只是打标记，不搬数据）
-    bool persistent_threads = true;   // 常驻线程池；false = llama.cpp 默认，每次解码临时建线程再销毁
+    bool persistent_threads = true;   // 常驻线程池；false = 每次解码临时建线程再销毁
     int poll = 0;                // 常驻线程池做完一批后自旋等待的程度（0~100）。0 = 立即睡眠：省电，实测延迟不变
     int small_batch_threads = 4;      // 小批量使用的线程数（<= 0 或 >= n_threads 时不切换，始终用 n_threads）
     int small_batch_max_tokens = 4;   // 单次解码 token 数不超过此阈值时切到 small_batch_threads
     int prefix_pool = 0;              // 词图前文池条数（<= 0 用默认 kPrefixPool；纠错上下文可收紧）
     int compact_prefix_max = 0;       // > 0 时按该前文上限推导 unified KV 与 batch 大小（用于纠错独立上下文）
-    bool use_gpu = false;             // 硬件加速（ime-188）：权重与计算放到 gpu_probe() 选中的独显上；没有可用独显时加载失败
-    const std::atomic<bool> * cancel = nullptr;   // 后台加载/预热时的取消标志：非空且为 true 时尽早中止 warmup 与测速
 };
 
 // 一次操作的计时与计数（只含数字）
@@ -85,6 +82,13 @@ public:
                               DecodeStats * st) = 0;
     virtual void reset() = 0;
     virtual void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) = 0;
+};
+
+class Monad {
+public:
+    virtual ~Monad() = default;
+    virtual void refine(const TokenSeq & ctx, const std::vector<TokenSeq> & cands,
+                        std::vector<double> & scores) = 0;
 };
 
 }  // namespace suzu

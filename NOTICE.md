@@ -14,7 +14,7 @@
 
 ## 推理引擎
 
-推理使用 [llama.cpp](https://github.com/ggml-org/llama.cpp)（MIT），以静态链接方式编入桌面端的输入核心（macOS 的 `libsuzu_input_core.dylib`、Windows 的 `rime_llm.dll`）、Android 的守护进程与应用内推理服务。
+推理引擎 `core/infer/native/` 为 Suzu 自研，编入三端。其中 AVX2 与 ARM 内核改编自 [ik_llama.cpp](https://github.com/ikawrakow/ik_llama.cpp)（MIT），激活值量化规则与 [ggml](https://github.com/ggml-org/ggml)（MIT）的 Q8_0 相同，许可证见 `core/infer/native/LICENSE.ggml`。指数函数的多项式来自 [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines)（MIT）。
 
 ## 设备同步
 

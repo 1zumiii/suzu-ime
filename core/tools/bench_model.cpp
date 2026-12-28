@@ -5,8 +5,7 @@
 //   --no-incremental   上文每次从头解码
 //   --no-unified       KV 不共享存储
 //   --slots N          上文缓存条数（默认 2）
-//   --repack           打开 CPU 权重重排
-//   --no-pool          不用常驻线程池（llama.cpp 默认：每次解码临时建线程）
+//   --no-pool          不用常驻线程池（每次解码临时建线程）
 //   --poll N           常驻线程池的自旋程度 0~100（默认 0）
 //   --mode cold|warm   cold：每题上文都是新的（现场解码上文）；warm：先 prepare 再打分，只计打分（默认 cold）
 //   --repeat R         整套重复 R 轮（默认 1），报每轮的分位数
@@ -26,7 +25,6 @@
 #include <thread>
 #include <vector>
 
-#include "llama.h"
 #include "model/suzu_model.h"
 
 namespace {
@@ -84,7 +82,6 @@ int main(int argc, char ** argv) {
         else if (a == "--no-incremental") opt.incremental = false;
         else if (a == "--no-unified") opt.kv_unified = false;
         else if (a == "--slots") opt.context_slots = atoi(next());
-        else if (a == "--repack") opt.repack = true;
         else if (a == "--no-pool") opt.persistent_threads = false;
         else if (a == "--poll") opt.poll = atoi(next());
         else if (a == "--mode") mode = next();
@@ -94,9 +91,6 @@ int main(int argc, char ** argv) {
         else if (a == "--max-cands") opt.max_candidates = atoi(next());
         else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 64; }
     }
-    llama_log_set([](ggml_log_level lvl, const char * text, void *) {
-        if (lvl == GGML_LOG_LEVEL_ERROR) fputs(text, stderr);
-    }, nullptr);
 
     std::string err;
     auto t0 = std::chrono::steady_clock::now();

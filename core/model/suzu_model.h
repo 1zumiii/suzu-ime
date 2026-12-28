@@ -1,4 +1,4 @@
-// Suzu 模型的推理层：封装 llama.cpp，提供“上文预解码”和“候选打分”两个操作。
+// Suzu 模型的推理层：在推理后端（infer/）之上提供“上文预解码”和“候选打分”两个操作。
 //
 // 这一层是单线程的、不加锁：同一时刻只能有一个调用者（由 runtime/ 的工作线程独占）。
 // 上下层分工：本层只关心算得对、算得省；什么时候算、等多久、算不完怎么办，由 runtime/ 决定。
@@ -21,13 +21,9 @@
 #include <string>
 #include <vector>
 
+#include "infer/infer.h"
 #include "model/scorer.h"
 #include "model/vocab.h"
-
-struct llama_model;
-struct llama_context;
-struct llama_batch;
-struct ggml_threadpool;
 
 namespace suzu {
 
@@ -35,9 +31,8 @@ class SuzuModel : public Scorer {
 public:
     // 加载模型与词表。失败返回空指针，err 里写原因（只含路径与数字）。
     static std::unique_ptr<SuzuModel> load(const ModelOptions & opt, std::string * err);
-    // 共享只读模型权重与词表，按 opt 新建独立的 llama_context（供纠错等串行路径复用权重与线程池）
+    // 共享只读模型权重与词表，按 opt 新建独立的解码会话（供纠错等串行路径复用权重与线程池）
     std::unique_ptr<SuzuModel> clone_context(const ModelOptions & opt, bool share_threadpool, std::string * err) const;
-    ~SuzuModel() override;
 
     struct ContextLayout {
         int slots = 0;
@@ -54,12 +49,6 @@ public:
     const ModelOptions & options() const override { return opt_; }
     int n_ctx_train() const override { return n_ctx_train_; }
     const ModelIdentity & identity() const override { return identity_; }
-
-    // 硬件加速（ime-188）：权重放在 GPU 上；加载时预热用了多久（毫秒）
-    bool on_gpu() const { return on_gpu_; }
-    double warmup_ms() const { return warmup_ms_; }
-    // 测速：几种小批次单次解码耗时的中位数（毫秒），解码失败返回 -1；会清空 KV。只在加载阶段、没有别的请求时调用
-    double measure_decode_ms();
 
     // 按当前批次 token 数选择本次解码的线程数（不超过线程池上限 opt.n_threads）
     static int select_threads(const ModelOptions & opt, int n_tokens);
@@ -96,7 +85,7 @@ public:
     // 丢弃全部缓存的上文
     void reset() override;
 
-    // 取消与进展：解码过程中 llama.cpp 每算完一个计算图节点回调一次，回调里给 beats 加一（进展心跳），
+    // 取消与进展：解码途中不断给 beats 加一（进展心跳），
     // flag 为 true 时中止本次解码（本次打分或生成以失败返回）。两个指针都可为空，须比本对象活得久
     void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) override;
 
@@ -117,8 +106,17 @@ private:
         int seq = 0;
         TokenSeq tokens;
         std::vector<float> logits;   // 上文末位的 logits
+        float peak = 0;              // 与 logits 配套的归一化项，见 infer::Row
+        double lse = 0;
         uint64_t last_use = 0;
         bool valid = false;
+
+        void keep(const infer::Row & r, int n_vocab) {
+            logits.assign(r.logits, r.logits + n_vocab);
+            peak = r.peak;
+            lse = r.lse;
+        }
+        infer::Row row() const { return {logits.data(), peak, lse}; }
     };
 
     int ensure_context(const TokenSeq & ctx, DecodeStats * st);   // 返回槽位下标，失败 -1
@@ -135,25 +133,16 @@ private:
     int seq_pool() const { return std::max(2, opt_.max_candidates) + 2 * opt_.gen_beam + kLatticeSeqs; }
     int acquire_seq();
     void release_seq(int seq);
-    int decode_batch(const llama_batch & batch);
+    int decode_batch(const infer::Batch & batch);
     bool init_context(const SuzuModel * thread_parent, std::string * err);
-    bool warmup(const ContextLayout & layout);   // 失败（解码出错、结果异常）返回 false
 
     ModelOptions opt_;
-    bool on_gpu_ = false;
-    double warmup_ms_ = 0;
     Vocab vocab_;
-    std::shared_ptr<llama_model> weights_;
-    llama_model * model_ = nullptr;
-    llama_context * ctx_ = nullptr;
-    std::shared_ptr<ggml_threadpool> pool_;
-    // ggml 线程池的工作线程（仅 Apple，类型为 pthread_t）。每次解码时临时把它们提到调用线程的 QoS
-    std::vector<void *> pool_threads_;
-    int active_threads_ = 0;
+    std::shared_ptr<infer::Weights> weights_;
+    std::unique_ptr<infer::Session> ctx_;   // 先于权重释放
     int n_vocab_ = 0;
     int n_ctx_train_ = 0;
     const std::atomic<bool> * abort_flag_ = nullptr;
-    std::atomic<uint64_t> * beats_ = nullptr;
     std::vector<ContextSlot> slots_;
     std::vector<int> free_seqs_;
     uint64_t tick_ = 0;

@@ -10,7 +10,8 @@
 
 | 目录 | 职责 | 线程 |
 |---|---|---|
-| `model/` | Suzu 推理：字符词表（`vocab`）、候选前缀树（`prefix_tree`）、llama.cpp 封装与上文缓存（`suzu_model`） | 单线程，无锁 |
+| `infer/` | 推理引擎：接口 `infer.h`，自研实现 `native/`，只支持 Suzu 的两代模型 | 单个调用方，内部线程池 |
+| `model/` | Suzu 推理：字符词表（`vocab`）、候选前缀树（`prefix_tree`）、上文缓存与打分（`suzu_model`） | 单线程，无锁 |
 | `lexicon/` | 候选生成用的词典索引与拼音切分：直接读 `cn_dicts/` 里的 `8105.dict.yaml`、`base.dict.yaml`、`ext.dict.yaml`，以及附加词库和用户导入的词库 | 加载后只读，可多线程查询 |
 | `runtime/` | 调度：独占模型的工作线程与带时限的请求（`engine`）、结果缓存、统计、只含数字的日志 | 一个工作线程 |
 | `logic/` | 业务层：重排、统一排序、个人词对、最近使用、输入记录、上文接入层 | 调用方线程 |
@@ -65,20 +66,13 @@
 | `n_threads`、`small_batch_threads` | 推理线程数，默认按 CPU 拓扑取大核数（桌面 2 到 6，移动端少一个） |
 | `max_candidates` | 每组打分的候选上限，默认 16 |
 | `idle_unload_sec` | 空闲多少秒后卸载模型，0 为不卸载（默认） |
-| `repack` | llama.cpp 的 CPU 权重重排 |
 | `lexicon_dir` | 候选生成的词典目录（雾凇的 `cn_dicts`），空为不生成。换目录只重读词典索引，不重载模型，切换期间候选生成返回 `no_lexicon`。再次设成同一个目录时，核对词典文件（含旁边 `suzu_addons/` 里按 `enabled.txt` 启用的附加词库，不含 `.ref.yaml` 原稿）的清单、大小与修改时间，有变化才重读。词典索引在模型就绪后由单独的线程加载，打分不必等它。主机上 36.7 万词约 0.5 秒，常驻内存约多 17 MB |
 | `gen_beam` | 候选生成每层最多展开的节点数（两字词即展开的首字数）；0 为不生成。序列池按它的 2 倍预留 |
 | `share_decode` | `score_gen` 的打分与生成共用一次解码，默认开 |
 
 ## 构建
 
-依赖 llama.cpp 源码，固定在标签 b11632。默认位置按顺序查找：环境变量 `IME_DEPS`、`~/Dev/ime-deps`。可用 `-DSUZU_DEPS_ROOT=` 整体指定，或用 `-DSUZU_LLAMA_DIR=` 单独指定：
-
-```bash
-git clone --depth 1 --branch b11632 https://github.com/ggml-org/llama.cpp.git ~/Dev/ime-deps/llama.cpp
-```
-
-Suzu 自研的差分注意力模型（Pleroma 系列）需要改过的 GPT-2 计算图。构建时用 `third_party/llama.cpp/gpt2.cpp` 替换 llama.cpp 的 `src/models/gpt2.cpp`，依赖目录本身不改动；标准 GPT-2 模型的结果不受影响。该文件基于 b11632，llama.cpp 换成其他版本时配置会报错。
+不需要第三方源码。
 
 CMake 选项：
 
@@ -86,8 +80,6 @@ CMake 选项：
 |---|---|---|
 | `SUZU_BUILD_DAEMON` | Linux 与 Android 上 ON | 守护进程 `suzud`、应用内推理服务与客户端静态库 `suzu_client` |
 | `SUZU_BUILD_TOOLS` | OFF | 基准与对照工具，以及端到端测试 `suzu_engine_test` |
-| `SUZU_REPACK` | macOS、Android、Windows 上 ON，其余平台 OFF | 设置推理引擎的 CPU 权重重排默认值 |
-| `SUZU_ARM_Q8_R8` | macOS 与 Android 上 ON，其余平台 OFF | 启用重排时，ARM 构建可用八列内核计算 Q8_0 矩阵乘，重排结果经本地文件映射缓存 |
 | `SUZU_TEST_HOOKS` | OFF | 测量用：按环境变量 `SUZU_SLOWDOWN` 的倍数拉长每次解码，发布构建不要打开 |
 
 桌面端不单独构建本目录：`input-core` 用 `add_subdirectory` 引入，只取静态库，见 [input-core/README.md](../input-core/README.md)。
@@ -100,21 +92,17 @@ cmake --build core/build
 tests/run_all.sh core/build <suzu.gguf> <suzu.vocab.txt>
 ```
 
-不需要模型的单测分在 `logic/tests`、`addons/tests`、`pipeline/tests`、`client/tests` 四个独立的 CMake 工程里，用法见 [tests/README.md](../tests/README.md)。
+不需要模型的单测分在 `infer/tests`、`logic/tests`、`addons/tests`、`pipeline/tests`、`client/tests` 五个独立的 CMake 工程里，用法见 [tests/README.md](../tests/README.md)。
 
 macOS 上的指令集基线固定为 M1（`armv8.4-a+dotprod+fp16`），不用 `-mcpu=native`，这样在新芯片上编出的库也能在 M1 上运行。在 M1 Pro 上与 `-mcpu=native` 对比，延迟没有差别。
 
 macOS 首次加载模型时，会将 R8 重排后的权重写入 `~/Library/Caches/izumiii.suzu.inputmethod.Suzu/r8-v1/`，并以只读方式映射到内存。PG200 和 Sophia 两个模型的缓存共占用约 95 MiB 磁盘空间。缓存只包含重排后的模型权重和校验值，不包含输入内容。删除缓存不会影响原始 GGUF 文件，下次加载时会自动重建。缓存不可用时，推理核心会在内存中重排权重。
 
-沿用旧构建目录时，CMake 会保留原有设置。可用 `-DSUZU_REPACK=ON` 开启重排，或用 `-DSUZU_REPACK=OFF` 关闭重排。如需保留重排并改用 llama.cpp 原有内核，设置 `-DSUZU_REPACK=ON -DSUZU_ARM_Q8_R8=OFF`。
-
 ### Windows
 
-Windows 上的推理核心用 clang-cl 编译，仍使用 MSVC 的头文件、运行库与链接器。用 MSVC（cl.exe）编出的 ggml CPU 内核约慢一倍：Ryzen 7 9700X 上 PG100 每题 10 个候选、6 线程打分的 P50 为 7.3 ms，clang-cl 为 3.8 ms，逐题打分首选一致。CMake 检测到 cl.exe 时会给出警告。构建步骤见 [windows/Installer/README.md](../windows/Installer/README.md)。
+Windows 上的推理核心用 clang-cl 编译，仍使用 MSVC 的头文件、运行库与链接器。发布构建统一使用 clang-cl，cl.exe 未经测试。构建步骤见 [windows/Installer/README.md](../windows/Installer/README.md)。
 
-指令集基线固定为 AVX2，另启用 FMA、F16C，关闭 AVX-512，不使用 `GGML_NATIVE`。在支持 AVX-512 的 CPU 上，`GGML_NATIVE` 构建的 DLL 会包含 AVX-512 指令，在不支持的 CPU 上加载时服务进程会立即崩溃。
-
-AVX2 覆盖约 2013 年以后的 Intel 与 2015 年以后的 AMD CPU，在 Ryzen 9700X 上比 `GGML_NATIVE` 慢 3% 到 6%。发布前可用 `dumpbin /disasm rime_llm.dll | findstr zmm` 检查，不应有输出。
+计算内核有 AVX2、AVX-VNNI 和 AVX-512 VNNI 三种，运行时按 CPU 选用，其余代码不使用这些指令集。CPU 至少须支持 AVX2 与 FMA（约 2013 年以后的 Intel、2015 年以后的 AMD），否则使用较慢的标量内核。
 
 ### Android（同文输入法）
 

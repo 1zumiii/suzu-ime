@@ -25,14 +25,11 @@
 #include <windows.h>
 #endif
 
-#include "llama.h"
+#include "infer/infer.h"
 #include "runtime/clock.h"
 #include "runtime/engine_job.h"
 #include "runtime/log.h"
 
-#ifndef SUZU_REPACK_DEFAULT
-#define SUZU_REPACK_DEFAULT 0
-#endif
 
 namespace suzu {
 
@@ -170,7 +167,7 @@ constexpr double kOovScore = -1e12;   // 低于 Lua 端的有效分下限（-1e9
 
 namespace {
 
-constexpr int kWarmJobs = 8;   // 预热期最多这么多个任务：GPU 管线按批次形状首次编译，开头几种形状各慢一次（ime-185）
+constexpr int kWarmJobs = 8;   // 预热期最多这么多个任务
 constexpr double kRetryFailedLoadMs = 30000;   // 同一配置加载失败后，30 秒内不再重试（避免每次按键都去读盘）
 constexpr int kNoContextMinChars = 6;   // 上文不足 2 个字时，最长候选至少这么多字才打分，上文只用开头标记（ime-116：短词没有上文时模型不如词频，整句仍有句内搭配可用）
 constexpr int kContextSlots = 2;
@@ -199,10 +196,9 @@ std::string plan_key(const EngineConfig & c) {
 bool load_affecting_changed(const EngineConfig & a, const EngineConfig & b) {
     return plan_key(a) != plan_key(b) || a.n_threads != b.n_threads ||
            a.small_batch_threads != b.small_batch_threads ||
-           a.context_chars != b.context_chars || a.max_candidates != b.max_candidates || a.repack != b.repack ||
+           a.context_chars != b.context_chars || a.max_candidates != b.max_candidates ||
            a.poll != b.poll || a.identify_model != b.identify_model ||
-           a.lexicon_dir.empty() != b.lexicon_dir.empty() || a.gen_beam != b.gen_beam ||   // 词典目录换成另一个不在此列：只重读词典
-           a.hw_accel != b.hw_accel;
+           a.lexicon_dir.empty() != b.lexicon_dir.empty() || a.gen_beam != b.gen_beam;   // 词典目录换成另一个不在此列：只重读词典
 }
 
 // 状态 JSON 里的字符串（路径）：只转义引号、反斜杠与控制字符
@@ -214,13 +210,6 @@ std::string json_quote(const std::string & s) {
         else o += (char)c;
     }
     return o + "\"";
-}
-
-void quiet_llama_log() {
-    // llama.cpp 默认把每次加载的细节打到 stderr：只留错误
-    llama_log_set([](ggml_log_level lvl, const char * text, void *) {
-        if (lvl == GGML_LOG_LEVEL_ERROR) fputs(text, stderr);
-    }, nullptr);
 }
 
 }  // namespace
@@ -280,15 +269,6 @@ ModelPlan model_plan(const EngineConfig & cfg) {
     return p;
 }
 
-struct Engine::PendingGpuSwap {
-    uint64_t gen = 0;
-    std::shared_ptr<Scorer> model;
-    FusedModel * fused = nullptr;
-    std::vector<PoolEntry> pool;
-    HwAccelState accel;
-    bool ok = false;   // true = 切到 GPU；false = 加载失败或比 CPU 慢，只更新 hw_ 原因
-};
-
 namespace {
 constexpr size_t kPrepTrack = 8;          // 记最近几段上文的准备状态
 constexpr double kOtherCtxWindowMs = 3000; // 这段时间内有过别的预解码请求：算 other_ctx
@@ -296,9 +276,7 @@ constexpr double kLateWindowMs = 2000;     // 任务之后这段时间内才到�
 constexpr double kMissLogIntervalMs = 600000;   // 归因计数写进日志的最短间隔
 }  // namespace
 
-Engine::Engine() {
-    cfg_.repack = SUZU_REPACK_DEFAULT != 0;
-}
+Engine::Engine() = default;
 
 Engine::~Engine() { shutdown(); }
 
@@ -331,8 +309,6 @@ void Engine::set_config(const EngineConfig & cfg) {
     }
     if (reload) {
         cfg_gen_++;
-        gpu_cancel_.store(true, std::memory_order_relaxed);
-        pending_gpu_.reset();
         // 换模型时保留 lex_base_ 与 lex_bindings_，新模型就绪后在同一代文本索引上直接重绑或复用视图
         // 调用方立即看到“未就绪”；真正的释放在工作线程上做
         vocab_.reset();
@@ -402,8 +378,6 @@ void Engine::set_enabled(bool on) {
     }
     enabled_ = on;
     if (!on) {
-        gpu_cancel_.store(true, std::memory_order_relaxed);
-        pending_gpu_.reset();
         vocab_.reset();
         cache_.clear();
         lattice_snap_cache_.clear();
@@ -428,8 +402,6 @@ bool Engine::enabled() const {
 
 void Engine::ensure_worker_locked() {
     if (worker_running_ || worker_abandoned_) return;
-    static bool log_quieted = false;
-    if (!log_quieted) { log_quieted = true; quiet_llama_log(); }
     stop_ = false;
     worker_running_ = true;
     worker_exited_ = false;
@@ -504,23 +476,14 @@ std::string Engine::status_fields() const {
     char b[320];
     snprintf(b, sizeof b,
              "\"loaded\":%s,\"student\":true,\"state\":\"%s\",\"enabled\":%s,\"threads\":%d,\"max_candidates\":%d,"
-             "\"idle_unload_sec\":%d,\"repack\":%s,\"poll\":%d,",
+             "\"idle_unload_sec\":%d,\"poll\":%d,",
              state_ == EngineState::Ready ? "true" : "false", state_name(state_), enabled_ ? "true" : "false",
-             cfg_.n_threads, cfg_.max_candidates, cfg_.idle_unload_sec, cfg_.repack ? "true" : "false", cfg_.poll);
+             cfg_.n_threads, cfg_.max_candidates, cfg_.idle_unload_sec, cfg_.poll);
     std::string s = std::string(b);
     if (model_plan(cfg_).fused) {
         char f[96];
         std::snprintf(f, sizeof f, "\"fusion_weight_a\":%.4f,\"fusion_schedule\":%d,", cfg_.weight_a, cfg_.fusion_schedule);
         s += f;
-    }
-    if (hw_.requested) {
-        char h[160];
-        std::snprintf(h, sizeof h, "\"hw_accel\":{\"active\":%s,\"warmup_ms\":%.0f,\"gpu_ms\":%.2f,\"cpu_ms\":%.2f,",
-                      // 只有模型就绪时才算在用：卸载是异步的，模型释放到 hw_ 清掉之间可能有短暂空档
-                      hw_.active && state_ == EngineState::Ready ? "true" : "false", hw_.warmup_ms, hw_.gpu_ms,
-                      hw_.cpu_ms);
-        s += h;
-        s += "\"device\":" + json_quote(hw_.device) + ",\"reason\":" + json_quote(hw_.reason) + "},";
     }
     return s + stats_.json();
 }
@@ -1383,7 +1346,6 @@ void Engine::shutdown() {
         std::unique_lock<std::mutex> lk(mu_);
         if (!worker_running_ || worker_abandoned_) return;
         stop_ = true;
-        gpu_cancel_.store(true, std::memory_order_relaxed);
         cv_.notify_all();
         t = std::move(worker_);
         if (shared) {
@@ -1399,15 +1361,12 @@ void Engine::shutdown() {
     }
     if (t.joinable()) t.join();
     if (lexicon_thread_.joinable()) lexicon_thread_.join();
-    if (gpu_thread_.joinable()) gpu_thread_.join();
     std::lock_guard<std::mutex> lk(mu_);
     worker_running_ = false;
     stop_ = false;
     load_requested_ = unload_requested_ = prepare_pending_ = false;
-    pending_gpu_.reset();
     vocab_.reset();
     lexicon_.reset();
-    hw_ = HwAccelState{};
     cache_.clear();
     last_prepared_.clear();
     clear_prep_track_locked();
@@ -1419,7 +1378,7 @@ void Engine::shutdown() {
 void Engine::worker_main() {
 #if defined(__APPLE__)
     // macOS 上新线程不继承创建者的 QoS，一律从 DEFAULT 开始（2026-11-19 实测）。输入法线程是 USER_INTERACTIVE，
-    // 它在等这个线程的结果，所以把工作线程提到同一级。ggml 线程池的线程由 llama.cpp 创建，仍是 DEFAULT，暂不处理
+    // 它在等这个线程的结果，所以把工作线程提到同一级。推理线程池的线程由推理引擎创建，仍是 DEFAULT，暂不处理
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
     std::unique_lock<std::mutex> lk(mu_);
@@ -1461,13 +1420,6 @@ void Engine::worker_main() {
             EngineConfig cfg = cfg_;
             lk.unlock();
             do_load(cfg);
-            lk.lock();
-            continue;
-        }
-        if (pending_gpu_) {
-            auto swap = std::move(pending_gpu_);
-            lk.unlock();
-            apply_pending_gpu(std::move(swap));
             lk.lock();
             continue;
         }
@@ -1577,7 +1529,6 @@ void Engine::worker_main() {
     // 退出：还在排队的请求一律以失败结束
     fail_queue_locked();
     lk.unlock();
-    cancel_and_join_gpu();
     drop_typo_model();
     fused_ = nullptr;
     model_.reset();
@@ -1594,185 +1545,12 @@ namespace {
 
 std::string model_pool_key(const std::string & path, const std::string & vocab, const ModelOptions & o) {
     char opts[160];
-    std::snprintf(opts, sizeof opts, "|%d|%d|%d|%d|%d|%d|%d|%d|%d", o.n_threads, o.small_batch_threads,
-                  o.max_candidates, o.gen_beam, o.repack ? 1 : 0, o.poll, o.identify_model ? 1 : 0, o.context_slots,
-                  o.use_gpu ? 1 : 0);
+    std::snprintf(opts, sizeof opts, "|%d|%d|%d|%d|%d|%d|%d", o.n_threads, o.small_batch_threads,
+                  o.max_candidates, o.gen_beam, o.poll, o.identify_model ? 1 : 0, o.context_slots);
     return path + '\t' + vocab + opts;
 }
 
 }  // namespace
-
-void Engine::cancel_and_join_gpu() {
-    gpu_cancel_.store(true, std::memory_order_relaxed);
-    if (gpu_thread_.joinable()) gpu_thread_.join();
-    std::unique_ptr<PendingGpuSwap> stale;
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        stale = std::move(pending_gpu_);
-    }
-    stale.reset();
-}
-
-void Engine::start_gpu_warmup(const EngineConfig & cfg, const ModelPlan & plan, const ModelOptions & gpu_mo,
-                              uint64_t gen, const HwAccelState & base_accel) {
-    if (gpu_thread_.joinable()) gpu_thread_.join();
-    gpu_cancel_.store(false, std::memory_order_relaxed);
-    log_event("hw accel: CPU serving while GPU warms up in background (%s)", base_accel.device.c_str());
-    gpu_thread_ = std::thread([this, cfg, plan, gpu_mo, gen, base_accel] {
-        auto cancelled = [&] { return gpu_cancel_.load(std::memory_order_relaxed); };
-        HwAccelState accel = base_accel;
-        accel.reason.clear();
-        std::vector<PoolEntry> next_pool;
-        std::string err;
-        auto load_one = [&](const std::string & path, const std::string & vocab,
-                            const char * which) -> std::shared_ptr<SuzuModel> {
-            if (cancelled()) return nullptr;
-            ModelOptions o = gpu_mo;
-            o.model_path = path;
-            o.vocab_path = vocab;
-            o.cancel = &gpu_cancel_;
-            const std::string key = model_pool_key(path, vocab, o);
-            for (auto & e : next_pool) if (e.key == key) return e.model;
-            std::string e1;
-            std::unique_ptr<SuzuModel> m = SuzuModel::load(o, &e1);
-            if (!m) {
-                if (err.empty()) err = std::string(which) + ": " + e1;
-                return nullptr;
-            }
-            std::shared_ptr<SuzuModel> sp(std::move(m));
-            next_pool.push_back({key, sp});
-            return sp;
-        };
-
-        std::shared_ptr<SuzuModel> ma = load_one(plan.model, plan.vocab, plan.fused ? "model A" : "model");
-        std::shared_ptr<SuzuModel> mb = plan.fused && ma ? load_one(plan.model_b, plan.vocab_b, "model B") : nullptr;
-        if (cancelled()) return;
-
-        bool keep = ma && (!plan.fused || mb);
-        if (!keep) accel.reason = "gpu_load_failed: " + err;
-        if (keep) {
-            accel.warmup_ms = ma->warmup_ms() + (mb ? mb->warmup_ms() : 0);
-            ModelOptions co = gpu_mo;
-            co.use_gpu = false;
-            co.identify_model = false;
-            co.model_path = plan.model;
-            co.vocab_path = plan.vocab;
-            co.cancel = &gpu_cancel_;
-            std::string ce;
-            std::unique_ptr<SuzuModel> cpu_copy = SuzuModel::load(co, &ce);
-            if (cancelled()) return;
-            accel.gpu_ms = ma->measure_decode_ms();
-            if (accel.gpu_ms >= 0 && mb && !cancelled()) {
-                const double b_ms = mb->measure_decode_ms();
-                if (b_ms < 0) accel.gpu_ms = -1;
-            }
-            if (cancelled()) return;
-            accel.cpu_ms = cpu_copy ? cpu_copy->measure_decode_ms() : -1;
-            cpu_copy.reset();
-            if (cancelled()) return;
-            if (accel.gpu_ms < 0) {
-                keep = false;
-                accel.reason = "gpu_decode_failed";
-            } else if (accel.cpu_ms > 0 && accel.gpu_ms >= accel.cpu_ms * kHwAccelMinGain) {
-                keep = false;
-                accel.reason = "slower_than_cpu";
-            }
-        }
-
-        auto swap = std::make_unique<PendingGpuSwap>();
-        swap->gen = gen;
-        swap->accel = accel;
-        if (keep) {
-            std::shared_ptr<Scorer> m;
-            FusedModel * fm = nullptr;
-            if (plan.fused) {
-                std::unique_ptr<FusedModel> f = FusedModel::create(ma, mb, cfg.fusion_schedule != 0, &err, &english_.entries());
-                if (f) {
-                    f->set_weight_a(cfg.weight_a);
-                    fm = f.get();
-                    m = std::shared_ptr<Scorer>(std::move(f));
-                }
-            } else {
-                m = ma;
-            }
-            if (m && !cancelled()) {
-                TokenSeq warm = {kBosToken, kUnkToken, kUnkToken};
-                std::vector<double> sc;
-                m->score(warm, {{kUnkToken}, {kUnkToken, kUnkToken}}, &sc, nullptr);
-                m->reset();
-                swap->model = std::move(m);
-                swap->fused = fm;
-                swap->pool = std::move(next_pool);
-                swap->accel.active = true;
-                swap->accel.reason.clear();
-                swap->ok = true;
-            } else {
-                swap->accel.active = false;
-                swap->accel.reason = "gpu_load_failed: " + err;
-                swap->ok = false;
-            }
-        }
-        if (cancelled()) return;
-
-        std::unique_ptr<PendingGpuSwap> dropped;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            if (!cancelled() && !stop_ && gen == loaded_gen_ && state_ == EngineState::Ready && enabled_) {
-                pending_gpu_ = std::move(swap);
-                cv_.notify_all();
-            } else {
-                dropped = std::move(swap);
-            }
-        }
-        dropped.reset();
-    });
-}
-
-void Engine::apply_pending_gpu(std::unique_ptr<PendingGpuSwap> swap) {
-    if (!swap) return;
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        if (swap->gen != loaded_gen_ || state_ != EngineState::Ready || !enabled_ || unload_requested_ ||
-            load_requested_) {
-            return;   // 配置已变或已卸载：在锁外释放 swap
-        }
-        if (!swap->ok) {
-            hw_ = swap->accel;
-            hw_.active = false;
-            log_event("hw accel off: %s (gpu %.2f ms, cpu %.2f ms)", hw_.reason.c_str(), hw_.gpu_ms, hw_.cpu_ms);
-        }
-    }
-    if (!swap->ok) {
-        notify_load();
-        return;
-    }
-
-    // 锁外热切工作线程独占的模型与实例池，旧 CPU 实例在函数返回时于锁外析构
-    drop_typo_model();
-    typo_mo_.use_gpu = true;
-    typo_load_failed_ = false;
-    swap->model->set_abort(&abort_flag_, &heartbeat_);
-    std::shared_ptr<Scorer> old_model = std::move(model_);
-    std::vector<PoolEntry> old_pool = std::move(pool_);
-    model_ = std::move(swap->model);
-    fused_ = swap->fused;
-    pool_ = std::move(swap->pool);
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        if (swap->gen == loaded_gen_ && state_ == EngineState::Ready) {
-            hw_ = swap->accel;
-            hw_.active = true;
-            decode_ms_base_ = token_ms_base_ = 0;
-            last_prepared_.clear();
-            clear_prep_track_locked();
-            log_event("hw accel on (switched from CPU): %s (warmup %.0f ms, gpu %.2f ms, cpu %.2f ms)",
-                      hw_.device.c_str(), hw_.warmup_ms, hw_.gpu_ms, hw_.cpu_ms);
-        }
-    }
-    old_model.reset();
-    old_pool.clear();
-    notify_load();
-}
 
 void Engine::do_load(const EngineConfig & cfg) {
     uint64_t gen;
@@ -1780,10 +1558,8 @@ void Engine::do_load(const EngineConfig & cfg) {
         std::lock_guard<std::mutex> lk(mu_);
         gen = cfg_gen_;
         stats_.loads++;
-        hw_ = HwAccelState{};   // 旧模型马上释放：加载完成前不再报告硬件加速状态
     }
     if (lexicon_thread_.joinable()) lexicon_thread_.join();   // 上一次加载的词典索引线程（它结束时要拿 mu_，此处不持锁）
-    cancel_and_join_gpu();
     drop_typo_model();
     fused_ = nullptr;
     model_.reset();
@@ -1805,23 +1581,9 @@ void Engine::do_load(const EngineConfig & cfg) {
     mo.gen_beam = cfg.lexicon_dir.empty() ? 0 : std::max(0, cfg.gen_beam);
     mo.context_slots = kContextSlots;
     mo.candidate_max_chars = kCandidateMaxChars;
-    mo.repack = cfg.repack;
     mo.poll = cfg.poll;
-    // 硬件加速（ime-188）：设置打开且检测到可用独显时，模型放到 GPU 上；加载后再与 CPU 比一次速度
-    HwAccelState accel;
-    accel.requested = cfg.hw_accel;
-    if (cfg.hw_accel) {
-        const GpuProbe & gp = gpu_probe();
-        accel.device = gp.device;
-        if (gp.supported) {
-            mo.use_gpu = true;
-        } else {
-            accel.reason = gp.reason;
-            log_event("hw accel off: %s", gp.reason.c_str());
-        }
-    }
     // 纠错用的第二套上下文按需创建：只走 score_groups，不预留候选生成序列与双槽，按实际前文长度收紧 KV/batch，
-    // 创建时直接复用主模型的只读权重（含 repack）与常驻线程池，降低内存与冷启动开销
+    // 创建时直接复用主模型的只读权重与常驻线程池，降低内存与冷启动开销
     typo_mo_ = mo;
     typo_mo_.gen_beam = 0;
     typo_mo_.context_slots = 1;
@@ -1836,26 +1598,6 @@ void Engine::do_load(const EngineConfig & cfg) {
     typo_load_failed_ = false;
 
     // 已在池里、路径与选项都相同的实例直接复用；池里只留这次用到的
-    // 硬件加速冷加载（池里尚无 GPU 实例且非同步回放）时：工作线程先用 CPU 秒开顶班，
-    // 后台线程加载并预热 GPU，就绪后无缝热切，免得冷缓存首次预热（~9 s）期间 AI 不可用
-    bool defer_gpu = false;
-    ModelOptions gpu_mo;
-    if (mo.use_gpu && !sync_ai()) {
-        auto in_pool = [&](const std::string & path, const std::string & vocab) {
-            const std::string key = model_pool_key(path, vocab, mo);
-            for (const auto & e : pool_) if (e.key == key && e.model) return true;
-            return false;
-        };
-        const bool all_cached = in_pool(plan.model, plan.vocab) && (!plan.fused || in_pool(plan.model_b, plan.vocab_b));
-        if (!all_cached) {
-            defer_gpu = true;
-            gpu_mo = mo;
-            mo.use_gpu = false;
-            typo_mo_.use_gpu = false;
-            accel.reason = "warming_up";
-        }
-    }
-
     std::vector<PoolEntry> next_pool;
     std::string err;
     auto acquire = [&](const std::string & path, const std::string & vocab, const char * which) -> std::shared_ptr<SuzuModel> {
@@ -1893,49 +1635,6 @@ void Engine::do_load(const EngineConfig & cfg) {
     }
     std::shared_ptr<SuzuModel> ma = acquire(plan.model, plan.vocab, plan.fused ? "model A" : "model");
     std::shared_ptr<SuzuModel> mb = plan.fused && ma ? acquire(plan.model_b, plan.vocab_b, "model B") : nullptr;
-    if (mo.use_gpu) {
-        // 加载失败，或 GPU 单次解码不比 CPU 快（例如显卡很弱、被别的程序占满）：改用 CPU 重新加载
-        bool keep = ma && (!plan.fused || mb);
-        if (!keep) accel.reason = "gpu_load_failed: " + err;
-        if (keep) {
-            accel.warmup_ms = ma->warmup_ms() + (mb ? mb->warmup_ms() : 0);
-            ModelOptions co = mo;
-            co.use_gpu = false;
-            co.identify_model = false;
-            co.model_path = plan.model;
-            co.vocab_path = plan.vocab;
-            std::string ce;
-            std::unique_ptr<SuzuModel> cpu_copy = SuzuModel::load(co, &ce);
-            accel.gpu_ms = ma->measure_decode_ms();
-            if (accel.gpu_ms >= 0 && mb) {
-                const double b_ms = mb->measure_decode_ms();   // 模型 B 也在 GPU 上：同样要能正常解码
-                if (b_ms < 0) accel.gpu_ms = -1;
-            }
-            accel.cpu_ms = cpu_copy ? cpu_copy->measure_decode_ms() : -1;
-            if (accel.gpu_ms < 0) {
-                keep = false;
-                accel.reason = "gpu_decode_failed";
-            } else if (accel.cpu_ms > 0 && accel.gpu_ms >= accel.cpu_ms * kHwAccelMinGain) {
-                keep = false;
-                accel.reason = "slower_than_cpu";
-            }
-        }
-        if (!keep) {
-            log_event("hw accel off: %s (gpu %.2f ms, cpu %.2f ms)", accel.reason.c_str(), accel.gpu_ms, accel.cpu_ms);
-            ma.reset();
-            mb.reset();
-            next_pool.clear();
-            err.clear();
-            mo.use_gpu = false;
-            typo_mo_.use_gpu = false;
-            ma = acquire(plan.model, plan.vocab, plan.fused ? "model A" : "model");
-            mb = plan.fused && ma ? acquire(plan.model_b, plan.vocab_b, "model B") : nullptr;
-        } else {
-            accel.active = true;
-            log_event("hw accel on: %s (warmup %.0f ms, gpu %.2f ms, cpu %.2f ms)", accel.device.c_str(), accel.warmup_ms,
-                      accel.gpu_ms, accel.cpu_ms);
-        }
-    }
     std::shared_ptr<Scorer> m;
     FusedModel * fm = nullptr;
     if (ma && (!plan.fused || mb)) {
@@ -1979,17 +1678,13 @@ void Engine::do_load(const EngineConfig & cfg) {
             failed_gen_ = gen;
             fusion_error_ = err;
             fusion_loaded_.clear();
-            hw_ = accel;            // 保留没启用的原因，但模型没加载上，不算在用
-            hw_.active = false;
             log_event("ERROR: load failed: %s", err.c_str());
         } else {
-            // 进程退出时先停工作线程、释放模型，再让 ggml 的静态对象析构。atexit 的处理函数按注册的逆序执行，
-            // 所以必须在 ggml 初始化（第一次加载模型）之后注册，否则它会排在 ggml 的析构之后，退出时正在算的解码会崩溃。
+            // 进程退出时先停工作线程、释放模型，再析构静态对象，免得正在算的解码访问已析构的内存。
             static std::once_flag exit_hook;
             if (this == &shared_engine()) std::call_once(exit_hook, [] { std::atexit([] { shared_engine().shutdown(); }); });
             model_ = std::move(m);
             fused_ = fm;
-            hw_ = accel;
             identity_ = model_->identity();
             vocab_ = std::make_shared<Vocab>(model_->vocab());
             loaded_gen_ = gen;
@@ -2056,14 +1751,6 @@ void Engine::do_load(const EngineConfig & cfg) {
         }
     }
     notify_load();
-    if (defer_gpu) {
-        bool start_bg = false;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            start_bg = (gen == loaded_gen_ && state_ == EngineState::Ready && enabled_ && !stop_);
-        }
-        if (start_bg) start_gpu_warmup(cfg, plan, gpu_mo, gen, accel);
-    }
 }
 
 void Engine::apply_weights(const ScoreJob & job) {
@@ -2155,7 +1842,6 @@ void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
 }
 
 void Engine::do_unload(const char * why, bool keep_pool) {
-    cancel_and_join_gpu();
     bool had = model_ != nullptr;
     drop_typo_model();
     fused_ = nullptr;
@@ -2173,7 +1859,6 @@ void Engine::do_unload(const char * why, bool keep_pool) {
     }
     vocab_.reset();
     lexicon_.reset();
-    hw_ = HwAccelState{};   // 模型已卸载
     cache_.clear();
     lattice_snap_cache_.clear();
     lattice_snap_ctx_.clear();
@@ -2631,7 +2316,6 @@ bool Engine::ensure_typo_model() {
             o.compact_prefix_max = std::max(2, std::min(31, main_m->n_ctx_train() - 12));
             m = main_m->clone_context(o, /*share_threadpool=*/true, &err);
         } else {
-            o.repack = false;
             m = SuzuModel::load(o, &err);
         }
         return m ? std::shared_ptr<SuzuModel>(std::move(m)) : nullptr;

@@ -10,7 +10,7 @@ void print_usage() {
             "usage: suzud [--supervise] --model PATH [--student-vocab PATH] [--rime-dir DIR] [--port N]\n"
             "                [--model-b PATH --vocab-b PATH --weight-a X [--fusion-schedule N]]\n"
             "                [--log-dir DIR] [--threads N] [--n-seq-max N] [--gen-beam N] [--idle-sec N] [--screen-off-sec N]\n"
-            "                [--orphan-sec N] [--budget-ms N] [--sync-budget-ms N] [--repack] [--poll N]\n"
+            "                [--orphan-sec N] [--budget-ms N] [--sync-budget-ms N] [--poll N]\n"
             "                [--heartbeat-ms N] [--max-backoff-s N]   (supervisor timing, for tests)\n");
 }
 
@@ -30,8 +30,6 @@ bool parse_options(int argc, char ** argv, Options * o, int * exit_code) {
             if (a == "--restarts") o->restarts = atoi(v); else o->last_exit = v;
             continue;
         }
-        if (a == "--repack") { o->repack = true; o->raw_args.push_back(a); continue; }
-        if (a == "--no-repack") { o->repack = false; o->raw_args.push_back(a); continue; }
         const char * v = need();
         if (!v) { print_usage(); *exit_code = 64; return false; }
         if (a == "--port") o->port = atoi(v);

@@ -147,7 +147,7 @@ PLEROMA_JNI(jboolean, references)(JNIEnv* env, jclass, jstring user, jstring pat
 
 SETTINGS_JNI(jobjectArray, nativeDescribe)(JNIEnv* env, jclass) {
   return guarded(env, [&](std::string* out) {
-    *out = settings::describe_json({}, settings::kAndroid);
+    *out = settings::describe_json(settings::kAndroid);
     return SUZU_OK;
   });
 }

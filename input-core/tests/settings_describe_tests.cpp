@@ -40,7 +40,7 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)46);
+    CHECK_EQ(n, (size_t)45);
     // 每页候选数由 Windows 外观页改，能写、不列出
     CHECK(d.find("menu/page_size") == std::string::npos);
     {
@@ -58,12 +58,12 @@ void test_settings_describe_and_read() {
     }
     // 只在一端有的字段：快捷键、崩溃保护、中英混输只在桌面端，选错修正提示与九键拼音只在 Android；其余三端共用
     {
-        const std::string a = settings::describe_json({}, settings::kAndroid);
+        const std::string a = settings::describe_json(settings::kAndroid);
         size_t na = 0;
         for (size_t p = a.find("\"key\":"); p != std::string::npos; p = a.find("\"key\":", p + 1)) na++;
         CHECK_EQ(na, (size_t)33);
         CHECK(a.find("llm_rerank/mixed_") == std::string::npos && a.find("key_binder/") == std::string::npos);
-        CHECK(a.find("suzu_ai/crash_breaker") == std::string::npos && a.find(settings::kHwAccelPath) == std::string::npos);
+        CHECK(a.find("suzu_ai/crash_breaker") == std::string::npos);
         CHECK(a.find(R"("key":"suzu_fix/hint","group":"输入编辑","type":"bool")") != std::string::npos);
         CHECK(a.find(R"("key":"suzu_fix/hint_pause")") != std::string::npos);
         CHECK(d.find("suzu_fix/hint") == std::string::npos);
@@ -75,30 +75,11 @@ void test_settings_describe_and_read() {
             CHECK(a.find(key) != std::string::npos);
             CHECK(d.find(key) != std::string::npos);
         }
-        // GPU 加速跟设备走，备份与同步不带
-        const size_t hw = d.find(R"("key":"suzu_ai/hw_accel")");
-        CHECK(hw != std::string::npos);
-        CHECK(d.substr(hw, d.find('}', hw) - hw).find(R"("device":true)") != std::string::npos);
-        CHECK(d.find(R"("device":true)") == d.rfind(R"("device":true)"));
     }
     CHECK(d.find("suzu_ai/fuzzy_penalty") == std::string::npos && d.find("unified/alpha") == std::string::npos);
-    // 硬件加速：没有 GPU 后端时不列出；设备不满足要求时置灰并换说明
-    {
-        settings::DeviceAvailability hide;
-        hide.hidden.push_back(settings::kHwAccelPath);
-        CHECK(settings::describe_json(hide).find(settings::kHwAccelPath) == std::string::npos);
-        settings::DeviceAvailability off;
-        off.unavailable.emplace_back(settings::kHwAccelPath, "当前设备不满足要求");
-        const std::string o = settings::describe_json(off);
-        const size_t at = o.find(R"("key":"suzu_ai/hw_accel")");
-        CHECK(at != std::string::npos);
-        const std::string item = o.substr(at, o.find('}', at) - at);
-        CHECK(item.find(R"("help":"当前设备不满足要求")") != std::string::npos);
-        CHECK(item.find(R"("available":false)") != std::string::npos);
-        CHECK(item.find("experimental") == std::string::npos);   // GPU 加速不再标为实验功能
-        CHECK(d.find(R"("key":"suzu_ai/crash_breaker","group":"AI 重排","type":"bool","label":"崩溃保护")") != std::string::npos);
-        CHECK(d.find(R"("available":false)") == std::string::npos);
-    }
+    // GPU 加速随 llama.cpp 一起移除
+    CHECK(d.find("suzu_ai/hw_accel") == std::string::npos);
+    CHECK(d.find(R"("key":"suzu_ai/crash_breaker","group":"AI 重排","type":"bool","label":"崩溃保护")") != std::string::npos);
     CHECK(d.find(R"("key":"llm_rerank/unified/stick")") != std::string::npos);
     // 个人习惯的两项接到统一排序实际读取的键上，短词门控单列一项
     CHECK(d.find(R"("key":"llm_rerank/unified/pg")") != std::string::npos);

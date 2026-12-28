@@ -1,6 +1,6 @@
 // 打分与生成共用一次解码（SuzuModel::score_generate）的回归测试：随机构造上文、原生候选与生成词（前缀大量重叠），
 // 逐组核对结果与分别调用 score、generate 相同：生成词是否被展开到（束宽边缘近乎同分时会换位，不一致的不超过 1%），原生分数与展开到的生成分数
-// （差值不超过 kTol：llama.cpp 的结果随同批的其他序列浮动，共享解码改变了批量组成）。另报两种做法送进模型的字数。
+// （差值不超过 kTol：引擎的结果与批量组成无关，应逐位一致）。另报两种做法送进模型的字数。
 // 用法：suzu_sg_test <suzu.gguf> <suzu.vocab.txt> [组数，默认 300]
 // 输出：汇总一行，全部一致时退出码为 0。
 #include <cmath>
@@ -10,7 +10,6 @@
 #include <string>
 #include <vector>
 
-#include "llama.h"
 #include "model/suzu_model.h"
 
 using namespace suzu;
@@ -21,9 +20,6 @@ int main(int argc, char ** argv) {
         return 64;
     }
     int trials = argc > 3 ? atoi(argv[3]) : 300;
-    llama_log_set([](ggml_log_level lvl, const char * text, void *) {
-        if (lvl == GGML_LOG_LEVEL_ERROR) fputs(text, stderr);
-    }, nullptr);
     ModelOptions opt;
     opt.model_path = argv[1];
     opt.vocab_path = argv[2];
@@ -38,7 +34,7 @@ int main(int argc, char ** argv) {
     auto rnd = [&](int lo, int hi) { return std::uniform_int_distribution<int>(lo, hi)(rng); };
     int bad_score = 0, bad_reach = 0, bad_gen = 0, failed = 0, reached = 0;
     double max_diff = 0, pad_diff = 0;
-    const double kTol = 0.15;   // 批量组成引起的浮动实测 0.04～0.06；repack 的最大分差为 0.18
+    const double kTol = 1e-4;
     long tok_sep = 0, tok_shared = 0;
     for (int t = 0; t < trials; t++) {
         TokenSeq ctx{kBosToken};
@@ -63,8 +59,7 @@ int main(int argc, char ** argv) {
         bool ok1 = m->score(ctx, cands, &s1, &a) && m->generate(ctx, words, beam, &g1, &a);
         m->reset();
         bool ok2 = m->score_generate(ctx, cands, words, beam, &s2, &g2, &b);
-        // 参照量：只打分，混入无关候选（批量变大）后原候选分数的变化。llama.cpp 的结果随同批的其他序列有微小浮动，
-        // 共享解码改变了批量组成，分数差应与它同一量级
+        // 参照量：只打分，混入无关候选（批量变大）后原候选分数的变化，应为 0
         {
             std::vector<TokenSeq> padded(cands);
             while (padded.size() < 11) padded.push_back({(Token)rnd(1000, 1900), (Token)rnd(10, 300), (Token)rnd(10, 300)});

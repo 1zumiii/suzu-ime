@@ -38,7 +38,7 @@ struct R8Cache {
     using Owners = std::vector<std::shared_ptr<void>>;
     std::shared_ptr<Owners> owners = std::make_shared<Owners>();
     inline static thread_local R8Cache * current = nullptr;
-    // 加载器把张量直接从 llama.cpp 的只读文件映射交给重排
+    // 加载器把张量直接从模型的只读文件映射交给重排
     inline static thread_local bool source_mapped = false;
     R8Cache * previous = current;
     bool previous_mapped = source_mapped;
@@ -169,9 +169,14 @@ struct R8Cache {
     // Use a new directory version whenever the packed layout changes.
     template<class Pack>
     std::shared_ptr<void> get(const void * src, size_t bytes, int64_t width, Pack pack) {
-        if (!bytes || bytes > 64 * 1024 * 1024) return {};
+        return get(src, bytes, width, bytes, pack);
+    }
+    // For layouts whose packed size differs from the source; width must carry a tag unique to the layout.
+    template<class Pack>
+    std::shared_ptr<void> get(const void * src, size_t src_bytes, int64_t width, size_t bytes, Pack pack) {
+        if (!src_bytes || !bytes || bytes > 64 * 1024 * 1024) return {};
         std::string name;
-        for (auto b : digest(src, bytes)) {
+        for (auto b : digest(src, src_bytes)) {
             constexpr char hex[] = "0123456789abcdef";
             name += hex[b >> 4];
             name += hex[b & 15];

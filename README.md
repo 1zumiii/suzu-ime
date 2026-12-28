@@ -233,7 +233,7 @@ Suzu for macOS 是围绕本地 AI 设计的原生输入法，采用统一的单�
 Suzu for Windows 是基于 TSF 框架开发的原生输入法，内置输入方案、本地 AI 推理核心与独立 WinUI 3 设置应用，无需安装小狼毫：
 
 - **隔离稳定运行**：输入核心与 AI 推理独立运行，不侵入宿主应用进程，兼顾响应速度与稳定性。
-- **统一 AI 核心与 GPU 加速**：与 Android、macOS 共用推理核心，支持联合推理（Syzygy）、误触纠错与光标换词。配备独立显卡的设备可开启 Vulkan GPU 加速，进一步降低输入延迟。
+- **统一 AI 核心**：与 Android、macOS 共用推理核心，支持联合推理（Syzygy）、误触纠错与光标换词。
 - **原生候选窗与方寸绘境**：自绘候选面板支持高 DPI 缩放、深浅色模式及方寸绘境外观定制，支持系统托盘快捷切换与快捷键自定义。
 
 选错修正将在后续版本补齐。
@@ -283,12 +283,11 @@ Suzu for Windows 是基于 TSF 框架开发的原生输入法，内置输入方�
 |---|---:|---:|---:|
 | macOS（Apple M1 Pro） | **2.1 ms** / 2.9 ms | **3.7 ms** / 5.4 ms | **3.2 ms** / 4.7 ms |
 | Windows CPU（Ryzen 7 9700X） | **1.8 ms** / 2.8 ms | **4.0 ms** / 5.7 ms | **3.8 ms** / 5.4 ms |
-| Windows GPU（RTX 5070，Vulkan） | **1.6 ms** / 3.5 ms | **2.6 ms** / 4.8 ms | **2.3 ms** / 4.6 ms |
 | Android（骁龙 8 Gen 2，i8mm） | **4.1 ms** / 9.0 ms | **7.6 ms** / 14.8 ms | **7.4 ms** / 14.8 ms |
 
 内存占用方面：
 
-- **Windows**：完整服务进程私有工作集约 **65～83 MiB**（CPU 模式，PG200 至 Syzygy），开启 GPU 加速后约占 **206～336 MiB** 显存。
+- **Windows**：完整服务进程私有工作集约 **65～83 MiB**（PG200 至 Syzygy）。
 - **macOS**：推理探针私有内存约 **12～21 MB**（不含映射的权重与缓存文件）。
 - **Android**：推理探针私有匿名内存约 **9～17 MB**（另含系统可回收的映射权重页约 99～201 MB）。
 
@@ -389,7 +388,7 @@ Suzu 最初基于 [rime-llm-rerank](https://github.com/zhanghaozhecn/rime-llm-re
 
 Android 前端独立分叉自 [Trime（同文输入法）](https://github.com/osfans/trime)。
 
-Suzu 3.0.0 起使用自研输入引擎，输入方案与词典格式沿用 [Rime](https://rime.im) 的约定。内置工具移植自[雾凇拼音](https://github.com/iDvel/rime-ice)，默认词库来自[白霜拼音](https://github.com/gaboolic/rime-frost)，本地推理使用 [llama.cpp](https://github.com/ggml-org/llama.cpp)。
+Suzu 3.0.0 起使用自研输入引擎，输入方案与词典格式沿用 [Rime](https://rime.im) 的约定。内置工具移植自[雾凇拼音](https://github.com/iDvel/rime-ice)，默认词库来自[白霜拼音](https://github.com/gaboolic/rime-frost)。
 
 感谢以上项目及 Rime 社区的开发者与贡献者。
 

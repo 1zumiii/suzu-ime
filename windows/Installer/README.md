@@ -43,14 +43,12 @@ x64 安装程序：NSIS（`suzu.nsi`）加安装助手 `SuzuSetup.exe`（`window
 - **日志。** SuzuSetup 写 `%TEMP%\SuzuSetup.log`，迁移时 msiexec 写 `%TEMP%\SuzuSetup-msi-{产品代码}.log`。
 ## 构建与核对
 
-`-CoreDir` 指向 `input-core` 的真依赖构建目录。推理核心须用 clang-cl 编译（MSVC 编出的模型打分约慢一倍，见 [core/README.md](../../core/README.md#windows)）。
+`-CoreDir` 指向 `input-core` 的真依赖构建目录。推理核心须用 clang-cl 编译（见 [core/README.md](../../core/README.md#windows)）。
 
-核心只编译新输入引擎，除 Vulkan SDK 外只需要 llama.cpp（位置见 [input-core/README.md](../../input-core/README.md#依赖)）。升级安装时会删掉旧版随包的 `rime.dll`。
-
-发布构建加 `-DSUZU_VULKAN=ON`，设置里的“GPU 加速”才可用。这一项需要 Vulkan SDK，构建前把它的 `Bin` 加进 `PATH`，并设 `VULKAN_SDK`。`vulkan-1.dll` 是延迟加载的，没有显卡驱动的机器照常加载核心，只是 GPU 加速置灰。不加这一项时设置里没有“GPU 加速”。
+核心不需要第三方源码。升级安装时会删掉旧版随包的 `rime.dll`。
 
 ```bat
-cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DSUZU_VULKAN=ON
+cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
 cmake --build tmp/build-core-real-x64
 ```
 
