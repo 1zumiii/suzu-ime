@@ -8,7 +8,7 @@
 //   Q <时限毫秒> <上文> <候选>…           同上                    打分，时限由客户端给出（版本 2）
 //   I                                     1 | 0                   模型是否就绪
 //   T                                     OK                      刷新“最近使用”时间
-//   C <键> <整数>                         OK                      配置：enabled、idle_unload_sec、n_threads、gen_beam、drop_typo（版本 5，释放纠错上下文）；其余的键（旧客户端的 max_ctx、min_tokens）应答 OK 并忽略
+//   C <键> <整数>                         OK                      配置：enabled、idle_unload_sec、n_threads、gen_beam；其余的键（旧客户端的 max_ctx、min_tokens、drop_typo、want_typo）应答 OK 并忽略
 //   Z <0|1>                               OK                      屏幕亮/灭
 //   G                                     <状态 JSON>
 //   K <计数>… [客户端 pid]                OK                      客户端上报本工作进程的计数，并入状态文件

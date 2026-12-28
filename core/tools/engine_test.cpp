@@ -696,6 +696,9 @@ int run_fusion(Caller & c, const std::string & model, const std::string & vocab,
 }
 
 int main(int argc, char ** argv) {
+#if defined(_WIN32)
+    timeBeginPeriod(1);   // 默认约 15.6 ms 才唤醒一次，“1 ms 就返回”会等到任务做完
+#endif
     if (argc < 5) {
         std::fprintf(stderr, "用法：%s <student|gen|ctx_miss|idle|race|loading|reinit|toggles|exit_wait|exit_window> <suzu.gguf> <suzu.vocab.txt> <临时目录>\n", argv[0]);
         return 64;

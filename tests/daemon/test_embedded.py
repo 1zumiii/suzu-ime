@@ -87,7 +87,7 @@ try:
     s = socket.create_connection(("127.0.0.1", PORT), timeout=5)
     check("heartbeat", rpc(s, ["B"]) == ["PONG"])
     r = rpc(s, ["H", token])
-    check("auth identifies this app worker", r[:2] == ["OK", str(proc.pid)] and r[2:] == ["5", "app"], str(r))
+    check("auth identifies this app worker", r[:2] == ["OK", str(proc.pid)] and r[2:] == ["7", "app"], str(r))
     # 在反向切换中，启动失败的 shell 也不能覆盖仍在监听的 app 的令牌。
     shell = os.path.join(os.path.dirname(binp), "suzud")
     contender = subprocess.run([shell, "--port", str(PORT), "--model", model, "--rime-dir", rime, "--log-dir", d],
@@ -115,8 +115,7 @@ try:
     r = typo()
     check("typo: adjacent key", r == ["Y", "今天", "2", "-"], str(r))
     check("typo: no applicable path", rpc(s, ["Y", "60", "2", "1", "7", "7", "", "J"]) == ["Y"])
-    check("typo: release", rpc(s, ["C", "drop_typo", "1"]) == ["OK"])
-    check("typo: reload", typo() == r)
+    check("typo: old client release ignored", rpc(s, ["C", "drop_typo", "1"]) == ["OK"] and typo() == r)
     st = json.loads(rpc(s, ["G"])[0])
     check("status host=app", st.get("host") == "app", str(st.get("host")))
     check("status restarts/last_exit passed through", st.get("restarts") == 3 and st.get("last_exit") == "LOW_MEMORY",

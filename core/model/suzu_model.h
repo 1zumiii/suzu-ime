@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "infer/infer.h"
+#include "model/prefix_tree.h"
 #include "model/scorer.h"
 #include "model/vocab.h"
 
@@ -31,8 +32,6 @@ class SuzuModel : public Scorer {
 public:
     // 加载模型与词表。失败返回空指针，err 里写原因（只含路径与数字）。
     static std::unique_ptr<SuzuModel> load(const ModelOptions & opt, std::string * err);
-    // 共享只读模型权重与词表，按 opt 新建独立的解码会话（供纠错等串行路径复用权重与线程池）
-    std::unique_ptr<SuzuModel> clone_context(const ModelOptions & opt, bool share_threadpool, std::string * err) const;
 
     struct ContextLayout {
         int slots = 0;
@@ -83,6 +82,11 @@ public:
     bool score_groups(const std::vector<ScoreGroup> & groups, std::vector<std::vector<double>> * out, DecodeStats * st) override;
 
     // 丢弃全部缓存的上文
+    void set_prefix_epoch(uint64_t epoch) override {
+        if (prefix_epoch_ == epoch) return;
+        ctx_->clear_prefix_cache();
+        prefix_epoch_ = epoch;
+    }
     void reset() override;
 
     // 取消与进展：解码途中不断给 beats 加一（进展心跳），
@@ -133,13 +137,18 @@ private:
     int seq_pool() const { return std::max(2, opt_.max_candidates) + 2 * opt_.gen_beam + kLatticeSeqs; }
     int acquire_seq();
     void release_seq(int seq);
+    // 整棵前缀树放进一批：每个没有待解码子节点的节点占一条序列（记进 owned），中间节点同属它下面的各条
+    bool assign_tree_seqs(const PrefixTree & tree, std::vector<std::vector<int>> * seqs, std::vector<int> * owned);
+    // 按各节点在批次里的位置取输出，从父节点往下累加对数概率（根的子节点须已填好）
+    bool tree_scores(const PrefixTree & tree, const std::vector<int> & at, std::vector<double> * lp) const;
     int decode_batch(const infer::Batch & batch);
-    bool init_context(const SuzuModel * thread_parent, std::string * err);
+    bool init_context(std::string * err);
 
     ModelOptions opt_;
     Vocab vocab_;
     std::shared_ptr<infer::Weights> weights_;
     std::unique_ptr<infer::Session> ctx_;   // 先于权重释放
+    uint64_t prefix_epoch_ = 0;
     int n_vocab_ = 0;
     int n_ctx_train_ = 0;
     const std::atomic<bool> * abort_flag_ = nullptr;

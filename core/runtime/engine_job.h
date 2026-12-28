@@ -9,6 +9,7 @@ namespace suzu {
 double effective_budget(double budget_ms);
 
 struct Engine::ScoreJob {
+    uint64_t prefix_epoch = 0;
     TokenSeq ctx;
     std::vector<TokenSeq> cand_tokens;
     std::vector<std::string> cands;
@@ -38,7 +39,7 @@ struct Engine::ScoreJob {
     std::shared_ptr<ScoreJob> partner;    // 打分任务捎带的生成任务：两者共用一次解码，一起完成
     std::shared_ptr<ScoreJob> follow_up;  // 混输词图捎带的纯拼音基线词图：主任务唤醒后紧接着算完再发补刷
     int miss_kind = -1;        // 工作线程开始处理时判定的归因（上文真没命中时才计数）
-    int est_decodes = 0;       // 打分：候选解码次数（最长候选的字数减一，前缀树逐层一次）
+    int est_decodes = 0;       // 打分：候选解码次数（整棵前缀树一次；都是单字时为 0）
     int est_tokens = 0;        // 打分：送进模型的候选词元数（前缀树里有子节点的节点数）
     double est_ms = 0;         // 入队时按基线估的候选解码耗时，0 = 没有基线
     double weight_a = 1.0;     // 组合推理：提交时的权重与它的代次（工作线程按它设置组合，代次过期的结果不进缓存）

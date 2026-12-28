@@ -80,6 +80,7 @@ struct BackendConfig {
     std::optional<int> min_n_seq_max;                    // 只调大不调小
     std::optional<std::string> lexicon;                  // 词库目录名（守护进程用 set_lexicon）或完整路径（进程内）
     std::optional<std::string> lexicon_user_dir;         // 进程内：用户目录（附加词库、用户导入词库），与内置词库目录分开传
+    std::optional<std::string> english_dir;              // 进程内：英文词典目录；不给时取词库目录旁边的 en_dicts
     std::optional<int> gen_beam;
     int idle_unload_sec = 0;
     // 组合推理（Pleroma）：第二个模型与权重。model_b_path 为空串表示不组合；与 model_path 一起下发
@@ -98,8 +99,6 @@ public:
     virtual bool has_lattice() const { return false; }
     virtual bool has_mixed() const { return false; }
     virtual unsigned typo_generation() const { return 0; }  // 服务换代后不能复用旧模型的判定
-    virtual void release_typo() {}
-    virtual void want_typo() {}   // 纠错开着：请后端空闲时提前建好纠错上下文（可反复调用）
     virtual bool has_typo() const { return false; }
     virtual bool has_word_freq() const { return false; }
     virtual bool is_daemon() const { return false; }      // Android 守护进程（Lua 里以 set_lexicon/set_enabled 是否存在来区分）

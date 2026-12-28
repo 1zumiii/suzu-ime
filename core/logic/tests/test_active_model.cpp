@@ -38,6 +38,28 @@ void run_init(t::FakeHost & host, RecordingBackend & ai) {
 
 }  // namespace
 
+// 下载更新过的中文词库在用户目录，英文词典仍用随包的那份
+TCASE("english_dir_with_downloaded_pack") {
+    auto root = t::fresh_dir("english_dir");
+    const fs::path ud = root / "rime", sd = root / "share";
+    for (const auto & d : {ud / "cn_dicts_new", sd / "cn_dicts", sd / "en_dicts"}) fs::create_directories(d);
+    t::spit(ud / "cn_dicts_new" / "base.dict.yaml", "");
+    t::spit(sd / "cn_dicts" / "base.dict.yaml", "");
+    t::spit(sd / "en_dicts" / "en.dict.yaml", "");
+
+    t::FakeHost host;
+    host.ud = ud.string();
+    host.sd = sd.string();
+    host.opts["ai_rerank"] = true;
+    host.cfg.v["llm_rerank/lexicon_dir"] = "cn_dicts_new";
+    RecordingBackend ai;
+    RerankProcessor::reset_globals();
+    run_init(host, ai);
+    CHECK(ai.applied.size() == 1);
+    CHECK_EQ(ai.applied.back().lexicon.value_or(""), ud.string() + "/cn_dicts_new");
+    CHECK_EQ(ai.applied.back().english_dir.value_or(""), sd.string() + "/en_dicts");
+}
+
 TCASE("active_model") {
     auto root = t::fresh_dir("active_model");
     const fs::path ud = root / "rime", models = root / "my models";

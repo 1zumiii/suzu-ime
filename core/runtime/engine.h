@@ -161,6 +161,7 @@ struct EngineConfig {
     int idle_unload_sec = 0;           // 0 = 不自动卸载
     std::string lexicon_dir;           // 候选生成的词典目录（雾凇的 cn_dicts）；空 = 不生成
     std::string lexicon_user_dir;      // 用户目录：附加词库与用户导入词库在这里；空 = 取 lexicon_dir 的上一级（安卓）
+    std::string english_dir;           // 英文词典与中文替身的目录（en_dicts）；空 = 取 lexicon_dir 旁边的 en_dicts（安卓）
     int gen_beam = 0;                  // 候选生成每层最多展开的节点数；0 = 不生成
     bool share_decode = true;          // score_gen 的打分与生成共用一次解码（false 用于对照测量；不影响加载）
 
@@ -218,7 +219,7 @@ public:
     void set_enabled(bool on);         // 关 = 立即卸载并拒绝推理
     // 只换候选生成的词典，不重载模型；换的期间生成不可用（no_lexicon）。
     // 目录没变时比较词典文件的清单、大小与修改时间：变了（例如启用或关闭了附加词库）就重读，旧索引用到新索引读完为止；没变什么都不做
-    void set_lexicon_dir(const std::string & dir, const std::string & user_dir = "");
+    void set_lexicon_dir(const std::string & dir, const std::string & user_dir = "", const std::string & english_dir = "");
     // 文件可能变了（例如用户词库刚切换）：按当前目录重新核对一次签名，变了就重读
     void refresh_lexicon();
     bool enabled() const;
@@ -226,6 +227,8 @@ public:
     // ---- 请求
     // 预解码：不阻塞。返回 true 表示已排上（模型就绪且上文合格）；模型未加载时触发加载并返回 false。
     bool prepare(const std::string & context);
+    // 宿主不直接碰模型。下一段输入的任务在工作线程上释放旧候选前缀。
+    void end_composition() { prefix_epoch_.fetch_add(1, std::memory_order_relaxed); }
     // 打分：最多等待 budget_ms（<= 0 表示一直等到算完，只用于测试与工具）。
     ScoreResult score(const std::string & context, const std::vector<std::string> & cands, double budget_ms);
     // 非阻塞异步打分（造词工坊多解组内消歧用）：命中缓存立刻返回 Ok；未命中则去重入队并立刻返回 Timeout（0ms 等待），
@@ -254,9 +257,6 @@ public:
     TypoResult typo_decode(const std::string & context, const std::string & input, int beam, int beam_corr,
                            int max_homophones, double budget_ms, const TypoOptions & opt,
                            WaitPolicy policy = WaitPolicy::Sync, const std::string & head = {});
-    void release_typo();   // 仅释放独立纠错上下文，下一次纠错按需重建
-    // 纠错开着：工作线程空闲时提前建好并预热纠错上下文，免得第一次纠错那一键付出创建与冷启动的代价。可反复调用
-    void want_typo();
     // 词的词典权重（词频先验）；词典未就绪或词不在索引里返回 -1。
     int word_weight(const std::string & word) const;
     // 同音词（见 Lexicon::homophones）；词典或词表未就绪时返回空
@@ -325,8 +325,6 @@ private:
     void run_score(const std::shared_ptr<ScoreJob> & job);
     void run_lattice(const std::shared_ptr<ScoreJob> & job);
     void run_typo(const std::shared_ptr<ScoreJob> & job);
-    bool ensure_typo_model();          // 工作线程：按需创建纠错用的第二套模型上下文
-    void drop_typo_model();
     LatticeResult lattice_decode_impl(const std::string & context, const std::string & input, int beam,
                                       int max_homophones, double budget_ms, int max_abbrev,
                                       const MixedOptions * mixed = nullptr,
@@ -383,8 +381,6 @@ private:
     EngineState state_ = EngineState::Idle;
     bool load_requested_ = false;
     bool unload_requested_ = false;
-    bool release_typo_requested_ = false;
-    bool typo_wanted_ = false;          // 纠错在用：模型就绪后空闲时预建纠错上下文；release_typo 清掉
     // 预热期：模型刚就绪，到第一次按时拿到结果或做完 kWarmJobs 个任务为止。期间的超时多半是冷启动
     // （首次分配等），按 Deferred 上报，不计入机器忙；卡死检测照常
     std::atomic<bool> warm_{false};
@@ -413,7 +409,7 @@ private:
         std::shared_ptr<SuzuModel> model;
     };
     std::vector<PoolEntry> pool_;
-    void apply_weights(const ScoreJob & job);   // 工作线程：按任务提交时的权重设置组合
+    void apply_job_context(const ScoreJob & job);   // 工作线程：恢复任务所属输入段和组合权重
     void notify_load();
     // 组合权重：每变一次加一。缓存与任务都带着它，旧权重算出的结果不进缓存
     uint64_t weights_gen_ = 0;
@@ -423,13 +419,15 @@ private:
     // 换模型但词典文件未变时直接在同一代文本索引上重绑/复用视图，不再整份重读词典；换代时清空视图缓存。
     std::shared_ptr<const Lexicon> lex_base_;
     std::vector<std::shared_ptr<const ModelBinding>> lex_bindings_;
-    std::string lex_base_sig_, lex_base_dir_, lex_base_user_dir_;
+    std::string lex_base_sig_, lex_base_dir_, lex_base_user_dir_, lex_base_english_dir_;
     std::mutex load_observer_mu_;
     std::shared_ptr<const LoadObserver> load_observer_;
 
     std::deque<std::shared_ptr<ScoreJob>> score_queue_;
     std::shared_ptr<ScoreJob> running_async_;
     bool prepare_pending_ = false;
+    std::atomic<uint64_t> prefix_epoch_{0};
+    uint64_t prepare_epoch_ = 0;
     TokenSeq prepare_ctx_;
     TokenSeq last_prepared_;
     std::deque<PrepRec> prep_recent_;                      // 最多 kPrepTrack 条，最新的在后
@@ -446,19 +444,7 @@ private:
     std::unordered_map<std::string, double> lattice_word_cache_;
     uint64_t lattice_word_wgen_ = 0;
 
-    // 纠错用的第二套模型上下文与它的词分缓存（只在工作线程上访问）。权重文件与主模型相同（mmap 共享页），
-    // 只多占 KV 与计算缓冲。主模型加载时记下选项，第一次纠错请求时创建，卸载或换模型时释放
-    std::shared_ptr<Scorer> typo_model_;
-    FusedModel * typo_fused_ = nullptr;
-    ModelOptions typo_mo_;
-    ModelPlan typo_plan_;
     StandIns english_;                 // 双视角用的英文词中文意思（见 fused_model.h）；只在工作线程上用
-    int typo_sched_ = 1;
-    bool typo_load_failed_ = false;
-    TokenSeq typo_word_ctx_;
-    std::string typo_word_lex_key_;
-    uint64_t typo_word_wgen_ = 0;
-    std::unordered_map<std::string, double> typo_word_cache_;
 
     // 词图神经束搜索的完整结果快照缓存（受 mu_ 保护；退格或重输同一编码时秒回）
     struct LatticeSnapshot {

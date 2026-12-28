@@ -285,10 +285,20 @@ EngineConfig Engine::config() const {
     return cfg_;
 }
 
+static bool same_lexicon_dirs(const EngineConfig & a, const EngineConfig & b) {
+    return a.lexicon_dir == b.lexicon_dir && a.lexicon_user_dir == b.lexicon_user_dir && a.english_dir == b.english_dir;
+}
+
+// 下载更新过的中文词库在用户目录里，旁边没有英文词典；桌面端因此单独给出目录
+static std::filesystem::path english_dir(const EngineConfig & cfg) {
+    if (!cfg.english_dir.empty()) return cfg.english_dir;
+    return std::filesystem::path(cfg.lexicon_dir).parent_path() / "en_dicts";
+}
+
 void Engine::set_config(const EngineConfig & cfg) {
     std::lock_guard<std::mutex> lk(mu_);
     bool reload = load_affecting_changed(cfg, cfg_);
-    bool relex = !reload && (cfg.lexicon_dir != cfg_.lexicon_dir || cfg.lexicon_user_dir != cfg_.lexicon_user_dir);
+    bool relex = !reload && !same_lexicon_dirs(cfg, cfg_);
     // 组合不变、只改权重：不重新加载，旧权重算出的结果作废（任务按提交时的权重算，代次不符的不进缓存）
     const bool reweight = !reload && model_plan(cfg).fused && cfg.weight_a != cfg_.weight_a;
     const std::string old_lex_dir = cfg_.lexicon_dir, old_lex_user_dir = cfg_.lexicon_user_dir;
@@ -345,14 +355,15 @@ static std::string lexicon_signature(const std::string & dir, const std::string 
 
 void Engine::refresh_lexicon() {
     EngineConfig c = config();
-    set_lexicon_dir(c.lexicon_dir, c.lexicon_user_dir);
+    set_lexicon_dir(c.lexicon_dir, c.lexicon_user_dir, c.english_dir);
 }
 
-void Engine::set_lexicon_dir(const std::string & dir, const std::string & user_dir) {
+void Engine::set_lexicon_dir(const std::string & dir, const std::string & user_dir, const std::string & english_dir) {
     EngineConfig c = config();
-    if (c.lexicon_dir != dir || c.lexicon_user_dir != user_dir) {
+    if (c.lexicon_dir != dir || c.lexicon_user_dir != user_dir || c.english_dir != english_dir) {
         c.lexicon_dir = dir;
         c.lexicon_user_dir = user_dir;
+        c.english_dir = english_dir;
         set_config(c);
         return;
     }
@@ -362,7 +373,7 @@ void Engine::set_lexicon_dir(const std::string & dir, const std::string & user_d
     std::string sig = lexicon_signature(dir, user_dir);
     std::lock_guard<std::mutex> lk(mu_);
     if (!worker_running_ || lexicon_sig_.empty() || sig == lexicon_sig_ || cfg_.lexicon_dir != dir ||
-        cfg_.lexicon_user_dir != user_dir)
+        cfg_.lexicon_user_dir != user_dir || cfg_.english_dir != english_dir)
         return;
     log_event("lexicon files changed: rereading");
     relex_requested_ = true;
@@ -520,6 +531,7 @@ bool Engine::prepare(const std::string & context) {
     if (prepare_pending_) track_prep_locked(prepare_ctx_, kPrepReplaced, t);   // 还没轮到就被新的上文顶掉
     track_prep_locked(ctx, kPrepPending, t);
     prepare_ctx_ = std::move(ctx);
+    prepare_epoch_ = prefix_epoch_.load(std::memory_order_relaxed);
     prepare_pending_ = true;
     cv_.notify_all();
     if (sync_ai()) {
@@ -635,14 +647,14 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
     job->cands.assign(cands.begin(), cands.begin() + (long)std::min(cands.size(), (size_t)max_cands));
     for (auto & c : job->cands) job->cand_tokens.push_back(vocab->encode_candidate(c));
     {
-        // 与 SuzuModel::score 的前缀树一致：每一层送进模型的是还有后续字的前缀，共享前缀只算一次
+        // 与 SuzuModel::score 的前缀树一致：送进模型的是还有后续字的前缀，共享前缀只算一次，整棵树一次解码
         std::set<TokenSeq> prefixes;
         for (const auto & t : job->cand_tokens) {
             const int n = std::min((int)t.size(), kCandidateMaxChars);
-            job->est_decodes = std::max(job->est_decodes, n - 1);
             for (int len = 1; len < n; len++) prefixes.emplace(t.begin(), t.begin() + len);
         }
         job->est_tokens = (int)prefixes.size();
+        job->est_decodes = prefixes.empty() ? 0 : 1;
     }
     res->cands = job->cands;
     if (job->ctx.empty()) {
@@ -684,7 +696,7 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
     }
     if (state_ != EngineState::Ready) { stats_.skip_loading++; res->status = ScoreStatus::Loading; return nullptr; }
     job->submitted = Clock::now();
-    // 每层词元少时耗时由解码次数决定，每层词元多时由词元数决定，取两者中大的
+    // 词元少时耗时由解码次数决定，词元多时由词元数决定，取两者中大的
     job->est_ms = std::max(decode_ms_base_ * job->est_decodes, token_ms_base_ * job->est_tokens);
     if (async) {
         // 与缓存检查共用同一把锁，排队及执行中的请求都要去重。
@@ -1255,6 +1267,9 @@ void Engine::drop_abandoned_locked() {
 
 // 入队并限制积压：工作线程慢或卡住时，每次按键都会留下一个已放弃的任务，超过上限就先丢掉它们
 void Engine::push_job_locked(const std::shared_ptr<ScoreJob> & job) {
+    job->prefix_epoch = prefix_epoch_.load(std::memory_order_relaxed);
+    if (job->partner) job->partner->prefix_epoch = job->prefix_epoch;
+    if (job->follow_up) job->follow_up->prefix_epoch = job->prefix_epoch;
     constexpr size_t kMaxQueued = 4;
     if (score_queue_.size() >= kMaxQueued) drop_abandoned_locked();
     if (job->background) {
@@ -1392,17 +1407,6 @@ void Engine::worker_main() {
             lk.lock();
             continue;
         }
-        if (release_typo_requested_) {
-            release_typo_requested_ = false;
-            lk.unlock();
-            if (typo_model_) {
-                drop_typo_model();
-                log_event("typo context released");
-            }
-            typo_load_failed_ = false;
-            lk.lock();
-            continue;
-        }
         if (relex_requested_) {
             relex_requested_ = false;
             if (state_ == EngineState::Ready && model_ && !cfg_.lexicon_dir.empty()) {
@@ -1454,7 +1458,6 @@ void Engine::worker_main() {
             // 被取消的解码可能停在半途：清空模型的上文缓存（只有本线程碰模型，这里是安全的）
             const bool aborted = abort_flag_.exchange(false, std::memory_order_relaxed);
             if (aborted && model_) model_->reset();
-            if (aborted && typo_model_) typo_model_->reset();
             lk.lock();
             running_async_.reset();
             running_since_ms_ = 0;
@@ -1481,6 +1484,7 @@ void Engine::worker_main() {
         if (prepare_pending_) {
             prepare_pending_ = false;
             TokenSeq ctx = std::move(prepare_ctx_);
+            const auto epoch = prepare_epoch_;
             if (ctx == last_prepared_) {   // 排队期间打分任务已经算过同一段上文（前台接手）：不再做
                 track_prep_locked(ctx, kPrepDone, now_ms());
                 continue;
@@ -1488,7 +1492,10 @@ void Engine::worker_main() {
             running_since_ms_ = beat_sample_ms_ = now_ms();
             beat_sample_ = heartbeat_.load(std::memory_order_relaxed);
             lk.unlock();
-            if (!injected_stall()) run_prepare(ctx);
+            if (!injected_stall()) {
+                if (model_) model_->set_prefix_epoch(epoch);
+                run_prepare(ctx);
+            }
             const bool aborted = abort_flag_.exchange(false, std::memory_order_relaxed);
             if (aborted && model_) model_->reset();
             lk.lock();
@@ -1498,17 +1505,6 @@ void Engine::worker_main() {
                 last_prepared_.clear();
                 clear_prep_track_locked();
             }
-            continue;
-        }
-        if (typo_wanted_ && state_ == EngineState::Ready && model_ && !typo_model_ && !typo_load_failed_ &&
-            !typo_plan_.model.empty()) {
-            // 空闲时预建纠错上下文。期间来的请求排队等它建完（通常几十毫秒）
-            running_since_ms_ = beat_sample_ms_ = now_ms();
-            beat_sample_ = heartbeat_.load(std::memory_order_relaxed);
-            lk.unlock();
-            ensure_typo_model();
-            lk.lock();
-            running_since_ms_ = 0;
             continue;
         }
         // 空闲：按需等到空闲卸载的时刻
@@ -1529,7 +1525,6 @@ void Engine::worker_main() {
     // 退出：还在排队的请求一律以失败结束
     fail_queue_locked();
     lk.unlock();
-    drop_typo_model();
     fused_ = nullptr;
     model_.reset();
     pool_.clear();
@@ -1560,7 +1555,6 @@ void Engine::do_load(const EngineConfig & cfg) {
         stats_.loads++;
     }
     if (lexicon_thread_.joinable()) lexicon_thread_.join();   // 上一次加载的词典索引线程（它结束时要拿 mu_，此处不持锁）
-    drop_typo_model();
     fused_ = nullptr;
     model_.reset();
     const ModelPlan plan = model_plan(cfg);
@@ -1582,20 +1576,9 @@ void Engine::do_load(const EngineConfig & cfg) {
     mo.context_slots = kContextSlots;
     mo.candidate_max_chars = kCandidateMaxChars;
     mo.poll = cfg.poll;
-    // 纠错用的第二套上下文按需创建：只走 score_groups，不预留候选生成序列与双槽，按实际前文长度收紧 KV/batch，
-    // 创建时直接复用主模型的只读权重与常驻线程池，降低内存与冷启动开销
-    typo_mo_ = mo;
-    typo_mo_.gen_beam = 0;
-    typo_mo_.context_slots = 1;
-    typo_mo_.prefix_pool = 8;
-    typo_mo_.compact_prefix_max = 31;
-    typo_mo_.identify_model = false;   // 状态页只用主模型的身份，避免再次读取整份权重计算哈希
-    typo_plan_ = plan;
     english_ = StandIns();
     if (plan.fused && !cfg.lexicon_dir.empty())
-        english_.load((std::filesystem::path(cfg.lexicon_dir).parent_path() / "en_dicts" / "en_gloss.txt").string());
-    typo_sched_ = cfg.fusion_schedule;
-    typo_load_failed_ = false;
+        english_.load((english_dir(cfg) / "en_gloss.txt").string());
 
     // 已在池里、路径与选项都相同的实例直接复用；池里只留这次用到的
     std::vector<PoolEntry> next_pool;
@@ -1712,7 +1695,8 @@ void Engine::do_load(const EngineConfig & cfg) {
                 // 词典目录与文件没变：复用同一代纯文本索引，按词表查缓存或稍后在锁外重绑视图（~9 ms），不整份重读词典
                 const std::string cur_sig = lexicon_signature(cfg.lexicon_dir, cfg.lexicon_user_dir);
                 const bool same_base = lex_base_ && lex_base_dir_ == cfg.lexicon_dir &&
-                                       lex_base_user_dir_ == cfg.lexicon_user_dir && lex_base_sig_ == cur_sig;
+                                       lex_base_user_dir_ == cfg.lexicon_user_dir &&
+                                       lex_base_english_dir_ == cfg.english_dir && lex_base_sig_ == cur_sig;
                 if (same_base) {
                     std::shared_ptr<const ModelBinding> hit;
                     for (const auto & b : lex_bindings_) {
@@ -1753,9 +1737,9 @@ void Engine::do_load(const EngineConfig & cfg) {
     notify_load();
 }
 
-void Engine::apply_weights(const ScoreJob & job) {
+void Engine::apply_job_context(const ScoreJob & job) {
+    if (model_) model_->set_prefix_epoch(job.prefix_epoch);
     if (fused_ && fused_->weight_a() != job.weight_a) fused_->set_weight_a(job.weight_a);
-    if (typo_fused_ && typo_fused_->weight_a() != job.weight_a) typo_fused_->set_weight_a(job.weight_a);
 }
 
 std::string Engine::fusion_status_json() const {
@@ -1798,8 +1782,7 @@ void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
         std::vector<std::string> files = lexicon_files(cfg.lexicon_dir, cfg.lexicon_user_dir);
         bool ok = lex->load(files, kGenMinChars, kGenMaxChars, &err);
         if (ok) {
-            // 中英混输用的英文词典：在词库目录旁边的 en_dicts/（与 cn_dicts 同为雾凇方案的一部分）
-            const std::filesystem::path en = std::filesystem::path(cfg.lexicon_dir).parent_path() / "en_dicts";
+            const std::filesystem::path en = english_dir(cfg);   // 中英混输用的英文词典
             lex->load_english({(en / "en.dict.yaml").string(), (en / "en_ext.dict.yaml").string()});
             lex->load_stand_ins((en / "en_gloss.txt").string());
         }
@@ -1812,7 +1795,7 @@ void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
         {
             std::lock_guard<std::mutex> lk(mu_);
             if (gen != loaded_gen_ || state_ != EngineState::Ready) return;
-            if (cfg_.lexicon_dir != cfg.lexicon_dir || cfg_.lexicon_user_dir != cfg.lexicon_user_dir) return;
+            if (!same_lexicon_dirs(cfg_, cfg)) return;
             vocab = vocab_;
         }
         if (!vocab) return;
@@ -1824,7 +1807,7 @@ void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
             return;
         }
         if (gen != loaded_gen_ || state_ != EngineState::Ready || vocab_ != vocab) return;
-        if (cfg_.lexicon_dir != cfg.lexicon_dir || cfg_.lexicon_user_dir != cfg.lexicon_user_dir) return;
+        if (!same_lexicon_dirs(cfg_, cfg)) return;
         auto snap = LexiconSnapshot::make(lex, binding);
         if (!snap) return;
         lex_base_ = std::move(lex);
@@ -1833,6 +1816,7 @@ void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
         lex_base_sig_ = sig;
         lex_base_dir_ = cfg.lexicon_dir;
         lex_base_user_dir_ = cfg.lexicon_user_dir;
+        lex_base_english_dir_ = cfg.english_dir;
         lexicon_ = std::move(snap);
 #if defined(__GLIBC__)
         malloc_trim(0);   // 解析词典时的临时内存还给系统（glibc 默认留着不还）
@@ -1843,7 +1827,6 @@ void Engine::start_lexicon_load_locked(const EngineConfig & cfg, uint64_t gen) {
 
 void Engine::do_unload(const char * why, bool keep_pool) {
     bool had = model_ != nullptr;
-    drop_typo_model();
     fused_ = nullptr;
     model_.reset();
     if (!keep_pool) pool_.clear();
@@ -1904,7 +1887,7 @@ void Engine::run_score(const std::shared_ptr<ScoreJob> & job) {
         run_score(gen);
         return;
     }
-    apply_weights(*job);
+    apply_job_context(*job);
     DecodeStats st;
     std::vector<double> scores, gscores;
     const Clock::time_point t0 = Clock::now();
@@ -1997,7 +1980,7 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
     DecodeStats total_st;
 
     if (model_ && !job->lattice.empty()) {
-        apply_weights(*job);
+        apply_job_context(*job);
         if (job->ctx != lattice_word_ctx_ || job->lex_key != lattice_word_lex_key_ || job->wgen != lattice_word_wgen_ ||
             lattice_word_cache_.size() > kLatticeWordCacheMax) {
             lattice_word_cache_.clear();
@@ -2109,7 +2092,7 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
                     fail_job_locked(*fg_job);
                 } else {
                     run_score(fg_job);
-                    apply_weights(*job);   // 插队任务可能是另一组权重
+                    apply_job_context(*job);   // 插队任务可能是另一组权重
                 }
                 // 若插队期间收到熔断取消：留给外层 worker_main 统一清缓存并记 aborts，当前词图立即中止
                 if (abort_flag_.load(std::memory_order_relaxed)) {
@@ -2273,85 +2256,6 @@ void Engine::run_lattice(const std::shared_ptr<ScoreJob> & job) {
 
 // ---------------------------------------------------------------- 键盘误触纠错
 
-void Engine::release_typo() {
-    std::lock_guard<std::mutex> lk(mu_);
-    release_typo_requested_ = true;
-    typo_wanted_ = false;
-    cv_.notify_all();
-}
-
-void Engine::want_typo() {
-    std::lock_guard<std::mutex> lk(mu_);
-    if (typo_wanted_) return;
-    typo_wanted_ = true;
-    cv_.notify_all();
-}
-
-void Engine::drop_typo_model() {
-    typo_fused_ = nullptr;
-    typo_model_.reset();
-    typo_word_cache_.clear();
-    typo_word_ctx_.clear();
-    typo_word_lex_key_.clear();
-}
-
-bool Engine::ensure_typo_model() {
-    if (typo_model_) return true;
-    if (typo_load_failed_ || typo_plan_.model.empty()) return false;
-    const Clock::time_point t0 = Clock::now();
-    std::string err;
-    auto load = [&](const std::string & path, const std::string & vocab) -> std::shared_ptr<SuzuModel> {
-        ModelOptions o = typo_mo_;
-        o.model_path = path;
-        o.vocab_path = vocab;
-        const SuzuModel * main_m = nullptr;
-        for (const auto & e : pool_) {
-            if (e.key.rfind(path + '\t' + vocab + '|', 0) == 0 && e.model) {
-                main_m = e.model.get();
-                break;
-            }
-        }
-        std::unique_ptr<SuzuModel> m;
-        if (main_m) {
-            o.compact_prefix_max = std::max(2, std::min(31, main_m->n_ctx_train() - 12));
-            m = main_m->clone_context(o, /*share_threadpool=*/true, &err);
-        } else {
-            m = SuzuModel::load(o, &err);
-        }
-        return m ? std::shared_ptr<SuzuModel>(std::move(m)) : nullptr;
-    };
-    std::shared_ptr<SuzuModel> ma = load(typo_plan_.model, typo_plan_.vocab);
-    std::shared_ptr<SuzuModel> mb = typo_plan_.fused && ma ? load(typo_plan_.model_b, typo_plan_.vocab_b) : nullptr;
-    std::shared_ptr<Scorer> m;
-    FusedModel * fm = nullptr;
-    if (ma && (!typo_plan_.fused || mb)) {
-        if (typo_plan_.fused) {
-            std::unique_ptr<FusedModel> f = FusedModel::create(ma, mb, typo_sched_ != 0, &err, &english_.entries());
-            if (f) {
-                f->set_weight_a(fused_ ? fused_->weight_a() : 0.5);
-                fm = f.get();
-                m = std::shared_ptr<Scorer>(std::move(f));
-            }
-        } else {
-            m = ma;
-        }
-    }
-    if (!m) {
-        typo_load_failed_ = true;
-        log_event("ERROR: typo context load failed: %s", err.c_str());
-        return false;
-    }
-    TokenSeq warm = {kBosToken, kUnkToken, kUnkToken};
-    std::vector<double> sc;
-    m->score(warm, {{kUnkToken}, {kUnkToken, kUnkToken}}, &sc, nullptr);
-    m->reset();
-    m->set_abort(&abort_flag_, &heartbeat_);
-    typo_model_ = std::move(m);
-    typo_fused_ = fm;
-    log_event("typo context ready in %.1f ms", ms_between(t0, Clock::now()));
-    return true;
-}
-
 TypoResult Engine::typo_decode(const std::string & context, const std::string & input, int beam, int beam_corr,
                                int max_homophones, double budget_ms, const TypoOptions & opt, WaitPolicy policy,
                                const std::string & head) {
@@ -2448,8 +2352,8 @@ void Engine::run_typo(const std::shared_ptr<ScoreJob> & job) {
     const TypoLattice & tl = *job->typo_lat;
     const Lattice & lat = tl.lat;
 
-    if (model_ && !lat.empty() && ensure_typo_model()) {
-        apply_weights(*job);
+    if (model_ && !lat.empty()) {
+        apply_job_context(*job);
         auto reset_cache = [&](std::unordered_map<std::string, double> & cache, TokenSeq & cctx, std::string & ckey,
                                uint64_t & cw) {
             if (job->ctx != cctx || job->lex_key != ckey || job->wgen != cw || cache.size() > kLatticeWordCacheMax) {
@@ -2461,7 +2365,6 @@ void Engine::run_typo(const std::shared_ptr<ScoreJob> & job) {
         };
         // 零编辑池用主模型与词图的词分缓存（与普通词图任务共用，分数口径相同），纠错词用第二套上下文与它自己的缓存
         reset_cache(lattice_word_cache_, lattice_word_ctx_, lattice_word_lex_key_, lattice_word_wgen_);
-        reset_cache(typo_word_cache_, typo_word_ctx_, typo_word_lex_key_, typo_word_wgen_);
         const size_t N = lat.size() - 1;
         const int w0 = std::max(1, job->beam), w1 = std::max(1, job->beam_corr);
         const int max_cands = std::max(1, model_->options().max_candidates);
@@ -2569,7 +2472,7 @@ void Engine::run_typo(const std::shared_ptr<ScoreJob> & job) {
         pools[1].assign(N + 1, {});
         pools[0][0].push_back({job->ctx, "", 0.0});
         bool failed = false;
-        struct Item { const State * st; size_t j, i; bool first; size_t r, k; };
+        struct Item { const State * st; size_t j, i, r, k; };
         for (size_t pos = 0; pos < N && !failed && !cancelled; pos++) {
             prune(pools[0][pos], w0, true);
             prune(pools[1][pos], w1, true);
@@ -2578,37 +2481,33 @@ void Engine::run_typo(const std::shared_ptr<ScoreJob> & job) {
                 std::lock_guard<std::mutex> lk(mu_);
                 // 空闲时继续填充词分缓存，避免长串重试反复超时。下一键打分或生成也应抢占迟到的纠错。
                 if (abort_flag_.load(std::memory_order_relaxed) ||
-                    (job->abandoned && (!score_queue_.empty() || release_typo_requested_))) {
+                    (job->abandoned && !score_queue_.empty())) {
                     cancelled = true;
                     break;
                 }
             }
-            // 第一批：零编辑池状态的精确词（与普通词图任务的批次组成相同）；第二批：其余，走纠错上下文
-            std::vector<Req> r1, r2;
+            // 两个池里各路径的词合成一次解码：分数与批次组成无关
+            std::vector<Req> reqs;
             std::vector<Item> items;
             for (int p = 0; p < 2; p++)
                 for (const auto & st : pools[p][pos]) {
                     const TokenSeq pre = make_prefix(st.tokens);
                     for (size_t j = 0; j < lat[pos].size(); j++) {
                         const auto & sp = lat[pos][j];
-                        long a = -1, b = -1;
+                        long id = -1;
                         for (size_t i = 0; i < sp.words.size(); i++) {
                             const WordSource & s = tl.src[pos][j][i];
                             if (s.kind == WordSource::Typo && st.edits >= 1) continue;   // 每条路径至多一处纠错
                             if (sp.words[i].english) continue;
-                            const bool first = p == 0 && s.kind == WordSource::Exact;
-                            std::vector<Req> & R = first ? r1 : r2;
-                            long & id = first ? a : b;
-                            if (id < 0) { id = (long)R.size(); R.push_back({pre, {}, {}}); }
-                            items.push_back({&st, j, i, first, (size_t)id, R[(size_t)id].words.size()});
-                            R[(size_t)id].words.push_back(sp.words[i].tokens);
+                            if (id < 0) { id = (long)reqs.size(); reqs.push_back({pre, {}, {}}); }
+                            items.push_back({&st, j, i, (size_t)id, reqs[(size_t)id].words.size()});
+                            reqs[(size_t)id].words.push_back(sp.words[i].tokens);
                         }
                     }
                 }
-            if (!score_reqs(*model_, lattice_word_cache_, r1)) { failed = true; break; }
-            if (!r2.empty() && !score_reqs(*typo_model_, typo_word_cache_, r2)) { failed = true; break; }
+            if (!score_reqs(*model_, lattice_word_cache_, reqs)) { failed = true; break; }
             for (const auto & it : items) {
-                const Req & q = it.first ? r1[it.r] : r2[it.r];
+                const Req & q = reqs[it.r];
                 const LatticeWord & lw = lat[pos][it.j].words[it.i];
                 const WordSource & s = tl.src[pos][it.j][it.i];
                 State n;

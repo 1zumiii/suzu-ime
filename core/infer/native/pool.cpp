@@ -26,14 +26,19 @@ inline void cpu_relax() {
 
 void Job::work() {
     const uint32_t n_phases = (uint32_t)chunks_.size();
-    int spins = 0;
+    [[maybe_unused]] int spins = 0;
     for (;;) {
         uint64_t t = ticket_.load(std::memory_order_acquire);
         uint32_t phase = (uint32_t)(t >> 32);
         if (phase >= n_phases) return;
         if ((uint32_t)t >= chunks_[phase]) {   // 这一阶段的块已领完，等下一阶段
+#if defined(_WIN32)
+            // 不让出：CPU 占满时 Windows 会把整个时间片给别的进程，一次打分从约 4 ms 变成约 19 ms
+            cpu_relax();
+#else
             if (++spins < 2000) cpu_relax();
             else std::this_thread::yield();
+#endif
             continue;
         }
         t = ticket_.fetch_add(1, std::memory_order_acq_rel);

@@ -57,6 +57,10 @@ public:
     bool supports_groups() const override { return a_->supports_groups() && b_->supports_groups(); }
     bool score_groups(const std::vector<ScoreGroup> & groups, std::vector<std::vector<double>> * out,
                       DecodeStats * st) override;
+    void set_prefix_epoch(uint64_t epoch) override {
+        a_->set_prefix_epoch(epoch);
+        b_->set_prefix_epoch(epoch);
+    }
     void reset() override;
     void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) override;
 

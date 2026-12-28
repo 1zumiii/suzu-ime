@@ -399,20 +399,6 @@ logic::TypoOutcome typo(const std::string & ctx, const std::string & input, int 
     return out;
 }
 
-void release_typo() {
-    // 一次性释放，不记入重连时重发的配置。
-    if (conn().peer_version() < ipc::kTypoVersion) return;
-    std::vector<std::string> rep;
-    conn().rpc({"C", "drop_typo", "1"}, kMarginMs, &rep, nullptr, nullptr, ipc::kTypoVersion);
-}
-
-bool want_typo() {
-    // 一次性请求，不记入重连时重发的配置。旧守护进程对不认识的配置键只应答 OK
-    if (conn().peer_version() < ipc::kTypoVersion) return false;
-    std::vector<std::string> rep;
-    return conn().rpc({"C", "want_typo", "1"}, kMarginMs, &rep, nullptr, nullptr, ipc::kTypoVersion);
-}
-
 bool lattice(const std::string & ctx, const std::string & input, long long beam, long long max_h, int budget,
              long long max_abbrev, std::string * why, std::vector<std::string> * texts, std::vector<double> * scores) {
     std::vector<std::string> rep;

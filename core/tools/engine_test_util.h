@@ -19,7 +19,11 @@
 #include <vector>
 
 #if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
+#include <mmsystem.h>
 #include <psapi.h>
 #include <tlhelp32.h>
 #else

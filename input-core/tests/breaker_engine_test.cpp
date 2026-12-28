@@ -16,6 +16,15 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <mmsystem.h>
+#pragma comment(lib, "winmm.lib")
+#endif
+
 #include "ai/ai_breaker.h"
 #include "runtime/engine.h"
 
@@ -139,6 +148,9 @@ int main(int argc, char ** argv) {
         CHECK(host.perf_cores >= 1 && host.perf_cores <= host.logical_cores);
     }
 
+#if defined(_WIN32)
+    timeBeginPeriod(1);   // 默认约 15.6 ms 才唤醒一次，1 ms 的预算会等到打分算完，测不出超时
+#endif
     const char * model = std::getenv("SUZU_TEST_MODEL");
     const char * vocab = std::getenv("SUZU_TEST_VOCAB");
     if (!model || !vocab || !fs::exists(model) || !fs::exists(vocab)) {

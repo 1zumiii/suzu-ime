@@ -70,10 +70,18 @@ void maybe_prepare_async(const std::string & text) {
 
 }  // namespace
 
+void ctxlink_end_composition() {
+#if defined(SUZU_HAS_AI)
+    suzu::shared_engine().end_composition();
+#endif
+}
+
 void ctxlink_bind_session(const SuzuSession * session, const std::string & app_id, bool secure_input,
                           int32_t source, const std::string & text, bool mark_fg_change) {
     auto & st = state();
     std::lock_guard<std::mutex> lock(st.mu);
+    if (st.active_session != session || st.active_app_id != app_id || st.secure_input != secure_input)
+        ctxlink_end_composition();
     if (mark_fg_change && (st.active_session != session || st.active_app_id != app_id)) {
         st.fg_changed = true;
     }
@@ -99,6 +107,7 @@ void ctxlink_update_host_context(const SuzuSession * session, bool secure_input,
         auto & st = state();
         std::lock_guard<std::mutex> lock(st.mu);
         if (st.active_session != session) return;
+        if (st.secure_input != secure_input) ctxlink_end_composition();
         st.stale = false;   // 前端推来的新快照（为空也算）
         st.secure_input = secure_input;
         if (secure_input || source == SUZU_CONTEXT_NONE || text.empty()) {
@@ -121,6 +130,7 @@ void ctxlink_unbind_session(const SuzuSession * session) {
     auto & st = state();
     std::lock_guard<std::mutex> lock(st.mu);
     if (st.active_session != session) return;
+    ctxlink_end_composition();
     st.active_session = nullptr;
     st.active_app_id.clear();
     st.stale = false;

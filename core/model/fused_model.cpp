@@ -41,7 +41,7 @@ void FusedModel::set_view(const Meanings & meanings) {
     const bool a = pg200(*a_), b = pg200(*b_);
     if (a == b) return;
     const Vocab & v = a ? a_->vocab() : b_->vocab();
-    // 按字母序登记：主上下文和纠错上下文各建一个组合，同一个词的编号要一样
+    // 按字母序登记：重新加载后同一个词的编号要一样
     std::vector<std::pair<std::string, TokenSeq>> words;
     for (const auto & [word, list] : meanings) {
         for (const auto & text : list) {

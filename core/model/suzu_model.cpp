@@ -45,28 +45,21 @@ std::string hash_prefix(ModelFile file) {
 SuzuModel::ContextLayout SuzuModel::plan_context(const ModelOptions & opt, int n_ctx_train) {
     ContextLayout l;
     l.slots = std::max(1, opt.context_slots);
-    l.pool = opt.kv_unified ? (opt.prefix_pool > 0 ? opt.prefix_pool : kPrefixPool) : 0;
+    l.pool = opt.kv_unified ? kPrefixPool : 0;
     const int cands = std::max(2, opt.max_candidates) + 2 * opt.gen_beam + kLatticeSeqs;
     l.seq_max = l.slots + l.pool + cands;
     if (l.seq_max > 256) {   // 引擎的序列上限
         l.pool = 0;
         l.seq_max = l.slots + cands;
     }
-    const bool compact = opt.kv_unified && l.pool > 0 && opt.compact_prefix_max > 0;
-    // 主模型按上文槽 n_ctx_train 预留；纠错等紧凑上下文按实际前文上限 + 候选展开上限再加约 20% 碎片余量，向上对齐到 256
-    const int cells = compact
-        ? (((l.slots + l.pool) * opt.compact_prefix_max + cands) * 12 + 9) / 10
-        : (l.slots * n_ctx_train + (cands - kLatticeSeqs) * opt.candidate_max_chars);
+    // 按上文槽 n_ctx_train 预留
+    const int cells = l.slots * n_ctx_train + (cands - kLatticeSeqs) * opt.candidate_max_chars;
     l.n_ctx = opt.kv_unified
         ? ((cells + 255) / 256 * 256)
         : (l.seq_max * (n_ctx_train + opt.candidate_max_chars));
-    // 输出缓冲（n_batch）不小于序列数；紧凑上下文同时按单轮最大批大小收紧，降低 compute 缓冲占用
-    int batch_need = std::max(n_ctx_train, l.seq_max);
-    if (compact) {
-        const int max_chunk = std::max(l.seq_max, (int)kPrefixPerChunk * opt.compact_prefix_max + cands);
-        batch_need = std::min(batch_need, ((max_chunk + 63) / 64) * 64);
-    }
-    l.n_batch = batch_need;
+    // 整棵候选树一批解码；词图的一批是几条前文（至多 31 字）的新增字，加上各组词的全部节点（不超过候选序列数）
+    l.n_batch = std::max({n_ctx_train, l.seq_max, std::max(2, opt.max_candidates) * opt.candidate_max_chars,
+                          cands + (int)kPrefixPerChunk * 31});
     return l;
 }
 
@@ -94,7 +87,7 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
         if (err) *err = "vocab has " + std::to_string(self->vocab_.size()) + " entries but model has " + std::to_string(self->n_vocab_);
         return nullptr;
     }
-    if (!self->init_context(nullptr, err)) return nullptr;
+    if (!self->init_context(err)) return nullptr;
     self->identity_.name = meta.name;
     self->identity_.layers = meta.n_layer;
     self->identity_.vocab_size = self->n_vocab_;
@@ -109,24 +102,7 @@ std::unique_ptr<SuzuModel> SuzuModel::load(const ModelOptions & opt, std::string
     return self;
 }
 
-std::unique_ptr<SuzuModel> SuzuModel::clone_context(const ModelOptions & opt, bool share_threadpool,
-                                                    std::string * err) const {
-    if (!weights_) {
-        if (err) *err = "no model";
-        return nullptr;
-    }
-    std::unique_ptr<SuzuModel> child(new SuzuModel());
-    child->opt_ = opt;
-    child->vocab_ = vocab_;
-    child->weights_ = weights_;
-    child->identity_ = identity_;
-    child->n_vocab_ = n_vocab_;
-    child->n_ctx_train_ = n_ctx_train_;
-    if (!child->init_context(share_threadpool ? this : nullptr, err)) return nullptr;
-    return child;
-}
-
-bool SuzuModel::init_context(const SuzuModel * thread_parent, std::string * err) {
+bool SuzuModel::init_context(std::string * err) {
     const ContextLayout layout = plan_context(opt_, n_ctx_train_);
     infer::SessionOptions so;
     so.seq_max = layout.seq_max;
@@ -136,7 +112,8 @@ bool SuzuModel::init_context(const SuzuModel * thread_parent, std::string * err)
     so.n_threads = opt_.n_threads;
     so.persistent_threads = opt_.persistent_threads;
     so.poll = opt_.poll;
-    ctx_ = infer::new_session(weights_, so, thread_parent ? thread_parent->ctx_->threads() : nullptr, err);
+    so.cache_prefixes = opt_.incremental && opt_.kv_unified;
+    ctx_ = infer::new_session(weights_, so, nullptr, err);
     if (!ctx_) return false;
 
     slots_.resize((size_t)layout.slots);
@@ -259,8 +236,9 @@ int SuzuModel::ensure_context(const TokenSeq & ctx, DecodeStats * st) {
     int rc = decode_batch(batch);
     if (st) {
         st->ctx_ms += ms_since(t0);
-        st->ctx_tokens += (int)(ctx.size() - keep);
-        st->decode_calls++;
+        const int rows = rc == 0 ? ctx_->decoded_rows() : 0;
+        st->ctx_tokens += rows;
+        if (rows) st->decode_calls++;
         st->ctx_partial = keep > 1;   // 只复用句首符的算整段解码
     }
     const infer::Row out = rc == 0 ? ctx_->row(batch.size() - 1) : infer::Row{};
@@ -278,6 +256,36 @@ int SuzuModel::ensure_context(const TokenSeq & ctx, DecodeStats * st) {
 
 bool SuzuModel::prepare(const TokenSeq & ctx, DecodeStats * st) {
     return ensure_context(ctx, st) >= 0;
+}
+
+bool SuzuModel::assign_tree_seqs(const PrefixTree & tree, std::vector<std::vector<int>> * seqs, std::vector<int> * owned) {
+    const auto & nodes = tree.nodes();
+    seqs->assign(nodes.size(), {});
+    // 子节点的下标总比父节点大，倒着走就是自底向上
+    for (size_t i = nodes.size(); i-- > 1;) {
+        if (nodes[i].children.empty()) continue;
+        auto & mine = (*seqs)[i];
+        if (mine.empty()) {
+            const int s = acquire_seq();
+            if (s < 0) return false;
+            owned->push_back(s);
+            mine.push_back(s);
+        }
+        auto & up = (*seqs)[(size_t)nodes[i].parent];
+        up.insert(up.end(), mine.begin(), mine.end());
+    }
+    return true;
+}
+
+bool SuzuModel::tree_scores(const PrefixTree & tree, const std::vector<int> & at, std::vector<double> * lp) const {
+    const auto & nodes = tree.nodes();
+    for (size_t i = 1; i < nodes.size(); i++) {
+        if (at[i] < 0) continue;
+        const infer::Row lg = ctx_->row(at[i]);
+        if (!lg.logits) return false;
+        for (int ch : nodes[i].children) (*lp)[(size_t)ch] = (*lp)[i] + log_prob(lg, nodes[(size_t)ch].token);
+    }
+    return true;
 }
 
 bool SuzuModel::score(const TokenSeq & ctx, const std::vector<TokenSeq> & cands, std::vector<double> * out,
@@ -302,46 +310,24 @@ bool SuzuModel::score(const TokenSeq & ctx, const std::vector<TokenSeq> & cands,
         for (int ch : nodes[0].children) lp[ch] = log_prob(lg, nodes[ch].token);
     }
 
-    // 逐层：有子节点的节点需要送进模型，拿到它之后一个字的分布。
-    // 每个待解码节点占一条序列：同一父节点的第一个子节点沿用父节点的序列，其余的从父节点复制（共享存储时只是打标记）。
-    struct Pending { int node; int seq; };
-    std::vector<Pending> frontier;
-    bool ok = true;
-    for (int ch : nodes[0].children) {
-        if (nodes[ch].children.empty()) continue;
-        int s = acquire_seq();
-        if (s < 0) { ok = false; break; }
-        ctx_->seq_cp(slot.seq, s, -1);
-        frontier.push_back({ch, s});
-    }
-
+    // 有子节点的节点要送进模型，拿到它之后一个字的分布。整棵树一次解码
+    std::vector<std::vector<int>> seqs;
+    std::vector<int> owned;
+    bool ok = assign_tree_seqs(tree, &seqs, &owned);
     auto t0 = std::chrono::steady_clock::now();
-    while (ok && !frontier.empty()) {
+    if (ok && !owned.empty()) {
+        for (int s : owned) ctx_->seq_cp(slot.seq, s, -1);
         Batch batch;
-        for (auto & p : frontier) batch.add(nodes[p.node].token, ctx_len + nodes[p.node].depth - 1, p.seq, true);
-        int rc = decode_batch(batch);
-        if (st) { st->decode_calls++; st->cand_tokens += (int)frontier.size(); }
-        if (rc != 0) { ok = false; break; }
-
-        std::vector<Pending> next;
-        for (size_t k = 0; k < frontier.size() && ok; k++) {
-            const Pending & p = frontier[k];
-            const infer::Row lg = ctx_->row((int)k);
-            if (!lg.logits) { ok = false; break; }
-            bool seq_taken = false;
-            for (int ch : nodes[p.node].children) {
-                lp[ch] = lp[p.node] + log_prob(lg, nodes[ch].token);
-                if (nodes[ch].children.empty()) continue;
-                if (!seq_taken) { next.push_back({ch, p.seq}); seq_taken = true; continue; }
-                int s = acquire_seq();
-                if (s < 0) { ok = false; break; }
-                ctx_->seq_cp(p.seq, s, -1);   // 在追加子节点之前复制，副本里只有到 p 为止的路径
-                next.push_back({ch, s});
-            }
-            if (!seq_taken) release_seq(p.seq);
+        std::vector<int> at(nodes.size(), -1);
+        for (size_t i = 1; i < nodes.size(); i++) {
+            if (nodes[i].children.empty()) continue;
+            at[i] = batch.size();
+            batch.add(nodes[i].token, ctx_len + nodes[i].depth - 1, seqs[i], true);
         }
-        if (!ok) break;   // 用到的序列由下面的 reset() 统一归还
-        frontier.swap(next);
+        ok = decode_batch(batch) == 0;
+        if (st && ok) st->add_candidates(ctx_->decoded_rows());
+        if (ok) ok = tree_scores(tree, at, &lp);
+        if (ok) for (int s : owned) release_seq(s);
     }
     if (st) st->cand_ms += ms_since(t0);
 
@@ -495,65 +481,77 @@ bool SuzuModel::score_groups_chunk(const std::vector<ScoreGroup> & groups, size_
         slot_of[g - g0] = &pool_seqs_[(size_t)exts[(size_t)ext_of[g - g0]].entry];
     }
 
-    // 2. 各组的词建前缀树。第一次解码同时算前文的新增字和各组词的第一层：新增字除了写进池条目，
-    //    也写进以它为前文的候选序列（候选序列先从来源复制公共前缀），候选的第一个字排在新增字之后。
-    //    这样每个位置少一次串行解码。之后各组按层合批
-    struct GroupTree { PrefixTree tree; std::vector<double> lp; int ctx_len; };
+    // 2. 各组的词建前缀树，连同前文的新增字一次解码：新增字除了写进池条目，也写进以它为前文的候选序列
+    //    （候选序列先从来源复制公共前缀），候选的字排在新增字之后
+    struct GroupTree {
+        PrefixTree tree;
+        const ContextSlot * slot;
+        std::vector<double *> targets;
+        std::vector<double> lp;
+        std::vector<std::vector<int>> seqs;
+        std::vector<int> owned, at;
+    };
     std::vector<GroupTree> trees;
-    trees.reserve(g1 - g0);
+    trees.reserve(std::min(kPrefixPerChunk, g1 - g0));
+    std::vector<std::vector<int>> ext_seqs(exts.size());
+    for (size_t k = 0; k < exts.size(); k++) ext_seqs[k].push_back(pool_seqs_[(size_t)exts[k].entry].seq);
+    // 同一前文可能有多条词图边。共用一棵树，保留各组的原始下标及重复词。
+    std::vector<TokenSeq> joined;
     for (size_t g = g0; g < g1; g++) {
+        const auto * slot = slot_of[g - g0];
+        if (std::any_of(trees.begin(), trees.end(), [slot](const GroupTree & t) { return t.slot == slot; })) continue;
+        // out 已在分轮前分配，整个打分过程不再调整大小。
+        std::vector<double *> targets;
+        for (double & score : (*out)[g]) targets.push_back(&score);
+        const auto * words = groups[g].words;
+        for (size_t j = g + 1; j < g1; j++) {
+            if (slot_of[j - g0] != slot) continue;
+            if (words != &joined) { joined = *words; words = &joined; }
+            joined.insert(joined.end(), groups[j].words->begin(), groups[j].words->end());
+            for (double & score : (*out)[j]) targets.push_back(&score);
+        }
         const int ctx_len = (int)groups[g].prefix->size();
         const int max_chars = std::min(opt_.candidate_max_chars, n_ctx_train_ - ctx_len);
-        trees.push_back({PrefixTree(*groups[g].words, max_chars, true), {}, ctx_len});
-        trees.back().lp.assign(trees.back().tree.nodes().size(), 0.0);
+        trees.push_back({PrefixTree(*words, max_chars), slot, std::move(targets), {}, {}, {}, {}});
+        GroupTree & gt = trees.back();
+        gt.lp.assign(gt.tree.nodes().size(), 0.0);
+        gt.at.assign(gt.tree.nodes().size(), -1);
+        if (!assign_tree_seqs(gt.tree, &gt.seqs, &gt.owned)) return false;   // 用到的序列由调用方的 reset() 统一归还
+        const int k = ext_of[g - g0];
+        for (int s : gt.owned) {
+            if (k < 0) { ctx_->seq_cp(slot_of[g - g0]->seq, s, -1); continue; }
+            const Ext & e = exts[(size_t)k];
+            if (e.keep > 0) ctx_->seq_cp(e.src_seq, s, (int)e.keep);
+            ext_seqs[(size_t)k].push_back(s);
+        }
     }
-    struct Pending { size_t g; int node; int seq; int idx; };
-    std::vector<Pending> frontier;
-    auto open_first_layer = [&]() -> bool {
-        for (size_t g = g0; g < g1; g++) {
-            const auto & nodes = trees[g - g0].tree.nodes();
-            const int k = ext_of[g - g0];
-            for (int ch : nodes[0].children) {
-                if (nodes[ch].children.empty()) continue;
-                int q = acquire_seq();
-                if (q < 0) return false;
-                if (k >= 0) {
-                    const Ext & e = exts[(size_t)k];
-                    if (e.keep > 0) ctx_->seq_cp(e.src_seq, q, (int)e.keep);
-                } else {
-                    ctx_->seq_cp(slot_of[g - g0]->seq, q, -1);
-                }
-                frontier.push_back({g - g0, ch, q, -1});
-            }
-        }
-        return true;
-    };
     auto t0 = std::chrono::steady_clock::now();
-    int n_ext = 0;
-    for (auto & e : exts) n_ext += (int)(e.tokens->size() - e.keep);
-    if (!open_first_layer()) return false;
-    bool have_logits = false;
-    if (n_ext > 0 || !frontier.empty()) {
-        std::vector<std::vector<int>> ext_seqs(exts.size());
-        for (size_t k = 0; k < exts.size(); k++) ext_seqs[k].push_back(pool_seqs_[(size_t)exts[k].entry].seq);
-        for (auto & p : frontier) if (ext_of[p.g] >= 0) ext_seqs[(size_t)ext_of[p.g]].push_back(p.seq);
-        size_t n_seq = 1;
-        for (auto & v : ext_seqs) n_seq = std::max(n_seq, v.size());
-        Batch batch;
-        std::vector<int> last(exts.size());
-        for (size_t k = 0; k < exts.size(); k++) {
-            const auto & e = exts[k];
-            for (size_t j = e.keep; j < e.tokens->size(); j++) batch.add((*e.tokens)[j], (int)j, ext_seqs[k], j + 1 == e.tokens->size());
-            last[k] = batch.size() - 1;
+    Batch batch;
+    std::vector<int> last(exts.size());
+    for (size_t k = 0; k < exts.size(); k++) {
+        const auto & e = exts[k];
+        for (size_t j = e.keep; j < e.tokens->size(); j++) batch.add((*e.tokens)[j], (int)j, ext_seqs[k], j + 1 == e.tokens->size());
+        last[k] = batch.size() - 1;
+    }
+    const int n_ext = batch.size();
+    for (auto & gt : trees) {
+        const auto & nodes = gt.tree.nodes();
+        for (size_t i = 1; i < nodes.size(); i++) {
+            if (nodes[i].children.empty()) continue;
+            gt.at[i] = batch.size();
+            batch.add(nodes[i].token, (int)gt.slot->tokens.size() + nodes[i].depth - 1, gt.seqs[i], true);
         }
-        for (auto & p : frontier) {
-            const auto & nd = trees[p.g].tree.nodes()[(size_t)p.node];
-            p.idx = batch.size();
-            batch.add(nd.token, trees[p.g].ctx_len + nd.depth - 1, p.seq, true);
-        }
-        int rc = decode_batch(batch);
-        if (st) { st->ctx_ms += ms_since(t0); st->ctx_tokens += n_ext; st->cand_tokens += (int)frontier.size(); st->decode_calls++; }
+    }
+    if (batch.size() > 0) {
+        const int rc = decode_batch(batch);
         if (rc != 0) return false;
+        if (st) {
+            st->ctx_ms += ms_since(t0);
+            const int n_ctx = ctx_->decoded_rows(n_ext);
+            st->ctx_tokens += n_ctx;
+            st->cand_tokens += ctx_->decoded_rows() - n_ctx;
+            if (ctx_->decoded_rows()) st->decode_calls++;
+        }
         for (size_t k = 0; k < exts.size(); k++) {
             const infer::Row lg = ctx_->row(last[k]);
             if (!lg.logits) return false;
@@ -561,60 +559,20 @@ bool SuzuModel::score_groups_chunk(const std::vector<ScoreGroup> & groups, size_
             dst.keep(lg, n_vocab_);
             dst.valid = true;
         }
-        have_logits = !frontier.empty();
-    }
-    // 第 1 个字：用前文末位的 logits
-    for (size_t g = g0; g < g1; g++) {
-        const ContextSlot & s = *slot_of[g - g0];
-        auto & gt = trees[g - g0];
-        const auto & nodes = gt.tree.nodes();
-        const infer::Row lg = s.row();
-        for (int ch : nodes[0].children) gt.lp[ch] = log_prob(lg, nodes[ch].token);
     }
     auto t1 = std::chrono::steady_clock::now();
-    bool ok = true;
-    while (ok && !frontier.empty()) {
-        if (!have_logits) {
-            Batch batch;
-            for (size_t k = 0; k < frontier.size(); k++) {
-                auto & p = frontier[k];
-                const auto & nd = trees[p.g].tree.nodes()[(size_t)p.node];
-                p.idx = (int)k;
-                batch.add(nd.token, trees[p.g].ctx_len + nd.depth - 1, p.seq, true);
-            }
-            int rc = decode_batch(batch);
-            if (st) { st->decode_calls++; st->cand_tokens += (int)frontier.size(); }
-            if (rc != 0) { ok = false; break; }
-        }
-        have_logits = false;
-        std::vector<Pending> next;
-        for (size_t k = 0; k < frontier.size() && ok; k++) {
-            const Pending & p = frontier[k];
-            auto & gt = trees[p.g];
-            const auto & nodes = gt.tree.nodes();
-            const infer::Row lg = ctx_->row(p.idx);
-            if (!lg.logits) { ok = false; break; }
-            bool seq_taken = false;
-            for (int ch : nodes[(size_t)p.node].children) {
-                gt.lp[ch] = gt.lp[p.node] + log_prob(lg, nodes[ch].token);
-                if (nodes[ch].children.empty()) continue;
-                if (!seq_taken) { next.push_back({p.g, ch, p.seq, -1}); seq_taken = true; continue; }
-                int q = acquire_seq();
-                if (q < 0) { ok = false; break; }
-                ctx_->seq_cp(p.seq, q, -1);
-                next.push_back({p.g, ch, q, -1});
-            }
-            if (!seq_taken) release_seq(p.seq);
-        }
-        frontier.swap(next);
+    for (auto & gt : trees) {
+        const auto & nodes = gt.tree.nodes();
+        const infer::Row lg = gt.slot->row();   // 第 1 个字：用前文末位的 logits
+        for (int ch : nodes[0].children) gt.lp[(size_t)ch] = log_prob(lg, nodes[(size_t)ch].token);
+        if (!tree_scores(gt.tree, gt.at, &gt.lp)) return false;
+        for (int s : gt.owned) release_seq(s);
     }
     if (st) st->cand_ms += ms_since(t1);
-    if (!ok) return false;   // 用到的序列由调用方的 reset() 统一归还
-    for (size_t g = g0; g < g1; g++) {
-        const auto & gt = trees[g - g0];
+    for (const auto & gt : trees) {
         const auto & nodes = gt.tree.nodes();
         for (size_t i = 1; i < nodes.size(); i++)
-            for (int ci : nodes[i].ends_here) (*out)[g][(size_t)ci] = gt.lp[i];
+            for (int ci : nodes[i].ends_here) *gt.targets[(size_t)ci] = gt.lp[i];
     }
     return true;
 }
@@ -668,8 +626,8 @@ bool SuzuModel::generate(const TokenSeq & ctx, const std::vector<TokenSeq> & wor
         Batch batch;
         for (auto & p : frontier) batch.add(nodes[p.node].token, ctx_len + nodes[p.node].depth - 1, p.seq, true);
         int rc = decode_batch(batch);
-        if (st) { st->decode_calls++; st->cand_tokens += (int)frontier.size(); }
         if (rc != 0) { ok = false; break; }
+        if (st) st->add_candidates(ctx_->decoded_rows());
 
         std::vector<int> cand;
         std::vector<int> parent_seq(nodes.size(), -1);
@@ -789,8 +747,8 @@ bool SuzuModel::generate_pair(SuzuModel & a, SuzuModel & b, const TokenSeq & ctx
             }
         };
         run2([&] { step(a, ba, to_a, la, ok_a); }, [&] { step(b, bb, to_b, lb, ok_b); });
-        if (st) { st->decode_calls++; st->cand_tokens += (int)frontier.size(); }
         if (!ok_a || !ok_b) { ok = false; break; }
+        if (st) st->add_candidates(std::max(a.ctx_->decoded_rows(), b.ctx_->decoded_rows()));
 
         std::vector<int> cand;
         std::vector<int> parent_a(nodes.size(), -1), parent_b(nodes.size(), -1);
@@ -909,8 +867,8 @@ bool SuzuModel::score_generate(const TokenSeq & ctx, const std::vector<TokenSeq>
         Batch batch;
         for (auto & p : frontier) batch.add(nodes[p.node].token, ctx_len + nodes[p.node].depth - 1, p.seq, true);
         int rc = decode_batch(batch);
-        if (st) { st->decode_calls++; st->cand_tokens += (int)frontier.size(); }
         if (rc != 0) { ok = false; break; }
+        if (st) st->add_candidates(ctx_->decoded_rows());
 
         std::vector<int> gc, want;
         for (size_t k = 0; k < frontier.size(); k++) {

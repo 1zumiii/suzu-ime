@@ -88,7 +88,9 @@ SnapshotData rime_session_process_key(RimeCoreState * st, RimeSessionState * ss,
     ctxlink_bind_session(owner, app_id, secure, ctx_source, ctx_text, /*mark_fg_change=*/false);
     hollow::wait_ready(st);
     std::lock_guard<std::mutex> lock(st->rime_mu);
-    return hollow::process_key(st, ss, {owner, app_id, secure}, keycode, modifiers);
+    auto out = hollow::process_key(st, ss, {owner, app_id, secure}, keycode, modifiers);
+    if (!out.composing || out.commit_text) ctxlink_end_composition();
+    return out;
 }
 
 SuzuStatus rime_session_command(RimeCoreState * st, RimeSessionState * ss, const SuzuSession * owner, const std::string & app_id,
@@ -96,7 +98,9 @@ SuzuStatus rime_session_command(RimeCoreState * st, RimeSessionState * ss, const
                                 const uint64_t * page_token, int32_t arg, SnapshotData & out) {
     ctxlink_bind_session(owner, app_id, secure, ctx_source, ctx_text, /*mark_fg_change=*/false);
     std::lock_guard<std::mutex> lock(st->rime_mu);
-    return hollow::command(st, ss, {owner, app_id, secure}, command, page_token, arg, out);
+    auto status = hollow::command(st, ss, {owner, app_id, secure}, command, page_token, arg, out);
+    if (status == SUZU_OK && (!out.composing || out.commit_text)) ctxlink_end_composition();
+    return status;
 }
 
 SuzuStatus rime_session_commit_result(RimeCoreState * st, RimeSessionState * ss, uint64_t commit_id, bool ok) {

@@ -29,6 +29,7 @@
 #include "infer/native/gguf.h"
 #include "infer/native/kernels.h"
 #include "infer/native/pool.h"
+#include "infer/native/prefix_cache.h"
 #include "infer/r8_cache.h"
 
 namespace suzu::nn {
@@ -271,7 +272,8 @@ class NativeSession final : public infer::Session, private Job {
 public:
     NativeSession(std::shared_ptr<NativeWeights> w, const infer::SessionOptions & opt, std::shared_ptr<Pool> pool)
         : w_(std::move(w)), k_(w_->k), pool_(std::move(pool)), n_cells_(opt.n_ctx), max_batch_(opt.n_batch),
-          seqs_((size_t)opt.seq_max), refs_((size_t)opt.n_ctx, 0) {}
+          seqs_((size_t)opt.seq_max), refs_((size_t)opt.n_ctx, 0),
+          tokens_(opt.cache_prefixes ? (size_t)opt.n_ctx : 0) {}
 
     bool init(std::string * err) {
         if (n_cells_ < 1 || seqs_.empty() || max_batch_ < 1) {
@@ -287,14 +289,26 @@ public:
     }
 
     int decode(const infer::Batch & batch, int n_threads) override;
+    int decoded_rows(int before) const override {
+        if (before < 0) return (int)pending_.size();
+        return (int)(std::lower_bound(pending_.begin(), pending_.end(), before) - pending_.begin());
+    }
     infer::Row row(int i) override {
-        if (i < 0) i = out_rows_.empty() ? -1 : out_rows_.back();
-        if (i < 0 || (size_t)i >= out_of_.size() || out_of_[(size_t)i] < 0) return {};
+        if (i < 0) i = last_output_;
+        if (i < 0 || (size_t)i >= out_of_.size()) return {};
+        if (const auto & hit = hits_[(size_t)i]) return {hit->logits.data(), hit->peak, hit->lse};
+        if (out_of_[(size_t)i] < 0) return {};
         const int r = out_of_[(size_t)i];
         return {logits_.get() + (size_t)r * w_->vocab_stride, peaks_[(size_t)r], lses_[(size_t)r]};
     }
 
+    void clear_prefix_cache() override {
+        for (int c; (c = cache_.evict()) >= 0;) release_cell(c);
+    }
     void clear() override {
+        cache_.clear();
+        hits_.clear();
+        out_of_.clear();
         for (auto & s : seqs_) s.clear();
         std::fill(refs_.begin(), refs_.end(), (uint16_t)0);
         lowest_free_ = 0;
@@ -325,6 +339,10 @@ private:
     void pop(std::vector<int32_t> & s) {
         const int32_t c = s.back();
         s.pop_back();
+        release_cell(c);
+    }
+    void remember();
+    void release_cell(int c) {
         if (--refs_[(size_t)c] == 0) lowest_free_ = std::min(lowest_free_, (int)c);
     }
     bool place(const infer::Batch & batch);
@@ -360,6 +378,11 @@ private:
     size_t layer_kv_ = 0;
     std::vector<std::vector<int32_t>> seqs_;     // 序列 → 各位置的格子
     std::vector<uint16_t> refs_;                 // 格子被几条序列引用
+    TokenSeq tokens_, key_;
+    PrefixCache cache_;
+    std::vector<PrefixCache::Hit> hits_;
+    std::vector<int> pending_;                   // 实际计算的行 → 调用者的批次下标
+    int last_output_ = -1;
     int lowest_free_ = 0;                        // 比它小的格子都在用：格子总是从低处取，碰过的内存页最少
 
     // 一次解码的状态
@@ -381,33 +404,79 @@ private:
 bool NativeSession::place(const infer::Batch & batch) {
     cell_.clear(); path_.clear(); path_begin_.assign(1, 0); out_rows_.clear(); placed_.clear();
     out_of_.assign(batch.items.size(), -1);
+    pending_.clear();
+    hits_.assign(batch.items.size(), {});
+    last_output_ = -1;
     bool ok = true;
     for (size_t i = 0; i < batch.items.size() && ok; i++) {
         const auto & it = batch.items[i];
-        ok = it.n_seq > 0 && it.token >= 0 && it.token < w_->meta_.n_vocab && it.pos >= 0 && it.pos < w_->meta_.n_ctx_train;
+        ok = it.n_seq > 0 && it.seq_begin >= 0 && (size_t)it.seq_begin + it.n_seq <= batch.seqs.size() &&
+             it.token >= 0 && it.token < w_->meta_.n_vocab && it.pos >= 0 && it.pos < w_->meta_.n_ctx_train;
         for (int s = 0; s < it.n_seq && ok; s++) {
             const int seq = batch.seqs[(size_t)(it.seq_begin + s)];
             ok = seq >= 0 && (size_t)seq < seqs_.size() && (int)seqs_[(size_t)seq].size() == it.pos;   // 位置必须接着上一个字
         }
         if (!ok) break;
-        int c = lowest_free_;
-        while (c < n_cells_ && refs_[(size_t)c]) c++;
-        if (c >= n_cells_) { ok = false; break; }
-        lowest_free_ = c + 1;
+        const auto & path = seqs_[(size_t)batch.seqs[(size_t)it.seq_begin]];
+        if (it.logits) last_output_ = (int)i;
+        if (!tokens_.empty()) {
+            // 共写的格子只能有一种历史，否则后续用第二条序列查缓存时会拿到第一条的 KV。
+            for (int s = 1; s < it.n_seq && ok; s++) {
+                const auto & other = seqs_[(size_t)batch.seqs[(size_t)(it.seq_begin + s)]];
+                ok = std::equal(path.begin(), path.end(), other.begin(),
+                                [&](int a, int b) { return tokens_[(size_t)a] == tokens_[(size_t)b]; });
+            }
+            if (!ok) break;
+            key_.clear();
+            for (int c : path) key_.push_back(tokens_[(size_t)c]);
+            key_.push_back(it.token);
+            hits_[i] = cache_.find(key_);
+        }
+        int c = hits_[i] ? hits_[i]->cell : -1;
+        if (c < 0) {
+            // 缓存不能挤占正在解码的容量。格子不足时先释放缓存的引用。
+            while (lowest_free_ < n_cells_ && refs_[(size_t)lowest_free_]) lowest_free_++;
+            while (lowest_free_ == n_cells_) {
+                const int old = cache_.evict();
+                if (old < 0) { ok = false; break; }
+                release_cell(old);
+            }
+            if (!ok) break;
+            c = lowest_free_++;
+            if (!tokens_.empty()) tokens_[(size_t)c] = it.token;
+        }
         for (int s = 0; s < it.n_seq; s++) {
             const int seq = batch.seqs[(size_t)(it.seq_begin + s)];
             seqs_[(size_t)seq].push_back(c);
             refs_[(size_t)c]++;
             placed_.push_back(seq);
         }
-        const auto & path = seqs_[(size_t)batch.seqs[(size_t)it.seq_begin]];
+        if (hits_[i]) {
+            if (!it.logits) hits_[i].reset();
+            continue;
+        }
+        pending_.push_back((int)i);
         cell_.push_back(c);
         path_.insert(path_.end(), path.begin(), path.end());
         path_begin_.push_back((int32_t)path_.size());
-        if (it.logits) { out_of_[i] = (int)out_rows_.size(); out_rows_.push_back((int)i); }
+        if (it.logits) { out_of_[i] = (int)out_rows_.size(); out_rows_.push_back((int)pending_.size() - 1); }
     }
     if (!ok) for (; !placed_.empty(); placed_.pop_back()) pop(seqs_[(size_t)placed_.back()]);
     return ok;
+}
+
+void NativeSession::remember() {
+    if (tokens_.empty()) return;
+    for (int i : out_rows_) {
+        key_.clear();
+        for (int j = path_begin_[i]; j < path_begin_[i + 1]; j++)
+            key_.push_back(tokens_[(size_t)path_[j]]);
+        const int c = cell_[i];
+        if (cache_.insert(key_, c, row(pending_[i]), w_->meta_.n_vocab)) {
+            refs_[(size_t)c]++;
+            if (cache_.over_limit()) release_cell(cache_.evict());
+        }
+    }
 }
 
 void NativeSession::plan(int n_threads) {
@@ -464,7 +533,7 @@ void NativeSession::run_chunk(uint32_t phase, uint32_t chunk) {
         case Op::Embed:
             for (int i = a; i < b; i++) {
                 float * x = x_.get() + (size_t)i * kWidth;
-                const auto & it = batch_->items[(size_t)i];
+                const auto & it = batch_->items[(size_t)pending_[i]];
                 k_.embed(w_->tok + (size_t)it.token * kWidthBlocks, w_->pos + (size_t)it.pos * kWidth, kWidth, x);
                 norm_and_quantize(x, L.norm1_w, L.norm1_b, i);
             }
@@ -562,9 +631,9 @@ void NativeSession::run_chunk(uint32_t phase, uint32_t chunk) {
 
 int NativeSession::decode(const infer::Batch & batch, int n_threads) {
     if (batch.items.empty() || batch.size() > max_batch_) return -1;
-    n_ = batch.size();
     batch_ = &batch;
     if (!place(batch)) { out_of_.clear(); out_rows_.clear(); return 1; }
+    n_ = (int)pending_.size();
     const size_t n = (size_t)n_, n_out = out_rows_.size();
     x_.reserve(n * kWidth);
     xo_.reserve(n_out * kWidth);
@@ -578,14 +647,14 @@ int NativeSession::decode(const infer::Batch & batch, int n_threads) {
     logits_.reserve(n_out * (size_t)w_->vocab_stride);
     peaks_.resize(n_out);
     lses_.resize(n_out);
-    plan(n_threads);
+    if (n_) plan(n_threads);
     start();
     bool ok = enter(0);
-    if (ok) {
+    if (ok && n_) {
         pool_->run(*this, n_threads);
         ok = !aborted();
     }
-    if (ok) return 0;
+    if (ok) { remember(); return 0; }
     for (; !placed_.empty(); placed_.pop_back()) pop(seqs_[(size_t)placed_.back()]);
     out_of_.clear();
     out_rows_.clear();

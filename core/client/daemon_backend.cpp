@@ -48,17 +48,6 @@ public:
     bool has_score_gen() const override { return true; }
     bool has_lattice() const override { return true; }
     unsigned typo_generation() const override { return cc::conn().connected_generation(); }
-    void release_typo() override {
-        if (typo_used_) cc::release_typo();
-        typo_used_ = false;
-        want_sent_gen_ = ~0u;
-    }
-    void want_typo() override {
-        // 每条连接只发一次；守护进程重启（换代）后再发
-        const unsigned g = cc::conn().connected_generation();
-        if (g == want_sent_gen_) return;
-        if (cc::want_typo()) want_sent_gen_ = g;
-    }
     bool has_typo() const override { return true; }
     bool has_mixed() const override { return true; }
     bool has_word_freq() const override { return false; }
@@ -140,7 +129,6 @@ public:
 
     TypoOutcome typo(const std::string & ctx, const std::string & in, int beam, int beam_corr, int max_h,
                      double budget, int keep, const std::string & head) override {
-        typo_used_ = true;
         auto out = cc::typo(ctx, in, beam, beam_corr, max_h, (int)budget, keep, head);
         if (!out.ok) skip(out.why);
         return out;
@@ -240,8 +228,6 @@ private:
         return m;
     }
 
-    bool typo_used_ = false;
-    unsigned want_sent_gen_ = ~0u;
     std::atomic<long long> timeouts_{0};
     std::mutex mu_;
     std::vector<std::string> last_cands_;

@@ -81,6 +81,7 @@ struct SessionOptions {
     int n_threads = 4;
     bool persistent_threads = true;
     int poll = 0;             // 线程池做完一批后自旋等待的程度（0~100）
+    bool cache_prefixes = false;  // 在本会话内复用完整前缀及输出
 };
 
 class Session {
@@ -89,10 +90,13 @@ public:
 
     // 0 为成功。失败（含被取消）后 KV 状态不可再用，调用方须 clear 或删掉用到的序列
     virtual int decode(const Batch & batch, int n_threads) = 0;
+    // 上次成功解码中实际前向的行数。before >= 0 时只统计原批次前 before 行。
+    virtual int decoded_rows(int before = -1) const = 0;
     // 批次里第 i 个字的输出（-1 为最后一个要输出的字）；该字没有要求输出时 logits 为空
     virtual Row row(int i) = 0;
 
     virtual void clear() = 0;
+    virtual void clear_prefix_cache() = 0;  // 保留仍被上文序列引用的 KV
     // 删掉序列 seq 中位置 >= from 的部分
     virtual void seq_rm(int seq, int from) = 0;
     // 把 src 中位置 < n 的部分共享给空序列 dst（n < 0 为全部）。只打标记，不搬数据

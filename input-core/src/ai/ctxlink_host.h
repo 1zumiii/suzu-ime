@@ -10,6 +10,8 @@ struct SuzuSession;
 
 namespace suzu::input {
 
+void ctxlink_end_composition();
+
 // 会话获得焦点或即将处理按键时，把当前活跃会话及其宿主状态同步到 ctxlink。
 void ctxlink_bind_session(const SuzuSession * session, const std::string & app_id, bool secure_input,
                           int32_t source, const std::string & text, bool mark_fg_change);

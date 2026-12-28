@@ -243,6 +243,102 @@ void test_model(const fs::path & path, const std::string & tag) {
     check(finite, tag + "逐字解码");
     if (!finite) return;
 
+    // 命中时只走入口心跳。用原始批次下标读取混合输出，包含最后一行命中和不请求输出的行。
+    {
+        infer::SessionOptions opt;
+        opt.n_ctx = 8;
+        opt.seq_max = 4;
+        opt.n_batch = 16;
+        opt.n_threads = 3;
+        opt.cache_prefixes = true;
+        auto cached = infer::new_session(w, opt, nullptr, nullptr);
+        std::atomic<bool> stop{false};
+        std::atomic<uint64_t> beats{0};
+        cached->set_abort(&stop, &beats);
+        infer::Batch first;
+        for (int i = 0; i < 4; i++) first.add(toks[i], i, 0, true);
+        bool ok = cached->decode(first, 3) == 0 && beats > 1;
+        const auto peak = cached->row(3).peak;
+        const auto lse = cached->row(3).lse;
+        cached->seq_rm(0, 0);
+        beats = 0;
+        ok = ok && cached->decode(first, 3) == 0 && beats == 1 && same(logits(*cached, -1), ref[3]) &&
+             cached->row(3).peak == peak && cached->row(3).lse == lse;
+        check(ok, tag + "完整前缀命中跳过推理，归一化项不变");
+
+        cached->seq_rm(0, 0);
+        infer::Batch mixed;
+        mixed.add(toks[0], 0, std::vector<int>{0, 1}, false);
+        mixed.add(toks[1], 1, 0, true);
+        mixed.add(50, 1, 1, true);
+        mixed.add(toks[2], 2, 0, false);
+        mixed.add(toks[3], 3, 0, true);
+        infer::Batch other;
+        other.add(toks[0], 0, 1, false);
+        other.add(50, 1, 1, true);
+        ok = one->decode(other, 1) == 0 && cached->decode(mixed, 3) == 0 &&
+             !cached->row(0).logits && same(logits(*cached, 1), ref[1]) &&
+             same(logits(*cached, 2), logits(*one, 1)) && !cached->row(3).logits &&
+             same(logits(*cached, -1), ref[3]);
+        check(ok, tag + "命中与未命中混排、多序列共写、部分输出");
+        cached->seq_cp(0, 2, 2);
+        infer::Batch invalid;
+        invalid.add(toks[2], 2, std::vector<int>{1, 2}, true);
+        check(cached->decode(invalid, 3) != 0 && !cached->row(0).logits,
+              tag + "拒绝把不同前文的 KV 写入同一格子");
+        cached->seq_rm(2, 0);
+
+        cached->clear_prefix_cache();
+        infer::Batch next;
+        next.add(toks[4], 4, 0, true);
+        ok = cached->decode(next, 3) == 0 && same(logits(*cached, 0), ref[4]);
+        cached->seq_rm(0, 0);
+        beats = 0;
+        ok = ok && cached->decode(first, 3) == 0 && beats > 1;
+        check(ok, tag + "切换输入段后旧前缀失效，活跃序列可继续解码");
+        cached->seq_rm(0, 0);
+        stop = true;
+        ok = cached->decode(first, 3) != 0 && !cached->row(0).logits;
+        stop = false;
+        ok = ok && cached->decode(first, 3) == 0 && same(logits(*cached, 0), ref[0]);
+        check(ok, tag + "全命中批次响应取消并回滚序列");
+
+        cached->clear();
+        beats = 0;
+        ok = cached->decode(first, 3) == 0 && beats > 1;
+        for (int i = 4; i < n && ok; i++) {
+            cached->seq_rm(0, 0);
+            infer::Batch b;
+            for (int j = 0; j < 8; j++) b.add(toks[(i + j) % n], j, 0, true);
+            ok = cached->decode(b, 3) == 0;
+        }
+        cached->seq_rm(0, 0);
+        check(ok && cached->decode(first, 3) == 0 && same(logits(*cached, -1), ref[3]),
+              tag + "清空与格子耗尽后优先淘汰缓存，不缩减可用容量");
+
+        // 上一批的热节点在本批命中后又被 128 个新节点挤掉，返回的行仍须有效。
+        opt.n_ctx = 256;
+        opt.n_batch = 256;
+        opt.seq_max = 130;
+        cached = infer::new_session(w, opt, nullptr, nullptr);
+        cached->set_abort(&stop, &beats);
+        infer::Batch hot;
+        hot.add(toks[0], 0, 0, true);
+        ok = cached->decode(hot, 3) == 0;
+        cached->seq_rm(0, 0);
+        infer::Batch crowded;
+        crowded.add(toks[0], 0, 0, true);
+        for (int i = 0; i < 64; i++) {
+            crowded.add(10 + i, 0, i + 1, true);
+            crowded.add(toks[0], 1, i + 1, true);
+        }
+        ok = ok && cached->decode(crowded, 3) == 0 && cached->decoded_rows() == 128 &&
+             same(logits(*cached, 0), ref[0]) && !same(logits(*cached, 2), logits(*cached, 4));
+        cached->seq_rm(0, 0);
+        ok = ok && cached->decode(hot, 3) == 0 && cached->decoded_rows() == 1;
+        check(ok, tag + "容量上限、同尾字不同前文、淘汰后仍能读取本批输出");
+    }
+
     for (int threads : {1, 2, 4}) {
         auto s = session(w, threads, 256, threads == 4 ? 50 : 0);
         infer::Batch b;

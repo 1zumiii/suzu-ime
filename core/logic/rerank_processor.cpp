@@ -395,6 +395,7 @@ void RerankProcessor::apply_config(const std::optional<std::string> & selection)
             else if (!sd.empty() && has_lexicon(sd + "/" + lex)) bc.lexicon = sd + "/" + lex;
             else if (!ud.empty()) bc.lexicon = ud + "/" + lex;
             if (!ud.empty()) bc.lexicon_user_dir = ud;
+            if (!sd.empty() && file_exists(sd + "/en_dicts/en.dict.yaml")) bc.english_dir = sd + "/en_dicts";
         }
         bc.gen_beam = gb;
     }
