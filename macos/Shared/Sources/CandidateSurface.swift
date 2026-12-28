@@ -56,8 +56,18 @@ final class CandidateSurface: NSView {
     private(set) var presentedCanvas: CGRect = .zero
     private var typesetter: CandidateTypesetter?
     private var message: String?
-    private var maxWidth: CGFloat = 0
-    private var scale: CGFloat = 2
+    private var hostWidth: CGFloat = 0
+    private var backing: CGFloat = 2
+    /// 整体放大的倍数。里面仍按主题原来的尺寸摆放，出图时乘上它，最后由图层变换放大，所以不会发虚
+    var zoom: CGFloat = 1 {
+        didSet {
+            guard zoom != oldValue else { return }
+            typesetter?.zoom = zoom
+            if page != nil || message != nil { refresh() }
+        }
+    }
+    private var maxWidth: CGFloat { hostWidth / zoom }
+    private var scale: CGFloat { backing * zoom }
     private var scrollX: CGFloat = 0
 
     private var userDataDir = AppearanceSettings.defaultUserDataDir
@@ -192,8 +202,8 @@ final class CandidateSurface: NSView {
         let moved = page?.highlighted != self.page?.highlighted || page?.rows != self.page?.rows || page?.number != self.page?.number
         self.page = page
         message = nextMessage
-        maxWidth = width
-        scale = nextScale
+        hostWidth = width
+        backing = nextScale
         refresh(revealHighlight: moved)
     }
 
@@ -244,7 +254,8 @@ final class CandidateSurface: NSView {
         submit(Job(layout: layout, scene: scene, generation: generation, drawsContent: true))
     }
 
-    func scroll(by delta: CGFloat) {
+    func scroll(by shown: CGFloat) {
+        let delta = shown / zoom
         guard page != nil, let now = layoutResult, now.rowsWidth > now.viewport.width else { return }
         let next = min(max(0, scrollX + delta), (now.rowsWidth - now.viewport.width) / now.scale)
         guard next != scrollX else { return }
@@ -255,7 +266,7 @@ final class CandidateSurface: NSView {
     /// point 在候选框内（pt，y 向上）
     func action(at point: CGPoint) -> CandidateAction? {
         guard let page, let layoutResult else { return nil }
-        return layoutResult.action(at: point, page: page)
+        return layoutResult.action(at: CGPoint(x: point.x / zoom, y: point.y / zoom), page: page)
     }
 
     // MARK: 后台绘制
@@ -405,7 +416,13 @@ final class CandidateSurface: NSView {
 
         // 各部分的范围，都以候选框左下角为原点
         let framed = hasRows && !decorations.frame.isEmpty
-        let frameRect = framed ? (frameView.style?.canvas(decorations.frame, box: box).integral ?? box) : box
+        // 整个范围要落在整像素上，倍数不是整数时整点数对不齐像素
+        func outward(_ r: CGRect) -> CGRect {
+            if s == s.rounded() { return r.integral }
+            let x = (r.minX * s).rounded(.down), y = (r.minY * s).rounded(.down)
+            return CGRect(x: x / s, y: y / s, width: ((r.maxX * s).rounded(.up) - x) / s, height: ((r.maxY * s).rounded(.up) - y) / s)
+        }
+        let frameRect = framed ? (frameView.style?.canvas(decorations.frame, box: box)).map(outward) ?? box : box
         let widgetRect: CGRect? = (hasRows ? decorations.widget : nil).map { anim in
             let r = SkinImages.widgetFrame(box: box, size: SkinImages.widgetSize(anim, height: settings.widgetSize),
                                            anchor: settings.widgetAnchor, x: settings.widgetX, y: settings.widgetY)
@@ -415,7 +432,7 @@ final class CandidateSurface: NSView {
         let panelShadow = PanelShadow(hex: settings.shadowColorHex, radius: settings.shadowRadius, spread: settings.shadowSpread,
                                       x: settings.shadowOffsetX, y: settings.shadowOffsetY)
         let customShadow = !usesScene && !flat && settings.shadowMode == PanelShadowMode.custom.rawValue && panelShadow.color.alphaComponent > 0
-        if customShadow { canvas = canvas.union(panelShadow.extent(of: box)).integral }
+        if customShadow { canvas = outward(canvas.union(panelShadow.extent(of: box))) }
         var sceneRect = CGRect.zero
         if let sceneImage {
             let w = CGFloat(sceneImage.image.width) / s, h = CGFloat(sceneImage.image.height) / s
@@ -426,6 +443,7 @@ final class CandidateSurface: NSView {
         func place(_ r: CGRect) -> CGRect { r.offsetBy(dx: -canvas.minX, dy: -canvas.minY) }
 
         withoutActions {
+            enlarge(canvas.size)
             glass.isHidden = !(usesScene && blursBehind && scene?.frosted == true)
             if !glass.isHidden {
                 glass.appearance = NSAppearance(named: scene?.darkPanel == true ? .darkAqua : .aqua)
@@ -531,10 +549,24 @@ final class CandidateSurface: NSView {
             if let r = sceneImage?.solid, !r.isEmpty {
                 solid = box.union(CGRect(x: r.minX / s, y: size.height - r.maxY / s, width: r.width / s, height: r.height / s))
             }
-            onPresent?(Presented(box: size, canvas: canvas, usesScene: usesScene, flat: flat, solid: solid))
+            let z = CGAffineTransform(scaleX: zoom, y: zoom)
+            onPresent?(Presented(box: size.applying(z), canvas: canvas.applying(z), usesScene: usesScene, flat: flat, solid: solid.applying(z)))
         }
         updateTimer()
         updateElements(layout, box: place(box))
+    }
+
+    /// 放大里面的全部图层，左下角不动
+    private func enlarge(_ canvas: CGSize) {
+        guard let layer else { return }
+        var m = CATransform3DIdentity
+        if zoom != 1 {
+            // 变换绕图层的锚点进行，平移量把锚点的偏移补回来
+            m = CATransform3DMakeScale(zoom, zoom, 1)
+            m.m41 = (zoom - 1) * canvas.width * zoom * layer.anchorPoint.x
+            m.m42 = (zoom - 1) * canvas.height * zoom * layer.anchorPoint.y
+        }
+        layer.sublayerTransform = m
     }
 
     // MARK: 点选（设置里的画布用）
@@ -609,13 +641,15 @@ final class CandidateSurface: NSView {
     override func accessibilityChildren() -> [Any]? { elements }
 
     private func updateElements(_ layout: CandidateLayout, box: CGRect) {
+        // 辅助功能按视图坐标找位置，不认图层变换
+        let z = CGAffineTransform(scaleX: zoom, y: zoom)
         guard let page, !layout.isNotice else {
             elements = message.map { text in
                 let e = Element()
                 e.setAccessibilityRole(.staticText)
                 e.setAccessibilityValue(text)
                 e.setAccessibilityParent(self)
-                e.setAccessibilityFrameInParentSpace(box)
+                e.setAccessibilityFrameInParentSpace(box.applying(z))
                 return [e]
             } ?? []
             return
@@ -628,7 +662,7 @@ final class CandidateSurface: NSView {
             e.setAccessibilitySelected(i == page.highlighted)
             e.setAccessibilityParent(self)
             e.setAccessibilityFrameInParentSpace(CGRect(x: box.minX + cell.minX / s, y: box.maxY - cell.maxY / s,
-                                                        width: cell.width / s, height: cell.height / s))
+                                                        width: cell.width / s, height: cell.height / s).applying(z))
             if onAction != nil { e.press = { [weak self] in MainActor.assumeIsolated { self?.onAction?(.select(i)) } } }
             return e
         }

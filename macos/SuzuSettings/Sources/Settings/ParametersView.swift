@@ -123,6 +123,7 @@ struct InputFeaturesView: View {
             if let error = store.featureErrorText ?? store.errorText {
                 Section { Text(error).foregroundStyle(.red) }
             }
+            CandidateWindowSection(userDataDir: store.userDataDir)
             ForEach(store.safeGroupedFields, id: \.group) { section in
                 let pairs = section.items.filter(\.isFuzzyPair)
                 // “双拼显示按键字母”只对双拼有用：选了双拼方案才列出
@@ -158,6 +159,46 @@ struct InputFeaturesView: View {
     }
 }
 
+/// 候选窗在这台 Mac 上显示多大。拖动时正在用的输入法跟着变
+private struct CandidateWindowSection: View {
+    let userDataDir: URL
+    @State private var percent = 100.0
+
+    var body: some View {
+        let title = String(localized: "候选窗大小")
+        let range = (MacInputPrefs.windowScaleRange.lowerBound * 100).rounded()...(MacInputPrefs.windowScaleRange.upperBound * 100).rounded()
+        Section("候选窗") {
+            VStack(alignment: .leading, spacing: 3) {
+                LabeledContent(title) {
+                    HStack(spacing: 8) {
+                        Slider(value: Binding(get: { percent }, set: { set(($0 / 5).rounded() * 5) }), in: range)
+                            .labelsHidden()
+                            .frame(width: 180)
+                            .accessibilityLabel(title)
+                        NumericField(title: title, value: percent, range: range, step: 1, defaultValue: 100) { set($0) }
+                        Text(verbatim: "%").foregroundStyle(.secondary)
+                    }
+                }
+                Text("只调整这台 Mac 上的显示大小，对所有主题生效，不会改动主题。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 2)
+        }
+        .onAppear(perform: load)
+        .onReceive(DistributedNotificationCenter.default().publisher(for: MacInputPrefs.changedNotification)) { _ in load() }
+    }
+
+    private func load() { percent = (MacInputPrefs.load(from: userDataDir).windowScale * 100).rounded() }
+
+    private func set(_ next: Double) {
+        guard next != percent else { return }
+        percent = next
+        MacInputPrefs.update(in: userDataDir) { $0.windowScale = next / 100 }
+    }
+}
+
 /// macOS 端英文状态辅助开关（均默认关闭）
 private struct EnglishPrefsSection: View {
     let userDataDir: URL
@@ -170,7 +211,7 @@ private struct EnglishPrefsSection: View {
                 help: "停在英文模式时，在菜单栏底边显示一条紫色细线。",
                 binding: Binding(
                     get: { prefs.englishTopGlow },
-                    set: { prefs.englishTopGlow = $0; prefs.save(to: userDataDir) }
+                    set: { on in prefs.englishTopGlow = on; MacInputPrefs.update(in: userDataDir) { $0.englishTopGlow = on } }
                 )
             )
             prefRow(
@@ -178,7 +219,7 @@ private struct EnglishPrefsSection: View {
                 help: "切到其他输入框且仍停在英文模式时，在光标旁提示“英”。",
                 binding: Binding(
                     get: { prefs.englishFocusHint },
-                    set: { prefs.englishFocusHint = $0; prefs.save(to: userDataDir) }
+                    set: { on in prefs.englishFocusHint = on; MacInputPrefs.update(in: userDataDir) { $0.englishFocusHint = on } }
                 )
             )
             prefRow(
@@ -186,7 +227,7 @@ private struct EnglishPrefsSection: View {
                 help: "英文模式下十分钟无按键活动，自动切回中文模式。",
                 binding: Binding(
                     get: { prefs.englishIdleRevert },
-                    set: { prefs.englishIdleRevert = $0; prefs.save(to: userDataDir) }
+                    set: { on in prefs.englishIdleRevert = on; MacInputPrefs.update(in: userDataDir) { $0.englishIdleRevert = on } }
                 )
             )
         }

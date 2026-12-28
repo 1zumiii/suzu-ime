@@ -6,7 +6,7 @@ enum MacInputFeatures {
     static let cursorSwapAvailable = true
 }
 
-/// macOS 端英文状态辅助开关，全部默认关闭。
+/// 只在这台 Mac 上用的设置：英文状态的辅助开关和候选窗大小。不进主题、外观包和设置备份
 struct MacInputPrefs: Codable, Equatable, Sendable {
     static let changedNotification = Notification.Name("izumiii.suzu.inputmethod.Suzu.macInputPrefsChanged")
     static let fileName = "mac_input_prefs.json"
@@ -14,6 +14,10 @@ struct MacInputPrefs: Codable, Equatable, Sendable {
     var englishTopGlow: Bool = false
     var englishFocusHint: Bool = false
     var englishIdleRevert: Bool = false
+    /// 候选窗显示成主题原本大小的多少倍
+    var windowScale: Double = 1
+
+    static let windowScaleRange: ClosedRange<Double> = 0.7...1.5
 
     init(englishTopGlow: Bool = false, englishFocusHint: Bool = false, englishIdleRevert: Bool = false) {
         self.englishTopGlow = englishTopGlow
@@ -26,6 +30,8 @@ struct MacInputPrefs: Codable, Equatable, Sendable {
         englishTopGlow = (try? c.decodeIfPresent(Bool.self, forKey: .englishTopGlow)) ?? false
         englishFocusHint = (try? c.decodeIfPresent(Bool.self, forKey: .englishFocusHint)) ?? false
         englishIdleRevert = (try? c.decodeIfPresent(Bool.self, forKey: .englishIdleRevert)) ?? false
+        let scale = (try? c.decodeIfPresent(Double.self, forKey: .windowScale)) ?? 1
+        windowScale = scale.isFinite ? scale.clamped(to: Self.windowScaleRange) : 1
     }
 
     static func load(from dir: URL = AppearanceSettings.defaultUserDataDir) -> MacInputPrefs {
@@ -35,6 +41,13 @@ struct MacInputPrefs: Codable, Equatable, Sendable {
             return MacInputPrefs()
         }
         return prefs
+    }
+
+    /// 只改一项，其余以文件里现有的为准
+    static func update(in dir: URL, _ change: (inout MacInputPrefs) -> Void) {
+        var prefs = load(from: dir)
+        change(&prefs)
+        prefs.save(to: dir)
     }
 
     func save(to dir: URL = AppearanceSettings.defaultUserDataDir, notify: Bool = true) {

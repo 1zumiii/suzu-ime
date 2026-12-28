@@ -10,7 +10,8 @@ enum MenuBarIconChecks {
             let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("suzu-prefs-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: tmp) }
             try FrontendChecks.check(MacInputPrefs.load(from: tmp) == defaults, "Missing prefs file falls back to defaults")
-            let custom = MacInputPrefs(englishTopGlow: true, englishFocusHint: false, englishIdleRevert: true)
+            var custom = MacInputPrefs(englishTopGlow: true, englishFocusHint: false, englishIdleRevert: true)
+            custom.windowScale = 0.85
             custom.save(to: tmp, notify: false)
             try FrontendChecks.check(MacInputPrefs.load(from: tmp) == custom, "Saved prefs round-trip cleanly")
 

@@ -10,10 +10,12 @@ enum BadgeGlyph {
     enum Mark { case nested, petals, combo }
 
     /// 把注释转成带组合标记的富文本，并按外观设置移动标记：offset.x 加大标记前的间距，offset.y 为正时上移
-    /// scale 放大或缩小标记，标记的中心高度保持不变；stroke 是线宽相对默认的倍数；badgeColor 为空时标记与文字同色
-    static func attributed(_ comment: String, font: NSFont, color: NSColor, badgeColor: NSColor? = nil,
+    /// base 是标记按哪个字号画，不写就跟着注释；scale 再放大或缩小它，标记的中心高度保持不变；
+    /// stroke 是线宽相对默认的倍数；badgeColor 为空时标记与文字同色
+    static func attributed(_ comment: String, font: NSFont, color: NSColor, badgeColor: NSColor? = nil, base mark: NSFont? = nil,
                            offset: CGPoint = .zero, scale: CGFloat = 1, stroke: CGFloat = 1) -> NSAttributedString {
-        let badgeFont = scale == 1 ? font : font.withSize(font.pointSize * scale)
+        let mark = mark ?? font
+        let badgeFont = scale == 1 ? mark : mark.withSize(mark.pointSize * scale)
         var base = combined(comment, font: font, badgeFont: badgeFont, color: color, badgeColor: badgeColor ?? color, stroke: stroke)
         if let badgeColor, badgeColor != color {
             let tinted = NSMutableAttributedString(attributedString: base)
@@ -24,9 +26,10 @@ enum BadgeGlyph {
             }
             base = tinted
         }
-        guard offset != .zero || scale != 1 else { return base }
+        let resized = badgeFont.pointSize != font.pointSize
+        guard offset != .zero || resized else { return base }
         // 放大后字形中心会升高，按 ◇ 的墨迹中心把它挪回原来的高度
-        let lift = offset.y + (scale == 1 ? 0 : diamondBox(font: font).midY - diamondBox(font: badgeFont).midY)
+        let lift = offset.y + (scale == 1 ? 0 : diamondBox(font: mark).midY - diamondBox(font: badgeFont).midY)
         let out = NSMutableAttributedString(attributedString: base)
         let ns = out.string as NSString
         var i = 0, kerned = false
@@ -36,7 +39,7 @@ enum BadgeGlyph {
             while j < ns.length, isBadge(ns.character(at: j)) { j += 1 }
             let run = NSRange(location: i, length: j - i)
             out.addAttribute(.baselineOffset, value: lift, range: run)
-            if scale != 1 { out.addAttribute(.font, value: badgeFont, range: run) }
+            if resized { out.addAttribute(.font, value: badgeFont, range: run) }
             // 只调第一个标记前的间距，几个标记之间的距离不变
             if !kerned, i > 0 {
                 out.addAttribute(.kern, value: offset.x, range: NSRange(location: i - 1, length: 1))
@@ -46,6 +49,19 @@ enum BadgeGlyph {
         }
         return out
     }
+
+    /// 标记按哪个字号画。注释字号常跟着很小的序号走，所以不小于 Windows 上的大小：候选字号的 0.74 倍。
+    /// 候选窗缩小到 zoom 倍时，标记在屏幕上也不小于 leastShown，本来就更小的保持原样
+    static func base(comment font: NSFont, textSize: CGFloat, scale: CGFloat, zoom: CGFloat) -> NSFont {
+        let box = diamondBox(font: font), ratio = min(box.width, box.height) / font.pointSize
+        guard ratio > 0, scale > 0, zoom > 0 else { return font }
+        var size = max(font.pointSize, textSize * 0.74 / ratio)
+        let side = size * ratio * scale
+        size *= max(1, min(side, leastShown) / (side * zoom))
+        return size == font.pointSize ? font : font.withSize(size)
+    }
+
+    static let leastShown: CGFloat = 10
 
     /// 方案里自定义的 AI 标志（llm_rerank/badge、badge2）。默认的 ◇◈ 已在下面按字符认，这里只放改过的
     nonisolated(unsafe) static var customMarks: [String] = []

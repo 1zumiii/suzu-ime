@@ -73,6 +73,7 @@ final class CandidatePanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
         contentView = surface
         surface.blursBehind = true
+        surface.zoom = MacInputPrefs.load().windowScale
         surface.onPresent = { [weak self] in self?.place($0) }
         surface.onAction = { [weak self] in self?.onAction?($0) }
         clicks.area.action = { [weak surface] in surface?.action(at: $0) }
@@ -91,6 +92,8 @@ final class CandidatePanel: NSPanel {
         let skinChanged = Self.skinFields(next) != Self.skinFields(surface.settings)
         surface.apply(next, decorations: skinChanged ? .init(next, in: userDataDir) : nil, userDataDir: userDataDir)
     }
+
+    func reloadScale() { surface.zoom = MacInputPrefs.load().windowScale }
 
     /// 换图时才重新读文件：背景只取第一帧，挂件读全部帧
     private static func skinFields(_ s: AppearanceSettings) -> [String] {

@@ -245,12 +245,25 @@ final class CandidateTypesetter {
 
     private let session: OpaquePointer
     private var cache: [Key: Measured] = [:]
-    var style: CandidateStyle { didSet { cache.removeAll(keepingCapacity: true) } }
+    var style: CandidateStyle { didSet { restyle() } }
+    /// 候选窗整体放大的倍数，已经乘在 scale 里，这里只用来定标记的下限
+    var zoom: CGFloat = 1 { didSet { if zoom != oldValue { restyle() } } }
+    private var markFont: NSFont
 
     init?(style: CandidateStyle) {
         guard let s = suzu_render_session_create() else { return nil }
         session = s
         self.style = style
+        markFont = Self.markFont(style, zoom: 1)
+    }
+
+    private func restyle() {
+        cache.removeAll(keepingCapacity: true)
+        markFont = Self.markFont(style, zoom: zoom)
+    }
+
+    private static func markFont(_ style: CandidateStyle, zoom: CGFloat) -> NSFont {
+        BadgeGlyph.base(comment: style.commentFont, textSize: CGFloat(style.settings.fontSize), scale: CGFloat(style.settings.badgeScale), zoom: zoom)
     }
 
     deinit { suzu_render_session_destroy(session) }
@@ -416,7 +429,7 @@ final class CandidateTypesetter {
     private func attributed(_ s: String, role: Role, selected: Bool, color: NSColor, marker: NSColor) -> NSAttributedString {
         if role == .comment {
             let a = style.settings
-            let whole = BadgeGlyph.attributed(s, font: style.commentFont, color: color, badgeColor: marker,
+            let whole = BadgeGlyph.attributed(s, font: style.commentFont, color: color, badgeColor: marker, base: markFont,
                                               offset: CGPoint(x: a.badgeOffsetX, y: a.badgeOffsetY), scale: a.badgeScale,
                                               stroke: CGFloat(a.badgeStroke ?? 1))
             guard let gap = style.gaps[.comment] else { return whole }

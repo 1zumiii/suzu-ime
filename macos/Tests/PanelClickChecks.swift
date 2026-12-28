@@ -48,6 +48,26 @@ enum PanelClickChecks {
             for dx in [-10.0, 0, 10] { try require(big.action(at: NSPoint(x: at.x + dx, y: at.y)) == action, "Arrow \(sign) reacts around its glyph") }
         }
 
+        // 整体缩放：窗口、点击位置和辅助功能的位置一起变，图仍按屏幕像素出
+        let normal = frames[0].box
+        surface.zoom = 0.85
+        guard let small = surface.layoutResult, let shown = frames.last else { throw Failure(description: "Scaled candidates are drawn") }
+        try require(abs(small.scale - 1.7) < 0.001 && abs(shown.box.width - normal.width * 0.85) <= 1.5, "The window follows its scale: \(shown.box) \(normal)")
+        try require(surface.action(at: NSPoint(x: small.cells[2].midX / 2, y: shown.box.height - small.cells[2].midY / 2)) == .select(2), "Clicks follow the scale")
+        surface.zoom = 1
+        try require(surface.layer?.sublayerTransform.m11 == 1 && surface.layoutResult?.scale == 2, "Back to the original size")
+
+        // 序号很小时，AI 标记仍有候选字号的 0.74 倍；缩小候选窗时在屏幕上不小于下限；调小标记的仍然算数
+        let tiny = NSFont.systemFont(ofSize: 10)
+        func side(_ scale: CGFloat, _ zoom: CGFloat, _ text: CGFloat = 16) -> CGFloat {
+            let base = BadgeGlyph.base(comment: tiny, textSize: text, scale: scale, zoom: zoom)
+            let box = BadgeGlyph.diamondBox(font: base.withSize(base.pointSize * scale))
+            return min(box.width, box.height) * zoom
+        }
+        try require(abs(side(1, 1) - 11.84) < 0.05 && abs(side(1, 0.7) - BadgeGlyph.leastShown) < 0.05, "Badges keep a readable size")
+        try require(abs(side(0.5, 1) - 5.92) < 0.05 && abs(side(0.5, 0.7) - 5.92) < 0.05 && side(1, 1.5) > 17, "Badges still follow their own scale")
+        try require(BadgeGlyph.base(comment: tiny, textSize: 10, scale: 1, zoom: 1) == tiny, "Large enough badges stay as they were")
+
         // 放不下时横向滚动，选中的候选总在可见范围内
         let long = (0..<9).map { CandidatePage.Row(text: "很长很长的候选词\($0)", comment: nil, label: nil) }
         surface.show(page: CandidatePage(rows: long, highlighted: 8, number: 0, last: true), message: nil, maxWidth: 300, scale: 2)

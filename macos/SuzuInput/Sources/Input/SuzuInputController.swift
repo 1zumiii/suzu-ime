@@ -793,5 +793,11 @@ enum SuzuApp {
                 panel.reloadAppearance(from: userDataURL ?? AppearanceSettings.defaultUserDataDir)
             }
         }
+        Subscriptions.add(DistributedNotificationCenter.default(),
+            forName: MacInputPrefs.changedNotification,
+            object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in panel.reloadScale() }
+        }
     }
 }
