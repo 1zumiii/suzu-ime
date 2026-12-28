@@ -79,6 +79,10 @@ struct TextImage {
 // text 是把同一种样式的几段字用白色画成的图（预乘 BGRA，彩色表情保持原色），文字的不透明度已在里面。
 // 投影和发光叠到 back，描边和字叠到 front；两张都是同样大小的预乘 BGRA。style.Replaces() 为 false 时不画字本身
 void PaintText(const uint8_t* text, int w, int h, const std::vector<TextRun>& runs, const TextStyle& style, const TextImage& image, float scale,
-               std::vector<uint8_t>& back, std::vector<uint8_t>& front);
+               uint8_t* back, uint8_t* front);
+inline void PaintText(const uint8_t* text, int w, int h, const std::vector<TextRun>& runs, const TextStyle& style, const TextImage& image, float scale,
+                      std::vector<uint8_t>& back, std::vector<uint8_t>& front) {
+  PaintText(text, w, h, runs, style, image, scale, back.data(), front.data());
+}
 
 }  // namespace suzu::render

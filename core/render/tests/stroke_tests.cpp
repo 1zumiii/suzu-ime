@@ -210,6 +210,16 @@ void TestStrokeCApi() {
   int loops = 0;
   for (const auto& p : points) loops += p.start != 0;
   CHECK(loops == 2);
+  // 左上角改成直角，轮廓就走到角尖上
+  const auto sharp = [](const std::vector<SuzuRenderPathPoint>& all) {
+    for (const auto& p : all) if (p.x < 0.01f && p.y < 0.01f) return true;
+    return false;
+  };
+  CHECK(!sharp(points));
+  s.own_radii = 1, s.radii[1] = s.radii[2] = s.radii[3] = 8;
+  points.resize(suzu_render_segmented_stroke(&s, nullptr, 0));
+  suzu_render_segmented_stroke(&s, points.data(), points.size());
+  CHECK(sharp(points));
   CHECK(suzu_render_segmented_stroke(nullptr, nullptr, 0) == 0);
 }
 

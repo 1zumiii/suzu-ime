@@ -50,7 +50,7 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/SceneThemes.swift
   Shared/Sources/SceneRenderer.swift
   Shared/Sources/CandidateLayout.swift
-  Shared/Sources/TextGlow.swift
+  Shared/Sources/TextStyles.swift
   Shared/Sources/CandidateSurface.swift
   Shared/Sources/CalmMotion.swift
   Shared/Sources/LoneModifier.swift
@@ -107,6 +107,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/App/SkinSelfCheck.swift
   SuzuSettings/Sources/App/SceneSelfCheck.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Boards.swift
+  SuzuSettings/Sources/App/SceneSelfCheck+Styles.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Packages.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Rebuild.swift
   SuzuSettings/Sources/App/InspectorLayoutCheck.swift
@@ -139,6 +140,9 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/StudioInspector.swift
   SuzuSettings/Sources/Studio/StudioRows.swift
   SuzuSettings/Sources/Studio/StudioNodes.swift
+  SuzuSettings/Sources/Studio/SceneStudio+Effects.swift
+  SuzuSettings/Sources/Studio/SceneStudio+Texts.swift
+  SuzuSettings/Sources/Studio/RampEditor.swift
   SuzuSettings/Sources/Studio/NodeRows.swift
   SuzuSettings/Sources/Studio/InspectorActions.swift
   SuzuSettings/Sources/Studio/MaterialRows.swift
@@ -146,6 +150,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/StudioPanel.swift
   SuzuSettings/Sources/ThemeKit/ThemeWorkshop.swift
   SuzuSettings/Sources/ThemeKit/ThemePreview.swift
+  SuzuSettings/Sources/ThemeKit/ThemeAnimation.swift
   SuzuSettings/Sources/ThemeKit/ThemeCommand.swift
   SuzuSettings/Sources/ThemeKit/ThemeService.swift
   SuzuSettings/Sources/ThemeKit/ThemeGuide.swift
@@ -503,6 +508,6 @@ if(SUZU_MAC_FRONTEND_TESTS)
   set_tests_properties(suzu_layout_check PROPERTIES TIMEOUT 40)
 
   # 外观包和场景的样例不打进 App，自检从源码目录读
-  set_tests_properties(suzu_settings_check PROPERTIES TIMEOUT 20
+  set_tests_properties(suzu_settings_check PROPERTIES TIMEOUT 40
     ENVIRONMENT "SUZU_THEME_FIXTURES=${_settings_res};SUZU_SCENE_FIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/../core/render/themes")
 endif()

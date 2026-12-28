@@ -110,7 +110,13 @@ enum ThemeArchive {
             if let name = s.framePieces[key] { s.framePieces[key] = try copy(name, "03-" + key) }
             if let name = s.framePieceSources[key] { s.framePieceSources[key] = try copy(name, "03-" + key + "-original") }
         }
+        for (key, name) in s.fillImages { s.nodeStyles?[key] = .text(try copy(name, fillRole(key))) }
         return s
+    }
+
+    /// highlightTextFillImage 对应 04-highlight-text，与 Windows 相同
+    private static func fillRole(_ key: String) -> String {
+        "04-" + key.dropLast("FillImage".count).map { $0.isUppercase ? "-" + $0.lowercased() : String($0) }.joined()
     }
 
     private static func imageExtension(_ data: Data, original: Bool) throws -> String {
@@ -203,6 +209,7 @@ enum ThemeArchive {
         var names: Set<String> = [s.backgroundImage, s.backgroundSource, s.widgetImage, s.widgetSource, s.frameImage, s.frameSource]
         names.formUnion(s.framePieces.values)
         names.formUnion(s.framePieceSources.values)
+        names.formUnion(s.fillImages.values)
         if !s.widgetImage.isEmpty { names.insert((s.widgetImage as NSString).deletingPathExtension + ".svg") }
         names.remove("")
         return names
@@ -469,14 +476,14 @@ extension SettingsStore {
         }
     }
 
-    /// 回收 skins/ 里当前外观和上一次外观都不再引用的图片。只删 Suzu 按角色命名的文件（01-、02-、03- 开头）
+    /// 回收 skins/ 里当前外观和上一次外观都不再引用的图片。只删 Suzu 按角色命名的文件（01- 到 04- 开头）
     func pruneSkins() {
         var keep = ThemeArchive.referencedImages(appearance)
         if let previousAppearance { keep.formUnion(ThemeArchive.referencedImages(previousAppearance)) }
         let dir = SkinImages.directory(in: userDataDir)
         guard let files = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
         for name in files where !keep.contains(name)
-            && (name.hasPrefix("01-") || name.hasPrefix("02-") || name.hasPrefix("03-")) {
+            && ["01-", "02-", "03-", "04-"].contains(where: name.hasPrefix) {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
         }
     }

@@ -23,42 +23,63 @@ extension AppearanceForm {
                             Button("添加主灯") { studio.addMainLight() }.controlSize(.small)
                         }
                     }
-                    if studio.hasOwnColor {
-                        ColorRow(title: String(localized: "颜色"), hex: studio.materialColor, opacity: false) { studio.setMaterialColor($0) }
-                    } else if studio.slot == .item || studio.slot == .header {
-                        // 场景没有背景时，这块用的就是背景颜色
-                        colorRow(String(localized: "颜色"), hex: \.panelBackgroundHex)
+                    if studio.canGradient {
+                        Picker("填充", selection: Binding(get: { studio.fillIsRamp }, set: { studio.fillIsRamp = $0 })) {
+                            Text("纯色").tag(false)
+                            Text("渐变").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    if studio.fillIsRamp {
+                        RampRows(stops: studio.fillStops) { studio.setFill($0) }
+                        materialRow(String(localized: "渐变角度"), .gradientAngle, 0...360, step: 5, unit: "°")
                     } else {
-                        colorRow(String(localized: "颜色"), hex: studio.slot == .selected ? \.highlightBackgroundHex : \.panelBackgroundHex)
+                        ColorRow(title: String(localized: "颜色"), hex: studio.boardColor, opacity: false) { studio.setBoardColor($0) }
                     }
                     materialRow(String(localized: "不透明度"), .opacity, 0...100, unit: "%")
-                    Toggle(isOn: Binding(get: { studio.materialLit }, set: { studio.materialLit = $0 })) {
-                        Text("光照响应")
-                        Text("控制当前元素是否受场景光源影响。")
-                    }
                     Toggle("切角", isOn: Binding(get: { studio.chamfer }, set: { studio.chamfer = $0 }))
                     if studio.slot == .base, studio.frameCornerMost > 0 {
                         sliderRow(title: studio.chamfer ? String(localized: "切角大小") : String(localized: "圆角半径"),
                                   value: Binding(get: { studio.frameCorner }, set: { studio.frameCorner = $0 }), range: 0...studio.frameCornerMost, step: 0.5, unit: "pt")
                     }
-                    fold(String(localized: "质感")) {
-                        materialRow(String(localized: "光滑度"), .smooth, 0...100, unit: "%")
-                        materialRow(String(localized: "厚度"), .thickness, 0...20, step: 0.5, unit: "pt")
-                        materialRow(String(localized: "颗粒强度"), .grain, 0...100, unit: "%")
-                        materialRow(String(localized: "金属度"), .metal, 0...100, unit: "%")
+                    // 背景和选中底板另有几项不常用的，收在一起
+                    if selected != .panel, selected != .highlight {
+                        advanced {
+                            if studio.slot == .base { frameDetails }
+                            surface
+                        }
                     }
                 }
             }
                 .disabled(!studio.materialEditable)
-            let effects = studio.boxEffects.filter { !(selected == .panel && $0 == "outline") }     // 背景的描边归在“边框”里
-            if studio.hasMaterial, !effects.isEmpty {
-                Section("效果") {
-                    ForEach(effects, id: \.self) { id in
-                        EffectGroup(studio: studio, title: SceneStudio.effectTitle(id), remove: { studio.setBoxEffect(id, false) }) { boxEffect(id) }
-                    }
+            if selected != .panel, selected != .highlight { materialEffects }
+        }
+    }
+
+    @ViewBuilder var materialEffects: some View {
+        // 背景的描边归在“边框”里，渐变归在“填充”里
+        let effects = studio.boxEffects.filter { $0 != "gradient" && !(selected == .panel && $0 == "outline") }
+        if studio.hasMaterial, !effects.isEmpty {
+            Section("效果") {
+                ForEach(effects, id: \.self) { id in
+                    EffectGroup(studio: studio, title: SceneStudio.effectTitle(id), remove: { studio.setBoxEffect(id, false) }) { boxEffect(id) }
                 }
-                    .disabled(!studio.materialEditable)
             }
+            .disabled(!studio.materialEditable)
+        }
+    }
+
+    /// 材质不常用的几项
+    @ViewBuilder var surface: some View {
+        if studio.hasMaterial {
+            Toggle(isOn: Binding(get: { studio.materialLit }, set: { studio.materialLit = $0 })) {
+                Text("光照响应")
+                Text("控制当前元素是否受场景光源影响。")
+            }
+            materialRow(String(localized: "光滑度"), .smooth, 0...100, unit: "%")
+            materialRow(String(localized: "厚度"), .thickness, 0...20, step: 0.5, unit: "pt")
+            materialRow(String(localized: "颗粒强度"), .grain, 0...100, unit: "%")
+            materialRow(String(localized: "金属度"), .metal, 0...100, unit: "%")
         }
     }
 
@@ -68,11 +89,6 @@ extension AppearanceForm {
             materialRow(String(localized: "强度"), .glow, 0...300, step: 5, unit: "%")
             if let glowColor = studio.glowColor {
                 ColorRow(title: String(localized: "颜色"), hex: glowColor, opacity: false) { studio.setGlowColor($0) }
-            }
-            case "gradient":
-            if let end = studio.gradient?.color {
-                ColorRow(title: String(localized: "结束颜色"), hex: end, opacity: false) { studio.setGradientColor($0) }
-                materialRow(String(localized: "渐变角度"), .gradientAngle, 0...360, step: 5, unit: "°")
             }
             case "texture": textureRows
             case "reflect":
@@ -86,7 +102,7 @@ extension AppearanceForm {
             materialRow(String(localized: "柔和度"), .glassSoft, 0...100, unit: "%")
             materialRow(String(localized: "染色强度"), .glassTint, 0...100, unit: "%")
             ColorRow(title: String(localized: "染色颜色"), hex: studio.glassColor, opacity: false) { studio.setGlassColor($0) }
-            case "shadow": materialRow(String(localized: "高度"), .elevation, 0...24, step: 0.5, unit: "pt")
+            case "shadow": surfaceShadow
             default: materialRow(String(localized: "抬升高度"), .lift, 0...12, step: 0.5, unit: "pt")
         }
     }
@@ -113,32 +129,54 @@ extension AppearanceForm {
         }
     }
 
+    /// 场景里底板的投影：高度由灯光决定，或者自己指定
+    @ViewBuilder private var surfaceShadow: some View {
+        let own = studio.shadowIsOwn
+        Picker("类型", selection: Binding(get: { own }, set: { studio.shadowIsOwn = $0 })) {
+            Text("跟随灯光").tag(false)
+            Text("自定义").tag(true)
+        }
+        if own {
+            ColorRow(title: String(localized: "阴影颜色"), hex: studio.shadowColor, opacity: false) { studio.setShadowColor($0) }
+            sliderRow(title: String(localized: "不透明度"), value: Binding(get: { (studio.shadowNumber("opacity") * 100).rounded() }, set: { studio.setShadowNumber("opacity", $0 / 100) }),
+                      range: 0...100, step: 1, unit: "%")
+            shadowRow(String(localized: "模糊"), "blur", 0...40)
+            shadowRow(String(localized: "扩展"), "spread", 0...20)
+            shadowRow(String(localized: "X 轴偏移"), "x", -40...40)
+            shadowRow(String(localized: "Y 轴偏移"), "y", -40...40)
+        } else {
+            materialRow(String(localized: "高度"), .elevation, 0...24, step: 0.5, unit: "pt")
+        }
+    }
+
+    private func shadowRow(_ title: String, _ key: String, _ range: ClosedRange<Double>) -> some View {
+        sliderRow(title: title, value: Binding(get: { studio.shadowNumber(key) }, set: { studio.setShadowNumber(key, $0) }), range: range, step: 0.5, unit: "pt")
+    }
+
     @ViewBuilder var sceneOutline: some View {
-        let stroke = studio.sceneStroke
+        let stroke = studio.sceneStroke, ramp = studio.outlineIsRamp
         if !stroke.parts.segmented { materialRow(String(localized: "描边宽度"), .outlineWidth, 0...8, step: 0.25, unit: "pt") }
-        if studio.outline != nil { alignRow(Binding(get: { studio.outlineAlign }, set: { studio.outlineAlign = $0 })) }
-        strokeEditor(stroke)
-        if let outline = studio.outline {
-            ColorRow(title: String(localized: "起始颜色"), hex: outline.from, opacity: false) { studio.setOutlineColor(end: false, $0) }
-            let middle = studio.outlineMiddle
-            ForEach(middle.indices, id: \.self) { i in
-                ColorRow(title: i == 0 ? String(localized: "中间色标") : String(localized: "中间色标 \(i + 1)"), hex: middle[i], opacity: false) {
-                    studio.setOutlineMiddle(at: i, $0)
-                }
-            }
-            ColorRow(title: String(localized: "结束颜色"), hex: outline.to, opacity: false) { studio.setOutlineColor(end: true, $0) }
-            HStack(spacing: 6) {
-                Spacer()
-                Button("添加色标") { studio.addOutlineMiddle() }.disabled(!studio.canAddOutlineMiddle)
-                Button("移除色标") { studio.removeOutlineMiddle() }.disabled(middle.isEmpty)
-            }
-                .controlSize(.small)
+        if let first = studio.outlineStops.first {
+            ColorRow(title: ramp ? String(localized: "起始颜色") : String(localized: "颜色"), hex: first.hex, opacity: false) { studio.setOutlineFirst($0) }
             materialRow(String(localized: "不透明度"), .outlineOpacity, 0...100, unit: "%")
-            materialRow(String(localized: "泛光"), .outlineBloom, 0...400, step: 5, unit: "%")
-            if studio.outlineCanFlow {
-                materialRow(String(localized: "渐变角度"), .outlineAngle, 0...360, step: 5, unit: "°")
-                materialRow(String(localized: "流动速度"), .outlineSpeed, -180...180, step: 5, unit: "°/s")
+        }
+        StrokePresets(model: stroke)
+        advanced(in: "outline") {
+            if studio.outline != nil {
+                alignRow(Binding(get: { studio.outlineAlign }, set: { studio.outlineAlign = $0 }))
+                Picker("填充", selection: Binding(get: { ramp }, set: { studio.outlineIsRamp = $0 })) {
+                    Text("纯色").tag(false)
+                    Text("渐变").tag(true)
+                }
+                .pickerStyle(.segmented)
+                if ramp { RampRows(stops: studio.outlineStops) { studio.setOutlineStops($0) } }
+                if studio.outlineCanFlow {
+                    materialRow(String(localized: "渐变角度"), .outlineAngle, 0...360, step: 5, unit: "°")
+                    materialRow(String(localized: "流动速度"), .outlineSpeed, -180...180, step: 5, unit: "°/s")
+                }
+                materialRow(String(localized: "泛光"), .outlineBloom, 0...400, step: 5, unit: "%")
             }
+            strokeEditor(stroke)
         }
     }
 
@@ -154,7 +192,7 @@ extension AppearanceForm {
         if sceneOff, !effects.isEmpty {
             Section("效果") {
                 ForEach(effects, id: \.self) { id in
-                    EffectGroup(studio: studio, title: SceneStudio.effectTitle(id), remove: { studio.setPlainEffect(owner, id, false) }) { plainEffect(owner, id) }
+                    EffectGroup(studio: studio, title: SceneStudio.effectTitle(id), bare: id == "sheen", remove: { studio.setPlainEffect(owner, id, false) }) { plainEffect(owner, id) }
                 }
             }
         }
@@ -166,6 +204,7 @@ extension AppearanceForm {
             if owner == .panel { gradientRows(\.panelBackgroundHex, end: \.panelGradientEndHex, angle: \.panelGradientAngle, default: AppearanceSettings.panelGradientAngleDefault) }
             else { gradientRows(\.highlightBackgroundHex, end: \.highlightGradientEndHex, angle: \.highlightGradientAngle, default: 0) }
             case "outline": plainOutline(owner)
+            case "sheen": EmptyView()
             default: if owner == .panel { panelShadow } else { highlightShadow }
         }
     }
@@ -180,19 +219,20 @@ extension AppearanceForm {
     }
 
     @ViewBuilder func plainOutline(_ owner: StrokeOwner) -> some View {
+        let model = studio.stroke(owner), title = String(localized: "描边颜色")
+        // 旧样式只分四边粗细，这里只让已有的外观还能调
+        let old = owner == .panel && options.borderPerSide && !options.borderSegmented
         if owner == .panel {
-            colorRow(String(localized: "描边颜色"), hex: \.borderColorHex)
-            // 旧样式只分四边粗细，这里只让已有的外观还能调
-            if options.borderPerSide, !options.borderSegmented {
-                borderSides
-            } else if !options.borderSegmented {
-                borderRow(String(localized: "描边宽度"), \.borderWidth)
-            }
-            strokeEditor(studio.stroke(.panel))
+            if !options.borderSegmented, !old { borderRow(String(localized: "描边宽度"), \.borderWidth) }
+            colorRow(title, hex: \.borderColorHex)
         } else {
-            colorRow(String(localized: "描边颜色"), hex: \.highlightStrokeHex)
             if !options.highlightBorderSegmented { borderRow(String(localized: "描边宽度"), \.highlightStrokeWidth) }
-            strokeEditor(studio.stroke(.highlight))
+            colorRow(title, hex: \.highlightStrokeHex)
+        }
+        StrokePresets(model: model)
+        advanced(in: "outline") {
+            if old { borderSides }
+            strokeEditor(model)
         }
     }
 
@@ -255,13 +295,14 @@ extension SceneStudio {
         if keptEffects.contains(owner.rawValue + id) { return true }
         switch id {
             case "gradient": return a[keyPath: gradientEnd(owner)] != nil
+            case "sheen": return a.glassSheen == true
             case "outline": return a.highlightStrokeWidth > 0 || a.stroke(owner).widest > 0
             default: return owner == .panel ? a.shadowMode != PanelShadowMode.none.rawValue : a.highlightShadow
         }
     }
 
     func setPlainEffect(_ owner: StrokeOwner, _ id: String, _ on: Bool) {
-        if on { keptEffects.insert(owner.rawValue + id) } else { keptEffects.remove(owner.rawValue + id) }
+        if on, id != "sheen" { keptEffects.insert(owner.rawValue + id) } else { keptEffects.remove(owner.rawValue + id) }
         let end = gradientEnd(owner), from = color(owner == .panel ? \.panelBackgroundHex : \.highlightBackgroundHex)
         store.updateAppearance { a in
             switch id {
@@ -271,6 +312,7 @@ extension SceneStudio {
                 case "outline":
                 if !on { a.highlightBorderSegmented = nil }
                 a.highlightStrokeWidth = on ? 1 : 0
+                case "sheen": a.glassSheen = on ? true : nil
                 default:
                 if owner == .panel { a.shadowMode = (on ? PanelShadowMode.system : .none).rawValue } else { a.highlightShadow = on }
             }
@@ -278,7 +320,7 @@ extension SceneStudio {
     }
 
     /// 渐变刚加上时的另一端：比原来的颜色暗一些，看得出来
-    private static func shaded(_ hex: String) -> String {
+    static func shaded(_ hex: String) -> String {
         guard let c = AppearanceSettings.nsColor(hex: hex, fallback: .white).usingColorSpace(.sRGB) else { return "#C0C0C0" }
         let v = [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 0.75 * 255).rounded()) }
         return String(format: "#%02X%02X%02X", v[0], v[1], v[2])

@@ -12,6 +12,7 @@
 #include "suzu/render/image_ops.h"
 #include "suzu/render/scene.h"
 #include "suzu/render/scene_theme.h"
+#include "suzu/render/text_style.h"
 
 struct SuzuRenderSession {
   suzu::render::RenderSession core;
@@ -73,6 +74,33 @@ suzu::render::Rgba ToRgba(SuzuRenderRgba c) noexcept {
 suzu::render::ShadowStyle ToShadow(const SuzuRenderShadowStyle& s) noexcept {
   return suzu::render::ShadowStyle{
       s.radius_pt, s.spread_pt, s.offset_x_pt, s.offset_y_pt, ToRgba(s.color)};
+}
+
+uint32_t Packed(SuzuRenderRgba c) noexcept {
+  return static_cast<uint32_t>(c.r) << 24 | static_cast<uint32_t>(c.g) << 16 | static_cast<uint32_t>(c.b) << 8 | c.a;
+}
+
+suzu::render::ColorRamp ToRamp(const SuzuRenderRamp& r) noexcept {
+  suzu::render::ColorRamp out;
+  if (r.count < 2 || r.count > 4) return out;
+  out.count = r.count;
+  for (size_t i = 0; i < static_cast<size_t>(r.count); ++i) out.color[i] = ToRgba(r.colors[i]), out.at[i] = r.stops[i];
+  return out;
+}
+
+suzu::render::TextStyle ToTextStyle(const SuzuRenderTextStyle& s) noexcept {
+  suzu::render::TextStyle out;
+  out.fill.kind = static_cast<suzu::render::TextPaint>(std::min<uint8_t>(s.fill, 3));
+  out.fill.ramp = ToRamp(s.fill_ramp);
+  out.fill.angle = s.fill_angle;
+  out.edge = {s.edge_color.a > 0, Packed(s.edge_color), s.edge_width, static_cast<suzu::render::EdgeSide>(std::min<uint8_t>(s.edge_side, 2)),
+              ToRamp(s.edge_ramp), s.edge_angle};
+  const auto shadow = [](const SuzuRenderTextShadow& w) { return suzu::render::TextShadow{w.color.a > 0, Packed(w.color), w.x, w.y, w.blur}; };
+  const auto glow = [](const SuzuRenderTextGlow& g) { return suzu::render::TextGlow{g.color.a > 0, Packed(g.color), g.size, g.strength}; };
+  out.shadow = shadow(s.shadow), out.inner_shadow = shadow(s.inner_shadow);
+  out.glow = glow(s.glow), out.inner_glow = glow(s.inner_glow);
+  out.blur = s.blur;
+  return out;
 }
 
 }  // namespace
@@ -148,6 +176,9 @@ void suzu_render_default_config(SuzuRenderBuildConfig* out_config) {
   out_config->item_padding_right_pt = -1.0f;
   out_config->line_gap_pt = -1.0f;
   out_config->hl_corner_radius_pt = -1.0f;
+  std::fill_n(out_config->corners_pt, 4, -1.0f);
+  std::fill_n(out_config->hl_corners_pt, 4, -1.0f);
+  out_config->show_highlight = 1;
 }
 
 SuzuRenderSession* suzu_render_session_create(void) {
@@ -314,6 +345,9 @@ int suzu_render_build(SuzuRenderSession* session,
     ap.line_gap = eff.line_gap_pt;
     ap.hl_corner_radius = eff.hl_corner_radius_pt;
     ap.hl_height = eff.hl_height_pt;
+    std::copy_n(eff.corners_pt, 4, ap.corners.begin());
+    std::copy_n(eff.hl_corners_pt, 4, ap.hl_corners.begin());
+    ap.show_highlight = eff.show_highlight != 0;
     ap.pager_offset_x = eff.pager_offset_x_pt;
     ap.pager_offset_y = eff.pager_offset_y_pt;
     if (eff.has_hl_label_color) ap.palette.hl_label = ToRgba(eff.hl_label_color);
@@ -367,6 +401,8 @@ int suzu_render_build(SuzuRenderSession* session,
       cc.text_length = c.text_length;
       cc.asset_id = c.asset_id;
       cc.shadow_sigma = c.shadow_sigma;
+      const suzu::render::Corners corners = c.AllCorners();
+      std::copy(corners.begin(), corners.end(), cc.corners);
       session->c_commands.push_back(cc);
     }
 
@@ -469,6 +505,7 @@ int suzu_render_scene_info(const SuzuRenderScene* scene, SuzuRenderSceneInfo* ou
   info.user_colors = t.user_colors ? 1 : 0;
   info.has_panel = t.panel.enabled ? 1 : 0;
   info.takes_text = (t.pixel != nullptr || t.transitions.select.TakesText()) ? 1 : 0;
+  info.pixel = t.pixel != nullptr ? 1 : 0;
   info.panel_color = FromRgba(t.panel_color);
   info.selected_color = FromRgba(t.selected_color);
   info.name_utf8 = t.name.c_str();
@@ -638,13 +675,55 @@ size_t suzu_render_segmented_stroke(const SuzuRenderSegmentedStroke* stroke, Suz
     std::copy_n(stroke->spans, 4, s.spans.begin());
     s.round = stroke->round_caps != 0;
     const suzu::render::RectF rect{stroke->rect.left, stroke->rect.top, stroke->rect.right, stroke->rect.bottom};
+    suzu::render::Corners corners = suzu::render::EvenCorners(stroke->corner);
+    if (stroke->own_radii != 0) std::copy_n(stroke->radii, 4, corners.begin());
     size_t n = 0;
-    for (const auto& loop : suzu::render::BuildSegmentedStroke(rect, stroke->corner, stroke->chamfer != 0, s)) {
+    for (const auto& loop : suzu::render::BuildSegmentedStroke(rect, corners, stroke->chamfer != 0, s)) {
       for (size_t i = 0; i < loop.size(); ++i, ++n) {
         if (out_points != nullptr && n < capacity) out_points[n] = {loop[i].x, loop[i].y, i == 0 ? 1 : 0};
       }
     }
     return n;
+  } catch (...) {
+    return 0;
+  }
+}
+
+int suzu_render_parse_ramp(const char* text_utf8, SuzuRenderRamp* out) {
+  if (out == nullptr) return 0;
+  *out = SuzuRenderRamp{};
+  try {
+    suzu::render::ColorRamp ramp;
+    if (text_utf8 == nullptr || !suzu::render::ParseRamp(text_utf8, ramp)) return 0;
+    out->count = ramp.count;
+    for (size_t i = 0; i < static_cast<size_t>(ramp.count); ++i) out->colors[i] = FromRgba(ramp.color[i]), out->stops[i] = ramp.at[i];
+    return 1;
+  } catch (...) {
+    return 0;
+  }
+}
+
+int suzu_render_text_style_kind(const SuzuRenderTextStyle* style) {
+  if (style == nullptr || style->struct_size < sizeof(SuzuRenderTextStyle)) return 0;
+  const suzu::render::TextStyle s = ToTextStyle(*style);
+  return s.Replaces() ? 2 : s.Any() ? 1 : 0;
+}
+
+int suzu_render_paint_text(const uint8_t* text, int32_t width, int32_t height, const SuzuRenderTextRun* runs, size_t run_count,
+                           const SuzuRenderTextStyle* style, const uint8_t* image, int32_t image_width, int32_t image_height,
+                           float scale, uint8_t* back, uint8_t* front) {
+  if (text == nullptr || width <= 0 || height <= 0 || (runs == nullptr && run_count > 0) || style == nullptr ||
+      style->struct_size < sizeof(SuzuRenderTextStyle) || back == nullptr || front == nullptr || !(scale > 0.0f)) return 0;
+  try {
+    std::vector<suzu::render::TextRun> all;
+    for (size_t i = 0; i < run_count; ++i) {
+      const SuzuRenderRectF& b = runs[i].box;
+      all.push_back({{b.left, b.top, b.right, b.bottom}, ToRgba(runs[i].color)});
+    }
+    suzu::render::TextImage picture;
+    if (image != nullptr && image_width > 0 && image_height > 0) picture = {image, image_width, image_height};
+    suzu::render::PaintText(text, width, height, all, ToTextStyle(*style), picture, scale, back, front);
+    return 1;
   } catch (...) {
     return 0;
   }

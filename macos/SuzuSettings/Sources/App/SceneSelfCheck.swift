@@ -109,6 +109,7 @@ enum SceneSelfCheck {
         try models(root)
         try blankAndMaterials(root)
         try nodes(root)
+        try styles(root)
         try boards(root)
         try boardsAndTexture(root)
         try details(root)

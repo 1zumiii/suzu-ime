@@ -59,7 +59,7 @@ extension SceneStudio {
         var out: [StructureItem] = [
             .init(target: .overall, name: String(localized: "候选框"), symbol: "macwindow", isGroup: true),
             .init(target: .panel, name: String(localized: "背景"), symbol: "rectangle"),
-            .init(target: ([.base, .frame].contains(selected) ? border : borderInUse) == .image ? .frame : .base, name: String(localized: "边框"), symbol: "square.dashed"),
+            .init(target: ([.base, .frame].contains(selected) ? borderShown : borderInUse) == .image ? .frame : .base, name: String(localized: "边框"), symbol: "square.dashed"),
             .init(target: .item, name: String(localized: "候选词"), symbol: "character.textbox", isGroup: true),
             .init(target: itemActive ? .highlight : .card, name: String(localized: "底板"), symbol: "rectangle.fill"),
             .init(target: itemActive ? .highlightText : .text, name: String(localized: "候选文字"), symbol: "character"),

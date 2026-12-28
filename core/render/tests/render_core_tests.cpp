@@ -343,6 +343,20 @@ void TestCApiHardening() {
   }
   CHECK(saw_bg && saw_frame && saw_ai);
 
+  // 四个角分开设，没设的跟随；不画选中底板时那条指令透明
+  SuzuRenderBuildConfig round_cfg = cfg;
+  round_cfg.corner_radius_pt = 8.0f, round_cfg.hl_corner_radius_pt = 4.0f;
+  round_cfg.corners_pt[1] = 0.0f, round_cfg.hl_corners_pt[2] = 2.0f, round_cfg.show_highlight = 0;
+  CHECK(suzu_render_build(s, &round_cfg, "hello", cands, 2, 0, CMeasure, nullptr, &view) == 1);
+  bool panel_ok = false, hl_ok = false;
+  for (size_t i = 0; i < view.command_count; ++i) {
+    const SuzuRenderCommand& cmd = view.commands[i];
+    if (cmd.kind != 0) continue;
+    if (cmd.layer == 1) panel_ok = cmd.corners[0] == 12.0f && cmd.corners[1] == 0.0f && cmd.radius == 12.0f;
+    if (cmd.layer == 3 && cmd.selected != 0) hl_ok = cmd.corners[0] == 6.0f && cmd.corners[2] == 3.0f && cmd.opacity == 0.0f;
+  }
+  CHECK(panel_ok && hl_ok);
+
   // 回调抛异常必须被 extern "C" 边界拦截返回 0，不能崩溃
   CHECK(suzu_render_build(s, &cfg, "hello", cands, 2, 0, CMeasureThrow, nullptr, &view) == 0);
 

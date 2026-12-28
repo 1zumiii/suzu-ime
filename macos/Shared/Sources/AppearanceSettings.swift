@@ -558,7 +558,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         c.pagerFontSize = c.pagerFontSize.clamped(to: Self.pagerSizeRange)
         c.pagerFontWeight = c.pagerFontWeight.clamped(to: 100...900)
         c.pagerSpacing = c.pagerSpacing.clamped(to: Self.pagerSpacingRange)
-        c.cornerRadius = min(max(c.cornerRadius, 0), 16)
+        c.cornerRadius = c.cornerRadius.clamped(to: 0...Self.mostCorner)
         c.itemHeight = min(max(c.itemHeight, 18), 44)
         c.itemPaddingX = min(max(c.itemPaddingX, 4), 28)
         c.itemSpacing = min(max(c.itemSpacing, 0), 16)
@@ -595,7 +595,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         own([\.textGlowSize, \.highlightTextGlowSize], Self.glowSizeRange) { $0 <= 0 }
         own([\.textGlowStrength, \.highlightTextGlowStrength], Self.glowStrengthRange) { $0 < 0 }
         own([\.labelSpacing, \.commentSpacing, \.lineSpacing, \.preeditSpacing], Self.ownSpacingRange) { $0 < 0 }
-        own([\.highlightCornerRadius], Self.ownSpacingRange) { $0 < 0 }
+        own([\.highlightCornerRadius], 0...Self.mostCorner) { $0 < 0 }
         own([\.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom, \.panelPaddingLeft, \.itemPaddingLeft, \.itemPaddingRight],
             Self.ownPaddingRange) { $0 < 0 }
         own([\.preeditPaddingX, \.aiBadgeSpacing], Self.ownPaddingRange) { $0 < 0 }

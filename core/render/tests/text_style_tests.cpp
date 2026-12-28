@@ -1,3 +1,4 @@
+#include "suzu/render/c_api.h"
 #include "suzu/render/text_style.h"
 
 #include <vector>
@@ -110,4 +111,28 @@ void RunTextStyleTests() {
   bool sane = true;
   for (const auto* v : {&o.back, &o.front}) for (size_t i = 0; i < v->size(); i += 4) for (int c = 0; c < 3; ++c) sane &= (*v)[i + c] <= (*v)[i + 3] + 1;
   CHECK(sane);
+
+  // C 接口和直接调用画得一样
+  SuzuRenderRamp r{};
+  CHECK(suzu_render_parse_ramp("#FF0000@0,#0000FF@1", &r) == 1 && r.count == 2 && r.colors[1].b == 255 && r.stops[1] == 1.0f);
+  CHECK(suzu_render_parse_ramp("#FF0000", &r) == 0 && r.count == 0 && suzu_render_parse_ramp(nullptr, &r) == 0);
+  SuzuRenderTextStyle c{};
+  c.struct_size = sizeof(c);
+  CHECK(suzu_render_text_style_kind(&c) == 0);
+  c.edge_color = {255, 0, 0, 255}, c.edge_width = 3.0f;
+  CHECK(suzu_render_text_style_kind(&c) == 1);
+  c.fill = 1, c.fill_angle = 0.0f;
+  suzu_render_parse_ramp("#FF0000@0,#0000FF@1", &c.fill_ramp);
+  CHECK(suzu_render_text_style_kind(&c) == 2);
+  s = {};
+  s.edge = {true, 0xFF0000FF, 3.0f, EdgeSide::kOutside, {}, 0.0f};
+  s.fill.kind = TextPaint::kLinear, s.fill.angle = 0.0f;
+  CHECK(ParseRamp("#FF0000@0,#0000FF@1", s.fill.ramp));
+  o = Paint(s);
+  Out other;
+  const std::vector<uint8_t> text = Block();
+  const SuzuRenderTextRun run{{20, 14, 40, 26}, {10, 20, 30, 255}};
+  CHECK(suzu_render_paint_text(text.data(), kW, kH, &run, 1, &c, nullptr, 0, 0, 1.0f, other.back.data(), other.front.data()) == 1);
+  CHECK(other.back == o.back && other.front == o.front);
+  CHECK(suzu_render_paint_text(nullptr, kW, kH, &run, 1, &c, nullptr, 0, 0, 1.0f, other.back.data(), other.front.data()) == 0);
 }

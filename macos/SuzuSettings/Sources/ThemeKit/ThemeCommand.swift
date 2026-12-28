@@ -47,7 +47,7 @@ struct ThemeCommand {
             try w.edit(&d, ops: ops)
             return Reply(text: "已做完 \(ops.count) 步")
         },
-        Tool(name: "set", about: "改不在场景里的参数，如字号、间距，以及候选文字、序号、注释、AI 标记、箭头各自的颜色、字体、发光和偏移", options: [
+        Tool(name: "set", about: "改不在场景里的参数，如字号、间距，以及候选文字、序号、注释、AI 标记、箭头各自的颜色、字体、填充、描边、发光、投影和偏移", options: [
             theme, Option(name: "values", about: "例：{\"fontSize\":18,\"highlightTextGlowSize\":4}。值为 null 即恢复默认。见 guide settings", kind: .object, required: true)]) { w, a in
             var d = try w.open(string(a, "theme"))
             guard let values = a["values"]?.fields, !values.isEmpty else { throw ThemeWorkshop.Failure("values 要是一个不为空的对象") }
@@ -65,13 +65,13 @@ struct ThemeCommand {
             try png.write(to: file, options: .atomic)
             return Reply(text: (["图在 \(file.path)"] + shot.notes).joined(separator: "\n"), image: png)
         },
-        Tool(name: "animate", about: "导出动图给人看：候选轮流选中，每秒 50 帧", options: [
-            theme, Option(name: "format", about: "gif（默认）到处能看，apng 颜色更准、文件更大", choices: ["gif", "apng"]), words, background]) { w, a in
+        Tool(name: "animate", about: "导出动画给人看：候选轮流选中，每秒 50 帧。场景里有来回动的东西时录满一个来回，首尾接得上", options: [
+            theme, Option(name: "format", about: "gif（默认）到处能看，apng 颜色更准、文件更大，mp4 是视频", choices: ["gif", "apng", "mp4"]), words, background]) { w, a in
             let d = try w.open(string(a, "theme")), format = a["format"]?.string ?? "gif"
-            guard ["gif", "apng"].contains(format) else { throw ThemeWorkshop.Failure("format 只能是 gif 或 apng") }
-            let file = try output(d, format == "gif" ? "animation.gif" : "animation.png")
-            try ThemePreview(d).animate(to: file, words: try list(a) ?? ["方寸", "绘境", "候选", "主题"], background: try color(a))
-            return Reply(text: "动图在 \(file.path)")
+            guard ["gif", "apng", "mp4"].contains(format) else { throw ThemeWorkshop.Failure("format 只能是 gif、apng 或 mp4") }
+            let file = try output(d, "animation." + (format == "apng" ? "png" : format))
+            try ThemePreview(d).animate(to: file, words: try list(a) ?? ThemePreview.showWords, background: try color(a))
+            return Reply(text: "动画在 \(file.path)")
         },
         Tool(name: "save", about: "存进“我的主题”。同一个主题再存时更新上次那张卡片。用户改过、改了名或正在用的卡片不动，另存一张。不替用户换上。用户满意后再存", options: [
             theme, Option(name: "name", about: "卡片名，省略时用主题名"), Option(name: "author", about: "作者")]) { w, a in

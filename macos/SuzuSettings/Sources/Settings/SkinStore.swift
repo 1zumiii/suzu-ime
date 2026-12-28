@@ -97,6 +97,37 @@ extension SettingsStore {
         }
     }
 
+    /// 填充文字用的图片，key 是外观文件里的键。按挂件的流程缩小，不去背景；填充不再处理图片，原图不留
+    func importFill(_ url: URL, key: String) {
+        let dir = userDataDir, name = "04-fill-\(Self.skinID()).png"
+        skinBusy = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result: Result<String, Error> = Result {
+                guard let anim = SkinImages.load(url, maxFrames: 1) else { throw SkinImport.Failure.unreadable }
+                let image = try SkinImport.widget(anim, removeBackground: false, restorePixels: false).anim
+                let skins = SkinImages.directory(in: dir)
+                try FileManager.default.createDirectory(at: skins, withIntermediateDirectories: true)
+                try SkinImages.writePNG(image, to: skins.appendingPathComponent(name))
+                return name
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.skinBusy = false
+                switch result {
+                case .failure: self.notice(String(localized: "无法读取这张图片"), .error)
+                case .success(let name):
+                    let old = self.appearance.fillImages[key] ?? ""
+                    var styles = self.appearance.nodeStyles ?? [:]
+                    styles[key] = .text(name)
+                    self.appearance.nodeStyles = styles
+                    self.saveAppearanceImmediately()
+                    if !ThemeArchive.referencedImages(self.appearance).contains(old) { self.removeSkinFile(old) }
+                    self.reloadSkinPreview()
+                }
+            }
+        }
+    }
+
     func reprocessWidget() {
         guard !appearance.widgetSource.isEmpty else { return }
         processWidget(source: appearance.widgetSource, replacingSource: nil)

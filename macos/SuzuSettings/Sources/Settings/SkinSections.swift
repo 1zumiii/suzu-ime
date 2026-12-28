@@ -3,17 +3,11 @@ import SwiftUI
 
 /// 属性栏里的“背景图片”和“小挂件”
 extension AppearanceForm {
-    var backgroundSection: some View {
+    @ViewBuilder var backgroundSection: some View {
         Section {
             imageRow(title: String(localized: "图片"), name: options.backgroundImage,
                      choose: { store.chooseSkinImage(store.importBackground) }, remove: store.clearBackground)
             if !options.backgroundImage.isEmpty {
-                if !options.backgroundSource.isEmpty {
-                    Toggle("还原像素画", isOn: Binding(
-                        get: { options.backgroundRestorePixels },
-                        set: { v in store.appearance.backgroundRestorePixels = v; store.reprocessBackground() }
-                    ))
-                }
                 if let bg = store.skinBackground {
                     LabeledContent("图片信息") {
                         HStack(spacing: 8) {
@@ -54,23 +48,32 @@ extension AppearanceForm {
                         }
                     }
                 }
-                // 滚动只在按高度裁切下有意义：其他填充方式下打开时自动切过去
-                Toggle("自动滚动", isOn: Binding(
-                    get: { options.backgroundScroll && options.backgroundFit == SkinFit.height.rawValue },
-                    set: { v in store.updateAppearance {
-                        $0.backgroundScroll = v
-                        if v { $0.backgroundFit = SkinFit.height.rawValue }
-                    } }
-                ))
-                if options.backgroundScroll && options.backgroundFit == SkinFit.height.rawValue {
-                    sliderRow(
-                        title: String(localized: "滚动速度"),
-                        value: Binding(get: { store.appearance.backgroundScrollSpeed },
-                                       set: { v in store.updateAppearance { $0.backgroundScrollSpeed = v } }),
-                        range: AppearanceSettings.backgroundScrollSpeedRange, step: 1, unit: "pt/s"
-                    )
+            }
+        }
+        .disabled(locked)
+        if !options.backgroundImage.isEmpty, !options.backgroundSource.isEmpty {
+            Section {
+                advanced {
+                    Toggle("还原像素画", isOn: Binding(
+                        get: { options.backgroundRestorePixels },
+                        set: { v in store.appearance.backgroundRestorePixels = v; store.reprocessBackground() }
+                    ))
                 }
-                colorRow(String(localized: "叠加颜色"), hex: \.backgroundMaskHex)
+            }
+            .disabled(locked)
+        }
+        addOnSection { id in
+            if id == "scroll" {
+                sliderRow(
+                    title: String(localized: "滚动速度"),
+                    value: Binding(get: { store.appearance.backgroundScrollSpeed },
+                                   set: { v in store.updateAppearance { $0.backgroundScrollSpeed = v } }),
+                    range: AppearanceSettings.backgroundScrollSpeedRange, step: 1, unit: "pt/s"
+                )
+            } else {
+                ColorRow(title: String(localized: "叠加颜色"), hex: SceneHex.opaque(store.appearance.backgroundMaskHex) ?? "#000000", opacity: false) { hex in
+                    store.updateAppearance { $0.backgroundMaskHex = hex }
+                }
                 sliderRow(
                     title: String(localized: "叠加不透明度"),
                     value: Binding(

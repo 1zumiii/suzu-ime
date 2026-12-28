@@ -14,14 +14,6 @@ extension AppearanceForm {
                     .foregroundStyle(.red)
             }
             if studio.sceneActive {
-                scaleRow(String(localized: "灯光强度"), \.sceneLight)
-                scaleRow(String(localized: "投影强度"), \.sceneShadow)
-                if studio.sceneMoves { scaleRow(String(localized: "动画速度"), \.sceneSpeed) }
-                if studio.recolored { Button("恢复场景原有配色") { studio.resetColors() } }
-            }
-        }
-        if studio.sceneActive {
-            Section {
                 Picker("布局", selection: Binding(get: { studio.layoutTemplate }, set: { studio.layoutTemplate = $0 })) {
                     Text("默认").tag("")
                     Text("常规").tag("classic")
@@ -29,17 +21,22 @@ extension AppearanceForm {
                     Text("独立卡片").tag(SceneStudio.cardGrid)
                     Text("极简").tag("minimal_inline")
                 }
-                fold(String(localized: "环境光与泛光")) {
+                .disabled(!studio.editable)
+                scaleRow(String(localized: "灯光强度"), \.sceneLight)
+                scaleRow(String(localized: "投影强度"), \.sceneShadow)
+                if studio.sceneMoves { scaleRow(String(localized: "动画速度"), \.sceneSpeed) }
+                if studio.recolored { Button("恢复场景原有配色") { studio.resetColors() } }
+                Group {
                     ColorRow(title: String(localized: "环境光颜色"), hex: studio.ambientColor, opacity: false) { studio.setAmbientColor($0) }
-                    sliderRow(title: String(localized: "环境光强度"),
-                              value: Binding(get: { studio.ambientIntensity }, set: { studio.ambientIntensity = $0 }),
+                    sliderRow(title: String(localized: "环境光强度"), value: Binding(get: { studio.ambientIntensity }, set: { studio.ambientIntensity = $0 }),
                               range: 0...200, step: 5, unit: "%")
-                    sliderRow(title: String(localized: "泛光"),
-                              value: Binding(get: { studio.glare }, set: { studio.glare = $0 }),
-                              range: 0...100, step: 1, unit: "%")
                 }
-                surroundings
-                fold(String(localized: "最小间距"), studio.layoutSummary) {
+                .disabled(!studio.editable)
+            }
+        }
+        if studio.sceneActive {
+            Section {
+                advanced(SceneStudio.LayoutField.allCases.contains { studio.value($0) > 0 } ? String(localized: "已设置") : "") {
                     layoutRow(String(localized: "最小行高"), .itemHeight, 0...80)
                     layoutRow(String(localized: "最小候选间距"), .itemGap, 0...40)
                     layoutRow(String(localized: "最小条目内边距"), .itemPadding, 0...40)
@@ -49,11 +46,12 @@ extension AppearanceForm {
                 }
             }
             .disabled(!studio.editable)
+            addOnSection { surroundings($0) }
         }
+        if studio.hasOtherScenes { otherScenes }
         if !studio.sceneID.isEmpty {
             Section { Button("移除场景") { studio.removeScene() }.disabled(!studio.canChange) }
         }
-        if studio.hasOtherScenes { otherScenes }
     }
 
     /// 换掉主题后，自己做过的场景还在，从这里找回
@@ -93,12 +91,6 @@ extension AppearanceForm {
             Section {
                 NameField(title: "名称", value: studio.partName) { studio.partName = $0 }
                 Toggle("显示", isOn: Binding(get: { studio.isShown(p) }, set: { studio.setShown(p, $0) }))
-                if !studio.linkedParts.isEmpty {
-                    Toggle(isOn: Binding(get: { studio.linked }, set: { studio.linked = $0 })) {
-                        Text("联动重合图层")
-                        Text(studio.linkSummary)
-                    }
-                }
             }
             Section {
                 if p.kind != .model {
@@ -117,22 +109,12 @@ extension AppearanceForm {
                     }
                     .controlSize(.small)
                 }
-                if p.kind == .model || p.kind == .ring {
-                    partRow(String(localized: "柔和阴影"), .shadow, 0...100, unit: "%")
-                    partRow(String(localized: "泛光"), .bloom, 0...400, step: 5, unit: "%")
-                    if p.kind == .model {
-                        Toggle(isOn: Binding(get: { studio.partLit }, set: { studio.partLit = $0 })) {
-                            Text("光照响应")
-                            Text("控制当前元素是否受场景光源影响。")
-                        }
-                        partRow(String(localized: "宝石质感"), .gem, 0...100, unit: "%")
-                    }
-                    if p.kind == .ring { partRow(String(localized: "纵深"), .ringDepth, 0...100, unit: "%") }
-                }
-                partDetails(p.kind)
-                if p.kind == .model || p.kind == .ring { partLightGroup }
-                if p.kind != .ring { motionGroup(p.kind) }
             }
+            // 灯光和光晕只有“联动重合图层”，没有重合的就没有这一组
+            if p.kind == .model || p.kind == .ring || !studio.linkedParts.isEmpty {
+                Section { advanced { partDetails(p.kind) } }
+            }
+            addOnSection { partEffect($0, p.kind) }
         }
     }
 
@@ -143,15 +125,17 @@ extension AppearanceForm {
         case .light:
             partRow(String(localized: "亮度"), .strength, 0...300, step: 5, unit: "%")
             partRow(String(localized: "Z 轴高度"), .height, 5...500, step: 5, unit: "pt")
+            partRow(String(localized: "光源宽度"), .lightWidth, 0...400, step: 10, unit: "pt")
+            partRow(String(localized: "光源高度"), .lightHeight, 0...400, step: 10, unit: "pt")
         case .model:
             partRow(String(localized: "大小"), .size, 8...128, unit: "pt")
-            partRow(String(localized: "旋转速度"), .turn, -180...180, unit: "°/s")
-            partRow(String(localized: "旋转过渡"), .react, -360...360, step: 5, unit: "°")
+            partRow(String(localized: "X 轴旋转"), .tilt, -90...90, unit: "°")
+            partRow(String(localized: "Y 轴旋转"), .yaw, -180...180, step: 5, unit: "°")
+            partRow(String(localized: "Z 轴旋转"), .roll, -180...180, step: 5, unit: "°")
         case .ring:
             scaleRows
             partRow(String(localized: "线宽"), .line, 0.25...12, step: 0.25, unit: "pt")
             partRow(String(localized: "旋转角度"), .tilt, -90...90, unit: "°")
-            partRow(String(localized: "旋转速度"), .turn, -180...180, unit: "°/s")
         case .halo:
             if studio.fixedSize { partRow(String(localized: "大小"), .diameter, 10...300, step: 2, unit: "pt") } else { scaleRows }
             partRow(String(localized: "不透明度"), .opacity, 0...100, unit: "%")
@@ -164,74 +148,64 @@ extension AppearanceForm {
 
     @ViewBuilder
     private func partDetails(_ kind: ScenePartKind) -> some View {
-        switch kind {
-        case .light:
-            fold(String(localized: "光源尺寸")) {
-                partRow(String(localized: "光源宽度"), .lightWidth, 0...400, step: 10, unit: "pt")
-                partRow(String(localized: "光源高度"), .lightHeight, 0...400, step: 10, unit: "pt")
+        if !studio.linkedParts.isEmpty {
+            Toggle(isOn: Binding(get: { studio.linked }, set: { studio.linked = $0 })) {
+                Text("联动重合图层")
+                Text(studio.linkSummary)
             }
-        case .model:
-            fold(String(localized: "旋转")) {
-                partRow(String(localized: "Y 轴旋转"), .yaw, -180...180, step: 5, unit: "°")
-                partRow(String(localized: "Z 轴旋转"), .roll, -180...180, step: 5, unit: "°")
-                partRow(String(localized: "X 轴旋转"), .tilt, -90...90, unit: "°")
+        }
+        if kind == .model {
+            Toggle(isOn: Binding(get: { studio.partLit }, set: { studio.partLit = $0 })) {
+                Text("光照响应")
+                Text("控制当前元素是否受场景光源影响。")
             }
-        case .ring:
-            fold(String(localized: "线条样式")) {
-                partRow(String(localized: "前侧不透明度"), .front, 0...100, unit: "%")
-                partRow(String(localized: "后侧不透明度"), .back, 0...100, unit: "%")
-                partRow(String(localized: "外发光"), .ringGlow, 0...24, step: 0.5, unit: "pt")
-                if studio.hasArc {
-                    partRow(String(localized: "圆弧角度"), .arc, 10...360, step: 5, unit: "°")
-                    Toggle("拖尾", isOn: Binding(get: { studio.trail }, set: { studio.trail = $0 }))
-                }
-                partRow(String(localized: "分段数"), .ringCount, 1...36, unit: "")
-                partRow(String(localized: "起始角度"), .ringStart, -180...360, step: 5, unit: "°")
-                partRow(String(localized: "刻度长度（0 表示线条）"), .ringTicks, 0...20, step: 0.5, unit: "pt")
-            }
-        case .halo:
-            EmptyView()
+            partRow(String(localized: "宝石质感"), .gem, 0...100, unit: "%")
+        }
+        if kind == .ring {
+            partRow(String(localized: "纵深"), .ringDepth, 0...100, unit: "%")
+            partRow(String(localized: "前侧不透明度"), .front, 0...100, unit: "%")
+            partRow(String(localized: "后侧不透明度"), .back, 0...100, unit: "%")
+            if studio.hasArc { partRow(String(localized: "圆弧角度"), .arc, 10...360, step: 5, unit: "°") }
+            partRow(String(localized: "起始角度"), .ringStart, -180...360, step: 5, unit: "°")
+            partRow(String(localized: "分段数"), .ringCount, 1...36, unit: "")
+            partRow(String(localized: "刻度长度（0 表示线条）"), .ringTicks, 0...20, step: 0.5, unit: "pt")
         }
     }
 
-    private var partLightGroup: some View {
-        fold(String(localized: "内置光源"), studio.partLightSummary) {
-            Toggle("启用", isOn: Binding(get: { studio.partLightEnabled }, set: { studio.partLightEnabled = $0 }))
-            if studio.partLightEnabled {
-                ColorRow(title: String(localized: "颜色"), hex: studio.partLightColor, opacity: false) { studio.setPartLightColor($0) }
-                partRow(String(localized: "亮度"), .partLightStrength, 0...500, step: 5, unit: "%")
-                partRow(String(localized: "高度"), .partLightHeight, 1...200, step: 1, unit: "pt")
-                Toggle("呼吸", isOn: Binding(get: { studio.partLightPulseEnabled }, set: { studio.partLightPulseEnabled = $0 }))
-                if studio.partLightPulseEnabled {
-                    partRow(String(localized: "呼吸幅度"), .partLightPulseAmount, 5...100, step: 5, unit: "%")
-                    partRow(String(localized: "呼吸周期"), .partLightPulsePeriod, 0.5...20, step: 0.5, unit: "s")
-                    partRow(String(localized: "呼吸相位"), .partLightPulsePhase, -180...360, step: 5, unit: "°")
-                }
-            }
-        }
-    }
-
-    private func motionGroup(_ kind: ScenePartKind) -> some View {
-        fold(String(localized: "动画"), studio.motionSummary) {
-            if kind != .model {
-                Toggle("呼吸", isOn: Binding(get: { studio.pulseEnabled }, set: { studio.pulseEnabled = $0 }))
-                if studio.pulseEnabled {
-                    partRow(String(localized: "呼吸幅度"), .pulseAmount, 5...100, step: 5, unit: "%")
-                    partRow(String(localized: "呼吸周期"), .pulsePeriod, 0.5...20, step: 0.5, unit: "s")
-                    partRow(String(localized: "呼吸相位"), .pulsePhase, -180...360, step: 5, unit: "°")
-                }
-            }
-            Toggle("摆动", isOn: Binding(get: { studio.motionEnabled }, set: { studio.motionEnabled = $0 }))
-            if studio.motionEnabled {
-                let light = kind == .light
-                partRow(String(localized: "X 轴振幅"), .motionX, light ? -100...100 : -300...300, step: light ? 5 : 1, unit: light ? "%" : "pt")
-                partRow(String(localized: "Y 轴振幅"), .motionY, -100...100, step: light ? 5 : 1, unit: light ? "%" : "pt")
-                if !light { partRow(String(localized: "Z 轴振幅"), .motionZ, -200...200, unit: "pt") }
-                partRow(String(localized: "摆动周期"), .motionPeriod, 0.5...20, step: 0.5, unit: "s")
+    @ViewBuilder
+    private func partEffect(_ id: String, _ kind: ScenePartKind) -> some View {
+        switch id {
+        case "turn": partRow(String(localized: "旋转速度"), .turn, -180...180, unit: "°/s")
+        case "react": partRow(String(localized: "每次转动"), .react, -360...360, step: 5, unit: "°")
+        case "soft_shadow": partRow(String(localized: "强度"), .shadow, 0...100, unit: "%")
+        case "bloom": partRow(String(localized: "强度"), .bloom, 0...400, step: 5, unit: "%")
+        case "ring_glow": partRow(String(localized: "大小"), .ringGlow, 0...24, step: 0.5, unit: "pt")
+        case "breathe":
+            partRow(String(localized: "呼吸幅度"), .pulseAmount, 5...100, step: 5, unit: "%")
+            partRow(String(localized: "呼吸周期"), .pulsePeriod, 0.5...20, step: 0.5, unit: "s")
+            advanced(in: id) { partRow(String(localized: "呼吸相位"), .pulsePhase, -180...360, step: 5, unit: "°") }
+        case "sway":
+            let light = kind == .light
+            partRow(String(localized: "X 轴振幅"), .motionX, light ? -100...100 : -300...300, step: light ? 5 : 1, unit: light ? "%" : "pt")
+            partRow(String(localized: "Y 轴振幅"), .motionY, -100...100, step: light ? 5 : 1, unit: light ? "%" : "pt")
+            if !light { partRow(String(localized: "Z 轴振幅"), .motionZ, -200...200, unit: "pt") }
+            partRow(String(localized: "摆动周期"), .motionPeriod, 0.5...20, step: 0.5, unit: "s")
+            advanced(in: id) {
                 partRow(String(localized: "X 轴相位"), .motionPhaseX, -180...360, step: 5, unit: "°")
                 partRow(String(localized: "Y 轴相位"), .motionPhaseY, -180...360, step: 5, unit: "°")
                 if !light { partRow(String(localized: "Z 轴相位"), .motionPhaseZ, -180...360, step: 5, unit: "°") }
             }
+        case "light":
+            ColorRow(title: String(localized: "颜色"), hex: studio.partLightColor, opacity: false) { studio.setPartLightColor($0) }
+            partRow(String(localized: "亮度"), .partLightStrength, 0...500, step: 5, unit: "%")
+            partRow(String(localized: "高度"), .partLightHeight, 1...200, step: 1, unit: "pt")
+            Toggle("呼吸", isOn: Binding(get: { studio.partLightPulseEnabled }, set: { studio.partLightPulseEnabled = $0 }))
+            if studio.partLightPulseEnabled {
+                partRow(String(localized: "呼吸幅度"), .partLightPulseAmount, 5...100, step: 5, unit: "%")
+                partRow(String(localized: "呼吸周期"), .partLightPulsePeriod, 0.5...20, step: 0.5, unit: "s")
+                advanced(in: id) { partRow(String(localized: "呼吸相位"), .partLightPulsePhase, -180...360, step: 5, unit: "°") }
+            }
+        default: EmptyView()
         }
     }
 
@@ -249,54 +223,48 @@ extension AppearanceForm {
         sliderRow(title: title, value: Binding(get: { studio.value(f) }, set: { studio.set(f, $0) }), range: range, step: 0.5, unit: "pt")
     }
 
-    @ViewBuilder
-    var selectTransitionGroup: some View {
+    // MARK: 切换动画
+
+    var transitionStyle: some View {
+        Picker("切换方式", selection: Binding(get: { studio.selectStyle }, set: { studio.selectStyle = $0 })) {
+            Text("无动画").tag("jump")
+            Text("滑动").tag("slide")
+            Text("原位点亮").tag("glow")
+        }
+    }
+
+    /// 切换动画的细节。像素装置由药液表示选中，用的是另一套参数
+    @ViewBuilder var transitionDetails: some View {
         if studio.pours {
-            Section("切换动画") {
-                pourRow(String(localized: "注入"), .fill, 0.05...2)
-                pourRow(String(localized: "流动"), .flow, 0.05...2)
-                pourRow(String(localized: "消退"), .drain, 0.05...2)
-                pourRow(String(localized: "余韵"), .linger, 0.05...4)
-                pourRow(String(localized: "晃动"), .stir, 0...200, step: 5, unit: "%")
-                if studio.value(.stir) > 0 { pourRow(String(localized: "平静"), .calm, 0.05...4) }
+            pourRow(String(localized: "注入"), .fill, 0.05...2)
+            pourRow(String(localized: "流动"), .flow, 0.05...2)
+            pourRow(String(localized: "消退"), .drain, 0.05...2)
+            pourRow(String(localized: "余韵"), .linger, 0.05...4)
+            pourRow(String(localized: "晃动"), .stir, 0...200, step: 5, unit: "%")
+            if studio.value(.stir) > 0 { pourRow(String(localized: "平静"), .calm, 0.05...4) }
+        } else if studio.selectStyle == "slide" {
+            selectRow(String(localized: "时长"), .duration, 0.05...1.0, step: 0.01, unit: "s")
+            Picker("缓动", selection: Binding(get: { studio.selectFeel }, set: { studio.selectFeel = $0 })) {
+                Text("平滑").tag("smooth")
+                Text("回弹").tag("bounce")
+                Text("快速").tag("snappy")
             }
-            .disabled(!studio.editable)
-        } else if studio.scene != nil {
-            Section("切换动画") {
-                Picker("切换方式", selection: Binding(get: { studio.selectStyle }, set: { studio.selectStyle = $0 })) {
-                    Text("无动画").tag("jump")
-                    Text("滑动").tag("slide")
-                    Text("原位点亮").tag("glow")
-                }
-                if studio.selectStyle == "slide" {
-                    selectRow(String(localized: "时长"), .duration, 0.05...1.0, step: 0.01, unit: "s")
-                    Picker("缓动", selection: Binding(get: { studio.selectFeel }, set: { studio.selectFeel = $0 })) {
-                        Text("平滑").tag("smooth")
-                        Text("回弹").tag("bounce")
-                        Text("快速").tag("snappy")
-                    }
-                } else if studio.selectStyle == "glow" {
-                    selectRow(String(localized: "点亮时长"), .rise, 0.02...0.5, step: 0.01, unit: "s")
-                    selectRow(String(localized: "余辉时长"), .fade, 0.05...1.5, step: 0.05, unit: "s")
-                }
-                Toggle("强调效果", isOn: Binding(get: { studio.selectPulseEnabled }, set: { studio.selectPulseEnabled = $0 }))
-                if studio.selectPulseEnabled {
-                    selectRow(String(localized: "持续时长"), .pulseDuration, 0.05...1.0, step: 0.01, unit: "s")
-                    selectRow(String(localized: "描边泛光"), .pulseBloom, 0...400, step: 5, unit: "%")
-                    selectRow(String(localized: "自发光"), .pulseGlow, 0...300, step: 5, unit: "%")
-                    selectRow(String(localized: "缩放幅度"), .pulseScale, 0...25, step: 1, unit: "%")
-                }
-            }
-            .disabled(!studio.editable)
-            Section("选中动画") {
-                Toggle("震颤", isOn: Binding(get: { studio.tremorEnabled }, set: { studio.tremorEnabled = $0 }))
-                if studio.tremorEnabled {
-                    tremorRow(String(localized: "位移"), .amount, 0...2, step: 0.25, unit: "pt")
-                    tremorRow(String(localized: "闪烁"), .flicker, 0...100, step: 5, unit: "%")
-                    tremorRow(String(localized: "频率"), .rate, 1...20, step: 1, unit: "Hz")
-                }
-            }
-            .disabled(!studio.editable)
+        } else if studio.selectStyle == "glow" {
+            selectRow(String(localized: "点亮时长"), .rise, 0.02...0.5, step: 0.01, unit: "s")
+            selectRow(String(localized: "余辉时长"), .fade, 0.05...1.5, step: 0.05, unit: "s")
+        }
+    }
+
+    @ViewBuilder func transitionEffect(_ id: String) -> some View {
+        if id == "emphasis" {
+            selectRow(String(localized: "持续时长"), .pulseDuration, 0.05...1.0, step: 0.01, unit: "s")
+            selectRow(String(localized: "描边泛光"), .pulseBloom, 0...400, step: 5, unit: "%")
+            selectRow(String(localized: "自发光"), .pulseGlow, 0...300, step: 5, unit: "%")
+            selectRow(String(localized: "缩放幅度"), .pulseScale, 0...25, step: 1, unit: "%")
+        } else {
+            tremorRow(String(localized: "位移"), .amount, 0...2, step: 0.25, unit: "pt")
+            tremorRow(String(localized: "闪烁"), .flicker, 0...100, step: 5, unit: "%")
+            tremorRow(String(localized: "频率"), .rate, 1...20, step: 1, unit: "Hz")
         }
     }
 

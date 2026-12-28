@@ -10,7 +10,7 @@ enum ThemeGuide {
         default:
             let initial = ThemeWorkshop.json(.suzuDefault) ?? .object([])
             return "这些参数不在场景文件里，用 set 修改。颜色和材质写在场景里。默认不设的，不改时跟随其他参数。\n\n" + ThemeWorkshop.parameters.map { p in
-            let range = p.min.flatMap { lo in p.max.map { "\(plain(lo)) 到 \(plain($0))" } } ?? (p.options.isEmpty ? p.kind : p.options.joined(separator: "、"))
+            let range = p.min.flatMap { lo in p.max.map { "\(plain(lo)) 到 \(plain($0))" } } ?? (p.kind == "ramp" ? "2 到 4 个色标，由小到大，如 #FF0000@0,#0000FF@1" : p.options.isEmpty ? p.kind : p.options.joined(separator: "、"))
             return "\(p.key)：\(range)，默认 \(p.value(in: initial).map { $0 == .string("") ? "不设" : $0.text(indented: false) } ?? "不设")\(follows(p.key))"
         }.joined(separator: "\n")
         }
@@ -25,7 +25,10 @@ enum ThemeGuide {
 
     private static func follows(_ key: String) -> String {
         guard let p = NodeTable.byKey[key] else { return "" }
-        return (p.follow.map { "，不设时跟随 \($0)" } ?? "") + (p.follow != nil && p.id == "glow_color" ? "，none 为关闭" : "")
+        guard let from = p.follow else { return "" }
+        // 描边、投影、内发光、内阴影整组跟随，单独写这几项不起作用
+        if !p.isColor, ["outline_", "shadow_", "inner_"].contains(where: p.id.hasPrefix) { return "，同组设了颜色才起作用" }
+        return "，不设时跟随 \(from)" + (p.isColor && p.id != "color" ? "，none 为关闭" : "")
     }
 
     private static func plain(_ v: Double) -> String { SceneJSON.number(v).text(indented: false) }

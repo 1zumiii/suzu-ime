@@ -53,6 +53,8 @@ import SwiftUI
         for t in [CanvasTarget.panel, .highlight, .card] { try look(t, "plain-\(t)") }
         vm.border = .line
         try look(.base, "plain-base")
+        vm.border = .none
+        try look(.base, "plain-none")
         try SceneSelfCheck.check(crowded.isEmpty, "控件挤在一起：" + crowded.joined(separator: "、"))
     }
 
@@ -60,7 +62,13 @@ import SwiftUI
     private static func turnOn(_ vm: SceneStudio) {
         vm.boxEffectsToAdd.forEach { vm.setBoxEffect($0, true) }
         for m in NodeTable.modules where m.tier == .extra && !vm.params(m).isEmpty { vm.addEffect(m) }
-        if !vm.sceneActive { for o in [StrokeOwner.panel, .highlight] { for id in ["gradient", "outline", "shadow"] where o == .highlight || id != "outline" { vm.setPlainEffect(o, id, true) } } }
+        if !vm.sceneActive { for o in [StrokeOwner.panel, .highlight] { for id in SceneStudio.plainEffects(o) { vm.setPlainEffect(o, id, true) } } }
+        vm.addOns.forEach { vm.setAddOn($0, true) }
+        vm.setTextFill("linear")
+        for m in NodeTable.modules where m.id == "outline" && !vm.params(m).isEmpty { vm.setEffect(m, "ramp", .string("#FF0000@0,#0000FF@1")) }
+        vm.fillIsRamp = true
+        vm.outlineIsRamp = true
+        vm.shadowIsOwn = true
         vm.texture = "square"
         vm.tremorEnabled = true
         vm.selectStyle = "glow"

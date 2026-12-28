@@ -196,6 +196,10 @@ typedef struct SuzuRenderBuildConfig {
   uint8_t has_hl_label_color;
   uint8_t has_hl_comment_color;
   uint8_t reserved4[6];
+  float corners_pt[4];      // 底板四个角（左上、右上、右下、左下）单独的圆角，小于 0 的跟随 corner_radius_pt
+  float hl_corners_pt[4];   // 选中底板的，小于 0 的跟随 hl_corner_radius_pt
+  uint8_t show_highlight;   // 为 0 时不画选中底板，那条指令仍在，opacity 为 0
+  uint8_t reserved5[7];
 } SuzuRenderBuildConfig;
 
 // v1 最小前向兼容结构体大小（截至 widget_y_pt）
@@ -223,6 +227,7 @@ typedef struct SuzuRenderCommand {
   uint32_t text_length;
   uint32_t asset_id;
   float shadow_sigma;
+  float corners[4];  // 四个角各自的圆角，顺序同上。四角相同时都等于 radius
 } SuzuRenderCommand;
 
 typedef struct SuzuRenderFrameView {
@@ -304,7 +309,8 @@ typedef struct SuzuRenderSceneInfo {
   uint8_t user_colors;     // 颜色跟随用户：总是用当前配色调用 suzu_render_scene_adjust
   uint8_t has_panel;       // 有整块底板
   uint8_t takes_text;      // 文字要交给场景画，见 suzu_render_scene_canvas_set_text
-  uint8_t reserved0[2];
+  uint8_t pixel;           // 像素装置：没选中的标记只是一道刻痕，与注释同色
+  uint8_t reserved0;
   SuzuRenderRgba panel_color;  // 主题自己的底板色与选中色
   SuzuRenderRgba selected_color;
   const char* name_utf8;   // 显示名，与 scene 同寿命
@@ -381,10 +387,12 @@ typedef struct SuzuRenderSegmentedStroke {
   float corner;
   uint8_t chamfer;
   uint8_t round_caps;
-  uint8_t reserved0[2];
+  uint8_t own_radii;  // 非 0：四个角用 radii，不用 corner
+  uint8_t reserved0;
   float sides[4];    // 上、右、下、左的粗细，与 rect 同一单位
   float corners[4];  // 左上、右上、右下、左下
   float spans[4];    // 每条边占多长，0 到 1
+  float radii[4];    // 左上、右上、右下、左下的圆角
 } SuzuRenderSegmentedStroke;
 
 typedef struct SuzuRenderPathPoint {
@@ -394,6 +402,65 @@ typedef struct SuzuRenderPathPoint {
 } SuzuRenderPathPoint;
 // 写出描边的轮廓，填充后就是描边。返回点数；capacity 为 0 时只查数量
 size_t suzu_render_segmented_stroke(const SuzuRenderSegmentedStroke* stroke, SuzuRenderPathPoint* out_points, size_t capacity);
+
+// ---- 文字的样式 ----
+//
+// 含义见 text_style.h。长度是 96 DPI 像素，颜色的不透明度为 0 就是没有这一种
+
+typedef struct SuzuRenderRamp {
+  int32_t count;  // 0 为没有
+  SuzuRenderRgba colors[4];
+  float stops[4];
+} SuzuRenderRamp;
+// 读 "#FF0000@0,#0000FF@1"。写错时返回 0，out 清空
+int suzu_render_parse_ramp(const char* text_utf8, SuzuRenderRamp* out);
+
+typedef struct SuzuRenderTextShadow {
+  SuzuRenderRgba color;
+  float x;
+  float y;
+  float blur;
+} SuzuRenderTextShadow;
+
+typedef struct SuzuRenderTextGlow {
+  SuzuRenderRgba color;
+  float size;
+  float strength;
+} SuzuRenderTextGlow;
+
+typedef struct SuzuRenderTextStyle {
+  uint32_t struct_size;
+  uint8_t fill;       // 0=纯色, 1=线性渐变, 2=径向渐变, 3=图片
+  uint8_t edge_side;  // 0=外侧, 1=居中, 2=内侧
+  uint8_t reserved0[2];
+  SuzuRenderRamp fill_ramp;
+  float fill_angle;
+  SuzuRenderRgba edge_color;
+  float edge_width;
+  float edge_angle;
+  SuzuRenderRamp edge_ramp;
+  SuzuRenderTextShadow shadow;
+  SuzuRenderTextShadow inner_shadow;
+  SuzuRenderTextGlow glow;
+  SuzuRenderTextGlow inner_glow;
+  float blur;
+} SuzuRenderTextStyle;
+
+// 0：和直接写字一样；1：在字的外面加东西，字照常写；2：字本身也由 suzu_render_paint_text 画
+int suzu_render_text_style_kind(const SuzuRenderTextStyle* style);
+
+typedef struct SuzuRenderTextRun {
+  SuzuRenderRectF box;  // 一段文字占的地方，渐变和图片按它铺开
+  SuzuRenderRgba color;
+} SuzuRenderTextRun;
+
+// text 是同一种样式的几段字用白色画成的图。image 可以为空。投影和发光叠到 back，描边和字叠到 front。
+// 四张图都是预乘 BGRA，行间无空隙；text、back、front 同样大小。成功返回 1
+int suzu_render_paint_text(const uint8_t* text, int32_t width, int32_t height,
+                           const SuzuRenderTextRun* runs, size_t run_count,
+                           const SuzuRenderTextStyle* style,
+                           const uint8_t* image, int32_t image_width, int32_t image_height,
+                           float scale, uint8_t* back, uint8_t* front);
 
 // ---- 编辑器 ----
 

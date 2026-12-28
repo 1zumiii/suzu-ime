@@ -9,13 +9,14 @@ struct InspectorActions: View {
         let target = studio.selected, effects = studio.effectsToAdd
         let fresh = Self.reset(store.appearance, target, sceneOff: !studio.sceneActive)
         HStack(spacing: 4) {
-            Button { store.updateAppearance { $0 = fresh } } label: { icon(String(localized: "重置当前元素"), "arrow.counterclockwise") }
+            Button { store.updateAppearance { $0 = fresh }; studio.keptEffects = [] } label: { icon(String(localized: "重置当前元素"), "arrow.counterclockwise") }
                 .disabled(fresh == store.appearance)
                 .help("重置当前元素")
             Menu {
                 ForEach(effects, id: \.id) { e in
-                    Button(SceneStudio.effectTitle(e.id)) {
-                        studio.setOpen("-" + SceneStudio.effectTitle(e.id), false)
+                    let title = SceneStudio.effectTitle(e.id, text: studio.textNode != nil)
+                    Button(title) {
+                        studio.setOpen("-" + title, false)
                         e.add()
                     }
                 }
@@ -50,6 +51,9 @@ struct InspectorActions: View {
         if let text = node.flatMap(TextNode.init) { s.setFollowsText(text, false) }
         let d = AppearanceSettings()
         if target == .panel { s.cornerRadius = d.cornerRadius }
+        if target == .panel || target == .highlight {
+            for c in ["TopLeft", "TopRight", "BottomRight", "BottomLeft"] { s.nodeStyles?[(target == .panel ? "corner" : "highlightCorner") + c] = nil }
+        }
         guard sceneOff else { return s }
         if target == .panel {
             s.glassSheen = nil
@@ -75,14 +79,16 @@ struct InspectorActions: View {
 
 extension SceneStudio {
     /// 没有场景时底板可以有的效果。背景的描边归在“边框”里
-    static func plainEffects(_ owner: StrokeOwner) -> [String] { owner == .panel ? ["gradient", "shadow"] : ["gradient", "outline", "shadow"] }
+    static func plainEffects(_ owner: StrokeOwner) -> [String] { owner == .panel ? ["gradient", "sheen", "shadow"] : ["gradient", "outline", "shadow"] }
 
     /// 选中的元素还能加哪些效果
     var effectsToAdd: [(id: String, add: () -> Void)] {
         if textNode != nil {
             return NodeTable.modules.filter { $0.tier == .extra && !params($0).isEmpty && effect($0) == .none }.map { m in (m.id, { self.addEffect(m) }) }
         }
-        guard [.panel, .card, .highlight, .base, .pagerPlate].contains(selected), !(selected == .base && border != .solid) else { return [] }
+        let more = addOns.filter { !hasAddOn($0) }
+        if !more.isEmpty { return addOnsEditable ? more.map { e in (e.id, { self.setAddOn(e, true) }) } : [] }
+        guard [.panel, .card, .highlight, .base, .pagerPlate].contains(selected), !(selected == .base && borderShown != .solid), !(selected == .highlight && !highlightShown) else { return [] }
         if sceneActive {
             guard hasMaterial, materialEditable else { return [] }
             return boxEffectsToAdd.filter { !(selected == .panel && $0 == "outline") }.map { id in (id, { self.setBoxEffect(id, true) }) }

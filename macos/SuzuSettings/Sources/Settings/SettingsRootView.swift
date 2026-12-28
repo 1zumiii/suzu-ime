@@ -467,6 +467,7 @@ struct SettingsRootView: View {
                     Button("另存为我的主题…") { showSaveToGallery = true }
                     Button("导入主题包…") { gallery.chooseAndImport(applyAfter: true, to: store) }
                     Button("导出主题包…") { store.exportTheme() }
+                    Button("导出预览动画…") { store.exportAnimation() }
                     if store.previousAppearance != nil {
                         Button("恢复换主题前的样子") { store.restorePreviousAppearance() }
                     }

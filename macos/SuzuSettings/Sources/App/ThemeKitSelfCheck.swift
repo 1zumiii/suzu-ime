@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import ImageIO
 
@@ -74,6 +75,15 @@ enum ThemeKitSelfCheck {
         try check(!call("animate", ["theme": name, "words": .array([.string("一"), .string("二")])]).failed, "动图")
         let gif = data.appendingPathComponent("theme-drafts/自检/preview/animation.gif")
         try check(CGImageSourceCreateWithURL(gif as CFURL, nil).map(CGImageSourceGetCount) == 80, "动图帧数")
+        try check(!call("animate", ["theme": name, "format": .string("mp4"), "words": .array([.string("一"), .string("二")])]).failed, "视频")
+        let film = AVURLAsset(url: data.appendingPathComponent("theme-drafts/自检/preview/animation.mp4")), done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var seen: (seconds: Double, size: CGSize)?
+        Task.detached {
+            if let track = try? await film.loadTracks(withMediaType: .video).first, let (range, size) = try? await track.load(.timeRange, .naturalSize) { seen = (range.duration.seconds, size) }
+            done.signal()
+        }
+        done.wait()
+        try check(seen.map { abs($0.seconds - 1.6) < 0.01 && Int($0.size.width) % 2 == 0 && Int($0.size.height) % 2 == 0 } == true, "视频时长和尺寸 \(String(describing: seen))")
 
         // 新加的光影走同一条路：说明里有，单步操作能加，对比度不受折弯影响
         for (topic, words) in [("format", ["environment", "contact", "slots.*.glass", "react"]), ("edit", ["slot.glass", "environment_color"]), ("features", ["environment", "contact", "glass", "react"])] {

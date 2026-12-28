@@ -57,6 +57,8 @@ enum NodeTable {
         return out
     }()
 
+    /// 文字的描边
+    static let outline = modules.first { $0.id == "outline" }
     static let byKey: [String: NodeParam] = Dictionary(text.values.flatMap(\.values).flatMap(\.values).map { ($0.key, $0) }) { a, _ in a }
     private static let source = AppearanceCore.call("nodes", [:])
 }
@@ -65,7 +67,7 @@ enum NodeTable {
 enum EffectState { case none, own, inherited, off }
 
 /// 边框用哪一种
-enum BorderKind: String, CaseIterable { case line, solid, image }
+enum BorderKind: String, CaseIterable { case line, solid, image, none }
 
 extension SceneStudio {
     // MARK: 状态
@@ -126,65 +128,21 @@ extension SceneStudio {
     func number(_ p: NodeParam) -> Double { resolved(p).double ?? 0 }
 
     /// nil 是不单独设
-    func set(_ p: NodeParam, _ v: SceneJSON?) {
-        guard v != own(p) else { return }
+    func set(_ p: NodeParam, _ v: SceneJSON?) { set([(p, v)]) }
+
+    /// 几项一起改，算一步
+    func set(_ changes: [(NodeParam, SceneJSON?)]) {
+        let changes = changes.filter { $0.1 != own($0.0) }
+        guard !changes.isEmpty else { return }
         store.updateAppearance { a in
             var styles = a.nodeStyles ?? [:]
-            if p.nested { styles[p.key] = v.flatMap { $0.double.map(NodeValue.number) ?? $0.string.map(NodeValue.text) } }
+            for (p, v) in changes where p.nested { styles[p.key] = v.flatMap { $0.double.map(NodeValue.number) ?? $0.string.map(NodeValue.text) ?? $0.bool.map(NodeValue.flag) } }
             a.nodeStyles = styles
-            if !p.nested { AppearanceCore.put([(p.key, v)], in: &a) }
-            if p.key == "highlightFontWeight" { a.boldHighlight = (v?.double ?? 0) >= 600 }
+            let plain = changes.filter { !$0.0.nested }
+            if !plain.isEmpty { AppearanceCore.put(plain.map { ($0.0.key, $0.1) }, in: &a) }
+            if let weight = plain.first(where: { $0.0.key == "highlightFontWeight" }) { a.boldHighlight = (weight.1?.double ?? 0) >= 600 }
         }
     }
-
-    // MARK: 文字的效果
-
-    /// 这个状态没有单独一份的（如偏移），用平时的那份，两个状态一起改
-    func params(_ m: NodeModule) -> [NodeParam] {
-        let here = m.params.compactMap(param)
-        guard here.isEmpty, let node = textNode else { return here }
-        return m.params.compactMap { NodeTable.text[node.id]?["normal"]?[$0] }
-    }
-    func isShared(_ m: NodeModule) -> Bool { !params(m).isEmpty && textNode?.state != "normal" && m.params.compactMap(param).isEmpty }
-
-    func effect(_ m: NodeModule) -> EffectState {
-        let all = params(m)
-        guard let first = all.first else { return .none }
-        if own(first) == .string("none") { return .off }
-        guard first.isColor else { return all.contains { own($0) != nil } ? .own : .none }
-        let color = resolved(first).string ?? ""
-        if color.isEmpty || color == "none" { return .none }
-        return all.contains { own($0) != nil } ? .own : .inherited
-    }
-
-    /// 没有自己的设置时会不会从别处跟随来
-    func inherits(_ m: NodeModule) -> Bool {
-        guard let from = params(m).first?.follow.flatMap({ NodeTable.byKey[$0] }), from.isColor else { return false }
-        let color = resolved(from).string ?? ""
-        return !color.isEmpty && color != "none"
-    }
-
-    /// 跟随的是哪个元素，写在效果标题旁边
-    func followName(_ m: NodeModule) -> String {
-        guard let node = textNode else { return "" }
-        return node.id == "text" ? String(localized: "跟随默认状态") : String(localized: "跟随候选文字")
-    }
-
-    func addEffect(_ m: NodeModule) {
-        for (i, p) in params(m).enumerated() {
-            if !p.isColor { set(p, .number(p.id.hasPrefix("offset") ? 0 : i == 1 ? AppearanceSettings.glowSizeDefault : 1)) }
-            else { set(p, .string(Self.glowStart(textColor))) }
-        }
-    }
-
-    /// 移除：跟随来的要明确关掉，自己加的删干净
-    func removeEffect(_ m: NodeModule) {
-        let all = params(m)
-        for p in all { set(p, nil) }
-        if inherits(m), let first = all.first { set(first, .string("none")) }
-    }
-
-    func followEffect(_ m: NodeModule) { for p in params(m) { set(p, nil) } }
 
     /// 序号、注释、标记和箭头正在看哪种状态，含义同 CanvasRegion.state
     var nodeState: Bool? {
@@ -250,20 +208,14 @@ extension SceneStudio {
         }
     }
 
-    /// 刚加上发光时的颜色：深色字垫浅光，浅色字用自己的颜色
-    private static func glowStart(_ text: String) -> String {
-        guard let c = AppearanceSettings.nsColor(hex: text, fallback: .white).usingColorSpace(.sRGB) else { return "#FFFFFF" }
-        return 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent < 0.5 ? "#FFFFFF" : SceneHex.opaque(text) ?? "#FFFFFF"
-    }
-
     // MARK: 底板的效果
 
     /// 选中的底板已经有的效果，和还能加的
     var boxEffects: [String] { hasMaterial ? scene!.effects(slot) : [] }
     var boxEffectsToAdd: [String] {
         guard hasMaterial else { return [] }
-        let all = ["glow", "gradient", "texture", "reflect", "outline", "shadow"] + (slot == .base ? [] : ["glass"]) + (canLift ? ["lift"] : [])
-        return all.filter { !boxEffects.contains($0) && ($0 != "gradient" || canGradient) }
+        let all = ["glow", "texture", "reflect", "outline", "shadow"] + (slot == .base ? [] : ["glass"]) + (canLift ? ["lift"] : [])     // 渐变是“填充”的一种
+        return all.filter { !boxEffects.contains($0) }
     }
     func setBoxEffect(_ name: String, _ on: Bool) {
         guard hasMaterial, editable, boxEffects.contains(name) != on else { return }
@@ -271,16 +223,34 @@ extension SceneStudio {
         edit { $0.setEffect(s, name, on) }
     }
 
-    static func effectTitle(_ id: String) -> String {
+    static func effectTitle(_ id: String, text: Bool = false) -> String {
         switch id {
-        case "glow": String(localized: "发光")
-        case "offset": String(localized: "偏移")
+        case "glow": text ? String(localized: "外发光") : String(localized: "发光")
+        case "ring_glow": String(localized: "外发光")
+        case "inner_glow": String(localized: "内发光")
+        case "inner_shadow": String(localized: "内阴影")
+        case "blur": String(localized: "模糊")
         case "gradient": String(localized: "渐变")
+        case "sheen": String(localized: "玻璃高光")
         case "texture": String(localized: "纹理")
         case "reflect": String(localized: "反光")
         case "outline": String(localized: "描边")
         case "shadow": String(localized: "投影")
         case "glass": String(localized: "玻璃覆层")
+        case "emphasis": String(localized: "强调效果")
+        case "tremble": String(localized: "震颤")
+        case "bloom": String(localized: "泛光")
+        case "contact": String(localized: "接触阴影")
+        case "environment": String(localized: "环境反射")
+        case "turn": String(localized: "旋转动画")
+        case "react": String(localized: "旋转过渡")
+        case "soft_shadow": String(localized: "柔和阴影")
+        case "trail": String(localized: "拖尾")
+        case "breathe": String(localized: "呼吸")
+        case "sway": String(localized: "摆动")
+        case "light": String(localized: "内置光源")
+        case "scroll": String(localized: "自动滚动")
+        case "tint": String(localized: "颜色叠加")
         default: String(localized: "抬升")
         }
     }
@@ -315,7 +285,8 @@ extension SceneStudio {
     /// 现在用的是哪一种边框
     var borderInUse: BorderKind {
         if sceneActive, hasBoard(.base) { return .solid }
-        return store.appearance.decorationsEnabled && !store.appearance.frameImage.isEmpty ? .image : .line
+        if store.appearance.decorationsEnabled, !store.appearance.frameImage.isEmpty { return .image }
+        return hasLine ? .line : .none
     }
 
     /// 用边框的材质填满候选之间的缝

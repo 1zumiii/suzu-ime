@@ -70,6 +70,7 @@ final class SceneTheme: @unchecked Sendable {
     let userColors: Bool
     let hasPanel: Bool
     let takesText: Bool       // 文字交给场景画，见 CandidateLayout.ink
+    let pixel: Bool           // 像素装置：没选中的标记与注释同色，泡到才亮
     let frosted: Bool         // 底板想透出背后模糊过的画面
     let darkPanel: Bool
 
@@ -84,6 +85,7 @@ final class SceneTheme: @unchecked Sendable {
         userColors = info.user_colors != 0
         hasPanel = info.has_panel != 0
         takesText = info.takes_text != 0
+        pixel = info.pixel != 0
         frosted = info.frost > 0
         darkPanel = Int(info.panel_color.r) * 3 + Int(info.panel_color.g) * 6 + Int(info.panel_color.b) < 1280
     }
@@ -229,9 +231,12 @@ final class SceneSource: @unchecked Sendable {
 
 extension SuzuRenderRgba {
     /// #RRGGBB 或 #RRGGBBAA
-    init(hex: String, fallback: SuzuRenderRgba) {
+    init(hex: String, fallback: SuzuRenderRgba) { self = SuzuRenderRgba(hex: hex) ?? fallback }
+
+    /// 写错时为 nil
+    init?(hex: String) {
         let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
-        guard cleaned.count == 6 || cleaned.count == 8, let v = UInt32(cleaned, radix: 16) else { self = fallback; return }
+        guard cleaned.count == 6 || cleaned.count == 8, let v = UInt32(cleaned, radix: 16) else { return nil }
         let rgba = cleaned.count == 8 ? v : v << 8 | 0xFF
         self.init(r: UInt8(rgba >> 24 & 0xFF), g: UInt8(rgba >> 16 & 0xFF), b: UInt8(rgba >> 8 & 0xFF), a: UInt8(rgba & 0xFF))
     }

@@ -31,6 +31,42 @@ extension FrontendChecks {
         try check(red > 200 && white == 0 && moved == 0, "Glow surrounds the selected text only (\(red), \(white), \(moved))")
     }
 
+    /// 填充和描边改了字本身，投影只画在字下面；四角圆角、关掉的选中底板都照设置来
+    static func styled() throws {
+        func draw(_ json: String) throws -> (layout: CandidateLayout, pixels: [UInt8], stride: Int) {
+            let s = try JSONDecoder().decode(AppearanceSettings.self, from: Data(json.utf8)).clamped()
+            let page = CandidatePage(rows: ["你好", "您好"].map { .init(text: $0, comment: nil, label: nil) }, highlighted: 0, number: 0, last: true)
+            guard let layout = CandidateTypesetter(style: CandidateStyle(s, scene: nil))?.layout(page, message: nil, maxWidth: 800, scrollX: 0, scale: 2),
+                  let image = layout.drawContent(scene: nil), let data = image.dataProvider?.data as Data? else { throw Failure(detail: "styled: no image") }
+            return (layout, [UInt8](data), image.bytesPerRow)
+        }
+        func count(_ d: (layout: CandidateLayout, pixels: [UInt8], stride: Int), cell: Int, _ test: (_ b: Int, _ g: Int, _ r: Int, _ a: Int, _ y: Double) -> Bool) -> Int {
+            let c = d.layout.cells[cell]
+            var n = 0
+            for y in Int(c.minY)..<Int(c.maxY) { for x in Int(c.minX)..<Int(c.maxX) {
+                let i = y * d.stride + x * 4
+                if test(Int(d.pixels[i]), Int(d.pixels[i + 1]), Int(d.pixels[i + 2]), Int(d.pixels[i + 3]), (Double(y) - c.minY) / c.height) { n += 1 }
+            } }
+            return n
+        }
+        let ramp = try draw(##"{"showPagination":false,"nodeStyles":{"textFill":"linear","textFillRamp":"#FF0000@0,#0000FF@1"}}"##)
+        let top = count(ramp, cell: 1) { b, _, r, a, y in a > 200 && y < 0.45 && r > b }, low = count(ramp, cell: 1) { b, _, r, a, y in a > 200 && y > 0.6 && b > r }
+        let wrong = count(ramp, cell: 1) { b, _, r, a, y in a > 200 && (y < 0.35 && b > r || y > 0.7 && r > b) }
+        try check(top > 50 && low > 50 && wrong == 0, "Text gradient runs from top to bottom (\(top), \(low), \(wrong))")
+        try check(count(ramp, cell: 0) { b, _, r, a, _ in a > 200 && r > 200 && b < 40 } == 0, "Fill does not carry over to the selected text")
+        let edge = try draw(##"{"showPagination":false,"nodeStyles":{"textOutlineColorHex":"#00FF00","textOutlineWidth":2}}"##)
+        try check(count(edge, cell: 1) { b, g, r, a, _ in a > 200 && g > 200 && r < 40 && b < 40 } > 100, "Outline surrounds the text")
+        let wide = try draw(#"{"showPagination":false,"nodeStyles":{"textLetterSpacing":6,"textItalic":true}}"#), plain = try draw(#"{"showPagination":false}"#)
+        try check(wide.layout.cells[1].width - plain.layout.cells[1].width == 24 && wide.layout.texts.allSatisfy { $0.node != .text || $0.slanted }, "Letter spacing widens the text")
+        let hidden = try draw(#"{"nodeStyles":{"showHighlight":false,"cornerTopLeft":10,"cornerBottomRight":0}}"#)
+        try check(hidden.layout.highlight == nil && hidden.layout.cells.count == 2, "The highlight can be turned off")
+        try check(hidden.layout.panel.corners.topLeft == 20 && hidden.layout.panel.corners.bottomRight == 0 && !hidden.layout.panel.corners.even, "Corners are set one by one")
+        var c = BoxCorners(0)
+        c.topLeft = 10
+        let path = c.path(CGRect(x: 0, y: 0, width: 40, height: 30))
+        try check(!path.contains(CGPoint(x: 1, y: 29)) && path.contains(CGPoint(x: 1, y: 1)) && path.contains(CGPoint(x: 39, y: 29)), "Only the top left corner is round")
+    }
+
     /// 液面漫过的地方换色：序号、文字、AI 标和中英提示都有泡到、没泡到两种样子
     static func dipped() throws {
         let json = ##"{"version":1,"name":"t","pixel":{"cell":2,"ramps":{"g":{"colors":["#101010","#202020","#303030","#404040","#505050","#606060","#707070","#808080"]}},"vessel":{"wall":"g","liquid":"g","cap":"g"},"parts":[]},"text":{"text":"#405060","selected":"#FFFFFF","preedit":"#FFFFFF","label":"#506070","comment":"#405060","marker":"#FFFF00","badge":"#FFFFFF"}}"##

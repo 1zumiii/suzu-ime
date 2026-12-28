@@ -102,6 +102,10 @@ struct ThemeWorkshop {
         s.decorationsEnabled = false
         (s.backgroundImage, s.backgroundSource, s.widgetImage, s.widgetSource, s.frameImage, s.frameSource) = ("", "", "", "", "", "")
         (s.framePieces, s.framePieceSources) = ([:], [:])
+        for key in s.fillImages.keys {
+            s.nodeStyles?[key] = nil
+            s.nodeStyles?[String(key.dropLast("Image".count))] = nil
+        }
         return s
     }
 
@@ -169,7 +173,7 @@ struct ThemeWorkshop {
         let kept = ["scene_light", "scene_shadow", "scene_speed", "panel_padding", "panel_m"]
         return (AppearanceCore.call("schema", [:])?["keys"]?.items ?? []).compactMap { k in
             guard let key = k["key"]?.string, let mac = k["mac"]?.string, let kind = k["kind"]?.string, k["group"]?.string == "basic", kind != "file", kind != "scene",
-                  kept.contains(where: key.hasPrefix) || !skipped.contains(where: { key.contains($0) }) else { return nil }
+                  NodeTable.byKey[mac] != nil || kept.contains(where: key.hasPrefix) || !skipped.contains(where: { key.contains($0) }) else { return nil }
             // 场景有自己的配色，其余颜色写在场景里
             if kind.hasSuffix("color"), NodeTable.byKey[mac] == nil { return nil }
             return Parameter(key: mac, name: key, kind: kind, min: k["min"]?.double, max: k["max"]?.double, options: k["options"]?.items.compactMap(\.string) ?? [], nested: k["nested"]?.bool ?? false)

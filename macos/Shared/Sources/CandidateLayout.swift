@@ -32,24 +32,25 @@ struct CandidateLayout: @unchecked Sendable {
         var dry: NSAttributedString?, wet: NSAttributedString?   // 候选没选中、选中时的样子，场景接管文字时才有
         var node: TextNode?        // 按哪种文字取样式，拼音行没有
         var dim = false            // 翻不动的箭头
+        var slanted = false
     }
     enum Part { case comment, marker }
     struct Highlight {
-        let rect: CGRect; let radius: CGFloat; let color: NSColor
+        let rect: CGRect; let corners: BoxCorners; let color: NSColor
         var gradient: PanelGradient?
         var sheen = false
         var gloss = false        // 上半截的反光，浅色底上才有
     }
     /// 底板。圆角为像素，由排版模板决定；flat 为极简模板，不画描边和阴影
-    struct Panel { var radius: CGFloat; var opacity: CGFloat = 1; var flat = false }
+    struct Panel { var corners: BoxCorners; var opacity: CGFloat = 1; var flat = false }
     /// 独立卡片模板里没选中的候选
-    struct Card { let rect: CGRect; let radius: CGFloat; let color: NSColor; let lineWidth: CGFloat? }
+    struct Card { let rect: CGRect; let corners: BoxCorners; let color: NSColor; let lineWidth: CGFloat? }
 
     let scale: CGFloat
     let size: CGSize               // 候选框大小
     private(set) var texts: [Text]
     let highlight: Highlight?
-    var panel = Panel(radius: 0)
+    var panel = Panel(corners: BoxCorners(0))
     var cards: [Card] = []
     let viewport: CGRect
     let rowsWidth: CGFloat
@@ -57,7 +58,7 @@ struct CandidateLayout: @unchecked Sendable {
     let list: RenderList
     let isNotice: Bool
     var pager = Pager()
-    var glows: TextGlows?
+    var styles: TextStyles?
     /// 翻页格的宽度和两格的间距（pt）。箭头变大时格子一起变大
     struct Pager { var cell: CGFloat = 12; var spacing: CGFloat = 2 }
     var pointSize: CGSize { CGSize(width: size.width / scale, height: size.height / scale) }
@@ -107,11 +108,14 @@ struct CandidateStyle: @unchecked Sendable {
     let marker: SuzuRenderRgba, pagerColor: SuzuRenderRgba
     let selectedMarker: SuzuRenderRgba?   // 没有单独设时同选中的注释
     let pager: CandidateLayout.Pager
-    let glows: TextGlows
+    let styles: TextStyles
+    let gaps: [TextNode: CGFloat]   // 字间距（pt）
+    let slanted: Set<TextNode>
     let disabledPager: SuzuRenderRgba?    // 没有单独设时是箭头颜色的一半不透明度
     let pagerLift: CGFloat          // 箭头按行高居中时字号越大越往下沉，抬高这么多（pt）与默认大小持平
 
-    init(_ s: AppearanceSettings, scene: SceneTheme?) {
+    /// dir 是外观所在的目录，填充文字用的图片从那里读
+    init(_ s: AppearanceSettings, scene: SceneTheme?, in dir: URL = AppearanceSettings.defaultUserDataDir) {
         settings = s
         self.scene = scene
         textFont = s.resolvedTextFont()
@@ -119,7 +123,10 @@ struct CandidateStyle: @unchecked Sendable {
         labelFont = s.resolvedLabelFont()
         commentFont = s.resolvedCommentFont()
         pagerFont = s.resolvedPagerFont()
-        glows = TextGlows(s)
+        styles = TextStyles(s, in: dir)
+        let spaced: [TextNode] = [.text, .label, .comment]
+        gaps = Dictionary(uniqueKeysWithValues: spaced.map { ($0, CGFloat(s.nodeNumber($0.rawValue + "LetterSpacing", -2...20, or: 0))) }).filter { $0.value != 0 }
+        slanted = Set(spaced.filter { s.nodeStyles?[$0.rawValue + "Italic"]?.flag == true })
         pagerLift = Self.drop(pagerFont) - Self.drop(.systemFont(ofSize: 14, weight: .medium))
         pager = .init(cell: CGFloat(s.pagerFontSize) * 12 / 14, spacing: CGFloat(s.pagerSpacing))
 
@@ -147,6 +154,9 @@ struct CandidateStyle: @unchecked Sendable {
         c.item_padding_left_pt = Float(s.itemPaddingLeft ?? -1); c.item_padding_right_pt = Float(s.itemPaddingRight ?? -1)
         c.hl_corner_radius_pt = Float(s.highlightCornerRadius ?? -1)
         c.hl_height_pt = Float(s.highlightHeight ?? 0)
+        func four(_ v: [Double]) -> (Float, Float, Float, Float) { (Float(v[0]), Float(v[1]), Float(v[2]), Float(v[3])) }
+        c.corners_pt = four(s.ownCorners(.panel)); c.hl_corners_pt = four(s.ownCorners(.highlight))
+        c.show_highlight = scene != nil || s.showsHighlight ? 1 : 0     // 场景里有没有选中底板由场景决定
         c.min_width_pt = Float(s.panelMinWidth ?? 60)
         c.min_height_pt = Float(s.itemHeight + (s.panelPaddingTop ?? s.panelPaddingY) + (s.panelPaddingBottom ?? s.panelPaddingY))
         c.label_rise_pt = 1
@@ -290,19 +300,20 @@ final class CandidateTypesetter {
 
         var texts: [CandidateLayout.Text] = []
         var highlight: CandidateLayout.Highlight?
-        var panel = CandidateLayout.Panel(radius: CGFloat(s.cornerRadius) * scale, flat: c.template_kind == CandidateTemplate.minimalInline.kind)
+        var panel = CandidateLayout.Panel(corners: BoxCorners(CGFloat(s.cornerRadius) * scale), flat: c.template_kind == CandidateTemplate.minimalInline.kind)
         var cards: [CandidateLayout.Card] = []
         let textPool = UnsafeRawBufferPointer(start: view.text_pool, count: view.text_pool_len)
         for cmd in UnsafeBufferPointer(start: view.commands, count: view.command_count) {
             if cmd.kind == 0, cmd.layer == 1 {
-                panel.radius = CGFloat(cmd.radius); panel.opacity = CGFloat(cmd.opacity)
+                panel.corners = BoxCorners(cmd.corners); panel.opacity = CGFloat(cmd.opacity)
             } else if cmd.kind == 0, cmd.layer == 3, cmd.selected != 0 {
-                highlight = .init(rect: CGRect(cmd.rect), radius: CGFloat(cmd.radius), color: NSColor(cmd.color),
+                if cmd.opacity == 0 { continue }     // 不画选中底板，那条指令只用来点选
+                highlight = .init(rect: CGRect(cmd.rect), corners: BoxCorners(cmd.corners), color: NSColor(cmd.color),
                                   gradient: PanelGradient(from: s.highlightBackgroundHex, to: s.highlightGradientEndHex, angle: s.highlightGradientAngle ?? 0),
                                   sheen: s.glassSheen == true, gloss: s.glassSheen == true && s.lightPanel && !panel.flat)
             } else if cmd.kind <= 1, cmd.layer == 3 {
                 let color = NSColor(cmd.color)
-                cards.append(.init(rect: CGRect(cmd.rect), radius: CGFloat(cmd.radius),
+                cards.append(.init(rect: CGRect(cmd.rect), corners: BoxCorners(cmd.corners),
                                    color: color.withAlphaComponent(color.alphaComponent * CGFloat(cmd.opacity)),
                                    lineWidth: cmd.kind == 1 ? CGFloat(cmd.stroke_width) : nil))
             }
@@ -323,19 +334,22 @@ final class CandidateTypesetter {
                 let plain = NSColor(role == .label ? c.label_color : role == .comment ? c.comment_color : c.text_color), lit = NSColor(c.hl_fg_color), mark = NSColor(style.marker)
                 let own: SuzuRenderRgba? = role == .label && c.has_hl_label_color != 0 ? c.hl_label_color : role == .comment && c.has_hl_comment_color != 0 ? c.hl_comment_color : nil
                 let soft = own.map { NSColor($0) } ?? (role != .comment ? lit : lit.withAlphaComponent(lit.alphaComponent * 0.72))
-                inks = (attributed(string, role: role, selected: selected, color: plain, marker: plain),   // AI 标平时也只是一道刻痕，泡到才亮
-                        attributed(string, role: role, selected: selected, color: soft, marker: style.selectedMarker.map { NSColor($0) } ?? mark))
+                let pixel = style.scene?.pixel == true      // 像素装置里 AI 标平时也只是一道刻痕，泡到才亮
+                inks = (attributed(string, role: role, selected: selected, color: plain, marker: pixel ? plain : mark),
+                        attributed(string, role: role, selected: selected, color: soft, marker: style.selectedMarker.map { NSColor($0) } ?? (pixel ? mark : lit)))
             }
             let isRow = role == .label || role == .candidate || role == .comment
             // 提示行和翻页箭头沿用原来系统控件里文字的位置
             let nudge = role == .preedit ? CGPoint(x: 2 * scale, y: 1.5 * scale) : role == .pager ? CGPoint(x: -0.25 * scale, y: style.pagerLift * scale) : .zero
             // 基线落在整像素上，半像素时靠上
             let y = (CGFloat(cmd.rect.top) + m.ascent * scale - nudge.y - 0.01).rounded()
-            let origin = CGPoint(x: CGFloat(cmd.rect.left) + nudge.x, y: y)
+            // 字间距两边各一半，整段仍居中
+            let origin = CGPoint(x: CGFloat(cmd.rect.left) + nudge.x + (node.flatMap { style.gaps[$0] } ?? 0) * scale / 2, y: y)
             func add(_ s: NSAttributedString, _ at: CGPoint, _ part: CandidateLayout.Part?, _ rect: CGRect, _ range: NSRange? = nil) {
                 func cut(_ t: NSAttributedString?) -> NSAttributedString? { range.flatMap { t?.attributedSubstring(from: $0) } ?? t }
                 texts.append(.init(string: s, origin: at, selected: selected, clipped: isRow, hasAttachment: Self.hasAttachment(s), part: part, rect: rect,
-                                   dry: cut(inks?.dry), wet: cut(inks?.wet), node: part == .marker ? .marker : node, dim: cmd.dim != 0))
+                                   dry: cut(inks?.dry), wet: cut(inks?.wet), node: part == .marker ? .marker : node, dim: cmd.dim != 0,
+                                   slanted: part != .marker && node.map(style.slanted.contains) == true))
             }
             let rect = CGRect(cmd.rect)
             guard role == .comment, let start = BadgeGlyph.markStart(string: out.string) else {
@@ -354,7 +368,7 @@ final class CandidateTypesetter {
         return CandidateLayout(scale: scale, size: CGSize(width: Int(view.panel_w), height: Int(view.panel_h)), texts: texts,
                                highlight: highlight, panel: panel, cards: cards, viewport: CGRect(view.viewport), rowsWidth: CGFloat(view.rows_w),
                                cells: UnsafeBufferPointer(start: view.cells, count: view.cell_count).map { CGRect($0) },
-                               list: RenderList(list), isNotice: false, pager: style.pager, glows: style.glows)
+                               list: RenderList(list), isNotice: false, pager: style.pager, styles: style.styles)
     }
 
     private var scale: CGFloat = 1
@@ -383,7 +397,7 @@ final class CandidateTypesetter {
                                texts: [.init(string: string, origin: CGPoint(x: origin.x * scale, y: origin.y * scale), selected: asSelected,
                                              clipped: false, hasAttachment: false,
                                              dry: written(style.config.text_color), wet: written(style.config.hl_fg_color), node: .text)],
-                               highlight: nil, viewport: .zero, rowsWidth: 0, cells: [], list: RenderList(list), isNotice: true, glows: style.glows)
+                               highlight: nil, viewport: .zero, rowsWidth: 0, cells: [], list: RenderList(list), isNotice: true, styles: style.styles)
     }
 
     // MARK: 文字
@@ -402,11 +416,20 @@ final class CandidateTypesetter {
     private func attributed(_ s: String, role: Role, selected: Bool, color: NSColor, marker: NSColor) -> NSAttributedString {
         if role == .comment {
             let a = style.settings
-            return BadgeGlyph.attributed(s, font: style.commentFont, color: color, badgeColor: marker,
-                                         offset: CGPoint(x: a.badgeOffsetX, y: a.badgeOffsetY), scale: a.badgeScale,
-                                         stroke: CGFloat(a.badgeStroke ?? 1))
+            let whole = BadgeGlyph.attributed(s, font: style.commentFont, color: color, badgeColor: marker,
+                                              offset: CGPoint(x: a.badgeOffsetX, y: a.badgeOffsetY), scale: a.badgeScale,
+                                              stroke: CGFloat(a.badgeStroke ?? 1))
+            guard let gap = style.gaps[.comment] else { return whole }
+            // 标记前的间距也写在 kern 里，加上去，不能盖掉
+            let out = NSMutableAttributedString(attributedString: whole)
+            whole.enumerateAttribute(.kern, in: NSRange(location: 0, length: BadgeGlyph.markStart(string: whole.string) ?? whole.length)) { v, range, _ in
+                out.addAttribute(.kern, value: (v as? CGFloat ?? 0) + gap, range: range)
+            }
+            return out
         }
-        return NSAttributedString(string: s, attributes: [.font: font(role, selected: selected), .foregroundColor: color])
+        var look: [NSAttributedString.Key: Any] = [.font: font(role, selected: selected), .foregroundColor: color]
+        if let gap = role == .candidate ? style.gaps[.text] : role == .label ? style.gaps[.label] : nil { look[.kern] = gap }
+        return NSAttributedString(string: s, attributes: look)
     }
 
     private func measure(_ s: String, role: UInt8, selected: Bool) -> Measured {
@@ -463,21 +486,15 @@ extension CandidateLayout {
     /// 把选中底色与文字画成一张图，四周多留 margin 像素（场景会把选中的文字抬高）
     func drawContent(scene: SceneTheme?, margin: Int = 0, _ pick: (Text) -> (NSAttributedString, lit: Bool) = { ($0.string, $0.selected) }) -> CGImage? {
         let w = Int(size.width) + 2 * margin, h = Int(size.height) + 2 * margin
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        else { return nil }
+        guard let ctx = PixelBuffer(width: w, height: h)?.context else { return nil }
+        let styled = StyledText(self, scene: scene, margin: margin, width: w, height: h, pick)
         ctx.translateBy(x: CGFloat(margin), y: CGFloat(margin))
         func flip(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: size.height - r.maxY, width: r.width, height: r.height) }
-        func rounded(_ rect: CGRect, _ radius: CGFloat) -> CGPath {
-            let r = max(0, min(radius, rect.width / 2, rect.height / 2))
-            return CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
-        }
         if scene == nil {
             ctx.saveGState()
             ctx.clip(to: flip(viewport))
             for c in cards where c.rect.width > 0 && c.rect.height > 0 {
-                ctx.addPath(rounded(flip(c.rect), c.radius))
+                ctx.addPath(c.corners.path(flip(c.rect)))
                 if let w = c.lineWidth {
                     ctx.setStrokeColor(c.color.cgColor); ctx.setLineWidth(w); ctx.strokePath()
                 } else {
@@ -486,7 +503,7 @@ extension CandidateLayout {
             }
             if let highlight, highlight.rect.width > 0 {
                 let rect = flip(highlight.rect)
-                ctx.addPath(rounded(rect, highlight.radius))
+                ctx.addPath(highlight.corners.path(rect))
                 if let gradient = highlight.gradient {
                     ctx.saveGState()
                     ctx.clip()
@@ -499,43 +516,44 @@ extension CandidateLayout {
                 if highlight.gloss {
                     let half = CGRect(x: rect.minX, y: rect.maxY - rect.height * 0.48, width: rect.width, height: rect.height * 0.48)
                     ctx.saveGState()
-                    ctx.addPath(rounded(rect, highlight.radius)); ctx.clip()
+                    ctx.addPath(highlight.corners.path(rect)); ctx.clip()
                     ctx.clip(to: half)
                     PanelGradient(from: NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 110 / 255),
                                   to: NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0), angle: 90).fill(half, in: ctx)
                     ctx.restoreGState()
                 }
                 if highlight.sheen, rect.width > 2, rect.height > 2 {
-                    ctx.addPath(rounded(rect.insetBy(dx: 0.75, dy: 0.75), highlight.radius - 0.75))
+                    ctx.addPath(highlight.corners.map { $0 - 0.75 }.path(rect.insetBy(dx: 0.75, dy: 0.75)))
                     ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.42)); ctx.setLineWidth(1); ctx.strokePath()
                 }
             }
             ctx.restoreGState()
         }
-        let clip = flip(viewport).insetBy(dx: 0, dy: CGFloat(-margin))
-        let previous = NSGraphicsContext.current
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-        defer { NSGraphicsContext.current = previous }
-        for t in texts {
-            ctx.saveGState()
-            if t.clipped { ctx.clip(to: clip) }
-            let lift = scene?.lift(selected: t.selected, scale: scale) ?? 0
-            ctx.translateBy(x: t.origin.x, y: size.height - t.origin.y + lift)
-            ctx.scaleBy(x: scale, y: scale)
-            let (string, lit) = pick(t)
-            func draw() {
-                if t.hasAttachment {
-                    string.draw(with: .zero, options: [], context: nil)
-                } else {
-                    ctx.textPosition = .zero
-                    CTLineDraw(CTLineCreateWithAttributedString(string), ctx)
-                }
-            }
-            if let node = t.node { glows?.glow(node, active: node == .pager ? t.dim : lit)?.draw(in: ctx, scale: scale, width: CGFloat(w), draw) }
-            draw()
-            ctx.restoreGState()
-        }
+        if let picture = styled?.picture { ctx.draw(picture, in: CGRect(x: -margin, y: -margin, width: w, height: h)) }
+        for (i, t) in texts.enumerated() where styled?.replaced.contains(i) != true { draw(t, pick(t).0, in: ctx, scene: scene, margin: margin) }
         return ctx.makeImage()
+    }
+
+    /// 写一段字。ctx 的原点在候选框左下角，y 向上
+    fileprivate func draw(_ t: Text, _ string: NSAttributedString, in ctx: CGContext, scene: SceneTheme?, margin: Int) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        if t.clipped {
+            ctx.clip(to: CGRect(x: viewport.minX, y: size.height - viewport.maxY, width: viewport.width, height: viewport.height).insetBy(dx: 0, dy: CGFloat(-margin)))
+        }
+        ctx.translateBy(x: t.origin.x, y: size.height - t.origin.y + (scene?.lift(selected: t.selected, scale: scale) ?? 0))
+        ctx.scaleBy(x: scale, y: scale)
+        // 中文字体没有斜体，一律把字形推斜，角度与 Windows 相同
+        if t.slanted { ctx.concatenate(CGAffineTransform(a: 1, b: 0, c: tan(20 * .pi / 180), d: 1, tx: 0, ty: 0)) }
+        if t.hasAttachment {
+            let previous = NSGraphicsContext.current
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            string.draw(with: .zero, options: [], context: nil)
+            NSGraphicsContext.current = previous
+        } else {
+            ctx.textPosition = .zero
+            CTLineDraw(CTLineCreateWithAttributedString(string), ctx)
+        }
     }
 
     /// 交给场景画的文字：同样的排版画两份，一份全用没选中的颜色，一份全用选中的
@@ -561,6 +579,87 @@ extension CandidateLayout {
     }
 
     private var pagerVisible: Bool { texts.contains { $0.string.string == "‹" } }
+}
+
+/// 有样式的文字：每种文字的每个状态画一次，交给共享渲染核心。所有的光和投影都在所有的字下面
+private struct StyledText {
+    let picture: CGImage?
+    let replaced: Set<Int>      // 字本身也画好了，不用再写
+
+    init?(_ layout: CandidateLayout, scene: SceneTheme?, margin: Int, width w: Int, height h: Int, _ pick: (CandidateLayout.Text) -> (NSAttributedString, lit: Bool)) {
+        guard let styles = layout.styles else { return nil }
+        struct Kind: Hashable { let node: TextNode, active: Bool }
+        var groups: [Kind: [(index: Int, string: NSAttributedString)]] = [:]
+        for (i, t) in layout.texts.enumerated() {
+            guard let node = t.node else { continue }
+            let (string, lit) = pick(t)
+            groups[Kind(node: node, active: node == .pager ? t.dim : lit), default: []].append((i, string))
+        }
+        var back: PixelBuffer?, front: PixelBuffer?, done: Set<Int> = []
+        for node in TextNode.allCases {
+            for active in [false, true] {
+                guard let some = groups[Kind(node: node, active: active)],
+                      var look = layout.isNotice ? styles.glowOnly(active: active) : styles.look(node, active: active) else { continue }
+                if back == nil { (back, front) = (PixelBuffer(width: w, height: h), PixelBuffer(width: w, height: h)) }
+                guard let back, let front, let source = PixelBuffer(width: w, height: h) else { return nil }
+                source.context.translateBy(x: CGFloat(margin), y: CGFloat(margin))
+                var runs: [SuzuRenderTextRun] = []
+                for (i, string) in some {
+                    let t = layout.texts[i]
+                    layout.draw(t, Self.white(string), in: source.context, scene: scene, margin: margin)
+                    runs.append(SuzuRenderTextRun(box: Self.box(t, string, layout, lift: scene?.lift(selected: t.selected, scale: layout.scale) ?? 0, margin: CGFloat(margin)), color: Self.color(string)))
+                }
+                let image = look.image
+                let ok = (image?.pixels ?? []).withUnsafeBufferPointer { picture in
+                    suzu_render_paint_text(source.data, Int32(w), Int32(h), runs, runs.count, &look.style, picture.baseAddress, Int32(image?.width ?? 0), Int32(image?.height ?? 0),
+                                           Float(layout.scale), back.data, front.data)
+                }
+                if ok != 0, look.kind == 2 { done.formUnion(some.map(\.index)) }
+            }
+        }
+        guard let back, let front, let top = front.context.makeImage() else { return nil }
+        back.context.draw(top, in: CGRect(x: 0, y: 0, width: w, height: h))
+        (picture, replaced) = (back.context.makeImage(), done)
+    }
+
+    /// 行高里的空白不算，渐变从字的上沿铺到下沿。像素，y 向下
+    private static func box(_ t: CandidateLayout.Text, _ s: NSAttributedString, _ layout: CandidateLayout, lift: CGFloat, margin: CGFloat) -> SuzuRenderRectF {
+        let font = s.length > 0 ? s.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil
+        var r = t.rect.isEmpty ? CGRect(origin: .zero, size: layout.size) : t.rect
+        if let tall = font.map({ $0.pointSize * layout.scale }), r.height > tall { r = r.insetBy(dx: 0, dy: (r.height - tall) / 2) }
+        r = r.offsetBy(dx: margin, dy: margin - lift)
+        return SuzuRenderRectF(left: Float(r.minX), top: Float(r.minY), right: Float(r.maxX), bottom: Float(r.maxY))
+    }
+
+    private static func color(_ s: NSAttributedString) -> SuzuRenderRgba {
+        guard s.length > 0, let c = (s.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?.usingColorSpace(.sRGB) else { return SuzuRenderRgba(r: 0, g: 0, b: 0, a: 255) }
+        func byte(_ v: CGFloat) -> UInt8 { UInt8((v.clamped(to: 0...1) * 255).rounded()) }
+        return SuzuRenderRgba(r: byte(c.redComponent), g: byte(c.greenComponent), b: byte(c.blueComponent), a: byte(c.alphaComponent))
+    }
+
+    /// 换成白色，各处的不透明度不变
+    private static func white(_ s: NSAttributedString) -> NSAttributedString {
+        let out = NSMutableAttributedString(attributedString: s), all = NSRange(location: 0, length: s.length)
+        s.enumerateAttribute(.foregroundColor, in: all) { v, range, _ in
+            out.addAttribute(.foregroundColor, value: NSColor(srgbRed: 1, green: 1, blue: 1, alpha: (v as? NSColor)?.alphaComponent ?? 1), range: range)
+        }
+        s.enumerateAttribute(.attachment, in: all) { v, range, _ in
+            guard let old = v as? NSTextAttachment, let image = old.image else { return }
+            let next = NSTextAttachment()
+            next.image = NSImage(size: image.size, flipped: false) { r in
+                guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+                ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+                image.draw(in: r)
+                NSColor.white.setFill()
+                r.fill(using: .sourceIn)
+                ctx.endTransparencyLayer()
+                return true
+            }
+            next.bounds = old.bounds
+            out.addAttribute(.attachment, value: next, range: range)
+        }
+        return out
+    }
 }
 
 extension CGRect {

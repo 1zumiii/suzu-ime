@@ -44,6 +44,17 @@ final class PixelBoard {
         return 0.2126 * linear(px[at + 2]) + 0.7152 * linear(px[at + 1]) + 0.0722 * linear(px[at])
     }
 
+    /// 抄到另一块 BGRA 内存里；那边大一点时，多出来的地方接着最边上的颜色
+    func copy(to out: UnsafeMutableRawPointer, stride: Int, width w: Int, height h: Int) {
+        px.withUnsafeBytes { src in
+            for y in 0..<h {
+                let from = src.baseAddress! + min(y, height - 1) * width * 4, to = out + y * stride
+                memcpy(to, from, min(w, width) * 4)
+                for x in Swift.stride(from: width, to: w, by: 1) { memcpy(to + x * 4, from + (width - 1) * 4, 4) }
+            }
+        }
+    }
+
     func write(_ text: String, x: Int, y: Int, size: CGFloat) {
         let w = width, h = height
         px.withUnsafeMutableBytes { buf in
@@ -70,9 +81,11 @@ struct ThemePreview {
     enum View: String, CaseIterable { case sheet, still, `switch`, idle, detail }
 
     static let words = ["方寸", "绘境", "长一点的候选", "字"]
+    /// 导出动画给人看时用的候选
+    static let showWords = ["方寸", "绘境", "灯光", "材质", "动画"]
     static let dark = NSColor(srgbRed: 0.09, green: 0.1, blue: 0.13, alpha: 1), light = NSColor(srgbRed: 0.96, green: 0.96, blue: 0.97, alpha: 1)
     /// 主题已经动了一会儿的时刻
-    private static let start = 8.0
+    static let start = 8.0
 
     let scene: SceneTheme
     /// 量对比度用：玻璃不折弯文字，画出来的字才和笔画的位置对得上。没有折弯时就是 scene
@@ -81,9 +94,12 @@ struct ThemePreview {
     /// 有随换选转动的模型
     private let turns: Bool
     private let setter: CandidateTypesetter
+    private let pace: (Int) -> (hold: Int, rounds: Int)
 
     init(_ draft: ThemeWorkshop.Draft) throws {
         scene = try draft.load().adjusted(SceneAdjust(draft.settings))
+        let text = draft.scene.text, speed = draft.settings.sceneSpeed
+        pace = { ThemePreview.pace(text, words: $0, speed: speed) }
         let bent = SceneSlot.allCases.filter { draft.scene.effects($0).contains("glass") && draft.scene.glassNumber($0, "bend") > 0 }
         bends = !bent.isEmpty
         turns = draft.scene.parts.contains { $0.kind == .model && draft.scene.number($0, "react", 0) != 0 }
@@ -92,7 +108,7 @@ struct ThemePreview {
             for s in bent { flat.scene.setGlass(s, "bend", 0) }
             straight = try flat.load().adjusted(SceneAdjust(draft.settings))
         } else { straight = scene }
-        guard let setter = CandidateTypesetter(style: CandidateStyle(draft.settings, scene: scene)) else { throw ThemeWorkshop.Failure("排版引擎打不开") }
+        guard let setter = CandidateTypesetter(style: CandidateStyle(draft.settings, scene: scene, in: draft.folder)) else { throw ThemeWorkshop.Failure("排版引擎打不开") }
         self.setter = setter
     }
 
@@ -306,24 +322,19 @@ struct ThemePreview {
         return (max(text / n, near / m) + 0.05) / (min(text / n, near / m) + 0.05)
     }
 
-    // MARK: 动图
+    // MARK: 动画
 
-    /// 候选轮流选中，每个停 0.8 秒，每秒 50 帧。gif 到处能看，png 是全彩的 APNG
-    func animate(to url: URL, words: [String], background: NSColor? = nil) throws {
-        let gif = url.pathExtension.lowercased() == "gif", fps = 50, hold = fps * 4 / 5, n = hold * words.count
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, (gif ? UTType.gif : UTType.png).identifier as CFString, n, nil) else { throw ThemeWorkshop.Failure("无法写入 \(url.path)") }
-        let group = gif ? kCGImagePropertyGIFDictionary : kCGImagePropertyPNGDictionary
-        CGImageDestinationSetProperties(dest, [group: [(gif ? kCGImagePropertyGIFLoopCount : kCGImagePropertyAPNGLoopCount): 0]] as CFDictionary)
-        let delay = [group: [(gif ? kCGImagePropertyGIFDelayTime : kCGImagePropertyAPNGDelayTime): 1 / Double(fps)]] as CFDictionary
+    /// 依次交出每一帧。候选轮流选中，每秒 AnimationWriter.fps 帧，快慢见 pace
+    func frames(_ words: [String], background: NSColor? = nil, _ take: (PixelBoard, _ total: Int) throws -> Void) throws {
+        let (hold, rounds) = pace(words.count), n = hold * words.count * rounds
         let layouts = try words.indices.map { try layout(words, $0, scale: 2) }, reel = Reel(scene)
         var extent: CGRect?
         for k in 0..<(2 * n) {     // 先空转一圈，第一帧接得上最后一帧
-            let f = try reel.show(layouts[k % n / hold], at: Self.start + Double(k) / Double(fps))
-            guard k >= n else { extent = extent.map { $0.union(f.extent(2)) } ?? f.extent(2); continue }
-            guard let image = tile(f, "", background ?? Self.dark, extent: extent).board.image else { throw ThemeWorkshop.Failure("这一帧画不出来") }
-            CGImageDestinationAddImage(dest, image, delay)
+            try autoreleasepool {
+                let f = try reel.show(layouts[k % n / hold % words.count], at: Self.start + Double(k) / Double(AnimationWriter.fps))
+                if k < n { extent = extent.map { $0.union(f.extent(2)) } ?? f.extent(2) } else { try take(tile(f, "", background ?? Self.dark, extent: extent).board, n) }
+            }
         }
-        guard CGImageDestinationFinalize(dest) else { throw ThemeWorkshop.Failure("动图写不出来") }
     }
 
     static func png(_ image: CGImage) -> Data? {

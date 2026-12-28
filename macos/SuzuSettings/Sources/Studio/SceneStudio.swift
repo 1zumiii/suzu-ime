@@ -276,7 +276,9 @@ final class SceneStudio {
         case .highlight, .highlightText: itemActive = true
         case .card, .text: itemActive = false
         case .frame: border = .image
-        case .base: border = borderInUse == .solid || before == .frame && hasBoard(.base) ? .solid : .line   // 先看正在用的
+        case .base:   // 先看正在用的
+            let now = borderInUse
+            border = now == .solid || before == .frame && hasBoard(.base) ? .solid : now == .none ? .none : .line
         default: break
         }
         addedLight = nil
@@ -722,6 +724,7 @@ final class SceneStudio {
     func deletePart() {
         guard let p = part, editable else { return }
         select(.scene)   // 后面的部件序号会前移，先放开选择
+        keptEffects = []
         edit { $0.delete(p) }
     }
 
@@ -785,7 +788,7 @@ final class SceneStudio {
         get {
             if selected == .highlight { return .selected }
             if selected == .card { return .item }
-            if selected == .base { return border == .solid ? .base : .panel }
+            if selected == .base { return borderShown == .solid ? .base : .panel }
             if selected == .pagerPlate { return .pager }
             return backSlots.contains(panelSlot) ? panelSlot : backSlots.first ?? .panel
         }

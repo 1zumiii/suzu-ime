@@ -171,8 +171,8 @@ extension SceneSelfCheck {
         let read = AppearanceSettings.load(from: m.dir)
         try check(read.nodeStyles?["highlightLabelGlowStrength"] == .number(0), "0 要存下来")
         vm.removeEffect(glow)
-        try check(vm.effect(glow) == .off && TextGlows(m.store.appearance).glow(.label, active: true) == nil, "移除跟随来的就是关闭")
-        try check(TextGlows(m.store.appearance).glow(.label, active: false) != nil, "只关选中的")
+        try check(vm.effect(glow) == .off && TextStyles(m.store.appearance, in: m.dir).look(.label, active: true) == nil, "移除跟随来的就是关闭")
+        try check(TextStyles(m.store.appearance, in: m.dir).look(.label, active: false) != nil, "只关选中的")
         vm.followEffect(glow)
         try check(vm.effect(glow) == .inherited, "恢复跟随")
 
@@ -212,14 +212,13 @@ extension SceneSelfCheck {
         vm.setTextColor("#FF0000")
         try check(vm.textColor == "#FF0000" && vm.color(\.pagerColorHex) != "#FF0000", "不能翻时的颜色")
 
+        // 偏移一直能调，不用先加上
         vm.setItemActive(false)
         vm.select(.comment)
-        try check(vm.effect(offset) == .none, "默认没有偏移")
-        vm.addEffect(offset)
+        try check(offset.tier == .type && vm.params(offset).count == 2 && !vm.effectsToAdd.contains { $0.id == "offset" }, "偏移不在“＋”里")
+        vm.set(vm.param("offset_x")!, .number(3))
         m.save()
-        try check(vm.effect(offset) == .own && AppearanceSettings.load(from: m.dir).commentOffsetX == 0, "偏移 0 也留着")
-        vm.removeEffect(offset)
-        try check(vm.effect(offset) == .none, "移除偏移")
+        try check(AppearanceSettings.load(from: m.dir).commentOffsetX == 3, "注释的偏移")
 
         // 去掉再加上背景，候选底板看上去不变
         do {

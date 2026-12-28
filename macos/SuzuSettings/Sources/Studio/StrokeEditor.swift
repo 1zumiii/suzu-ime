@@ -85,7 +85,32 @@ struct StrokeModel {
     }
 }
 
-/// 描边的边和角：开关、一行预设、一排图标选位置，再调选中位置的粗细和长度
+/// 描边的快捷样式
+struct StrokePresets: View {
+    let model: StrokeModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            preset("完整", help: "四边连续、宽度统一的边框") { model.whole() }
+            preset("左侧条", help: "仅保留左侧强调条") { model.leftBar() }
+            preset("底边线", help: "仅保留底部细线") { model.bottomLine() }
+            preset("四角", help: "仅保留四个角") { model.cornersOnly() }
+        }
+        .controlSize(.small)
+    }
+
+    private func preset(_ title: LocalizedStringKey, help: LocalizedStringKey, run: @escaping () -> Void) -> some View {
+        Button {
+            NumericField.commitPending()
+            run()
+        } label: {
+            Text(title).frame(maxWidth: .infinity)
+        }
+        .help(help)
+    }
+}
+
+/// 描边的边和角：开关、一排图标选位置，再调选中位置的粗细和长度
 struct StrokeEditor: View {
     let model: StrokeModel
     let slider: (_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double, _ unit: String) -> AnyView
@@ -96,13 +121,6 @@ struct StrokeEditor: View {
 
     var body: some View {
         Toggle("独立设置边与角", isOn: Binding(get: { model.parts.segmented }, set: { if $0 != model.parts.segmented { model.segment($0) } }))
-        HStack(spacing: 6) {
-            preset("完整", help: "四边连续、宽度统一的边框", select: .all) { model.whole() }
-            preset("左侧条", help: "仅保留左侧强调条", select: .left) { model.leftBar() }
-            preset("底边线", help: "仅保留底部细线", select: .bottom) { model.bottomLine() }
-            preset("四角", help: "仅保留四个角", select: .all) { model.cornersOnly() }
-        }
-        .controlSize(.small)
         if model.parts.segmented {
             bar
             // 换位置就换一个新的输入框，免得没提交的数字写到另一处
@@ -115,17 +133,6 @@ struct StrokeEditor: View {
             }
             Toggle("圆形端点", isOn: Binding(get: { model.parts.round }, set: { if $0 != model.parts.round { model.round($0) } }))
         }
-    }
-
-    private func preset(_ title: LocalizedStringKey, help: LocalizedStringKey, select: StrokeModel.Cell, run: @escaping () -> Void) -> some View {
-        Button {
-            NumericField.commitPending()
-            run()
-            cell = select
-        } label: {
-            Text(title).frame(maxWidth: .infinity)
-        }
-        .help(help)
     }
 
     private var bar: some View {

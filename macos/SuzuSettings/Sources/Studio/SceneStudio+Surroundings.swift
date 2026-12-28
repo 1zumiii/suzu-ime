@@ -68,15 +68,22 @@ extension SceneStudio {
     func setGlassColor(_ hex: String) {
         guard editable, boxEffects.contains("glass"), let c = SceneHex.opaque(hex), c != glassColor else { return }
         let s = slot
-        edit { $0.setGlassColor(s, c) }
+        edit { d in
+            d.setGlassColor(s, c)
+            if d.glassNumber(s, "tint") <= 0 { d.setGlass(s, "tint", 0.3) }     // 强度是 0 时选什么颜色都看不出来
+        }
     }
 }
 
 extension AppearanceForm {
-    @ViewBuilder var surroundings: some View {
-        fold(String(localized: "环境光影")) {
-            environmentRow(String(localized: "接触阴影"), .contact, 0...100, unit: "%")
-            environmentRow(String(localized: "环境反射"), .reflection, 0...200, step: 5, unit: "%")
+    /// 整个场景的效果
+    @ViewBuilder func surroundings(_ id: String) -> some View {
+        switch id {
+        case "bloom":
+            sliderRow(title: String(localized: "强度"), value: Binding(get: { studio.glare }, set: { studio.glare = $0 }), range: 0...100, step: 1, unit: "%")
+        case "contact": environmentRow(String(localized: "强度"), .contact, 0...100, unit: "%")
+        default:
+            environmentRow(String(localized: "强度"), .reflection, 0...200, step: 5, unit: "%")
             if studio.reflectsEnvironment {
                 environmentColor(String(localized: "天光颜色"), .sky)
                 environmentColor(String(localized: "地面颜色"), .ground)

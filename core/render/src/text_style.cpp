@@ -154,7 +154,7 @@ float RampAt(const RectF& box, float angle, bool radial, float x, float y) noexc
   return 0.5f + ((x - cx) * dx + (y - cy) * dy) / (2.0f * (hw * std::fabs(dx) + hh * std::fabs(dy)));
 }
 
-void Blend(std::vector<uint8_t>& out, size_t at, const Ink& c) noexcept {
+void Blend(uint8_t* out, size_t at, const Ink& c) noexcept {
   if (c.a < 0.002f) return;
   uint8_t* o = &out[at * 4];
   const float k = 1.0f - c.a, v[4] = {c.b, c.g, c.r, c.a};
@@ -164,7 +164,7 @@ void Blend(std::vector<uint8_t>& out, size_t at, const Ink& c) noexcept {
 }  // namespace
 
 void PaintText(const uint8_t* text, int w, int h, const std::vector<TextRun>& runs, const TextStyle& style, const TextImage& image, float scale,
-               std::vector<uint8_t>& back, std::vector<uint8_t>& front) {
+               uint8_t* back, uint8_t* front) {
   int x0 = w, y0 = h, x1 = 0, y1 = 0;
   for (int y = 0; y < h; ++y) {
     for (int x = 0; x < w; ++x) {

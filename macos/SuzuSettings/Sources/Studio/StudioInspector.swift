@@ -100,11 +100,8 @@ struct AppearanceForm: View {
     @ViewBuilder
     private var overall: some View {
         Section {
-            fontPicker
             valueRow(String(localized: "候选字号"), \.fontSize, range: 12...24, step: 0.5)
-            valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...14)
-        }
-        Section {
+            valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...AppearanceSettings.mostCorner)
             // 场景指定了版式时以场景的为准
             if sceneOff || studio.layoutTemplate.isEmpty {
                 Picker("版式", selection: Binding(
@@ -119,13 +116,6 @@ struct AppearanceForm: View {
             }
         }
         presets
-    }
-
-    @ViewBuilder var itemPaddings: some View {
-        fold(String(localized: "左右内边距独立设置"), changed([\.itemPaddingLeft, \.itemPaddingRight])) {
-            paddingSides([(.left, String(localized: "左"), \.itemPaddingLeft, { $0.itemPaddingX / 2 }),
-                          (.right, String(localized: "右"), \.itemPaddingRight, { $0.itemPaddingX / 2 })])
-        }
     }
 
     private var presets: some View {
@@ -147,15 +137,15 @@ struct AppearanceForm: View {
     }
 
     /// 折叠着的几项里有单独设过的，在标题右边写明
-    private func changed(_ keys: [KeyPath<AppearanceSettings, Double?>]) -> String {
+    func changed(_ keys: [KeyPath<AppearanceSettings, Double?>]) -> String {
         keys.contains { store.appearance[keyPath: $0] != nil } ? String(localized: "已修改") : ""
     }
 
-    private typealias PaddingSide = (cell: StrokeModel.Cell, title: String, key: WritableKeyPath<AppearanceSettings, Double?>,
+    typealias PaddingSide = (cell: StrokeModel.Cell, title: String, key: WritableKeyPath<AppearanceSettings, Double?>,
                                      follow: (AppearanceSettings) -> Double)
 
     /// 独立内边距：图标选边，单独设过的边带小圆点
-    private func paddingSides(_ sides: [PaddingSide]) -> some View {
+    func paddingSides(_ sides: [PaddingSide]) -> some View {
         SideSliders(sides: {
             let a = store.appearance
             return sides.map { s in
@@ -168,51 +158,55 @@ struct AppearanceForm: View {
         }
     }
 
-    private var fontPicker: some View {
-        Picker("字体", selection: Binding(
-            get: { options.fontFamily },
-            set: { val in store.updateAppearance { $0.fontFamily = val } }
-        )) {
-            Text("系统默认").tag("")
-            ForEach(store.availableFonts, id: \.self) { Text($0).tag($0) }
-            if !options.fontFamily.isEmpty, !store.availableFonts.contains(options.fontFamily) {
-                Text(options.fontFamily).tag(options.fontFamily)
-            }
-        }
-    }
-
     @ViewBuilder
     private var panel: some View {
-        if studio.sceneActive {
-            Section {
-                Toggle("显示背景", isOn: Binding(get: { studio.hasBoard(.panel) }, set: { studio.setBoard(.panel, $0) })).disabled(!studio.editable)
-            }
-        }
         Section {
-            if sceneOff { colorRow(String(localized: "背景颜色"), hex: \.panelBackgroundHex) }     // 有场景时归在“材质”里
-            valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...14)
-            if sceneOff {
-                Toggle("玻璃高光", isOn: Binding(get: { store.appearance.glassSheen == true },
-                                             set: { v in store.updateAppearance { $0.glassSheen = v ? true : nil } }))
+            if studio.sceneActive {
+                Toggle("显示背景", isOn: Binding(get: { studio.hasBoard(.panel) }, set: { studio.setBoard(.panel, $0) })).disabled(!studio.editable)
+                Toggle("显示拼音串背景", isOn: Binding(get: { studio.hasBoard(.header) }, set: { studio.setBoard(.header, $0) })).disabled(!studio.editable)
+            } else {     // 有场景时归在“材质”里
+                colorRow(String(localized: "背景颜色"), hex: \.panelBackgroundHex)
             }
-            fold(String(localized: "内边距")) {
-                valueRow(String(localized: "水平内边距"), \.panelPaddingX, range: 0...24)
-                valueRow(String(localized: "垂直内边距"), \.panelPaddingY, range: 0...20)
-            }
-            fold(String(localized: "四边内边距独立设置"),
-                 changed([\.panelPaddingLeft, \.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom])) {
-                paddingSides([(.top, String(localized: "上"), \.panelPaddingTop, { $0.panelPaddingY }),
-                              (.right, String(localized: "右"), \.panelPaddingRight, { $0.panelPaddingX }),
-                              (.bottom, String(localized: "下"), \.panelPaddingBottom, { $0.panelPaddingY }),
-                              (.left, String(localized: "左"), \.panelPaddingLeft, { $0.panelPaddingX })])
-            }
-            fold(String(localized: "尺寸")) {
+            valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...AppearanceSettings.mostCorner)
+            valueRow(String(localized: "水平内边距"), \.panelPaddingX, range: 0...24)
+            valueRow(String(localized: "垂直内边距"), \.panelPaddingY, range: 0...20)
+        }
+        material
+        Section {
+            advanced(store.appearance.ownCorners(.panel).contains { $0 >= 0 } ? String(localized: "已修改")
+                     : changed([\.panelPaddingLeft, \.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom, \.panelMinWidth, \.panelMaxWidth])) {
+                corners(.panel) { $0.cornerRadius }
+                paddingSides([(.top, String(localized: "上内边距"), \.panelPaddingTop, { $0.panelPaddingY }),
+                              (.right, String(localized: "右内边距"), \.panelPaddingRight, { $0.panelPaddingX }),
+                              (.bottom, String(localized: "下内边距"), \.panelPaddingBottom, { $0.panelPaddingY }),
+                              (.left, String(localized: "左内边距"), \.panelPaddingLeft, { $0.panelPaddingX })])
                 ownRow(String(localized: "最小宽度"), \.panelMinWidth, AppearanceSettings.panelMinWidthRange, step: 10) { _ in 60 }
                 ownRow(String(localized: "最大宽度"), \.panelMaxWidth, AppearanceSettings.panelMaxWidthRange, step: 10) { _ in AppearanceSettings.panelMaxWidthRange.upperBound }
+                surface.disabled(!studio.materialEditable)
             }
         }
         plainEffects(.panel)
-        material
+        materialEffects
+    }
+
+    /// 四角各自的圆角：图标选角，单独设过的带小圆点
+    private func corners(_ owner: StrokeOwner, follow: @escaping (AppearanceSettings) -> Double) -> some View {
+        let cells: [StrokeModel.Cell] = [.topLeft, .topRight, .bottomRight, .bottomLeft]
+        func value(_ i: Int) -> Double { let v = store.appearance.ownCorners(owner)[i]; return v >= 0 ? v : follow(store.appearance) }
+        return Group {
+            SideSliders(sides: {
+                let own = store.appearance.ownCorners(owner)
+                return cells.map { c in
+                    SideSliders.Side(cell: c, title: String(localized: "\(c.title)圆角"), on: own[c.corner!] >= 0, value: "\(NumericField.format(value(c.corner!), step: 1)) pt")
+                }
+            }) { side in
+                let i = side.cell.corner!
+                return AnyView(sliderRow(title: side.title, value: Binding(get: { value(i) }, set: { studio.setCorner(owner, i, $0) }), range: 0...AppearanceSettings.mostCorner, step: 1, unit: "pt"))
+            }
+            if store.appearance.ownCorners(owner).contains(where: { $0 >= 0 }) {
+                Button("恢复统一圆角") { for i in 0..<4 { studio.setCorner(owner, i, nil) } }.controlSize(.small)
+            }
+        }
     }
 
     /// 每个候选都有底板
@@ -224,18 +218,30 @@ struct AppearanceForm: View {
     @ViewBuilder
     private var highlight: some View {
         Section {
-            if !studio.hasMaterial { colorRow(String(localized: "背景颜色"), hex: \.highlightBackgroundHex) }
-            ownRow(String(localized: "高度"), \.highlightHeight, AppearanceSettings.highlightHeightRange) { $0.itemHeight }
-            ownRow(String(localized: "圆角半径"), \.highlightCornerRadius, AppearanceSettings.ownSpacingRange) { $0.cornerRadius }
-            if cards { note("所有候选卡片使用相同的圆角。") }
+            Toggle("显示底板", isOn: Binding(get: { studio.highlightShown }, set: { studio.highlightShown = $0 })).disabled(studio.sceneActive && !studio.editable)
+            if studio.highlightShown {
+                if !studio.hasMaterial { colorRow(String(localized: "背景颜色"), hex: \.highlightBackgroundHex) }
+                ownRow(String(localized: "高度"), \.highlightHeight, AppearanceSettings.highlightHeightRange) { $0.itemHeight }
+                ownRow(String(localized: "圆角半径"), \.highlightCornerRadius, 0...AppearanceSettings.mostCorner) { $0.cornerRadius }
+                if cards { note("所有候选卡片使用相同的圆角。") }
+            }
         }
-        plainEffects(.highlight)
-        material
+        if studio.highlightShown {
+            material
+            Section {
+                advanced(store.appearance.ownCorners(.highlight).contains { $0 >= 0 } ? String(localized: "已修改") : "") {
+                    corners(.highlight) { $0.highlightCornerRadius ?? $0.cornerRadius }
+                    surface.disabled(!studio.materialEditable)
+                }
+            }
+            plainEffects(.highlight)
+            materialEffects
+        }
     }
 
     // MARK: 个性装饰
 
-    private var decorSwitch: some View {
+    var decorSwitch: some View {
         Section {
             Toggle("启用装饰", isOn: Binding(get: { options.decorationsEnabled }, set: { studio.setShown(.decor, $0) }))
                 .disabled(store.skinBusy)
@@ -270,7 +276,7 @@ struct AppearanceForm: View {
     }
 
     func colorRow(_ title: String, hex keyPath: WritableKeyPath<AppearanceSettings, String>) -> some View {
-        AppearanceColor(studio: studio, title: title, keyPath: keyPath)
+        colorRows(title, studio.color(keyPath)) { studio.setColor(keyPath, $0) }
     }
 }
 
@@ -340,16 +346,6 @@ struct AppearanceSlider: View {
             let next = min(known.lowerBound, old, new)...max(known.upperBound, old, new)
             if next != known { reach = next }
         }
-    }
-}
-
-private struct AppearanceColor: View {
-    let studio: SceneStudio
-    let title: String
-    let keyPath: WritableKeyPath<AppearanceSettings, String>
-
-    var body: some View {
-        ColorRow(title: title, hex: studio.color(keyPath), opacity: true) { studio.setColor(keyPath, $0) }
     }
 }
 
