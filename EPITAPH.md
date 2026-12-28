@@ -48,12 +48,16 @@ IN MEMORIAM
 
 ---
 
-### 🦙 Project Epitaph
+### 🦙 llama.cpp 与 ggml
 
-<sub>此处预留，尚未入住。</sub>
+<sub>曾经的推理引擎与张量库，合葬于此 · 3.4.0 退役</sub>
+
+羊驼负重来<br>张量同眠一抔土<br>春草已青青
+
+**退役原因**：同一个候选的得分会随分批方式变化，候选打分与误触纠错因此无法合并计算，每次按键都要反复读取整个模型。换用自研引擎并合并计算后，连续输入整句时，按键处理耗时的中位数由 29 ms 降至 14 ms。CPU 满载时，Windows 和手机上最慢的 1% 打分也由 2 秒以上降至 0.2 秒以内。[对照数据](docs/retired/llama-ggml.md)
 
 ---
 
-感谢 [Lua](https://www.lua.org)、[librime](https://github.com/rime/librime) 与[万象](https://github.com/amzxyz/rime-wanxiang-data)的作者和贡献者。<br>完整署名见 [NOTICE.md](NOTICE.md)。
+感谢 [Lua](https://www.lua.org)、[librime](https://github.com/rime/librime)、[万象](https://github.com/amzxyz/rime-wanxiang-data)、[llama.cpp](https://github.com/ggml-org/llama.cpp) 与 [ggml](https://github.com/ggml-org/ggml) 的作者和贡献者。<br>完整署名见 [NOTICE.md](NOTICE.md)。
 
 </div>
