@@ -158,7 +158,8 @@ void usage(const char * prog) {
     std::fprintf(stderr,
                  "用法：%s --shared <dir> --user <dir> [选项]\n"
                  "  --schema <id>          指定方案（默认沿用用户配置，如 rime_ice）\n"
-                 "  --script <path>        执行逐键回放脚本（支持 ctx/keys/select/page_down/page_up/clear/commit/option/sleep/wait_ai）\n"
+                 "  --script <path>        执行逐键回放脚本（支持 ctx/keys/select/page_down/page_up/clear/commit/option/sleep/wait_ai/\n"
+                 "                         mark/pick/forget/host_edit）\n"
                  "  --trace <path>         将逐键快照写入 JSONL 文件\n"
                  "  --key-interval-ms <N>  按键间固定间隔毫秒（默认 0）\n"
                  "  --paced                按键按固定间隔到达，不等上一键处理完；晚到的时间用 SUZU_CMD_KEY_LATE 报告，\n"
@@ -431,6 +432,39 @@ int main(int argc, char ** argv) {
                 }
             }
             wait_with_refresh(last_key + std::chrono::milliseconds(total));
+        } else if (cmd == "mark") {
+            if (trace_out) trace_out << "{\"mark\":" << json_escape(arg.c_str()) << "}\n";
+        } else if (cmd == "pick" || cmd == "forget") {
+            // 按文字找候选（最多翻 20 页），选它或删掉它的学习记录；找不到时记 pick:miss
+            const SuzuSnapshot * ps = nullptr;
+            int at = -1;
+            for (int page = 0; page < 20 && suzu_session_snapshot(session, &ps) == SUZU_OK && ps; ++page) {
+                for (uint32_t i = 0; i < ps->candidate_count && at < 0; ++i)
+                    if (ps->candidates[i].text && arg == ps->candidates[i].text) at = static_cast<int>(i);
+                const int no = ps->page_no;
+                suzu_snapshot_release(ps);
+                ps = nullptr;
+                if (at >= 0 || suzu_session_command(session, SUZU_CMD_PAGE_DOWN, 0, &ps) != SUZU_OK || !ps) break;
+                const bool moved = ps->page_no != no;
+                suzu_snapshot_release(ps);
+                ps = nullptr;
+                if (!moved) break;
+            }
+            if (ps) suzu_snapshot_release(ps);
+            suzu_session_command(session, at < 0 ? SUZU_CMD_CLEAR_COMPOSITION : cmd == "pick" ? SUZU_CMD_SELECT : SUZU_CMD_FORGET,
+                                 std::max(at, 0), &snap);
+            if (snap) {
+                if (snap->commit_text) all_commits += snap->commit_text;
+                if (trace_out) trace_out << snapshot_to_json(snap, at < 0 ? "pick:miss" : "cmd:" + cmd, 0) << "\n";
+                suzu_snapshot_release(snap);
+                snap = nullptr;
+            }
+        } else if (cmd == "host_edit") {
+            // 宿主里的编辑：back 退格，word 删词（Ctrl+退格）。刚上屏的词因此撤回学习
+            suzu_session_command(session, SUZU_CMD_HOST_EDIT,
+                                 SUZU_HOST_EDIT_ARG(arg == "word" ? SUZU_HOST_EDIT_WORD : SUZU_HOST_EDIT_BACKSPACE, 1), &snap);
+            if (snap) suzu_snapshot_release(snap);
+            snap = nullptr;
         } else if (cmd == "select" || cmd == "highlight" || cmd == "page_down" || cmd == "page_up" ||
                    cmd == "clear" || cmd == "commit") {
             int32_t scmd = SUZU_CMD_CLEAR_COMPOSITION;
