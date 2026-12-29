@@ -71,8 +71,30 @@ extension SceneSelfCheck {
         try check((try? read.apply(in: e.dir, keepingOtherStyleOf: AppearanceSettings())) == nil && e.own.isEmpty, "保存失败时留下了场景")
     }
 
+    /// 新出现的在线外观按日期插进本地外观之间，之后位置不动
+    private static func galleryOrder() throws {
+        func day(_ d: Int) -> String { "2026-12-\(d)" }
+        func local(_ id: String, _ d: Int) throws -> GalleryThemeItem {
+            let created = try Date(day(d), strategy: .iso8601.year().month().day())
+            return GalleryThemeItem(meta: GalleryThemeMeta(id: id, name: id, author: "", source: .custom, createdAt: created),
+                                    folderURL: URL(fileURLWithPath: "/"), settings: AppearanceSettings())
+        }
+        func remote(_ id: String, _ published: String) throws -> GalleryCatalog.Theme {
+            let json = #"{"id":"\#(id)","name":"\#(id)","author":"","version":"1.0.0","publishedAt":"\#(published)","package":{"path":"p.zip","size":1,"sha256":"00"}}"#
+            return try JSONDecoder().decode(GalleryCatalog.Theme.self, from: Data(json.utf8))
+        }
+        let locals = [try local("b", 28), try local("a", 20)]
+        let online = [try remote("old", day(19)), try remote("undated", ""), try remote("mid", day(26)), try remote("new", day(29))]
+        let first = GalleryOrdering.merge(slots: [], locals: locals, remote: online).map(\.id)
+        try equal(["G:new", "L:b", "G:mid", "L:a", "G:old", "G:undated"], first)
+        // 先只显示了本地的，目录后到，结果一样
+        try equal(first, GalleryOrdering.merge(slots: ["L:b", "L:a"], locals: locals, remote: online).map(\.id))
+        try equal(first, GalleryOrdering.merge(slots: first, locals: locals, remote: online).map(\.id))
+    }
+
     /// 主题是整套换：上一个主题的场景不留。连着换几个，仍能回到自己最后调的样子。开关装饰只动开关本身
     static func themes(_ root: URL) throws {
+        try galleryOrder()
         // 画廊库会把“当前使用”记进偏好，跑完还原
         let defaults = UserDefaults.standard, key = ThemeLibraryStore.activeIdKey, before = defaults.object(forKey: key)
         defer { defaults.set(before, forKey: key) }

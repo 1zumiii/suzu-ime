@@ -18,7 +18,8 @@ enum GalleryEntry: Identifiable {
 /// 本地与在线外观合在一个列表里，位置在本次打开期间保持稳定：
 /// - slots 是上一次显示的顺序，每个位置记着具体是哪一项；
 /// - 在线外观下载后、画廊外观删除后（又变回在线外观）都留在原位；
-/// - 新导入、新保存的本地外观（slots 里没有）排在最前，新出现的在线外观排在最后，新发布的在前；
+/// - 新导入、新保存的本地外观（slots 里没有）排在最前；
+/// - 新出现的在线外观按发布时间从新到旧插进来，和本地外观的加入时间比，没写时间的排在最后；
 /// - 拖拽排序由 ThemeLibraryStore.moveItem 同步改 slots。
 enum GalleryOrdering {
     static func key(_ item: GalleryThemeItem) -> String {
@@ -53,8 +54,19 @@ enum GalleryOrdering {
             }
         }
         let rest = remote.filter { !placed.contains("G:" + $0.id) }.enumerated()
-            .sorted { ($1.element.publishedAt, $0.offset) < ($0.element.publishedAt, $1.offset) }
-        out.append(contentsOf: rest.map { .online($0.element) })
+            .sorted { ($1.element.publishedDate, $0.offset) < ($0.element.publishedDate, $1.offset) }   // 同一天的保持索引里的先后
+        for (_, theme) in rest {
+            let published = theme.publishedDate
+            let at = published == .distantPast ? nil : out.firstIndex { time(of: $0) < published }
+            out.insert(.online(theme), at: at ?? out.endIndex)
+        }
         return out
+    }
+
+    private static func time(of entry: GalleryEntry) -> Date {
+        switch entry {
+        case .local(let item, _): return item.meta.createdAt
+        case .online(let theme): return theme.publishedDate
+        }
     }
 }

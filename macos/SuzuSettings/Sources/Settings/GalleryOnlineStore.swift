@@ -74,6 +74,11 @@ struct GalleryCatalog: Decodable, Sendable {
             animated = try c.decodeIfPresent(Bool.self, forKey: .animated) ?? false
         }
 
+        /// 上架那天的零点（UTC），没写或写错时是最早的时间
+        var publishedDate: Date {
+            (try? Date(String(publishedAt.prefix(10)), strategy: .iso8601.year().month().day())) ?? .distantPast
+        }
+
         /// 场景主题，见 AppearanceSettings.usesScene
         var usesScene: Bool { previews.scene != nil || appearance?.usesScene == true }
 
