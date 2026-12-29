@@ -675,7 +675,9 @@ struct RerankFilter::Impl {
 
     // ------------------------------------------------ 中英混输
     // 整段中文首选的模型分：重排已经打过就直接用，没有时补打一次；上文不足打不了分时用认简拼的词图最好分
-    std::optional<double> whole_zh_score(const std::string & zh, const std::string & input, const std::string & context, int beam) {
+    // read 记下分数能不能代表这个首选：词图认不出容错的拼写（don xi → 东西），给的可能是字数都不同的另一种读法的分
+    std::optional<double> whole_zh_score(const std::string & zh, const std::string & input, const std::string & context, int beam, bool * read) {
+        *read = true;
         if (st.rerank && st.rerank->score_input == input) {
             const auto it = st.rerank->scores.find(zh);
             if (it != st.rerank->scores.end()) return it->second;
@@ -685,7 +687,9 @@ struct RerankFilter::Impl {
         if (o.ok && it != o.scores.end()) return it->second;
         if (!llm->has_lattice()) return std::nullopt;
         const auto ll = llm->lattice(context, input, beam, cfg.lattice_homophones, cfg.mixed_budget_ms, std::max(cfg.lattice_abbrev, 3));
-        return ll && !ll->empty() ? std::optional<double>(ll->front().s) : std::nullopt;
+        if (!ll || ll->empty()) return std::nullopt;
+        *read = std::any_of(ll->begin(), ll->end(), [&](const PathScore & p) { return utf8_len(p.w) == utf8_len(zh); });
+        return ll->front().s;
     }
 
     std::optional<std::vector<Cand>> mixed_insert(const std::vector<Cand> & all, const std::string & input,
@@ -741,15 +745,16 @@ struct RerankFilter::Impl {
                     break;
                 }
             }
+            bool zh_read = true;
             if (r.latin_scored && zh != all.end()) {
-                const auto s = whole_zh_score(zh->text, input, context, beam);
+                const auto s = whole_zh_score(zh->text, input, context, beam, &zh_read);
                 if (s && (!base || *s > *base)) base = s;
             }
             margin = base ? best.s - *base : kInf;
             if (r.latin_scored && margin != kInf) {   // 同一把尺子量出来的分：谁高谁在前
                 latin_yields = margin <= 0;
                 if (margin < cfg.mixed_scored_show && !agreed) return std::nullopt;
-                pos = latin_yields ? 2 : 1;
+                pos = latin_yields || (!zh_read && !agreed) ? 2 : 1;
             } else if (agreed) pos = 1;
             else if (margin == kInf) pos = 2;
             else if (margin >= cfg.mixed_lower_first) pos = zh_unscored || !latin.empty() ? 2 : 1;

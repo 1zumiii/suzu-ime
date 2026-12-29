@@ -1204,6 +1204,9 @@ Lattice Lexicon::build_mixed_lattice(const std::string & input, int max_homophon
         }
         for (size_t u = 0; u < N; u++) {
             if (upper[u] || !at_start[u]) continue;
+            // zh、ch、sh 从中间切开：连着前一个字母能读成拼音（没打完也算）的不认，xuanzhon 不读作 xuan z|hon。前面是英文词结尾时除外
+            const char before = u > 0 ? clean[u - 1] : 0;
+            const bool split = clean[u] == 'h' && !brk[u] && (before == 'z' || before == 'c' || before == 's') && !upper[u - 1] && !en_ends.count(u);
             for (size_t len = (size_t)std::max(1, opt.lower_min_len); len <= kEnglishMaxLen && u + len <= N; len++) {
                 const size_t v = u + len;
                 if (crosses_break(u, v)) break;
@@ -1211,6 +1214,7 @@ Lattice Lexicon::build_mixed_lattice(const std::string & input, int max_homophon
                 const std::string sub = clean.substr(u, len);
                 auto it = en_.find(sub);
                 if (it == en_.end() || full_pinyin(sub, b) || !at_end[v]) continue;
+                if (split && pinyin_with_tail(before + sub, b)) continue;
                 LatticeWord w;
                 w.text = sub;
                 w.english = true;

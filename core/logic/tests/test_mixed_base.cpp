@@ -26,7 +26,8 @@ std::vector<std::string> run(const std::string & input, const std::vector<Cand> 
                              const std::map<std::string, double> & scores, const std::string & mixed_text,
                              double mixed_score, std::optional<double> plain, bool use_base,
                              const char * ambiguous = nullptr, std::vector<MixedOptions> * seen = nullptr,
-                             const char * score_fail = nullptr, bool latin_scored = false) {
+                             const char * score_fail = nullptr, bool latin_scored = false,
+                             std::optional<std::vector<PathScore>> lattice = std::nullopt) {
     t::FakeHost host;
     host.ud = "/nonexistent/suzu-mixed-base";
     host.cfg.v["translator/dictionary"] = "suzu";
@@ -49,6 +50,7 @@ std::vector<std::string> run(const std::string & input, const std::vector<Cand> 
     m.plain = plain;
     m.latin_scored = latin_scored;
     ai.mix = m;
+    ai.lat = std::move(lattice);
     shared().filter_cache.reset();
     shared().cand_cap.reset();
     auto st = std::make_unique<SessionState>();
@@ -183,6 +185,17 @@ TCASE("mixed_latin_scored") {
     // 词图里最好的整句就是纯中文：英文同样让到第二
     auto pure = run("kaihuill", native, zs, "开回来了", -12.7, std::nullopt, true);
     CHECK(pure.size() >= 2 && pure[0] == "开回来了" && pure[1] == "开户 ill");
+
+    // 没有上文，中文只剩词图分：词图读出的字数和首选不同，说明认不出这个拼写，分数不能当真，英文不排第一
+    const std::vector<Cand> item = {sent("东西真好", 12), sent("东西", 5)};
+    auto alone = [&](const char * read) {
+        return run("donxizhenhao", item, {}, "don喜真好", -20, std::nullopt, true, nullptr, nullptr, "no_context", true, std::vector<PathScore>{{read, -30}});
+    };
+    auto other = alone("的哦你喜真好");
+    CHECK(other.size() >= 2 && other[0] == "东西真好" && other[1] == "don 喜真好");
+    // 字数对得上时照常比分
+    auto same = alone("东西真好");
+    CHECK(!same.empty() && same[0] == "don 喜真好");
 
     // 引擎没认出英文、只有模型给出：分数高就排第一，差得远不显示
     const std::vector<Cand> only = {sent("我在写不过", 11), sent("我在", 5)};
