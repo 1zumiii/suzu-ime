@@ -86,12 +86,13 @@ struct Candidate {
     Typed typed = {};                     // 各音节是怎么打的，选中后用来学习拼写习惯
     float own = 0;                        // 个人词频比词库高出多少（已含在 score 里）
     std::string plain = {};               // 展示时换过写法（繁体）的，这里是原来的文字；没换过时为空
+    bool contested = false;               // 用过的英文词，同时有常用的拼音词能打出这段编码：谁在前由分数和模型定，不固定在首位
     uint32_t hidden = 0;                  // 高亮它时，编码开头有几个字节不显示（计算器的前缀）
 };
 
 // 拼音之外的候选，以及它与覆盖整段编码的拼音候选的先后
 struct Extra {
-    // Front：最前。Exact：在一字不差的拼音词之后、整句之前；用过的提到没用过的拼音词之前。
+    // Front：最前。Exact：在一字不差的拼音词之后、整句之前；用过的按使用频率与拼音词比先后。
     // Tail：在词与通顺的整句之后、勉强拼出的整句之前；用过的与 Exact 相同，但不越过一字不差的拼音词
     // Late：只对上了拼音部分的中英混合词（zhin → 智能 ABC）。让到打出来的拼音词之后，只留一个
     enum class Place { Front, Exact, Tail, Late };

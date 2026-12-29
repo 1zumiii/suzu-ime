@@ -139,23 +139,32 @@ void Session::place(std::vector<Candidate> & cands, std::vector<Extra> extras) c
         for (auto & e : extras) {
             if (e.cand.text.empty() || !here(e)) continue;
             e.cand.end = upto();
-            e.cand.score = e.place == Extra::Place::Tail || e.place == Extra::Place::Late ? below : std::max(below, std::min(above, below + kLead));
+            const float lead = e.cand.contested ? std::min(e.cand.score, below + kLead) : below + kLead;   // 与拼音词争先后的，领先多少看用得多不多
+            e.cand.score = e.place == Extra::Place::Tail || e.place == Extra::Place::Late ? below : std::max(below, std::min(above, lead));
             added++;
             cands.push_back(std::move(e.cand));
             e.cand.text.clear();
         }
     };
+    std::map<size_t, std::vector<const Extra *>> learned;   // 用过的英文词插在第几个拼音候选之前
     for (auto & e : extras) {                    // 用过的词
         if (e.cand.word.code.empty()) continue;
         std::vector<UserWords::Hit> hits;
         core_.words_.lookup(e.cand.word.code, &hits);
-        if (std::none_of(hits.begin(), hits.end(), [&](const UserWords::Hit & h) { return h.text == e.cand.text; })) continue;
-        if (e.place == Extra::Place::Tail) e.place = Extra::Place::Exact;
-        else e.cand.kind = Kind::UserTable;
+        const auto hit = std::find_if(hits.begin(), hits.end(), [&](const UserWords::Hit & h) { return h.text == e.cand.text; });
+        if (hit == hits.end()) continue;
+        if (e.place == Extra::Place::Tail) { e.place = Extra::Place::Exact; continue; }
+        e.cand.kind = Kind::UserTable;
+        e.cand.score = static_cast<float>(hit->weight);
+        e.cand.contested = exact > used;         // bug 与“不过”：选过一次英文不等于以后都要英文
+        size_t at = used;
+        while (at < exact && pinyin[at].score >= hit->weight) at++;
+        learned[at].push_back(&e);
     }
     put([](const Extra & e) { return e.place == Extra::Place::Front; });
     for (size_t i = 0; i <= pinyin.size(); i++) {
-        if (i == used) put([](const Extra & e) { return e.place == Extra::Place::Exact && e.cand.kind == Kind::UserTable; });
+        if (const auto it = learned.find(i); it != learned.end())
+            put([&](const Extra & e) { return std::find(it->second.begin(), it->second.end(), &e) != it->second.end(); });
         if (i == exact) put([](const Extra & e) { return e.place == Extra::Place::Exact; });
         // 后面还有拼音词时先放几个，其余的让到它们后面
         size_t more = i == words ? extras.size() : kMoreShown;

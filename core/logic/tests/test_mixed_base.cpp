@@ -7,6 +7,7 @@
 #include "fakes.h"
 #include "logic/rerank_filter.h"
 #include "logic/shared.h"
+#include "logic/yield_top.h"
 
 using namespace suzu::logic;
 
@@ -204,4 +205,44 @@ TCASE("mixed_latin_scored") {
     CHECK(!up.empty() && up[0] == "我在写 bug");
     auto hide = run("wozaixiebug", only, os, "我在写bug", -30, -24, true, "true", nullptr, nullptr, true);
     CHECK(!has(hide, "我在写 bug"));
+}
+
+TCASE("mixed_settle_latin") {
+    // 用过的 bug 排在“不过”前面，AI 标在重排选出的“不过”上
+    const auto make = [](bool contested) {
+        Cand en = sent("bug", 3), zh = sent("不过", 3), part = sent("不", 1);
+        en.contested = contested;
+        en.src = 0;
+        zh.comment = "◇";
+        return std::vector<Cand>{en, part, zh};
+    };
+    auto a = make(true);
+    settle_latin(a, "bug", "◇", false, true);    // 中文赢了：打完整段的中文到最前，标记跟着它
+    CHECK(a[0].text == "不过" && a[0].comment == "◇" && a[1].text == "bug");
+    auto b = make(true);
+    settle_latin(b, "bug", "◇", true, false);    // 英文赢了：标记移到英文上，只留一个
+    CHECK(b[0].text == "bug" && b[0].comment == "◇" && b[0].shadow && b[2].comment.empty());
+    auto c = make(false);
+    settle_latin(c, "bug", "◇", false, true);    // 没有常用的拼音词相争：不动
+    CHECK(c[0].text == "bug" && c[2].comment == "◇");
+}
+
+TCASE("mixed_latin_yield") {
+    // “不过”以前选过很多次、也连着改选过，模型明确要 bug 时仍不让位；分差很小时才听改选的
+    shared().pairs.reset_all();
+    shared().pairs.init((t::fresh_dir("latin_yield") / "recent_pairs.tsv").string());
+    for (int i = 0; i < 40; i++) shared().pairs.record_selection(std::nullopt, "bug", "不过", 2, "bug");
+    const auto top = [&](double en, double zh) {
+        SessionState st;
+        st.rerank.emplace();
+        st.rerank->score_input = "bug";
+        st.rerank->score_lam = 1;
+        st.rerank->scores = {{"bug", en}, {"不过", zh}};
+        std::vector<Cand> c = {sent("bug", 3), sent("不过", 3)};
+        yield_top(c, "bug", "◇", st, true);
+        return c[0].text;
+    };
+    CHECK(top(-4.8, -11.4) == "bug");
+    CHECK(top(-7.0, -7.0) == "不过");
+    shared().pairs.reset_all();
 }

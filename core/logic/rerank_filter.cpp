@@ -209,6 +209,7 @@ struct RerankFilter::Impl {
     bool gen_off = false;
     shuangpin::InputView sp;   // 双拼方案与这一键还原成的全拼；全拼时为空
     std::vector<Cand> latin;    // 词图里认出英文、排在最前的整句：哪一段是英文听它的，模型只挑两边的汉字
+    bool latin_leads = false;   // 有上文时量过分，英文胜过中文首选
     bool latin_yields = false;  // 英文按替身打过分，比不过中文首选：上面这些让出首位
     bool pinned_head = false;   // 最前面有置顶候选：重排后的首位不是最终首位，不挂模型标记
     const std::chrono::steady_clock::time_point t_start = std::chrono::steady_clock::now();
@@ -755,6 +756,8 @@ struct RerankFilter::Impl {
                 latin_yields = margin <= 0;
                 if (margin < cfg.mixed_scored_show && !agreed) return std::nullopt;
                 pos = latin_yields || (!zh_read && !agreed) ? 2 : 1;
+                latin_leads = pos == 1;
+                if (st.rerank && st.rerank->score_input == input) st.rerank->scores[text] = best.s;   // 让位也要拿英文的分和中文比
             } else if (agreed) pos = 1;
             else if (margin == kInf) pos = 2;
             else if (margin >= cfg.mixed_lower_first) pos = zh_unscored || !latin.empty() ? 2 : 1;
@@ -1319,6 +1322,8 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
                 cap = *m;
                 SUZU_EX(ex_->mixed_lower_applied = true; ex_step(ex_, "mixed_lower", cap));
             }
+            // 上文不足时模型没给中文打过分，用过的词仍按使用频率排
+            if (!(st_.rerank && st_.rerank->no_ctx_input == inp)) settle_latin(cap, inp, cfg.badge, im.latin_leads, im.latin_yields);
         }
     }
     if (ok && cfg.typo && ai_ && !im.sp && host_.get_option("ai_rerank")) {

@@ -592,6 +592,28 @@ void test_extras() {   // 拼音之外的候选：位置、学习、辅码、上
     CHECK(s.key('`', 0).view.rest == "hao`" && at("好") == 0);
     s.key(kEscape, 0);
     CHECK(!s.key('`', 0).handled);
+
+    // 用过一次的英文词不会一直占着首位：很久没用，就回到常用的拼音词后面
+    Core other(lexicon(), pinyin(), o);
+    Session q(other);
+    const auto first = [&] {
+        type(q, "nihao");
+        const auto c = q.view().view.candidates;
+        const bool en = std::find(c.begin(), c.end(), "Nihao") < std::find(c.begin(), c.end(), "你好");
+        CHECK(std::any_of(c.begin(), c.end(), [](const auto & t) { return t == "Nihao"; }));
+        q.key(kEscape, 0);
+        return en;
+    };
+    type(q, "nihao");
+    r = q.select(q.view().view.page_token, 2);
+    CHECK(r.commit == "Nihao");
+    other.receipt(r.commit_id, true);
+    CHECK(first());
+    for (int i = 0; i < 3000; i++) {
+        type(q, "xiangqu");
+        other.receipt(q.select(q.view().view.page_token, 1).commit_id, true);
+    }
+    CHECK(!first());
 }
 
 void test_caret() {

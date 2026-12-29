@@ -25,6 +25,7 @@ struct Cand {
     std::optional<BaseScore> base = std::nullopt;
     bool pinned = false;    // 置顶候选（pin_cand_filter 按用户配置提到最前的词及其派生候选）：AI 重排不动它们
     bool after_first = false;   // 不占首位（星期、农历等与简拼同码的小工具）：不参与打分，排完后跟在首选后
+    bool contested = false; // 用过的英文词，常用的拼音词也能打出这段编码（bug 与“不过”）：有上文时谁在前由模型定
     bool exact = false;     // 按拼音一字不差打出来的
     bool verbatim = false;  // 学来的、夹着字母的短语（傻子小o）：照用户打过的样子给出，不加空格；模型打不了分，排完放回原处
     int not_before = 0;     // 降频候选（cold_word_drop）：排完后前面至少留这么多个别的候选，0 为没有降频

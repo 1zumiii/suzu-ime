@@ -14,6 +14,9 @@ struct Yielded {
 };
 Yielded yield_top(std::vector<Cand> & cands, const std::string & input, const std::string & badge, SessionState & st, bool on);
 
+// 英文与中文首选用同一把尺子量过分之后：英文赢了，AI 标移到它上面；中文赢了，用过的英文词让出首位
+void settle_latin(std::vector<Cand> & cands, const std::string & input, const std::string & badge, bool leads, bool yields);
+
 // 2～12 个字母、像拼音的输入（候选异常诊断用）
 bool short_pinyin(const std::string & input);
 
