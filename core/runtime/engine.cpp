@@ -447,13 +447,17 @@ int Engine::word_weight(const std::string & word) const {
 std::vector<std::pair<std::string, double>> Engine::meanings(const std::string & word) const {
     sync_wait_lexicon();
     std::shared_ptr<const LexiconSnapshot> lex;
+    std::shared_ptr<const StandIns> early;
     {
         std::lock_guard<std::mutex> lk(mu_);
         lex = lexicon_;
+        early = english_;
     }
+    // 词典索引比模型晚就绪；这期间用先读好的那份，否则会把认识的词当成没收录
+    const StandIns * from = lex ? &lex->stand_ins() : early.get();
     std::vector<std::pair<std::string, double>> out;
-    if (const auto * list = lex ? lex->stand_ins().find(word) : nullptr)
-        for (size_t i = 0; i < list->size(); i++) out.emplace_back((*list)[i], lex->stand_ins().usage(word, i));
+    if (const auto * list = from ? from->find(word) : nullptr)
+        for (size_t i = 0; i < list->size(); i++) out.emplace_back((*list)[i], from->usage(word, i));
     return out;
 }
 
@@ -1597,9 +1601,12 @@ void Engine::do_load(const EngineConfig & cfg) {
     mo.context_slots = kContextSlots;
     mo.candidate_max_chars = kCandidateMaxChars;
     mo.poll = cfg.poll;
-    english_ = StandIns();
-    if (plan.fused && !cfg.lexicon_dir.empty())
-        english_.load((english_dir(cfg) / "en_gloss.txt").string());
+    auto english = std::make_shared<StandIns>();
+    if (!cfg.lexicon_dir.empty()) english->load((english_dir(cfg) / "en_gloss.txt").string());
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        english_ = english;
+    }
 
     // 已在池里、路径与选项都相同的实例直接复用；池里只留这次用到的
     std::vector<PoolEntry> next_pool;
@@ -1643,7 +1650,7 @@ void Engine::do_load(const EngineConfig & cfg) {
     FusedModel * fm = nullptr;
     if (ma && (!plan.fused || mb)) {
         if (plan.fused) {
-            std::unique_ptr<FusedModel> f = FusedModel::create(ma, mb, cfg.fusion_schedule != 0, &err, &english_.entries());
+            std::unique_ptr<FusedModel> f = FusedModel::create(ma, mb, cfg.fusion_schedule != 0, &err, &english->entries());
             if (f) {
                 f->set_weight_a(cfg.weight_a);
                 fm = f.get();
