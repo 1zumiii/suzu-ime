@@ -173,7 +173,8 @@ public sealed class SettingsService : ISettingsService
                 OptionHelp: Strings(item, "option_help"),
                 Device: item.TryGetProperty("device", out var dv) && dv.ValueKind == JsonValueKind.True,
                 Clearable: item.TryGetProperty("clearable", out var cl) && cl.ValueKind == JsonValueKind.True,
-                LoneModifier: item.TryGetProperty("lone_modifier", out var lm) && lm.ValueKind == JsonValueKind.True));
+                LoneModifier: item.TryGetProperty("lone_modifier", out var lm) && lm.ValueKind == JsonValueKind.True,
+                Keys: Strings(item, "keys")));
         }
         return fields;
     }

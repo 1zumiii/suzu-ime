@@ -18,6 +18,12 @@
 namespace suzu::session {
 
 // 从方案配置取会话选项：每页候选数、标点表、识别规则、开始组合的键。没有写的用默认值
+// 随“输入工具”开关变的两项：识别规则与辅码键。设置改了由会话重读
+struct ToolRules {
+    input::Recognizer recognizer;
+    char aux_key = 0;
+};
+ToolRules read_tool_rules(const logic::ConfigReader & config);
 input::Options read_options(const logic::ConfigReader & config, std::shared_ptr<const Tables> tables = nullptr,
                             const logic::ConfigReader * base = nullptr);   // base 是 default.yaml
 

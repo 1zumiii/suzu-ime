@@ -9,6 +9,8 @@
 #include <string_view>
 #include <vector>
 
+#include "logic/input_tools.h"
+
 namespace suzu::addons {
 namespace {
 
@@ -296,7 +298,7 @@ public:
 
     void configure(pipeline::ToolHost & host) override {
         auto & cfg = host.session().config();
-        prefix_ = cfg.get_string("calculator/prefix").value_or("cC");
+        prefix_ = logic::tools::on(cfg, logic::tools::kCalculator) ? cfg.get_string("calculator/prefix").value_or("cC") : std::string();
         show_prefix_ = cfg.get_bool("calculator/show_prefix").value_or(false);
     }
 

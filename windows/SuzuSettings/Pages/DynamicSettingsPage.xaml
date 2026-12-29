@@ -6,6 +6,92 @@
     xmlns:vm="using:SuzuSettings.ViewModels"
     xmlns:models="using:SuzuSettings.Models">
     <Page.Resources>
+        <!-- 只读键帽（输入工具触发词与快捷键说明共用） -->
+        <DataTemplate x:Key="KeyCapTemplate" x:DataType="x:String">
+            <Border
+                CornerRadius="5"
+                Padding="6,1"
+                Background="{ThemeResource WorkshopNeutralChipBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
+                <TextBlock
+                    Text="{x:Bind}"
+                    FontFamily="Consolas"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    IsTextSelectionEnabled="True" />
+            </Border>
+        </DataTemplate>
+
+        <!-- 输入工具：触发词键帽紧跟标题，右侧用状态胶囊切换开关 -->
+        <DataTemplate x:Key="ToolFieldTemplate" x:DataType="vm:BoolFieldViewModel">
+            <StackPanel Spacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsShown), Mode=OneWay}">
+                <TextBlock
+                    Text="{x:Bind GroupHeader}"
+                    Style="{StaticResource SectionTitleStyle}"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Visibility="{x:Bind ui:UiConverters.ToVisibility(HasGroupHeader)}" />
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel Spacing="6">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel
+                                VerticalAlignment="Center"
+                                Opacity="{x:Bind ui:UiConverters.ToolContentOpacity(ShownOn), Mode=OneWay}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="{x:Bind Label}" Style="{StaticResource CardTitleStyle}" VerticalAlignment="Center" />
+                                    <ItemsRepeater ItemsSource="{x:Bind KeyTokens}" ItemTemplate="{StaticResource KeyCapTemplate}" VerticalAlignment="Center">
+                                        <ItemsRepeater.Layout>
+                                            <StackLayout Orientation="Horizontal" Spacing="4" />
+                                        </ItemsRepeater.Layout>
+                                    </ItemsRepeater>
+                                </StackPanel>
+                                <TextBlock
+                                    Text="{x:Bind Help}"
+                                    Style="{StaticResource CardDescriptionStyle}"
+                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(HasHelp)}" />
+                            </StackPanel>
+                            <Button
+                                Grid.Column="1"
+                                MinWidth="78"
+                                Padding="10,4"
+                                CornerRadius="6"
+                                BorderThickness="1"
+                                VerticalAlignment="Center"
+                                Click="{x:Bind Toggle}"
+                                IsEnabled="{x:Bind CanEdit, Mode=OneWay}"
+                                Background="{x:Bind ui:UiConverters.ToolStatusBackground(ShownOn), Mode=OneWay}"
+                                BorderBrush="{x:Bind ui:UiConverters.ToolStatusBorder(ShownOn), Mode=OneWay}"
+                                AutomationProperties.Name="{x:Bind Label}"
+                                AutomationProperties.HelpText="{x:Bind Help}">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <Ellipse
+                                        Width="6"
+                                        Height="6"
+                                        VerticalAlignment="Center"
+                                        Fill="{x:Bind ui:UiConverters.ToolStatusDotBrush(ShownOn), Mode=OneWay}" />
+                                    <TextBlock
+                                        Text="{x:Bind ui:UiConverters.ToolStatusText(ShownOn), Mode=OneWay}"
+                                        FontSize="12"
+                                        FontWeight="SemiBold"
+                                        Foreground="{x:Bind ui:UiConverters.ToolStatusForeground(ShownOn), Mode=OneWay}" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <TextBlock
+                            Text="{x:Bind ErrorMessage, Mode=OneWay}"
+                            FontSize="12"
+                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(HasError), Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
         <!-- 开关型字段 -->
         <DataTemplate x:Key="BoolFieldTemplate" x:DataType="vm:BoolFieldViewModel">
             <StackPanel Spacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsShown), Mode=OneWay}">
@@ -212,28 +298,43 @@
                             <StackPanel
                                 Grid.Column="1"
                                 Orientation="Horizontal"
-                                Spacing="8"
+                                Spacing="4"
                                 VerticalAlignment="Center">
-                                <TextBlock
-                                    Text="{x:Bind DisplayText, Mode=OneWay}"
-                                    FontFamily="Consolas"
-                                    VerticalAlignment="Center" />
                                 <Button
-                                    Content="{x:Bind RecordButtonText, Mode=OneWay}"
+                                    MinWidth="84"
+                                    Padding="12,4"
+                                    CornerRadius="6"
+                                    BorderThickness="1"
+                                    FontFamily="Consolas"
+                                    FontSize="12"
+                                    Content="{x:Bind DisplayText, Mode=OneWay}"
+                                    Background="{x:Bind ui:UiConverters.KeyButtonBackground(IsRecording), Mode=OneWay}"
+                                    Foreground="{x:Bind ui:UiConverters.KeyButtonForeground(IsRecording), Mode=OneWay}"
+                                    BorderBrush="{x:Bind ui:UiConverters.KeyButtonBorder(IsRecording), Mode=OneWay}"
                                     Click="{x:Bind ToggleRecording}"
                                     PreviewKeyDown="KeyRecorder_PreviewKeyDown"
                                     PreviewKeyUp="KeyRecorder_PreviewKeyUp"
                                     LostFocus="KeyRecorder_LostFocus"
+                                    ToolTipService.ToolTip="点击修改快捷键，录制时按 Esc 取消"
                                     AutomationProperties.Name="{x:Bind Label}" />
                                 <Button
-                                    Content="清空"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Padding="7,5"
                                     Click="{x:Bind Clear}"
-                                    IsEnabled="{x:Bind CanClear, Mode=OneWay}"
-                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(IsClearable)}" />
+                                    ToolTipService.ToolTip="清空快捷键"
+                                    AutomationProperties.Name="清空快捷键"
+                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(CanClear), Mode=OneWay}">
+                                    <FontIcon Glyph="&#xE711;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Button>
                                 <Button
-                                    Content="恢复默认"
+                                    Style="{StaticResource SubtleButtonStyle}"
+                                    Padding="7,5"
                                     Click="{x:Bind ResetDefault}"
-                                    IsEnabled="{x:Bind CanReset, Mode=OneWay}" />
+                                    ToolTipService.ToolTip="恢复默认"
+                                    AutomationProperties.Name="恢复默认"
+                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(CanReset), Mode=OneWay}">
+                                    <FontIcon Glyph="&#xE7A7;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </Button>
                             </StackPanel>
                         </Grid>
                         <TextBlock
@@ -311,6 +412,7 @@
         <ui:SettingFieldTemplateSelector
             x:Key="FieldTemplateSelector"
             BoolTemplate="{StaticResource BoolFieldTemplate}"
+            ToolTemplate="{StaticResource ToolFieldTemplate}"
             NumberTemplate="{StaticResource NumberFieldTemplate}"
             KeyTemplate="{StaticResource KeyFieldTemplate}"
             ChoiceTemplate="{StaticResource ChoiceFieldTemplate}"
@@ -544,12 +646,15 @@
                                                     Style="{StaticResource CardDescriptionStyle}"
                                                     Visibility="{x:Bind HasHelp}" />
                                             </StackPanel>
-                                            <TextBlock
+                                            <ItemsRepeater
                                                 Grid.Column="1"
-                                                Text="{x:Bind Keys}"
-                                                FontFamily="Consolas"
-                                                VerticalAlignment="Center"
-                                                IsTextSelectionEnabled="True" />
+                                                ItemsSource="{x:Bind KeyTokens}"
+                                                ItemTemplate="{StaticResource KeyCapTemplate}"
+                                                VerticalAlignment="Center">
+                                                <ItemsRepeater.Layout>
+                                                    <StackLayout Orientation="Horizontal" Spacing="4" />
+                                                </ItemsRepeater.Layout>
+                                            </ItemsRepeater>
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsRepeater.ItemTemplate>

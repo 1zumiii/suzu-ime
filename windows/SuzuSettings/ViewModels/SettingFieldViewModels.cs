@@ -20,6 +20,11 @@ public abstract partial class SettingFieldViewModel : ObservableObject
     public string Help => Meta.Help;
     public bool HasHelp => !string.IsNullOrEmpty(Meta.Help);
 
+    /// <summary>输入工具的触发词示例，以键帽形式紧跟标题显示。</summary>
+    public string Keys => string.Join("  ", Meta.Keys ?? Array.Empty<string>());
+    public IReadOnlyList<string> KeyTokens => Meta.Keys ?? Array.Empty<string>();
+    public bool HasKeys => Keys.Length > 0;
+
     /// <summary>设备不满足要求（核心 describe 里 available 为 false）：控件置灰，说明已换成原因。</summary>
     public bool IsAvailable => Meta.Available;
 
@@ -138,6 +143,11 @@ public sealed partial class BoolFieldViewModel : SettingFieldViewModel
 
     public bool CanEdit => IsAvailable && DependencyMet;
 
+    public void Toggle()
+    {
+        if (CanEdit) IsOn = !IsOn;
+    }
+
     /// <summary>并进本卡片、以一行复选框显示的同组开关（如模糊音的各组声母）。它们仍是页面里独立保存的字段。</summary>
     public IReadOnlyList<BoolFieldViewModel> InlineOptions { get; internal set; } = Array.Empty<BoolFieldViewModel>();
     public bool HasInlineOptions => InlineOptions.Count > 0;
@@ -182,7 +192,7 @@ public sealed partial class KeyFieldViewModel : SettingFieldViewModel
     [NotifyPropertyChangedFor(nameof(RecordButtonText))]
     private bool _isRecording;
 
-    public string DisplayText => IsRecording ? "请按下新的快捷键，Esc 取消"
+    public string DisplayText => IsRecording ? "按下快捷键…"
         : KeySpec.Length == 0 ? "未设置" : RimeKeyNames.Display(KeySpec);
     public string RecordButtonText => IsRecording ? "取消" : "录制";
     public bool CanReset => (Meta.DefaultText.Length > 0 || Meta.Clearable) && KeySpec != Meta.DefaultText;

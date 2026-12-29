@@ -3,6 +3,7 @@
 #include <string>
 #include <string_view>
 
+#include "logic/input_tools.h"
 #include "logic/switch_key.h"
 #include "settings/settings.h"
 
@@ -32,7 +33,13 @@ struct Field {
     bool experimental = false;       // 实验功能：设置应用在卡片左侧加橙色标记
     const char * options = nullptr;      // Type::Choice 的选项文字，按下标用 | 分隔
     const char * option_help = nullptr;  // Type::Choice 各选项的说明，与 options 一一对应，设置页按当前选项显示
+    const char * keys = nullptr;         // 输入工具的触发词示例，用 | 分隔，设置页画成键帽
 };
+
+// 输入工具：每个工具一个开关，默认打开
+constexpr Field tool(const char * path, const char * label, const char * keys, const char * help) {
+    return {"输入工具", path, Type::Bool, 0, 0, 0, 1, label, help, true, nullptr, false, nullptr, nullptr, keys};
+}
 
 // 最初与 suzu_settings.py 的 FIELDS 一致，之后新增的项只在这里（独立客户端的设置应用读这张表）。默认值取 rime-suzu 的 rime_ice.custom.yaml
 // 与 Lua 里的默认值，只在用户目录还没有编译产物时使用
@@ -175,6 +182,17 @@ const Field kFields[] = {
      "只对当前输入框临时开关 AI 排序。", true, "Control+Shift+5"},
     {"快捷键", "key_binder/switcher", Type::Key, 0, 0, 0, 0, "方案菜单",
      "打开方案菜单，切换中英、全半角、简繁等。F4 也可打开。", true, "Control+Alt+grave"},
+    tool(logic::tools::kDate, "日期与时间", "rq|sj|xq|dt|ts",
+         "日期、时间、星期、ISO 8601 时间、时间戳。rqzh 为中文日期，rqen 为英文日期。双拼用 date、time 等全词。"),
+    tool(logic::tools::kLunar, "农历", "nl", "今天的农历。双拼用 lunar。"),
+    tool(logic::tools::kToLunar, "公历转农历", "N20261207", "N 后接 8 位日期。"),
+    tool(logic::tools::kCalculator, "计算器", "cC1+2*3", "cC 后接算式。"),
+    tool(logic::tools::kAmount, "金额大写", "R1234.5", "R 后接数字，给出数字与金额的大小写。"),
+    tool(logic::tools::kUnicode, "Unicode", "U62fc", "U 后接十六进制码位。"),
+    tool(logic::tools::kUuid, "UUID", "uuid", "随机生成一个 UUID。"),
+    tool(logic::tools::kSymbols, "符号", "v1|vjt", "v 后接数字或拼音缩写，例如 vjt 是箭头。双拼用大写 V。"),
+    tool(logic::tools::kParts, "部件拆字", "uUmumu", "uU 后接各部件的拼音，例如 uUmumu 的候选里有“林”和“相”。"),
+    tool(logic::tools::kPartsFilter, "部件辅码", "lin`m", "拼音后加 ` 和部件拼音的首字母，筛出含这个部件的字。"),
     {"候选栏", kPageSize, Type::Int, 3, 9, 1, 5, "每页候选数", "", true},
 };
 

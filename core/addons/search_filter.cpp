@@ -6,6 +6,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "logic/input_tools.h"
 #include "logic/utf8.h"
 
 namespace suzu::addons {
@@ -77,6 +78,7 @@ public:
         host_ = &host;
         auto & cfg = host.session().config();
         const std::string cfg_ns = "search";
+        enabled_ = logic::tools::on(cfg, logic::tools::kPartsFilter);
 
         schema_name_.clear();
         if (!ns_.empty() && ns_[0] != '*') {
@@ -104,7 +106,7 @@ public:
     }
 
     bool active(const pipeline::InputView & in) override {
-        if (!host_ || (!use_schema_ && !use_reverse_) || search_key_.empty()) return false;
+        if (!enabled_ || !host_ || (!use_schema_ && !use_reverse_) || search_key_.empty()) return false;
         auto pos = in.input.find(search_key_);
         if (pos == std::string_view::npos || pos == 0) return false;
         if (pos + search_key_.size() >= in.input.size()) return false;
@@ -208,6 +210,7 @@ private:
     }
 
     std::string ns_;
+    bool enabled_ = true;
     pipeline::ToolHost * host_ = nullptr;
     std::string schema_name_;
     bool use_schema_ = false;

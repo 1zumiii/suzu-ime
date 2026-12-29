@@ -7,6 +7,8 @@
 #include <string_view>
 #include <vector>
 
+#include "logic/input_tools.h"
+
 namespace suzu::addons {
 namespace {
 
@@ -92,6 +94,7 @@ public:
 
     void configure(pipeline::ToolHost & host) override {
         auto & cfg = host.session().config();
+        enabled_ = logic::tools::on(cfg, logic::tools::kDate);
         kw_date_ = cfg.get_string(ns_ + "/date").value_or("rq");
         kw_time_ = cfg.get_string(ns_ + "/time").value_or("sj");
         kw_week_ = cfg.get_string(ns_ + "/week").value_or("xq");
@@ -103,7 +106,7 @@ public:
 
     bool accepts(const pipeline::InputView & in) const override {
         std::string_view s = in.input;
-        if (s.empty()) return false;
+        if (!enabled_ || s.empty()) return false;
         return s == kw_date_ || s == kw_time_ || s == kw_week_ || s == kw_datetime_ ||
                s == kw_timestamp_ || s == kw_datezh_ || s == kw_dateen_;
     }
@@ -120,19 +123,22 @@ public:
         const int min = tm.tm_min;
         const int sec = tm.tm_sec;
         const size_t len = s.size();
+        // 两个字母的触发词（rq、sj、xq、dt、ts）也是“热情、手机、心情、地铁、同时”等常用词的简拼，不占首位。
+        // 双拼用的 date、timestamp 等全词不会撞上，照常排在最前
+        const bool yield = len <= 2;
         char buf[64];
 
         if (s == kw_date_) {
             std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", year, mon, mday);
-            push_cand(out, len, buf);
+            push_cand(out, len, buf, yield);
             std::snprintf(buf, sizeof(buf), "%04d/%02d/%02d", year, mon, mday);
-            push_cand(out, len, buf);
+            push_cand(out, len, buf, yield);
             std::snprintf(buf, sizeof(buf), "%04d.%02d.%02d", year, mon, mday);
-            push_cand(out, len, buf);
+            push_cand(out, len, buf, yield);
             std::snprintf(buf, sizeof(buf), "%04d%02d%02d", year, mon, mday);
-            push_cand(out, len, buf);
+            push_cand(out, len, buf, yield);
             std::snprintf(buf, sizeof(buf), "%04d年%d月%d日", year, mon, mday);
-            push_cand(out, len, buf);
+            push_cand(out, len, buf, yield);
         } else if (s == kw_time_) {
             const char * period = "凌晨";
             if (hour >= 5 && hour < 11) period = "早上";
@@ -145,14 +151,14 @@ public:
             const char * ampm = (hour < 12) ? "AM" : "PM";
 
             std::snprintf(buf, sizeof(buf), "%02d:%02d", hour, min);
-            push_cand(out, len, buf);
+            push_cand(out, len, buf, yield);
             std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", hour, min, sec);
-            push_cand(out, len, buf);
+            push_cand(out, len, buf, yield);
             std::snprintf(buf, sizeof(buf), "%s %02d:%02d", period, h12, min);
-            push_cand(out, len, buf);
+            push_cand(out, len, buf, yield);
             std::snprintf(buf, sizeof(buf), "%02d:%02d %s", h12, min, ampm);
-            push_cand(out, len, buf);
-        } else if (s == kw_week_) {   // 默认的 xq 也是“心情、想起”等常用词的简拼，不占首位
+            push_cand(out, len, buf, yield);
+        } else if (s == kw_week_) {
             const char * w = (tm.tm_wday >= 0 && tm.tm_wday < 7) ? kWeekCn[tm.tm_wday] : "日";
             push_cand(out, len, std::string("星期") + w, true);
             push_cand(out, len, std::string("礼拜") + w, true);
@@ -170,13 +176,13 @@ public:
                 iso_tz = std::string(tz_sv);
             }
             std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02d", year, mon, mday, hour, min, sec);
-            push_cand(out, len, std::string(buf) + iso_tz);
+            push_cand(out, len, std::string(buf) + iso_tz, yield);
             std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d", year, mon, mday, hour, min, sec);
-            push_cand(out, len, buf);
+            push_cand(out, len, buf, yield);
             std::snprintf(buf, sizeof(buf), "%04d%02d%02d%02d%02d%02d", year, mon, mday, hour, min, sec);
-            push_cand(out, len, buf);
+            push_cand(out, len, buf, yield);
         } else if (s == kw_timestamp_) {
-            push_cand(out, len, std::to_string(static_cast<long long>(now)));
+            push_cand(out, len, std::to_string(static_cast<long long>(now)), yield);
         } else if (s == kw_datezh_) {
             std::string y0 = convert_digits_to_zh(year, true);
             std::string yz = convert_digits_to_zh(year, false);
@@ -198,6 +204,7 @@ public:
 private:
     std::string ns_;
     std::function<std::time_t()> now_fn_;
+    bool enabled_ = true;
     std::string kw_date_ = "rq";
     std::string kw_time_ = "sj";
     std::string kw_week_ = "xq";

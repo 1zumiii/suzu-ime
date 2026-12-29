@@ -140,6 +140,7 @@ class RankSettingsTest {
         assertEquals("首位门控", byKey["llm_rerank/unified/top_gate"]!!.label)
         assertTrue(byKey["suzu_ai/hw_accel"]!!.device)
         assertFalse(byKey["llm_rerank/unified/top_gate"]!!.device)
+        assertEquals("rq  ts\n说明", InputTools.summaryOf(byKey["suzu_tools/date"]!!))
     }
 
     @Test
@@ -174,6 +175,7 @@ class RankSettingsTest {
             {"key":"llm_rerank/mixed_ambiguous","group":"中英混输","type":"bool","label":"","help":"","default":false,"safe":true},
             {"key":"llm_rerank/lattice_async","group":"AI 重排","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"emoji_defer_filter/min_position","group":"候选显示","type":"int","label":"","help":"","default":5,"safe":true,"min":0,"max":20,"step":1},
+            {"key":"suzu_tools/date","group":"输入工具","type":"bool","label":"日期与时间","help":"说明","default":true,"safe":true,"keys":["rq","ts"]},
             {"key":"llm_rerank/generate","group":"AI 重排","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"suzu_fix/hint","group":"输入编辑","type":"bool","label":"","help":"","default":true,"safe":true},
             {"key":"suzu_fix/hint_pause","group":"输入编辑","type":"float","label":"","help":"","default":1.5,"safe":true,"min":0.5,"max":5,"step":0.5},

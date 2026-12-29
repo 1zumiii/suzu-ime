@@ -598,6 +598,7 @@ std::string describe_json(const DeviceAvailability & av, const Profile & p) {
         };
         list("options", f.options);
         list("option_help", f.option_help);
+        list("keys", f.keys);
         if (f.type == Type::Int || f.type == Type::Float || f.type == Type::Choice)
             o += ",\"min\":" + json::number(f.min) + ",\"max\":" + json::number(f.max) + ",\"step\":" + json::number(f.step);
         o += "}";

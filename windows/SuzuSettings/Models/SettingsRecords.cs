@@ -111,7 +111,9 @@ public sealed record SettingFieldMeta(
     // 快捷键可以清空（不用按键）
     bool Clearable = false,
     // 快捷键可以是单独的 Shift 或 Ctrl（中英切换）
-    bool LoneModifier = false);
+    bool LoneModifier = false,
+    // 输入工具的触发词示例
+    IReadOnlyList<string>? Keys = null);
 
 public sealed record ModelCatalogItem(
     string Id,

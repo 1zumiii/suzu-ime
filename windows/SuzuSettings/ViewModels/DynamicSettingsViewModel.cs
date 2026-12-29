@@ -9,7 +9,7 @@ namespace SuzuSettings.ViewModels;
 /// <summary>
 /// 动态设置页。“输入功能”页（safeOnly = true）只显示安全字段；
 /// “AI 与排序”页（safeOnly = false）显示其余字段，并带本地 AI 开关与熔断解除。
-/// 可再按分组筛选：“快捷键”页只显示快捷键分组，“输入功能”页把它排除。
+/// 可再按分组筛选：“快捷键”页只显示快捷键与输入工具两组，“输入功能”页把它们排除。
 /// 也可按字段筛选：动态个人词汇的开关只在“个人词汇系统”页显示。
 /// </summary>
 public sealed partial class DynamicSettingsViewModel : PageViewModelBase
@@ -25,8 +25,8 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         IBusyService busy,
         IStatusSource status,
         bool safeOnly,
-        string? onlyGroup = null,
-        string? excludeGroup = null,
+        IReadOnlyList<string>? onlyGroups = null,
+        IReadOnlyList<string>? excludeGroups = null,
         SettingsSnapshotStore? snapshots = null,
         ShuangpinMemory? shuangpinMemory = null,
         string? onlyPath = null,
@@ -38,14 +38,14 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         _snapshots = snapshots ?? new SettingsSnapshotStore(service);
         _status = status;
         SafeOnly = safeOnly;
-        _onlyGroup = onlyGroup;
-        _excludeGroup = excludeGroup;
+        _onlyGroups = onlyGroups;
+        _excludeGroups = excludeGroups;
         _onlyPath = onlyPath;
         _excludePath = excludePath;
     }
 
-    private readonly string? _onlyGroup;
-    private readonly string? _excludeGroup;
+    private readonly IReadOnlyList<string>? _onlyGroups;
+    private readonly IReadOnlyList<string>? _excludeGroups;
     private readonly string? _onlyPath;
     private readonly string? _excludePath;
 
@@ -146,8 +146,8 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
 
     private IEnumerable<SettingFieldMeta> Visible(SettingsSnapshot snapshot) =>
         snapshot.Fields.Where(f => f.Safe == SafeOnly &&
-            (_onlyGroup == null || f.Group == _onlyGroup) &&
-            (_excludeGroup == null || f.Group != _excludeGroup) &&
+            (_onlyGroups == null || _onlyGroups.Contains(f.Group)) &&
+            (_excludeGroups == null || !_excludeGroups.Contains(f.Group)) &&
             (_onlyPath == null || f.Path == _onlyPath) &&
             (_excludePath == null || f.Path != _excludePath));
 

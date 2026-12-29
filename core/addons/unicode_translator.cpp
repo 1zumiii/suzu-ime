@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 
+#include "logic/input_tools.h"
 #include "logic/utf8.h"
 
 namespace suzu::addons {
@@ -36,11 +37,12 @@ public:
     void configure(pipeline::ToolHost & host) override {
         std::string pat = host.session().config().get_string("recognizer/patterns/unicode").value_or("UU");
         prefix_ = (pat.size() >= 2) ? pat[1] : 'U';
+        enabled_ = logic::tools::on(host.session().config(), logic::tools::kUnicode);
     }
 
     bool accepts(const pipeline::InputView & in) const override {
         std::string_view s = in.input;
-        return s.size() >= 3 && s[0] == prefix_ && hex_val(s[1]) >= 0 && hex_val(s[2]) >= 0;
+        return enabled_ && s.size() >= 3 && s[0] == prefix_ && hex_val(s[1]) >= 0 && hex_val(s[2]) >= 0;
     }
 
     void translate(const pipeline::InputView & in, std::vector<pipeline::Item> & out) override {
@@ -87,6 +89,7 @@ public:
 
 private:
     char prefix_ = 'U';
+    bool enabled_ = true;
 };
 
 }  // namespace

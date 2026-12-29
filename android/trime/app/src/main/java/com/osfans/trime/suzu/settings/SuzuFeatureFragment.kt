@@ -211,10 +211,12 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
             addPreference(typoSwitch)
             addFeatures(Feature.FixHint, Feature.CursorSwap)
         }
+        inputTools = InputTools(ctx).also { it.addTo(this) }
     }
 
     private lateinit var singleChar: SwitchPreferenceCompat
     private var shuangpin: ShuangpinPrefs? = null
+    private var inputTools: InputTools? = null
 
     private fun updateSingleChar(value: Boolean? = null) {
         val option = "search_single_char"
@@ -268,6 +270,7 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
         if (inputPage) {
             updateSingleChar()
             shuangpin?.render()
+            inputTools?.refresh()
         }
         handler.post(tick)
     }

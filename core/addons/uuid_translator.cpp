@@ -7,6 +7,8 @@
 #include <string>
 #include <string_view>
 
+#include "logic/input_tools.h"
+
 namespace suzu::addons {
 namespace {
 
@@ -18,7 +20,8 @@ public:
     const char * name() const override { return "uuid"; }
 
     void configure(pipeline::ToolHost & host) override {
-        kw_ = host.session().config().get_string(ns_).value_or("uuid");
+        const auto & cfg = host.session().config();
+        kw_ = logic::tools::on(cfg, logic::tools::kUuid) ? cfg.get_string(ns_).value_or("uuid") : std::string();
     }
 
     bool accepts(const pipeline::InputView & in) const override {

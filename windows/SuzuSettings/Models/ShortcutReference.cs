@@ -3,11 +3,13 @@ namespace SuzuSettings.Models;
 public sealed record ShortcutRef(string Label, string Keys, string Help)
 {
     public bool HasHelp => Help.Length > 0;
+    public IReadOnlyList<string> KeyTokens =>
+        Keys.Split("  ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 }
 
 public sealed record ShortcutRefGroup(string Title, IReadOnlyList<ShortcutRef> Items);
 
-/// <summary>“快捷键”页下半部分的只读说明，内容与 macOS 设置应用的 ShortcutsView 相同，按键写成 Windows 的叫法。</summary>
+/// <summary>“快捷键”页下半部分的只读说明，内容与 macOS 设置应用的 ShortcutsView 相同，按键写成 Windows 的叫法。输入工具有开关，来自核心字段表，不在这里。</summary>
 public static class ShortcutReference
 {
     public static IReadOnlyList<ShortcutRefGroup> Groups { get; } = new[]
@@ -31,20 +33,6 @@ public static class ShortcutReference
         new ShortcutRefGroup("开关", new[]
         {
             new ShortcutRef("方案菜单", "F4", "切换中英、全半角、简繁等。另一个快捷键可在上方修改。"),
-        }),
-        new ShortcutRefGroup("输入工具", new[]
-        {
-            new ShortcutRef("日期与时间", "rq  sj  xq  dt  ts",
-                "日期、时间、星期、ISO 8601 时间、时间戳。rqzh 为中文日期，rqen 为英文日期，这两个和同拼音的词一起排。"),
-            new ShortcutRef("农历", "nl", "今天的农历。和同拼音的词一起排，可能要翻页。"),
-            new ShortcutRef("公历转农历", "N20261207", "N 后接 8 位日期。"),
-            new ShortcutRef("计算器", "cC1+2*3", "cC 后接算式。"),
-            new ShortcutRef("金额大写", "R1234.5", "R 后接数字，给出数字与金额的大小写。"),
-            new ShortcutRef("Unicode", "U62fc", "U 后接十六进制码位。"),
-            new ShortcutRef("UUID", "uuid", ""),
-            new ShortcutRef("符号", "v1  vjt", "v 后接数字或拼音缩写，例如 vjt 是箭头。"),
-            new ShortcutRef("部件拆字", "uUmumu", "uU 后接各部件的拼音，例如 uUmumu 的候选里有“林”和“相”。"),
-            new ShortcutRef("部件辅码", "lin`m", "拼音后加 ` 和部件拼音的首字母，筛出含这个部件的字。"),
         }),
     };
 }

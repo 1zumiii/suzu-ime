@@ -158,6 +158,11 @@ public:
     void set_scorer(std::shared_ptr<PathScorer> s) { scorer_ = std::move(s); }   // 下一次查询起生效
     const WordIndex & lexicon() const { return *lex_; }
     const Options & options() const { return opt_; }
+    // 换识别规则与辅码键（设置里开关了输入工具），下一次按键起生效
+    void set_rules(Recognizer r, char aux_key) {
+        opt_.recognizer = std::move(r);
+        opt_.aux_key = aux_key;
+    }
 
     static bool letters(const WordKey & key);    // 照着字母原样打出来的一段：编码是“/”加这些字母
     // 宿主回执。重复或不认识的提交号忽略，返回 false。有会话时走 Session::receipt

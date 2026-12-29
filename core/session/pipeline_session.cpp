@@ -302,6 +302,8 @@ struct PipelineSession::Impl final : input::Extension {
         tools_ver = ver;
         overlay.over = std::make_unique<logic::OverlayConfigReader>(*env.config, sh.overrides.snapshot());
         read_hotkeys();
+        ToolRules rules = read_tool_rules(overlay);
+        core.set_rules(std::move(rules.recognizer), rules.aux_key);
         try {
             tools.reconfigure(tools_host, ++tools_gen);
             for (auto & p : procs) p->configure(tools_host);

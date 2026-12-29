@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "addons/addon_util.h"
+#include "logic/input_tools.h"
 #include "session/pipeline_session.h"
 #include "session/tool_name.h"
 
@@ -72,6 +73,23 @@ void read_bindings(const logic::ConfigReader & cfg, input::Options & o) {
 
 }  // namespace
 
+// 关掉的工具连识别规则一起去掉：否则 U62fc 仍被当作一整段编码，既没有候选，数字也不能选词
+ToolRules read_tool_rules(const logic::ConfigReader & cfg) {
+    ToolRules r;
+    for (const auto & tag : cfg.get_keys("recognizer/patterns")) {
+        const char * tool = logic::tools::of_rule(tag);
+        if (tool && !logic::tools::on(cfg, tool)) continue;
+        if (auto p = cfg.get_string("recognizer/patterns/" + tag)) r.recognizer.add(tag, *p);
+    }
+    if (!logic::tools::on(cfg, logic::tools::kPartsFilter)) return r;
+    for (const auto & f : cfg.get_list("engine/filters"))
+        if (auto name = tool_name(f, "filter"); name && name->compare(0, 6, "search") == 0) {
+            const std::string key = cfg.get_string("key_binder/search").value_or("`");
+            r.aux_key = key.size() == 1 ? key[0] : 0;
+        }
+    return r;
+}
+
 input::Options read_options(const logic::ConfigReader & cfg, std::shared_ptr<const Tables> tables, const logic::ConfigReader * base) {
     input::Options o;
     o.search.sentences = 8;                  // 给重排的整句；显示几条由 sentence_keep 决定
@@ -84,13 +102,9 @@ input::Options read_options(const logic::ConfigReader & cfg, std::shared_ptr<con
     o.punct.half = read_punct(cfg, "punctuator/half_shape");
     o.punct.full = read_punct(cfg, "punctuator/full_shape");
     o.punct.digit_separators = cfg.get_string("punctuator/digit_separators").value_or("");
-    for (const auto & tag : cfg.get_keys("recognizer/patterns"))
-        if (auto p = cfg.get_string("recognizer/patterns/" + tag)) o.recognizer.add(tag, *p);
-    for (const auto & f : cfg.get_list("engine/filters"))
-        if (auto name = tool_name(f, "filter"); name && name->compare(0, 6, "search") == 0) {
-            const std::string key = cfg.get_string("key_binder/search").value_or("`");
-            o.aux_key = key.size() == 1 ? key[0] : 0;
-        }
+    ToolRules rules = read_tool_rules(cfg);
+    o.recognizer = std::move(rules.recognizer);
+    o.aux_key = rules.aux_key;
     if (tables) o.latin = [t = tables](const std::string & code, uint32_t from, bool lower) { return t->latin(code, from, lower); };
     if (tables) o.extras = [t = std::move(tables)](const std::string & code, const std::string & tag) { return t->extras(code, tag); };
     return o;

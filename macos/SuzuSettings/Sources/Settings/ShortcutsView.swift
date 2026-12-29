@@ -122,18 +122,6 @@ private let readonlyShortcutGroups: [ShortcutGroup] = [
         ShortcutItem(label: String(localized: "取消输入"), keys: ["Esc"], help: ""),
         ShortcutItem(label: String(localized: "撤销刚学的词"), keys: ["退格"], help: String(localized: "上屏后马上按，这次上屏不计入用户词库。")),
     ]),
-    ShortcutGroup(title: String(localized: "输入工具"), items: [
-        ShortcutItem(label: String(localized: "日期与时间"), keys: ["rq", "sj", "xq", "dt", "ts"], help: String(localized: "日期、时间、星期、ISO 8601 时间、时间戳。rqzh 为中文日期，rqen 为英文日期，这两个和同拼音的词一起排。")),
-        ShortcutItem(label: String(localized: "农历"), keys: ["nl"], help: String(localized: "今天的农历。和同拼音的词一起排，可能要翻页。")),
-        ShortcutItem(label: String(localized: "公历转农历"), keys: ["N20261207"], help: String(localized: "N 后接 8 位日期。")),
-        ShortcutItem(label: String(localized: "计算器"), keys: ["cC1+2*3"], help: String(localized: "cC 后接算式。")),
-        ShortcutItem(label: String(localized: "金额大写"), keys: ["R1234.5"], help: String(localized: "R 后接数字，给出数字与金额的大小写。")),
-        ShortcutItem(label: String(localized: "Unicode"), keys: ["U62fc"], help: String(localized: "U 后接十六进制码位。")),
-        ShortcutItem(label: String(localized: "UUID"), keys: ["uuid"], help: ""),
-        ShortcutItem(label: String(localized: "符号"), keys: ["v1", "vjt"], help: String(localized: "v 后接数字或拼音缩写，例如 vjt 是箭头。")),
-        ShortcutItem(label: String(localized: "部件拆字"), keys: ["uUmumu"], help: String(localized: "uU 后接各部件的拼音，例如 uUmumu 的候选里有“林”和“相”。")),
-        ShortcutItem(label: String(localized: "部件辅码"), keys: ["lin`m"], help: String(localized: "拼音后加 ` 和部件拼音的首字母，筛出含这个部件的字。")),
-    ]),
 ]
 
 @MainActor
@@ -212,7 +200,7 @@ struct ShortcutsView: View {
 
     var body: some View {
         SettingsForm {
-            if let notice = recorder.hintText ?? store.shortcutErrorText {
+            if let notice = recorder.hintText ?? store.shortcutErrorText ?? store.featureErrorText {
                 Section {
                     Label(notice, systemImage: "exclamationmark.triangle")
                         .font(.callout)
@@ -261,6 +249,17 @@ struct ShortcutsView: View {
                     if let footer = group.footer { Text(footer) }
                 }
             }
+
+            let tools = store.fields.filter { $0.group == SettingField.toolsGroup }
+            if !tools.isEmpty {
+                Section {
+                    ForEach(tools) { field in
+                        ToolRow(field: field, store: store)
+                    }
+                } header: {
+                    Text("输入工具")
+                }
+            }
         }
         .onDisappear {
             recorder.stop()
@@ -286,6 +285,85 @@ private struct ShortcutRow: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// 输入工具：触发词键帽紧跟标题，右侧用状态胶囊切换开关
+private struct ToolRow: View {
+    let field: SettingField
+    @ObservedObject var store: SettingsStore
+
+    var body: some View {
+        let on = store.value(for: field).boolValue
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(field.label)
+                    if let keys = field.keys, !keys.isEmpty {
+                        HStack(spacing: 4) {
+                            ForEach(keys, id: \.self) { KeyCap(text: $0) }
+                        }
+                    }
+                }
+                if !field.help.isEmpty {
+                    Text(field.help)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .opacity(on ? 1 : 0.5)
+            .animation(.easeInOut(duration: 0.15), value: on)
+
+            Spacer(minLength: 8)
+
+            ToolStatusPill(isOn: on, label: field.label) {
+                store.setBool(field, !on)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct ToolStatusPill: View {
+    let isOn: Bool
+    let label: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(isOn ? SyzygyTheme.accent : Color.secondary.opacity(0.45))
+                    .frame(width: 6, height: 6)
+                Text(isOn ? String(localized: "已启用") : String(localized: "已关闭"))
+                    .font(.caption.weight(.medium))
+            }
+            .foregroundStyle(isOn ? SyzygyTheme.accent : .secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .frame(minWidth: 74)
+            .background(
+                (isOn ? SyzygyTheme.accent : Color.secondary)
+                    .opacity(isOn ? (isHovered ? 0.22 : 0.14) : (isHovered ? 0.14 : 0.08)),
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(
+                        (isOn ? SyzygyTheme.accent : Color.secondary)
+                            .opacity(isOn ? (isHovered ? 0.40 : 0.26) : (isHovered ? 0.28 : 0.18)),
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .animation(.easeInOut(duration: 0.15), value: isOn)
+        .accessibilityLabel(label)
+        .accessibilityValue(isOn ? String(localized: "已启用") : String(localized: "已关闭"))
     }
 }
 

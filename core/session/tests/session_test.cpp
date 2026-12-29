@@ -541,6 +541,38 @@ void test_lunar() {
     for (const char * bad : {"20260229", "20261301", "19001231", "21010101", "2026122", "2026122x"}) CHECK(!session::lunar_info(bad));
 }
 
+void test_tool_switches() {   // 设置里关掉输入工具：识别规则一起停，字母和数字恢复原来的作用；改了立即生效
+    const auto cfg = [](const std::string & more) {
+        return session::FlatConfig::parse("recognizer/patterns/radical_lookup=^uU[a-z]+$\nrecognizer/patterns/unicode=^U[a-f0-9]+\n"
+                                          "recognizer/patterns/email=^[a-z]+@.*$\nengine/filters/@0=suzu_native_slot@filter:search@parts\n" + more);
+    };
+    auto r = session::read_tool_rules(cfg(""));
+    CHECK(r.recognizer.match("uUmumu") == "radical_lookup" && r.recognizer.match("U62fc") == "unicode" && r.aux_key == '`');
+    r = session::read_tool_rules(cfg("suzu_tools/parts=false\nsuzu_tools/unicode=false\nsuzu_tools/parts_filter=false\n"));
+    CHECK(r.recognizer.match("uUmumu").empty() && r.recognizer.match("U62fc").empty() && r.aux_key == 0);
+    CHECK(r.recognizer.match("ni@hao") == "email");            // 网址、邮箱不归工具管
+
+    TableFixture f("tool_switches");
+    auto s = f.make();
+    const auto set = [&](const std::string & lines) {
+        std::ofstream(f.env.user_dir + "/suzu_settings.yaml") << "patch:\n" << lines;
+        logic::RuntimeOverrides::notify_changed();
+        s.key(input::kEscape, 0);
+    };
+    CHECK(has(type(s, "vjt"), "↑"));
+    set("  \"suzu_tools/symbols\": false\n  \"suzu_tools/date\": false\n");
+    CHECK(!has(type(s, "vjt"), "↑"));
+    s.key(input::kEscape, 0);
+    for (const auto & c : type(s, "rq").view.candidates) CHECK(c.compare(0, 2, "20") != 0);
+    set("  \"suzu_tools/parts_filter\": false\n");
+    CHECK(has(type(s, "vjt"), "↑"));
+    s.key(input::kEscape, 0);
+    CHECK(f.core->options().aux_key == 0);
+    set("  \"suzu_tools/parts_filter\": true\n");
+    type(s, "ni");
+    CHECK(f.core->options().aux_key == '`');
+}
+
 void test_formula() {
     TableFixture f("formula");
     put(fs::u8path(f.env.user_dir) / "suzu_variants.yaml", "version: 1\nsets: {}\nrules:\n  - id: x\n    form: \"共识共识\"\n    spelling: \"gong shi gong shi\"\n");
@@ -579,6 +611,7 @@ int main(int argc, char ** argv) {
     test_shuangpin_tables();
     test_latin();
     test_lunar();
+    test_tool_switches();
     test_formula();
     std::printf("%d 项失败\n", g_failed);
     return g_failed ? 1 : 0;

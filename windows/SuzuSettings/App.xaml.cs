@@ -127,8 +127,8 @@ public partial class App : Application
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
-    // input-core 设置表（settings.cpp）里快捷键字段的分组名
-    private const string ShortcutsGroup = "快捷键";
+    // input-core 设置表（settings_fields.h）里放在“快捷键”页的分组
+    private static readonly string[] ShortcutsGroups = { "快捷键", "输入工具" };
 
     private static ModelsViewModel WatchSyzygy(ModelsViewModel models)
     {
@@ -179,7 +179,7 @@ public partial class App : Application
                 "features",
                 "输入功能",
                 "",
-                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, excludeGroup: ShortcutsGroup, snapshots: snapshots,
+                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, excludeGroups: ShortcutsGroups, snapshots: snapshots,
                     excludePath: PersonalWordsViewModel.SwitchPath)
                 {
                     English = new InputPrefs(),
@@ -188,7 +188,7 @@ public partial class App : Application
                 "shortcuts",
                 "快捷键",
                 "改动几秒后生效。",
-                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, onlyGroup: ShortcutsGroup, snapshots: snapshots)
+                new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, onlyGroups: ShortcutsGroups, snapshots: snapshots)
                 {
                     ReferenceGroups = Models.ShortcutReference.Groups,
                 }),

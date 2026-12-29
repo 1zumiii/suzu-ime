@@ -9,6 +9,7 @@ namespace SuzuSettings.Views;
 public sealed class SettingFieldTemplateSelector : DataTemplateSelector
 {
     public DataTemplate? BoolTemplate { get; set; }
+    public DataTemplate? ToolTemplate { get; set; }
     public DataTemplate? NumberTemplate { get; set; }
     public DataTemplate? KeyTemplate { get; set; }
     public DataTemplate? ChoiceTemplate { get; set; }
@@ -16,6 +17,7 @@ public sealed class SettingFieldTemplateSelector : DataTemplateSelector
 
     protected override DataTemplate? SelectTemplateCore(object item) => item switch
     {
+        BoolFieldViewModel b when b.HasKeys && ToolTemplate != null => ToolTemplate,
         BoolFieldViewModel => BoolTemplate,
         NumberFieldViewModel => NumberTemplate,
         KeyFieldViewModel => KeyTemplate,

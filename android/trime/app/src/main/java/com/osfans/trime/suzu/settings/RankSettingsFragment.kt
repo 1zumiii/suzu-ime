@@ -94,6 +94,8 @@ object RankSettings {
         val options: List<String> = emptyList(),
         val optionHelp: List<String> = emptyList(),
         val device: Boolean = false,
+        /** 输入工具的触发词示例 */
+        val keys: List<String> = emptyList(),
     )
 
     enum class Type { Bool, Int, Float }
@@ -152,6 +154,7 @@ object RankSettings {
                     options = list("options"),
                     optionHelp = list("option_help"),
                     device = o["device"]?.jsonPrimitive?.booleanOrNull == true,
+                    keys = list("keys"),
                 )
             }
         }
@@ -280,7 +283,7 @@ class RankSettingsFragment : PaddingPreferenceFragment() {
             val shown = RankSettings.Field.entries.map { it.path }.toSet()
             // 拼音方式与“双拼显示按键字母”放在“输入功能”页最上面（ShuangpinPrefs），这里不再列出
             val pinyin = setOf(ShuangpinPrefs.KEY, ShuangpinPrefs.KEY_RAW)
-            RankSettings.fields.filter { it.key !in shown && !it.device && it.key !in pinyin }.groupBy { it.group }.forEach { (group, infos) ->
+            RankSettings.fields.filter { it.key !in shown && !it.device && it.key !in pinyin && it.group != InputTools.GROUP }.groupBy { it.group }.forEach { (group, infos) ->
                 addCategory(group) { infos.forEach { addPreference(extra(it)) } }
             }
         }

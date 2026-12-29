@@ -37,7 +37,12 @@ TCASE("date_translator 固定时刻各类格式与跨年") {
     out.clear();
     tr->translate(t::Input("sj").view(), out);
     CHECK_EQ(t::join(t::texts(out)), std::string("08:05,08:05:09,早上 08:05,08:05 AM"));
-    CHECK(!out.empty() && !out[0].cand.after_first);
+    for (const auto & it : out) CHECK(it.cand.after_first);   // 与“手机、世界”同码
+
+    out.clear();
+    tr->translate(t::Input("ts").view(), out);
+    CHECK_EQ(t::join(t::texts(out)), std::to_string(static_cast<long long>(t1)));
+    CHECK(!out.empty() && out[0].cand.after_first);   // 与“同时、提升”同码
 
     out.clear();
     tr->translate(t::Input("xq").view(), out);
@@ -51,6 +56,7 @@ TCASE("date_translator 固定时刻各类格式与跨年") {
     out.clear();
     tr->translate(t::Input("rqen").view(), out);
     CHECK_EQ(t::join(t::texts(out)), std::string("5 January 2026,January 5, 2026"));
+    CHECK(!out.empty() && !out[0].cand.after_first);
 
     // 2025-12-31 23:59:59 跨年前夜 + 中文日期 12月31日
     std::time_t t2 = make_local_time(2025, 12, 31, 23, 59, 59);
@@ -59,6 +65,30 @@ TCASE("date_translator 固定时刻各类格式与跨年") {
     out.clear();
     tr2->translate(t::Input("rqzh").view(), out);
     CHECK_EQ(out[0].cand.text, std::string("二〇二五年十二月三十一日"));
+}
+
+TCASE("date_translator 可以关闭，双拼的全词触发词仍在首位") {
+    t::FakeToolHost h;
+    std::time_t t1 = make_local_time(2026, 1, 5, 8, 5, 9);
+    auto tr = suzu::addons::make_date_translator("date_translator", [t1]() { return t1; });
+    h.s.cfg.v["date_translator/timestamp"] = "timestamp";
+    tr->configure(h);
+    std::vector<t::Item> out;
+    tr->translate(t::Input("timestamp").view(), out);
+    CHECK(out.size() == 1 && !out[0].cand.after_first);
+
+    h.s.cfg.v["suzu_tools/date"] = "false";   // 设置热更新会重新调用 configure
+    tr->configure(h);
+    out.clear();
+    for (const char * k : {"rq", "sj", "xq", "dt", "timestamp", "rqzh", "rqen"}) {
+        CHECK(!tr->accepts(t::Input(k).view()));
+        tr->translate(t::Input(k).view(), out);
+    }
+    CHECK(out.empty());
+
+    h.s.cfg.v["suzu_tools/date"] = "true";
+    tr->configure(h);
+    CHECK(tr->accepts(t::Input("rq").view()));
 }
 
 TCASE("uuid 生成标准 v4 格式") {
@@ -118,4 +148,22 @@ TCASE("unicode 码位转换与扩展及超限") {
     tr->translate(t::Input("U110000").view(), out);
     CHECK_EQ(out.size(), 1u);
     CHECK_EQ(out[0].cand.text, std::string("数值超限！"));
+}
+
+TCASE("输入工具逐个关闭，互不影响") {
+    struct Tool { const char * name; const char * key; const char * input; };
+    const Tool all[] = {{"date_translator", "suzu_tools/date", "rq"}, {"lunar", "suzu_tools/lunar", "nl"},
+                        {"lunar", "suzu_tools/to_lunar", "N20261207"}, {"uuid", "suzu_tools/uuid", "uuid"},
+                        {"unicode", "suzu_tools/unicode", "U62fc"}, {"number_translator", "suzu_tools/amount", "R12"},
+                        {"calc_translator", "suzu_tools/calculator", "cC1+2"}};
+    for (const Tool & off : all) {
+        t::FakeToolHost h;
+        h.s.cfg.v["lunar"] = "nl";
+        h.s.cfg.v[off.key] = "false";
+        for (const Tool & x : all) {
+            auto tr = suzu::addons::make_translator(x.name);
+            tr->configure(h);
+            CHECK_EQ(tr->accepts(t::Input(x.input).view()), std::string(x.key) != off.key);
+        }
+    }
 }

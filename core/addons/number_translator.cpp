@@ -5,6 +5,8 @@
 #include <string_view>
 #include <vector>
 
+#include "logic/input_tools.h"
+
 namespace suzu::addons {
 namespace {
 
@@ -141,6 +143,7 @@ public:
     void configure(pipeline::ToolHost & host) override {
         std::string pat = host.session().config().get_string("recognizer/patterns/number").value_or("^R[0-9]+[.]?[0-9]*");
         prefix_ = (pat.size() >= 2) ? pat[1] : 'R';
+        if (!logic::tools::on(host.session().config(), logic::tools::kAmount)) prefix_ = 0;
     }
 
     bool accepts(const pipeline::InputView & in) const override {

@@ -99,5 +99,25 @@ public static class UiConverters
     public static Brush MessageForeground(bool error) =>
         Resource(error ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
 
+    /// <summary>输入工具状态胶囊文字与配色，与快捷键胶囊保持同一视觉语言。</summary>
+    public static string ToolStatusText(bool on) => on ? "已启用" : "已关闭";
+    public static double ToolContentOpacity(bool on) => on ? 1.0 : 0.5;
+    public static Brush ToolStatusBackground(bool on) =>
+        Resource(on ? "WorkshopPurpleSoftBrush" : "WorkshopNeutralChipBrush");
+    public static Brush ToolStatusBorder(bool on) =>
+        Resource(on ? "WorkshopPurpleStrongBrush" : "CardStrokeColorDefaultBrush");
+    public static Brush ToolStatusForeground(bool on) =>
+        Resource(on ? "WorkshopPurpleBrush" : "TextFillColorSecondaryBrush");
+    public static Brush ToolStatusDotBrush(bool on) =>
+        Resource(on ? "WorkshopPurpleBrush" : "TextFillColorTertiaryBrush");
+
+    /// <summary>快捷键录制胶囊：平时微底主题色，录制中强调色高亮。</summary>
+    public static Brush KeyButtonBackground(bool recording) =>
+        Resource(recording ? "PleromaModeSelectedBrush" : "WorkshopPurpleSoftBrush");
+    public static Brush KeyButtonForeground(bool recording) =>
+        Resource(recording ? "PleromaModeSelectedTextBrush" : "WorkshopPurpleBrush");
+    public static Brush KeyButtonBorder(bool recording) =>
+        Resource(recording ? "PleromaModeSelectedBrush" : "WorkshopPurpleStrongBrush");
+
     private static Brush Resource(string key) => SuzuSettings.Services.ThemeBrushes.Get(key);
 }

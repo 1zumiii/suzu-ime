@@ -285,6 +285,7 @@ public class ShortcutsPageFilterTests
             {
                 new("候选", "a", "bool", 0, 1, 1, "A", "", true),
                 new("快捷键", "key_binder/drop_cand", "key", 0, 0, 0, "删词", "", true, DefaultText: "Control+d"),
+                new("输入工具", "suzu_tools/date", "bool", 0, 1, 1, "日期与时间", "", true, Default: 1, Keys: new[] { "rq", "sj" }),
                 new("AI", "c", "int", 0, 5, 1, "C", "", false),
             }, new Dictionary<string, JsonElement>()),
         };
@@ -292,19 +293,22 @@ public class ShortcutsPageFilterTests
         var busy = new CountingBusy();
         var status = new FakeStatusSource();
 
-        var features = new DynamicSettingsViewModel(service, feedback, busy, status, safeOnly: true, excludeGroup: "快捷键");
+        var features = new DynamicSettingsViewModel(service, feedback, busy, status, safeOnly: true, excludeGroups: new[] { "快捷键", "输入工具" });
         await features.ActivateAsync(CancellationToken.None);
         Assert.Equal(new[] { "a" }, features.Fields.Select(f => f.Path));
         Assert.False(features.HasReference);
 
-        var shortcuts = new DynamicSettingsViewModel(service, feedback, busy, status, safeOnly: true, onlyGroup: "快捷键")
+        var shortcuts = new DynamicSettingsViewModel(service, feedback, busy, status, safeOnly: true, onlyGroups: new[] { "快捷键", "输入工具" })
         {
             ReferenceGroups = ShortcutReference.Groups,
         };
         await shortcuts.ActivateAsync(CancellationToken.None);
-        Assert.IsType<KeyFieldViewModel>(Assert.Single(shortcuts.Fields));
+        Assert.Equal(2, shortcuts.Fields.Count);
+        Assert.IsType<KeyFieldViewModel>(shortcuts.Fields[0]);
+        Assert.Equal("rq  sj", Assert.IsType<BoolFieldViewModel>(shortcuts.Fields[1]).Keys);
+        Assert.False(shortcuts.Fields[0].HasKeys);
         Assert.True(shortcuts.HasReference);
-        Assert.Equal(4, shortcuts.ReferenceGroups.Count);
+        Assert.Equal(3, shortcuts.ReferenceGroups.Count);
     }
 }
 

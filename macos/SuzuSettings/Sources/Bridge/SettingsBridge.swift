@@ -71,6 +71,8 @@ struct SettingField: Identifiable, Decodable {
     let options: [String]?
     /// 各选项的说明，设置页按当前选项显示
     let optionHelp: [String]?
+    /// 输入工具的触发词示例
+    let keys: [String]?
     /// 跟设备走的字段：设置备份与设备同步不带
     let device: Bool?
 
@@ -84,6 +86,8 @@ struct SettingField: Identifiable, Decodable {
     static let mixedAmbiguousKey = "llm_rerank/mixed_ambiguous"
     /// 混输模式“大小写”的下标；增强英文识别只在这一档生效
     static let mixedModeBoth = 2
+    /// 输入工具的开关列在“快捷键与工具”页，不在“输入功能”页
+    static let toolsGroup = "输入工具"
     var isFuzzyPair: Bool { key.hasPrefix("suzu_fuzzy/") }
     var helpText: String { help }
 
@@ -94,7 +98,7 @@ struct SettingField: Identifiable, Decodable {
     enum CodingKeys: String, CodingKey {
         case key, group, type, label, help
         case defaultValue = "default"
-        case min, max, step, safe, options, device
+        case min, max, step, safe, options, device, keys
         case optionHelp = "option_help"
     }
 }

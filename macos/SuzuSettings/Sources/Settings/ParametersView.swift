@@ -124,7 +124,7 @@ struct InputFeaturesView: View {
                 Section { Text(error).foregroundStyle(.red) }
             }
             CandidateWindowSection(userDataDir: store.userDataDir)
-            ForEach(store.safeGroupedFields, id: \.group) { section in
+            ForEach(store.safeGroupedFields.filter { $0.group != SettingField.toolsGroup }, id: \.group) { section in
                 let pairs = section.items.filter(\.isFuzzyPair)
                 // “双拼显示按键字母”只对双拼有用：选了双拼方案才列出
                 let shuangpin = section.items.first { $0.key == SettingField.shuangpinKey }

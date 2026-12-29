@@ -7,6 +7,8 @@
 #include <string_view>
 #include <vector>
 
+#include "logic/input_tools.h"
+
 namespace suzu::addons {
 namespace {
 
@@ -61,13 +63,15 @@ public:
         g2l_prefix_ = (g2l.size() >= 2) ? g2l[1] : 'N';
         std::string tpl = cfg.get_string(ns_ + "_template").value_or("{干支年}{生肖}年{俗称农历月}{农历日}");
         parse_template(tpl);
+        today_on_ = logic::tools::on(cfg, logic::tools::kLunar);
+        convert_on_ = logic::tools::on(cfg, logic::tools::kToLunar);
     }
 
     bool accepts(const pipeline::InputView & in) const override {
         std::string_view s = in.input;
         if (s.empty()) return false;
-        if (!call_prefix_.empty() && s == call_prefix_) return true;
-        if (s.size() >= 2 && s.size() <= 9 && s[0] == g2l_prefix_) {
+        if (!call_prefix_.empty() && s == call_prefix_) return today_on_;
+        if (convert_on_ && s.size() >= 2 && s.size() <= 9 && s[0] == g2l_prefix_) {
             for (size_t i = 1; i < s.size(); ++i) {
                 if (s[i] < '0' || s[i] > '9') return false;
             }
@@ -205,6 +209,7 @@ private:
     logic::SessionHost * session_ = nullptr;
     std::string call_prefix_ = "lunar";
     char g2l_prefix_ = 'N';
+    bool today_on_ = true, convert_on_ = true;
     std::vector<TemplatePart> template_parts_;
 };
 
