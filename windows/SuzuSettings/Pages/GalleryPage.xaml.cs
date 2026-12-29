@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
+using SuzuSettings.Models;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
 using SuzuSettings.Views;
@@ -100,7 +101,7 @@ public sealed partial class GalleryPage : Page
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             ViewModel.CardsPrepared -= OnCardsPrepared;
         }
-        GalleryMiniPreview.ReleaseScenes();
+        NativePreviewRenderer.Release();
         base.OnNavigatedFrom(e);
     }
 
@@ -297,6 +298,8 @@ public sealed partial class GalleryPage : Page
 
     // ---------------------------------------------------------------- 本地卡片
 
+    private static bool HasScene(AppearanceSettings? s) => s?.Extras.Text("scene_theme").Length > 0;
+
     private UIElement BuildLocalCard(GalleryViewModel vm, GalleryThemeItem item, GalleryCatalogTheme? update, bool busy)
     {
         bool isActive = vm.IsActive(item);
@@ -306,7 +309,8 @@ public sealed partial class GalleryPage : Page
         GalleryPreviewMedia media = vm.Library?.Preview(item) ?? GalleryPreviewMedia.Empty;
         var preview = new GalleryMiniPreview();
         preview.ApplySettings(item.Settings);
-        bool isScene = preview.ShowScene(item.Settings, item.Folder, vm.UserDir, XamlRoot?.RasterizationScale ?? 1);
+        preview.ShowRendered(item.Settings, item.Folder, vm.UserDir, XamlRoot?.RasterizationScale ?? 1);
+        bool isScene = HasScene(item.Settings);
         if (prepared) preview.SetLocalImages(media.Background, media.Widget, media.FrameTop);
 
         var previewHost = new Grid();
@@ -460,7 +464,9 @@ public sealed partial class GalleryPage : Page
         bool official = theme.ClaimsOfficial;
         var preview = new GalleryMiniPreview();
         preview.ApplySettings(theme.Appearance);
-        bool isScene = theme.PreviewScene != null || preview.ShowScene(theme.Appearance, "", vm.UserDir, XamlRoot?.RasterizationScale ?? 1);
+        bool isScene = theme.PreviewScene != null || HasScene(theme.Appearance);
+        // 有封面图的等封面；没有的，本机恰好有同名场景时画得出来
+        if (isScene && theme.PreviewScene == null) preview.ShowRendered(theme.Appearance, "", vm.UserDir, XamlRoot?.RasterizationScale ?? 1);
 
         var previewHost = new Grid();
         previewHost.Children.Add(preview);

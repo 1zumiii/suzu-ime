@@ -83,16 +83,33 @@ public class AppearanceGalleryTests
     }
 
     [Fact]
-    public void Scene_card_payload_is_a_single_row()
+    public void Card_payload_is_a_single_row_without_comments()
     {
-        Assert.Null(AppearanceFormat.SceneCardJson(Parse("{}")));
-        string json = AppearanceFormat.SceneCardJson(Parse("""{"experimental_shader":"liquid_prism","layout":"vertical","show_preedit":true,"corner_radius":15}"""))!;
+        string json = AppearanceFormat.CardJson(Parse("""{"experimental_shader":"liquid_prism","layout":"vertical","show_preedit":true,"corner_radius":15}"""), dark: true);
         AppearanceSettings s = Parse(json);
         Assert.Equal("liquid_prism", s.Extras.Text("scene_theme"));
         Assert.Equal("horizontal", s.Layout);
         Assert.False(s.Extras.Flag("show_preedit"));
         Assert.False(s.ShowPagination);
         Assert.Equal(15, s.CornerRadius);
+        Assert.False(s.ShowComment);
+        Assert.Equal("light", Parse(AppearanceFormat.CardJson(Parse("""{"theme":"system"}"""), dark: false)).Theme);
+    }
+
+    [Fact]
+    public void Card_frame_centers_the_box_and_shrinks_only_for_solid_parts()
+    {
+        // 光影再大也不影响大小和位置
+        var plain = new CardFrame(400, 200, new(100, 80, 200, 40), new(100, 80, 200, 40));
+        Assert.Equal((1.0, -30.0, -25.0), plain.Place(340, 150));
+        // 装置上边伸得多，往下挪到刚好露出来
+        var tall = plain with { Solid = new(100, 10, 200, 110) };
+        Assert.Equal((1.0, -30.0, -4.0), tall.Place(340, 150));
+        // 两边放不下才缩小
+        var (scale, left, _) = (plain with { Solid = new(0, 80, 400, 40) }).Place(340, 150);
+        Assert.Equal(328 / 400.0, scale, 6);
+        Assert.Equal(6, left, 6);
+        Assert.Equal(1, CardFrame.Zoom(16));
     }
 
     [Fact]

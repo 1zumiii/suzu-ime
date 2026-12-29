@@ -11,7 +11,8 @@ public sealed record GalleryEntry(string Key, GalleryThemeItem? Local, GalleryCa
 /// <list type="bullet">
 /// <item>slots 是上一次显示的顺序，每个位置记着具体是哪一项；</item>
 /// <item>在线外观下载后、画廊外观删除后（又变回在线外观）都留在原位；</item>
-/// <item>新导入、新保存的本地外观（slots 里没有）排在最前，新出现的在线外观排在最后；</item>
+/// <item>新导入、新保存的本地外观（slots 里没有）排在最前；</item>
+/// <item>新出现的在线外观按发布时间从新到旧插进来，和本地外观的加入时间比，没写时间的排在最后；</item>
 /// <item>拖拽排序由 <see cref="ThemeLibrary.Move"/> 同步改 slots。</item>
 /// </list>
 /// </summary>
@@ -61,10 +62,14 @@ public static class GalleryOrdering
                 placed.Add(k);
             }
         }
-        foreach (GalleryCatalogTheme t in remote)
+        foreach (GalleryCatalogTheme t in remote.OrderByDescending(t => t.PublishedAt ?? DateTimeOffset.MinValue))   // 同一天的保持索引里的先后
         {
-            if (placed.Add("G:" + t.Id)) result.Add(new GalleryEntry("G:" + t.Id, null, t));
+            if (!placed.Add("G:" + t.Id)) continue;
+            int at = t.PublishedAt is { } published ? result.FindIndex(e => TimeOf(e) < published) : -1;
+            result.Insert(at < 0 ? result.Count : at, new GalleryEntry("G:" + t.Id, null, t));
         }
         return result;
     }
+
+    private static DateTimeOffset TimeOf(GalleryEntry e) => e.Local?.Meta.CreatedAt ?? e.Online?.PublishedAt ?? DateTimeOffset.MinValue;
 }

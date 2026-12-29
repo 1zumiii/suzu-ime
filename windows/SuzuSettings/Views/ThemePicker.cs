@@ -124,7 +124,7 @@ public sealed class ThemePicker : UserControl
         _built = false;
         if (_cards.Count == 0) return;
         Clear();
-        GalleryMiniPreview.ReleaseScenes();
+        NativePreviewRenderer.Release();
     }
 
     private async Task LoadAsync()
@@ -191,14 +191,14 @@ public sealed class ThemePicker : UserControl
         }
     }
 
-    /// <summary>场景要引擎出图，逐张画，不占用切页的时间。</summary>
+    /// <summary>卡片由引擎出图，逐张画，不占用切页的时间。</summary>
     private void RenderScene(int generation, int index)
     {
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             if (generation != _generation || _gallery is not { } g || index >= _cards.Count) return;
             GalleryThemeItem item = _cards[index].Item;
-            _cards[index].Preview.ShowScene(item.Settings, item.Folder, g.UserDir, XamlRoot?.RasterizationScale ?? 1.0);
+            _cards[index].Preview.ShowRendered(item.Settings, item.Folder, g.UserDir, XamlRoot?.RasterizationScale ?? 1.0);
             RenderScene(generation, index + 1);
         });
     }

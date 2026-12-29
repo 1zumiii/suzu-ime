@@ -22,9 +22,9 @@ public sealed class GalleryMiniPreview : Grid
 {
     public const double PreviewHeight = 150;
     public const double PreviewCornerRadius = 4;
-    // Windows 卡片比 Mac 高（预览 150 对 112），候选框跟着放大到 1.5 倍。以底边中点为原点缩放：
-    // 候选框底边离预览底 16×1.5=24，挂件最高处（40−8 + 候选框 ~32 + 16）×1.5≈120，顶上留 ~30
-    public const double ContentScale = 1.5;
+    // 手绘的候选字是 11，放大到和引擎画的卡片一样大
+    private const double ContentScale = CardFrame.TextSize / 11;
+    private static readonly string[] Words = { "方寸", "画廊", "输入" };   // 与在线封面图相同
     public const int BackgroundDecodeWidth = 1024;
     public const int WidgetDecodeWidth = 512;
 
@@ -41,12 +41,15 @@ public sealed class GalleryMiniPreview : Grid
         s_images[key] = image;
     }
 
-    // 场景主题由候选窗同一套引擎出图。Render() 会整页重建卡片，同一次停留期间复用；离开画廊时清掉，改过的主题文件下次重新画
-    private sealed record SceneImage(WriteableBitmap Bitmap, double Width, double Height);
+    // 本地主题由候选窗同一套引擎出图，手绘的只在引擎不可用时和未下载的皮肤上用。整页重建卡片、再次进来都复用，每个主题只留最新的一张；键里带着文件的修改时间，改过的会重新画
+    private sealed record SceneImage(WriteableBitmap Bitmap, CardFrame Frame);
     private static readonly Dictionary<string, SceneImage> s_scenes = new();
-    private const int SceneCandidates = 3;
 
     private readonly Image _sceneImage;
+    private readonly Canvas _sceneHost;   // 光影可以超出卡片，不能让布局裁掉或缩小
+    private CardFrame? _frame;
+    private string? _shown;   // 正在显示或等着显示的那张
+    private double _fontSize = CardFrame.TextSize;
     private readonly Grid _stage;
     private readonly Grid _panelAssembly;
     private readonly Border _panelClip;
@@ -211,8 +214,7 @@ public sealed class GalleryMiniPreview : Grid
         _panelAssembly = new Grid
         {
             HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 16),
+            VerticalAlignment = VerticalAlignment.Center,
         };
         _panelAssembly.Children.Add(_panelBorder);
         _panelAssembly.Children.Add(overlayCanvas);
@@ -221,7 +223,7 @@ public sealed class GalleryMiniPreview : Grid
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
-            RenderTransformOrigin = new Point(0.5, 1.0),
+            RenderTransformOrigin = new Point(0.5, 0.5),
             RenderTransform = new ScaleTransform { ScaleX = ContentScale, ScaleY = ContentScale },
         };
         _stage.Children.Add(_panelAssembly);
@@ -230,14 +232,11 @@ public sealed class GalleryMiniPreview : Grid
 
         _sceneImage = new Image
         {
-            Stretch = Stretch.Uniform,
-            Margin = new Thickness(6),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false,
-            Visibility = Visibility.Collapsed,
+            Stretch = Stretch.Fill,
         };
-        Children.Add(_sceneImage);
+        _sceneHost = new Canvas { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+        _sceneHost.Children.Add(_sceneImage);
+        Children.Add(_sceneHost);
 
         SizeChanged += (_, e) =>
         {
@@ -245,67 +244,84 @@ public sealed class GalleryMiniPreview : Grid
             {
                 Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height),
             };
+            PlaceImage();
         };
     }
 
     /// <summary>
-    /// 外观启用了场景主题时换成引擎画的图并返回 true。主题缺失或引擎不可用时保留手绘的候选框。
+    /// 换成引擎画的图，没画过的在后台画，画好再显示。场景缺失或引擎不可用时用手绘的候选框。
     /// folder 是外观存档目录，其 skins\、scenes\ 里有这套外观的图片和自制场景；旧存档没有场景，到 userDir 里找。
     /// </summary>
-    public bool ShowScene(AppearanceSettings? settings, string folder, string? userDir, double scale)
+    public async void ShowRendered(AppearanceSettings? settings, string folder, string? userDir, double scale)
     {
-        if (settings is null || AppearanceFormat.SceneCardJson(settings) is not { } json) return HideScene();
+        if (settings is null) return;
         if (scale <= 0) scale = 1;
-        uint dpi = (uint)Math.Max(96, Math.Round(96 * scale));
-        bool dark = ThemeBrushes.Current == ElementTheme.Dark;
-        string scene = settings.Extras.Text("scene_theme") + ".json";
-        long Stamp(string? dir) => string.IsNullOrEmpty(dir) ? 0 : File.GetLastWriteTimeUtc(Path.Combine(dir, "scenes", scene)).Ticks;
-        string key = $"{folder}|{Stamp(folder)}|{Stamp(userDir)}|{dpi}|{dark}|{json}";
+        double zoom = scale * CardFrame.Zoom(settings.FontSize);
+        uint dpi = (uint)Math.Round(96 * zoom);
+        string json = AppearanceFormat.CardJson(settings, ThemeBrushes.Current == ElementTheme.Dark);
+        string scene = Path.Combine("scenes", settings.Extras.Text("scene_theme") + ".json");
+        long Stamp(string? dir, string file) => string.IsNullOrEmpty(dir) ? 0 : File.GetLastWriteTimeUtc(Path.Combine(dir, file)).Ticks;
+        string key = $"{folder}|{Stamp(folder, "appearance.json")}|{Stamp(folder, scene)}|{Stamp(userDir, scene)}|{dpi}|{json}";
         if (!s_scenes.TryGetValue(key, out SceneImage? image))
         {
-            NativePreviewFrame? frame = null;
-            foreach (string? dir in new[] { folder, userDir })
+            if (_shown == null) _stage.Visibility = Visibility.Collapsed;   // 不先闪一下手绘的
+            _shown = key;
+            Services.ThemeKit.ThemeFrame? f = await NativePreviewRenderer.CardAsync(json,
+                new[] { folder, userDir }.OfType<string>().Where(d => d.Length > 0).ToList(), dpi, Words);
+            if (_shown != key) return;   // 等的时候又换了内容
+            if (f is null)
             {
-                if (string.IsNullOrEmpty(dir)) continue;
-                if (NativePreviewRenderer.TryRender(json, dir, dpi, dark, SceneCandidates, out NativePreviewFrame? f) && f is { SceneFailed: false })
-                {
-                    frame = f;
-                    break;
-                }
+                _shown = null;
+                HideScene();
+                return;
             }
-            if (frame is null) return HideScene();
-            var bitmap = new WriteableBitmap(frame.FullWidth, frame.FullHeight);
-            using (Stream stream = bitmap.PixelBuffer.AsStream()) stream.Write(frame.PbgraPixels, 0, frame.PbgraPixels.Length);
+            var bitmap = new WriteableBitmap(f.Width, f.Height);
+            using (Stream stream = bitmap.PixelBuffer.AsStream()) stream.Write(f.Pixels, 0, f.Pixels.Length);
             bitmap.Invalidate();
-            image = new SceneImage(bitmap, frame.FullWidth / scale, frame.FullHeight / scale);
+            image = new SceneImage(bitmap, FrameOf(f, scale, settings.Extras.Text("scene_theme").Length > 0));
             // 改着的主题每次保存都会换一张，旧的不留
             foreach (string old in s_scenes.Keys.Where(k => k.StartsWith(folder + "|", StringComparison.Ordinal)).ToList()) s_scenes.Remove(old);
             s_scenes[key] = image;
         }
-        ShowSceneImage(image.Bitmap, image.Width, image.Height);
-        return true;
+        _shown = key;
+        ShowImage(image.Bitmap, image.Frame);
     }
 
-    private bool HideScene()
+    /// <summary>场景报得出装置伸多远；普通皮肤的画面就是候选框加挂件、边框和阴影，超出太多的只会是阴影。</summary>
+    private static CardFrame FrameOf(Services.ThemeKit.ThemeFrame f, double scale, bool scene)
     {
-        _sceneImage.Visibility = Visibility.Collapsed;
-        _stage.Visibility = Visibility.Visible;
-        return false;
+        double x = f.X / scale, y = f.Y / scale, w = f.PanelWidth / scale, h = f.PanelHeight / scale;
+        double right = f.Width / scale - x - w, bottom = f.Height / scale - y - h;
+        double[] reach = scene ? f.Reach.Select(r => r / scale).ToArray()
+            : new[] { Math.Min(x, 60), Math.Min(y, 60), Math.Min(right, 60), Math.Min(bottom, 60) };
+        return new CardFrame(f.Width / scale, f.Height / scale, new CardRect(x, y, w, h),
+            new CardRect(x - reach[0], y - reach[1], w + reach[0] + reach[2], h + reach[1] + reach[3]));
     }
 
-    private void ShowSceneImage(ImageSource source, double width, double height)
+    private void HideScene()
+    {
+        _sceneHost.Visibility = Visibility.Collapsed;
+        _stage.Visibility = Visibility.Visible;
+    }
+
+    private void ShowImage(ImageSource source, CardFrame frame)
     {
         _sceneImage.Source = source;
-        _sceneImage.MaxWidth = width;
-        _sceneImage.MaxHeight = height;
-        _sceneImage.Visibility = Visibility.Visible;
+        _frame = frame;
+        _sceneHost.Visibility = Visibility.Visible;
         _stage.Visibility = Visibility.Collapsed;
+        PlaceImage();
     }
 
-    public static void ReleaseScenes()
+    private void PlaceImage()
     {
-        s_scenes.Clear();
-        NativePreviewRenderer.Release();
+        if (_frame is not { } frame || ActualWidth <= 0 || ActualHeight <= 0) return;
+        var (scale, left, top) = frame.Place(ActualWidth, ActualHeight);
+        double px = XamlRoot?.RasterizationScale ?? 1;   // 对齐物理像素，字才不发虚
+        _sceneImage.Width = frame.Width * scale;
+        _sceneImage.Height = frame.Height * scale;
+        Canvas.SetLeft(_sceneImage, Math.Round(left * px) / px);
+        Canvas.SetTop(_sceneImage, Math.Round(top * px) / px);
     }
 
     private void UpdateOverlayBounds()
@@ -346,6 +362,8 @@ public sealed class GalleryMiniPreview : Grid
         Dictionary<string, object> flat = settings != null
             ? AppearanceFormat.ToFlat(settings)
             : new Dictionary<string, object>();
+
+        _fontSize = settings?.FontSize ?? CardFrame.TextSize;
 
         bool dark = ThemeBrushes.Current == ElementTheme.Dark;
         AppearancePalette builtin = AppearancePalette.Builtin(dark);
@@ -458,7 +476,10 @@ public sealed class GalleryMiniPreview : Grid
             var (scene, w, h) = await LoadBytesAsync(cacheKey + "|scene", images.Scene, BackgroundDecodeWidth);
             if (scene != null && w > 0 && h > 0)
             {
-                ShowSceneImage(scene, w / 2.0, h / 2.0);
+                // 封面图是 2 倍像素，候选文字是主题自己的字号，裁到了装置的边
+                double zoom = CardFrame.Zoom(_fontSize) / 2;
+                var all = new CardRect(0, 0, w * zoom, h * zoom);
+                ShowImage(scene, new CardFrame(all.W, all.H, all, all));
                 return;
             }
         }

@@ -160,15 +160,34 @@ public static class NativePreviewRenderer
         return System.Text.Encoding.UTF8.GetString(error, 0, Math.Max(0, Array.IndexOf(error, (byte)0)));
     }
 
-    /// <summary>画一张并等它画好，用于不常换的小图。</summary>
-    public static bool TryRender(string appearanceJson, string? userDir, uint dpi, bool systemDark, int pageSize, out NativePreviewFrame? frame)
+    /// <summary>在后台画一张画廊卡片用的静止画面：候选固定为 words，取动画的第一帧。依次试各个 folders，都画不出来时给 null。</summary>
+    public static Task<ThemeKit.ThemeFrame?> CardAsync(string appearanceJson, IReadOnlyList<string> folders, uint dpi, IReadOnlyList<string> words)
     {
-        frame = Worker.Value.Run(() =>
+        if (!IsAvailable) return Task.FromResult<ThemeKit.ThemeFrame?>(null);
+        var done = new TaskCompletionSource<ThemeKit.ThemeFrame?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Worker.Value.Post(() =>
         {
-            NativeApi.Value.Highlighted?.Invoke(0);
-            return Draw(appearanceJson, userDir, dpi, systemDark, pageSize, null);
+            ThemeKit.ThemeFrame? frame = null;
+            try
+            {
+                foreach (string folder in folders)
+                {
+                    try
+                    {
+                        frame = ThemeKit.ThemeEngine.Render(appearanceJson, folder, dpi, words, 0, "", 0, restart: true);
+                        break;
+                    }
+                    catch (Exception ex) when (ex is ThemeKit.ThemeFailure or EntryPointNotFoundException or DllNotFoundException)
+                    {
+                    }
+                }
+            }
+            finally
+            {
+                done.SetResult(frame);
+            }
         });
-        return frame is not null;
+        return done.Task;
     }
 
     private static NativePreviewFrame? Draw(string appearanceJson, string? userDir, uint dpi, bool systemDark, int pageSize, byte[]? reuse)

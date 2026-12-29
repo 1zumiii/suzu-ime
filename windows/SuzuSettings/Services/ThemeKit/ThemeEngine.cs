@@ -70,6 +70,13 @@ public static class ThemeEngine
         IReadOnlyList<string> words, int selected, string preedit, double seconds, bool restart)
     {
         suzu_win_control_set_scene_draft(scene.Id, scene.Text);   // 直接给内容，不等引擎发现文件变了
+        return Render(AppearanceFormat.Serialize(look), folder, dpi, words, selected, preedit, seconds, restart);
+    }
+
+    /// <summary>同上，场景从 folder 里读，正在编辑的草稿照旧有效。</summary>
+    internal static ThemeFrame Render(string look, string folder, uint dpi,
+        IReadOnlyList<string> words, int selected, string preedit, double seconds, bool restart)
+    {
         IntPtr[] texts = words.Select(Marshal.StringToCoTaskMemUTF8).ToArray();
         IntPtr pinyin = Marshal.StringToCoTaskMemUTF8(preedit);
         GCHandle list = GCHandle.Alloc(texts, GCHandleType.Pinned);
@@ -81,7 +88,7 @@ public static class ThemeEngine
                 StructSize = (uint)Marshal.SizeOf<Sample>(), Count = texts.Length, Words = list.AddrOfPinnedObject(), Preedit = pinyin,
                 Highlighted = selected, Restart = restart ? 1 : 0, Seconds = seconds, Reach = new int[4],
             };
-            if (suzu_win_control_render_sample(AppearanceFormat.Serialize(look), folder, dpi, ref sample, ref result) != 0 || (result.Flags & 2) != 0)
+            if (suzu_win_control_render_sample(look, folder, dpi, ref sample, ref result) != 0 || (result.Flags & 2) != 0)
                 throw new ThemeFailure("这一帧画不出来");
             var pixels = new byte[result.Size];
             Marshal.Copy(result.Pixels, pixels, 0, pixels.Length);

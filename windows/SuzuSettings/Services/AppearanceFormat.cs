@@ -124,11 +124,12 @@ public static class AppearanceFormat
         return obj.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }
 
-    /// <summary>画廊卡片用的预览载荷：单行、三个候选，不带拼音行和翻页箭头。没有启用场景主题时返回 null。</summary>
-    public static string? SceneCardJson(AppearanceSettings s)
+    /// <summary>画廊卡片用的预览载荷：单行，不带拼音行、注释和翻页箭头，和在线封面图一样。跟随系统的配色按 dark 定下来。</summary>
+    public static string CardJson(AppearanceSettings s, bool dark)
     {
-        if (s.Extras.Text("scene_theme").Length == 0) return null;
         Dictionary<string, object> flat = ToFlat(s);
+        if (s.Theme == "system") flat["theme"] = dark ? "dark" : "light";
+        flat["show_comment"] = false;
         flat["layout"] = "horizontal";
         flat["show_preedit"] = false;
         flat["show_pagination"] = false;

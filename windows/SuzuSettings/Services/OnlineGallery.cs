@@ -32,7 +32,8 @@ public sealed record GalleryCatalogTheme(
     string? PreviewFrameTop,
     string? PreviewScene,
     bool Animated,
-    AppearanceSettings? Appearance)
+    AppearanceSettings? Appearance,
+    DateTimeOffset? PublishedAt = null)
 {
     /// <summary>索引声称的官方签名能用内置公钥验过（下载安装时还要核对包的实际指纹）。</summary>
     public bool ClaimsOfficial => ThemeVerification.VerifySignature(Signature, PackageDigest);
@@ -222,7 +223,9 @@ public sealed class OnlineGallery
             id, name, ThemeVerification.SanitizedAuthor(author), version, Str(t, "minAppVersion") ?? "0.0.0", tags,
             Str(t, "description") ?? "", path, packageSize, sha, Str(t, "packageDigest"), Str(t, "contentDigest"),
             Str(t, "signature"), Preview("background"), Preview("widget"), Preview("frameTop"), Preview("scene"),
-            t.TryGetProperty("animated", out JsonElement an) && an.ValueKind == JsonValueKind.True, appearance);
+            t.TryGetProperty("animated", out JsonElement an) && an.ValueKind == JsonValueKind.True, appearance,
+            DateTimeOffset.TryParse(Str(t, "publishedAt"), System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal, out DateTimeOffset published) ? published : null);
     }
 
     /// <summary>这个在线外观在本机的状态：要求更新 Suzu、没装、已装、有更新。</summary>

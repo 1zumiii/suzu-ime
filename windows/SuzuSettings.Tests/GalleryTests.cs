@@ -581,6 +581,27 @@ public sealed class GalleryTests : IDisposable
         Assert.False(deleted[2].IsLocal);
     }
 
+    [Fact]
+    public void Merge_puts_new_online_themes_in_by_date()
+    {
+        static DateTimeOffset Day(int d) => new(2026, 12, d, 0, 0, 0, TimeSpan.Zero);
+        static GalleryThemeItem At(string id, int day)
+        {
+            GalleryThemeItem item = Local(id);
+            item.Meta.CreatedAt = Day(day);
+            return item;
+        }
+        GalleryThemeItem[] locals = { At("b", 28), At("a", 20) };
+        GalleryCatalogTheme[] remote = { Remote("old") with { PublishedAt = Day(19) }, Remote("undated"), Remote("mid") with { PublishedAt = Day(26) }, Remote("new") with { PublishedAt = Day(29) } };
+        List<string> first = GalleryOrdering.Merge(Array.Empty<string>(), locals, remote).Select(e => e.Key).ToList();
+        Assert.Equal(new[] { "G:new", "L:b", "G:mid", "L:a", "G:old", "G:undated" }, first);
+
+        // 先只显示了本地的，目录后到，结果一样；之后不再动
+        List<string> local = GalleryOrdering.Merge(Array.Empty<string>(), locals, Array.Empty<GalleryCatalogTheme>()).Select(e => e.Key).ToList();
+        Assert.Equal(first, GalleryOrdering.Merge(local, locals, remote).Select(e => e.Key));
+        Assert.Equal(first, GalleryOrdering.Merge(first, locals, remote).Select(e => e.Key));
+    }
+
     // ---------------------------------------------------------------- 动图与回收
 
     [Fact]
