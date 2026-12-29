@@ -904,16 +904,16 @@ public sealed class GalleryViewModelTests : IDisposable
     }
 
     [Fact]
-    public void Bundled_default_theme_is_the_signed_cream_studio_with_an_animated_widget()
+    public void Bundled_default_theme_is_the_signed_emanation_with_its_scene()
     {
-        GalleryCatalogTheme theme = DefaultTheme.ReadEntry(Res("cream-studio.json"));
-        Assert.Equal("cream-studio", theme.Id);
-        Assert.Equal("奶油画室", theme.Name);
+        GalleryCatalogTheme theme = DefaultTheme.ReadEntry(Res("emanation.json"));
+        Assert.Equal("emanation", theme.Id);
+        Assert.Equal("流溢", theme.Name);
         Assert.True(theme.ClaimsOfficial);
-        AppearanceArchive.Contents c = AppearanceArchive.Read(Res("cream-studio.zip"));
+        AppearanceArchive.Contents c = AppearanceArchive.Read(Res("emanation.zip"));
         Assert.Equal(theme.PackageDigest, c.PackageDigest);
         Assert.True(ThemeVerification.VerifySignature(theme.Signature, c.PackageDigest));
-        Assert.True(theme.Animated);
+        Assert.Contains("scenes/emanation.json", c.PackageFiles.Keys);
     }
 
     [Fact]
@@ -922,13 +922,13 @@ public sealed class GalleryViewModelTests : IDisposable
         string user = Path.Combine(_dir, "new-user");
         Directory.CreateDirectory(user);
         GalleryViewModel vm = DefaultThemeVm(user);
-        await vm.InstallDefaultThemeIfPendingAsync(Res("cream-studio.zip"), Res("cream-studio.json"));
+        await vm.InstallDefaultThemeIfPendingAsync(Res("emanation.zip"), Res("emanation.json"));
         GalleryThemeItem item = Assert.Single(vm.Library!.Items);
-        Assert.Equal("cream-studio", item.Meta.GalleryId);
+        Assert.Equal("emanation", item.Meta.GalleryId);
         Assert.Equal(GalleryThemeSource.Gallery, item.Meta.Source);
         Assert.NotNull(item.Meta.Signature);
         Assert.True(vm.IsActive(item));
-        Assert.Contains(_service.SkinNormalizes, n => n.Role == "widget");
+        Assert.True(File.Exists(Path.Combine(item.Folder, "scenes", "emanation.json")));
     }
 
     [Fact]
@@ -939,7 +939,7 @@ public sealed class GalleryViewModelTests : IDisposable
         File.WriteAllText(Path.Combine(user, DefaultTheme.PendingMarker), "");
         File.WriteAllText(Path.Combine(user, "installation.yaml"), "");
         GalleryViewModel vm = DefaultThemeVm(user);
-        await vm.InstallDefaultThemeIfPendingAsync(Res("cream-studio.zip"), Res("cream-studio.json"));
+        await vm.InstallDefaultThemeIfPendingAsync(Res("emanation.zip"), Res("emanation.json"));
         Assert.Single(vm.Library!.Items);
     }
 
@@ -951,7 +951,7 @@ public sealed class GalleryViewModelTests : IDisposable
         Directory.CreateDirectory(old);
         File.WriteAllText(Path.Combine(old, "installation.yaml"), "");
         GalleryViewModel vm = DefaultThemeVm(old);
-        await vm.InstallDefaultThemeIfPendingAsync(Res("cream-studio.zip"), Res("cream-studio.json"));
+        await vm.InstallDefaultThemeIfPendingAsync(Res("emanation.zip"), Res("emanation.json"));
         Assert.Empty(vm.Library!.Items);
 
         // 已有外观设置：不装，并清掉标记

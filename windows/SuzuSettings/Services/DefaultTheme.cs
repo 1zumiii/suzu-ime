@@ -3,14 +3,14 @@ using System.Text;
 namespace SuzuSettings.Services;
 
 /// <summary>
-/// 新用户的默认外观：方寸画廊的“奶油画室”，外观包随设置程序内置（assets/default-theme，与 Mac DefaultTheme.swift 相同）。
+/// 新用户的默认外观：方寸画廊的“流溢”，外观包随设置程序内置（assets/default-theme，与 Mac DefaultTheme.swift 相同）。
 /// 服务启动核心前，用户目录里既没有外观设置，也没有 Rime 的 installation.yaml，说明从没用过 Suzu，留下标记。
 /// 设置程序打开时看到标记（或目录仍是全新的），按画廊下载的流程装上内置外观包并应用。
 /// 老用户的目录里早有 installation.yaml，不会被标记，外观不变。
 /// </summary>
 public static class DefaultTheme
 {
-    public const string ResourceName = "cream-studio";
+    public const string ResourceName = "emanation";
     public const string PendingMarker = ".default-theme-pending";
     private const string AppearanceFile = "suzu_appearance.json";
 

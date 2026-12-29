@@ -296,9 +296,9 @@ target_link_libraries(SuzuSettings PRIVATE suzu_input_core suzu_render_core "-fr
 set(_model_catalog "${SUZU_REPO_ROOT}/models.json")
 set(_pleroma_catalog "${SUZU_REPO_ROOT}/pleroma.json")
 set(_dict_catalog "${SUZU_REPO_ROOT}/dicts.json")
-# 新用户的默认外观（方寸画廊的奶油画室），见 assets/default-theme/README.md
-set(_default_theme_zip "${SUZU_REPO_ROOT}/assets/default-theme/cream-studio.zip")
-set(_default_theme_json "${SUZU_REPO_ROOT}/assets/default-theme/cream-studio.json")
+# 新用户的默认外观（方寸画廊的流溢），见 assets/default-theme/README.md
+set(_default_theme_zip "${SUZU_REPO_ROOT}/assets/default-theme/emanation.zip")
+set(_default_theme_json "${SUZU_REPO_ROOT}/assets/default-theme/emanation.json")
 # 主题工具的说明（SuzuSettings theme guide）。字段和操作直接用核心的 README
 set(_theme_features "${_settings_res}/theme-features.md")
 set(_theme_format "${SUZU_REPO_ROOT}/core/render/themes/README.md")

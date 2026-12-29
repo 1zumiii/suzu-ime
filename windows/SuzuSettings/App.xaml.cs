@@ -45,7 +45,7 @@ public partial class App : Application
         PopupGuard.Start(window);
         ClickWatch.Start(window, pickers.WindowHandle);
         _ = InitSyzygyThemeAsync();
-        // 新用户第一次打开设置：装上默认外观（奶油画室）
+        // 新用户第一次打开设置：装上默认外观（流溢）
         if (s_gallery != null) _ = s_gallery.InstallDefaultThemeIfPendingAsync();
 
         // 用户再次点托盘或开始菜单时，后启动的实例会把激活转到这里（见 Program）。

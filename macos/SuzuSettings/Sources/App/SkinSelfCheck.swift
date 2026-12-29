@@ -148,7 +148,8 @@ func checkDefaultTheme(in parent: URL) throws {
     try fm.createDirectory(at: themes, withIntermediateDirectories: true)
     let item = try ThemeLibraryStore.installGalleryPackage(zip, theme: theme, root: themes, existing: nil)
     guard item.meta.signature != nil, item.meta.galleryId == theme.id else { throw failure("没有官方签名") }
-    guard ThemeMotion.isAnimated(item.settings, in: item.folderURL) else { throw failure("挂件或背景不是动态的") }
+    let scene = item.settings.sceneTheme
+    guard !scene.isEmpty, fm.fileExists(atPath: item.folderURL.appendingPathComponent("scenes/\(scene).json").path) else { throw failure("没有带上场景") }
 
     // 新用户：空目录要装；输入法留了标记、核心随后写了 installation.yaml，仍要装
     let user = root.appendingPathComponent("user", isDirectory: true)

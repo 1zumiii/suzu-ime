@@ -1,12 +1,12 @@
 import Foundation
 
-/// 新用户的默认外观：方寸画廊的“奶油画室”，外观包随设置程序内置（assets/default-theme）。
+/// 新用户的默认外观：方寸画廊的“流溢”，外观包随设置程序内置（assets/default-theme）。
 /// 输入法启动时，用户目录里既没有外观设置，也没有 Rime 的 installation.yaml，说明从没用过 Suzu，留下标记。
 /// 设置程序打开时看到标记（或目录仍是全新的），按画廊下载的流程装上内置外观包并应用。
 /// 老用户的目录里早有 installation.yaml，不会被标记，外观不变。
 enum DefaultTheme {
-    /// 内置外观包与画廊索引项的资源名（cream-studio.zip、cream-studio.json）
-    static let resourceName = "cream-studio"
+    /// 内置外观包与画廊索引项的资源名（emanation.zip、emanation.json）
+    static let resourceName = "emanation"
     static let pendingMarker = ".default-theme-pending"
 
     private static func exists(_ dir: URL, _ name: String) -> Bool {
