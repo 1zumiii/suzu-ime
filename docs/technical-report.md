@@ -4,7 +4,7 @@
 
 ## 最近一次实测（2026-12-15，Android 1.8.0 / macOS 0.5.0 / Windows 0.4.0）
 
-macOS 的端到端准确率与打分延迟已于 2026-12-23 用 3.0.0 重测，其余数据仍为 2026-12-15 的结果。
+macOS 的端到端准确率于 2026-12-23 用 3.0.0 重测，macOS 与 Android 的连续打分延迟和探针内存于 2026-12-30 用 3.5.0（自研推理引擎）重测，其余数据仍为 2026-12-15 的结果。
 
 三端共用同一份推理与业务核心，全部采用新建构建目录的 Release 发布配置，接电源且无后台重负载。权重校验：PG200 `28782d8d`、PG100 `62017d0b`、Sophia `bc0ab1ea`。
 
@@ -77,22 +77,24 @@ macOS 的端到端准确率与打分延迟已于 2026-12-23 用 3.0.0 重测，�
 
 ### 三端连续打分延迟（`syzygy_probe`）
 
-使用调度层 `Engine` 对 1,293 题连续打分（两轮交替取平均，GPU 组三轮平均，单位 ms，`over40` 为超过 40 ms 的比例）：
+使用调度层 `Engine` 对 1,293 题连续打分（两轮交替取平均，macOS 与 Android 四轮，GPU 组三轮，单位 ms，`over40` 为超过 40 ms 的比例）：
 
-| 平台与设备 | 配置 | P50 | P95 | P99 | over40 | CPU 每次 |
-|---|---|---:|---:|---:|---:|---:|
-| macOS（Apple M1 Pro） | PG200 | 2.09 | 2.58 | 2.89 | 0 | 8.4 |
-| macOS（Apple M1 Pro） | PG100 | 3.66 | 4.73 | 5.42 | 0 | 15.8 |
-| macOS（Apple M1 Pro） | Syzygy（PG200 + Sophia） | 3.20 | 4.13 | 4.65 | 0 | 16.7 |
-| Android（Zenfone 10，i8mm） | PG200 | 4.06 | 6.66 | 9.00 | 0.08% | 13.5 |
-| Android（Zenfone 10，i8mm） | PG100 | 7.62 | 11.80 | 14.80 | 0.08% | 25.7 |
-| Android（Zenfone 10，i8mm） | Syzygy（PG200 + Sophia） | 7.39 | 11.75 | 14.79 | 0 | 27.3 |
-| Windows CPU（Ryzen 7 9700X） | PG200 | 1.77 | 2.41 | 2.76 | 0 | 7.0 |
-| Windows CPU（Ryzen 7 9700X） | PG100 | 4.04 | 4.99 | 5.72 | 0 | 17.2 |
-| Windows CPU（Ryzen 7 9700X） | Syzygy（PG200 + Sophia） | 3.84 | 4.77 | 5.42 | 0 | 20.4 |
-| Windows GPU（RTX 5070，Vulkan） | PG200 | 1.57 | 2.18 | 3.54 | 0 | 1.3 |
-| Windows GPU（RTX 5070，Vulkan） | PG100 | 2.58 | 3.55 | 4.84 | 0 | 3.0 |
-| Windows GPU（RTX 5070，Vulkan） | Syzygy（PG200 + Sophia） | 2.29 | 3.47 | 4.59 | 0 | 4.2 |
+| 平台与设备 | 配置 | P50 | P95 | P99 | over40 | CPU 每次 | ΔP50 | ΔP99 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| macOS（Apple M1 Pro） | PG200 | 1.73 | 2.32 | 2.71 | 0 | 7.6 | −26% | −33% |
+| macOS（Apple M1 Pro） | PG100 | 3.26 | 4.25 | 5.00 | 0 | 14.7 | −22% | −22% |
+| macOS（Apple M1 Pro） | Syzygy（PG200 + Sophia） | 2.80 | 3.65 | 4.31 | 0 | 15.0 | −21% | −21% |
+| Android（Zenfone 10，i8mm） | PG200 | 3.08 | 4.95 | 10.52 | 0 | 11.1 | −25% | −14% |
+| Android（Zenfone 10，i8mm） | PG100 | 6.19 | 11.14 | 16.26 | 0 | 22.7 | −23% | −13% |
+| Android（Zenfone 10，i8mm） | Syzygy（PG200 + Sophia） | 6.19 | 11.90 | 16.53 | 0 | 24.5 | −19% | −8% |
+| Windows CPU（Ryzen 7 9700X） | PG200 | 1.77 | 2.41 | 2.76 | 0 | 7.0 | — | — |
+| Windows CPU（Ryzen 7 9700X） | PG100 | 4.04 | 4.99 | 5.72 | 0 | 17.2 | — | — |
+| Windows CPU（Ryzen 7 9700X） | Syzygy（PG200 + Sophia） | 3.84 | 4.77 | 5.42 | 0 | 20.4 | — | — |
+| Windows GPU（RTX 5070，Vulkan） | PG200 | 1.57 | 2.18 | 3.54 | 0 | 1.3 | — | — |
+| Windows GPU（RTX 5070，Vulkan） | PG100 | 2.58 | 3.55 | 4.84 | 0 | 3.0 | — | — |
+| Windows GPU（RTX 5070，Vulkan） | Syzygy（PG200 + Sophia） | 2.29 | 3.47 | 4.59 | 0 | 4.2 | — | — |
+
+Δ 为 3.5.0 自研推理引擎相对 3.3.0（llama.cpp 后端）的变化，两版在同一设备上交替测量。Windows CPU 仍为 llama.cpp 后端的数据。
 
 上表的 GPU 数据测于 2026-12-15，使用当时的推理后端。3.4.0 改用自研推理引擎的 Vulkan 后端，尚未按此方法重测。GPU 加速仅用于 Windows，默认关闭。开启后先用 CPU 推理，后台准备显卡并测量单次解码耗时，低于 CPU 的 90% 时才切换。显卡被其他程序占满时切回 CPU，空闲后重新测量再启用。切换前后的打分结果相同。
 
@@ -133,7 +135,7 @@ Zenfone 10（骁龙 8 Gen 2，i8mm），PG200 与 PG100 交替各两轮，K = 10
 
 | 平台与口径 | PG200 | PG100 | Syzygy |
 |---|---:|---:|---:|
-| macOS 探针 `phys_footprint`（不含映射的权重与 R8 文件，跑完后） | 12 | 13 | 21 |
-| Android 探针 `RssAnon`（KV 与计算缓冲等私有内存） | 8.9 | 10.0 | 17.2 |
-| Android 探针 `RssFile`（gguf 与 R8 缓存映射页，系统可回收） | 99.4 | 185.5 | 200.8 |
+| macOS 探针 `phys_footprint`（不含映射的权重与 R8 文件，跑完后） | 17 | 18 | 26 |
+| Android 探针 `RssAnon`（KV 与计算缓冲等私有内存） | 9.0 | 11.9 | 18.3 |
+| Android 探针 `RssFile`（gguf 与 R8 缓存映射页，系统可回收） | 54.8 | 98.2 | 111.3 |
 | Android `uerab` `VmRSS`（跑完后） | 111 | 199 | — |
