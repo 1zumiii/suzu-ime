@@ -254,6 +254,8 @@ public:
                              const TypoOptions & opt, size_t * rejected = nullptr) const;
 
     // 这句里的英文都按替身打过分
+    // 英文词的中文意思与常用程度
+    const StandIns & stand_ins() const { return lex_->stand_ins_; }
     bool latin_scored(const std::string & text) const { return model_ && lex_->stand_ins_.covers_latin(text, *model_); }
 
     int word_weight(const std::string & text) const;

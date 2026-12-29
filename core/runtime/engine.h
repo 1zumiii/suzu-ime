@@ -260,6 +260,8 @@ public:
                            WaitPolicy policy = WaitPolicy::Sync, const std::string & head = {});
     // 词的词典权重（词频先验）；词典未就绪或词不在索引里返回 -1。
     int word_weight(const std::string & word) const;
+    // 英文词的中文意思，各带一个常用程度（见 StandIns::usage）；没收录时为空
+    std::vector<std::pair<std::string, double>> meanings(const std::string & word) const;
     // 同音词（见 Lexicon::homophones）；词典或词表未就绪时返回空
     std::vector<std::string> homophones(const std::string & word, size_t max) const;
     // 与 score 相同，但不回调等待观察者：后台功能（如光标换词）的请求不计入熔断统计。

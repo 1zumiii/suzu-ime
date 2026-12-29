@@ -26,7 +26,7 @@ const std::vector<UnifiedParams::Field> & UnifiedParams::fields() {
         {"alpha", &P::alpha}, {"beta", &P::beta}, {"dw_unknown", &P::dw_unknown}, {"mu", &P::mu}, {"fb", &P::fb}, {"pg", &P::pg},
         {"cg", &P::cg}, {"fp", &P::fp}, {"lam_max", &P::lam_max}, {"lam_ctx_full", &P::lam_ctx_full}, {"lam_short", &P::lam_short},
         {"top_gate", &P::top_gate}, {"short_chars", &P::short_chars}, {"short_gate", &P::short_gate}, {"nc_min_chars", &P::nc_min_chars},
-        {"stick", &P::stick}, {"qa", &P::qa}, {"ba", &P::ba}, {"bm", &P::bm}, {"bs", &P::bs}, {"pw", &P::pw}, {"bw", &P::bw}};
+        {"stick", &P::stick}, {"lk", &P::lk}, {"lc", &P::lc}, {"lu", &P::lu}, {"qa", &P::qa}, {"ba", &P::ba}, {"bm", &P::bm}, {"bs", &P::bs}, {"pw", &P::pw}, {"bw", &P::bw}};
     return f;
 }
 

@@ -14,10 +14,12 @@ class ModelBinding;
 
 class StandIns {
 public:
-    // 每行“原文<Tab>替身|替身”，# 开头为注释。可多次调用，后读的覆盖同名的
+    // 每行“原文<Tab>替身|替身[<Tab>常用程度|常用程度]”，# 开头为注释。可多次调用，后读的覆盖同名的
     bool load(const std::string & path);
     void set(const std::string & surface, std::vector<std::string> meanings);
     const std::vector<std::string> * find(const std::string & surface) const;
+    // 原文与各替身在日常文字里的频率之比（自然对数），与 find 的次序对应；没写时为 0
+    double usage(const std::string & surface, size_t i) const;
     size_t size() const { return map_.size(); }
     const std::unordered_map<std::string, std::vector<std::string>> & entries() const { return map_; }
 
@@ -30,6 +32,7 @@ public:
 
 private:
     std::unordered_map<std::string, std::vector<std::string>> map_;
+    std::unordered_map<std::string, std::vector<float>> usage_;
 };
 
 }  // namespace suzu

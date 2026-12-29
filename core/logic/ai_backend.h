@@ -140,6 +140,9 @@ public:
     }
     virtual std::optional<int> word_freq(const std::string &) { return std::nullopt; }
 
+    // 英文词的中文意思，各带一个常用程度：英文与这个意思在中文文字里的频率之比（自然对数，不大于 0 的居多）
+    virtual std::vector<std::pair<std::string, double>> meanings(const std::string &) { return {}; }
+
     virtual bool prepare(const std::string & ctx) = 0;
     virtual bool is_ready() = 0;
     virtual void touch() {}

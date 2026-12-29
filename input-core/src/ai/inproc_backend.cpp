@@ -212,6 +212,8 @@ public:
         return v;
     }
 
+    std::vector<std::pair<std::string, double>> meanings(const std::string & word) override { return engine().meanings(word); }
+
     bool prepare(const std::string & ctx) override { return engine().prepare(ctx); }
     bool is_ready() override { return engine().is_ready(); }
     int context_chars() const override { return effective_context_chars(engine().config().context_chars); }

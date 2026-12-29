@@ -33,6 +33,7 @@
 
 - 默认词库来自白霜拼音 [rime-frost](https://github.com/gaboolic/rime-frost)（GPL-3.0），随安装包分发。
 - 可选下载的词库，来源与许可证见 [dicts.json](dicts.json)。
+- `shared/en_gloss.txt` 里英文词的常用程度，由 [wordfreq](https://github.com/rspeer/wordfreq) 的中文词频数据算出（作者 Robyn Speer 等，CC BY-SA 4.0）。
 - 3.1.0 及更早版本可选下载的万象语法模型（现已不再提供）来自 [rime-wanxiang-data](https://github.com/amzxyz/rime-wanxiang-data)（作者 amzxyz，CC BY 4.0），未作修改。
 
 ## 模型

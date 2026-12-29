@@ -1,6 +1,7 @@
 #include "lexicon/stand_in.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 
@@ -16,13 +17,21 @@ bool StandIns::load(const std::string & path) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         const size_t tab = line.find('\t');
         if (line.empty() || line[0] == '#' || tab == std::string::npos || tab == 0) continue;
-        std::vector<std::string> meanings;
-        for (size_t p = tab + 1; p <= line.size();) {
-            const size_t q = std::min(line.find('|', p), line.size());
-            if (q > p) meanings.push_back(line.substr(p, q - p));
-            p = q + 1;
-        }
-        set(line.substr(0, tab), std::move(meanings));
+        const auto split = [](const std::string & s) {
+            std::vector<std::string> v;
+            for (size_t p = 0; p <= s.size();) {
+                const size_t q = std::min(s.find('|', p), s.size());
+                if (q > p) v.push_back(s.substr(p, q - p));
+                p = q + 1;
+            }
+            return v;
+        };
+        const std::string surface = line.substr(0, tab);
+        const size_t tab2 = std::min(line.find('\t', tab + 1), line.size());
+        set(surface, split(line.substr(tab + 1, tab2 - tab - 1)));
+        std::vector<float> usage;
+        if (tab2 < line.size()) for (const auto & s : split(line.substr(tab2 + 1))) usage.push_back(std::strtof(s.c_str(), nullptr));
+        usage_[surface] = std::move(usage);
     }
     return true;
 }
@@ -34,6 +43,11 @@ void StandIns::set(const std::string & surface, std::vector<std::string> meaning
 const std::vector<std::string> * StandIns::find(const std::string & surface) const {
     const auto it = map_.find(surface);
     return it == map_.end() ? nullptr : &it->second;
+}
+
+double StandIns::usage(const std::string & surface, size_t i) const {
+    const auto it = usage_.find(surface);
+    return it == usage_.end() || i >= it->second.size() ? 0 : it->second[i];
 }
 
 bool StandIns::expand(const LatticeWord & w, const ModelBinding & model, std::vector<LatticeWord> * out) const {

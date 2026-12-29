@@ -23,6 +23,7 @@ struct UnifiedParams {
     double bs = 0.5;                 // 打错字的代价在用模型时的系数
     double pw = 0.8;                 // 基础分里个人词频的那部分，在用模型时的系数
     double bw = 0.15;                // 有现成的整词时，拼凑句的基础分比最好的整词每低 1，模型分扣这么多
+    double lk = 1.0, lc = 0, lu = -14;   // 英文词的模型分 = 中文意思的模型分 + lk·常用程度 + lc；没收录意思的一律为 lu（见 latin_word.h）
     double qa = 5;                  // Rime quality 系数（ime-224 回放选定；内部参数，不进设置界面）
 
     // 按名字取、设参数（配置 llm_rerank/unified/<名字> 与测试用）；名字不认识时返回 false

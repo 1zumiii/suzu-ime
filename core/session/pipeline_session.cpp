@@ -327,12 +327,12 @@ struct PipelineSession::Impl final : input::Extension {
         k.end = c.end;
         k.src = index;
         k.exact = c.exact;
-        k.contested = c.contested;
-        k.comment = c.comment;
         using Kind = Candidate::Kind;
+        k.latin = (c.kind == Kind::Table || c.kind == Kind::UserTable) && !c.word.code.empty() && c.word.code[0] == '/' && logic::has_letter(c.text) && !logic::mixes_letters(c.text);
+        k.comment = c.comment;
         k.verbatim = c.kind == Kind::UserWord && c.word.code.find('/') != std::string::npos;
         // 自定义短语由用户指定了位置；词典里的英文词正好打完又排在最前时，不让模型造的词挤掉
-        lead_table = lead_table && !c.contested && (c.kind == Kind::Table || c.kind == Kind::UserTable);
+        lead_table = lead_table && !k.latin && (c.kind == Kind::Table || c.kind == Kind::UserTable);
         // 只看排在最前的几个，本来就排在后面的留在原处
         lead_latin = lead_latin && (c.kind == Kind::Table || c.kind == Kind::TableMore) && logic::has_letter(c.text);
         k.after_first = lead_latin && logic::yields_first(code_.size(), c.kind == Kind::Table, c.text);

@@ -38,6 +38,7 @@
 #include "logic/rerank_text.h"
 #include "logic/shuangpin.h"
 #include "logic/utf8.h"
+#include "logic/latin_word.h"
 #include "logic/yield_top.h"
 
 // 排序解释的观察点：只在 SUZU_RANK_EXPLAIN=1 的离线工具构建里编译，接收器为空时不记录。
@@ -463,6 +464,31 @@ struct RerankFilter::Impl {
         return list;
     }
 
+    // 正好打完的英文词，和拼音词用同样的特征；没打成分时当模型没有意见，跟词频排在前面的一样
+    RFeat word_feat(const Cand & c, int pos, bool scored, const std::string & context, const std::string & input,
+                    const std::vector<RFeat> & han, const UnifiedParams & p) {
+        const auto prev = sh.pairs.prev();
+        std::optional<double> s;
+        if (scored) s = latin_word_score(*llm, context, c.text, p);
+        if (scored && !s) for (const auto & x : han) if (x.f.s && (!s || *x.f.s > *s)) s = x.f.s;
+        RFeat x;
+        x.t = c.text;
+        x.ty = c.type;
+        x.o = pos;
+        x.cand = c;
+        x.f.r = pos;
+        x.f.base = c.base;
+        // 引擎已经把它排在所有拼音候选前面时（没有常用的词，都是凑字），基础分也不低于它们（check → 车城烤）
+        if (pos == 1 && x.f.base) for (const auto & h : han) if (h.f.base) x.f.base->total = std::max(x.f.base->total, h.f.base->total);
+        x.f.s = s;
+        x.f.fq = word_freq_eff(c.text);
+        x.f.pr = pp_eff(prev, c.text);
+        x.f.ch = pp_choice(prev, input, c.text);
+        if (st.rank_hints.valid && st.rank_hints.input == input && st.rank_hints.rec.count(c.text)) x.f.rec = 1;
+        for (const auto & h : han) x.f.stk = x.f.stk || h.f.stk;   // 沿用上一键的首选只用来稳住中文之间的次序
+        return x;
+    }
+
     RFeat new_feat(Cand cand, bool native, std::optional<double> s, int r,
                    const std::string & input, const std::optional<std::string> & prev_any, bool hv) {
         RFeat x;
@@ -697,7 +723,7 @@ struct RerankFilter::Impl {
                                                   bool lower_only) {
         if (!(cfg.mixed && llm && llm->has_mixed() && (!all.empty() || !latin.empty()))) return std::nullopt;
         if (lower_only) {
-            if (!(cfg.mixed_lower && lower_alpha_quote(input))) return std::nullopt;
+            if (!cfg.mixed_lower || !lower_alpha_quote(input)) return std::nullopt;
         } else if (!has_upper(input) || !alpha_quote(input)) {
             return std::nullopt;
         }
@@ -708,7 +734,7 @@ struct RerankFilter::Impl {
         MixedOptions opts = cfg.mixed_opts;
         opts.lower = cfg.mixed_lower;
         // 引擎已经把一段看作英文排在前面时，一定要算出它的分来和中文比，不看这项设置
-        opts.lower_ambiguous = cfg.mixed_lower && (cfg.mixed_ambiguous || !latin.empty());
+        opts.lower_ambiguous = opts.lower && (cfg.mixed_ambiguous || !latin.empty());
         MixedOutcome r = llm->mixed(context, input, beam, cfg.lattice_homophones, cfg.mixed_budget_ms, opts, cfg.mixed_async);
         if (!r.ok || r.paths.empty()) {
             dbg("mixed: no result " + r.why);
@@ -757,7 +783,6 @@ struct RerankFilter::Impl {
                 if (margin < cfg.mixed_scored_show && !agreed) return std::nullopt;
                 pos = latin_yields || (!zh_read && !agreed) ? 2 : 1;
                 latin_leads = pos == 1;
-                if (st.rerank && st.rerank->score_input == input) st.rerank->scores[text] = best.s;   // 让位也要拿英文的分和中文比
             } else if (agreed) pos = 1;
             else if (margin == kInf) pos = 2;
             else if (margin >= cfg.mixed_lower_first) pos = zh_unscored || !latin.empty() ? 2 : 1;
@@ -923,12 +948,15 @@ struct RerankFilter::Impl {
         std::vector<Cand> full;
         std::vector<int> full_pos;
         std::map<size_t, std::vector<int>> groups;
+        std::vector<int> words;      // 正好打完的英文词，和整段的拼音词一起排
         for (size_t i = 0; i < orig.size(); i++) {
             if (!is_emoji_cand(orig[i])) groups[orig[i].end].push_back(static_cast<int>(i) + 1);
+            else if (orig[i].latin && orig[i].end == input.size()) words.push_back(static_cast<int>(i) + 1);
         }
         std::optional<size_t> best_e;
         auto git = groups.find(input.size());
-        if (git != groups.end() && git->second.size() >= 2) {
+        if (git == groups.end()) words.clear();
+        if (git != groups.end() && git->second.size() + words.size() >= 2) {
             best_e = input.size();
         } else {
             for (const auto & c : orig) {
@@ -946,7 +974,7 @@ struct RerankFilter::Impl {
         }
         SUZU_EX(for (auto & [e, g] : groups) ex_->groups.emplace_back(e, g); ex_->best_e = best_e;
                 ex_->full_pos = full_pos);
-        if (full.size() < 2) {
+        if (full.size() + words.size() < 2) {
             dbg("skip: group<2");
             SUZU_EX(ex_->skip = "group_lt2");
             return orig;
@@ -1004,6 +1032,8 @@ struct RerankFilter::Impl {
         std::vector<std::string> cands;
         for (size_t i = 0; i < all.size() && static_cast<int>(i) < kmax; i++) cands.push_back(all[i].text);
 
+        std::vector<std::string> ask = cands;
+        if (ask.size() == 1) ask.push_back(ask[0] == "的" ? "了" : "的");   // 至少两个才打分；另一个只为凑数
         std::string key1 = context + "\x01";
         for (size_t i = 0; i < cands.size(); i++) { if (i) key1 += "\x02"; key1 += cands[i]; }
         const bool s1_hit = sh.filter_cache && sh.filter_cache->key == key1 && !sh.filter_cache->result.empty();
@@ -1015,7 +1045,7 @@ struct RerankFilter::Impl {
         const long long ts0 = tos();
         if (gen_probe && *best_e == input.size()) {
             if (merged) {
-                ScoreGenOutcome r = llm->score_gen(context, cands, sp.gen_input(input), cfg.gen_k, true);
+                ScoreGenOutcome r = llm->score_gen(context, ask, sp.gen_input(input), cfg.gen_k, true);
                 if (r.gen_ok) { gen_pre = r.gen; gen_pre_tried = true; use_model = true; sg = r; }
             } else {
                 GenOutcome g = llm->generate(context, sp.gen_input(input), cfg.gen_k, false);
@@ -1039,12 +1069,12 @@ struct RerankFilter::Impl {
             if (sg) {
                 r = sg->score;
             } else if (merged && wants_gen) {
-                ScoreGenOutcome x = llm->score_gen(context, cands, sp.gen_input(input), cfg.gen_k, false);
+                ScoreGenOutcome x = llm->score_gen(context, ask, sp.gen_input(input), cfg.gen_k, false);
                 r = x.score;
                 gen_pre_tried = x.gen_why != "not_tried" || x.gen_ok;
                 if (x.gen_ok) gen_pre = x.gen; else gen_pre.reset();
             } else {
-                r = llm->score(context, cands, false);
+                r = llm->score(context, ask, false);
             }
             if (r.ok) {
                 ok = true;
@@ -1059,7 +1089,7 @@ struct RerankFilter::Impl {
                     SUZU_EX(ex_->skip = "cap_k"; ex_->s1 = flags.s1);
                     return orig;
                 }
-                scores = get_scores(r, cands);
+                scores = get_scores(r, ask);
                 FilterCache fc;
                 fc.key = key1;
                 fc.result = result;
@@ -1085,9 +1115,9 @@ struct RerankFilter::Impl {
         std::unordered_map<std::string, int> mrank;
         if (has_model) for (size_t i = 0; i < result.size(); i++) mrank.emplace(result[i], static_cast<int>(i) + 1);
         static const std::unordered_map<std::string, double> kEmpty;
+        const UnifiedParams p = personal_params(cfg.uni);
         std::vector<RFeat> feats = replay_cands(all, full_pos, n, mrank, has_model ? *scores : kEmpty, input,
                                                 sh.pairs.prev());
-        const UnifiedParams p = personal_params(cfg.uni);
         const int hn = std::min(han_count(context), 30);
         const int cc = unified_chars(all.empty() ? "" : all[0].text);
         const double lam = unified_lam(p, hn, static_cast<int>(input.size()), has_model, cc);
@@ -1101,14 +1131,21 @@ struct RerankFilter::Impl {
             add_spliced(feats, all, n, has_model, input, context, an->first, an->second);
             for (auto & x : feats) if (x.t.compare(0, an->first.size(), an->first) == 0) x.f.stk = true;
         }
+        for (int i : words) {
+            feats.push_back(word_feat(orig[i - 1], i, has_model, context, input, feats, p));
+            full_pos.push_back(i);
+        }
         rs.score_input = input;
         rs.scores.clear();
         rs.score_lam = lam;
-        for (const auto & x : feats) if (x.f.s) rs.scores[x.t] = *x.f.s;
+        for (const auto & x : feats) if (x.f.s) rs.scores[x.t] = *x.f.s + (x.cand.latin && x.f.base ? p.pw * x.f.base->own : 0);   // 让位时英文连个人加分一起比
         std::vector<Feat> fv;
         for (size_t i = 0; i < feats.size(); i++) { fv.push_back(feats[i].f); fv.back().id = static_cast<int>(i); fv.back().composed = feats[i].ty == "sentence"; }
         std::vector<int> sorted = unified_order(fill_base(fv, p), p, lam).idx;
-        const int base_top = lam > 0 ? unified_order(fv, p, 0).idx[0] : sorted[0];
+        const std::vector<int> base_order = lam > 0 ? unified_order(fv, p, 0).idx : sorted;
+        const int base_top = base_order[0];
+        std::vector<bool> is_word;
+        for (const auto & x : feats) is_word.push_back(x.cand.latin);
         flags.mtop = feats[sorted[0]].o ? *feats[sorted[0]].o : -1;
 #if SUZU_RANK_EXPLAIN
         if (RankExplain * ex_ = rank_explain_sink()) {
@@ -1148,7 +1185,7 @@ struct RerankFilter::Impl {
             }
         }
 #endif
-        if (unified_gate_top(sorted, base_top, fv, p, lam, unified_gate_for(p, hn, cc), SUZU_EX_GATE_PTR)) flags.gated = 1;
+        if (gate_beside_latin(sorted, base_order, is_word, fv, p, lam, unified_gate_for(p, hn, cc), SUZU_EX_GATE_PTR)) flags.gated = 1;
         SUZU_EX(ex_->order_gated = sorted);
         if (rp) {
             JValue g = JValue::array(); for (auto & x : feats) g.push(feat_json(x));
@@ -1313,7 +1350,9 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
     SUZU_EX(ex_->ok = ok; ex_step(ex_, "rerank_out", cap));
     if (!ok || cap.empty()) { cap = body; SUZU_EX(ex_step(ex_, "fallback_body", cap)); }
     auto post_head = SelectInfo::PostHead::Unchanged;
-    if (ok && cfg.mixed_lower && ai_ && !im.sp && host_.get_option("ai_rerank")) {
+    // 整段正好是一个英文词时，它已经和拼音词一起排过
+    const bool whole_word = std::any_of(cap.begin(), cap.end(), [&](const Cand & c) { return c.latin && c.end == host_.input().size(); });
+    if (ok && cfg.mixed_lower && !whole_word && ai_ && !im.sp && host_.get_option("ai_rerank")) {
         const std::string inp = host_.input();
         if (inp.size() >= 3 && lower_alpha_quote(inp)) {
             if (auto m = im.mixed_insert(cap, inp, true)) {
@@ -1322,11 +1361,11 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
                 cap = *m;
                 SUZU_EX(ex_->mixed_lower_applied = true; ex_step(ex_, "mixed_lower", cap));
             }
-            // 上文不足时模型没给中文打过分，用过的词仍按使用频率排
-            if (!(st_.rerank && st_.rerank->no_ctx_input == inp)) settle_latin(cap, inp, cfg.badge, im.latin_leads, im.latin_yields);
+            if (im.latin_leads) badge_latin(cap, cfg.badge);
         }
     }
-    if (ok && cfg.typo && ai_ && !im.sp && host_.get_option("ai_rerank")) {
+    if (ok && cfg.typo && !(!cap.empty() && cap.front().latin) && ai_ &&   // 首选是正好打完的英文词，就不算打错
+        !im.sp && host_.get_option("ai_rerank")) {
         if (auto m = im.typo_insert(cap, host_.input(), mapped_code(mapped))) {
             if (m->front().text != cap.front().text) post_head = SelectInfo::PostHead::Typo;
             cap = *m;

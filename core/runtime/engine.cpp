@@ -444,6 +444,19 @@ int Engine::word_weight(const std::string & word) const {
     return lex->word_weight(word);
 }
 
+std::vector<std::pair<std::string, double>> Engine::meanings(const std::string & word) const {
+    sync_wait_lexicon();
+    std::shared_ptr<const LexiconSnapshot> lex;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        lex = lexicon_;
+    }
+    std::vector<std::pair<std::string, double>> out;
+    if (const auto * list = lex ? lex->stand_ins().find(word) : nullptr)
+        for (size_t i = 0; i < list->size(); i++) out.emplace_back((*list)[i], lex->stand_ins().usage(word, i));
+    return out;
+}
+
 std::vector<std::string> Engine::homophones(const std::string & word, size_t max) const {
     sync_wait_lexicon();
     std::shared_ptr<const LexiconSnapshot> lex;

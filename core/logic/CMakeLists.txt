@@ -11,6 +11,7 @@ if(NOT TARGET suzu_logic)
     personal_pairs.cpp
     yield_memory.cpp
     yield_top.cpp
+    latin_word.cpp
     recent_words.cpp
     select_info.cpp
     context_text.cpp

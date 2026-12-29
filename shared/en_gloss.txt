@@ -1,3426 +1,3427 @@
 # 英→中词典：中英混输时，把英文词换成这里的中文交给模型打分（模型不认识英文字母），上屏的仍是英文
-# 每行：英文小写<Tab>中文意思，多个意思用 | 隔开，打分取最好的一个。没收录的词按字母数算固定分
+# 每行：英文小写<Tab>中文意思<Tab>常用程度。多个意思用 | 隔开，打分取最好的一个。没收录的词，单独打时给一个固定的低分，混在拼音里时按字母数算
+# 常用程度：ln(英文词的频率 / 这个意思的频率)，都取自 wordfreq 的中文词频（见 NOTICE.md）。yes 与“是”差得远，bug 与“漏洞”差不多，前者平时不会夹在中文里打
 # 意思写口语里会放在那个位置上的词，宜短；按字母排序
-abc	字母|基础
-able	能够
-about	关于
-abroad	国外
-abuse	滥用|虐待
-accent	口音
-accept	接受|录用
-access	访问|权限
-account	账号|账户
-aces	王牌
-acid	酸
-acme	顶点
-acne	痘痘|痤疮
-acre	英亩
-act	行动|表演
-action	动作|行动
-active	活跃
-actor	演员
-acute	急性
-adapt	适应
-add	添加|加
-added	添加
-address	地址
-adj	形容词
-admin	管理员
-admit	承认
-adopt	采用|领养
-adult	成人|成年人
-adv	副词
-advice	建议
-aff	肯定
-aft	船尾
-after	之后
-again	再|又
-aged	老年
-agency	机构|中介
-agenda	议程
-agent	代理|智能体|特工
-ages	很久|年龄
-ago	以前|前
-agree	同意
-ahead	提前|领先
-aid	帮助|援助
-aids	艾滋病
-aim	目标|瞄准
-aims	目标
-air	空气|空中
-airdrop	隔空投送
-airport	机场
-aisle	过道
-alarm	闹钟|警报
-alas	唉
-album	专辑|相册
-ale	啤酒
-alert	提醒|警报
-algae	藻类
-alias	别名
-alien	外星人
-alike	相似
-alive	活着
-all	全部|所有
-allergy	过敏
-allow	允许
-alloy	合金
-alone	独自|单独
-alpha	透明度|内测
-also	也
-alt	替代
-alter	改变
-alto	女低音
-alumni	校友
-amazing	太棒了
-amber	琥珀
-amid	在其中
-ammo	弹药
-among	之中
-amor	爱
-amp	放大器|安培
-ample	充足
-amy	名字
-anal	肛门
-and	和|与
-android	安卓
-angel	天使
-anger	愤怒
-angle	角度
-angry	生气|愤怒
-animation	动画
-anime	动漫|动画
-ankh	护符
-ankle	脚踝
-annoy	惹恼
-annual	年度
-anon	匿名
-ant	蚂蚁
-ants	蚂蚁
-anus	肛门
-anxiety	焦虑
-any	任何
-apart	分开
-apartment	公寓
-apex	顶点|巅峰
-apologize	道歉
-app	软件|应用|程序
-appeal	申诉
-apple	苹果
-apply	申请|应用
-appointment	预约
-approve	批准|通过
-apt	合适|公寓
-arc	弧
-arch	拱|架构
-area	区域|面积
-areas	区域
-arena	竞技场
-arg	参数
-argue	争论
-arid	干旱
-ark	方舟
-arm	手臂|胳膊
-arr	数组
-array	数组
-arrow	箭头
-art	艺术|美术
-article	文章
-artist	艺术家|画师
-asc	升序
-ash	灰
-aside	旁边
-ask	问|请求
-asp	网页
-ass	屁股
-asset	资产|资源
-assignment	作业
-assistant	助理|助手
-atom	原子
-attention	注意力
-audio	音频|声音
-audit	审计
-author	作者
-auto	自动
-avatar	头像
-average	平均
-avoid	避免
-award	奖|奖项
-aware	意识到
-away	离开
-awe	敬畏
-awesome	太棒了
-awful	糟糕
-axe	斧头|砍掉
-axel	跳跃
-axes	轴
-axis	轴
-axle	车轴
-babe	宝贝
-baby	宝宝|宝贝|婴儿
-back	后面|返回|背
-backend	后端
-background	背景
-backup	备份
-bacon	培根
-bad	坏|不好
-badge	徽章
-bag	包|袋子
-bagel	贝果
-bags	包|袋子
-bail	保释
-bait	诱饵
-baker	面包师
-balance	余额|平衡
-bald	秃头|光头
-ball	球
-balm	药膏|唇膏
-bam	砰
-band	乐队|手环
-bank	银行
-bans	禁令
-bar	酒吧|栏|条
-barb	倒刺
-bard	诗人
-barista	咖啡师
-bark	吠|树皮
-barn	谷仓
-bars	酒吧
-base	基础|基地
-baseline	基线
-bash	猛击|命令行
-basic	基础|基本
-basil	罗勒
-basis	基础
-basket	篮子
-bass	贝斯|低音
-bat	蝙蝠|球棒
-batch	批次|批量
-bath	洗澡|浴室
-bats	蝙蝠
-battery	电池|电量
-bay	海湾
-beach	海滩|沙滩
-beam	光束|梁
-bean	豆子
-beans	豆子
-bear	熊|忍受
-beard	胡子
-beast	野兽
-beat	节拍|打败
-beautiful	漂亮
-because	因为
-bed	床
-bedroom	卧室
-bee	蜜蜂
-beef	牛肉
-been	去过
-beep	哔
-beer	啤酒
-bees	蜜蜂
-beet	甜菜
-before	之前
-beg	乞求|求
-began	开始
-begin	开始
-being	存在
-bel	贝
-below	下面
-bench	长凳|跑分
-benchmark	跑分|基准
-bend	弯
-benefit	福利|好处
-bent	弯
-berry	浆果
-best	最好|最佳
-bet	打赌|赌注
-beta	测试版|内测
-better	更好
-bias	偏见|偏差
-bib	围兜
-bible	圣经
-bid	出价|投标
-big	大
-bike	自行车
-bikes	自行车
-bill	账单
-bind	绑定
-bingo	猜对了
-bird	鸟
-birth	出生
-birthday	生日
-bison	野牛
-bit	位|一点
-bitch	婊子
-bitcoin	比特币
-bite	咬
-bits	位
-biz	业务|生意
-black	黑色|黑
-blade	刀片
-blah	废话
-blame	责怪
-blank	空白
-blanket	毯子
-blast	爆炸
-blaze	火焰
-bleed	流血
-blend	混合
-bless	祝福
-blew	吹了
-blind	盲
-blink	闪烁|眨眼
-block	拉黑|块|阻塞
-blog	博客
-blood	血
-bloom	开花
-blow	吹
-blue	蓝色|蓝
-blues	蓝调
-bluetooth	蓝牙
-blur	模糊
-blush	腮红
-boar	野猪
-board	板|看板
-boast	吹嘘
-boat	船
-body	身体|正文
-bog	沼泽
-bold	粗体|大胆
-bolt	螺栓|闪电
-bomb	炸弹
-bond	债券|联系
-bone	骨头
-bonus	奖金|奖励
-bony	瘦骨嶙峋
-boob	胸
-book	书|预订
-bool	布尔
-boom	爆炸|繁荣
-boost	提升|加速
-boot	启动|靴子
-booth	展位
-boots	靴子
-bop	舞曲
-border	边框|边界
-bored	无聊
-born	出生
-bos	老板
-boss	老板|上司
-bot	机器人
-both	两者|都
-bots	机器人
-bottle	瓶子
-bottom	底部
-bound	绑定
-bout	回合
-bow	弓|鞠躬
-bowl	碗
-bows	蝴蝶结
-box	盒子|箱子|框
-boxer	拳击手
-boxes	盒子|箱子
-boy	男孩|男生
-boyfriend	男朋友
-boys	男孩们
-bra	胸罩|内衣
-brain	大脑|脑子
-brake	刹车
-branch	分支
-brand	品牌|牌子
-brave	勇敢
-bread	面包
-break	休息|打破
-breakfast	早餐
-bred	培育
-breed	品种
-brew	酿造|冲泡
-brick	砖
-bride	新娘
-bridge	桥
-brief	简报|简短
-bright	明亮
-brim	边缘
-bring	带来
-bro	兄弟|哥们
-broad	广泛
-broke	破产|没钱
-broken	坏了
-brown	棕色
-browser	浏览器
-brunch	早午餐
-brush	刷子
-buck	美元
-bud	芽|耳机
-buddy	伙伴|朋友
-buds	耳机
-buf	缓冲
-buff	增益|加成
-buffer	缓冲
-buffet	自助餐
-bug	错误|漏洞|问题
-bugs	错误|漏洞
-build	构建|版本|搭建
-builder	构建器
-built	建成
-bulb	灯泡
-bulk	批量
-bull	公牛|牛市
-bullet	子弹
-bump	碰撞
-bunch	一堆
-bunk	上下铺
-bunny	兔子
-burger	汉堡
-burn	燃烧|烧
-burnout	倦怠
-burst	爆发
-bury	埋
-bus	公交|公交车|总线
-bush	灌木
-business	商务|生意
-bust	半身像|破产
-busy	忙|繁忙
-but	但是|但
-butt	屁股
-button	按钮
-buy	买|购买
-buyer	买家|买手
-buys	购买
-buzz	嗡嗡
-bye	再见|拜拜
-byte	字节
-cab	出租车
-cabin	小屋|机舱
-cable	线|电缆
-cache	缓存
-cad	制图|画图
-cafe	咖啡馆|咖啡厅
-cage	笼子
-cake	蛋糕
-calc	计算
-calendar	日历
-calf	小腿
-call	打电话|调用|叫
-callback	回调
-calm	冷静
-cam	摄像头|相机
-came	来了
-camel	骆驼
-camera	相机|摄像头
-camp	营地|露营
-campus	校园
-cams	摄像头
-canal	运河
-cancel	取消
-candidate	候选人
-candy	糖果
-cans	罐头
-cant	不能
-canvas	画布
-cap	帽子|上限
-cape	斗篷
-caps	大写
-captain	队长
-caption	字幕|文案
-car	车|汽车
-carb	碳水
-card	卡|卡片
-cards	卡片
-care	关心|护理
-career	职业
-cargo	货物
-carp	鲤鱼
-carpet	地毯
-carry	带|带飞
-cars	汽车
-cart	购物车
-cartoon	卡通
-case	案例|情况|壳
-cash	现金
-cast	演员阵容|投屏
-casual	休闲
-cat	猫
-catalog	目录
-catch	接住|抓
-category	类别
-cats	猫
-cause	原因
-cave	洞穴
-celebrity	名人
-cell	细胞|单元格
-cent	分
-center	中心
-central	中央
-cert	证书
-certificate	证书
-chad	猛男
-chain	链|连锁
-chair	椅子
-chalk	粉笔
-challenge	挑战
-champ	冠军
-champion	冠军
-chance	机会
-change	改变|变化
-channel	频道|渠道
-chaos	混乱
-chap	家伙
-char	字符
-character	角色|字符
-charge	充电|收费
-charger	充电器
-charm	魅力
-chart	图表
-chase	追
-chat	聊天|对话
-cheap	便宜
-cheat	作弊
-check	检查|确认
-checkbox	复选框
-checkin	签到|入住
-checklist	清单
-checkout	结账|退房
-cheek	脸颊
-cheer	欢呼
-cheese	芝士|奶酪
-chef	厨师
-chess	国际象棋
-chest	胸|宝箱
-chew	嚼
-chic	时髦
-chick	小鸡
-chicken	鸡肉
-chief	首席
-child	孩子
-chill	放松
-chin	下巴
-chip	芯片|薯片
-chips	薯片|芯片
-chit	便条
-chocolate	巧克力
-choice	选择
-choke	窒息
-chop	砍
-chow	食物
-chunk	块
-church	教堂
-circle	圈子|圆
-city	城市
-civil	民事
-clad	覆盖
-claim	认领|声称
-clam	蛤蜊
-clan	部落|战队
-clap	鼓掌
-class	课|班|类
-classic	经典
-claw	爪子
-clay	黏土
-clean	干净|清理
-clear	清除|清楚
-click	点击
-client	客户|客户端
-cliff	悬崖
-climb	爬
-clinic	诊所
-clip	剪辑|片段|夹子
-clipboard	剪贴板
-clock	时钟
-clone	克隆
-close	关闭|关
-closed	关闭
-closet	衣柜
-clot	血块
-cloth	布
-clothes	衣服
-cloud	云
-clown	小丑
-club	俱乐部|社团|夜店
-clue	线索
-cluster	集群|聚类
-coach	教练
-coal	煤
-coast	海岸
-coat	外套|大衣
-coca	古柯
-cocktail	鸡尾酒
-cocoa	可可
-cod	鳕鱼
-code	代码|编码
-codec	编解码器
-codes	代码
-coding	编程|写代码
-coffee	咖啡
-coil	线圈
-coin	硬币|币
-coke	可乐
-col	列
-cola	可乐
-cold	冷|感冒
-coli	大肠杆菌
-collect	收集
-college	大学|学院
-color	颜色
-column	列|专栏
-com	网站
-coma	昏迷
-comb	梳子
-combine	合并
-combo	连招|套餐
-come	来
-comedy	喜剧
-comic	漫画
-comma	逗号
-comment	评论|注释
-commit	提交
-common	常见
-community	社区
-company	公司
-compare	比较
-compile	编译
-compiler	编译器
-complete	完成
-component	组件
-computer	电脑
-con	缺点|骗局
-concert	演唱会|音乐会
-cone	圆锥|甜筒
-confirm	确认
-conflict	冲突
-connect	连接
-console	控制台
-contact	联系|联系人
-container	容器
-content	内容
-contest	比赛
-context	上下文
-contract	合同
-control	控制
-cook	做饭|厨师
-cookie	饼干
-cooky	饼干
-cool	酷|凉爽
-coop	合作
-cop	警察
-cope	应付
-copy	复制|文案
-cor	核心
-coral	珊瑚
-core	核心
-cork	软木塞
-corn	玉米
-corner	角落
-cos	扮演|余弦
-cosplay	角色扮演
-cost	成本|花费
-cosy	舒适
-cot	小床
-cotton	棉
-couch	沙发
-cough	咳嗽
-could	可以
-count	数量|计数
-counter	计数器|柜台
-country	国家
-coup	政变
-couple	情侣
-coupon	优惠券
-course	课程|课
-court	法庭|球场
-cousin	表亲
-cover	封面|翻唱|覆盖
-cow	牛|奶牛
-cox	舵手
-crab	螃蟹
-crack	破解|裂缝
-craft	手工|工艺
-crane	起重机
-crash	崩溃|闪退
-crazy	疯狂|疯
-cream	奶油|面霜
-create	创建
-creative	创意
-credit	学分|信用
-creek	小溪
-crew	团队|船员
-crib	婴儿床
-crime	犯罪
-cringe	尴尬
-crisp	脆
-crop	裁剪|庄稼
-cross	交叉
-crow	乌鸦
-crowd	人群
-crown	皇冠
-crude	粗糙
-cruel	残忍
-crush	暗恋对象|喜欢的人
-crust	外壳
-crypto	加密货币
-cube	立方体|魔方
-cues	提示
-cuff	袖口
-cult	邪教
-culture	文化
-cup	杯子|杯
-cups	杯子
-cur	当前
-curb	路边
-cure	治愈
-curl	卷曲
-curry	咖喱
-curse	诅咒
-cursor	光标
-curt	简短
-curve	曲线
-custom	自定义
-customer	客户|顾客
-cut	剪|切|剪辑
-cute	可爱
-cuts	剪辑
-cyan	青色
-cycle	循环|周期
-dab	轻拍
-dad	爸爸|父亲|爸
-daddy	爸爸
-dads	爸爸
-dag	有向图
-daily	日常|每天|日报
-dairy	奶制品
-dam	水坝
-damage	伤害
-damn	该死|天哪
-damp	潮湿
-dance	舞蹈|跳舞
-dancer	舞者
-danger	危险
-dare	敢
-dark	黑暗|深色
-darn	糟糕
-dart	飞镖
-dash	冲刺|破折号
-dashboard	仪表盘|看板
-data	数据
-database	数据库
-dataset	数据集
-date	约会|日期
-dates	日期
-dawn	黎明
-day	天|日子
-days	天|日子
-dead	死
-deadline	截止日期|截止时间
-deaf	聋
-deal	交易|优惠|搞定
-dealer	经销商
-deals	优惠
-dear	亲爱的
-death	死亡
-debt	债务|债
-debug	调试
-debut	出道|首秀
-decal	贴花
-decay	衰减
-decide	决定
-deck	甲板|幻灯片|卡组
-deco	装饰
-decode	解码
-decor	装饰
-deed	行为
-deem	认为
-deep	深
-deer	鹿
-def	定义|防守
-default	默认
-defense	答辩|防守
-defy	违抗
-degree	学位|度
-del	删除
-delay	延迟|延误
-delete	删除
-delivery	外卖|配送
-dell	电脑
-delta	增量|差值
-demo	演示|样例|示例
-demon	恶魔
-demos	演示
-dense	密集
-dent	凹痕
-deny	拒绝
-deploy	部署|上线
-depot	仓库
-dept	部门
-depth	深度
-der	的
-derby	德比
-desc	描述|降序
-design	设计
-designer	设计师
-desk	桌子|书桌
-desktop	桌面|台式机
-dessert	甜品|甜点
-detail	细节|详情
-dev	开发
-develop	开发
-developer	开发者
-device	设备
-devil	魔鬼
-dew	露水
-diagram	图表
-dial	拨号
-dialog	对话框
-diamond	钻石
-diary	日记
-dice	骰子
-dict	词典|字典
-did	做了
-died	死了
-dies	死
-diet	饮食|减肥
-diff	差异|区别
-different	不同
-dig	挖
-digit	数字
-digital	数字
-dim	暗|维度
-din	喧闹
-diner	餐馆
-dinner	晚饭|晚餐
-dino	恐龙
-dip	蘸|蘸酱
-dir	目录
-dire	可怕
-direct	直接
-director	导演|总监
-dirt	泥土
-dirty	脏
-dis	批评|贬低
-disable	禁用
-disc	光盘
-disco	迪斯科
-discount	折扣
-discuss	讨论
-dish	菜|盘子
-disk	磁盘|硬盘
-display	显示|显示器
-diss	吐槽
-ditch	甩掉
-div	元素|块
-dive	潜水
-diver	潜水员
-dizzy	头晕
-doc	文档
-docker	容器
-doctor	医生
-document	文档
-dodge	躲避
-doe	母鹿
-does	做
-dog	狗
-doge	狗头
-dogs	狗
-doing	做
-doll	娃娃
-dom	节点
-domain	域名|领域
-dome	圆顶
-don	先生
-done	完成|好了|搞定
-donor	捐赠者
-donut	甜甜圈
-doom	厄运
-door	门
-dope	很酷
-dose	剂量
-dot	点|圆点
-dots	点
-double	双倍
-doubt	怀疑
-dough	面团
-dove	鸽子
-down	下|宕机
-download	下载
-doze	打瞌睡
-draft	草稿|初稿
-drag	拖动|拖
-dragon	龙
-drain	排水
-drama	戏剧|剧|狗血
-drank	喝了
-draw	画|平局
-drawer	抽屉
-dream	梦|梦想
-dress	裙子|连衣裙
-drew	画了
-drift	漂移
-drill	钻头|练习
-drink	饮料|喝
-drip	滴
-drive	开车|驱动
-driver	驱动|司机
-drone	无人机
-drop	掉落|放下
-drug	药|毒品
-drum	鼓
-drums	鼓
-drunk	喝醉|醉
-dual	双
-dub	配音
-dubs	配音
-duck	鸭子
-duct	管道
-due	到期|截止
-duel	决斗
-dues	会费
-duet	二重唱
-duff	无用
-dug	挖了
-dull	无聊
-duly	适当
-dumb	哑|笨
-dummy	假人
-dump	倾倒|转储
-dune	沙丘
-dunk	扣篮
-dupe	平替
-dusk	黄昏
-dust	灰尘
-duty	责任|值班
-dye	染料|染
-dyer	染工
-dyes	染料
-dying	快死了
-dynamic	动态
-each	每个
-eager	渴望
-eagle	老鹰
-ear	耳朵
-earl	伯爵
-early	早
-earn	赚
-ears	耳朵
-earth	地球
-ease	轻松
-east	东
-easy	简单|容易
-eat	吃
-eats	吃
-ebay	网站
-ebb	退潮
-echo	回声|回显
-edge	边缘|浏览器
-edit	编辑
-editor	编辑器|编辑
-educ	教育
-eel	鳗鱼
-eff	有效
-effect	效果|特效
-effort	努力
-egg	鸡蛋|蛋
-ego	自我|自尊
-eight	八
-elder	长辈
-elec	电
-elect	选举
-elf	精灵
-elite	精英
-elk	麋鹿
-elm	榆树
-else	其他
-email	邮件|邮箱
-embed	嵌入
-embedding	嵌入|向量
-emit	发出
-emoji	表情
-emoticon	表情
-emotion	情绪
-empty	空
-enable	启用
-encode	编码
-end	结束|结尾
-ended	结束
-ends	结束
-enemy	敌人
-energy	能量|精力
-engine	引擎
-engineer	工程师
-english	英语|英文
-enjoy	享受
-enter	回车|进入
-entry	入口|条目
-enum	枚举
-envy	嫉妒
-eon	万古
-epic	史诗
-episode	集
-equal	相等
-err	错误|出错
-error	错误|报错
-escape	逃跑
-essay	作文|论文|文章
-etc	等等
-eva	名字
-eve	前夕
-even	甚至
-event	活动|事件
-ever	曾经
-every	每个
-evidence	证据
-ewe	母羊
-exact	准确
-exam	考试
-example	例子
-excel	表格
-exchange	交换|兑换
-excited	激动|兴奋
-exe	程序|可执行文件
-exec	执行
-exercise	运动|练习
-exist	存在
-exit	退出|出口
-exits	出口
-exp	经验
-expert	专家
-expire	过期
-explain	解释
-explore	探索
-expo	展会|博览会
-export	导出
-extension	扩展|插件
-extra	额外|加分
-eye	眼睛
-eyed	眼睛
-eyes	眼睛
-fab	极好
-fable	寓言
-fabric	面料
-face	脸
-facial	面部护理
-fact	事实
-factory	工厂
-fade	褪色|淡出
-fail	失败|挂科
-failed	失败
-faint	晕倒
-fair	公平|集市
-fairy	仙女
-faith	信仰
-fake	假|假的
-fall	秋天|跌倒
-false	假|错
-fame	名声
-family	家庭|家人
-famous	有名
-fancy	花哨|高级
-fans	粉丝
-fantasy	奇幻
-far	远
-fare	车费
-farm	农场
-farmer	农民
-fashion	时尚
-fast	快
-fat	胖|脂肪
-fatal	致命
-fate	命运
-fats	脂肪
-fault	故障|错
-favor	帮忙
-favorite	最爱|收藏
-fax	传真
-fear	恐惧
-feat	合作
-feature	功能|特性
-fed	喂
-fee	费用|费
-feed	喂|信息流
-feedback	反馈
-feeds	信息流
-feel	感觉
-feeling	感觉
-fees	费用
-feet	脚
-fell	跌倒
-felt	感觉
-fend	抵挡
-fern	蕨类
-ferry	渡轮
-fetch	获取|拉取
-fetus	胎儿
-few	很少|几个
-fewer	更少
-fiber	光纤|纤维
-fiction	小说
-field	领域|字段
-fifth	第五
-fifty	五十
-fight	打架|战斗
-figure	手办|图
-file	文件
-files	文件
-fill	填充
-film	电影|胶卷
-filter	滤镜|过滤器
-final	期末|最终|决赛
-finance	金融
-find	找|查找
-fine	好的|罚款
-finetune	微调
-finish	完成
-fire	火|开除
-firewall	防火墙
-firm	公司|坚定
-firmware	固件
-first	第一|首先
-fish	鱼
-fist	拳头
-fit	合身|适合
-fitness	健身
-five	五
-fix	修复|修
-fixed	固定|修好了
-flag	旗帜|标志
-flair	天赋
-flame	火焰
-flap	拍打
-flash	闪光|闪现
-flat	平|公寓
-flavor	口味
-flaw	缺陷
-flea	跳蚤
-flee	逃跑
-fleet	舰队
-flesh	肉
-flew	飞了
-flex	炫耀|弹性
-flight	航班|飞机
-flip	翻转
-flirt	调情
-float	浮点|浮动
-flood	洪水
-floor	地板|楼层
-flop	失败|扑街
-flour	面粉
-flow	流程|心流|流动
-flower	花
-flu	流感
-fluid	流体
-flush	冲洗|刷新
-flute	长笛
-flux	流量|通量
-fly	飞|苍蝇
-foam	泡沫
-fob	门禁卡
-focus	专注|焦点
-fog	雾
-foggy	有雾
-foil	锡纸
-fold	折叠
-folder	文件夹
-folk	民谣
-folks	大家
-follow	关注|跟随
-fond	喜欢
-font	字体
-food	食物|吃的
-fool	傻瓜
-foot	脚
-for	为了
-force	强制|力
-ford	福特
-forex	外汇
-forge	锻造
-fork	叉子|分支
-form	表单|表格|形式
-format	格式
-fort	堡垒
-forty	四十
-forum	论坛
-foul	犯规
-found	找到
-four	四
-fowl	家禽
-fox	狐狸
-frame	框架|帧
-framework	框架
-frank	坦率
-fraud	诈骗
-freak	怪胎
-free	免费|自由|空闲
-freelance	自由职业
-freestyle	即兴
-freq	频率
-fresh	新鲜
-fret	烦恼
-friday	周五
-fried	油炸
-friend	朋友
-friends	朋友
-fries	薯条
-fro	来回
-frog	青蛙
-from	来自|从
-front	前端|前面
-frontend	前端
-frost	霜
-frozen	冷冻
-fruit	水果
-fuck	操|他妈的
-fuel	燃料
-full	满|全
-fully	完全
-fun	乐趣|好玩
-func	函数
-function	函数|功能
-fund	基金|资金
-funding	资助
-funk	放克
-funny	好笑|有趣
-fur	毛皮
-furniture	家具
-fury	愤怒
-fuse	保险丝
-fuss	大惊小怪
-future	未来
-fuzz	绒毛
-gag	笑话|梗
-gain	收获|增益
-gal	女孩
-gallery	画廊|相册
-gals	女孩们
-gam	腿
-game	游戏|比赛
-gamer	玩家
-games	游戏
-gaming	游戏
-gamma	伽马
-gang	帮派
-gank	偷袭
-gaol	监狱
-gap	差距|空隙|间隔
-gaps	差距
-garage	车库
-garden	花园
-gas	气体|燃气|汽油
-gasp	喘气
-gate	大门|登机口
-gave	给了
-gay	同性恋|男同
-gays	同性恋
-gaze	凝视
-gear	装备|齿轮
-geek	极客
-geeks	极客
-gel	凝胶|啫喱
-gem	宝石
-gems	宝石
-gender	性别
-gene	基因
-general	通用
-generate	生成
-genre	类型|流派
-gentle	温柔
-germ	细菌
-german	德语
-get	得到|明白
-gets	得到
-ghost	鬼|幽灵
-giant	巨大|巨头
-gift	礼物
-gig	演出|零工
-girl	女孩
-girlfriend	女朋友
-git	仓库|版本管理
-give	给
-given	给定
-glad	高兴
-glare	眩光
-glass	玻璃
-global	全局|全球
-globe	地球仪
-glory	荣耀
-glove	手套
-glow	发光
-glue	胶水
-gnaw	啃
-gnu	角马
-goal	目标|进球
-goat	山羊|最强
-god	神|上帝
-goes	去
-going	去
-gold	黄金|金
-golf	高尔夫
-gone	走了|没了
-goo	黏液
-good	好|不错
-goods	商品
-goof	傻瓜
-google	谷歌|搜索
-goose	鹅
-gore	血腥
-gosh	天哪
-gossip	八卦
-got	得到|懂了
-goto	跳转
-gown	礼服
-grab	抓
-grace	优雅
-grad	研究生|毕业生
-grade	成绩|等级|年级
-gradient	渐变|梯度
-graduate	毕业
-grain	谷物|颗粒
-grammar	语法
-grand	宏大
-grant	授权|拨款
-grape	葡萄
-graph	图|图表
-graphic	图形
-grass	草
-grave	坟墓
-gray	灰色
-great	很棒|太好了
-greed	贪婪
-greek	希腊
-green	绿色|绿
-greet	问候
-grep	搜索
-grew	长大
-grey	灰色
-grid	网格
-grief	悲伤
-grill	烧烤
-grim	严峻
-grin	咧嘴笑
-grind	磨|肝
-grip	握
-grit	毅力
-groan	呻吟
-grocery	杂货
-group	群|组|小组
-grow	成长
-growl	咆哮
-growth	增长
-grub	引导
-guard	守卫
-guess	猜
-guest	客人|访客|游客
-guide	指南|攻略|导游
-guild	公会
-guilt	内疚
-guitar	吉他
-gulf	海湾
-gull	海鸥
-gum	口香糖
-gun	枪
-guns	枪
-guru	大师
-gust	阵风
-gut	肠道|直觉
-guts	勇气
-guy	家伙|人
-guys	伙计们|大家
-gym	健身房
-habit	习惯
-hack	破解|黑客
-hacker	黑客
-had	有
-hail	冰雹
-hair	头发
-half	一半|半
-hall	大厅
-halt	停止
-ham	火腿
-hand	手
-handle	处理|把手
-hands	手
-handsome	帅
-handy	方便
-hang	挂
-hank	名字
-happy	快乐|开心
-hard	难|硬
-hardcore	硬核
-hardware	硬件
-hare	野兔
-hark	听
-harm	伤害
-harp	竖琴
-harsh	严厉
-has	有
-hash	哈希|散列
-hast	有
-haste	匆忙
-hat	帽子
-hatch	孵化
-hate	讨厌|恨
-hath	有
-hats	帽子
-have	有
-hawk	鹰
-hay	干草
-haze	雾霾
-hazel	榛子
-head	头
-header	头部|表头
-headset	耳机
-heal	治愈
-health	健康
-heap	堆
-hear	听见
-heart	心|爱心
-heat	热|加热
-heavy	重
-heck	鬼
-hedge	对冲
-heel	脚跟|高跟鞋
-heir	继承人
-held	举行
-hell	地狱
-hello	你好
-helm	舵
-help	帮助|救命|求助
-helper	助手
-hem	下摆
-hemp	麻
-hen	母鸡
-hence	因此
-hep	肝炎
-her	她|她的
-herb	草药
-herd	兽群
-here	这里
-hero	英雄
-hers	她的
-hex	十六进制
-hey	嘿|嗨
-hid	隐藏
-hide	隐藏
-high	高|嗨
-highlight	高亮|亮点
-hike	徒步|爬山
-hill	小山
-him	他
-hint	提示
-hip	臀部|髋
-hips	臀部
-hire	雇佣|招聘
-his	他的
-history	历史
-hit	打|命中|热门
-hits	点击量
-hive	蜂巢
-hobby	爱好
-hoe	锄头
-hog	猪
-hold	拿住|等一下|持有
-hole	洞
-holy	神圣
-home	家|主页
-homie	哥们
-homo	同性恋
-hon	亲爱的
-honey	蜂蜜|亲爱的
-honor	荣誉
-hood	兜帽|引擎盖
-hoodie	卫衣
-hoody	卫衣
-hook	钩子
-hoop	篮筐
-hop	跳
-hope	希望
-horn	喇叭|角
-horse	马
-hose	软管
-hospital	医院
-host	主机|主持
-hot	热|热门|火
-hotel	酒店|宾馆
-hotfix	热修复
-hotpot	火锅
-hour	小时
-hours	小时
-house	房子
-hover	悬停
-how	怎么|如何
-href	链接
-hub	中心|集线器|枢纽
-hubs	中心
-hues	色调
-hug	拥抱|抱抱
-huge	巨大
-hugs	拥抱
-huh	啊
-hulk	绿巨人
-hull	船体
-hum	哼
-human	人类|人
-humid	潮湿
-humor	幽默
-hump	驼峰
-hums	哼
-hung	挂
-hunk	猛男
-hunt	狩猎
-hunter	猎人
-hurl	扔
-hurry	赶紧
-hurt	受伤|疼
-husband	老公|丈夫
-hush	安静
-hut	小屋|棚子
-ice	冰
-icon	图标
-icy	冰冷
-idea	想法|主意|点子
-ideal	理想
-ideas	想法|点子
-identity	身份
-idle	空闲
-idol	偶像|爱豆
-ill	生病|病
-illegal	非法
-image	图片|镜像
-imp	小鬼
-impact	影响
-imply	暗示
-import	导入
-important	重要
-inbox	收件箱
-inch	英寸
-income	收入
-index	索引|指数
-indie	独立
-influencer	网红|博主
-info	信息|资料
-init	初始化
-ink	墨水
-inn	客栈
-inner	内部
-input	输入
-insert	插入
-inside	里面
-insight	洞察|见解
-install	安装
-instance	实例
-insurance	保险
-intel	情报
-inter	内部
-interest	兴趣|利息
-interface	接口|界面
-intern	实习生
-internet	互联网|网络
-internship	实习
-interview	面试|采访
-into	进入
-intro	介绍|简介
-introvert	内向
-invest	投资
-invite	邀请
-invoice	发票
-ion	离子
-ips	屏幕
-iron	铁|熨斗
-island	岛
-issue	问题|议题
-item	物品|项目
-its	它的
-ivory	象牙
-ivy	常春藤
-jacket	夹克|外套
-jade	玉
-jail	监狱|越狱
-jam	果酱|堵塞
-jar	罐子
-jaw	下巴
-jay	松鸦
-jazz	爵士
-jean	牛仔裤
-jeans	牛仔裤
-jeep	吉普车
-jelly	果冻
-jerk	混蛋
-jet	喷气机
-jetlag	时差
-jewel	珠宝
-job	工作|任务
-jobs	工作
-jog	慢跑
-join	加入
-joint	关节|联合
-joke	笑话|玩笑
-joker	小丑
-josh	开玩笑
-journal	期刊|日记
-journey	旅程
-joy	快乐
-json	数据格式
-judge	法官|评判
-jug	壶
-juice	果汁
-jumbo	特大
-jump	跳
-junk	垃圾
-jury	陪审团
-just	只是|刚刚
-karaoke	唱歌
-kart	卡丁车
-kat	猫
-kayak	皮划艇
-kebab	烤肉串
-keen	热衷
-keep	保持|留着
-kelp	海带
-kept	保持
-kern	内核
-kernel	内核
-key	钥匙|密钥|键
-keyboard	键盘
-keynote	主题演讲
-keys	钥匙|键
-kick	踢
-kid	孩子|小孩
-kids	孩子
-kill	杀|杀掉
-kin	亲属
-kind	种类|善良
-king	国王
-kiosk	自助机
-kiss	吻|亲亲
-kit	套件|工具包
-kitchen	厨房
-kite	风筝
-knee	膝盖
-kneel	跪
-knew	知道
-knife	刀
-knit	编织
-knob	旋钮
-knock	敲门
-knot	结
-know	知道
-known	已知
-koala	考拉
-lab	实验室
-label	标签|厂牌
-labor	劳动
-labs	实验室
-lace	蕾丝
-lack	缺乏
-lad	小伙子
-lady	女士
-lag	卡|延迟|卡顿
-laid	放
-lake	湖
-lam	逃跑
-lamb	羊肉|羔羊
-lamp	灯|台灯
-land	土地|落地
-lane	车道
-language	语言
-lap	圈|大腿
-laps	圈
-laptop	笔记本|笔记本电脑
-large	大|大号
-laser	激光
-lash	睫毛
-last	最后|上次
-lat	纬度
-late	晚|迟到
-latency	延迟
-later	稍后|之后
-latex	排版|乳胶
-latte	拿铁
-laugh	笑
-launch	发布|启动
-launcher	启动器
-laundry	洗衣服
-law	法律
-lawn	草坪
-laws	法律
-lawyer	律师
-lax	宽松
-lay	放
-layer	层|图层
-layout	布局
-lazy	懒
-lead	领导|铅|线索
-leader	领导|组长
-leaderboard	排行榜
-leads	线索|客户
-leaf	叶子
-league	联赛
-leak	泄漏|泄露
-leaks	泄露
-lean	倾斜|瘦
-leap	跳跃
-learn	学习
-lease	租约|租赁
-least	最少
-leather	皮革
-leave	离开|请假
-lecture	讲座
-led	灯|灯带|灯泡
-leek	韭葱
-left	左|离开
-leg	腿
-legal	合法|法务
-legend	传奇|图例
-legs	腿
-lemon	柠檬
-len	长度
-lend	借
-length	长度
-lens	镜头|镜片
-less	更少
-lesson	课
-lest	以免
-let	让
-letter	信|字母
-level	级别|等级|水平
-lex	词法
-liar	骗子
-lib	库
-library	图书馆|库
-license	许可证|执照
-lick	舔
-lid	盖子
-lie	谎言|躺
-lied	撒谎
-lies	谎言
-life	生活|人生
-lifestyle	生活方式
-lift	电梯|举
-light	光|灯|轻
-like	喜欢|点赞|像
-liked	喜欢
-lily	百合
-limb	肢体
-limit	限制|极限|上限
-limp	跛行
-line	线|行
-linen	亚麻
-lines	台词|线
-link	链接
-links	链接
-lion	狮子
-lip	嘴唇
-lips	嘴唇
-lipstick	口红
-lisp	语言
-list	列表|清单
-listen	听
-lit	很燃|点亮
-literally	真的
-little	小
-live	直播|现场
-liver	肝脏
-living	生活
-load	加载|负载
-loading	加载中
-loads	很多
-loaf	面包
-loan	贷款
-lob	高球
-lobby	大厅|大堂
-local	本地
-location	位置|地点
-lock	锁|锁定
-loft	复式|阁楼
-log	日志|记录
-logic	逻辑
-login	登录
-logistics	物流
-logo	标志|图标|商标
-logs	日志
-lol	哈哈|笑死
-lone	孤独
-lonely	孤独
-long	长
-look	看|造型|穿搭
-loom	织布机
-loop	循环
-loophole	漏洞
-loops	循环
-loose	宽松
-loot	战利品
-lord	主|领主
-lose	输
-loser	失败者
-loss	损失|亏损
-lost	丢失|迷路
-lot	很多|批
-lots	很多
-lottery	彩票
-loud	大声|吵
-lounge	休息室
-love	爱|喜欢
-lover	情人
-low	低|低级
-lower	更低
-loyal	忠诚
-luck	运气
-lucky	幸运
-lug	拖
-luggage	行李
-lump	块
-lunar	农历
-lunch	午饭|午餐
-lung	肺
-lure	引诱
-lush	茂盛
-lust	欲望
-lux	奢华
-luxury	奢侈品
-lying	撒谎
-lyric	歌词
-machine	机器
-macro	宏|宏观
-mad	疯|生气
-made	制作
-magazine	杂志
-magic	魔法
-maid	女仆
-mail	邮件|邮箱
-main	主要|主
-make	做|制作
-maker	制作者
-makeup	化妆|妆容
-male	男性
-mall	商场|购物中心
-mama	妈妈
-manage	管理
-manager	经理|管理器
-manga	漫画
-manor	庄园
-manual	手册|手动
-many	很多
-map	地图|映射
-maple	枫叶
-maps	地图
-mar	三月
-marathon	马拉松
-march	三月
-margin	边距|利润率
-mark	标记|记号
-market	市场
-marketing	营销|市场
-marry	结婚
-mars	火星
-mart	超市
-mask	面具|口罩|面膜
-mass	质量|大量
-massage	按摩
-mast	桅杆
-master	硕士|大师
-mat	垫子
-match	匹配|比赛
-matcha	抹茶
-mate	队友|伙伴
-material	材料
-math	数学
-matrix	矩阵
-mats	垫子
-matte	哑光
-max	最大|最大值
-may	可能|五月
-maybe	也许|可能
-mayor	市长
-maze	迷宫
-meal	餐|饭
-meals	饭
-mean	意思|刻薄|平均
-meant	意思
-meat	肉
-med	药
-medal	奖牌
-media	媒体
-medical	医疗
-medicine	药
-meditation	冥想
-medium	中等|中号
-meet	见面|会议
-meeting	会议|开会
-mel	名字
-melon	瓜
-melt	融化
-member	成员|会员
-memo	备忘录
-memory	内存|记忆
-mend	修补
-mental	心理
-mentor	导师
-menu	菜单
-meow	喵
-merchant	商家
-mere	仅仅
-merge	合并
-merit	功绩
-merry	快乐
-mesh	网格
-mess	混乱|烂摊子
-message	消息
-messy	乱
-met	见过
-meta	元
-metal	金属
-meter	米|仪表
-method	方法
-metro	地铁
-mic	麦克风|麦|话筒
-mice	老鼠
-micro	微型
-mid	中间|一般
-middle	中间
-might	可能
-mil	毫米
-mild	温和
-mile	英里
-milk	牛奶
-mill	磨坊
-mimic	模仿
-min	最小|分钟
-mind	介意|想法
-mine	我的|矿
-mini	迷你
-minimal	极简
-minor	辅修|小
-mins	分钟
-mint	薄荷
-minus	减
-minute	分钟
-mirror	镜子|镜像
-misc	杂项
-miss	想念|错过
-missing	缺失
-mission	任务
-mist	薄雾
-mix	混合|混音
-mixer	搅拌机|调音台
-moan	呻吟
-mob	暴徒|怪物
-mobile	移动端|手机
-moc	模拟
-mock	模拟|嘲笑
-mod	模组
-modal	弹窗
-mode	模式
-model	模型|模特
-modem	调制解调器|光猫
-modern	现代
-mods	模组
-module	模块
-moist	湿润
-mojo	魔力
-mold	模具|霉菌
-mole	痣|鼹鼠
-mom	妈妈|妈
-moment	时刻
-monday	周一
-money	钱
-monitor	显示器|监控
-monk	和尚
-mono	单声道
-monster	怪物
-month	月
-mood	心情|情绪
-moon	月亮
-mop	拖把
-moral	道德
-more	更多
-morning	早上
-mos	系统
-moss	苔藓
-most	最
-mot	主题
-motel	汽车旅馆
-moth	飞蛾
-motif	主题
-motion	动作|动效
-motor	电机|马达
-mount	挂载
-mountain	山
-mouse	鼠标|老鼠
-mouth	嘴
-move	移动|搬
-movie	电影
-much	很多
-mud	泥
-muddy	泥泞
-mug	马克杯|杯子
-mule	骡子
-mum	妈妈
-muse	缪斯
-museum	博物馆
-music	音乐
-must	必须
-mute	静音
-mystery	神秘
-myth	神话
-nail	指甲|美甲|钉子
-naive	天真
-naked	裸
-name	名字|名称
-nap	小睡|午睡|打盹
-nasty	恶心
-nat	映射
-native	原生|母语者
-nature	自然
-navy	海军|藏青
-nay	不
-near	附近
-neat	整洁
-neck	脖子
-need	需要
-neon	霓虹灯
-nerd	书呆子
-nerve	神经
-nest	巢
-net	网|净
-nets	网
-network	网络
-neural	神经
-neutral	中性
-never	从不
-new	新
-newbie	新手
-newer	更新
-news	新闻|消息
-newsletter	通讯
-next	下一个|下一步
-nib	笔尖
-nice	好|不错
-nick	昵称
-nickname	昵称
-night	夜晚|晚上
-nil	空
-nine	九
-ninja	忍者
-nip	夹
-nod	点头
-node	节点
-noise	噪音|噪声
-non	非
-none	没有
-noob	菜鸟
-noon	中午
-nope	不
-nor	也不
-norm	规范
-normal	正常
-north	北
-nose	鼻子
-not	不|不是
-note	笔记|备注
-notebook	笔记本
-notes	笔记
-nothing	没什么
-notice	通知
-notification	通知
-noun	名词
-novel	小说
-now	现在
-nox	夜
-null	空|空值
-numb	麻木
-number	数字|号码
-nun	修女
-nurse	护士
-nut	坚果|螺母
-nuts	坚果|疯了
-nvm	算了
-nylon	尼龙
-oak	橡树
-oar	桨
-oath	誓言
-oats	燕麦
-obey	服从
-object	对象|物体
-ocean	海洋
-odd	奇怪|奇数
-odds	几率
-odor	气味
-off	关|打折|关闭
-offer	录用通知|录取|报价
-office	办公室
-offline	离线|下线|线下
-often	经常
-ohm	欧姆
-oil	油
-okay	好的|可以
-old	旧|老
-once	一次
-one	一个|一
-ones	那些
-onion	洋葱
-online	在线|线上|上线
-only	只|仅
-onto	到
-ooh	哦
-oops	哎呀
-opal	蛋白石
-open	打开|开放
-opera	歌剧
-option	选项
-oral	口语|口腔
-orange	橙子|橙色
-orb	球
-orca	虎鲸
-order	订单|顺序
-ore	矿石
-org	组织|机构
-organ	器官
-organic	有机
-original	原创|原版
-orz	跪了|佩服
-other	其他
-our	我们的
-ours	我们的
-out	出|出局
-outdoor	户外
-outer	外部
-outfit	穿搭
-outline	大纲|轮廓
-output	输出
-outs	出局
-outside	外面
-oven	烤箱
-over	结束|超过
-overall	总体
-overtime	加班
-owe	欠
-owed	欠
-owl	猫头鹰
-own	自己|拥有
-owner	主人|所有者
-owns	拥有
-pace	配速|节奏
-pack	打包|包
-package	包裹|包
-pact	协议
-pad	平板|垫
-page	页面|页
-paid	付费|付了
-pail	桶
-pain	疼|痛苦
-paint	油漆|画
-pair	一对|配对
-pal	朋友
-pale	苍白
-palm	手掌|棕榈
-pals	朋友
-pam	名字
-panel	面板
-panic	恐慌
-pans	平底锅
-pant	喘气
-pants	裤子
-pap	软食
-papa	爸爸
-paper	论文|纸
-paperwork	文书
-par	标准
-para	段落
-param	参数
-parent	父母
-park	公园|停车
-parking	停车
-parse	解析
-part	部分|兼职
-partner	伙伴|搭档
-party	派对|聚会
-pass	通过|跳过|过
-passion	热情
-passport	护照
-password	密码
-past	过去
-pasta	意面
-paste	粘贴
-pat	轻拍
-patch	补丁
-path	路径
-patient	病人|耐心
-pattern	模式|图案
-paul	名字
-pause	暂停
-pave	铺
-paw	爪子
-pax	乘客
-pay	支付|付款
-payment	付款
-pays	付
-pea	豌豆
-peace	和平
-peach	桃子
-peak	顶峰|高峰
-peanut	花生
-pear	梨
-pearl	珍珠
-peas	豌豆
-pee	尿|小便
-peek	偷看
-peel	剥皮
-peep	偷看
-peer	同龄人|同行
-peg	钉子
-pen	笔
-pending	待定|待处理
-penny	便士
-pens	笔
-pep	活力
-pepper	胡椒
-per	每
-perfect	完美
-performance	性能|表演
-period	时期|月经
-perk	福利
-perks	福利
-permission	权限
-person	人
-pest	害虫
-pet	宠物
-petty	小气
-phase	阶段
-phd	博士
-phishing	钓鱼
-phone	手机|电话
-photo	照片
-piano	钢琴
-pic	图|图片|照片
-pick	选|挑
-picnic	野餐
-pics	图片|照片
-picture	图片
-pie	派|馅饼
-pier	码头
-pies	派
-pig	猪
-pigs	猪
-pile	堆
-pill	药片
-pillow	枕头
-pilot	飞行员|试点
-pimp	皮条客
-pin	图钉|置顶|密码
-pinch	捏
-pine	松树
-pink	粉色|粉红
-pins	图钉
-pint	品脱
-pip	安装工具
-pipe	管道|管子
-pipeline	管线|流程
-piss	尿
-pit	坑
-pitch	推介|音高
-pity	可惜
-pix	图片
-pixel	像素
-pizza	披萨
-place	地方
-plain	普通|朴素
-plan	计划|方案|套餐
-plane	飞机
-planet	星球
-plans	计划
-plant	植物
-plastic	塑料
-plate	盘子|车牌
-platform	平台
-play	玩|播放
-player	玩家|播放器
-playlist	歌单
-plaza	广场
-plea	恳求
-please	请
-plot	剧情|图表
-pls	请
-plug	插头
-plugin	插件
-plum	李子
-plus	加|会员
-pod	容器|豆荚
-podcast	播客
-poem	诗
-poet	诗人
-pointer	指针
-poke	戳
-poker	扑克
-polar	极地
-pole	杆
-police	警察
-policy	政策|策略
-poll	投票
-polo	衬衫
-pond	池塘
-pony	小马
-pool	泳池|池
-poop	便便
-poor	穷|差
-pop	流行|弹出
-popcorn	爆米花
-pope	教皇
-popular	流行
-por	为
-porch	门廊
-pork	猪肉
-porn	色情|黄片
-port	端口|港口
-portfolio	作品集
-pose	姿势
-post	帖子|发布
-poster	海报
-posts	帖子
-pot	锅|壶
-potato	土豆
-pots	锅
-pouch	小袋
-pound	磅|英镑
-pour	倒
-pow	砰
-power	力量|电源
-practice	练习
-pray	祈祷
-pre	预|展示|演讲
-premium	高级|会员
-prep	准备
-present	礼物|展示
-presentation	演讲|展示
-press	按|媒体
-pressure	压力
-pretty	漂亮
-preview	预览
-prey	猎物
-price	价格
-pride	骄傲
-primary	主要
-prime	质数|会员
-print	打印
-prior	先验|之前
-privacy	隐私
-private	私人
-prize	奖品
-pro	专业|专业版
-problem	问题
-process	流程|进程
-product	产品
-professor	教授
-profile	资料|简介
-profit	利润
-program	程序|项目
-programmer	程序员
-progress	进度
-project	项目
-promo	促销|宣传
-prompt	提示词|提示
-prone	俯卧
-proof	证明
-prop	道具
-proposal	提案|开题
-props	道具
-pros	优点
-protein	蛋白质
-protocol	协议
-prototype	原型
-proud	自豪|骄傲
-proxy	代理
-prune	修剪
-psi	压力
-pub	酒吧
-public	公开
-publish	发布|发表
-puff	泡芙
-pull	拉|拉取
-pulp	果肉
-pulse	脉冲|脉搏
-pump	泵
-punch	一拳
-punk	朋克
-puns	双关
-pupil	学生|瞳孔
-puppy	小狗
-pure	纯
-purple	紫色
-purpose	目的
-purse	钱包
-push	推|推送|催
-put	放
-python	语言|蟒蛇
-quality	质量
-quant	量化
-quantum	量子
-quarter	季度
-quay	码头
-queen	女王
-query	查询
-quest	任务
-question	问题
-queue	队列|排队
-quick	快
-quiet	安静
-quilt	被子
-quit	退出|辞职
-quite	相当
-quiz	测验|小测
-quota	配额|额度
-quote	引用|报价
-race	比赛|种族
-rack	架子
-rad	弧度|很酷
-radar	雷达
-radio	收音机|电台
-raft	木筏
-rag	抹布|检索增强
-rage	愤怒
-raid	突袭|团本
-rail	铁轨
-rain	雨|下雨
-raise	加薪|举起
-rake	耙子
-rally	集会
-ram	内存
-ramp	坡道
-ran	跑了
-ranch	牧场
-rand	随机
-random	随机
-range	范围
-rank	排名|排位
-ranking	排名
-rant	吐槽
-rap	说唱
-rape	强奸
-rapid	快速
-rare	稀有|三分熟
-ras	密钥
-rash	皮疹
-rat	老鼠
-rate	率|速率
-rating	评分
-ratio	比例|比率
-rave	狂欢
-raw	原始|生
-ray	光线
-razor	剃须刀
-reach	触达|达到
-react	反应|框架
-read	读|阅读
-reader	读者|阅读器
-reading	阅读
-ready	准备好|就绪
-real	真实|真的
-reality	现实
-realm	领域
-reap	收获
-rear	后面
-reason	原因
-rebase	变基
-rebel	叛逆
-receipt	收据|小票
-recipe	食谱
-record	记录|录音
-recover	恢复
-recruiter	招聘人员
-red	红色|红
-redirect	重定向
-reds	红色
-reef	礁石
-reel	短视频
-ref	参考|引用
-refactor	重构
-refer	参考|内推
-refresh	刷新
-refund	退款
-region	地区
-register	注册
-regression	回归
-regret	后悔
-rei	名字
-rein	缰绳
-reject	拒绝|拒了
-relax	放松
-relay	接力|中继
-release	发布|发版
-rely	依赖
-rem	注释
-remix	混音|改编
-remote	远程
-remove	移除
-render	渲染
-renew	续费|续签
-rent	租|房租
-rep	代表|次数
-repay	偿还
-replay	回放
-reply	回复
-repo	仓库
-report	报告|举报
-reps	次数
-req	请求
-request	请求
-res	资源|响应
-research	研究|调研
-reservation	预订
-reset	重置
-resin	树脂
-resort	度假村
-resource	资源
-respect	尊重
-response	回复|响应
-rest	休息|剩余
-restart	重启
-restaurant	餐厅
-result	结果
-resume	简历|继续
-ret	返回
-retro	复古|复盘
-retry	重试
-return	返回|退货
-revenue	收入
-reverse	反向
-revert	回滚
-review	审核|复习|评审
-reward	奖励
-rho	密度
-rhythm	节奏
-rib	肋骨|排骨
-ribs	肋骨|排骨
-rice	米饭
-rich	有钱|丰富
-rid	摆脱
-ride	骑|搭车
-rider	骑手
-riff	即兴
-rifle	步枪
-rig	装备
-right	对|右
-rigid	死板
-rim	边缘
-ring	戒指|环
-riot	暴动
-rip	安息|撕
-ripe	成熟
-rise	上升
-risk	风险
-risky	有风险
-rival	对手
-river	河
-road	路
-roadmap	路线图
-roam	漫游
-roar	咆哮
-roast	烤
-rob	抢劫
-robe	长袍|浴袍
-robot	机器人
-robust	稳健
-roc	曲线
-rock	摇滚|石头
-rocky	多岩石
-rod	棒|杆
-roe	鱼子
-role	角色
-roles	角色
-roll	卷|滚动
-rom	固件|刷机包
-romantic	浪漫
-ron	名字
-roof	屋顶
-room	房间
-roommate	室友
-root	根|根目录|管理员
-rope	绳子
-rose	玫瑰
-rot	腐烂
-rough	粗糙
-round	轮|圆
-route	路线|路由
-router	路由器
-routine	日常
-row	行|排
-royal	皇家
-rub	擦|揉
-ruby	红宝石
-rude	粗鲁
-rug	地毯
-rugby	橄榄球
-ruin	毁掉
-rule	规则
-rules	规则
-rum	朗姆酒
-rumor	谣言|传闻
-run	跑|运行
-runs	运行
-runtime	运行时
-runway	跑道
-rural	农村
-rush	冲|赶
-rust	生锈|语言
-rye	黑麦
-sac	囊
-sack	麻袋
-sad	悲伤|难过|伤心
-safe	安全|保险箱
-safety	安全
-sage	圣人
-said	说
-sail	帆
-sake	清酒
-sal	盐
-salad	沙拉
-salary	工资|薪水
-sale	促销|打折|销售
-sales	销售
-salmon	三文鱼
-salon	沙龙|理发店
-salt	盐
-same	一样|相同
-sample	样本|样品
-sand	沙子
-sandbox	沙盒
-sandwich	三明治
-sap	树液
-sat	坐
-saturday	周六
-sauce	酱汁|酱
-sauna	桑拿
-savage	野蛮
-save	保存|节省
-saw	看见|锯
-sax	萨克斯
-say	说
-says	说
-scale	规模|缩放
-scam	骗局|诈骗
-scan	扫描
-scar	伤疤
-scare	吓
-scarf	围巾
-scary	吓人|可怕
-scenario	场景
-scene	场景|现场
-scent	气味
-schedule	日程|安排
-schema	模式|结构
-scholar	学者
-scholarship	奖学金
-school	学校
-science	科学
-scope	范围|作用域
-score	分数|得分
-scout	侦察
-screen	屏幕
-screenshot	截图
-screw	螺丝
-script	脚本|剧本
-scroll	滚动
-sea	海
-seal	海豹|密封
-search	搜索
-season	季节|季
-seat	座位
-sec	秒|安全
-second	第二|秒
-secret	秘密
-sect	教派
-section	部分|章节
-security	安全
-see	看见|明白
-seed	种子
-seek	寻找
-seem	似乎
-seen	看过
-select	选择
-self	自己|自我
-selfie	自拍
-sell	卖|出售
-semester	学期
-seminar	研讨会
-send	发送|发
-senior	高级|资深
-sensor	传感器
-sent	发送
-sept	九月
-sequence	序列
-series	系列
-serious	严肃|认真
-serum	精华|血清
-serve	服务
-server	服务器
-service	服务
-session	会话
-set	设置|套装|组
-sets	套装|组
-setting	设置
-settings	设置
-setup	设置|搭建
-seven	七
-several	几个
-sew	缝
-sex	性|性别
-sexy	性感
-shade	阴影|色号
-shadow	影子|阴影
-shake	摇|奶昔
-shame	羞耻
-shampoo	洗发水
-shape	形状|身材
-share	分享|共享
-shark	鲨鱼
-sharp	锋利
-shave	刮胡子
-she	她
-shed	棚子
-sheep	羊
-sheet	表格|床单
-shelf	架子
-shell	壳|命令行
-shift	班次|轮班
-shine	发光
-shiny	闪亮
-ship	船|发货
-ships	船
-shirt	衬衫
-shit	屎|狗屁
-shock	震惊
-shoe	鞋
-shoes	鞋|鞋子
-shoot	拍摄|射击
-shooting	拍摄
-shop	商店|店铺
-shopping	购物
-shore	岸
-short	短|做空
-shortcut	快捷键
-shot	镜头|一枪
-shoulder	肩膀
-shout	喊
-show	秀|展示|演出
-shower	淋浴|洗澡
-shown	展示
-shuffle	随机播放
-shut	关闭
-shutdown	关机
-shy	害羞
-sick	生病|恶心
-side	边|侧
-sidebar	侧边栏
-sig	签名
-sigh	叹气
-sight	视力
-sign	签名|标志
-signal	信号
-silent	安静
-silk	丝绸
-silly	傻
-silver	银
-similar	相似
-simple	简单
-sin	罪|正弦
-since	自从
-sing	唱
-singer	歌手
-single	单身|单曲
-sink	水槽|下沉
-sip	小口喝
-sir	先生
-sis	姐妹
-sister	姐妹
-sit	坐
-site	网站|地点
-six	六
-size	尺寸|大小|尺码
-skate	滑冰|滑板
-ski	滑雪
-skill	技能|技巧
-skin	皮肤
-skincare	护肤
-skip	跳过
-skirt	裙子
-skull	头骨
-sky	天空
-slack	摸鱼
-slam	猛击
-slang	俚语
-slap	耳光
-slash	斜杠
-slate	石板
-slay	秒杀|太美了
-sleep	睡觉|睡
-slice	片|切片
-slide	幻灯片|滑动
-slim	苗条|修身
-slip	滑倒
-slit	裂缝
-slogan	口号
-slope	斜坡
-slot	槽|位置
-slow	慢
-slug	蛞蝓
-slut	荡妇
-small	小|小号
-smart	聪明|智能
-smell	闻|气味
-smile	微笑|笑
-smog	雾霾
-smoke	烟|抽烟
-smooth	流畅|丝滑
-snack	零食
-snail	蜗牛
-snake	蛇
-snap	快照
-snapshot	快照
-sneak	偷偷
-sneaker	球鞋
-sneakers	球鞋
-snow	雪
-soak	浸泡
-soap	肥皂
-soar	飙升
-sober	清醒
-soccer	足球
-social	社交
-society	社会
-socket	插座|套接字
-soda	苏打|汽水
-sofa	沙发
-soft	软
-software	软件
-soil	土壤
-solar	太阳能
-sold	卖了
-sole	鞋底|唯一
-solid	固体|扎实
-solo	单人|独奏
-solve	解决
-some	一些
-son	儿子
-song	歌|歌曲
-songs	歌
-soon	很快
-sore	酸痛
-sorry	抱歉|对不起
-sort	排序|种类
-soul	灵魂
-sound	声音
-soup	汤
-sour	酸
-source	来源|源码
-south	南
-soy	大豆|酱油
-spa	水疗|温泉|按摩
-space	空间|空格|太空
-spam	垃圾邮件|垃圾信息
-span	跨度
-spare	备用
-spark	火花
-speak	说
-speaker	音箱|演讲者
-spec	规格|配置
-special	特别
-specs	规格|配置
-speed	速度
-spell	拼写|咒语
-spend	花费
-spice	香料
-spicy	辣
-spike	尖刺|激增
-spin	旋转
-spit	吐
-split	分割|拆分
-spoil	剧透
-spoiler	剧透
-sponsor	赞助
-spoon	勺子
-sport	运动
-spot	地点|斑点
-spray	喷雾
-sprint	冲刺|迭代
-spud	土豆
-spur	刺激
-spy	间谍
-sql	数据库|查询
-squad	小队
-square	广场|正方形
-squat	深蹲
-ssh	远程连接
-stab	刺
-stable	稳定
-stack	栈|堆叠
-staff	员工
-stag	雄鹿
-stage	舞台|阶段
-staging	预发布
-stain	污渍
-stair	楼梯
-stake	股份
-stale	过期
-stamp	邮票|印章
-stand	站|支架
-standard	标准
-star	星|明星|星标
-stare	盯
-start	开始
-startup	创业公司|启动
-stat	统计
-state	状态
-statement	声明
-station	车站
-stats	数据|统计
-status	状态
-stay	停留|待着
-std	标准
-steak	牛排
-steal	偷
-steam	蒸汽|游戏平台
-steel	钢
-steep	陡
-stem	茎|理工科
-step	步骤|步
-stew	炖
-stick	棍子
-sticker	贴纸|表情包
-still	仍然
-stir	搅拌
-stock	股票|库存
-stone	石头
-stool	凳子
-stop	停|停止
-storage	存储|储物
-store	商店|存储
-storm	暴风雨
-story	故事|动态
-stove	炉子
-strange	奇怪
-strap	带子
-strategy	策略
-straw	吸管
-stream	直播|流
-streamer	主播
-street	街道
-stress	压力
-string	字符串
-strip	条|脱
-strong	强
-structure	结构
-stub	存根
-stuck	卡住
-stud	耳钉
-student	学生
-studio	工作室
-study	学习|研究
-stuff	东西
-stun	眩晕
-stupid	愚蠢
-style	风格|样式
-sub	字幕|订阅|替补
-subject	主题|科目
-submit	提交
-subs	字幕
-subscribe	订阅
-subway	地铁
-success	成功
-such	这样
-suck	吸|很烂
-sudo	管理员
-sue	起诉
-sugar	糖
-suit	西装|套装
-suite	套房|套件
-sum	总和|求和
-summary	总结|摘要
-summer	夏天
-sums	总和
-sun	太阳
-sunday	周日
-sung	唱了
-sunny	晴朗
-sunset	日落
-sup	你好
-super	超级
-supermarket	超市
-support	支持
-sur	上
-sure	当然|确定
-surf	冲浪
-surface	表面
-surge	激增
-surprise	惊喜
-survey	问卷|调查
-sus	可疑
-sushi	寿司
-svg	矢量图
-swab	棉签
-swag	潮流
-swan	天鹅
-swap	交换
-swear	发誓
-sweat	汗
-sweet	甜
-swift	迅速
-swim	游泳
-swing	摇摆
-switch	开关|切换
-sword	剑
-symbol	符号
-sync	同步
-system	系统
-tab	标签|标签页|制表符
-table	表格|桌子
-tablet	平板
-tabs	标签页
-tack	图钉
-taco	卷饼
-tact	圆滑
-tad	一点
-tag	标签|标记
-tags	标签
-tail	尾巴|尾部
-take	拿
-taken	有对象|拿走
-tale	故事
-talk	聊|演讲
-tall	高
-tame	驯服
-tan	晒黑|棕褐色
-tank	坦克|水箱
-tap	点击|轻点
-tape	胶带|磁带
-taps	点击
-tar	压缩包|焦油
-target	目标
-tart	蛋挞
-task	任务
-tasks	任务
-taste	味道|品味
-tax	税
-taxi	出租车|打车
-tea	茶
-teach	教
-teacher	老师
-teal	蓝绿色
-team	团队|队伍|组
-teams	团队
-tear	眼泪|撕
-tec	技术
-tech	技术|科技
-technical	技术
-ted	演讲
-tee	上衣
-teen	青少年
-tell	告诉
-temp	温度|临时
-template	模板
-tempo	节奏
-ten	十
-tend	倾向
-tennis	网球
-tense	紧张
-tent	帐篷
-ter	第三
-term	学期|术语
-terminal	终端|航站楼
-terms	条款
-test	测试|考试
-testing	测试
-tex	排版
-text	文本|文字|短信
-than	比
-thank	感谢
-thanks	谢谢
-thanx	谢谢
-that	那个
-the	这个|那个
-theater	剧院
-them	他们
-theme	主题
-then	然后
-theory	理论
-therapy	治疗
-there	那里
-these	这些
-thesis	论文
-they	他们
-thick	厚
-thief	小偷
-thin	薄|瘦
-thing	东西|事情
-think	想|觉得
-third	第三
-this	这个|这
-tho	虽然
-those	那些
-thou	你
-thread	线程|帖子
-three	三
-throw	扔|抛
-thru	通过
-thug	暴徒
-thumb	拇指
-thumbnail	缩略图
-thursday	周四
-thus	因此
-tic	抽搐
-tick	勾选|打勾
-ticket	票|门票|工单
-tidy	整洁
-tie	领带|平局
-tier	等级|档次
-tiger	老虎
-tight	紧
-tile	瓷砖
-tilt	倾斜
-time	时间
-timeline	时间线|时间表
-timeout	超时
-timer	定时器|计时器
-times	次
-timezone	时区
-tin	锡|罐头
-tint	色调
-tiny	很小
-tip	小费|提示|技巧
-tips	技巧|提示|小贴士
-tire	轮胎
-tired	累
-tit	山雀
-title	标题
-toad	蟾蜍
-toast	吐司|提示
-today	今天
-todo	待办
-toe	脚趾
-toes	脚趾
-tofu	豆腐
-toggle	开关
-toilet	厕所
-token	令牌|词元
-toll	过路费
-tom	名字
-tomato	番茄|西红柿
-tomb	坟墓
-tomorrow	明天
-ton	吨
-tone	语气|音调
-toner	爽肤水|化妆水
-too	也|太
-took	拿了
-tool	工具
-toolbar	工具栏
-toolkit	工具包
-top	顶部|顶级|第一
-topic	话题|主题
-tor	洋葱
-tori	环面
-total	总共|总计
-tote	托特包
-touch	触摸
-tough	艰难
-tour	旅游|巡演
-tow	拖车
-towel	毛巾
-tower	塔
-town	小镇
-toxic	有毒
-toy	玩具
-toys	玩具
-trace	追踪|痕迹
-track	赛道|音轨|跟踪
-tracker	追踪器
-trade	交易|贸易
-traffic	流量|交通
-trail	小径
-trailer	预告片
-train	训练|火车
-trainer	教练
-training	训练|培训
-trans	跨性别
-transfer	转账|转学
-translate	翻译
-trap	陷阱
-trash	垃圾
-travel	旅行
-tray	托盘
-treat	请客|对待
-tree	树
-trek	跋涉
-trend	趋势|潮流
-trial	试用|审判
-tribe	部落
-trick	技巧|把戏
-trigger	触发
-trim	修剪
-trio	三人组
-trip	旅行|行程
-troll	喷子
-trouble	麻烦
-truck	卡车
-true	真|真的
-trust	信任
-truth	真相
-try	尝试|试
-tub	浴缸
-tube	管子|地铁
-tuck	塞进
-tuesday	周二
-tuition	学费
-tulip	郁金香
-tum	肚子
-tumbler	杯子
-tumor	肿瘤
-tuna	金枪鱼
-tune	调整|曲子
-turbo	涡轮|加速
-turf	草皮
-turn	转|轮到
-tutor	家教|导师
-tutorial	教程
-twice	两次
-twin	双胞胎
-twist	反转
-two	二|两
-txt	文本|文本文件
-type	类型|打字
-typing	打字
-typo	错别字|打错字
-tyre	轮胎
-ugh	唉|啊
-ugly	丑
-ultra	超级
-uncle	叔叔
-undefined	未定义
-under	下面
-understand	理解
-undo	撤销
-uniform	制服|校服
-union	工会|联合
-unique	独特
-unit	单元|单位
-universe	宇宙
-university	大学
-unknown	未知
-unlock	解锁
-until	直到
-update	更新
-upgrade	升级
-upload	上传
-upon	在
-upper	上面
-upset	难过|不开心
-urban	城市
-urge	冲动
-url	链接|网址
-usage	用法|用量
-usb	接口|优盘
-use	使用|用
-used	二手|用过
-useful	有用
-useless	没用
-user	用户
-username	用户名
-usual	平常
-vacation	假期|度假
-vaccine	疫苗
-vain	徒劳
-valid	有效
-value	价值|值
-valve	阀门
-van	面包车
-vapor	蒸汽
-variable	变量
-vary	变化
-vase	花瓶
-vast	广阔
-vector	向量|矢量
-vegan	纯素
-vegetable	蔬菜
-vendor	供应商
-venue	场地|会场
-verify	验证
-verse	诗节
-version	版本
-vet	兽医
-veto	否决
-via	通过
-vibe	氛围|感觉
-vibes	氛围
-vice	副
-victory	胜利
-video	视频
-view	视图|观点|风景
-vintage	复古
-vinyl	黑胶
-vip	会员|贵宾
-viral	爆火
-virtual	虚拟
-virus	病毒
-visa	签证
-vision	愿景|视觉
-visit	访问|拜访
-visual	视觉
-vital	重要
-vitamin	维生素
-vivid	生动
-vocal	人声|声乐
-vodka	伏特加
-voice	声音|语音
-void	空
-volume	音量|体积
-volunteer	志愿者
-vote	投票
-vow	誓言
-vpn	代理|梯子
-wag	摇
-wage	工资
-wagon	马车
-waist	腰
-wait	等|等等
-waiter	服务员
-wake	醒
-walk	走|散步
-wall	墙
-wallet	钱包
-wallpaper	壁纸
-want	想要
-war	战争
-ward	病房
-warm	温暖
-warn	警告
-warning	警告
-was	是
-wash	洗
-wasp	黄蜂
-waste	浪费
-watch	手表|看
-water	水
-wave	波浪
-wax	蜡
-way	方式|路
-ways	方法
-weak	弱
-wear	穿
-weather	天气
-web	网页|网络
-webcam	摄像头
-webpage	网页
-website	网站
-wed	结婚
-wedding	婚礼
-wednesday	周三
-wee	一点点
-weed	大麻|杂草
-week	周|星期
-weekend	周末
-weekly	每周|周报
-weep	哭泣
-weigh	称重
-weight	体重|权重
-weir	堰
-weird	奇怪|怪
-welcome	欢迎
-well	好
-went	去了
-were	是
-west	西
-wet	湿
-whale	鲸鱼
-what	什么
-wheat	小麦
-wheel	轮子
-when	什么时候
-where	哪里
-which	哪个
-while	当
-whip	鞭子
-whiskey	威士忌
-white	白色|白
-who	谁
-whole	整个
-whose	谁的
-why	为什么
-wide	宽
-widget	小组件
-wife	老婆|妻子
-wifi	无线网|网络
-wig	假发
-wild	野生|狂野
-will	会|遗嘱
-win	赢|胜利
-wind	风
-window	窗口|窗户
-windows	窗口|系统
-wine	葡萄酒|酒
-wing	翅膀
-winner	赢家
-winter	冬天
-wire	电线
-wireless	无线
-wise	明智
-wish	愿望|希望
-with	和|带
-wok	炒锅
-woke	醒来
-wolf	狼
-woman	女人
-won	赢了
-wonderful	精彩
-wood	木头
-wool	羊毛
-word	单词|字|文档
-wore	穿
-work	工作|有用
-worker	工人
-workflow	工作流|流程
-workout	健身|锻炼
-workshop	工作坊|研讨会
-world	世界
-worm	虫子
-worn	磨损
-worry	担心
-worse	更差
-worst	最差
-worth	值得
-would	会
-wound	伤口
-wow	哇
-wrap	包|卷
-wrapper	包装
-wrist	手腕
-write	写
-writer	作家
-writing	写作
-wrong	错|不对
-wtf	什么鬼
-yacht	游艇
-yard	院子|码
-yarn	纱线
-yawn	哈欠
-yeah	是啊|耶
-year	年
-yell	喊
-yellow	黄色
-yen	日元
-yep	是的
-yes	是|是的|好
-yesterday	昨天
-yet	还
-yield	产量
-yoga	瑜伽
-yogurt	酸奶
-yolk	蛋黄
-young	年轻
-your	你的
-yours	你的
-youth	青年
-yuck	恶心
-yum	好吃
-zebra	斑马
-zero	零
-zest	热情
-zip	压缩包|拉链
-zone	区|区域
-zones	区域
-zoo	动物园
-zoom	缩放|会议
+abc	字母|基础	-0.7|-3.2
+able	能够	-7.5
+about	关于	-3.4
+abroad	国外	-6.3
+abuse	滥用|虐待	-4.3|-4.5
+accent	口音	-3.8
+accept	接受|录用	-7.5|-3.5
+access	访问|权限	-3.8|-2.0
+account	账号|账户	-3.4|-3.3
+aces	王牌	-5.6
+acid	酸	-3.4
+acme	顶点	-4.4
+acne	痘痘|痤疮	-4.7|-3.6
+acre	英亩	-4.2
+act	行动|表演	-4.0|-3.1
+action	动作|行动	-3.2|-4.5
+active	活跃	-3.5
+actor	演员	-5.0
+acute	急性	-3.5
+adapt	适应	-7.9
+add	添加|加	-2.9|-4.7
+added	添加	-3.8
+address	地址	-4.4
+adj	形容词	-3.6
+admin	管理员	-3.5
+admit	承认	-9.5
+adopt	采用|领养	-8.0|-4.4
+adult	成人|成年人	-4.4|-3.3
+adv	副词	-1.5
+advice	建议	-6.5
+aff	肯定	-9.1
+aft	船尾	-3.8
+after	之后	-4.3
+again	再|又	-5.4|-6.0
+aged	老年	-4.3
+agency	机构|中介	-5.5|-2.6
+agenda	议程	-3.1
+agent	代理|智能体|特工	-3.5|-1.9|-1.5
+ages	很久|年龄	-5.8|-6.2
+ago	以前|前	-5.2|-6.7
+agree	同意	-7.6
+ahead	提前|领先	-4.3|-4.0
+aid	帮助|援助	-5.7|-3.9
+aids	艾滋病	-2.8
+aim	目标|瞄准	-5.1|-2.4
+aims	目标	-9.4
+air	空气|空中	-2.4|-1.9
+airdrop	隔空投送	-2.3
+airport	机场	-3.8
+aisle	过道	-0.8
+alarm	闹钟|警报	-3.1|-4.8
+alas	唉	-5.6
+album	专辑|相册	-3.3|-1.4
+ale	啤酒	-4.4
+alert	提醒|警报	-4.6|-3.1
+algae	藻类	-3.7
+alias	别名	-5.2
+alien	外星人	-3.4
+alike	相似	-5.9
+alive	活着	-2.5
+all	全部|所有	-2.1|-3.3
+allergy	过敏	-6.6
+allow	允许	-7.1
+alloy	合金	-5.9
+alone	独自|单独	-2.5|-3.2
+alpha	透明度|内测	-1.3|1.2
+also	也	-7.8
+alt	替代	-3.0
+alter	改变	-7.1
+alto	女低音	1.6
+alumni	校友	-3.2
+amazing	太棒了	-1.8
+amber	琥珀	-0.9
+amid	在其中	-10.2
+ammo	弹药	-6.0
+among	之中	-5.0
+amor	爱	-7.7
+amp	放大器|安培	-1.5|-1.4
+ample	充足	-7.3
+amy	名字	-4.1
+anal	肛门	-4.3
+and	和|与	-3.5|-3.0
+android	安卓	0.3
+angel	天使	-2.2
+anger	愤怒	-5.2
+angle	角度	-4.8
+angry	生气|愤怒	-3.8|-3.8
+animation	动画	-5.1
+anime	动漫|动画	-2.8|-3.7
+ankh	护符	-2.0
+ankle	脚踝	-4.4
+annoy	惹恼	-5.2
+annual	年度	-4.4
+anon	匿名	-6.1
+ant	蚂蚁	-2.4
+ants	蚂蚁	-5.0
+anus	肛门	-5.7
+anxiety	焦虑	-5.4
+any	任何	-5.5
+apart	分开	-5.8
+apartment	公寓	-5.8
+apex	顶点|巅峰	-3.9|-4.4
+apologize	道歉	-4.9
+app	软件|应用|程序	-0.8|-1.1|-0.6
+appeal	申诉	-4.0
+apple	苹果	-2.5
+apply	申请|应用	-7.1|-7.4
+appointment	预约	-5.5
+approve	批准|通过	-8.7|-10.7
+apt	合适|公寓	-5.0|-4.8
+arc	弧	-0.6
+arch	拱|架构	-1.6|-3.3
+area	区域|面积	-4.3|-4.1
+areas	区域	-6.1
+arena	竞技场	-1.9
+arg	参数	-6.9
+argue	争论	-7.6
+arid	干旱	-6.7
+ark	方舟	-3.7
+arm	手臂|胳膊	-2.0|-1.3
+arr	数组	-3.3
+array	数组	-2.3
+arrow	箭头	-1.6
+art	艺术|美术	-4.0|-1.8
+article	文章	-3.7
+artist	艺术家|画师	-3.6|-0.5
+asc	升序	0.5
+ash	灰	-3.1
+aside	旁边	-7.6
+ask	问|请求	-5.6|-3.7
+asp	网页	-4.1
+ass	屁股	-4.0
+asset	资产|资源	-6.3|-7.6
+assignment	作业	-5.5
+assistant	助理|助手	-4.5|-4.1
+atom	原子	-3.3
+attention	注意力	-3.7
+audio	音频|声音	-1.7|-4.8
+audit	审计	-6.0
+author	作者	-5.3
+auto	自动	-4.7
+avatar	头像	-3.2
+average	平均	-6.0
+avoid	避免	-7.3
+award	奖|奖项	-4.6|-2.6
+aware	意识到	-5.2
+away	离开	-4.7
+awe	敬畏	-3.6
+awesome	太棒了	-2.3
+awful	糟糕	-7.0
+axe	斧头|砍掉	-2.3|-2.1
+axel	跳跃	-5.2
+axes	轴	-6.4
+axis	轴	-3.5
+axle	车轴	-4.7
+babe	宝贝	-3.8
+baby	宝宝|宝贝|婴儿	-1.4|-1.3|-1.4
+back	后面|返回|背	-2.3|-1.6|-1.7
+backend	后端	-7.6
+background	背景	-6.0
+backup	备份	-3.5
+bacon	培根	-2.2
+bad	坏|不好	-3.0|-3.1
+badge	徽章	-2.9
+bag	包|袋子	-4.5|-1.2
+bagel	贝果	-1.6
+bags	包|袋子	-7.6|-4.3
+bail	保释	-3.4
+bait	诱饵	-2.9
+baker	面包师	2.2
+balance	余额|平衡	-3.0|-4.1
+bald	秃头|光头	-3.8|-4.3
+ball	球	-3.9
+balm	药膏|唇膏	-3.9|-4.3
+bam	砰	-2.5
+band	乐队|手环	-2.5|0.2
+bank	银行	-4.0
+bans	禁令	-7.0
+bar	酒吧|栏|条	-1.7|-0.5|-3.9
+barb	倒刺	-1.2
+bard	诗人	-6.5
+barista	咖啡师	-2.1
+bark	吠|树皮	-3.5|-3.4
+barn	谷仓	-2.2
+bars	酒吧	-4.6
+base	基础|基地	-4.8|-4.0
+baseline	基线	-4.4
+bash	猛击|命令行	-0.4|-0.6
+basic	基础|基本	-5.6|-5.5
+basil	罗勒	-1.3
+basis	基础	-6.1
+basket	篮子	-3.0
+bass	贝斯|低音	-1.1|-1.0
+bat	蝙蝠|球棒	-1.6|1.3
+batch	批次|批量	-3.9|-3.9
+bath	洗澡|浴室	-4.2|-4.1
+bats	蝙蝠	-5.0
+battery	电池|电量	-5.3|-3.2
+bay	海湾	-2.0
+beach	海滩|沙滩	-2.3|-2.0
+beam	光束|梁	-2.0|-4.2
+bean	豆子	-1.7
+beans	豆子	-1.9
+bear	熊|忍受	-2.5|-2.3
+beard	胡子	-4.6
+beast	野兽	-2.1
+beat	节拍|打败	0.2|-2.5
+beautiful	漂亮	-3.5
+because	因为	-6.8
+bed	床	-3.8
+bedroom	卧室	-5.4
+bee	蜜蜂	-1.6
+beef	牛肉	-4.8
+been	去过	-1.9
+beep	哔	-3.5
+beer	啤酒	-4.3
+bees	蜜蜂	-3.2
+beet	甜菜	-5.0
+before	之前	-5.2
+beg	乞求|求	-2.2|-6.1
+began	开始	-9.0
+begin	开始	-7.3
+being	存在	-4.7
+bel	贝	-4.0
+below	下面	-5.7
+bench	长凳|跑分	-2.2|-6.3
+benchmark	跑分|基准	-6.6|-4.1
+bend	弯	-4.2
+benefit	福利|好处	-6.4|-5.9
+bent	弯	-4.2
+berry	浆果	-1.1
+best	最好|最佳	-3.2|-2.7
+bet	打赌|赌注	-0.9|-0.9
+beta	测试版|内测	1.2|1.4
+better	更好	-3.0
+bias	偏见|偏差	-5.3|-4.7
+bib	围兜	0.0
+bible	圣经	-5.2
+bid	出价|投标	-2.8|-3.6
+big	大	-5.0
+bike	自行车	-3.8
+bikes	自行车	-7.7
+bill	账单	0.3
+bind	绑定	-3.8
+bingo	猜对了	-4.2
+bird	鸟	-3.2
+birth	出生	-4.4
+birthday	生日	-3.6
+bison	野牛	-5.1
+bit	位|一点	-4.0|-4.1
+bitch	婊子	-2.4
+bitcoin	比特币	-2.7
+bite	咬	-4.6
+bits	位	-8.1
+biz	业务|生意	-5.9|-4.6
+black	黑色|黑	-1.2|-2.2
+blade	刀片	-0.4
+blah	废话	-5.1
+blame	责怪	-2.7
+blank	空白	-3.8
+blanket	毯子	-2.1
+blast	爆炸	-4.9
+blaze	火焰	-4.8
+bleed	流血	-4.7
+blend	混合	-5.5
+bless	祝福	-3.9
+blew	吹了	-7.4
+blind	盲	-1.3
+blink	闪烁|眨眼	-3.2|-2.4
+block	拉黑|块|阻塞	3.4|-3.7|-0.3
+blog	博客	-1.7
+blood	血	-2.6
+bloom	开花	-3.3
+blow	吹	-4.0
+blue	蓝色|蓝	-1.6|-1.8
+blues	蓝调	-0.2
+bluetooth	蓝牙	-2.8
+blur	模糊	-5.2
+blush	腮红	-3.7
+boar	野猪	-4.4
+board	板|看板	-2.8|-2.1
+boast	吹嘘	-5.9
+boat	船	-4.7
+body	身体|正文	-3.8|-0.4
+bog	沼泽	-6.4
+bold	粗体|大胆	0.2|-5.6
+bolt	螺栓|闪电	0.1|-2.5
+bomb	炸弹	-4.0
+bond	债券|联系	-3.8|-6.3
+bone	骨头	-3.4
+bonus	奖金|奖励	-3.5|-3.8
+bony	瘦骨嶙峋	-1.2
+boob	胸	-7.2
+book	书|预订	-3.9|-0.7
+bool	布尔	-5.8
+boom	爆炸|繁荣	-5.0|-4.2
+boost	提升|加速	-6.3|-5.7
+boot	启动|靴子	-4.6|-1.5
+booth	展位	-0.6
+boots	靴子	-3.0
+bop	舞曲	-3.8
+border	边框|边界	-0.6|-3.9
+bored	无聊	-5.3
+born	出生	-3.5
+bos	老板	-6.6
+boss	老板|上司	-2.7|-0.7
+bot	机器人	-2.3
+both	两者|都	-4.1|-8.8
+bots	机器人	-8.3
+bottle	瓶子	-2.8
+bottom	底部	-2.7
+bound	绑定	-3.0
+bout	回合	-4.2
+bow	弓|鞠躬	-1.8|-1.2
+bowl	碗	-3.7
+bows	蝴蝶结	-4.2
+box	盒子|箱子|框	-1.0|-0.3|-0.5
+boxer	拳击手	-3.8
+boxes	盒子|箱子	-4.1|-3.3
+boy	男孩|男生	-1.5|-1.0
+boyfriend	男朋友	-3.7
+boys	男孩们	-2.2
+bra	胸罩|内衣	-2.3|-3.2
+brain	大脑|脑子	-2.8|-2.7
+brake	刹车	-3.8
+branch	分支	-4.2
+brand	品牌|牌子	-3.8|-1.9
+brave	勇敢	-3.8
+bread	面包	-3.7
+break	休息|打破	-2.8|-2.6
+breakfast	早餐	-3.5
+bred	培育	-7.6
+breed	品种	-6.1
+brew	酿造|冲泡	-1.8|-0.7
+brick	砖	-4.2
+bride	新娘	-4.0
+bridge	桥	-2.9
+brief	简报|简短	-1.8|-2.0
+bright	明亮	-2.3
+brim	边缘	-8.1
+bring	带来	-5.2
+bro	兄弟|哥们	-5.7|-3.3
+broad	广泛	-5.7
+broke	破产|没钱	-5.8|-0.2
+broken	坏了	-3.8
+brown	棕色	-0.4
+browser	浏览器	-3.3
+brunch	早午餐	1.2
+brush	刷子	-2.4
+buck	美元	-5.6
+bud	芽|耳机	-2.2|-3.1
+buddy	伙伴|朋友	-3.6|-5.8
+buds	耳机	-5.5
+buf	缓冲	-5.0
+buff	增益|加成	-1.5|-1.4
+buffer	缓冲	-3.7
+buffet	自助餐	-2.5
+bug	错误|漏洞|问题	-3.3|-1.1|-5.7
+bugs	错误|漏洞	-7.3|-5.1
+build	构建|版本|搭建	-2.6|-4.4|-1.8
+builder	构建器	-4.4
+built	建成	-5.0
+bulb	灯泡	-4.8
+bulk	批量	-4.9
+bull	公牛|牛市	-1.7|-0.8
+bullet	子弹	-3.6
+bump	碰撞	-3.6
+bunch	一堆	-4.0
+bunk	上下铺	-6.6
+bunny	兔子	-2.9
+burger	汉堡	-4.9
+burn	燃烧|烧	-3.6|-3.9
+burnout	倦怠	-3.8
+burst	爆发	-6.7
+bury	埋	-5.4
+bus	公交|公交车|总线	-2.3|-2.0|-0.3
+bush	灌木	-1.4
+business	商务|生意	-1.5|-1.6
+bust	半身像|破产	-1.0|-4.8
+busy	忙|繁忙	-4.7|-2.3
+but	但是|但	-5.0|-6.1
+butt	屁股	-5.0
+button	按钮	-3.7
+buy	买|购买	-5.9|-4.8
+buyer	买家|买手	-4.8|1.8
+buys	购买	-8.6
+buzz	嗡嗡	-0.9
+bye	再见|拜拜	-2.6|-0.3
+byte	字节	-3.8
+cab	出租车	-3.8
+cabin	小屋|机舱	-5.0|-3.4
+cable	线|电缆	-6.6|-3.6
+cache	缓存	-1.8
+cad	制图|画图	0.0|0.6
+cafe	咖啡馆|咖啡厅	-1.0|-0.0
+cage	笼子	-3.4
+cake	蛋糕	-3.5
+calc	计算	-8.8
+calendar	日历	-2.5
+calf	小腿	-3.5
+call	打电话|调用|叫	-2.0|-0.3|-4.1
+callback	回调	-3.3
+calm	冷静	-5.8
+cam	摄像头|相机	-2.0|-2.8
+came	来了	-7.0
+camel	骆驼	-4.1
+camera	相机|摄像头	-3.4|-2.6
+camp	营地|露营	-1.5|-0.4
+campus	校园	-4.4
+cams	摄像头	-6.6
+canal	运河	-3.5
+cancel	取消	-6.3
+candidate	候选人	-5.3
+candy	糖果	-2.3
+cans	罐头	-6.0
+cant	不能	-10.1
+canvas	画布	-1.3
+cap	帽子|上限	-2.3|-1.7
+cape	斗篷	-1.4
+caps	大写	-3.8
+captain	队长	-2.8
+caption	字幕|文案	-4.2|-2.1
+car	车|汽车	-4.1|-4.1
+carb	碳水	-0.7
+card	卡|卡片	-3.7|-1.5
+cards	卡片	-4.0
+care	关心|护理	-2.8|-0.6
+career	职业	-6.2
+cargo	货物	-4.5
+carp	鲤鱼	-5.8
+carpet	地毯	-4.2
+carry	带|带飞	-6.1|-3.6
+cars	汽车	-5.9
+cart	购物车	-1.6
+cartoon	卡通	-3.2
+case	案例|情况|壳	-1.9|-4.9|-1.1
+cash	现金	-4.0
+cast	演员阵容|投屏	2.0|-1.4
+casual	休闲	-5.8
+cat	猫	-2.5
+catalog	目录	-6.9
+catch	接住|抓	-3.0|-4.2
+category	类别	-4.5
+cats	猫	-5.8
+cause	原因	-5.0
+cave	洞穴	-2.9
+celebrity	名人	-4.5
+cell	细胞|单元格	-3.6|2.1
+cent	分	-8.2
+center	中心	-3.9
+central	中央	-4.0
+cert	证书	-5.7
+certificate	证书	-5.2
+chad	猛男	-1.6
+chain	链|连锁	-3.7|-3.0
+chair	椅子	-3.3
+chalk	粉笔	-3.0
+challenge	挑战	-5.0
+champ	冠军	-5.4
+champion	冠军	-5.2
+chance	机会	-5.4
+change	改变|变化	-4.3|-4.0
+channel	频道|渠道	-2.8|-1.8
+chaos	混乱	-3.7
+chap	家伙	-6.0
+char	字符	-2.4
+character	角色|字符	-5.8|-2.8
+charge	充电|收费	-2.4|-3.9
+charger	充电器	-2.7
+charm	魅力	-5.2
+chart	图表	-2.4
+chase	追	-4.0
+chat	聊天|对话	-3.6|-3.9
+cheap	便宜	-4.9
+cheat	作弊	-3.8
+check	检查|确认	-3.9|-3.4
+checkbox	复选框	-1.2
+checkin	签到|入住	-5.2|-6.7
+checklist	清单	-7.5
+checkout	结账|退房	-3.0|-2.5
+cheek	脸颊	-4.2
+cheer	欢呼	-3.6
+cheese	芝士|奶酪	-1.2|-1.7
+chef	厨师	-3.5
+chess	国际象棋	-0.6
+chest	胸|宝箱	-6.1|-2.7
+chew	嚼	-2.8
+chic	时髦	-3.5
+chick	小鸡	-3.0
+chicken	鸡肉	-1.5
+chief	首席	-2.9
+child	孩子	-5.0
+chill	放松	-4.4
+chin	下巴	-1.8
+chip	芯片|薯片	-3.1|-0.6
+chips	薯片|芯片	-2.1|-4.6
+chit	便条	-2.1
+chocolate	巧克力	-3.3
+choice	选择	-5.5
+choke	窒息	-5.5
+chop	砍	-5.3
+chow	食物	-5.7
+chunk	块	-6.9
+church	教堂	-3.2
+circle	圈子|圆	-1.9|-2.9
+city	城市	-3.7
+civil	民事	-1.9
+clad	覆盖	-8.3
+claim	认领|声称	-3.1|-5.7
+clam	蛤蜊	-2.7
+clan	部落|战队	-6.1|-3.6
+clap	鼓掌	-4.3
+class	课|班|类	-2.8|-3.1|-4.0
+classic	经典	-4.7
+claw	爪子	-4.4
+clay	黏土	0.9
+clean	干净|清理	-3.8|-3.6
+clear	清除|清楚	-2.6|-4.6
+click	点击	-3.7
+client	客户|客户端	-4.4|-2.5
+cliff	悬崖	-3.1
+climb	爬	-5.9
+clinic	诊所	-3.8
+clip	剪辑|片段|夹子	-1.7|-2.9|0.0
+clipboard	剪贴板	-2.8
+clock	时钟	-2.0
+clone	克隆	-3.9
+close	关闭|关	-3.2|-3.8
+closed	关闭	-4.6
+closet	衣柜	-3.0
+clot	血块	-2.7
+cloth	布	-6.4
+clothes	衣服	-6.7
+cloud	云	-4.3
+clown	小丑	-4.2
+club	俱乐部|社团|夜店	-2.1|-0.9|0.6
+clue	线索	-6.1
+cluster	集群|聚类	-2.2|1.0
+coach	教练	-3.8
+coal	煤	-3.9
+coast	海岸	-3.0
+coat	外套|大衣	-2.6|-1.9
+coca	古柯	-1.3
+cocktail	鸡尾酒	-3.2
+cocoa	可可	-4.6
+cod	鳕鱼	-1.5
+code	代码|编码	-2.6|-1.2
+codec	编解码器	-0.4
+codes	代码	-6.3
+coding	编程|写代码	-4.9|-5.8
+coffee	咖啡	-3.2
+coil	线圈	-4.8
+coin	硬币|币	-3.4|-4.7
+coke	可乐	-3.5
+col	列	-4.6
+cola	可乐	-3.6
+cold	冷|感冒	-3.3|-2.0
+coli	大肠杆菌	-3.9
+collect	收集	-6.9
+college	大学|学院	-5.2|-4.4
+color	颜色	-3.0
+column	列|专栏	-5.8|-4.9
+com	网站	-1.4
+coma	昏迷	-4.4
+comb	梳子	-3.2
+combine	合并	-7.1
+combo	连招|套餐	0.9|-3.5
+come	来	-6.7
+comedy	喜剧	-3.4
+comic	漫画	-5.3
+comma	逗号	-4.2
+comment	评论|注释	-3.9|-1.4
+commit	提交	-4.8
+common	常见	-3.6
+community	社区	-4.3
+company	公司	-5.7
+compare	比较	-7.9
+compile	编译	-5.5
+compiler	编译器	-3.5
+complete	完成	-6.0
+component	组件	-4.2
+computer	电脑	-4.6
+con	缺点|骗局	-1.3|-1.3
+concert	演唱会|音乐会	-3.0|-2.8
+cone	圆锥|甜筒	-1.8|0.4
+confirm	确认	-5.9
+conflict	冲突	-5.2
+connect	连接	-3.7
+console	控制台	-2.4
+contact	联系|联系人	-5.3|-1.1
+container	容器	-4.0
+content	内容	-5.5
+contest	比赛	-6.4
+context	上下文	-2.4
+contract	合同	-4.8
+control	控制	-4.1
+cook	做饭|厨师	-1.8|-1.8
+cookie	饼干	-1.3
+cooky	饼干	-6.6
+cool	酷|凉爽	-1.5|-0.3
+coop	合作	-9.1
+cop	警察	-5.0
+cope	应付	-3.8
+copy	复制|文案	-2.0|0.1
+cor	核心	-6.4
+coral	珊瑚	-3.4
+core	核心	-4.3
+cork	软木塞	-0.6
+corn	玉米	-3.9
+corner	角落	-2.7
+cos	扮演|余弦	-2.3|2.3
+cosplay	角色扮演	0.4
+cost	成本|花费	-5.0|-3.8
+cosy	舒适	-7.6
+cot	小床	-6.6
+cotton	棉	-2.6
+couch	沙发	-6.0
+cough	咳嗽	-6.6
+could	可以	-7.6
+count	数量|计数	-4.4|-0.9
+counter	计数器|柜台	-1.7|-3.2
+country	国家	-6.4
+coup	政变	-4.0
+couple	情侣	-3.3
+coupon	优惠券	-4.5
+course	课程|课	-4.3|-3.8
+court	法庭|球场	-3.1|-1.7
+cousin	表亲	-1.9
+cover	封面|翻唱|覆盖	-2.5|-1.1|-3.2
+cow	牛|奶牛	-5.0|-1.8
+cox	舵手	-0.1
+crab	螃蟹	-3.0
+crack	破解|裂缝	-3.9|-2.9
+craft	手工|工艺	-3.0|-4.0
+crane	起重机	-2.0
+crash	崩溃|闪退	-4.6|-1.4
+crazy	疯狂|疯	-3.6|-2.9
+cream	奶油|面霜	-1.8|-0.1
+create	创建	-4.2
+creative	创意	-3.0
+credit	学分|信用	-0.9|-3.1
+creek	小溪	-2.5
+crew	团队|船员	-4.9|-2.4
+crib	婴儿床	-3.1
+crime	犯罪	-4.4
+cringe	尴尬	-7.8
+crisp	脆	-5.3
+crop	裁剪|庄稼	-2.5|-2.5
+cross	交叉	-1.8
+crow	乌鸦	-2.0
+crowd	人群	-4.7
+crown	皇冠	-2.7
+crude	粗糙	-4.6
+cruel	残忍	-3.5
+crush	暗恋对象|喜欢的人	-2.2|-7.4
+crust	外壳	-5.1
+crypto	加密货币	-4.4
+cube	立方体|魔方	-1.8|-2.5
+cues	提示	-7.7
+cuff	袖口	-3.3
+cult	邪教	-2.6
+culture	文化	-5.5
+cup	杯子|杯	-1.1|-3.0
+cups	杯子	-4.8
+cur	当前	-8.0
+curb	路边	-6.4
+cure	治愈	-3.9
+curl	卷曲	-1.6
+curry	咖喱	-1.1
+curse	诅咒	-3.5
+cursor	光标	-3.9
+curt	简短	-4.2
+curve	曲线	-4.0
+custom	自定义	-1.6
+customer	客户|顾客	-5.5|-4.7
+cut	剪|切|剪辑	-1.6|-2.2|-1.0
+cute	可爱	-4.3
+cuts	剪辑	-3.7
+cyan	青色	-3.8
+cycle	循环|周期	-4.4|-4.1
+dab	轻拍	-0.3
+dad	爸爸|父亲|爸	-4.8|-5.8|-3.2
+daddy	爸爸	-3.6
+dads	爸爸	-7.9
+dag	有向图	-0.3
+daily	日常|每天|日报	-3.0|-3.9|-2.9
+dairy	奶制品	-3.0
+dam	水坝	-2.8
+damage	伤害	-6.0
+damn	该死|天哪	-3.0|-5.7
+damp	潮湿	-6.3
+dance	舞蹈|跳舞	-2.6|-2.0
+dancer	舞者	-2.6
+danger	危险	-6.3
+dare	敢	-4.7
+dark	黑暗|深色	-3.5|-0.3
+darn	糟糕	-7.8
+dart	飞镖	-0.9
+dash	冲刺|破折号	-3.4|-0.0
+dashboard	仪表盘|看板	0.2|-3.8
+data	数据	-3.4
+database	数据库	-4.1
+dataset	数据集	-6.9
+date	约会|日期	-2.2|-3.1
+dates	日期	-5.2
+dawn	黎明	-2.0
+day	天|日子	-2.9|-1.3
+days	天|日子	-4.2|-2.7
+dead	死	-5.0
+deadline	截止日期|截止时间	0.6|-4.0
+deaf	聋	-2.5
+deal	交易|优惠|搞定	-5.4|-4.4|-2.3
+dealer	经销商	-3.6
+deals	优惠	-7.0
+dear	亲爱的	2.3
+death	死亡	-3.6
+debt	债务|债	-4.6|-3.7
+debug	调试	-2.9
+debut	出道|首秀	-8.6|-3.9
+decal	贴花	-2.6
+decay	衰减	-4.2
+decide	决定	-7.9
+deck	甲板|幻灯片|卡组	-3.7|-2.0|-0.1
+deco	装饰	-4.8
+decode	解码	-5.2
+decor	装饰	-7.6
+deed	行为	-9.1
+deem	认为	-11.4
+deep	深	-3.2
+deer	鹿	-3.6
+def	定义|防守	-5.1|-3.6
+default	默认	-2.2
+defense	答辩|防守	-0.5|-2.2
+defy	违抗	-4.8
+degree	学位|度	-4.2|-5.3
+del	删除	-2.2
+delay	延迟|延误	-3.7|-2.9
+delete	删除	-4.5
+delivery	外卖|配送	-3.1|-2.9
+dell	电脑	-4.7
+delta	增量|差值	-0.8|0.9
+demo	演示|样例|示例	-1.5|3.7|0.2
+demon	恶魔	-3.0
+demos	演示	-4.7
+dense	密集	-5.8
+dent	凹痕	0.1
+deny	拒绝	-8.0
+deploy	部署|上线	-7.3|-6.5
+depot	仓库	-6.1
+dept	部门	-7.8
+depth	深度	-4.7
+der	的	-9.5
+derby	德比	-2.4
+desc	描述|降序	-8.6|-1.7
+design	设计	-4.9
+designer	设计师	-5.6
+desk	桌子|书桌	-4.6|-2.7
+desktop	桌面|台式机	-3.2|-1.4
+dessert	甜品|甜点	-2.6|-3.5
+detail	细节|详情	-4.4|-3.2
+dev	开发	-6.1
+develop	开发	-7.4
+developer	开发者	-4.4
+device	设备	-5.4
+devil	魔鬼	-2.6
+dew	露水	-1.9
+diagram	图表	-5.0
+dial	拨号	-2.7
+dialog	对话框	-1.9
+diamond	钻石	-3.3
+diary	日记	-3.8
+dice	骰子	-2.2
+dict	词典|字典	-5.7|-5.2
+did	做了	-6.5
+died	死了	-7.3
+dies	死	-7.3
+diet	饮食|减肥	-4.7|-3.8
+diff	差异|区别	-7.4|-7.8
+different	不同	-5.9
+dig	挖	-4.3
+digit	数字	-8.2
+digital	数字	-3.4
+dim	暗|维度	-5.6|-3.8
+din	喧闹	-1.2
+diner	餐馆	-5.7
+dinner	晚饭|晚餐	-2.9|-3.1
+dino	恐龙	-3.6
+dip	蘸|蘸酱	-2.2|-1.5
+dir	目录	-4.0
+dire	可怕	-7.3
+direct	直接	-5.4
+director	导演|总监	-4.4|-2.9
+dirt	泥土	-4.2
+dirty	脏	-3.0
+dis	批评|贬低	-6.3|-3.2
+disable	禁用	-4.8
+disc	光盘	-4.4
+disco	迪斯科	0.0
+discount	折扣	-4.7
+discuss	讨论	-6.7
+dish	菜|盘子	-5.2|-3.4
+disk	磁盘|硬盘	-3.3|-4.1
+display	显示|显示器	-5.2|-2.0
+diss	吐槽	-1.9
+ditch	甩掉	-3.1
+div	元素|块	-5.5|-6.6
+dive	潜水	-4.7
+diver	潜水员	-3.8
+dizzy	头晕	-4.2
+doc	文档	-0.8
+docker	容器	-2.7
+doctor	医生	-4.0
+document	文档	-2.4
+dodge	躲避	-3.8
+doe	母鹿	0.3
+does	做	-6.6
+dog	狗	-3.9
+doge	狗头	-2.8
+dogs	狗	-5.1
+doing	做	-7.6
+doll	娃娃	-3.5
+dom	节点	-2.6
+domain	域名|领域	-2.3|-4.5
+dome	圆顶	-2.8
+don	先生	-2.6
+done	完成|好了|搞定	-6.4|-7.4|-2.5
+donor	捐赠者	-3.4
+donut	甜甜圈	-2.6
+doom	厄运	-3.1
+door	门	-4.1
+dope	很酷	-3.9
+dose	剂量	-4.4
+dot	点|圆点	-6.2|0.7
+dots	点	-7.1
+double	双倍	-0.6
+doubt	怀疑	-6.5
+dough	面团	-4.4
+dove	鸽子	-2.8
+down	下|宕机	-5.3|3.8
+download	下载	-3.7
+doze	打瞌睡	-4.8
+draft	草稿|初稿	-1.8|-1.2
+drag	拖动|拖	-1.9|-5.7
+dragon	龙	-3.5
+drain	排水	-4.6
+drama	戏剧|剧|狗血	-3.3|-3.2|1.4
+drank	喝了	-8.3
+draw	画|平局	-5.5|-1.7
+drawer	抽屉	-5.4
+dream	梦|梦想	-2.7|-2.3
+dress	裙子|连衣裙	-3.0|-1.3
+drew	画了	3.0
+drift	漂移	-1.5
+drill	钻头|练习	-1.7|-4.8
+drink	饮料|喝	-4.4|-5.7
+drip	滴	-6.0
+drive	开车|驱动	-2.6|-2.1
+driver	驱动|司机	-3.6|-4.7
+drone	无人机	-4.9
+drop	掉落|放下	-0.1|-2.3
+drug	药|毒品	-3.9|-3.3
+drum	鼓	-3.4
+drums	鼓	-3.7
+drunk	喝醉|醉	-4.4|-5.6
+dual	双	-6.8
+dub	配音	-5.2
+dubs	配音	-6.6
+duck	鸭子	-2.9
+duct	管道	-6.2
+due	到期|截止	-2.2|-3.5
+duel	决斗	-3.0
+dues	会费	-4.9
+duet	二重唱	-3.3
+duff	无用	-3.9
+dug	挖了	-4.8
+dull	无聊	-7.1
+duly	适当	-8.8
+dumb	哑|笨	-3.2|-4.3
+dummy	假人	-6.8
+dump	倾倒|转储	-3.2|0.3
+dune	沙丘	-4.5
+dunk	扣篮	-3.5
+dupe	平替	-8.0
+dusk	黄昏	-4.8
+dust	灰尘	-2.1
+duty	责任|值班	-5.9|-2.6
+dye	染料|染	-4.2|-5.2
+dyer	染工	1.2
+dyes	染料	-5.8
+dying	快死了	0.1
+dynamic	动态	-5.7
+each	每个	-5.1
+eager	渴望	-7.1
+eagle	老鹰	-1.3
+ear	耳朵	-3.5
+earl	伯爵	-2.8
+early	早	-5.1
+earn	赚	-7.8
+ears	耳朵	-5.3
+earth	地球	-3.1
+ease	轻松	-6.3
+east	东	-3.6
+easy	简单|容易	-4.6|-4.5
+eat	吃	-5.2
+eats	吃	-8.0
+ebay	网站	-5.6
+ebb	退潮	-3.6
+echo	回声|回显	-1.1|-2.8
+edge	边缘|浏览器	-2.7|-1.9
+edit	编辑	-5.1
+editor	编辑器|编辑	-1.1|-5.4
+educ	教育	-10.7
+eel	鳗鱼	-4.0
+eff	有效	-7.9
+effect	效果|特效	-4.3|-1.2
+effort	努力	-7.8
+egg	鸡蛋|蛋	-3.5|-4.0
+ego	自我|自尊	-5.3|-2.8
+eight	八	-4.2
+elder	长辈	-2.5
+elec	电	-9.1
+elect	选举	-9.3
+elf	精灵	-3.5
+elite	精英	-3.7
+elk	麋鹿	-3.1
+elm	榆树	-2.0
+else	其他	-6.5
+email	邮件|邮箱	-2.3|-1.0
+embed	嵌入	-5.8
+embedding	嵌入|向量	-5.8|-5.2
+emit	发出	-8.7
+emoji	表情	-5.2
+emoticon	表情	-8.2
+emotion	情绪	-6.8
+empty	空	-5.2
+enable	启用	-5.4
+encode	编码	-5.7
+end	结束|结尾	-3.8|-0.7
+ended	结束	-7.9
+ends	结束	-6.2
+enemy	敌人	-5.8
+energy	能量|精力	-3.2|-2.3
+engine	引擎	-3.0
+engineer	工程师	-4.6
+english	英语|英文	-3.1|-2.9
+enjoy	享受	-6.2
+enter	回车|进入	-0.8|-6.7
+entry	入口|条目	-4.4|-3.0
+enum	枚举	-3.0
+envy	嫉妒	-4.8
+eon	万古	-2.0
+epic	史诗	-2.0
+episode	集	-5.8
+equal	相等	-3.4
+err	错误|出错	-8.1|-5.0
+error	错误|报错	-5.1|2.3
+escape	逃跑	-3.3
+essay	作文|论文|文章	-2.5|-4.1|-5.6
+etc	等等	-4.1
+eva	名字	-4.1
+eve	前夕	-2.5
+even	甚至	-5.3
+event	活动|事件	-5.9|-5.1
+ever	曾经	-4.4
+every	每个	-5.4
+evidence	证据	-4.8
+ewe	母羊	-2.9
+exact	准确	-6.2
+exam	考试	-5.3
+example	例子	-4.7
+excel	表格	-1.3
+exchange	交换|兑换	-3.5|-2.1
+excited	激动|兴奋	-4.6|-4.9
+exe	程序|可执行文件	-4.7|1.8
+exec	执行	-8.2
+exercise	运动|练习	-8.0|-5.3
+exist	存在	-6.7
+exit	退出|出口	-4.5|-5.0
+exits	出口	-7.8
+exp	经验	-6.4
+expert	专家	-6.9
+expire	过期	-6.2
+explain	解释	-8.2
+explore	探索	-5.9
+expo	展会|博览会	-1.7|-3.4
+export	导出	-2.2
+extension	扩展|插件	-5.9|-3.8
+extra	额外|加分	-3.2|-4.5
+eye	眼睛	-3.4
+eyed	眼睛	-5.8
+eyes	眼睛	-3.1
+fab	极好	-4.2
+fable	寓言	-5.7
+fabric	面料	-3.4
+face	脸	-3.2
+facial	面部护理	-3.9
+fact	事实	-4.5
+factory	工厂	-4.3
+fade	褪色|淡出	-2.8|-2.4
+fail	失败|挂科	-4.8|2.5
+failed	失败	-5.8
+faint	晕倒	-4.3
+fair	公平|集市	-3.6|-0.4
+fairy	仙女	-1.8
+faith	信仰	-4.4
+fake	假|假的	-4.4|-3.7
+fall	秋天|跌倒	-2.0|-1.2
+false	假|错	-3.8|-4.0
+fame	名声	-2.9
+family	家庭|家人	-3.9|-2.8
+famous	有名	-4.1
+fancy	花哨|高级	-0.2|-5.1
+fans	粉丝	-3.5
+fantasy	奇幻	-1.0
+far	远	-4.4
+fare	车费	-3.4
+farm	农场	-3.2
+farmer	农民	-5.3
+fashion	时尚	-3.2
+fast	快	-5.5
+fat	胖|脂肪	-2.4|-2.0
+fatal	致命	-5.1
+fate	命运	-4.8
+fats	脂肪	-6.4
+fault	故障|错	-4.0|-5.9
+favor	帮忙	-4.3
+favorite	最爱|收藏	2.1|-3.7
+fax	传真	-4.0
+fear	恐惧	-3.1
+feat	合作	-5.8
+feature	功能|特性	-5.2|-3.5
+fed	喂	-3.9
+fee	费用|费	-6.2|-6.1
+feed	喂|信息流	-3.0|1.0
+feedback	反馈	-5.0
+feeds	信息流	-1.9
+feel	感觉	-4.0
+feeling	感觉	-5.5
+fees	费用	-7.5
+feet	脚	-4.9
+fell	跌倒	-3.8
+felt	感觉	-8.1
+fend	抵挡	-6.3
+fern	蕨类	0.3
+ferry	渡轮	-3.3
+fetch	获取|拉取	-6.5|1.2
+fetus	胎儿	-6.4
+few	很少|几个	-4.4|-5.9
+fewer	更少	-8.5
+fiber	光纤|纤维	-3.5|-4.3
+fiction	小说	-5.8
+field	领域|字段	-4.0|-3.1
+fifth	第五	-3.8
+fifty	五十	-4.6
+fight	打架|战斗	-1.5|-4.0
+figure	手办|图	0.9|-6.9
+file	文件	-4.4
+files	文件	-4.9
+fill	填充	-3.4
+film	电影|胶卷	-5.0|0.4
+filter	滤镜|过滤器	-0.2|-0.8
+final	期末|最终|决赛	-0.3|-4.8|-3.1
+finance	金融	-4.5
+find	找|查找	-5.1|-0.9
+fine	好的|罚款	-6.4|-2.8
+finetune	微调	-5.1
+finish	完成	-6.2
+fire	火|开除	-2.2|-1.5
+firewall	防火墙	-3.5
+firm	公司|坚定	-8.0|-4.4
+firmware	固件	-4.0
+first	第一|首先	-3.0|-2.3
+fish	鱼	-3.5
+fist	拳头	-4.7
+fit	合身|适合	0.3|-4.2
+fitness	健身	-4.1
+five	五	-3.9
+fix	修复|修	-3.1|-3.7
+fixed	固定|修好了	-4.8|-1.2
+flag	旗帜|标志	-2.6|-3.6
+flair	天赋	-7.5
+flame	火焰	-3.2
+flap	拍打	-4.2
+flash	闪光|闪现	-0.0|1.1
+flat	平|公寓	-5.3|-4.9
+flavor	口味	-6.3
+flaw	缺陷	-7.6
+flea	跳蚤	-3.3
+flee	逃跑	-7.1
+fleet	舰队	-4.7
+flesh	肉	-6.2
+flew	飞了	-6.5
+flex	炫耀|弹性	-2.5|-3.9
+flight	航班|飞机	-3.3|-5.2
+flip	翻转	-2.6
+flirt	调情	-5.2
+float	浮点|浮动	-1.5|-3.4
+flood	洪水	-4.2
+floor	地板|楼层	-3.5|-2.0
+flop	失败|扑街	-8.9|-1.7
+flour	面粉	-4.4
+flow	流程|心流|流动	-3.6|3.1|-4.1
+flower	花	-6.1
+flu	流感	-4.5
+fluid	流体	-3.9
+flush	冲洗|刷新	-3.8|-5.0
+flute	长笛	-2.5
+flux	流量|通量	-5.5|-1.2
+fly	飞|苍蝇	-3.1|-0.8
+foam	泡沫	-5.1
+fob	门禁卡	0.0
+focus	专注|焦点	-2.2|-2.8
+fog	雾	-4.3
+foggy	有雾	-1.6
+foil	锡纸	-2.7
+fold	折叠	-3.5
+folder	文件夹	-4.4
+folk	民谣	-2.3
+folks	大家	-9.4
+follow	关注|跟随	-4.6|-2.4
+fond	喜欢	-8.3
+font	字体	-2.9
+food	食物|吃的	-3.2|-4.1
+fool	傻瓜	-1.9
+foot	脚	-4.7
+for	为了	-1.8
+force	强制|力	-2.8|-3.3
+ford	福特	-2.0
+forex	外汇	-3.3
+forge	锻造	-3.3
+fork	叉子|分支	-0.5|-3.8
+form	表单|表格|形式	0.1|-2.6|-5.2
+format	格式	-5.5
+fort	堡垒	-1.9
+forty	四十	-3.3
+forum	论坛	-4.2
+foul	犯规	-4.6
+found	找到	-4.8
+four	四	-3.9
+fowl	家禽	-5.9
+fox	狐狸	-0.7
+frame	框架|帧	-3.3|-1.8
+framework	框架	-3.9
+frank	坦率	0.7
+fraud	诈骗	-4.8
+freak	怪胎	-1.0
+free	免费|自由|空闲	-2.3|-3.1|1.7
+freelance	自由职业	-0.9
+freestyle	即兴	-4.1
+freq	频率	-7.9
+fresh	新鲜	-2.9
+fret	烦恼	-7.6
+friday	周五	-2.2
+fried	油炸	-2.8
+friend	朋友	-5.3
+friends	朋友	-4.7
+fries	薯条	-3.5
+fro	来回	-5.7
+frog	青蛙	-3.5
+from	来自|从	-1.7|-3.7
+front	前端|前面	-0.9|-3.1
+frontend	前端	-6.4
+frost	霜	-2.2
+frozen	冷冻	-2.7
+fruit	水果	-5.0
+fuck	操|他妈的	-3.0|-2.2
+fuel	燃料	-4.4
+full	满|全	-2.7|-4.0
+fully	完全	-7.6
+fun	乐趣|好玩	-2.0|-2.2
+func	函数	-6.8
+function	函数|功能	-4.0|-5.8
+fund	基金|资金	-4.6|-5.0
+funding	资助	-5.8
+funk	放克	1.8
+funny	好笑|有趣	-2.1|-4.0
+fur	毛皮	-2.1
+furniture	家具	-4.4
+fury	愤怒	-6.4
+fuse	保险丝	-1.5
+fuss	大惊小怪	-3.7
+future	未来	-4.3
+fuzz	绒毛	-3.2
+gag	笑话|梗	-6.1|-4.2
+gain	收获|增益	-4.3|-1.7
+gal	女孩	-5.2
+gallery	画廊|相册	-2.1|-1.6
+gals	女孩们	-8.2
+gam	腿	-6.4
+game	游戏|比赛	-4.1|-3.4
+gamer	玩家	-6.8
+games	游戏	-5.3
+gaming	游戏	-6.5
+gamma	伽马	-0.3
+gang	帮派	-1.7
+gank	偷袭	-4.8
+gaol	监狱	-8.9
+gap	差距|空隙|间隔	-3.0|-0.6|-1.6
+gaps	差距	-8.0
+garage	车库	-3.5
+garden	花园	-2.6
+gas	气体|燃气|汽油	-2.9|-1.5|-2.4
+gasp	喘气	-4.8
+gate	大门|登机口	-3.4|0.5
+gave	给了	0.3
+gay	同性恋|男同	-1.1|4.0
+gays	同性恋	-7.2
+gaze	凝视	-3.4
+gear	装备|齿轮	-3.5|-1.2
+geek	极客	1.3
+geeks	极客	-1.6
+gel	凝胶|啫喱	-1.9|1.7
+gem	宝石	-4.2
+gems	宝石	-5.4
+gender	性别	-4.7
+gene	基因	-3.1
+general	通用	-1.8
+generate	生成	-6.7
+genre	类型|流派	-6.4|-3.8
+gentle	温柔	-5.3
+germ	细菌	-5.5
+german	德语	-3.6
+get	得到|明白	-3.8|-3.0
+gets	得到	-6.3
+ghost	鬼|幽灵	-3.2|-1.2
+giant	巨大|巨头	-5.0|-2.6
+gift	礼物	-3.8
+gig	演出|零工	-6.9|-1.5
+girl	女孩	-2.8
+girlfriend	女朋友	-5.2
+git	仓库|版本管理	-3.7|-4.6
+give	给	-6.7
+given	给定	-1.2
+glad	高兴	-7.0
+glare	眩光	-2.0
+glass	玻璃	-3.2
+global	全局|全球	-0.5|-4.1
+globe	地球仪	0.6
+glory	荣耀	-4.1
+glove	手套	-4.9
+glow	发光	-5.0
+glue	胶水	-3.7
+gnaw	啃	-6.2
+gnu	角马	2.8
+goal	目标|进球	-6.2|-3.5
+goat	山羊|最强	-3.2|-4.5
+god	神|上帝	-3.1|-2.5
+goes	去	-6.5
+going	去	-6.7
+gold	黄金|金	-3.1|-4.2
+golf	高尔夫	-2.3
+gone	走了|没了	-5.7|-6.6
+goo	黏液	0.9
+good	好|不错	-4.6|-2.0
+goods	商品	-5.2
+goof	傻瓜	-6.5
+google	谷歌|搜索	1.5|0.2
+goose	鹅	-3.4
+gore	血腥	-3.2
+gosh	天哪	-8.6
+gossip	八卦	-4.1
+got	得到|懂了	-5.7|-3.8
+goto	跳转	-3.6
+gown	礼服	-6.6
+grab	抓	-7.1
+grace	优雅	-1.8
+grad	研究生|毕业生	-5.8|-5.6
+grade	成绩|等级|年级	-6.0|-5.2|-4.1
+gradient	渐变|梯度	-3.8|-4.2
+graduate	毕业	-6.7
+grain	谷物|颗粒	-3.1|-3.5
+grammar	语法	-5.0
+grand	宏大	0.0
+grant	授权|拨款	-3.7|-1.9
+grape	葡萄	-5.0
+graph	图|图表	-7.0|-3.4
+graphic	图形	-5.1
+grass	草	-4.9
+grave	坟墓	-3.5
+gray	灰色	-1.7
+great	很棒|太好了	-0.7|-0.1
+greed	贪婪	-5.6
+greek	希腊	-5.3
+green	绿色|绿	-2.6|-2.1
+greet	问候	-6.1
+grep	搜索	-7.3
+grew	长大	-7.0
+grey	灰色	-2.5
+grid	网格	-2.5
+grief	悲伤	-6.1
+grill	烧烤	-4.4
+grim	严峻	-5.8
+grin	咧嘴笑	0.1
+grind	磨|肝	-5.7|-5.4
+grip	握	-4.7
+grit	毅力	-5.1
+groan	呻吟	-6.3
+grocery	杂货	-4.9
+group	群|组|小组	-2.7|-2.6|-2.2
+grow	成长	-6.0
+growl	咆哮	-5.8
+growth	增长	-5.8
+grub	引导	-6.0
+guard	守卫	-1.9
+guess	猜	-5.1
+guest	客人|访客|游客	-3.7|-1.7|-4.3
+guide	指南|攻略|导游	-2.4|-1.3|-1.3
+guild	公会	-5.3
+guilt	内疚	-4.4
+guitar	吉他	-4.6
+gulf	海湾	-3.9
+gull	海鸥	-3.8
+gum	口香糖	-2.6
+gun	枪	-3.8
+guns	枪	-5.2
+guru	大师	-5.9
+gust	阵风	-3.9
+gut	肠道|直觉	-3.6|-4.7
+guts	勇气	-5.9
+guy	家伙|人	-1.7|-7.1
+guys	伙计们|大家	-1.1|-6.4
+gym	健身房	-1.3
+habit	习惯	-6.5
+hack	破解|黑客	-2.2|-1.9
+hacker	黑客	-3.1
+had	有	-8.1
+hail	冰雹	-2.7
+hair	头发	-3.9
+half	一半|半	-3.9|-4.3
+hall	大厅	-2.4
+halt	停止	-7.9
+ham	火腿	-1.7
+hand	手	-4.4
+handle	处理|把手	-5.9|-1.8
+hands	手	-5.4
+handsome	帅	-5.2
+handy	方便	-7.0
+hang	挂	-4.5
+hank	名字	-5.5
+happy	快乐|开心	-2.7|-2.3
+hard	难|硬	-3.9|-2.5
+hardcore	硬核	-1.6
+hardware	硬件	-4.9
+hare	野兔	-2.4
+hark	听	-10.8
+harm	伤害	-5.5
+harp	竖琴	-2.9
+harsh	严厉	-6.8
+has	有	-7.3
+hash	哈希|散列	-0.8|1.8
+hast	有	-11.9
+haste	匆忙	-5.7
+hat	帽子	-2.6
+hatch	孵化	-4.2
+hate	讨厌|恨	-4.7|-4.1
+hath	有	-13.1
+hats	帽子	-5.3
+have	有	-6.9
+hawk	鹰	-2.8
+hay	干草	-0.9
+haze	雾霾	-3.6
+hazel	榛子	-0.4
+head	头	-3.2
+header	头部|表头	-4.9|0.6
+headset	耳机	-6.6
+heal	治愈	-4.9
+health	健康	-3.8
+heap	堆	-5.3
+hear	听见	-4.4
+heart	心|爱心	-3.4|-0.9
+heat	热|加热	-5.3|-3.1
+heavy	重	-5.4
+heck	鬼	-5.7
+hedge	对冲	-3.9
+heel	脚跟|高跟鞋	-3.4|-4.9
+heir	继承人	-5.8
+held	举行	-6.7
+hell	地狱	-3.0
+hello	你好	-1.8
+helm	舵	-4.1
+help	帮助|救命|求助	-3.9|0.1|-0.8
+helper	助手	-6.3
+hem	下摆	-2.9
+hemp	麻	-6.6
+hen	母鸡	-3.1
+hence	因此	-9.3
+hep	肝炎	-4.3
+her	她|她的	-6.3|-5.6
+herb	草药	-3.0
+herd	兽群	-1.2
+here	这里	-4.6
+hero	英雄	-3.9
+hers	她的	-10.2
+hex	十六进制	-0.9
+hey	嘿|嗨	-1.0|-1.7
+hid	隐藏	-5.3
+hide	隐藏	-3.7
+high	高|嗨	-4.1|-0.6
+highlight	高亮|亮点	-2.6|-5.7
+hike	徒步|爬山	-5.1|-4.1
+hill	小山	0.5
+him	他	-7.9
+hint	提示	-5.5
+hip	臀部|髋	-1.2|1.8
+hips	臀部	-4.1
+hire	雇佣|招聘	-5.4|-6.1
+his	他的	-6.1
+history	历史	-5.3
+hit	打|命中|热门	-4.7|-0.6|-1.9
+hits	点击量	-2.4
+hive	蜂巢	-2.5
+hobby	爱好	-5.3
+hoe	锄头	-3.0
+hog	猪	-6.8
+hold	拿住|等一下|持有	-4.4|-4.6|-2.7
+hole	洞	-3.5
+holy	神圣	-2.4
+home	家|主页	-3.8|-0.2
+homie	哥们	-6.5
+homo	同性恋	-4.7
+hon	亲爱的	0.6
+honey	蜂蜜|亲爱的	-1.6|1.4
+honor	荣誉	-3.9
+hood	兜帽|引擎盖	1.8|0.2
+hoodie	卫衣	-3.4
+hoody	卫衣	-3.5
+hook	钩子	-0.2
+hoop	篮筐	-1.1
+hop	跳	-4.1
+hope	希望	-4.9
+horn	喇叭|角	-2.6|-3.9
+horse	马	-6.2
+hose	软管	-2.9
+hospital	医院	-5.2
+host	主机|主持	-2.9|-4.4
+hot	热|热门|火	-3.2|-1.8|-2.4
+hotel	酒店|宾馆	-2.8|-1.2
+hotfix	热修复	-7.1
+hotpot	火锅	-6.4
+hour	小时	-5.1
+hours	小时	-5.3
+house	房子	-1.6
+hover	悬停	-1.5
+how	怎么|如何	-4.7|-4.0
+href	链接	-6.6
+hub	中心|集线器|枢纽	-5.9|2.0|-2.2
+hubs	中心	-10.7
+hues	色调	-5.8
+hug	拥抱|抱抱	-4.9|-2.8
+huge	巨大	-5.3
+hugs	拥抱	-5.8
+huh	啊	-7.1
+hulk	绿巨人	-1.6
+hull	船体	-3.3
+hum	哼	-4.7
+human	人类|人	-4.2|-7.2
+humid	潮湿	-6.6
+humor	幽默	-5.3
+hump	驼峰	-3.7
+hums	哼	-7.6
+hung	挂	-4.6
+hunk	猛男	-4.7
+hunt	狩猎	-2.3
+hunter	猎人	-2.5
+hurl	扔	-7.8
+hurry	赶紧	-6.5
+hurt	受伤|疼	-5.1|-3.9
+husband	老公|丈夫	-6.2|-6.6
+hush	安静	-4.5
+hut	小屋|棚子	-4.8|-2.0
+ice	冰	-1.4
+icon	图标	-1.7
+icy	冰冷	-3.2
+idea	想法|主意|点子	-3.2|-1.7|-1.2
+ideal	理想	-5.4
+ideas	想法|点子	-4.8|-2.7
+identity	身份	-4.9
+idle	空闲	-3.2
+idol	偶像|爱豆	-2.8|2.4
+ill	生病|病	-4.3|-5.9
+illegal	非法	-7.1
+image	图片|镜像	-4.3|0.0
+imp	小鬼	-4.0
+impact	影响	-6.5
+imply	暗示	-7.6
+import	导入	-2.6
+important	重要	-7.3
+inbox	收件箱	-0.4
+inch	英寸	-4.1
+income	收入	-5.6
+index	索引|指数	-0.5|-2.5
+indie	独立	-7.4
+influencer	网红|博主	-6.0|-5.1
+info	信息|资料	-3.7|-4.0
+init	初始化	-2.2
+ink	墨水	-2.5
+inn	客栈	-2.2
+inner	内部	-5.8
+input	输入	-5.1
+insert	插入	-3.8
+inside	里面	-4.1
+insight	洞察|见解	-1.9|-4.3
+install	安装	-6.2
+instance	实例	-3.9
+insurance	保险	-4.4
+intel	情报	-2.9
+inter	内部	-5.7
+interest	兴趣|利息	-4.9|-2.9
+interface	接口|界面	-3.9|-3.9
+intern	实习生	-5.1
+internet	互联网|网络	-2.9|-4.1
+internship	实习	-7.6
+interview	面试|采访	-2.9|-4.0
+into	进入	-4.6
+intro	介绍|简介	-6.4|-5.0
+introvert	内向	-6.0
+invest	投资	-7.6
+invite	邀请	-8.9
+invoice	发票	-5.7
+ion	离子	-4.5
+ips	屏幕	-3.4
+iron	铁|熨斗	-3.8|0.8
+island	岛	-2.9
+issue	问题|议题	-7.9|-3.7
+item	物品|项目	-3.5|-5.6
+its	它的	-4.9
+ivory	象牙	-4.5
+ivy	常春藤	-0.7
+jacket	夹克|外套	-2.3|-3.6
+jade	玉	-3.4
+jail	监狱|越狱	-5.7|-3.2
+jam	果酱|堵塞	0.4|-1.0
+jar	罐子	-0.6
+jaw	下巴	-4.0
+jay	松鸦	5.5
+jazz	爵士	-2.4
+jean	牛仔裤	-0.3
+jeans	牛仔裤	-2.5
+jeep	吉普车	-2.8
+jelly	果冻	-2.0
+jerk	混蛋	-4.2
+jet	喷气机	0.2
+jetlag	时差	-5.3
+jewel	珠宝	-4.5
+job	工作|任务	-6.3|-5.1
+jobs	工作	-6.5
+jog	慢跑	-3.2
+join	加入	-4.8
+joint	关节|联合	-2.0|-5.1
+joke	笑话|玩笑	-4.5|-3.8
+joker	小丑	-3.4
+josh	开玩笑	-2.8
+journal	期刊|日记	-1.0|-1.6
+journey	旅程	-2.5
+joy	快乐	-4.4
+json	数据格式	0.6
+judge	法官|评判	-5.0|-2.9
+jug	壶	-5.2
+juice	果汁	-1.9
+jumbo	特大	-3.1
+jump	跳	-4.4
+junk	垃圾	-5.5
+jury	陪审团	-3.0
+just	只是|刚刚	-3.9|-2.2
+karaoke	唱歌	-6.1
+kart	卡丁车	-3.3
+kat	猫	-4.0
+kayak	皮划艇	-3.1
+kebab	烤肉串	-2.5
+keen	热衷	-4.2
+keep	保持|留着	-4.1|-0.0
+kelp	海带	-2.9
+kept	保持	-7.7
+kern	内核	-3.3
+kernel	内核	-2.8
+key	钥匙|密钥|键	-1.6|0.4|-1.5
+keyboard	键盘	-2.8
+keynote	主题演讲	-6.4
+keys	钥匙|键	-4.0|-3.9
+kick	踢	-3.8
+kid	孩子|小孩	-5.2|-3.5
+kids	孩子	-5.1
+kill	杀|杀掉	-5.2|-1.6
+kin	亲属	-3.5
+kind	种类|善良	-4.4|-3.6
+king	国王	-2.3
+kiosk	自助机	-5.6
+kiss	吻|亲亲	-2.3|-0.1
+kit	套件|工具包	-0.5|0.7
+kitchen	厨房	-3.7
+kite	风筝	-4.2
+knee	膝盖	-4.8
+kneel	跪	-7.5
+knew	知道	-9.0
+knife	刀	-4.1
+knit	编织	-5.5
+knob	旋钮	-3.2
+knock	敲门	-2.1
+knot	结	-5.4
+know	知道	-5.3
+known	已知	-2.7
+koala	考拉	-2.7
+lab	实验室	-2.6
+label	标签|厂牌	-4.9|-1.0
+labor	劳动	-4.6
+labs	实验室	-4.2
+lace	蕾丝	-4.9
+lack	缺乏	-6.1
+lad	小伙子	-3.8
+lady	女士	-2.4
+lag	卡|延迟|卡顿	-5.7|-3.6|-0.6
+laid	放	-7.9
+lake	湖	-3.2
+lam	逃跑	-2.8
+lamb	羊肉|羔羊	-2.5|-2.2
+lamp	灯|台灯	-5.2|-2.2
+land	土地|落地	-3.7|-0.9
+lane	车道	-1.6
+language	语言	-4.0
+lap	圈|大腿	-4.6|-2.8
+laps	圈	-8.6
+laptop	笔记本|笔记本电脑	-4.4|-3.3
+large	大|大号	-7.9|3.2
+laser	激光	-3.2
+lash	睫毛	-4.3
+last	最后|上次	-3.9|-1.1
+lat	纬度	-2.9
+late	晚|迟到	-3.9|-2.3
+latency	延迟	-6.7
+later	稍后|之后	-2.0|-6.0
+latex	排版|乳胶	-4.0|-3.6
+latte	拿铁	-6.6
+laugh	笑	-6.9
+launch	发布|启动	-6.6|-5.4
+launcher	启动器	-1.7
+laundry	洗衣服	-2.8
+law	法律	-4.2
+lawn	草坪	-4.6
+laws	法律	-5.9
+lawyer	律师	-5.5
+lax	宽松	-4.2
+lay	放	-4.8
+layer	层|图层	-5.4|-0.0
+layout	布局	-4.9
+lazy	懒	-2.7
+lead	领导|铅|线索	-5.5|-1.7|-2.6
+leader	领导|组长	-5.5|-2.0
+leaderboard	排行榜	-7.4
+leads	线索|客户	-5.4|-6.9
+leaf	叶子	-2.3
+league	联赛	-2.8
+leak	泄漏|泄露	-4.4|-4.7
+leaks	泄露	-6.0
+lean	倾斜|瘦	-4.0|-4.0
+leap	跳跃	-3.8
+learn	学习	-5.9
+lease	租约|租赁	-3.4|-5.6
+least	最少	-3.2
+leather	皮革	-3.7
+leave	离开|请假	-6.4|-2.5
+lecture	讲座	-5.4
+led	灯|灯带|灯泡	-1.5|5.6|0.6
+leek	韭葱	-0.6
+left	左|离开	-3.1|-4.2
+leg	腿	-4.3
+legal	合法|法务	-4.6|-0.1
+legend	传奇|图例	-4.3|0.4
+legs	腿	-6.0
+lemon	柠檬	-2.1
+len	长度	-3.5
+lend	借	-5.7
+length	长度	-3.5
+lens	镜头|镜片	-4.6|-1.8
+less	更少	-4.1
+lesson	课	-5.3
+lest	以免	-7.2
+let	让	-5.7
+letter	信|字母	-4.4|-2.6
+level	级别|等级|水平	-2.0|-2.7|-3.6
+lex	词法	1.4
+liar	骗子	-5.3
+lib	库	-4.6
+library	图书馆|库	-3.0|-2.9
+license	许可证|执照	-2.9|-3.0
+lick	舔	-6.1
+lid	盖子	-3.2
+lie	谎言|躺	-3.0|-3.5
+lied	撒谎	-5.5
+lies	谎言	-4.0
+life	生活|人生	-3.4|-1.5
+lifestyle	生活方式	-6.1
+lift	电梯|举	-4.5|-5.2
+light	光|灯|轻	-2.9|-1.6|-2.4
+like	喜欢|点赞|像	-4.2|1.6|-4.1
+liked	喜欢	-7.0
+lily	百合	-1.9
+limb	肢体	-5.3
+limit	限制|极限|上限	-5.2|-3.2|-2.6
+limp	跛行	-1.4
+line	线|行	-2.5|-3.0
+linen	亚麻	-5.0
+lines	台词|线	-2.6|-5.6
+link	链接	-3.1
+links	链接	-5.4
+lion	狮子	-3.1
+lip	嘴唇	-4.3
+lips	嘴唇	-3.6
+lipstick	口红	-4.9
+lisp	语言	-8.3
+list	列表|清单	-1.0|-1.2
+listen	听	-5.1
+lit	很燃|点亮	-1.7|-3.2
+literally	真的	-10.2
+little	小	-4.2
+live	直播|现场	-1.4|-2.1
+liver	肝脏	-4.5
+living	生活	-5.4
+load	加载|负载	-2.3|-2.6
+loading	加载中	-2.7
+loads	很多	-9.9
+loaf	面包	-7.2
+loan	贷款	-5.4
+lob	高球	-3.5
+lobby	大厅|大堂	-6.2|-3.9
+local	本地	-3.1
+location	位置|地点	-4.8|-4.3
+lock	锁|锁定	-3.6|-3.1
+loft	复式|阁楼	-1.2|-2.4
+log	日志|记录	-2.3|-5.0
+logic	逻辑	-4.6
+login	登录	-5.4
+logistics	物流	-6.2
+logo	标志|图标|商标	-2.6|0.3|-1.0
+logs	日志	-6.0
+lol	哈哈|笑死	-1.4|-2.7
+lone	孤独	-4.8
+lonely	孤独	-2.8
+long	长	-4.4
+look	看|造型|穿搭	-6.1|-2.0|-1.9
+loom	织布机	-3.1
+loop	循环	-4.4
+loophole	漏洞	-7.4
+loops	循环	-8.2
+loose	宽松	-4.1
+loot	战利品	-5.3
+lord	主|领主	-3.7|-0.6
+lose	输	-4.2
+loser	失败者	-2.3
+loss	损失|亏损	-4.6|-3.2
+lost	丢失|迷路	-0.6|-0.0
+lot	很多|批	-6.4|-4.0
+lots	很多	-8.4
+lottery	彩票	-5.0
+loud	大声|吵	-4.4|-3.6
+lounge	休息室	-2.5
+love	爱|喜欢	-3.2|-2.9
+lover	情人	-3.8
+low	低|低级	-3.8|-0.9
+lower	更低	-5.5
+loyal	忠诚	-5.0
+luck	运气	-2.8
+lucky	幸运	-3.0
+lug	拖	-8.2
+luggage	行李	-7.0
+lump	块	-7.5
+lunar	农历	-3.0
+lunch	午饭|午餐	-2.2|-3.1
+lung	肺	-3.0
+lure	引诱	-5.2
+lush	茂盛	-4.1
+lust	欲望	-5.8
+lux	奢华	-2.2
+luxury	奢侈品	-3.8
+lying	撒谎	-5.5
+lyric	歌词	-5.5
+machine	机器	-3.6
+macro	宏|宏观	-2.4|-3.6
+mad	疯|生气	-2.8|-2.9
+made	制作	-3.9
+magazine	杂志	-3.1
+magic	魔法	-2.1
+maid	女仆	-3.0
+mail	邮件|邮箱	-1.9|-0.6
+main	主要|主	-5.9|-4.4
+make	做|制作	-5.9|-3.7
+maker	制作者	0.3
+makeup	化妆|妆容	-4.6|-1.5
+male	男性	-4.6
+mall	商场|购物中心	-2.7|-1.2
+mama	妈妈	-4.0
+manage	管理	-7.1
+manager	经理|管理器	-4.1|-0.1
+manga	漫画	-5.8
+manor	庄园	-5.6
+manual	手册|手动	-3.4|-2.9
+many	很多	-4.8
+map	地图|映射	-2.4|0.7
+maple	枫叶	-1.5
+maps	地图	-3.4
+mar	三月	-0.9
+marathon	马拉松	-4.8
+march	三月	-1.3
+margin	边距|利润率	-3.5|-1.8
+mark	标记|记号	-0.3|0.9
+market	市场	-5.2
+marketing	营销|市场	-3.2|-5.8
+marry	结婚	-5.5
+mars	火星	-2.6
+mart	超市	-3.1
+mask	面具|口罩|面膜	-3.8|-3.5|-2.6
+mass	质量|大量	-4.6|-5.0
+massage	按摩	-5.6
+mast	桅杆	-3.5
+master	硕士|大师	-2.3|-3.0
+mat	垫子	0.0
+match	匹配|比赛	-2.6|-5.8
+matcha	抹茶	-6.8
+mate	队友|伙伴	-2.1|-3.2
+material	材料	-5.2
+math	数学	-5.8
+matrix	矩阵	-1.9
+mats	垫子	-4.5
+matte	哑光	-1.7
+max	最大|最大值	-3.2|2.9
+may	可能|五月	-5.0|-1.9
+maybe	也许|可能	-6.3|-8.2
+mayor	市长	-5.1
+maze	迷宫	-4.4
+meal	餐|饭	-4.7|-6.6
+meals	饭	-7.5
+mean	意思|刻薄|平均	-5.0|-0.4|-4.5
+meant	意思	-8.3
+meat	肉	-4.8
+med	药	-3.9
+medal	奖牌	-4.5
+media	媒体	-3.7
+medical	医疗	-4.5
+medicine	药	-4.0
+meditation	冥想	-4.4
+medium	中等|中号	-2.5|-5.5
+meet	见面|会议	-3.2|-5.2
+meeting	会议|开会	-5.2|-2.5
+mel	名字	-5.3
+melon	瓜	-2.3
+melt	融化	-5.3
+member	成员|会员	-6.0|-4.7
+memo	备忘录	-4.6
+memory	内存|记忆	-2.0|-3.6
+mend	修补	-5.8
+mental	心理	-5.1
+mentor	导师	-5.4
+menu	菜单	-3.8
+meow	喵	-5.0
+merchant	商家	-4.2
+mere	仅仅	-6.8
+merge	合并	-6.7
+merit	功绩	-5.6
+merry	快乐	-5.8
+mesh	网格	-2.3
+mess	混乱|烂摊子	-5.3|-1.7
+message	消息	-4.4
+messy	乱	-8.9
+met	见过	-2.9
+meta	元	-7.7
+metal	金属	-4.2
+meter	米|仪表	-7.5|-4.3
+method	方法	-6.1
+metro	地铁	-3.8
+mic	麦克风|麦|话筒	-2.6|-4.3|-1.8
+mice	老鼠	-5.0
+micro	微型	-1.7
+mid	中间|一般	-4.0|-5.6
+middle	中间	-3.5
+might	可能	-8.6
+mil	毫米	-3.0
+mild	温和	-5.5
+mile	英里	-3.2
+milk	牛奶	-3.2
+mill	磨坊	-2.4
+mimic	模仿	-7.7
+min	最小|分钟	-1.5|-3.8
+mind	介意|想法	-0.1|-2.8
+mine	我的|矿	-8.0|-2.3
+mini	迷你	-1.6
+minimal	极简	-1.6
+minor	辅修|小	-1.0|-8.7
+mins	分钟	-9.7
+mint	薄荷	-1.9
+minus	减	-5.6
+minute	分钟	-5.3
+mirror	镜子|镜像	-2.9|-1.2
+misc	杂项	-1.6
+miss	想念|错过	-0.9|-1.2
+missing	缺失	-1.9
+mission	任务	-5.5
+mist	薄雾	-0.6
+mix	混合|混音	-3.8|-0.6
+mixer	搅拌机|调音台	-2.2|-0.1
+moan	呻吟	-6.3
+mob	暴徒|怪物	-3.3|-3.9
+mobile	移动端|手机	-1.4|-3.9
+moc	模拟	-6.6
+mock	模拟|嘲笑	-5.8|-5.1
+mod	模组	0.4
+modal	弹窗	-3.6
+mode	模式	-4.9
+model	模型|模特	-2.6|-2.2
+modem	调制解调器|光猫	-1.9|1.2
+modern	现代	-4.4
+mods	模组	-4.1
+module	模块	-3.8
+moist	湿润	-5.2
+mojo	魔力	-3.5
+mold	模具|霉菌	-4.7|-3.8
+mole	痣|鼹鼠	-2.3|-0.9
+mom	妈妈|妈	-3.9|-3.4
+moment	时刻	-3.6
+monday	周一	-3.2
+money	钱	-5.1
+monitor	显示器|监控	-3.0|-4.6
+monk	和尚	-4.7
+mono	单声道	1.9
+monster	怪物	-2.8
+month	月	-8.2
+mood	心情|情绪	-4.1|-4.6
+moon	月亮	-1.2
+mop	拖把	-0.3
+moral	道德	-5.2
+more	更多	-4.0
+morning	早上	-3.4
+mos	系统	-6.8
+moss	苔藓	-0.7
+most	最	-5.8
+mot	主题	-7.9
+motel	汽车旅馆	-0.2
+moth	飞蛾	-3.0
+motif	主题	-8.7
+motion	动作|动效	-4.2|3.2
+motor	电机|马达	-3.2|-1.9
+mount	挂载	0.6
+mountain	山	-3.6
+mouse	鼠标|老鼠	-2.2|-3.2
+mouth	嘴	-4.8
+move	移动|搬	-3.9|-3.0
+movie	电影	-5.4
+much	很多	-5.4
+mud	泥	-4.0
+muddy	泥泞	-4.5
+mug	马克杯|杯子	-1.1|-5.6
+mule	骡子	-2.4
+mum	妈妈	-6.7
+muse	缪斯	-0.9
+museum	博物馆	-3.3
+music	音乐	-3.4
+must	必须	-6.1
+mute	静音	-2.7
+mystery	神秘	-3.9
+myth	神话	-4.1
+nail	指甲|美甲|钉子	-4.0|-2.4|-3.7
+naive	天真	-4.4
+naked	裸	-2.4
+name	名字|名称	-3.6|-2.9
+nap	小睡|午睡|打盹	-0.3|-2.5|-1.2
+nasty	恶心	-6.1
+nat	映射	-0.7
+native	原生|母语者	-1.7|-0.9
+nature	自然	-4.4
+navy	海军|藏青	-5.1|1.6
+nay	不	-10.4
+near	附近	-5.0
+neat	整洁	-4.3
+neck	脖子	-4.9
+need	需要	-6.3
+neon	霓虹灯	-2.2
+nerd	书呆子	-3.2
+nerve	神经	-4.7
+nest	巢	-2.0
+net	网|净	-2.2|0.5
+nets	网	-8.2
+network	网络	-4.4
+neural	神经	-5.3
+neutral	中性	-3.2
+never	从不	-2.1
+new	新	-3.2
+newbie	新手	-6.0
+newer	更新	-9.3
+news	新闻|消息	-2.4|-1.6
+newsletter	通讯	-4.9
+next	下一个|下一步	4.4|-1.5
+nib	笔尖	-4.3
+nice	好|不错	-6.2|-3.7
+nick	昵称	-0.6
+nickname	昵称	-5.7
+night	夜晚|晚上	-0.6|-2.6
+nil	空	-5.1
+nine	九	-3.6
+ninja	忍者	-2.5
+nip	夹	-6.2
+nod	点头	-3.5
+node	节点	-2.4
+noise	噪音|噪声	-2.6|-1.9
+non	非	-4.3
+none	没有	-7.9
+noob	菜鸟	-5.5
+noon	中午	-5.1
+nope	不	-13.3
+nor	也不	-8.5
+norm	规范	-7.0
+normal	正常	-4.5
+north	北	-3.0
+nose	鼻子	-4.0
+not	不|不是	-5.8|-4.3
+note	笔记|备注	-1.4|0.2
+notebook	笔记本	-4.0
+notes	笔记	-2.1
+nothing	没什么	-3.6
+notice	通知	-4.7
+notification	通知	-7.4
+noun	名词	-6.4
+novel	小说	-6.8
+now	现在	-4.3
+nox	夜	-5.8
+null	空|空值	-4.5|2.0
+numb	麻木	-4.9
+number	数字|号码	-3.8|-2.7
+nun	修女	-4.3
+nurse	护士	-4.7
+nut	坚果|螺母	-2.0|0.1
+nuts	坚果|疯了	-1.8|-3.5
+nvm	算了	-7.6
+nylon	尼龙	-3.6
+oak	橡树	-1.5
+oar	桨	-5.4
+oath	誓言	-3.4
+oats	燕麦	-5.0
+obey	服从	-5.2
+object	对象|物体	-5.2|-3.6
+ocean	海洋	-3.7
+odd	奇怪|奇数	-5.7|-1.8
+odds	几率	-3.1
+odor	气味	-6.8
+off	关|打折|关闭	-3.1|0.7|-2.4
+offer	录用通知|录取|报价	-1.0|-2.7|-2.0
+office	办公室	-2.9
+offline	离线|下线|线下	-4.3|-4.0|-5.0
+often	经常	-5.9
+ohm	欧姆	-0.8
+oil	油	-3.4
+okay	好的|可以	-6.0|-7.0
+old	旧|老	-2.6|-3.6
+once	一次	-5.3
+one	一个|一	-4.8|-4.1
+ones	那些	-5.9
+onion	洋葱	-3.2
+online	在线|线上|上线	-1.8|-1.2|-0.6
+only	只|仅	-4.9|-3.2
+onto	到	-10.8
+ooh	哦	-6.0
+oops	哎呀	-4.0
+opal	蛋白石	-2.6
+open	打开|开放	-2.5|-3.1
+opera	歌剧	-1.5
+option	选项	-3.2
+oral	口语|口腔	-2.5|-2.2
+orange	橙子|橙色	0.8|-0.8
+orb	球	-5.7
+orca	虎鲸	-3.3
+order	订单|顺序	-1.3|-2.0
+ore	矿石	-2.8
+org	组织|机构	-3.6|-2.8
+organ	器官	-4.3
+organic	有机	-4.7
+original	原创|原版	-2.4|-1.1
+orz	跪了|佩服	-3.3|-3.2
+other	其他	-4.8
+our	我们的	-5.4
+ours	我们的	-9.7
+out	出|出局	-4.4|0.2
+outdoor	户外	-5.5
+outer	外部	-5.1
+outfit	穿搭	-7.4
+outline	大纲|轮廓	-3.3|-2.8
+output	输出	-4.7
+outs	出局	-4.6
+outside	外面	-4.4
+oven	烤箱	-3.8
+over	结束|超过	-3.6|-3.7
+overall	总体	-6.4
+overtime	加班	-5.9
+owe	欠	-7.1
+owed	欠	-7.8
+owl	猫头鹰	-2.0
+own	自己|拥有	-6.9|-5.1
+owner	主人|所有者	-5.1|-2.8
+owns	拥有	-9.5
+pace	配速|节奏	2.5|-4.0
+pack	打包|包	-2.5|-4.7
+package	包裹|包	-3.2|-4.9
+pact	协议	-8.0
+pad	平板|垫	-1.6|-2.0
+page	页面|页	-2.3|-3.2
+paid	付费|付了	-3.1|-3.1
+pail	桶	-7.0
+pain	疼|痛苦	-2.9|-3.9
+paint	油漆|画	-3.2|-6.0
+pair	一对|配对	-4.9|-2.8
+pal	朋友	-6.0
+pale	苍白	-3.5
+palm	手掌|棕榈	-1.3|-1.0
+pals	朋友	-9.8
+pam	名字	-5.3
+panel	面板	-2.4
+panic	恐慌	-4.0
+pans	平底锅	-2.5
+pant	喘气	-4.4
+pants	裤子	-5.7
+pap	软食	2.2
+papa	爸爸	-5.0
+paper	论文|纸	-2.5|-2.2
+paperwork	文书	-7.3
+par	标准	-5.7
+para	段落	-1.6
+param	参数	-5.4
+parent	父母	-6.8
+park	公园|停车	-2.3|-0.6
+parking	停车	-5.6
+parse	解析	-3.6
+part	部分|兼职	-3.9|-1.0
+partner	伙伴|搭档	-5.0|-3.5
+party	派对|聚会	-0.6|-1.2
+pass	通过|跳过|过	-5.7|-0.4|-6.4
+passion	热情	-4.1
+passport	护照	-4.2
+password	密码	-5.1
+past	过去	-5.6
+pasta	意面	-5.5
+paste	粘贴	-3.5
+pat	轻拍	1.1
+patch	补丁	-2.9
+path	路径	-2.3
+patient	病人|耐心	-4.6|-4.0
+pattern	模式|图案	-4.9|-2.9
+paul	名字	-2.7
+pause	暂停	-5.6
+pave	铺	-7.2
+paw	爪子	-4.5
+pax	乘客	-4.5
+pay	支付|付款	-3.5|-1.6
+payment	付款	-4.4
+pays	付	-4.6
+pea	豌豆	-4.5
+peace	和平	-3.9
+peach	桃子	-3.9
+peak	顶峰|高峰	-2.2|-3.7
+peanut	花生	-4.8
+pear	梨	-5.0
+pearl	珍珠	-2.4
+peas	豌豆	-4.5
+pee	尿|小便	-6.1|-4.3
+peek	偷看	-3.9
+peel	剥皮	-3.4
+peep	偷看	-4.6
+peer	同龄人|同行	-1.3|-3.9
+peg	钉子	-3.6
+pen	笔	-3.2
+pending	待定|待处理	-4.2|-0.8
+penny	便士	-1.1
+pens	笔	-7.0
+pep	活力	-5.5
+pepper	胡椒	-2.4
+per	每	-5.0
+perfect	完美	-3.6
+performance	性能|表演	-3.9|-4.9
+period	时期|月经	-6.4|-2.6
+perk	福利	-7.8
+perks	福利	-9.1
+permission	权限	-3.8
+person	人	-7.5
+pest	害虫	-4.0
+pet	宠物	-1.9
+petty	小气	-3.3
+phase	阶段	-5.7
+phd	博士	-5.1
+phishing	钓鱼	-7.1
+phone	手机|电话	-4.1|-4.1
+photo	照片	-3.4
+piano	钢琴	-3.4
+pic	图|图片|照片	-3.7|-3.2|-3.5
+pick	选|挑	-5.9|-4.0
+picnic	野餐	-3.2
+pics	图片|照片	-6.8|-7.1
+picture	图片	-4.6
+pie	派|馅饼	-5.2|-0.4
+pier	码头	-4.8
+pies	派	-8.9
+pig	猪	-5.4
+pigs	猪	-5.5
+pile	堆	-4.9
+pill	药片	-2.3
+pillow	枕头	-5.2
+pilot	飞行员|试点	-3.2|-3.3
+pimp	皮条客	-3.2
+pin	图钉|置顶|密码	2.1|-0.1|-3.4
+pinch	捏	-5.8
+pine	松树	-2.9
+pink	粉色|粉红	-0.5|-0.9
+pins	图钉	-1.8
+pint	品脱	-2.1
+pip	安装工具	3.3
+pipe	管道|管子	-4.0|-2.3
+pipeline	管线|流程	-4.7|-6.1
+piss	尿	-6.9
+pit	坑	-4.3
+pitch	推介|音高	-2.8|-0.8
+pity	可惜	-5.5
+pix	图片	-8.2
+pixel	像素	-1.6
+pizza	披萨	-1.4
+place	地方	-5.0
+plain	普通|朴素	-5.4|-2.2
+plan	计划|方案|套餐	-5.5|-3.7|-1.2
+plane	飞机	-5.3
+planet	星球	-1.5
+plans	计划	-7.7
+plant	植物	-4.7
+plastic	塑料	-3.1
+plate	盘子|车牌	-2.3|-2.5
+platform	平台	-5.2
+play	玩|播放	-3.4|-1.9
+player	玩家|播放器	-2.8|-0.4
+playlist	歌单	-0.9
+plaza	广场	-4.2
+plea	恳求	-5.5
+please	请	-5.1
+plot	剧情|图表	-4.4|-3.5
+pls	请	-8.0
+plug	插头	-1.9
+plugin	插件	-3.5
+plum	李子	-4.0
+plus	加|会员	-3.1|-2.2
+pod	容器|豆荚	-3.2|-0.3
+podcast	播客	-0.2
+poem	诗	-5.9
+poet	诗人	-5.0
+pointer	指针	-5.1
+poke	戳	-5.7
+poker	扑克	-3.3
+polar	极地	-2.5
+pole	杆	-3.2
+police	警察	-4.4
+policy	政策|策略	-5.1|-3.5
+poll	投票	-6.1
+polo	衬衫	-2.4
+pond	池塘	-3.4
+pony	小马	-2.1
+pool	泳池|池	-2.4|-2.6
+poop	便便	-9.2
+poor	穷|差	-3.2|-4.6
+pop	流行|弹出	-2.5|4.4
+popcorn	爆米花	-4.4
+pope	教皇	-2.3
+popular	流行	-4.0
+por	为	-8.5
+porch	门廊	-4.0
+pork	猪肉	-4.1
+porn	色情|黄片	-2.9|0.6
+port	端口|港口	-0.8|-2.6
+portfolio	作品集	-2.9
+pose	姿势	-5.0
+post	帖子|发布	0.7|-2.8
+poster	海报	-4.7
+posts	帖子	-4.1
+pot	锅|壶	-3.4|-2.5
+potato	土豆	-4.8
+pots	锅	-5.7
+pouch	小袋	-2.2
+pound	磅|英镑	-3.6|-3.4
+pour	倒	-5.0
+pow	砰	-3.3
+power	力量|电源	-3.2|-0.7
+practice	练习	-3.0
+pray	祈祷	-4.0
+pre	预|展示|演讲	-1.7|-3.6|-3.0
+premium	高级|会员	-4.8|-4.5
+prep	准备	-7.8
+present	礼物|展示	-4.0|-4.4
+presentation	演讲|展示	-4.8|-5.4
+press	按|媒体	-2.5|-2.8
+pressure	压力	-5.5
+pretty	漂亮	-4.4
+preview	预览	-1.7
+prey	猎物	-3.6
+price	价格	-4.3
+pride	骄傲	-3.9
+primary	主要	-7.1
+prime	质数|会员	1.1|-3.5
+print	打印	-2.0
+prior	先验|之前	-2.5|-8.3
+privacy	隐私	-4.1
+private	私人	-3.7
+prize	奖品	-1.4
+pro	专业|专业版	-2.9|4.1
+problem	问题	-7.0
+process	流程|进程	-2.7|-3.4
+product	产品	-6.2
+professor	教授	-4.9
+profile	资料|简介	-5.6|-3.4
+profit	利润	-5.3
+program	程序|项目	-3.8|-4.8
+programmer	程序员	-4.6
+progress	进度	-3.0
+project	项目	-3.5
+promo	促销|宣传	-6.8|-9.5
+prompt	提示词|提示	-6.2|-6.9
+prone	俯卧	-2.7
+proof	证明	-6.4
+prop	道具	-5.3
+proposal	提案|开题	-4.9|0.7
+props	道具	-6.3
+pros	优点	-6.6
+protein	蛋白质	-4.5
+protocol	协议	-5.7
+prototype	原型	-3.3
+proud	自豪|骄傲	-3.3|-4.2
+proxy	代理	-4.1
+prune	修剪	-5.3
+psi	压力	-5.8
+pub	酒吧	-4.2
+public	公开	-3.6
+publish	发布|发表	-7.3|-7.1
+puff	泡芙	-2.8
+pull	拉|拉取	-5.5|3.6
+pulp	果肉	-1.8
+pulse	脉冲|脉搏	-2.6|-2.1
+pump	泵	-2.0
+punch	一拳	-2.1
+punk	朋克	-1.8
+puns	双关	-4.3
+pupil	学生|瞳孔	-10.0|-4.5
+puppy	小狗	-4.4
+pure	纯	-3.3
+purple	紫色	-3.2
+purpose	目的	-5.7
+purse	钱包	-6.8
+push	推|推送|催	-4.1|-2.2|-1.9
+put	放	-4.6
+python	语言|蟒蛇	-4.2|0.9
+quality	质量	-5.0
+quant	量化	-6.3
+quantum	量子	-4.5
+quarter	季度	-3.5
+quay	码头	-6.1
+queen	女王	-2.3
+query	查询	-5.0
+quest	任务	-6.8
+question	问题	-7.4
+queue	队列|排队	-3.2|-5.1
+quick	快	-6.8
+quiet	安静	-3.7
+quilt	被子	-6.1
+quit	退出|辞职	-6.5|-6.0
+quite	相当	-7.5
+quiz	测验|小测	-5.5|-5.3
+quota	配额|额度	-4.6|-5.2
+quote	引用|报价	-4.6|-3.0
+race	比赛|种族	-5.1|-3.4
+rack	架子	-4.1
+rad	弧度|很酷	-1.3|-2.8
+radar	雷达	-3.1
+radio	收音机|电台	-0.0|-2.1
+raft	木筏	-3.4
+rag	抹布|检索增强	-1.6|-3.2
+rage	愤怒	-4.9
+raid	突袭|团本	-3.3|-5.3
+rail	铁轨	-2.6
+rain	雨|下雨	-2.1|-1.2
+raise	加薪|举起	-2.5|-2.9
+rake	耙子	-2.0
+rally	集会	-4.8
+ram	内存	-1.4
+ramp	坡道	-4.3
+ran	跑了	-5.2
+ranch	牧场	-4.1
+rand	随机	-4.1
+random	随机	-3.2
+range	范围	-6.3
+rank	排名|排位	-5.1|-1.6
+ranking	排名	-5.1
+rant	吐槽	-3.5
+rap	说唱	-0.5
+rape	强奸	-4.5
+rapid	快速	-5.6
+rare	稀有|三分熟	-2.5|-2.5
+ras	密钥	-1.8
+rash	皮疹	-3.4
+rat	老鼠	-3.9
+rate	率|速率	-4.0|-1.5
+rating	评分	-3.7
+ratio	比例|比率	-5.4|-3.4
+rave	狂欢	-4.1
+raw	原始|生	-3.5|-5.0
+ray	光线	-0.5
+razor	剃须刀	-1.0
+reach	触达|达到	-1.9|-6.2
+react	反应|框架	-5.6|-3.7
+read	读|阅读	-3.3|-3.6
+reader	读者|阅读器	-4.0|-0.8
+reading	阅读	-4.5
+ready	准备好|就绪	-4.6|-0.6
+real	真实|真的	-3.0|-4.5
+reality	现实	-5.0
+realm	领域	-6.7
+reap	收获	-5.9
+rear	后面	-6.5
+reason	原因	-5.0
+rebase	变基	-7.9
+rebel	叛逆	-2.8
+receipt	收据|小票	-4.6|-1.0
+recipe	食谱	-3.5
+record	记录|录音	-4.9|-2.7
+recover	恢复	-7.9
+recruiter	招聘人员	-7.1
+red	红色|红	-2.0|-2.3
+redirect	重定向	-2.2
+reds	红色	-7.3
+reef	礁石	-1.7
+reel	短视频	-0.1
+ref	参考|引用	-6.6|-6.1
+refactor	重构	-5.3
+refer	参考|内推	-6.3|-5.7
+refresh	刷新	-5.3
+refund	退款	-5.3
+region	地区	-5.8
+register	注册	-4.7
+regression	回归	-6.9
+regret	后悔	-6.0
+rei	名字	-7.0
+rein	缰绳	-2.6
+reject	拒绝|拒了	-8.0|-5.1
+relax	放松	-3.5
+relay	接力|中继	-4.1|-2.6
+release	发布|发版	-5.8|4.0
+rely	依赖	-7.4
+rem	注释	-3.2
+remix	混音|改编	-0.4|-3.1
+remote	远程	-3.0
+remove	移除	-3.0
+render	渲染	-5.2
+renew	续费|续签	-1.9|-2.8
+rent	租|房租	-3.8|-3.1
+rep	代表|次数	-6.8|-3.7
+repay	偿还	-7.0
+replay	回放	-3.1
+reply	回复	-4.6
+repo	仓库	-5.9
+report	报告|举报	-4.1|-1.9
+reps	次数	-7.6
+req	请求	-8.2
+request	请求	-4.9
+res	资源|响应	-6.3|-3.8
+research	研究|调研	-4.5|-1.1
+reservation	预订	-5.4
+reset	重置	-2.5
+resin	树脂	-4.8
+resort	度假村	-1.7
+resource	资源	-6.3
+respect	尊重	-5.2
+response	回复|响应	-3.2|-3.5
+rest	休息|剩余	-3.8|-2.6
+restart	重启	-5.4
+restaurant	餐厅	-4.1
+result	结果	-7.4
+resume	简历|继续	-5.4|-8.6
+ret	返回	-6.8
+retro	复古|复盘	-3.3|1.2
+retry	重试	-2.9
+return	返回|退货	-2.5|0.2
+revenue	收入	-5.8
+reverse	反向	-2.1
+revert	回滚	-1.9
+review	审核|复习|评审	-1.4|-0.6|-1.1
+reward	奖励	-6.3
+rho	密度	-7.5
+rhythm	节奏	-3.8
+rib	肋骨|排骨	-3.1|-2.3
+ribs	肋骨|排骨	-5.4|-4.5
+rice	米饭	-1.7
+rich	有钱|丰富	-2.3|-3.8
+rid	摆脱	-6.7
+ride	骑|搭车	-3.7|-0.7
+rider	骑手	-1.3
+riff	即兴	-5.3
+rifle	步枪	-5.1
+rig	装备	-6.7
+right	对|右	-6.1|-1.4
+rigid	死板	-4.0
+rim	边缘	-4.2
+ring	戒指|环	-2.2|-3.7
+riot	暴动	-2.8
+rip	安息|撕	-2.6|-2.6
+ripe	成熟	-7.3
+rise	上升	-3.7
+risk	风险	-4.8
+risky	有风险	-0.3
+rival	对手	-6.2
+river	河	-2.4
+road	路	-3.7
+roadmap	路线图	-5.5
+roam	漫游	-4.3
+roar	咆哮	-4.3
+roast	烤	-6.7
+rob	抢劫	-3.0
+robe	长袍|浴袍	-4.8|-2.3
+robot	机器人	-4.1
+robust	稳健	-5.5
+roc	曲线	-3.3
+rock	摇滚|石头	-0.8|-1.8
+rocky	多岩石	-2.7
+rod	棒|杆	-4.6|-2.8
+roe	鱼子	-0.7
+role	角色	-5.9
+roles	角色	-7.7
+roll	卷|滚动	-4.1|-1.2
+rom	固件|刷机包	1.0|2.5
+romantic	浪漫	-4.2
+ron	名字	-4.8
+roof	屋顶	-5.2
+room	房间	-3.0
+roommate	室友	-5.2
+root	根|根目录|管理员	-3.3|2.6|-1.9
+rope	绳子	-4.2
+rose	玫瑰	-1.7
+rot	腐烂	-4.1
+rough	粗糙	-2.7
+round	轮|圆	-3.7|-2.6
+route	路线|路由	-5.0|-1.7
+router	路由器	-2.7
+routine	日常	-6.7
+row	行|排	-6.8|-4.9
+royal	皇家	-2.3
+rub	擦|揉	-3.8|-2.9
+ruby	红宝石	-0.8
+rude	粗鲁	-4.5
+rug	地毯	-5.9
+rugby	橄榄球	-3.4
+ruin	毁掉	-4.8
+rule	规则	-4.6
+rules	规则	-5.2
+rum	朗姆酒	-0.1
+rumor	谣言|传闻	-6.6|-6.3
+run	跑|运行	-3.8|-3.2
+runs	运行	-6.7
+runtime	运行时	-6.5
+runway	跑道	-4.2
+rural	农村	-5.2
+rush	冲|赶	-4.3|-3.7
+rust	生锈|语言	-1.4|-6.1
+rye	黑麦	-2.4
+sac	囊	-3.9
+sack	麻袋	-2.6
+sad	悲伤|难过|伤心	-2.6|-3.3|-2.8
+safe	安全|保险箱	-5.5|0.1
+safety	安全	-5.8
+sage	圣人	-4.5
+said	说	-6.6
+sail	帆	-1.6
+sake	清酒	-1.5
+sal	盐	-4.0
+salad	沙拉	-4.0
+salary	工资|薪水	-7.1|-5.5
+sale	促销|打折|销售	-2.4|-1.2|-4.9
+sales	销售	-5.3
+salmon	三文鱼	-1.4
+salon	沙龙|理发店	-2.1|-1.0
+salt	盐	-3.0
+same	一样|相同	-5.6|-4.0
+sample	样本|样品	-4.3|-3.8
+sand	沙子	-2.1
+sandbox	沙盒	-2.2
+sandwich	三明治	-2.6
+sap	树液	2.3
+sat	坐	-3.8
+saturday	周六	-3.3
+sauce	酱汁|酱	-1.6|-4.2
+sauna	桑拿	-4.7
+savage	野蛮	-3.9
+save	保存|节省	-2.9|-1.7
+saw	看见|锯	-5.4|-1.6
+sax	萨克斯	-3.2
+say	说	-6.9
+says	说	-8.1
+scale	规模|缩放	-5.3|0.5
+scam	骗局|诈骗	-7.4|-7.1
+scan	扫描	-3.4
+scar	伤疤	-0.6
+scare	吓	-7.3
+scarf	围巾	-4.4
+scary	吓人|可怕	-3.2|-5.5
+scenario	场景	-6.2
+scene	场景|现场	-4.1|-5.6
+scent	气味	-5.6
+schedule	日程|安排	-2.7|-5.6
+schema	模式|结构	-7.8|-8.0
+scholar	学者	-5.9
+scholarship	奖学金	-5.7
+school	学校	-4.2
+science	科学	-4.2
+scope	范围|作用域	-7.2|0.2
+score	分数|得分	-3.6|-3.5
+scout	侦察	-3.5
+screen	屏幕	-3.5
+screenshot	截图	-4.3
+screw	螺丝	-2.1
+script	脚本|剧本	-3.4|-4.5
+scroll	滚动	-4.6
+sea	海	-3.1
+seal	海豹|密封	-2.9|-3.0
+search	搜索	-3.0
+season	季节|季	-3.1|-3.4
+seat	座位	-4.2
+sec	秒|安全	-4.1|-5.9
+second	第二|秒	-3.4|-2.8
+secret	秘密	-3.4
+sect	教派	-5.6
+section	部分|章节	-5.3|-1.5
+security	安全	-4.7
+see	看见|明白	-2.9|-3.1
+seed	种子	-4.1
+seek	寻找	-5.5
+seem	似乎	-7.3
+seen	看过	-4.1
+select	选择	-6.5
+self	自己|自我	-6.4|-3.4
+selfie	自拍	-5.2
+sell	卖|出售	-6.6|-5.4
+semester	学期	-6.2
+seminar	研讨会	-4.2
+send	发送|发	-3.1|-5.7
+senior	高级|资深	-4.1|-2.4
+sensor	传感器	-4.1
+sent	发送	-4.9
+sept	九月	-4.0
+sequence	序列	-4.0
+series	系列	-5.3
+serious	严肃|认真	-3.4|-4.6
+serum	精华|血清	-5.1|-3.4
+serve	服务	-6.9
+server	服务器	-2.4
+service	服务	-4.4
+session	会话	-1.2
+set	设置|套装|组	-3.5|-0.6|-3.5
+sets	套装|组	-3.0|-5.9
+setting	设置	-5.7
+settings	设置	-6.7
+setup	设置|搭建	-6.7|-4.2
+seven	七	-3.2
+several	几个	-6.0
+sew	缝	-3.9
+sex	性|性别	-3.7|-2.0
+sexy	性感	-3.6
+shade	阴影|色号	-4.7|-5.2
+shadow	影子|阴影	-2.8|-3.1
+shake	摇|奶昔	-2.5|0.0
+shame	羞耻	-3.4
+shampoo	洗发水	-3.3
+shape	形状|身材	-4.5|-4.4
+share	分享|共享	-4.1|-2.7
+shark	鲨鱼	-3.7
+sharp	锋利	-1.5
+shave	刮胡子	-2.0
+she	她	-5.9
+shed	棚子	-1.4
+sheep	羊	-3.8
+sheet	表格|床单	-3.2|-2.6
+shelf	架子	-4.0
+shell	壳|命令行	-2.3|0.9
+shift	班次|轮班	-0.9|0.1
+shine	发光	-3.2
+shiny	闪亮	-2.8
+ship	船|发货	-4.3|-1.1
+ships	船	-5.8
+shirt	衬衫	-2.7
+shit	屎|狗屁	-1.4|-0.5
+shock	震惊	-3.1
+shoe	鞋	-4.5
+shoes	鞋|鞋子	-4.4|-4.0
+shoot	拍摄|射击	-5.0|-4.0
+shooting	拍摄	-4.3
+shop	商店|店铺	-3.3|-1.8
+shopping	购物	-3.7
+shore	岸	-3.6
+short	短|做空	-4.0|2.5
+shortcut	快捷键	-3.5
+shot	镜头|一枪	-3.1|-1.2
+shoulder	肩膀	-3.7
+shout	喊	-4.6
+show	秀|展示|演出	-0.9|-1.7|-1.7
+shower	淋浴|洗澡	-2.2|-4.2
+shown	展示	-6.3
+shuffle	随机播放	-4.9
+shut	关闭	-6.4
+shutdown	关机	-4.3
+shy	害羞	-3.2
+sick	生病|恶心	-3.7|-4.5
+side	边|侧	-3.0|-1.6
+sidebar	侧边栏	-2.8
+sig	签名	-5.6
+sigh	叹气	-2.1
+sight	视力	-2.3
+sign	签名|标志	-3.5|-4.5
+signal	信号	-4.5
+silent	安静	-3.5
+silk	丝绸	-2.4
+silly	傻	-4.4
+silver	银	-3.2
+similar	相似	-5.7
+simple	简单	-4.7
+sin	罪|正弦	-3.1|1.5
+since	自从	-3.6
+sing	唱	-3.1
+singer	歌手	-3.8
+single	单身|单曲	-2.7|-1.7
+sink	水槽|下沉	-2.7|-3.5
+sip	小口喝	-5.3
+sir	先生	-3.8
+sis	姐妹	-3.7
+sister	姐妹	-3.6
+sit	坐	-5.6
+site	网站|地点	-5.2|-3.0
+six	六	-4.0
+size	尺寸|大小|尺码	-2.1|-3.2|0.5
+skate	滑冰|滑板	-4.1|-4.4
+ski	滑雪	-2.8
+skill	技能|技巧	-5.5|-5.3
+skin	皮肤	-4.0
+skincare	护肤	-5.3
+skip	跳过	-3.0
+skirt	裙子	-5.7
+skull	头骨	-3.8
+sky	天空	-2.1
+slack	摸鱼	-1.0
+slam	猛击	-1.3
+slang	俚语	-4.9
+slap	耳光	-4.4
+slash	斜杠	1.2
+slate	石板	-2.3
+slay	秒杀|太美了	-3.9|-8.8
+sleep	睡觉|睡	-3.9|-4.4
+slice	片|切片	-5.9|-2.5
+slide	幻灯片|滑动	-0.8|-1.9
+slim	苗条|修身	-1.9|-1.8
+slip	滑倒	-0.7
+slit	裂缝	-5.2
+slogan	口号	-6.0
+slope	斜坡	-4.1
+slot	槽|位置	-5.4|-7.4
+slow	慢	-3.9
+slug	蛞蝓	-2.3
+slut	荡妇	-6.1
+small	小|小号	-5.3|0.4
+smart	聪明|智能	-2.7|-2.3
+smell	闻|气味	-6.4|-5.7
+smile	微笑|笑	-2.9|-4.4
+smog	雾霾	-6.0
+smoke	烟|抽烟	-4.2|-3.0
+smooth	流畅|丝滑	-3.0|1.3
+snack	零食	-4.5
+snail	蜗牛	-5.9
+snake	蛇	-4.0
+snap	快照	-2.0
+snapshot	快照	-2.1
+sneak	偷偷	-6.1
+sneaker	球鞋	-4.6
+sneakers	球鞋	-4.8
+snow	雪	-2.6
+soak	浸泡	-5.7
+soap	肥皂	-2.3
+soar	飙升	-5.3
+sober	清醒	-5.2
+soccer	足球	-5.9
+social	社交	-2.2
+society	社会	-5.0
+socket	插座|套接字	-2.1|3.7
+soda	苏打|汽水	-2.4|-2.9
+sofa	沙发	-5.3
+soft	软	-2.6
+software	软件	-4.7
+soil	土壤	-4.3
+solar	太阳能	-2.8
+sold	卖了	-5.0
+sole	鞋底|唯一	-2.2|-7.0
+solid	固体|扎实	-3.2|-3.4
+solo	单人|独奏	-0.9|0.4
+solve	解决	-8.1
+some	一些	-5.1
+son	儿子	-3.9
+song	歌|歌曲	-2.6|-2.4
+songs	歌	-4.9
+soon	很快	-3.9
+sore	酸痛	-3.4
+sorry	抱歉|对不起	-1.9|-2.7
+sort	排序|种类	-3.0|-4.7
+soul	灵魂	-2.8
+sound	声音	-4.3
+soup	汤	-4.2
+sour	酸	-5.8
+source	来源|源码	-4.4|-0.4
+south	南	-3.1
+soy	大豆|酱油	-3.6|-3.1
+spa	水疗|温泉|按摩	1.2|-0.9|-1.0
+space	空间|空格|太空	-4.1|0.7|-2.4
+spam	垃圾邮件|垃圾信息	-1.3|-5.4
+span	跨度	-2.3
+spare	备用	-3.5
+spark	火花	-2.2
+speak	说	-8.7
+speaker	音箱|演讲者	-2.9|-1.6
+spec	规格|配置	-3.7|-4.4
+special	特别	-4.9
+specs	规格|配置	-7.1|-7.8
+speed	速度	-4.7
+spell	拼写|咒语	-3.3|-3.3
+spend	花费	-6.6
+spice	香料	-3.0
+spicy	辣	-5.5
+spike	尖刺|激增	1.5|-1.9
+spin	旋转	-3.7
+spit	吐	-6.1
+split	分割|拆分	-3.1|-0.3
+spoil	剧透	-3.5
+spoiler	剧透	-3.6
+sponsor	赞助	-5.5
+spoon	勺子	-2.7
+sport	运动	-5.1
+spot	地点|斑点	-4.4|-1.2
+spray	喷雾	-2.9
+sprint	冲刺|迭代	-2.0|-1.4
+spud	土豆	-7.1
+spur	刺激	-8.0
+spy	间谍	-3.7
+sql	数据库|查询	-2.0|-1.9
+squad	小队	-3.9
+square	广场|正方形	-3.7|1.0
+squat	深蹲	-4.3
+ssh	远程连接	-2.2
+stab	刺	-6.6
+stable	稳定	-6.3
+stack	栈|堆叠	-2.0|-1.0
+staff	员工	-3.9
+stag	雄鹿	-3.8
+stage	舞台|阶段	-3.7|-4.6
+staging	预发布	0.3
+stain	污渍	-2.9
+stair	楼梯	-7.1
+stake	股份	-7.4
+stale	过期	-5.6
+stamp	邮票|印章	-3.3|-2.7
+stand	站|支架	-5.3|-0.1
+standard	标准	-4.6
+star	星|明星|星标	-1.7|-1.8|-0.3
+stare	盯	-6.1
+start	开始	-6.1
+startup	创业公司|启动	-6.0|-7.0
+stat	统计	-7.6
+state	状态	-2.9
+statement	声明	-5.0
+station	车站	-2.3
+stats	数据|统计	-6.0|-5.3
+status	状态	-4.7
+stay	停留|待着	-2.6|-3.3
+std	标准	-7.5
+steak	牛排	-3.5
+steal	偷	-4.4
+steam	蒸汽|游戏平台	-1.0|-3.3
+steel	钢	-3.5
+steep	陡	-3.8
+stem	茎|理工科	-2.6|-0.8
+step	步骤|步	-2.3|-2.9
+stew	炖	-5.1
+stick	棍子	-2.3
+sticker	贴纸|表情包	-4.9|-6.2
+still	仍然	-4.2
+stir	搅拌	-4.7
+stock	股票|库存	-4.6|-3.3
+stone	石头	-2.3
+stool	凳子	-4.9
+stop	停|停止	-2.0|-2.8
+storage	存储|储物	-3.5|1.4
+store	商店|存储	-2.3|-1.5
+storm	暴风雨	-2.0
+story	故事|动态	-3.8|-2.3
+stove	炉子	-4.2
+strange	奇怪	-3.8
+strap	带子	-4.5
+strategy	策略	-4.5
+straw	吸管	-2.9
+stream	直播|流	-4.4|-3.9
+streamer	主播	-7.4
+street	街道	-2.2
+stress	压力	-6.6
+string	字符串	-0.9
+strip	条|脱	-6.6|-4.8
+strong	强	-4.6
+structure	结构	-5.8
+stub	存根	-2.4
+stuck	卡住	-1.5
+stud	耳钉	0.2
+student	学生	-6.2
+studio	工作室	-1.2
+study	学习|研究	-5.1|-5.6
+stuff	东西	-5.8
+stun	眩晕	-4.2
+stupid	愚蠢	-3.3
+style	风格|样式	-2.9|-0.7
+sub	字幕|订阅|替补	-2.5|-1.9|-0.9
+subject	主题|科目	-5.4|-3.4
+submit	提交	-5.6
+subs	字幕	-6.8
+subscribe	订阅	-5.2
+subway	地铁	-5.3
+success	成功	-6.1
+such	这样	-7.2
+suck	吸|很烂	-6.1|-3.6
+sudo	管理员	-5.8
+sue	起诉	-4.1
+sugar	糖	-3.0
+suit	西装|套装	-3.1|-3.0
+suite	套房|套件	-2.1|-1.1
+sum	总和|求和	-2.2|-0.2
+summary	总结|摘要	-5.2|-3.6
+summer	夏天	-3.5
+sums	总和	-6.7
+sun	太阳	-2.3
+sunday	周日	-2.2
+sung	唱了	-3.9
+sunny	晴朗	-0.6
+sunset	日落	-4.2
+sup	你好	-4.8
+super	超级	-2.3
+supermarket	超市	-5.5
+support	支持	-5.3
+sur	上	-7.4
+sure	当然|确定	-6.0|-5.5
+surf	冲浪	-2.7
+surface	表面	-3.5
+surge	激增	-3.7
+surprise	惊喜	-3.9
+survey	问卷|调查	-1.1|-5.1
+sus	可疑	-4.1
+sushi	寿司	-3.5
+svg	矢量图	0.4
+swab	棉签	-2.8
+swag	潮流	-5.6
+swan	天鹅	-2.1
+swap	交换	-5.1
+swear	发誓	-4.7
+sweat	汗	-4.2
+sweet	甜	-1.4
+swift	迅速	-4.3
+swim	游泳	-5.2
+swing	摇摆	-2.0
+switch	开关|切换	-1.2|-0.8
+sword	剑	-3.9
+symbol	符号	-4.9
+sync	同步	-4.6
+system	系统	-4.7
+tab	标签|标签页|制表符	-3.2|-2.5|2.8
+table	表格|桌子	-1.6|-1.7
+tablet	平板	-3.2
+tabs	标签页	-6.1
+tack	图钉	-2.9
+taco	卷饼	-0.7
+tact	圆滑	-4.4
+tad	一点	-9.0
+tag	标签|标记	-2.4|-2.2
+tags	标签	-5.8
+tail	尾巴|尾部	-2.7|-1.2
+take	拿	-4.0
+taken	有对象|拿走	-3.2|-1.9
+tale	故事	-6.4
+talk	聊|演讲	-1.0|-1.8
+tall	高	-8.2
+tame	驯服	-4.7
+tan	晒黑|棕褐色	1.1|0.0
+tank	坦克|水箱	-3.2|0.1
+tap	点击|轻点	-3.7|-1.3
+tape	胶带|磁带	-3.0|-3.1
+taps	点击	-7.2
+tar	压缩包|焦油	-0.9|-1.6
+target	目标	-5.0
+tart	蛋挞	-1.5
+task	任务	-6.6
+tasks	任务	-8.9
+taste	味道|品味	-3.8|-2.2
+tax	税	-4.1
+taxi	出租车|打车	-2.9|-1.1
+tea	茶	-2.8
+teach	教	-5.3
+teacher	老师	-5.5
+teal	蓝绿色	-1.3
+team	团队|队伍|组	-3.2|-3.1|-3.3
+teams	团队	-7.1
+tear	眼泪|撕	-4.3|-3.0
+tec	技术	-8.7
+tech	技术|科技	-5.5|-5.0
+technical	技术	-7.0
+ted	演讲	-2.0
+tee	上衣	-2.8
+teen	青少年	-3.6
+tell	告诉	-6.0
+temp	温度|临时	-6.2|-6.7
+template	模板	-3.6
+tempo	节奏	-3.8
+ten	十	-3.5
+tend	倾向	-7.8
+tennis	网球	-5.1
+tense	紧张	-6.9
+tent	帐篷	-4.5
+ter	第三	-4.7
+term	学期|术语	-2.2|-2.3
+terminal	终端|航站楼	-2.6|-1.0
+terms	条款	-4.0
+test	测试|考试	-3.4|-3.4
+testing	测试	-6.0
+tex	排版	-3.3
+text	文本|文字|短信	-1.4|-3.2|-1.5
+than	比	-5.2
+thank	感谢	-4.0
+thanks	谢谢	-3.9
+thanx	谢谢	-9.6
+that	那个	-3.4
+the	这个|那个	-1.3|0.4
+theater	剧院	-3.5
+them	他们	-7.3
+theme	主题	-5.2
+then	然后	-4.7
+theory	理论	-5.0
+therapy	治疗	-5.3
+there	那里	-4.1
+these	这些	-6.8
+thesis	论文	-7.3
+they	他们	-6.6
+thick	厚	-5.2
+thief	小偷	-4.7
+thin	薄|瘦	-4.3|-4.1
+thing	东西|事情	-5.9|-5.5
+think	想|觉得	-5.7|-5.1
+third	第三	-3.7
+this	这个|这	-4.6|-5.4
+tho	虽然	-8.7
+those	那些	-5.9
+thou	你	-10.4
+thread	线程|帖子	-1.2|-2.9
+three	三	-5.7
+throw	扔|抛	-5.2|-4.5
+thru	通过	-9.0
+thug	暴徒	-5.5
+thumb	拇指	-2.9
+thumbnail	缩略图	-1.3
+thursday	周四	-4.7
+thus	因此	-8.4
+tic	抽搐	-2.3
+tick	勾选|打勾	-0.9|0.7
+ticket	票|门票|工单	-5.3|-3.8|3.1
+tidy	整洁	-5.3
+tie	领带|平局	-2.6|-1.9
+tier	等级|档次	-6.7|-5.0
+tiger	老虎	-2.3
+tight	紧	-6.1
+tile	瓷砖	-4.9
+tilt	倾斜	-6.8
+time	时间	-3.8
+timeline	时间线|时间表	-4.8|-2.3
+timeout	超时	-4.0
+timer	定时器|计时器	-1.3|-2.2
+times	次	-3.9
+timezone	时区	-1.5
+tin	锡|罐头	-2.9|-1.9
+tint	色调	-4.7
+tiny	很小	-3.2
+tip	小费|提示|技巧	-1.5|-3.9|-4.3
+tips	技巧|提示|小贴士	-3.6|-3.2|1.4
+tire	轮胎	-4.9
+tired	累	-6.6
+tit	山雀	-1.3
+title	标题	-2.9
+toad	蟾蜍	-3.2
+toast	吐司|提示	-1.1|-4.4
+today	今天	-4.3
+todo	待办	0.3
+toe	脚趾	-3.5
+toes	脚趾	-3.2
+tofu	豆腐	-5.5
+toggle	开关	-5.2
+toilet	厕所	-5.1
+token	令牌|词元	-1.1|-5.5
+toll	过路费	-1.2
+tom	名字	-3.0
+tomato	番茄|西红柿	-3.2|-2.8
+tomb	坟墓	-3.6
+tomorrow	明天	-4.2
+ton	吨	-4.8
+tone	语气|音调	-2.6|-1.0
+toner	爽肤水|化妆水	-1.1|-3.4
+too	也|太	-6.7|-4.3
+took	拿了	-6.7
+tool	工具	-5.6
+toolbar	工具栏	-2.9
+toolkit	工具包	-1.2
+top	顶部|顶级|第一	0.0|-0.9|-3.5
+topic	话题|主题	-5.0|-5.8
+tor	洋葱	-0.9
+tori	环面	2.0
+total	总共|总计	-1.9|-1.2
+tote	托特包	-1.9
+touch	触摸	-0.2
+tough	艰难	-5.2
+tour	旅游|巡演	-3.2|0.1
+tow	拖车	-2.8
+towel	毛巾	-6.5
+tower	塔	-3.5
+town	小镇	-1.7
+toxic	有毒	-3.9
+toy	玩具	-4.4
+toys	玩具	-4.3
+trace	追踪|痕迹	-3.3|-3.1
+track	赛道|音轨|跟踪	-0.9|1.6|-2.8
+tracker	追踪器	-2.9
+trade	交易|贸易	-4.0|-3.7
+traffic	流量|交通	-3.8|-5.2
+trail	小径	-1.0
+trailer	预告片	-2.4
+train	训练|火车	-4.2|-3.2
+trainer	教练	-6.8
+training	训练|培训	-5.4|-5.0
+trans	跨性别	2.8
+transfer	转账|转学	-1.8|-0.9
+translate	翻译	-5.2
+trap	陷阱	-3.8
+trash	垃圾	-6.2
+travel	旅行	-3.1
+tray	托盘	-3.4
+treat	请客|对待	-3.5|-6.3
+tree	树	-3.0
+trek	跋涉	-1.9
+trend	趋势|潮流	-6.8|-5.4
+trial	试用|审判	-1.2|-3.5
+tribe	部落	-5.0
+trick	技巧|把戏	-4.6|-2.8
+trigger	触发	-3.6
+trim	修剪	-4.0
+trio	三人组	-1.3
+trip	旅行|行程	-3.8|-2.8
+troll	喷子	-0.6
+trouble	麻烦	-4.2
+truck	卡车	-4.5
+true	真|真的	-4.2|-5.0
+trust	信任	-2.9
+truth	真相	-3.0
+try	尝试|试	-3.6|-3.4
+tub	浴缸	-3.8
+tube	管子|地铁	-0.9|-3.6
+tuck	塞进	-3.8
+tuesday	周二	-4.7
+tuition	学费	-6.9
+tulip	郁金香	-3.1
+tum	肚子	-7.0
+tumbler	杯子	-6.5
+tumor	肿瘤	-6.3
+tuna	金枪鱼	-2.7
+tune	调整|曲子	-6.7|-3.3
+turbo	涡轮|加速	-2.7|-4.8
+turf	草皮	-3.8
+turn	转|轮到	-4.5|3.6
+tutor	家教|导师	-4.6|-6.7
+tutorial	教程	-3.2
+twice	两次	-3.4
+twin	双胞胎	-3.4
+twist	反转	-2.5
+two	二|两	-3.7|-4.3
+txt	文本|文本文件	-3.6|0.2
+type	类型|打字	-3.7|-0.4
+typing	打字	-3.9
+typo	错别字|打错字	-4.3|-3.4
+tyre	轮胎	-6.1
+ugh	唉|啊	-7.7|-11.3
+ugly	丑	-4.6
+ultra	超级	-4.4
+uncle	叔叔	-2.7
+undefined	未定义	-0.6
+under	下面	-2.6
+understand	理解	-5.8
+undo	撤销	-7.0
+uniform	制服|校服	-4.9|-2.8
+union	工会|联合	-2.6|-3.9
+unique	独特	-4.2
+unit	单元|单位	-2.2|-5.1
+universe	宇宙	-4.6
+university	大学	-3.9
+unknown	未知	-4.4
+unlock	解锁	-3.3
+until	直到	-5.4
+update	更新	-4.3
+upgrade	升级	-6.0
+upload	上传	-5.3
+upon	在	-9.7
+upper	上面	-4.6
+upset	难过|不开心	-7.2|-0.2
+urban	城市	-5.3
+urge	冲动	-7.0
+url	链接|网址	-3.8|-3.9
+usage	用法|用量	-3.3|-2.7
+usb	接口|优盘	-0.7|3.7
+use	使用|用	-5.5|-6.0
+used	二手|用过	-1.0|-0.0
+useful	有用	-5.2
+useless	没用	-7.1
+user	用户	-4.6
+username	用户名	-3.4
+usual	平常	-6.1
+vacation	假期|度假	-3.6|-3.3
+vaccine	疫苗	-6.6
+vain	徒劳	-4.0
+valid	有效	-7.9
+value	价值|值	-4.8|-4.0
+valve	阀门	-1.0
+van	面包车	1.0
+vapor	蒸汽	-5.6
+variable	变量	-5.0
+vary	变化	-8.4
+vase	花瓶	-4.9
+vast	广阔	-5.5
+vector	向量|矢量	-2.7|-2.9
+vegan	纯素	-0.9
+vegetable	蔬菜	-5.8
+vendor	供应商	-6.1
+venue	场地|会场	-7.3|-6.7
+verify	验证	-6.5
+verse	诗节	0.3
+version	版本	-6.0
+vet	兽医	-4.6
+veto	否决	-7.0
+via	通过	-4.7
+vibe	氛围|感觉	-6.2|-8.8
+vibes	氛围	-5.7
+vice	副	-5.5
+victory	胜利	-4.7
+video	视频	-2.9
+view	视图|观点|风景	0.8|-3.5|-1.8
+vintage	复古	-2.6
+vinyl	黑胶	-3.7
+vip	会员|贵宾	-2.0|0.4
+viral	爆火	0.8
+virtual	虚拟	-2.6
+virus	病毒	-4.2
+visa	签证	-2.7
+vision	愿景|视觉	-1.0|-2.9
+visit	访问|拜访	-4.5|-2.6
+visual	视觉	-3.2
+vital	重要	-8.5
+vitamin	维生素	-5.6
+vivid	生动	-5.4
+vocal	人声|声乐	-1.4|-1.9
+vodka	伏特加	-2.6
+voice	声音|语音	-3.8|-1.8
+void	空	-4.1
+volume	音量|体积	-0.9|-2.2
+volunteer	志愿者	-4.5
+vote	投票	-4.6
+vow	誓言	-5.7
+vpn	代理|梯子	-3.2|-0.3
+wag	摇	-6.7
+wage	工资	-5.8
+wagon	马车	-4.2
+waist	腰	-6.6
+wait	等|等等	-7.3|-4.2
+waiter	服务员	-5.7
+wake	醒	-3.0
+walk	走|散步	-5.7|-1.7
+wall	墙	-2.8
+wallet	钱包	-4.2
+wallpaper	壁纸	-4.1
+want	想要	-3.9
+war	战争	-3.8
+ward	病房	-2.3
+warm	温暖	-5.3
+warn	警告	-5.5
+warning	警告	-4.8
+was	是	-7.5
+wash	洗	-4.9
+wasp	黄蜂	-3.9
+waste	浪费	-5.2
+watch	手表|看	-0.2|-5.0
+water	水	-3.6
+wave	波浪	-0.7
+wax	蜡	-3.6
+way	方式|路	-4.2|-3.8
+ways	方法	-7.0
+weak	弱	-4.7
+wear	穿	-5.3
+weather	天气	-4.6
+web	网页|网络	-1.1|-2.6
+webcam	摄像头	-6.1
+webpage	网页	-6.0
+website	网站	-7.0
+wed	结婚	-6.3
+wedding	婚礼	-3.8
+wednesday	周三	-4.4
+wee	一点点	-4.4
+weed	大麻|杂草	-4.1|-2.8
+week	周|星期	-3.9|-3.4
+weekend	周末	-4.4
+weekly	每周|周报	-3.0|-1.2
+weep	哭泣	-6.3
+weigh	称重	-4.2
+weight	体重|权重	-4.1|-1.7
+weir	堰	-3.8
+weird	奇怪|怪	-4.9|-4.8
+welcome	欢迎	-4.5
+well	好	-6.6
+went	去了	-8.3
+were	是	-8.4
+west	西	-3.5
+wet	湿	-4.1
+whale	鲸鱼	-2.6
+what	什么	-5.0
+wheat	小麦	-5.4
+wheel	轮子	-1.9
+when	什么时候	-4.6
+where	哪里	-4.3
+which	哪个	-3.4
+while	当	-6.4
+whip	鞭子	-3.0
+whiskey	威士忌	-3.6
+white	白色|白	-1.6|-2.3
+who	谁	-4.2
+whole	整个	-5.9
+whose	谁的	-6.2
+why	为什么	-4.8
+wide	宽	-3.8
+widget	小组件	-5.0
+wife	老婆|妻子	-3.6|-3.8
+wifi	无线网|网络	1.8|-4.5
+wig	假发	-4.5
+wild	野生|狂野	-2.3|-0.7
+will	会|遗嘱	-5.9|0.3
+win	赢|胜利	-3.0|-3.1
+wind	风	-3.8
+window	窗口|窗户	-2.6|-2.1
+windows	窗口|系统	0.2|-2.9
+wine	葡萄酒|酒	-1.9|-3.8
+wing	翅膀	-2.5
+winner	赢家	-2.2
+winter	冬天	-2.7
+wire	电线	-1.8
+wireless	无线	-3.8
+wise	明智	-2.7
+wish	愿望|希望	-2.4|-5.2
+with	和|带	-5.3|-2.5
+wok	炒锅	-2.2
+woke	醒来	-7.3
+wolf	狼	-2.9
+woman	女人	-4.2
+won	赢了	3.8
+wonderful	精彩	-3.6
+wood	木头	-1.8
+wool	羊毛	-4.1
+word	单词|字|文档	-0.9|-3.5|-0.8
+wore	穿	-9.0
+work	工作|有用	-5.2|-1.7
+worker	工人	-5.7
+workflow	工作流|流程	-5.9|-5.7
+workout	健身|锻炼	-7.3|-7.7
+workshop	工作坊|研讨会	-0.6|-2.7
+world	世界	-2.9
+worm	虫子	-2.5
+worn	磨损	-5.2
+worry	担心	-5.2
+worse	更差	-1.1
+worst	最差	-2.1
+worth	值得	-4.8
+would	会	-8.0
+wound	伤口	-6.3
+wow	哇	-2.6
+wrap	包|卷	-6.7|-6.7
+wrapper	包装	-7.0
+wrist	手腕	-6.4
+write	写	-5.4
+writer	作家	-5.4
+writing	写作	-3.8
+wrong	错|不对	-5.4|-8.1
+wtf	什么鬼	-4.6
+yacht	游艇	-4.8
+yard	院子|码	-3.1|-4.7
+yarn	纱线	-2.9
+yawn	哈欠	-3.1
+yeah	是啊|耶	-4.8|-2.0
+year	年	-6.7
+yell	喊	-5.8
+yellow	黄色	-3.2
+yen	日元	-2.9
+yep	是的	-13.3
+yes	是|是的|好	-7.7|-7.0|-5.6
+yesterday	昨天	-5.2
+yet	还	-8.2
+yield	产量	-5.3
+yoga	瑜伽	-3.1
+yogurt	酸奶	-4.3
+yolk	蛋黄	-5.0
+young	年轻	-2.6
+your	你的	-5.3
+yours	你的	-8.2
+youth	青年	-4.8
+yuck	恶心	-8.1
+yum	好吃	-5.0
+zebra	斑马	-3.3
+zero	零	-2.9
+zest	热情	-8.0
+zip	压缩包|拉链	1.2|-0.6
+zone	区|区域	-5.2|-4.4
+zones	区域	-8.5
+zoo	动物园	-2.4
+zoom	缩放|会议	0.4|-6.3

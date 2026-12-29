@@ -86,7 +86,6 @@ struct Candidate {
     Typed typed = {};                     // 各音节是怎么打的，选中后用来学习拼写习惯
     float own = 0;                        // 个人词频比词库高出多少（已含在 score 里）
     std::string plain = {};               // 展示时换过写法（繁体）的，这里是原来的文字；没换过时为空
-    bool contested = false;               // 用过的英文词，同时有常用的拼音词能打出这段编码：谁在前由分数和模型定，不固定在首位
     uint32_t hidden = 0;                  // 高亮它时，编码开头有几个字节不显示（计算器的前缀）
 };
 

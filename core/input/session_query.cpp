@@ -139,7 +139,9 @@ void Session::place(std::vector<Candidate> & cands, std::vector<Extra> extras) c
         for (auto & e : extras) {
             if (e.cand.text.empty() || !here(e)) continue;
             e.cand.end = upto();
-            const float lead = e.cand.contested ? std::min(e.cand.score, below + kLead) : below + kLead;   // 与拼音词争先后的，领先多少看用得多不多
+            // 用过的英文词，同时有常用的拼音词（bug 与“不过”）：领先多少看用得多不多
+            const bool rival = e.cand.kind == Kind::UserTable && !e.cand.word.code.empty() && exact > used;
+            const float lead = rival ? std::min(e.cand.score, below + kLead) : below + kLead;
             e.cand.score = e.place == Extra::Place::Tail || e.place == Extra::Place::Late ? below : std::max(below, std::min(above, lead));
             added++;
             cands.push_back(std::move(e.cand));
@@ -155,10 +157,12 @@ void Session::place(std::vector<Candidate> & cands, std::vector<Extra> extras) c
         if (hit == hits.end()) continue;
         if (e.place == Extra::Place::Tail) { e.place = Extra::Place::Exact; continue; }
         e.cand.kind = Kind::UserTable;
-        e.cand.score = static_cast<float>(hit->weight);
-        e.cand.contested = exact > used;         // bug 与“不过”：选过一次英文不等于以后都要英文
+        // 没用过的英文词相当于 extra_score 分的拼音词，高出来的是个人加分。单看次数时只算一半：
+        // 用过一次不等于以后都要英文（bug 与“不过”），多用几次才换；有上文时由重排按全额计
+        e.cand.own = std::max(0.f, static_cast<float>(hit->weight) - core_.opt_.extra_score);
+        e.cand.score = static_cast<float>(hit->weight) - e.cand.own / 2;
         size_t at = used;
-        while (at < exact && pinyin[at].score >= hit->weight) at++;
+        while (at < exact && pinyin[at].score >= e.cand.score) at++;
         learned[at].push_back(&e);
     }
     put([](const Extra & e) { return e.place == Extra::Place::Front; });
