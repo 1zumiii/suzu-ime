@@ -630,7 +630,7 @@ class SuzuInputView(
         }
     }
 
-    fun applyCandidates(items: List<Candidate>, highlighted: Int, total: Int, isLastPage: Boolean = true) {
+    fun applyCandidates(items: List<Candidate>, total: Int, isLastPage: Boolean = true) {
         val protos = Array(items.size) { i ->
             val item = items[i]
             CandidateProto(text = item.text, comment = item.comment ?: "", label = "")
@@ -666,7 +666,7 @@ class SuzuInputView(
         candidateAdapter.updateLayoutParams(layoutMinWidth, layoutFlexGrow)
         val contentChanged = candidateAdapter.items != protos.toList()
         isLastCandidatePage = isLastPage
-        candidateAdapter.updateCandidates(protos, total, highlighted)
+        candidateAdapter.updateCandidates(protos, total)
         hasInputCandidates = protos.isNotEmpty()
         if (!hasInputCandidates) updateUnrollVisibility(0)
         if (hasInputCandidates && contentChanged) refreshUnrolledCandidates(candidatesChanged = true)
@@ -927,7 +927,7 @@ class SuzuInputView(
 
     private fun refreshUnrolledCandidates(candidatesChanged: Boolean = false) {
         (activePanel as? UnrolledCandidatesPanel)?.refresh(
-            compactCandidateCount, candidateAdapter.total, candidateAdapter.highlightedIdx, candidatesChanged,
+            compactCandidateCount, candidateAdapter.total, candidatesChanged,
         )
     }
 

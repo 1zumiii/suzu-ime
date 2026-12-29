@@ -35,8 +35,7 @@ class KeyCapView(
     private var iconName: String? = null
     private val location = intArrayOf(0, 0)
     private val bounds = Rect()
-    private val glyphBounds = Rect()
-    private val digitBounds = Rect()
+    private val t9Label = T9Label()
 
     init {
         setWillNotDraw(false)
@@ -153,36 +152,18 @@ class KeyCapView(
 
     /** 按实际字形居中，给长音节和低高度键盘留出边距。 */
     private fun drawT9Text(canvas: Canvas, label: String, digit: String, look: KeyLook) {
-        textPaint.textAlign = Paint.Align.LEFT
         textPaint.color = look.text
         textPaint.typeface = host.metrics.keyTypeface
-        textPaint.textSize = sp(when {
-            spec.composing is KeyCommand.T9Pick && label.first().isLetter() -> 17f
-            spec.slideCursor -> 16f
-            spec.textSp > 0 -> spec.textSp
-            label.length > 1 -> host.metrics.longTextSp
-            else -> 21f
-        })
-        textPaint.getTextBounds(label, 0, label.length, glyphBounds)
-        val maxWidth = (width - paddingLeft - paddingRight) * 0.88f
-        val maxHeight = (height - paddingTop - paddingBottom) * 0.82f
-        val lineHeight = glyphBounds.height().toFloat()
-        val gap = dp(3f)
-        var blockHeight = lineHeight
-        if (digit.isNotEmpty()) {
-            cornerPaint.color = look.corner
-            cornerPaint.typeface = host.metrics.cornerTypeface
-            cornerPaint.textSize = sp(11f)
-            cornerPaint.getTextBounds(digit, 0, digit.length, digitBounds)
-            blockHeight += gap + digitBounds.height()
-        }
-        val scale = minOf(1f, maxWidth / textPaint.measureText(label), maxHeight / blockHeight)
-        canvas.save()
-        canvas.translate(centerX, height / 2f)
-        canvas.scale(scale, scale)
-        if (digit.isNotEmpty()) canvas.drawText(digit, 0f, -blockHeight / 2 - digitBounds.top, cornerPaint)
-        canvas.drawText(label, -glyphBounds.exactCenterX(), blockHeight / 2 - glyphBounds.bottom, textPaint)
-        canvas.restore()
+        textPaint.textSize = sp(T9Label.textSp(spec, label, host.metrics.longTextSp))
+        cornerPaint.color = look.corner
+        cornerPaint.typeface = host.metrics.cornerTypeface
+        cornerPaint.textSize = sp(T9Label.DIGIT_SP)
+        t9Label.draw(
+            canvas, label, digit, centerX, height / 2f,
+            maxWidth = (width - paddingLeft - paddingRight) * T9Label.WIDTH_SHARE,
+            maxHeight = (height - paddingTop - paddingBottom) * T9Label.HEIGHT_SHARE,
+            gap = dp(T9Label.GAP_DP), text = textPaint, corner = cornerPaint,
+        )
     }
 
     private fun drawLabel(canvas: Canvas, label: String, color: Int) {

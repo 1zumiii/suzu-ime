@@ -14,9 +14,12 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Process
 import android.util.Log
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
+import com.osfans.trime.suzu.migration.LegacyPackageMigration
+import com.osfans.trime.ui.main.studio.StudioPreset
 import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.data.db.ClipboardHelper
 import com.osfans.trime.data.db.CollectionHelper
@@ -100,6 +103,8 @@ class TrimeApplication : Application() {
         // 推理服务和更新接收器所在的独立进程不初始化偏好、数据库与广播接收器，
         // 否则会改写主进程记下的 pid、并发打开剪贴板数据库
         if (isAuxiliaryProcess) return
+        // 设置界面的 Pleroma 配色只有深色
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && !userManager.isUserUnlocked) {
             isDirectBootMode = true
             registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED))
@@ -179,7 +184,10 @@ class TrimeApplication : Application() {
 
             Timber.d("isDirectBootMode=$isDirectBootMode")
 
+            // 从旧包名升级上来的不算新装，外观保持原样
+            val newInstall = !isDirectBootMode && sharedPreferences.all.isEmpty() && !LegacyPackageMigration.hasLegacyPackage(this)
             val appPrefs = AppPrefs.initDefault(sharedPreferences)
+            if (newInstall) runCatching { StudioPreset.applyToNewInstall(this, appPrefs.keyboard) }.onFailure { Timber.w(it, "Cannot apply the default keyboard theme") }
             // record last pid for crash logs
             appPrefs.internal.pid.apply {
                 val currentPid = Process.myPid()

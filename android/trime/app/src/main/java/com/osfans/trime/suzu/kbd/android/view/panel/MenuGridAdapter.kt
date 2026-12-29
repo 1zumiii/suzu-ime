@@ -36,6 +36,8 @@ internal sealed class MenuItem {
         val glyph: String?,
         @param:DrawableRes val icon: Int,
         val active: Boolean,
+        /** 用不了时变淡，点按仍会说明原因 */
+        val dimmed: Boolean = false,
         override val onClick: (View) -> Unit,
     ) : MenuItem()
 
@@ -123,6 +125,7 @@ internal class MenuGridAdapter(
         val title = view.getChildAt(2) as TextView
         val state = view.getChildAt(3) as TextView
         view.setOnClickListener { item.onClick(it) }
+        view.alpha = if ((item as? MenuItem.Tile)?.dimmed == true) DIMMED_ALPHA else 1f
 
         val iconRes: Int
         var glyphText: String? = null
@@ -201,6 +204,7 @@ internal class MenuGridAdapter(
 
         /** 底色向字色混合的比例：关闭的块接近底色，开启的块明显更亮或更暗 */
         private const val IDLE_TINT = 0.07f
+        private const val DIMMED_ALPHA = 0.45f
         private const val ACTIVE_TINT = 0.30f
 
         private const val TYPE_TILE = 0

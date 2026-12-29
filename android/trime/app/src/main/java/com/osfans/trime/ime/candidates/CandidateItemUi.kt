@@ -5,20 +5,24 @@
 
 package com.osfans.trime.ime.candidates
 
-import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.RippleDrawable
 import android.view.View
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import com.osfans.trime.core.CandidateProto
+import com.osfans.trime.data.prefs.AppPrefs
+import com.osfans.trime.data.theme.KeyboardStyle
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.data.theme.model.GeneralStyle
 import com.osfans.trime.ime.core.AutoScaleTextView
 import com.osfans.trime.ime.keyboard.GestureFrame
-import com.osfans.trime.util.roundedRippleDrawable
 import splitties.dimensions.dp
 import splitties.views.dsl.constraintlayout.baselineToBaselineOf
 import splitties.views.dsl.constraintlayout.bottomOfParent
@@ -41,7 +45,6 @@ import splitties.views.dsl.core.lParams
 import splitties.views.dsl.core.view
 import splitties.views.dsl.core.wrapContent
 import splitties.views.gravityCenter
-import splitties.views.horizontalPadding
 
 class CandidateItemUi(
     override val ctx: Context,
@@ -56,9 +59,7 @@ class CandidateItemUi(
     // Read at use time so a scheme switch re-binds rows with the new colors.
     private val textColor: Int get() = scope.colors.candidateTextColor
     private val commentColor: Int get() = scope.colors.commentTextColor
-    private val hlCommentColor: Int get() = scope.colors.hilitedCommentTextColor
-    private val hlTextColor: Int get() = scope.colors.hilitedCandidateTextColor
-    private val hlBackColor: Int get() = scope.colors.hilitedCandidateBackColor
+    private val pressColor: Int get() = scope.colors.hilitedCandidateBackColor
 
     private val commentPosition = theme.style.commentPosition
     private val commentVerticalBias = theme.style.commentVerticalBias
@@ -85,7 +86,6 @@ class CandidateItemUi(
         }
 
     private val content = constraintLayout {
-        horizontalPadding = dp(theme.style.candidatePadding)
         when (commentPosition) {
             GeneralStyle.CommentPosition.RIGHT -> {
                 add(
@@ -159,17 +159,38 @@ class CandidateItemUi(
         )
     }
 
-    @SuppressLint("UseKtx")
-    fun update(
-        item: CandidateProto,
-        highlighted: Boolean,
-    ) {
-        val tColor = if (highlighted) hlTextColor else textColor
-        val cColor = if (highlighted) hlCommentColor else commentColor
-        val cornerRadius = ctx.dp(theme.style.candidateCornerRadius)
-        val contentColor = if (highlighted) hlBackColor else Color.TRANSPARENT
+    /** 底色和描边，每个候选都一样，见 [KeyboardStyle] 里的 chip 各项 */
+    private fun updateChip() {
+        val prefs = AppPrefs.defaultInstance().keyboard
+        val stroke = prefs.chipStroke.getValue().coerceIn(KeyboardStyle.STROKE_RANGE)
+        val shown = stroke > 0 || prefs.chipOpacity.getValue() > 0
+        val gap = if (shown) ctx.dp(KeyboardStyle.CHIP_GAP) else 0
+        fun shape(color: Int) = GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = ctx.dp(prefs.chipCorner.getValue().coerceIn(KeyboardStyle.CHIP_CORNER_RANGE).toFloat())
+        }
+        val chip = if (shown) {
+            shape(scope.color(KeyboardStyle.CHIP_BACK)).apply {
+                if (stroke > 0) setStroke(ctx.dp(stroke), scope.color(KeyboardStyle.CHIP_LINE))
+            }
+        } else {
+            null
+        }
+        content.background = RippleDrawable(
+            ColorStateList.valueOf(pressColor),
+            chip?.let { InsetDrawable(it, gap, 0, gap, 0) },
+            InsetDrawable(shape(Color.WHITE), gap, 0, gap, 0),
+        )
+        // 换背景会带着改内边距，放在后面设
+        val side = if (shown) gap + ctx.dp(KeyboardStyle.CHIP_PADDING) else ctx.dp(theme.style.candidatePadding)
+        content.setPadding(side, 0, side, 0)
+    }
 
-        content.background = roundedRippleDrawable(hlBackColor, cornerRadius, contentColor)
+    fun update(item: CandidateProto) {
+        val tColor = textColor
+        val cColor = commentColor
+
+        updateChip()
         text.text = item.text
         text.setTextColor(tColor)
 

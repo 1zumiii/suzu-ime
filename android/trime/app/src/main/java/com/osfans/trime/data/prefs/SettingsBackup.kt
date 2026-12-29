@@ -66,6 +66,8 @@ internal object SettingsBackup {
         remove(AppPrefs.Advanced.SHOW_APP_ICON)
         // 背景图不进备份，它的标记也不带
         remove(AppPrefs.Keyboard.BACKGROUND_IMAGE)
+        // 正在用哪个预设由外观推得出来，见 StudioDraft.open
+        remove(AppPrefs.Keyboard.ACTIVE_PRESET)
         put(AppUpdater.PREF_AUTO_CHECK, Setting(true))
         put(SuzuFeatures.AI_MASTER, Setting(true))
         SuzuFeatures.Feature.entries.forEach { put(it.key, Setting(true)) }

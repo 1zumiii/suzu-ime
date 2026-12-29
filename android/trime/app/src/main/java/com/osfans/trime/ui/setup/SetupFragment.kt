@@ -271,8 +271,6 @@ class SetupFragment : Fragment() {
     private fun settled(outcome: PleromaActivation.Outcome) {
         val app = com.osfans.trime.util.appContext
         when (outcome) {
-            // 与模型页切到联合推理时一样换上 Pleroma 主题，回到设置时生效
-            is PleromaActivation.Outcome.Applied -> com.osfans.trime.suzu.settings.PleromaTheme.onInferenceModeChanged(true)
             is PleromaActivation.Outcome.Failed -> {
                 val r = outcome.result
                 Toast.makeText(app, app.getString(R.string.suzu_pleroma_save_failed, r.errorMessage() ?: r.body), Toast.LENGTH_LONG).show()

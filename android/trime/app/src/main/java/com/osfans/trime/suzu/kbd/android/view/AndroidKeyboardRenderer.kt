@@ -107,7 +107,7 @@ class AndroidKeyboardRenderer(
                 view.applyComposition(update.composition)
             }
             is RenderUpdate.Candidates -> {
-                view.applyCandidates(update.items, update.highlighted, update.total, update.isLastPage)
+                view.applyCandidates(update.items, update.total, update.isLastPage)
             }
             is RenderUpdate.Options -> {
                 effects.record(Effect.OPTIONS_APPLY, "count=${update.options.size}")

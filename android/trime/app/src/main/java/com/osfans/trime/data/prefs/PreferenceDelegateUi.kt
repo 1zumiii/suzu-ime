@@ -21,6 +21,9 @@ abstract class PreferenceDelegateUi<T : Preference>(
 
     fun isEnabled() = enableUiOn?.invoke() ?: true
 
+    /** 偏好变化后刷新界面上随条件变化的部分 */
+    open fun refresh(preference: Preference) = Unit
+
     class StringLike(
         @StringRes
         val title: Int,
@@ -53,9 +56,11 @@ abstract class PreferenceDelegateUi<T : Preference>(
         /** 说明随条件变化时用它，优先于 [summary]；条件变了由 PreferenceDelegateFragment 刷新 */
         private val summaryOn: (() -> Int?)? = null,
     ) : PreferenceDelegateUi<SwitchPreferenceCompat>(key, enableUiOn) {
-        fun currentSummary(): Int? = summaryOn?.invoke() ?: summary
+        private fun currentSummary(): Int? = summaryOn?.invoke() ?: summary
 
-        val hasDynamicSummary get() = summaryOn != null
+        override fun refresh(preference: Preference) {
+            if (summaryOn != null) preference.summary = currentSummary()?.let(preference.context::getString)
+        }
 
         override fun createUi(context: Context) = SwitchPreferenceCompat(context).apply {
             key = this@Switch.key
@@ -64,6 +69,35 @@ abstract class PreferenceDelegateUi<T : Preference>(
             setDefaultValue(defaultValue)
             currentSummary()?.let { setSummary(it) }
             setTitle(this@Switch.title)
+        }
+    }
+
+    /** 开关只是一种显示方式，存的不是布尔值：由 [isOn] 和 [onSet] 换算 */
+    class Toggle(
+        @StringRes
+        val title: Int,
+        key: String,
+        private val isOn: () -> Boolean,
+        private val onSet: (Boolean) -> Unit,
+        private val summaryOn: () -> Int?,
+        enableUiOn: (() -> Boolean)? = null,
+    ) : PreferenceDelegateUi<SwitchPreferenceCompat>(key, enableUiOn) {
+        override fun createUi(context: Context) = SwitchPreferenceCompat(context).apply {
+            key = this@Toggle.key
+            isPersistent = false
+            isIconSpaceReserved = false
+            isSingleLineTitle = false
+            setTitle(this@Toggle.title)
+            refresh(this)
+            setOnPreferenceChangeListener { _, on ->
+                onSet(on as Boolean)
+                true
+            }
+        }
+
+        override fun refresh(preference: Preference) {
+            (preference as SwitchPreferenceCompat).isChecked = isOn()
+            preference.summary = summaryOn()?.let(preference.context::getString)
         }
     }
 

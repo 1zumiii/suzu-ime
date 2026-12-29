@@ -80,13 +80,13 @@ internal class UnrolledCandidatesPanel(
         }
     }
 
-    fun refresh(offset: Int, total: Int, highlighted: Int, candidatesChanged: Boolean = false) {
+    fun refresh(offset: Int, total: Int, candidatesChanged: Boolean = false) {
         if (offset <= 0) return
-        val changed = offset != candidatesAdapter.offset || total != this.total || highlighted != candidatesAdapter.highlightedIndex
+        val changed = offset != candidatesAdapter.offset || total != this.total
         if (!changed && !candidatesChanged && collectJob != null) return
         this.total = total
         view.resetPosition()
-        candidatesAdapter.refreshWith(offset, highlighted)
+        candidatesAdapter.refreshWith(offset)
         if (collectJob == null) {
             collectJob = scope.launch {
                 Pager(PagingConfig(pageSize = 48, enablePlaceholders = false)) {

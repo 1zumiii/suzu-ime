@@ -67,7 +67,7 @@ class FixChoicesUi(
         row.removeAllViews()
         options.forEachIndexed { i, w ->
             val item = CandidateItemUi(ctx, scope)
-            item.update(CandidateProto(w, "", ""), i == 0)
+            item.update(CandidateProto(w, "", ""))
             item.root.setOnClickListener { onChoose?.invoke(i) }
             row.addView(
                 item.root,

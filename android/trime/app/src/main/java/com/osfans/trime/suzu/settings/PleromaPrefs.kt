@@ -286,8 +286,6 @@ class PleromaPrefs(
             }
         }
         onModeChanged()
-        // 切到联合推理时换上 Pleroma 主题（只这一次），切回单模型时还原；界面由 MainActivity 重建
-        PleromaTheme.onInferenceModeChanged(fused)
     }
 
     private fun titleOf(id: String): String =

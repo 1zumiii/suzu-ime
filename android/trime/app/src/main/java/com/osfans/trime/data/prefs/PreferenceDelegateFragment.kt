@@ -65,21 +65,14 @@ abstract class PreferenceDelegateFragment(
                 }
             }
         }
-        val summaries =
-            preferenceProvider.preferenceDelegatesUi
-                .filterIsInstance<PreferenceDelegateUi.Switch>()
-                .filter { it.hasDynamicSummary }
-        if (summaries.isNotEmpty()) {
-            lifecycleScope.launch {
-                summaries.forEach { ui ->
-                    findPreference<Preference>(ui.key)?.let { pref ->
-                        val res = ui.currentSummary()
-                        pref.summary = res?.let { getString(it) }
-                    }
-                }
-            }
+        lifecycleScope.launch {
+            preferenceProvider.preferenceDelegatesUi.forEach { ui -> findPreference<Preference>(ui.key)?.let(ui::refresh) }
+            onPreferencesEvaluated()
         }
     }
+
+    /** 各项的可用状态和说明刷新之后 */
+    open fun onPreferencesEvaluated() {}
 
     override fun onStop() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

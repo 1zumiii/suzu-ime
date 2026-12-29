@@ -6,14 +6,17 @@ package com.osfans.trime.ui.main.studio
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.view.GestureDetector
 import android.view.MotionEvent
 import com.osfans.trime.data.prefs.AppPrefs.Keyboard.BackgroundMode
 import com.osfans.trime.data.theme.ImageCrop
+import com.osfans.trime.data.theme.KeyboardImage
 import com.osfans.trime.data.theme.KeyboardStyle
 import com.osfans.trime.ui.main.settings.KeyboardPreviewView
 import kotlin.math.min
@@ -49,8 +52,8 @@ class StudioPreview(
 
     override val look get() = shown
     override val screenWidth get() = resources.displayMetrics.run { min(widthPixels, heightPixels) }
-    override val barDp get() = 40f
-    override val footDp get() = 24f
+    override val barDp get() = BAR_DP
+    override val footDp get() = FOOT_DP
     override val insetDp get() = 0f
     /** 没单独选颜色时，内置外观在当前深浅下的颜色 */
     fun builtinColor(name: String, style: KeyboardStyle = KeyboardStyle()): Int =
@@ -85,6 +88,26 @@ class StudioPreview(
         setMeasuredDimension(w.roundToInt(), (w * ratio).roundToInt())
     }
 
+    /** 投影和亮边画在卡片外沿，深色主题放在深色页面上也分得开 */
+    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        setShadowLayer(dp(16f), 0f, dp(5f), 0xCC000000.toInt())
+    }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(1f)
+        color = 0x12FFFFFF
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        canvas.drawRoundRect(1f, 1f, w - 1f, h - 1f, cardRadius, cardRadius, shadow)
+        super.onDraw(canvas)
+        val half = edge.strokeWidth / 2
+        canvas.drawRoundRect(half, half, w - half, h - half, cardRadius - half, cardRadius - half, edge)
+    }
+
     override fun drawImage(canvas: Canvas, look: KeyboardStyle, target: RectF) {
         val from = compared ?: draft
         val picture = from.picture ?: return
@@ -105,10 +128,20 @@ class StudioPreview(
     }
 }
 
-/** 预设的缩略图，不响应触摸 */
+/** 编辑器里候选栏和键盘下方留白的高度，背景图按连它们在内的整块取景 */
+internal const val BAR_DP = 40f
+internal const val FOOT_DP = 24f
+
+/** 预设的缩略图，不响应触摸。[picture] 是预设自己的背景图，取景已经裁好 */
 @SuppressLint("ViewConstructor")
-class PresetThumb(context: Context, private val shown: KeyboardStyle) : KeyboardPreviewView(context) {
+class PresetThumb(context: Context, private val shown: KeyboardStyle, picture: Bitmap? = null) : KeyboardPreviewView(context) {
+    private val picture = if (picture != null && shown.blur > 0) KeyboardImage.blur(picture, shown.blur) else picture
+
     override val look get() = shown
     override val screenWidth get() = resources.displayMetrics.run { min(widthPixels, heightPixels) }
     override val insetDp get() = 2f
+
+    override fun drawImage(canvas: Canvas, look: KeyboardStyle, target: RectF) {
+        picture?.let { drawFilled(canvas, it, target) }
+    }
 }

@@ -8,6 +8,8 @@ package com.osfans.trime.ui.main.settings
 import android.annotation.SuppressLint
 import android.content.Context
 import com.osfans.trime.R
+import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -29,15 +31,20 @@ import com.osfans.trime.data.theme.ColorScheme
 import com.osfans.trime.data.theme.KeyboardImage
 import com.osfans.trime.data.theme.KeyboardStyle
 import com.osfans.trime.ime.keyboard.EnterLabel
+import com.osfans.trime.ime.keyboard.KeyCommand
+import com.osfans.trime.ime.keyboard.KeyRect
 import com.osfans.trime.ime.keyboard.KeySpec
 import com.osfans.trime.ime.keyboard.KeyState
 import com.osfans.trime.ime.keyboard.Pages
+import com.osfans.trime.ime.keyboard.T9Label
 import com.osfans.trime.ime.keyboard.Tone
 import com.osfans.trime.ime.keyboard.cornerLabel
 import com.osfans.trime.ime.keyboard.displayLabel
 import com.osfans.trime.ime.keyboard.isIconFont
 import com.osfans.trime.ime.keyboard.layoutPage
 import com.osfans.trime.ime.keyboard.toIconName
+import com.osfans.trime.suzu.settings.RankSettings
+import com.osfans.trime.suzu.settings.ShuangpinPrefs
 import com.osfans.trime.util.isNightMode
 
 /** 从左往右排，[room] 里放得下前几个；放不下的从最后开始省去 */
@@ -53,7 +60,8 @@ internal fun fitting(widths: List<Float>, room: Float): Int {
 @SuppressLint("ViewConstructor")
 open class KeyboardPreviewView(context: Context) : View(context) {
     protected val prefs = AppPrefs.defaultInstance().keyboard
-    private val page = Pages.get(Pages.DEFAULT)
+    private val page = Pages.sample(nineKey)
+    private val t9Label = T9Label()
     private val style = BuiltinTheme.theme.style
     private val state = KeyState(enterLabel = "ic@keyboard_return")
 
@@ -62,10 +70,11 @@ open class KeyboardPreviewView(context: Context) : View(context) {
 
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     protected val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val cardRadius = resources.getDimension(R.dimen.settings_card_radius)
+    protected val cardRadius = resources.getDimension(R.dimen.settings_card_radius)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val rect = RectF()
+    private val chip = RectF()
     private val card = Path()
     private val crop = Rect()
 
@@ -123,7 +132,8 @@ open class KeyboardPreviewView(context: Context) : View(context) {
 
     protected fun isDark(look: KeyboardStyle): Boolean =
         look.forcedDark ?: when (prefs.colorMode.getValue()) {
-            AppPrefs.Keyboard.ColorMode.FOLLOW_SYSTEM -> resources.configuration.isNightMode()
+            // 设置页可以单独选深浅，键盘跟的是系统
+            AppPrefs.Keyboard.ColorMode.FOLLOW_SYSTEM -> Resources.getSystem().configuration.isNightMode()
             AppPrefs.Keyboard.ColorMode.LIGHT -> false
             AppPrefs.Keyboard.ColorMode.DARK -> true
         }
@@ -158,8 +168,11 @@ open class KeyboardPreviewView(context: Context) : View(context) {
     }
 
     protected open fun drawImage(canvas: Canvas, look: KeyboardStyle, target: RectF) {
-        val image = KeyboardImage.bitmap(look) ?: return
-        // 和键盘上一样，居中裁满
+        KeyboardImage.bitmap(look)?.let { drawFilled(canvas, it, target) }
+    }
+
+    /** 和键盘上一样，居中裁满 */
+    protected fun drawFilled(canvas: Canvas, image: Bitmap, target: RectF) {
         val k = maxOf(target.width() / image.width, target.height() / image.height)
         val w = (target.width() / k).toInt()
         val h = (target.height() / k).toInt()
@@ -169,7 +182,7 @@ open class KeyboardPreviewView(context: Context) : View(context) {
         canvas.drawBitmap(image, crop, target, imagePaint)
     }
 
-    private fun drawBar(canvas: Canvas, s: ColorScheme, k: Float, barHeight: Float) {
+    private fun drawBar(canvas: Canvas, look: KeyboardStyle, s: ColorScheme, k: Float, barHeight: Float) {
         keyPaint.color = s.color("candidate_background", "back_color")
         canvas.save()
         card.rewind()
@@ -180,15 +193,33 @@ open class KeyboardPreviewView(context: Context) : View(context) {
         textPaint.typeface = keyTypeface
         textPaint.textSize = sp(style.candidateTextSize) * k
         val m = textPaint.fontMetrics
-        val pad = dp(10f) * k
+        val pad = dp((KeyboardStyle.CHIP_PADDING + KeyboardStyle.CHIP_GAP).toFloat()) * k
         var x = pad
         textPaint.color = s.color("candidate_text_color", "text_color")
         val widths = SAMPLE.map { textPaint.measureText(it) + 2 * pad }
         SAMPLE.take(fitting(widths, width - pad)).forEachIndexed { i, word ->
             val w = widths[i]
+            if (look.chipShown) drawChip(canvas, look, s, k, x, x + w, barHeight / 2)
             canvas.drawText(word, x + w / 2, barHeight / 2 - (m.ascent + m.descent) / 2, textPaint)
             x += w
         }
+    }
+
+    private fun drawChip(canvas: Canvas, look: KeyboardStyle, s: ColorScheme, k: Float, left: Float, right: Float, middle: Float) {
+        val gap = dp(KeyboardStyle.CHIP_GAP.toFloat()) * k
+        val half = dp(style.candidateViewHeight / 2f) * k
+        val line = dp(look.chipStroke.toFloat()) * k
+        val radius = dp(look.chipCorner.toFloat()) * k
+        chip.set(left + gap, middle - half, right - gap, middle + half)
+        keyPaint.color = s.color(KeyboardStyle.CHIP_BACK, "back_color")
+        canvas.drawRoundRect(chip, radius, radius, keyPaint)
+        if (line <= 0) return
+        chip.inset(line / 2, line / 2)
+        keyPaint.color = s.color(KeyboardStyle.CHIP_LINE, "text_color")
+        keyPaint.style = Paint.Style.STROKE
+        keyPaint.strokeWidth = line
+        canvas.drawRoundRect(chip, radius, radius, keyPaint)
+        keyPaint.style = Paint.Style.FILL
     }
 
     private fun ColorScheme.color(name: String?, fallback: String): Int =
@@ -201,14 +232,15 @@ open class KeyboardPreviewView(context: Context) : View(context) {
         val s = look.scheme(dark) + look.capText(dark)
         val k = scale
         val gapX = dp(style.horizontalGap.toFloat()) * k / 2
-        val gapY = dp(prefs.keyVerticalGap.getValue().toFloat()) * k / 2
+        val fullGapY = dp(prefs.keyVerticalGap.getValue().toFloat()) * k / 2
+        val gapY = if (page.id == Pages.T9) minOf(fullGapY, gapX * 3 / 2) else fullGapY
         val radius = dp(look.corner.toFloat()) * k
         // 整块键盘的底色，圆角卡片
         drawBackground(canvas, look, s.color("keyboard_back_color", "keyboard_back_color"))
         val barHeight = dp(barDp) * k
         if (barHeight > 0) {
             barRect.set(0f, 0f, width.toFloat(), barHeight)
-            drawBar(canvas, s, k, barHeight)
+            drawBar(canvas, look, s, k, barHeight)
         } else {
             barRect.setEmpty()
         }
@@ -218,7 +250,9 @@ open class KeyboardPreviewView(context: Context) : View(context) {
         funcCaps.clear()
         val keys = layoutPage(page, (width - 2 * inset).toInt(), (boardHeight - 2 * inset).toInt())
         if (look.masked) {
-            val caps = keys.map { RectF(it.x + gapX, it.y + gapY, it.x + it.width - gapX, it.y + it.height - gapY).apply { offset(inset, barHeight + inset) } }
+            val caps = keys.filter { pickSlot(it.spec) <= 0 }.map {
+                RectF(it.x + gapX, it.y + gapY, it.x + it.width - gapX, capBottom(it, keys) - gapY).apply { offset(inset, barHeight + inset) }
+            }
             drawMasked(canvas, look, caps, radius)
         }
         canvas.save()
@@ -229,7 +263,11 @@ open class KeyboardPreviewView(context: Context) : View(context) {
             rect.set(key.x + gapX, key.y + gapY, key.x + key.width - gapX, key.y + key.height - gapY)
             val fallbackBack = if (isFunc) "off_key_back_color" else "key_back_color"
             keyPaint.color = s.color(spec.tone.back, fallbackBack)
-            if (Color.alpha(keyPaint.color) > 0) canvas.drawRoundRect(rect, radius, radius, keyPaint)
+            // 九键的拼音栏三格连成一整条，由第一格画
+            if (Color.alpha(keyPaint.color) > 0 && pickSlot(spec) <= 0) {
+                chip.set(rect.left, rect.top, rect.right, capBottom(key, keys) - gapY)
+                canvas.drawRoundRect(chip, radius, radius, keyPaint)
+            }
             val hitRect = RectF(rect).apply { offset(inset, barHeight + inset) }
             if (isFunc) funcCaps += hitRect else letterCaps += hitRect
 
@@ -259,6 +297,9 @@ open class KeyboardPreviewView(context: Context) : View(context) {
                 icon.draw(canvas)
                 val m = textPaint.fontMetrics
                 canvas.drawText(entryText, startX + iconSize + gap + textW / 2f, rect.centerY() - (m.ascent + m.descent) / 2f, textPaint)
+            } else if (spec.isT9 && label.isNotEmpty() && !label.isIconFont) {
+                drawT9(canvas, spec, label, textColor, s.color(cornerColor(isFunc, s), "key_text_color"), k)
+                continue
             } else if (label.isIconFont) {
                 val icon = icons.getOrPut(label) { IconicsDrawable(context, label.toIconName()) }
                 icon.sizePx = size.toInt()
@@ -276,7 +317,7 @@ open class KeyboardPreviewView(context: Context) : View(context) {
 
             val corner = spec.cornerLabel(state)
             if (corner.isNotEmpty() && !prefs.hideKeySymbol.getValue()) {
-                cornerPaint.color = s.color(if (isFunc && "off_key_symbol_color" in s) "off_key_symbol_color" else "key_symbol_color", "key_text_color")
+                cornerPaint.color = s.color(cornerColor(isFunc, s), "key_text_color")
                 cornerPaint.textSize = sp(spec.cornerSp.takeIf { it > 0f } ?: style.symbolTextSize) * k
                 cornerPaint.typeface = cornerTypeface
                 canvas.drawText(corner, rect.centerX(), rect.top - cornerPaint.fontMetrics.top, cornerPaint)
@@ -285,10 +326,46 @@ open class KeyboardPreviewView(context: Context) : View(context) {
         canvas.restore()
     }
 
+    private fun cornerColor(functional: Boolean, s: ColorScheme) =
+        if (functional && "off_key_symbol_color" in s) "off_key_symbol_color" else "key_symbol_color"
+
+    /** 九键拼音栏的第几格，其他键是 -1 */
+    private fun pickSlot(spec: KeySpec) = (spec.composing as? KeyCommand.T9Pick)?.slot ?: -1
+
+    /** 键帽所占的格子的下沿；拼音栏的第一格一直到最后一格 */
+    private fun capBottom(key: KeyRect, keys: List<KeyRect>): Int =
+        (if (pickSlot(key.spec) == 0) keys.last { pickSlot(it.spec) >= 0 } else key).run { y + height }
+
+    private fun drawT9(canvas: Canvas, spec: KeySpec, label: String, color: Int, digitColor: Int, k: Float) {
+        textPaint.color = color
+        textPaint.typeface = keyTypeface
+        textPaint.textSize = sp(T9Label.textSp(spec, label, style.keyLongTextSize)) * k
+        cornerPaint.color = digitColor
+        cornerPaint.typeface = cornerTypeface
+        cornerPaint.textSize = sp(T9Label.DIGIT_SP) * k
+        val digit = if (prefs.hideKeySymbol.getValue()) "" else spec.cornerLabel(state)
+        t9Label.draw(
+            canvas, label, digit, rect.centerX(), rect.centerY(),
+            maxWidth = rect.width() * T9Label.WIDTH_SHARE, maxHeight = rect.height() * T9Label.HEIGHT_SHARE,
+            gap = dp(T9Label.GAP_DP) * k, text = textPaint, corner = cornerPaint,
+        )
+        // 其他地方都按居中画字
+        textPaint.textAlign = Paint.Align.CENTER
+    }
+
     private fun isFunctionalKey(spec: KeySpec): Boolean =
         spec.functional || spec.tone == Tone.Gn || spec.tone == Tone.Bs || spec.tone == Tone.Enter
 
-    protected companion object {
-        val SAMPLE = listOf("方寸", "绘境", "Lite", "背景", "候选", "预设")
+    companion object {
+        private val SAMPLE = listOf("方寸", "绘境", "Lite", "背景", "候选", "预设")
+
+        /** 示意图画九键还是 26 键，之后新建的示意图生效 */
+        private var nineKey = false
+
+        /** 按设置里的九键开关决定画哪种，返回是否变了。打开有示意图的界面时调用 */
+        fun syncLayout(): Boolean {
+            val on = runCatching { RankSettings.loadAll()[ShuangpinPrefs.KEY_T9] == 1.0 }.getOrDefault(false)
+            return (on != nineKey).also { nineKey = on }
+        }
     }
 }

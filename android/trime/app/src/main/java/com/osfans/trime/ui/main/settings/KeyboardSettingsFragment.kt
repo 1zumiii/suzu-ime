@@ -13,20 +13,41 @@ import com.osfans.trime.R
 import com.osfans.trime.suzu.kbd.android.AppColorRules
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.prefs.PreferenceDelegateFragment
-import com.osfans.trime.ui.main.studio.KeyboardStudioActivity
-import com.osfans.trime.util.startActivity
+import com.osfans.trime.ui.common.FoldPreference
 
 class KeyboardSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInstance().keyboard) {
     private val rules by lazy { AppColorRules(requireContext().applicationContext) }
+    private val keyboard get() = AppPrefs.defaultInstance().keyboard
     private var fixedApps: Preference? = null
+
+    private var colorFold: FoldPreference? = null
+    private var colorRows: List<Preference> = emptyList()
 
     override fun onResume() {
         super.onResume()
         refreshCount()
+        evaluateVisibility()
+    }
+
+    override fun onPreferencesEvaluated() = refreshColorRows()
+
+    /** 用自定义主题时，深浅色的三项都用不上，收成一行；点开能看到置灰的各项 */
+    private fun refreshColorRows() {
+        val fold = colorFold ?: return
+        val unused = keyboard.themeDecidesColors
+        fold.isVisible = unused
+        colorRows.forEach { it.isVisible = !unused || fold.expanded }
+        refreshCount()
     }
 
     private fun refreshCount() {
-        fixedApps?.summary = getString(R.string.fixed_apps_count, rules.packages().size)
+        val follows = keyboard.colorMode.getValue() == AppPrefs.Keyboard.ColorMode.FOLLOW_SYSTEM
+        fixedApps?.isEnabled = follows && !keyboard.themeDecidesColors
+        fixedApps?.summary = if (follows) {
+            getString(R.string.fixed_apps_count, rules.packages().size)
+        } else {
+            getString(R.string.follow_editor_colors_needs_follow_system)
+        }
     }
 
     private fun showFixedApps() {
@@ -56,26 +77,17 @@ class KeyboardSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
         dialog.setPositiveButton(android.R.string.ok, null).show()
     }
 
-    override fun headerPreference(screen: PreferenceScreen): Preference = KeyboardPreviewPreference(screen.context)
+    override fun headerPreference(screen: PreferenceScreen): Preference {
+        KeyboardPreviewView.syncLayout()
+        return KeyboardPreviewPreference(screen.context)
+    }
 
     override fun onPreferenceUiCreated(screen: PreferenceScreen) {
-        val mode = AppPrefs.defaultInstance().advanced.preferenceDelegatesUi.first { it.key == AppPrefs.Advanced.UI_MODE }
-        screen.findPreference<Preference>(AppPrefs.Keyboard.COLOR_MODE)?.parent?.addPreference(
-            mode.createUi(screen.context).apply { order = -2 },
-        )
-        screen.findPreference<Preference>(AppPrefs.Keyboard.COLOR_MODE)?.parent?.addPreference(
-            Preference(screen.context).apply {
-                setTitle(R.string.keyboard_theme)
-                setSummary(R.string.keyboard_theme_summary)
-                isIconSpaceReserved = false
-                isPersistent = false
-                order = -1
-                setOnPreferenceClickListener {
-                    context.startActivity<KeyboardStudioActivity>()
-                    true
-                }
-            },
-        )
+        colorFold = FoldPreference(screen.context, ::refreshColorRows).apply {
+            setTitle(R.string.keyboard_light_dark)
+            setSummary(R.string.default_colors_only)
+            order = -1
+        }.also { screen.findPreference<Preference>(AppPrefs.Keyboard.COLOR_MODE)?.parent?.addPreference(it) }
         screen.findPreference<Preference>(AppPrefs.Keyboard.FOLLOW_EDITOR_COLORS)?.let { follow ->
             fixedApps = Preference(screen.context).apply {
                 setTitle(R.string.fixed_apps)
@@ -87,8 +99,14 @@ class KeyboardSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
                     true
                 }
             }.also { follow.parent?.addPreference(it) }
-            refreshCount()
         }
+        // 页面还没显示就收好，进来时不会看到收起的动画
+        colorRows = listOfNotNull(
+            screen.findPreference(AppPrefs.Keyboard.COLOR_MODE),
+            screen.findPreference(AppPrefs.Keyboard.FOLLOW_EDITOR_COLORS),
+            fixedApps,
+        )
+        refreshColorRows()
         screen.findPreference<Preference>("custom_sound_effect_name")?.apply {
             setOnPreferenceClickListener {
                 SoundEffectPickerDialog.show(viewLifecycleOwner.lifecycleScope, requireContext())

@@ -53,7 +53,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <item name="suzuSectionColor">?attr/colorPrimary</item>
     </style>
 
-    <!-- 组合推理（Pleroma）开启时的设置界面：布局不变，只换配色。活动会同时强制深色 -->
+    <!-- 设置界面的配色。只有深色，TrimeApplication 会同时强制深色；键盘不用它 -->
     <style name="Theme.TrimeAppTheme.Pleroma">
         <item name="colorPrimary">@color/pleroma_primary</item>
         <item name="colorOnPrimary">@color/pleroma_onPrimary</item>

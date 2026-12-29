@@ -21,13 +21,14 @@ import kotlin.math.cos
 import kotlin.random.Random
 
 /**
- * 联合推理主题的页面背景（星图），铺在窗口上，不随列表滚动。与桌面端相同：
+ * 设置界面的页面背景（星图），铺在窗口上，不随列表滚动。与桌面端相同：
  * 中性深灰底，右上紫、左下靛蓝两团微光，18dp 间距的淡紫点阵，两条细弧，以及零星呼吸的星点。
  * 尺寸按宽高的平均值算，手机竖屏时弧线的比例才与桌面的横向窗口接近。
+ * [twinkle] 为 false 时不画呼吸的星点，画成图片时用。
  */
-class PleromaPageDrawable(ctx: Context) : Drawable() {
+class PleromaPageDrawable(ctx: Context, twinkle: Boolean = true) : Drawable() {
     private val density = ctx.resources.displayMetrics.density
-    private val animated = Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+    private val animated = twinkle && Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
     private val top = Paint().apply { isDither = true }
     private val bottom = Paint().apply { isDither = true }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {

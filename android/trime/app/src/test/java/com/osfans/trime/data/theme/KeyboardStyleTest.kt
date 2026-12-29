@@ -239,6 +239,11 @@ class KeyboardStyleTest {
             candidateText = Color.parseColor("#2F7D5B"),
             keyMask = true,
             gapColor = Color.parseColor("#101114"),
+            chipColor = Color.parseColor("#FFE08A"),
+            chipOpacity = 80,
+            chipCorner = 14,
+            chipStroke = 2,
+            chipStrokeColor = Color.parseColor("#C2477F"),
         )
         style.save(keyboard)
         assertEquals(style, KeyboardStyle.from(keyboard))
@@ -249,6 +254,21 @@ class KeyboardStyleTest {
         assertNull(KeyboardStyle.from(keyboard).candidateOpacity)
         assertNull(KeyboardStyle.from(keyboard).gapColor)
         assertFalse(KeyboardStyle.from(keyboard).keyMask)
+    }
+
+    @Test
+    fun `候选词的字跟着自己的底色走`() {
+        val plain = KeyboardStyle(background = BackgroundMode.COLOR, backColor = Color.parseColor("#22303F"))
+        assertEquals("#00", plain.scheme(true).getValue(KeyboardStyle.CHIP_BACK).take(3))
+        val chip = plain.withChipColor(Color.WHITE)
+        assertEquals(100, chip.chipOpacity)
+        assertEquals("#FF000000", chip.scheme(true)["candidate_text_color"])
+        assertEquals("#FF000000", chip.scheme(true)[KeyboardStyle.CHIP_LINE])
+        val own = chip.copy(candidateText = Color.RED, chipStrokeColor = Color.BLUE).scheme(true)
+        assertEquals("#FFFF0000", own["candidate_text_color"])
+        assertEquals("#FF0000FF", own[KeyboardStyle.CHIP_LINE])
+        // 没有底色和描边时，圆角不算改动
+        assertEquals(plain.visible(), plain.copy(chipCorner = 3).visible())
     }
 
     @Test

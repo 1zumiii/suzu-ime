@@ -147,14 +147,20 @@ internal class SwitchPanel(
         }
         val known = switches.filter { it.name in KNOWN_SWITCHES && it.states.size == 2 }
         known.firstOrNull { it.name == "emoji" }?.let { tiles += switchTile(it) }
-        tiles += MenuItem.Tile("键盘配色", colorModeText(), null, R.drawable.ic_baseline_color_lens_24, false) {
-            actions().cycleColorMode()
-            render()
+        val byTheme = prefs.themeDecidesColors
+        tiles += MenuItem.Tile("键盘配色", if (byTheme) "随主题" else colorModeText(), null, R.drawable.ic_baseline_color_lens_24, false, dimmed = byTheme) {
+            if (byTheme) {
+                context.toast(context.getString(R.string.default_colors_only))
+            } else {
+                actions().cycleColorMode()
+                render()
+            }
         }
         val pkg = editorPackage()
         val global = prefs.colorMode.getValue() != AppPrefs.Keyboard.ColorMode.FOLLOW_SYSTEM
         val state = when {
             pkg.isBlank() -> "不可用"
+            byTheme -> "随主题"
             global -> "全局固定"
             else -> when (rules.dark(pkg)) {
                 true -> "深色"
@@ -162,9 +168,10 @@ internal class SwitchPanel(
                 null -> "自动"
             }
         }
-        tiles += MenuItem.Tile("当前应用", state, null, R.drawable.ic_baseline_color_lens_24, false) { anchor ->
+        tiles += MenuItem.Tile("当前应用", state, null, R.drawable.ic_baseline_color_lens_24, false, dimmed = byTheme) { anchor ->
             when {
                 pkg.isBlank() -> android.widget.Toast.makeText(context, "无法识别当前应用", android.widget.Toast.LENGTH_SHORT).show()
+                byTheme -> context.toast(context.getString(R.string.default_colors_only))
                 global -> android.widget.Toast.makeText(context, "请先将键盘配色切回跟随系统", android.widget.Toast.LENGTH_SHORT).show()
                 pkg == editorPackage() -> showColorOptions(anchor, pkg)
             }

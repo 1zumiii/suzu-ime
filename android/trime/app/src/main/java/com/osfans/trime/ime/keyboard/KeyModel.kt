@@ -216,6 +216,9 @@ object Pages {
         else -> real
     }
 
+    /** 设置页示意图用的主页面。按 [t9] 给，不等键盘部署后更新 [t9Enabled] */
+    fun sample(t9: Boolean): Page = MainPages.builders.getValue(if (t9) T9 else DEFAULT)()
+
     @Synchronized
     fun get(id: String): Page = resolve(id).let { real ->
         cache.getOrPut(real) { (MainPages.builders[real] ?: MainPages.builders.getValue(DEFAULT))() }

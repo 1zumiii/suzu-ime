@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.google.android.material.tabs.TabLayout
@@ -19,13 +20,18 @@ import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.prefs.AppPrefs.Keyboard
 import com.osfans.trime.data.prefs.AppPrefs.Keyboard.BackgroundMode
 import com.osfans.trime.data.theme.ImageCrop
+import com.osfans.trime.data.theme.KeyboardImage
+import com.osfans.trime.data.theme.KeyboardPresets
 import com.osfans.trime.data.theme.KeyboardStyle
+import com.osfans.trime.data.theme.UserPreset
 import com.osfans.trime.suzu.TrimeApplicationStartupShadow
 import com.osfans.trime.ui.main.settings.fitting
 import com.osfans.trime.util.appContext
+import com.osfans.trime.util.isNightMode
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -35,6 +41,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import android.os.Looper
+import java.io.File
 
 /** 键盘主题编辑器：取景换算、撤销，以及打开、套用样式、保存 */
 @RunWith(RobolectricTestRunner::class)
@@ -49,7 +56,53 @@ class KeyboardStudioTest {
     }
 
     @After
-    fun clear() = prefs.edit(commit = true) { clear() }
+    fun clear() {
+        prefs.edit(commit = true) { clear() }
+        File(appContext.filesDir, "keyboard").deleteRecursively()
+    }
+
+    private val keyboard get() = Keyboard(prefs)
+
+    private fun solid(color: Int) = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+
+    @Test
+    fun `改内置预设是另存为，改自己的是更新`() {
+        assertEquals("builtin:default", StudioDraft.open(keyboard, "我的").preset)
+        val mist = StudioPreset.ALL[1]
+        val draft = StudioDraft(mist.applyTo(KeyboardStyle()), preset = mist.id)
+        assertTrue(draft.looksLike(mist))
+        // 纯色背景下看不到遮罩，不算改动
+        assertTrue(draft.copy(style = draft.style.copy(dim = 60)).looksLike(mist))
+        assertFalse(draft.copy(style = draft.style.copy(corner = 20)).looksLike(mist))
+        val own = UserPreset("a1", "雾蓝 2", draft.style.copy(corner = 20))
+        assertTrue(KeyboardPresets.put(keyboard, own))
+        assertTrue(draft.copy(style = own.style, preset = own.id).looksLike(own))
+        own.style.save(keyboard)
+        assertEquals("a1", StudioDraft.open(keyboard, "我的").preset)
+        assertEquals(1, KeyboardPresets.all(keyboard).size)
+    }
+
+    @Test
+    fun `先前调好的带图外观收成第一个预设`() {
+        val token = KeyboardImage.save(solid(Color.BLACK), ImageCrop(0.4f, 0.5f, 2f), 0.5f, isNew = true)!!
+        KeyboardStyle(background = BackgroundMode.IMAGE, image = token, dim = 30, corner = 9).save(keyboard)
+        val draft = StudioDraft.open(keyboard, "我的")
+        val own = KeyboardPresets.all(keyboard).single()
+        assertEquals("我的", own.name)
+        assertEquals(own.id, draft.preset)
+        assertTrue(draft.looksLike(own))
+        assertNotNull(KeyboardPresets.thumb(own.id))
+        // 再次打开还是它，不会再收一个
+        assertEquals(own.id, StudioDraft.open(keyboard, "我的").preset)
+        assertEquals(1, KeyboardPresets.all(keyboard).size)
+        // 删掉后外观不变，也不会又冒出来
+        KeyboardPresets.remove(keyboard, own.id)
+        assertFalse(KeyboardPresets.picture(own.id).exists())
+        val after = StudioDraft.open(keyboard, "我的")
+        assertEquals(KeyboardPresets.NONE, after.preset)
+        assertEquals(BackgroundMode.IMAGE, after.style.background)
+        assertTrue(KeyboardPresets.all(keyboard).isEmpty())
+    }
 
     private fun descendants(view: View): Sequence<View> = sequence {
         yield(view)
@@ -152,6 +205,33 @@ class KeyboardStudioTest {
     }
 
     @Test
+    fun `新装默认用流溢，编辑器认得出来`() {
+        StudioPreset.applyToNewInstall(appContext, keyboard)
+        val style = KeyboardStyle.from(keyboard)
+        assertEquals(BackgroundMode.IMAGE, style.background)
+        val draft = StudioDraft.open(keyboard, "我的")
+        val preset = StudioPreset.ALL.first { it.starry }
+        assertEquals(preset.id, draft.preset)
+        assertTrue(draft.looksLike(preset))
+        // 默认外观不该另外收成一个自己的预设
+        assertTrue(KeyboardPresets.all(keyboard).isEmpty())
+    }
+
+    @Test
+    fun `设置页用深色时，预览仍和键盘一样跟系统`() {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+        try {
+            val activity = Robolectric.buildActivity(KeyboardStudioActivity::class.java).setup().get()
+            assertTrue(activity.resources.configuration.isNightMode())
+            val preview = descendants(activity.findViewById(android.R.id.content)).filterIsInstance<StudioPreview>().single()
+            val light = KeyboardStyle.parse(KeyboardStyle().scheme(false).getValue("keyboard_back_color"))
+            assertEquals(light, preview.builtinColor("keyboard_back_color"))
+        } finally {
+            AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+        }
+    }
+
+    @Test
     fun `打开编辑器，套用样式并保存`() {
         val controller = Robolectric.buildActivity(KeyboardStudioActivity::class.java).setup()
         val activity = controller.get()
@@ -175,11 +255,18 @@ class KeyboardStudioTest {
         click(R.string.studio_preset_dusk)
         assertEquals(BackgroundMode.COLOR, preview.draft.style.background)
         assertEquals("DEFAULT", prefs.getString(Keyboard.BACKGROUND_MODE, "DEFAULT"))
-        click(R.string.studio_save)
+        click(R.string.studio_use)
+        // 存盘在后台线程
+        for (i in 0 until 50) {
+            if (activity.isFinishing) break
+            Thread.sleep(20)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
         assertTrue(activity.isFinishing)
         val saved = KeyboardStyle.from(Keyboard(prefs))
         assertEquals(Color.parseColor("#231F35"), saved.backColor)
         assertEquals(12, saved.corner)
+        assertEquals("builtin:dusk", keyboard.activePreset.getValue())
         controller.pause().stop().destroy()
     }
 }

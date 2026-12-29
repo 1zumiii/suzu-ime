@@ -97,7 +97,7 @@ object BuiltinTheme {
         "back_color" to "#FFFFFFFF",
         "candidate_separator_color" to "#FFFFFFFF",
         "candidate_text_color" to "#FF000000",
-        "comment_text_color" to "#FFE1E3E7",
+        "comment_text_color" to "#FF5F6368",
         "hilited_back_color" to "#FFFFFFFF",
         "hilited_candidate_back_color" to "#FF3266A0",
         "hilited_candidate_text_color" to "#FFFFFFFF",

@@ -34,12 +34,8 @@ open class PagingCandidateViewAdapter(
     var offset: Int = 0
         private set
 
-    var highlightedIndex: Int = -1
-        private set
-
-    fun refreshWith(offset: Int, highlightedIndex: Int) {
+    fun refreshWith(offset: Int) {
         this.offset = offset
-        this.highlightedIndex = highlightedIndex
         refresh()
     }
 
@@ -54,8 +50,7 @@ open class PagingCandidateViewAdapter(
     ) {
         val item = getItem(position) ?: return
         val idx = position + offset
-        val highlighted = idx == highlightedIndex
-        holder.ui.update(item, highlighted)
+        holder.ui.update(item)
         holder.text = item.text
         holder.comment = item.comment
         holder.idx = idx

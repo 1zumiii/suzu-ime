@@ -103,8 +103,11 @@ SPDX-License-Identifier: GPL-3.0-or-later
             tools:node="merge" />
 
         <!-- Settings activity -->
+        <!-- 转屏时不重建：从横屏的键盘主题编辑器退回来，重建会闪一下 -->
         <activity
             android:name=".ui.main.MainActivity"
+            android:theme="@style/Theme.TrimeAppTheme.Pleroma"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize" />
@@ -120,6 +123,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <!-- 键盘主题编辑器：横屏打开；转屏和深浅色变化时不重建，未保存的改动不丢 -->
         <activity
             android:name=".ui.main.studio.KeyboardStudioActivity"
+            android:theme="@style/Theme.TrimeAppTheme.Pleroma"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
             android:exported="false"
             android:label="@string/keyboard_theme"
@@ -128,10 +132,12 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
         <activity
             android:name=".ui.setup.SetupActivity"
+            android:theme="@style/Theme.TrimeAppTheme.Pleroma"
             android:exported="false" />
 
         <activity
             android:name=".ui.main.LogActivity"
+            android:theme="@style/Theme.TrimeAppTheme.Pleroma"
             android:directBootAware="true"
             android:exported="false"
             android:launchMode="singleTask"

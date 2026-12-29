@@ -30,9 +30,6 @@ open class CompactCandidateViewAdapter(
     var total: Int = -1
         private set
 
-    var highlightedIdx: Int = -1
-        private set
-
     var layoutMinWidth: Int = 0
         private set
 
@@ -47,11 +44,9 @@ open class CompactCandidateViewAdapter(
     fun updateCandidates(
         data: Array<CandidateProto>,
         total: Int,
-        highlightedIndex: Int,
     ) {
         super.submitList(data.toList(), null)
         this.total = total
-        this.highlightedIdx = highlightedIndex
     }
 
     override fun onCreateViewHolder(
@@ -73,8 +68,7 @@ open class CompactCandidateViewAdapter(
         item: CandidateProto?,
     ) {
         item ?: return
-        val isHighlighted = position == highlightedIdx
-        holder.ui.update(item, isHighlighted)
+        holder.ui.update(item)
         holder.text = item.text
         holder.comment = item.comment
         holder.idx = position // unused

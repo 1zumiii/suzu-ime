@@ -5,6 +5,9 @@
 
 package com.osfans.trime.data.prefs
 
+import com.osfans.trime.util.isNightMode
+import com.osfans.trime.data.theme.KeyboardStyle
+import android.content.res.Resources
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
@@ -136,6 +139,13 @@ class AppPrefs(
             const val CANDIDATE_TEXT_COLOR = "candidate_text_color"
             const val KEY_MASK = "keyboard_background_key_mask"
             const val GAP_COLOR = "keyboard_background_gap_color"
+            const val CHIP_COLOR = "candidate_chip_color"
+            const val CHIP_OPACITY = "candidate_chip_opacity"
+            const val CHIP_CORNER = "candidate_chip_corner"
+            const val CHIP_STROKE = "candidate_chip_stroke"
+            const val CHIP_STROKE_COLOR = "candidate_chip_stroke_color"
+            const val USER_PRESETS = "keyboard_user_presets"
+            const val ACTIVE_PRESET = "keyboard_active_preset"
             const val KEYBOARD_HEIGHT = "keyboard_height"
             const val KEY_VERTICAL_GAP = "key_vertical_gap"
 
@@ -186,7 +196,30 @@ class AppPrefs(
             DARK(R.string.color_mode_dark),
         }
 
-        val colorMode = enum(R.string.color_mode, COLOR_MODE, ColorMode.FOLLOW_SYSTEM)
+        /** 设置页里是“跟随系统深浅色”的开关，关掉时固定成系统当时的深浅；键盘菜单里三种都能选 */
+        val colorMode = enum(COLOR_MODE, ColorMode.FOLLOW_SYSTEM).apply {
+            register()
+            PreferenceDelegateUi.Toggle(
+                R.string.follow_system_colors,
+                COLOR_MODE,
+                isOn = { getValue() == ColorMode.FOLLOW_SYSTEM },
+                onSet = { on ->
+                    val fixed = if (Resources.getSystem().configuration.isNightMode()) ColorMode.DARK else ColorMode.LIGHT
+                    setValue(if (on) ColorMode.FOLLOW_SYSTEM else fixed)
+                },
+                summaryOn = {
+                    when (getValue()) {
+                        ColorMode.FOLLOW_SYSTEM -> null
+                        ColorMode.LIGHT -> R.string.color_mode_fixed_light
+                        ColorMode.DARK -> R.string.color_mode_fixed_dark
+                    }
+                },
+                enableUiOn = { !themeDecidesColors },
+            ).registerUi()
+        }
+
+        /** 键盘主题用了自定义背景，深浅由背景决定，跟随系统、跟随应用和单个应用的固定配色都不起作用 */
+        val themeDecidesColors: Boolean get() = KeyboardStyle.from(this).forcedDark != null
 
         /** 跟随应用深浅色用不了的原因，能用时为 null */
         private val followEditorColorsBlocker: () -> Int? = {
@@ -202,7 +235,7 @@ class AppPrefs(
             R.string.follow_editor_colors,
             FOLLOW_EDITOR_COLORS,
             false,
-            enableUiOn = { followEditorColorsBlocker() == null },
+            enableUiOn = { followEditorColorsBlocker() == null && !themeDecidesColors },
             summaryOn = { followEditorColorsBlocker() ?: R.string.follow_editor_colors_summary },
         )
 
@@ -252,6 +285,17 @@ class AppPrefs(
 
         /** 图片只在按键上时按键之间的底色，空的用内置颜色 */
         val gapColor = string(GAP_COLOR, "")
+
+        /** 每个候选词的底色、圆角和描边，单位 dp。底色空的用按键底色，描边颜色空的跟随候选文字 */
+        val chipColor = string(CHIP_COLOR, "")
+        val chipOpacity = int(CHIP_OPACITY, 0)
+        val chipCorner = int(CHIP_CORNER, 8)
+        val chipStroke = int(CHIP_STROKE, 0)
+        val chipStrokeColor = string(CHIP_STROKE_COLOR, "")
+
+        /** 用户自己的预设和正在用的那个，见 KeyboardPresets */
+        val userPresets = string(USER_PRESETS, "")
+        val activePreset = string(ACTIVE_PRESET, "")
 
         internal fun migrateKeyBackground() {
             if (!sharedPreferences.contains(LEGACY_KEY_BACKGROUND)) return
@@ -473,24 +517,10 @@ class AppPrefs(
         shared: SharedPreferences,
     ) : PreferenceDelegateOwner(shared, R.string.advanced) {
         companion object {
-            const val UI_MODE = "ui_mode"
-
-            /** 切到 Pleroma 主题前用户用的界面模式，切出联合推理时还原 */
-            const val PLEROMA_PREV_UI_MODE = "pleroma_prev_ui_mode"
             const val SHOW_APP_ICON = "show_app_icon"
             const val IGNORE_SYSTEM_GESTURE_INSETS = "ignore_system_gesture_insets"
         }
 
-        enum class UiMode(override val stringRes: Int) : PreferenceDelegateEnum {
-            AUTO(R.string.automatic),
-            LIGHT(R.string.light),
-            DARK(R.string.dark),
-            /** 联合推理的配色：深色、暮紫、页面带几何纹理。切到联合推理时自动选上一次，之后用户可以随意改 */
-            PLEROMA(R.string.ui_mode_pleroma),
-        }
-
-        val uiMode = enum(R.string.ui_mode, UI_MODE, UiMode.AUTO)
-        val pleromaPrevUiMode = enum(PLEROMA_PREV_UI_MODE, UiMode.AUTO)
         val showAppIcon = switch(
             R.string.show_app_icon,
             SHOW_APP_ICON,

@@ -98,7 +98,7 @@ object SettingsSections {
                 ),
             )
             is Advanced -> listOf(
-                Section(R.string.section_app_appearance, listOf(Advanced.UI_MODE, Advanced.SHOW_APP_ICON)),
+                Section(R.string.section_app_appearance, listOf(Advanced.SHOW_APP_ICON)),
                 Section(R.string.section_system_gestures, listOf(Advanced.IGNORE_SYSTEM_GESTURE_INSETS)),
             )
             else -> emptyList()

@@ -70,7 +70,9 @@ object KeyboardImage {
     }.onFailure { Timber.w(it, "Cannot decode keyboard background") }.getOrNull()
 
     /** 重新编辑时用的原图；早先只存了裁剪后的图，就用那张 */
-    fun original(): Bitmap? = (if (originalFile.exists()) originalFile else file).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
+    fun originalSource(): File? = (if (originalFile.exists()) originalFile else file).takeIf { it.exists() }
+
+    fun original(): Bitmap? = originalSource()?.let { BitmapFactory.decodeFile(it.path) }
 
     /** 按取景框裁出背景并存下，返回写进偏好的标记；存不下返回 null。[ratio] 是键盘的高宽比，[isNew] 时连原图一起存 */
     fun save(original: Bitmap, crop: ImageCrop, ratio: Float, isNew: Boolean): String? = runCatching {
@@ -81,7 +83,7 @@ object KeyboardImage {
         token(System.currentTimeMillis().toString(), isDark(cropped), crop)
     }.onFailure { Timber.w(it, "Cannot save keyboard background") }.getOrNull()
 
-    private fun write(bitmap: Bitmap, target: File) {
+    internal fun write(bitmap: Bitmap, target: File) {
         val temp = File(target.path + ".tmp")
         temp.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it)) }
         check(temp.renameTo(target))
