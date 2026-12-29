@@ -214,8 +214,8 @@ int CmdStart(const std::wstring& dir) {
 }
 
 int CmdUninstall(const std::wstring& dir) {
+  CmdStop(dir);   // 先挡住重新拉起、请服务自己退出，再强制结束剩下的
   KillSuzuProcesses(dir, /*relay=*/true);
-  CmdStop(dir);
   Log(L"uninstall: remove from input method list rc=%d", SetImeListed(false));
   const int rc = suzu::win::setup::UninstallTip(dir);
   Log(L"uninstall: tip rc=%d", rc);
