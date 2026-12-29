@@ -33,14 +33,22 @@ Suzu 是开源的本地 AI 拼音输入法，支持 Android、macOS 与 Windows�
 
 官方外观可在[方寸画廊](https://github.com/1zumiii/suzu-gallery)一键下载。“天界仪轨”“深海琉璃”“炼金工坊”与“阴极射线”四款概念版场景，展示了渲染引擎的表现上限。新安装时默认使用官方外观“流溢”。
 
-Android 端提供**方寸绘境 Lite**，可设计键盘的背景、按键与候选栏，并保存为自己的预设。
-
 <p align="center">
-  <img src="docs/fangcun-settings.gif" width="600" alt="macOS 版设置轮播：在方寸绘境的画布上编辑天界仪轨场景，方寸画廊展示六款官方外观">
+  <img src="docs/fangcun-studio.png" width="600" alt="macOS 版方寸绘境：在画布上编辑主题“阴极射线”">
 </p>
 
 <p align="center">
-  <sub>macOS 版方寸绘境与方寸画廊：在画布上编辑场景，收藏、切换并在线下载官方外观。</sub>
+  <sub>macOS 版方寸绘境 · 主题“阴极射线”</sub>
+</p>
+
+Android 端提供**方寸绘境 Lite**。
+
+<p align="center">
+  <img src="docs/fangcun-lite.png" width="600" alt="Android 版方寸绘境 Lite：左侧实时预览键盘主题“流溢”，右侧调整背景图片、模糊与遮罩">
+</p>
+
+<p align="center">
+  <sub>Android 版方寸绘境 Lite · 主题“流溢”</sub>
 </p>
 
 ## Syzygy 联合推理与 Pleroma 系列
