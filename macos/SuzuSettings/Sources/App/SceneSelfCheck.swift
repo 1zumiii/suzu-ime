@@ -638,6 +638,19 @@ enum SceneSelfCheck {
         let label = vm.color(\.labelColorHex)
         vm.setColor(\.pagerColorHex, "#FF8800")
         try check(vm.color(\.pagerColorHex) == "#FF8800" && vm.color(\.labelColorHex) == label, "箭头颜色独立于序号")
+
+        // 用场景自己的配色时，只改不能翻时的颜色也要马上起作用
+        vm.resetColors()
+        let arrow = vm.color(\.pagerColorHex)
+        vm.select(.pager)
+        vm.pagerDisabled = true
+        vm.setTextColor("#00FF00")
+        try check(vm.recolored && vm.textColor == "#00FF00" && vm.color(\.pagerColorHex) == arrow, "不能翻时的颜色在场景里起作用")
+        m.save()
+        let drawn = CandidateStyle(AppearanceSettings.load(from: m.dir), scene: try SceneTheme.load(vm.scene!.data) { _ in nil }).disabledPager
+        try check(drawn?.r == 0 && drawn?.g == 0xFF && drawn?.b == 0, "候选窗里不能翻时的颜色")
+        vm.resetColors()
+        try check(vm.textColor == arrow, "换回场景配色后不再显示")
     }
 
     /// 推理标识颜色、灯面大小、光晕固定大小、呼吸和摆动错开

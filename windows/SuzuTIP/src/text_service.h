@@ -181,7 +181,8 @@ class TextService final : public ITfTextInputProcessorEx,
   void NoteCtrlPress(const KeyStateInput& ks, LPARAM lparam) noexcept;
   bool MouseUsedSinceLastCheck() noexcept;
   // 交给应用的按键（没在组字）：记下它对宿主文字的影响，让核心在用上文之前先作废或推算。
-  void NotePassthroughKey(const KeyStateInput& ks, LPARAM lparam);
+  // counted：这个键已送到核心，核心自己记过。
+  void NotePassthroughKey(const KeyStateInput& ks, LPARAM lparam, bool counted = false);
   // 编辑通知里（只读、不做 IPC）：读光标前文字与选区，记下宿主自己或点击带来的变化。
   void TrackHostEdit(ITfContext* context, TfEditCookie ec, bool text_changed,
                      bool selection_changed);

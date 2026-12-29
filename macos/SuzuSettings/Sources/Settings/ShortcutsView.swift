@@ -103,12 +103,6 @@ private let editableShortcuts: [EditableShortcutSpec] = [
         defaultRimeKey: "Control+Shift+5",
         help: String(localized: "只对当前输入框临时开关 AI 排序。")
     ),
-    EditableShortcutSpec(
-        label: String(localized: "方案菜单"),
-        settingKey: "key_binder/switcher",
-        defaultRimeKey: "Control+Alt+grave",
-        help: String(localized: "打开方案菜单，切换中英、全半角、简繁等。F4 也可打开。")
-    ),
 ]
 
 private let readonlyShortcutGroups: [ShortcutGroup] = [

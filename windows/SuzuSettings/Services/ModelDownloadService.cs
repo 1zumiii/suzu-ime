@@ -73,6 +73,8 @@ public sealed partial class ModelDownloadService : IModelDownloadService
         _ = Task.Run(() =>
         {
             try { CleanupStaleRuns(StagingDir); } catch { }
+            CleanupGrammarLeftovers(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Suzu", "rime"));
         });
     }
 

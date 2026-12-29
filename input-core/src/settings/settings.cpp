@@ -32,8 +32,7 @@ bool device_only(const Field & f) { return std::string_view(f.path) == kHwAccelP
 
 // 随时可按的快捷键：必须带 Ctrl、Alt 或 Win，或者是 F1～F12，否则会吞掉正常打字的键
 bool is_global_key(const Field & f) {
-    return std::string_view(f.path).rfind("key_binder/toggle_", 0) == 0 ||
-           std::string_view(f.path) == "key_binder/switcher";
+    return std::string_view(f.path).rfind("key_binder/toggle_", 0) == 0;
 }
 
 bool is_switch_key(const Field & f) { return std::string_view(f.path) == logic::kSwitchKeyPath; }
@@ -147,14 +146,10 @@ const char * fixed_key_use(const Field & f, const std::string & spec) {
         {"Alt+Left", "移到上一个音节"}, {"Alt+Right", "移到下一个音节"}, {"Left", "移动光标"}, {"Right", "移动光标"},
         {"Up", "移动高亮"}, {"Down", "移动高亮"}, {"Page_Up", "翻页"}, {"Page_Down", "翻页"}, {"Home", "移动光标"},
         {"End", "移动光标"}, {"minus", "翻页"}, {"equal", "翻页"}, {"apostrophe", "分隔音节"}, {"grave", "部件辅码"},
-        {"Control+space", "系统切换输入法"}, {"F4", "方案菜单"},
+        {"Control+space", "系统切换输入法"},
     };
-    const bool switcher = std::string_view(f.path) == "key_binder/switcher";
-    for (const auto & k : kFixed) {
-        if (canonical_key(k.first) != c) continue;
-        if (switcher && std::string_view(k.second) == "方案菜单") return nullptr;
-        return k.second;
-    }
+    for (const auto & k : kFixed)
+        if (canonical_key(k.first) == c) return k.second;
     return nullptr;
 }
 

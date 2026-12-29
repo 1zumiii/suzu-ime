@@ -101,7 +101,7 @@ bool KeyFlow::TestKeyDown(const KeyStateInput& ks,
 bool KeyFlow::IsChord(const KeyStateInput& ks,
                       const TranslatedKey& tk) const noexcept {
   // Win 组合键是系统快捷键，Rime 的修饰键里也没有 Win，发过去会被当成不带 Win 的键。
-  // F1～F12 不带修饰键也走这条路：F4 打开方案菜单，设置页也能把开关键改成 F 键，其余 F 键 Rime
+  // F1～F12 不带修饰键也走这条路：设置页能把开关键改成 F 键，其余 F 键 Rime
   // 不处理，照旧交给应用。
   const bool fkey = tk.keycode >= 0xFFBE && tk.keycode <= 0xFFC9;
   return (fkey || ks.ctrl || ks.alt) && !ks.win && tk.valid && !IsModifierKey(ks.vk);
@@ -145,7 +145,7 @@ KeyFlow::ChordDown KeyFlow::OnChordDown(const KeyStateInput& ks,
   chord_vk_ = ks.vk;
   chord_time_ = event_time;
   chord_at_ms_ = now_ms;
-  chord_eaten_ = false;
+  chord_eaten_ = chord_counted_ = false;
   return ChordDown::kSend;
 }
 
@@ -238,7 +238,7 @@ void KeyFlow::Reset(bool shift_held) noexcept {
   caps_eaten_ = false;
   caps_resynced_ = false;
   chord_handled_ = false;
-  chord_eaten_ = false;
+  chord_eaten_ = chord_counted_ = false;
   // ascii_mode_ is kept: it is a user preference that survives focus changes
   // and is refreshed by the next snapshot from the server.
 }

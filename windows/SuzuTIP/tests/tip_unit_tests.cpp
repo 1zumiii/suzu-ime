@@ -421,13 +421,13 @@ void TestKeyFlowChord() {
 
     // OnTestKeyDown 先到：发给 Rime；Rime 处理了（切换中英标点）。
     EXPECT(flow.OnChordDown(ctrl_shift_3, t3, 100, 10000) == CD::kSend);
-    flow.SetChordEaten(true);
+    flow.SetChordEaten(true, true);
     // 同一次按下的 OnKeyDown（或 Word 的重复测试）只报告结果。
     EXPECT(flow.OnChordDown(ctrl_shift_3, t3, 100, 10002) == CD::kDone);
     EXPECT(flow.chord_eaten());
     // Ctrl+` 打开方案选单后进入组字：同一次按下的后一个回调仍按判重报告，不当成组字中的键再发。
     EXPECT(flow.OnChordDown(ctrl_grave, tg, 200, 10200) == CD::kSend);
-    flow.SetChordEaten(true);
+    flow.SetChordEaten(true, true);
     flow.OnSnapshot(true, ascii);
     EXPECT(flow.OnChordDown(ctrl_grave, tg, 200, 10201) == CD::kDone);
     EXPECT(flow.chord_eaten());
@@ -437,13 +437,13 @@ void TestKeyFlowChord() {
 
     // Ctrl+C：Rime 拒绝，交给应用；后一个回调也不吞。
     EXPECT(flow.OnChordDown(ctrl_c, TranslateVirtualKey(ctrl_c), 400, 10400) == CD::kSend);
-    flow.SetChordEaten(false);
+    flow.SetChordEaten(false, true);
     EXPECT(flow.OnChordDown(ctrl_c, TranslateVirtualKey(ctrl_c), 400, 10401) == CD::kDone);
     EXPECT(!flow.chord_eaten());
     // 下一次按下（自动重复或再按一次，消息时间不同）重新问 Rime。
     EXPECT(flow.OnChordDown(ctrl_c, TranslateVirtualKey(ctrl_c), 430, 10430) == CD::kSend);
     // 同一个消息时间但过了很久：是新的按下，不是重复回调。
-    flow.SetChordEaten(true);
+    flow.SetChordEaten(true, true);
     EXPECT(flow.OnChordDown(ctrl_c, TranslateVirtualKey(ctrl_c), 430, 20000) == CD::kSend);
 
     // 不属于这条路的键：不带 Ctrl/Alt 的数字与字母（issue #3）、Win 组合、修饰键本身。
@@ -457,7 +457,7 @@ void TestKeyFlowChord() {
     EXPECT(flow.OnChordDown(win_ctrl_d, TranslateVirtualKey(win_ctrl_d), 502, 10502) == CD::kNone);
     const KeyStateInput ctrl_only = Key(VK_CONTROL, false, true);
     EXPECT(flow.OnChordDown(ctrl_only, TranslateVirtualKey(ctrl_only), 503, 10503) == CD::kNone);
-    // F1～F12 不带修饰键也发：F4 是方案菜单，开关键也可以改成 F 键（ime-177）
+    // F1～F12 不带修饰键也发：开关键可以改成 F 键（ime-177）
     const KeyStateInput f4 = Key(VK_F4);
     const TranslatedKey tf4 = TranslateVirtualKey(f4);
     EXPECT(tf4.valid && tf4.keycode == 0xFFC1 && tf4.modifiers == 0);
@@ -471,6 +471,18 @@ void TestKeyFlowChord() {
     KeyStateInput alt_x = Key('X');
     alt_x.alt = true;
     EXPECT(flow.OnChordDown(alt_x, TranslateVirtualKey(alt_x), 505, 10505) == CD::kSend);
+
+    // Ctrl+退格送到核心又归应用时，核心已撤回过学习，两个回调都不能再报；没送到才由前端报。
+    const KeyStateInput ctrl_back = Key(VK_BACK, false, true);
+    const TranslatedKey tb = TranslateVirtualKey(ctrl_back);
+    EXPECT(flow.OnChordDown(ctrl_back, tb, 510, 10510) == CD::kSend);
+    EXPECT(!flow.chord_counted());
+    flow.SetChordEaten(false, true);
+    EXPECT(flow.OnChordDown(ctrl_back, tb, 510, 10511) == CD::kDone);
+    EXPECT(flow.chord_counted());
+    EXPECT(flow.OnChordDown(ctrl_back, tb, 540, 10540) == CD::kSend);
+    flow.SetChordEaten(false, false);
+    EXPECT(!flow.chord_counted());
 
     // 发给 Rime 的组合键按着 Shift：之后的 Shift 松开不算单按，不切换中英。
     KeyFlow shift_flow;

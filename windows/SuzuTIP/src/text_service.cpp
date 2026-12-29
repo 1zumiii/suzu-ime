@@ -675,13 +675,16 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
     }
     // Ctrl/Alt 组合键：先到的回调发给 Rime，Rime 处理了才吞（见 KeyFlow::OnChordDown）。
     switch (key_flow_.OnChordDown(ks, tk, static_cast<uint32_t>(GetMessageTime()), GetTickCount64())) {
-      case KeyFlow::ChordDown::kSend:
-        key_flow_.SetChordEaten(SendKeyToServer(context, ks, tk));
+      case KeyFlow::ChordDown::kSend: {
+        bool sent = false;
+        const bool handled = SendKeyToServer(context, ks, tk, &sent);
+        key_flow_.SetChordEaten(handled, sent);
+      }
         [[fallthrough]];
       case KeyFlow::ChordDown::kDone:
         *eaten = key_flow_.chord_eaten() ? TRUE : FALSE;
         if (!*eaten) {
-          NotePassthroughKey(ks, lparam);
+          NotePassthroughKey(ks, lparam, key_flow_.chord_counted());
         }
         return S_OK;
       case KeyFlow::ChordDown::kNone:
@@ -754,13 +757,16 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
     }
     // Ctrl/Alt 组合键：先到的回调发给 Rime，Rime 处理了才吞（见 KeyFlow::OnChordDown）。
     switch (key_flow_.OnChordDown(ks, tk, static_cast<uint32_t>(GetMessageTime()), GetTickCount64())) {
-      case KeyFlow::ChordDown::kSend:
-        key_flow_.SetChordEaten(SendKeyToServer(context, ks, tk));
+      case KeyFlow::ChordDown::kSend: {
+        bool sent = false;
+        const bool handled = SendKeyToServer(context, ks, tk, &sent);
+        key_flow_.SetChordEaten(handled, sent);
+      }
         [[fallthrough]];
       case KeyFlow::ChordDown::kDone:
         *eaten = key_flow_.chord_eaten() ? TRUE : FALSE;
         if (!*eaten) {
-          NotePassthroughKey(ks, lparam);
+          NotePassthroughKey(ks, lparam, key_flow_.chord_counted());
         }
         return S_OK;
       case KeyFlow::ChordDown::kNone:
@@ -1854,7 +1860,7 @@ int32_t PassthroughEditKind(const KeyStateInput& ks, bool maybe_selection) {
 
 }  // namespace
 
-void TextService::NotePassthroughKey(const KeyStateInput& ks, LPARAM lparam) {
+void TextService::NotePassthroughKey(const KeyStateInput& ks, LPARAM lparam, bool counted) {
   if (KeyFlow::IsModifierKey(ks.vk) || IsComposingForSwap() || !ipc_client_.IsConnected()) {
     return;
   }
@@ -1871,7 +1877,8 @@ void TextService::NotePassthroughKey(const KeyStateInput& ks, LPARAM lparam) {
   if (kind == 0) {
     return;
   }
-  ipc_client_.NoteHostEdit(kind);
+  // 核心收到 Ctrl+退格时已撤回一次，再报会连前一个词的学习也撤回。其余编辑重复报没有影响。
+  if (!(counted && kind == kHostEditWord)) ipc_client_.NoteHostEdit(kind);
   ScheduleContextFlush();
 }
 

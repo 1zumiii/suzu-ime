@@ -165,11 +165,24 @@ extension SceneStudio {
         case "label": itemActive ? ownColor(\.highlightLabelColorHex) ?? color(\.highlightTextColorHex) : color(\.labelColorHex)
         case "comment": itemActive ? ownColor(\.highlightCommentColorHex) ?? color(\.highlightTextColorHex) : color(\.commentColorHex)
         case "marker": itemActive ? ownColor(\.highlightMarkerColorHex) ?? color(\.highlightTextColorHex) : markerNow
-        case "arrow": pagerDisabled ? param("color").flatMap { own($0)?.string } ?? color(\.pagerColorHex) : color(\.pagerColorHex)
+        case "arrow": pagerDisabled ? disabledPagerColor ?? color(\.pagerColorHex) : color(\.pagerColorHex)
         default: color(itemActive ? \.highlightTextColorHex : \.textColorHex)
         }
     }
     private var markerNow: String { sceneActive ? markerColor : ownColor(\.markerColorHex) ?? color(\.commentColorHex) }
+
+    /// 不能翻时单独设的颜色。和 ownColor 一样，用场景自己的配色时不起作用
+    private var disabledPagerColor: String? { sceneColorsOnly ? nil : param("color").flatMap { own($0)?.string } }
+
+    /// 先接管场景的配色，否则画的时候不看这个颜色
+    private func setDisabledPagerColor(_ hex: String) {
+        guard hex != disabledPagerColor else { return }
+        let adopted = sceneOwnColors
+        store.updateAppearance { a in
+            Self.adopt(adopted, in: &a)
+            a.nodeStyles = (a.nodeStyles ?? [:]).merging([Self.disabledPagerKey: .text(hex)]) { $1 }
+        }
+    }
 
     func setTextColor(_ hex: String) {
         switch textNode?.id {
@@ -178,7 +191,7 @@ extension SceneStudio {
         case "marker":
             if itemActive { setOwnColor(\.highlightMarkerColorHex, hex, shown: textColor) }
             else if sceneActive { setMarkerColor(hex) } else { setOwnColor(\.markerColorHex, hex, shown: textColor) }
-        case "arrow": pagerDisabled ? param("color").map { set($0, .string(hex)) } ?? () : setColor(\.pagerColorHex, hex)
+        case "arrow": pagerDisabled ? setDisabledPagerColor(hex) : setColor(\.pagerColorHex, hex)
         default: setColor(itemActive ? \.highlightTextColorHex : \.textColorHex, hex)
         }
     }

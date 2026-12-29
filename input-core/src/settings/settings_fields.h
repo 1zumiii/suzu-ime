@@ -180,8 +180,6 @@ const Field kFields[] = {
      "", true, "Control+Shift+4"},
     {"快捷键", "key_binder/toggle_ai_rerank", Type::Key, 0, 0, 0, 0, "AI 排序开关",
      "只对当前输入框临时开关 AI 排序。", true, "Control+Shift+5"},
-    {"快捷键", "key_binder/switcher", Type::Key, 0, 0, 0, 0, "方案菜单",
-     "打开方案菜单，切换中英、全半角、简繁等。F4 也可打开。", true, "Control+Alt+grave"},
     tool(logic::tools::kDate, "日期与时间", "rq|sj|xq|dt|ts",
          "日期、时间、星期、ISO 8601 时间、时间戳。rqzh 为中文日期，rqen 为英文日期。双拼用 date、time 等全词。"),
     tool(logic::tools::kLunar, "农历", "nl", "今天的农历。双拼用 lunar。"),

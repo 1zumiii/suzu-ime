@@ -9,6 +9,22 @@ public sealed partial class ModelDownloadService
 
     private static bool IsSha256(string s) => s.Length == 64 && s.All(Uri.IsHexDigit);
 
+    /// <summary>旧版下载或导入万象时中断留下的临时文件（最大约 380 MB）。现在不再下载，留着没有用。</summary>
+    internal static void CleanupGrammarLeftovers(string userDir)
+    {
+        foreach (string suffix in new[] { ".download.tmp", ".import.tmp" })
+        {
+            try
+            {
+                File.Delete(Path.Combine(userDir, GrammarFileName + suffix));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 目录不在或文件被占用，下次打开设置再清
+            }
+        }
+    }
+
     public GrammarStatusInfo GetGrammarStatus(string userDir)
     {
         if (string.IsNullOrWhiteSpace(userDir))

@@ -40,7 +40,7 @@ void test_settings_describe_and_read() {
     CHECK(d.front() == '[' && d.back() == ']');
     size_t n = 0;
     for (size_t p = d.find("\"key\":"); p != std::string::npos; p = d.find("\"key\":", p + 1)) n++;
-    CHECK_EQ(n, (size_t)56);
+    CHECK_EQ(n, (size_t)55);
     // 每页候选数由 Windows 外观页改，能写、不列出
     CHECK(d.find("menu/page_size") == std::string::npos);
     {

@@ -10,6 +10,25 @@ namespace SuzuSettings.Tests;
 /// <summary>名录里的模型名、文件名会拼进本地路径，必须挡住路径穿越。</summary>
 public class ModelDownloadTests
 {
+    [Fact]
+    public void Grammar_leftovers_are_removed_and_the_model_is_kept()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "suzu-grammar-" + Guid.NewGuid().ToString("N"));
+        ModelDownloadService.CleanupGrammarLeftovers(dir);   // 目录不在也不报错
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string model = Path.Combine(dir, ModelDownloadService.GrammarFileName);
+            foreach (string path in new[] { model, model + ".download.tmp", model + ".import.tmp" }) File.WriteAllText(path, "x");
+            ModelDownloadService.CleanupGrammarLeftovers(dir);
+            Assert.Equal(new[] { model }, Directory.GetFiles(dir));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(3)]
     [InlineData(8 * 1024 * 1024)]

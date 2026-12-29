@@ -152,8 +152,10 @@ final class SceneStudio {
         for (k, v) in colors { a[keyPath: k] = v }
         a.sceneCustomColors = true
         a.highlightLabelColorHex = nil; a.highlightCommentColorHex = nil; a.highlightMarkerColorHex = nil
+        a.nodeStyles?[disabledPagerKey] = nil
         a.setFollowsText(.label, false); a.setFollowsText(.comment, false)
     }
+    nonisolated static let disabledPagerKey = "disabledPagerColorHex"
 
     typealias OwnColorKey = WritableKeyPath<AppearanceSettings, String?>
 

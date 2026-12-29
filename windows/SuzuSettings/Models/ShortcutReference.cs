@@ -30,9 +30,5 @@ public static class ShortcutReference
             new ShortcutRef("换成同音词", "1–9  0", "光标停在已输入的文字上时可用。"),
             new ShortcutRef("收起替换候选", "Esc", ""),
         }),
-        new ShortcutRefGroup("开关", new[]
-        {
-            new ShortcutRef("方案菜单", "F4", "切换中英、全半角、简繁等。另一个快捷键可在上方修改。"),
-        }),
     };
 }

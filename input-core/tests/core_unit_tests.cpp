@@ -742,7 +742,7 @@ void test_settings_write() {
     // 随时可按的开关键：必须带修饰键或是 F 键；与其他快捷键相同（含 Shift 键的两种写法）时拒绝
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/toggle_ascii_punct": "p"})", &errors), SUZU_E_VALIDATION);
     CHECK(errors.find("key_binder/toggle_ascii_punct") != std::string::npos);
-    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/switcher": "F2"})", &errors), SUZU_OK);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/toggle_traditionalization": "F2"})", &errors), SUZU_OK);
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/toggle_ai_rerank": "Control+Shift+numbersign"})", &errors),
              SUZU_E_VALIDATION);
     CHECK(errors.find("中英标点") != std::string::npos);
@@ -753,7 +753,7 @@ void test_settings_write() {
     j = read_settings(dir);
     CHECK(j.find(R"("key_binder/toggle_ai_rerank":"Control+Shift+3")") != std::string::npos);
     CHECK_EQ(settings::write_json(dir.u8string(),
-                                  R"({"key_binder/toggle_ascii_punct": null, "key_binder/toggle_ai_rerank": null, "key_binder/switcher": null})",
+                                  R"({"key_binder/toggle_ascii_punct": null, "key_binder/toggle_ai_rerank": null, "key_binder/toggle_traditionalization": null})",
                                   &errors),
              SUZU_OK);
 
@@ -771,7 +771,7 @@ void test_settings_write() {
     }
     CHECK_EQ(put("toggle_ascii_mode", "Alt"), suzu::logic::kLoneAlt ? SUZU_OK : SUZU_E_VALIDATION);
     CHECK_EQ(put("toggle_ascii_mode", "Shift"), SUZU_OK);
-    for (const char * bad : {"", "Super", "Caps_Lock", "a", "3", "space", "Shift+space", "Return", "Tab", "BackSpace", "F4", "Control+space",
+    for (const char * bad : {"", "Super", "Caps_Lock", "a", "3", "space", "Shift+space", "Return", "Tab", "BackSpace", "Control+space",
                              "Control+Shift+3", "Control+d"}) {
         CHECK_EQ(put("toggle_ascii_mode", bad), SUZU_E_VALIDATION);
         CHECK(!errors.empty());
@@ -796,18 +796,23 @@ void test_settings_write() {
     for (const char * bad : {R"({"key_binder/drop_cand": "q"})", R"({"key_binder/drop_cand": "Shift+Q"})",
                              R"({"key_binder/drop_cand": "3"})", R"({"key_binder/drop_cand": "minus"})",
                              R"({"key_binder/drop_cand": "space"})", R"({"key_binder/toggle_ai_rerank": "Control+space"})",
-                             R"({"key_binder/toggle_ai_rerank": "F4"})", R"({"key_binder/hide_cand": "Delete"})"}) {
+                             R"({"key_binder/hide_cand": "Delete"})"}) {
         CHECK_EQ(settings::write_json(dir.u8string(), bad, &errors), SUZU_E_VALIDATION);
     }
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/pin_cand": "Control+Delete"})", &errors), SUZU_E_VALIDATION);
     CHECK(errors.find("删除学到的词") != std::string::npos);
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/delete_candidate": "Control+k"})", &errors), SUZU_OK);
-    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/switcher": "F4"})", &errors), SUZU_OK);   // 方案菜单本来就认 F4
-    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/delete_candidate": null, "key_binder/switcher": null})", &errors),
-             SUZU_OK);
-    // 方案菜单默认 Ctrl+Alt+`；Ctrl+` 与 Ctrl+Shift+` 让给应用，也能设给别的项
-    j = read_settings(dir);
-    CHECK(j.find(R"("key_binder/switcher":"Control+Alt+grave")") != std::string::npos);
+    CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/delete_candidate": null})", &errors), SUZU_OK);
+    // 方案菜单已去掉：旧版留下的键位不再占用，再写设置时清掉
+    {
+        std::string old = slurp(dir / "suzu_settings.yaml");
+        std::ofstream(dir / "suzu_settings.yaml", std::ios::binary) << old << "  \"key_binder/switcher\": F4\n";
+    }
+    CHECK(read_settings(dir).find("switcher") == std::string::npos);
+    CHECK_EQ(put("toggle_full_shape", "F4"), SUZU_OK);
+    CHECK(shown("toggle_full_shape", "F4") && slurp(dir / "suzu_settings.yaml").find("switcher") == std::string::npos);
+    CHECK_EQ(put("toggle_full_shape", "Control+Alt+grave"), SUZU_OK);
+    CHECK_EQ(put("toggle_full_shape", ""), SUZU_OK);
     CHECK_EQ(settings::write_json(dir.u8string(), R"({"key_binder/pin_cand": "Control+grave", "key_binder/hide_cand": "Control+Shift+grave"})",
                                   &errors),
              SUZU_OK);

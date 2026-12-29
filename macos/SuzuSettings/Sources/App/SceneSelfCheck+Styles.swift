@@ -115,6 +115,14 @@ extension SceneSelfCheck {
         vm.highlightShown = true
         try check(m.store.appearance.nodeStyles?["showHighlight"] == nil, "打开后不留多余的键")
         try check(InspectorActions.reset(m.store.appearance, .highlight, sceneOff: true).ownCorners(.highlight) == [-1, -1, -1, -1], "重置圆角")
+
+        // 背景和边框各重置各的
+        var framed = AppearanceSettings()
+        framed.borderWidth = 3; framed.borderColorHex = "#FF0000"; framed.cornerRadius = 30
+        let back = InspectorActions.reset(framed, .panel, sceneOff: true)
+        try check(back.borderWidth == 3 && back.borderColorHex == "#FF0000" && back.cornerRadius != 30, "重置背景不动边框")
+        let line = InspectorActions.reset(framed, .base, sceneOff: true)
+        try check(line.borderWidth == 0 && line.borderColorHex != "#FF0000" && line.cornerRadius == 30, "重置边框")
     }
 
     private static func sceneBoards(_ root: URL) throws {

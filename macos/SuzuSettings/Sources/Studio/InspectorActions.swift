@@ -57,13 +57,14 @@ struct InspectorActions: View {
         guard sceneOff else { return s }
         if target == .panel {
             s.glassSheen = nil
+            s.shadowMode = d.shadowMode; s.shadowColorHex = d.shadowColorHex; s.shadowRadius = d.shadowRadius; s.shadowSpread = d.shadowSpread
+            s.shadowOffsetX = d.shadowOffsetX; s.shadowOffsetY = d.shadowOffsetY
+        } else if target == .base {
             s.borderColorHex = d.borderColorHex; s.borderPerSide = false
             for k in [\AppearanceSettings.borderWidth, \.borderTop, \.borderRight, \.borderBottom, \.borderLeft] { s[keyPath: k] = 0 }
             s.borderSegmented = nil; s.borderRoundCaps = nil
             for k in [\AppearanceSettings.borderCornerTopLeft, \.borderCornerTopRight, \.borderCornerBottomRight, \.borderCornerBottomLeft,
                       \.borderSpanTop, \.borderSpanRight, \.borderSpanBottom, \.borderSpanLeft] { s[keyPath: k] = nil }
-            s.shadowMode = d.shadowMode; s.shadowColorHex = d.shadowColorHex; s.shadowRadius = d.shadowRadius; s.shadowSpread = d.shadowSpread
-            s.shadowOffsetX = d.shadowOffsetX; s.shadowOffsetY = d.shadowOffsetY
         } else if target == .highlight {
             s.highlightBorderColorHex = nil; s.highlightBorderSegmented = nil; s.highlightBorderRoundCaps = nil
             for k in [\AppearanceSettings.highlightBorderWidth, \.highlightBorderTop, \.highlightBorderRight, \.highlightBorderBottom, \.highlightBorderLeft,

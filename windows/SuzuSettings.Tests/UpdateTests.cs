@@ -308,7 +308,7 @@ public class ShortcutsPageFilterTests
         Assert.Equal("rq  sj", Assert.IsType<BoolFieldViewModel>(shortcuts.Fields[1]).Keys);
         Assert.False(shortcuts.Fields[0].HasKeys);
         Assert.True(shortcuts.HasReference);
-        Assert.Equal(3, shortcuts.ReferenceGroups.Count);
+        Assert.Equal(2, shortcuts.ReferenceGroups.Count);
     }
 }
 

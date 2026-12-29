@@ -31,7 +31,7 @@ class KeyFlow {
   bool TestKeyDown(const KeyStateInput& ks, const TranslatedKey& tk) noexcept;
 
   // 带 Ctrl 或 Alt 的键（组字中也算），以及 F1～F12。随包 default.yaml 的 key_binder 有
-  // when: always 的开关（Ctrl+Shift+3 中英标点、Ctrl+Shift+4 简繁），switcher 有 Ctrl+` 方案选单，
+  // when: always 的开关（Ctrl+Shift+3 中英标点、Ctrl+Shift+4 简繁），
   // 用户还能在设置页或 *.custom.yaml 里改绑。TIP 不知道生效的配置绑了哪些键，不能写死一张表，
   // 而 TestKeyDown 只看本地状态答不出来。所以和 Caps 按下一样：在 OnTestKeyDown 与 OnKeyDown 中
   // 先到的那个里把键发给 Rime，Rime 处理了才吞，拒绝了就交给应用；同一次按下的后一个回调只报告
@@ -39,7 +39,7 @@ class KeyFlow {
   // Ctrl+C/V/A/Z 等 Rime 不处理的键照旧交给应用。
   enum class ChordDown {
     kNone,  // 不是组合键：按 TestKeyDown 的结果处理
-    kSend,  // 调用方把键发给 Rime，再 SetChordEaten(Rime 是否处理了)
+    kSend,  // 调用方把键发给 Rime，再 SetChordEaten(Rime 是否处理了, 是否送到)
     kDone,  // 这次按下已发过：回报 chord_eaten()
   };
   // event_time 取 GetMessageTime，区分同一次按下的两个回调与下一次按下（含自动重复）；
@@ -48,8 +48,13 @@ class KeyFlow {
                         uint32_t event_time, uint64_t now_ms) noexcept;
   // 只判断这个键是否属于组合键（无副作用，供按键契约测试用）。
   bool IsChord(const KeyStateInput& ks, const TranslatedKey& tk) const noexcept;
-  void SetChordEaten(bool eaten) noexcept { chord_eaten_ = eaten; }
+  void SetChordEaten(bool eaten, bool delivered) noexcept {
+    chord_eaten_ = eaten;
+    chord_counted_ = delivered && !eaten;
+  }
   bool chord_eaten() const noexcept { return chord_eaten_; }
+  // 这次组合键送到了核心、归应用处理：核心已按它撤回过学习，Ctrl+退格不能再报一次
+  bool chord_counted() const noexcept { return chord_counted_; }
 
   // 组字中 Rime 不处理的组合键。会改选区或文字的键，要先结束组字再交给应用：否则应用全选后，
   // 退格仍归 Rime，写回剩下的拼音时会把选中的已上屏文字一起替换掉。
@@ -165,6 +170,7 @@ class KeyFlow {
   uint32_t chord_time_ = 0;
   uint64_t chord_at_ms_ = 0;
   bool chord_eaten_ = false;
+  bool chord_counted_ = false;
 };
 
 }  // namespace suzu::win::tip
