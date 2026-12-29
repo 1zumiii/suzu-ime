@@ -157,9 +157,14 @@ fun Context.settingsSheet(
     destructive: Boolean = false,
     cancelable: Boolean = true,
     configureConfirm: (MaterialButton) -> Unit = {},
+    /** 占满宽度的大图，代替图标方块 */
+    hero: View? = null,
 ): BottomSheetDialog {
     val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    sheetHeader(icon, title, message).forEach(content::addView)
+    if (hero != null) {
+        content.addView(hero, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+    sheetHeader(icon, title, message).drop(if (hero != null) 1 else 0).forEach(content::addView)
     if (body != null) {
         content.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(16)

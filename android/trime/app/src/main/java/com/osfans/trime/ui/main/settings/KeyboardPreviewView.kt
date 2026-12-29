@@ -115,20 +115,29 @@ open class KeyboardPreviewView(context: Context) : View(context) {
 
     /** 示意图宽度和屏幕宽度之比，键盘的高度、间距和字号都按它缩小 */
     private val scale: Float
-        get() = if (width > 0) width.toFloat() / screenWidth else 1f
+        get() = if (width > 0) (width - 2 * dp(insetDp)) / screenWidth else 1f
 
     protected fun dp(v: Float) = v * resources.displayMetrics.density
 
     private fun sp(v: Float) = v * resources.displayMetrics.scaledDensity
 
-    /** 整块键盘的高宽比 */
+    /** 整块键盘的高宽比，连下方的留白。背景图按它取景 */
     val ratio: Float
         get() = dp(prefs.keyboardHeight.getValue() + barDp + footDp) / screenWidth
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        setMeasuredDimension(w, (w * ratio).toInt())
+        setMeasuredDimension(w, cardHeight(w.toFloat()).toInt())
     }
+
+    /** 画出来的部分的高宽比：下方的留白不画 */
+    protected val shownRatio: Float get() = dp(prefs.keyboardHeight.getValue() + barDp) / screenWidth
+
+    /** 四周留出边距后，里面仍按实际键盘的比例 */
+    protected fun cardHeight(w: Float): Float = dp(insetDp).let { (w - 2 * it) * shownRatio + 2 * it }
+
+    /** 背景图铺满的范围。不画的留白也算在内，超出卡片的由卡片裁掉 */
+    private fun imageArea() = RectF(0f, 0f, width.toFloat(), maxOf(height.toFloat(), width * ratio))
 
     protected fun isDark(look: KeyboardStyle): Boolean =
         look.forcedDark ?: when (prefs.colorMode.getValue()) {
@@ -137,6 +146,17 @@ open class KeyboardPreviewView(context: Context) : View(context) {
             AppPrefs.Keyboard.ColorMode.LIGHT -> false
             AppPrefs.Keyboard.ColorMode.DARK -> true
         }
+
+    /** 卡片边上一圈淡淡的亮线，深色主题放在深色页面上也分得开 */
+    protected fun drawEdge(canvas: Canvas) {
+        val line = dp(1f)
+        keyPaint.style = Paint.Style.STROKE
+        keyPaint.strokeWidth = line
+        keyPaint.color = 0x12FFFFFF
+        rect.set(line / 2, line / 2, width - line / 2, height - line / 2)
+        canvas.drawRoundRect(rect, cardRadius - line / 2, cardRadius - line / 2, keyPaint)
+        keyPaint.style = Paint.Style.FILL
+    }
 
     private fun drawBackground(canvas: Canvas, look: KeyboardStyle, color: Int) {
         rect.set(0f, 0f, width.toFloat(), height.toFloat())
@@ -149,7 +169,7 @@ open class KeyboardPreviewView(context: Context) : View(context) {
         card.addRoundRect(rect, cardRadius, cardRadius, Path.Direction.CW)
         canvas.save()
         canvas.clipPath(card)
-        drawImage(canvas, look, rect)
+        drawImage(canvas, look, imageArea())
         canvas.drawColor(look.dimColor)
         canvas.restore()
     }
@@ -161,7 +181,7 @@ open class KeyboardPreviewView(context: Context) : View(context) {
         keyPaint.color = Color.BLACK
         caps.forEach { canvas.drawRoundRect(it, radius, radius, keyPaint) }
         imagePaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-        drawImage(canvas, look, rect)
+        drawImage(canvas, look, imageArea())
         imagePaint.xfermode = null
         canvas.drawColor(look.dimColor, PorterDuff.Mode.SRC_ATOP)
         canvas.restoreToCount(layer)
@@ -182,7 +202,7 @@ open class KeyboardPreviewView(context: Context) : View(context) {
         canvas.drawBitmap(image, crop, target, imagePaint)
     }
 
-    private fun drawBar(canvas: Canvas, look: KeyboardStyle, s: ColorScheme, k: Float, barHeight: Float) {
+    private fun drawBar(canvas: Canvas, look: KeyboardStyle, s: ColorScheme, k: Float, barHeight: Float, inset: Float) {
         keyPaint.color = s.color("candidate_background", "back_color")
         canvas.save()
         card.rewind()
@@ -194,13 +214,14 @@ open class KeyboardPreviewView(context: Context) : View(context) {
         textPaint.textSize = sp(style.candidateTextSize) * k
         val m = textPaint.fontMetrics
         val pad = dp((KeyboardStyle.CHIP_PADDING + KeyboardStyle.CHIP_GAP).toFloat()) * k
-        var x = pad
+        val middle = (inset + barHeight) / 2
+        var x = inset + pad
         textPaint.color = s.color("candidate_text_color", "text_color")
         val widths = SAMPLE.map { textPaint.measureText(it) + 2 * pad }
-        SAMPLE.take(fitting(widths, width - pad)).forEachIndexed { i, word ->
+        SAMPLE.take(fitting(widths, width - 2 * inset - pad)).forEachIndexed { i, word ->
             val w = widths[i]
-            if (look.chipShown) drawChip(canvas, look, s, k, x, x + w, barHeight / 2)
-            canvas.drawText(word, x + w / 2, barHeight / 2 - (m.ascent + m.descent) / 2, textPaint)
+            if (look.chipShown) drawChip(canvas, look, s, k, x, x + w, middle)
+            canvas.drawText(word, x + w / 2, middle - (m.ascent + m.descent) / 2, textPaint)
             x += w
         }
     }
@@ -237,26 +258,27 @@ open class KeyboardPreviewView(context: Context) : View(context) {
         val radius = dp(look.corner.toFloat()) * k
         // 整块键盘的底色，圆角卡片
         drawBackground(canvas, look, s.color("keyboard_back_color", "keyboard_back_color"))
-        val barHeight = dp(barDp) * k
+        val inset = dp(insetDp)
+        // 候选栏的底色铺到卡片上沿，字让出边距
+        val barHeight = if (barDp > 0) inset + dp(barDp) * k else 0f
         if (barHeight > 0) {
             barRect.set(0f, 0f, width.toFloat(), barHeight)
-            drawBar(canvas, look, s, k, barHeight)
+            drawBar(canvas, look, s, k, barHeight, inset)
         } else {
             barRect.setEmpty()
         }
-        val inset = dp(insetDp)
-        val boardHeight = height - barHeight - dp(footDp) * k
+        val top = if (barHeight > 0) barHeight else inset
         letterCaps.clear()
         funcCaps.clear()
-        val keys = layoutPage(page, (width - 2 * inset).toInt(), (boardHeight - 2 * inset).toInt())
+        val keys = layoutPage(page, (width - 2 * inset).toInt(), (height - top - inset).toInt())
         if (look.masked) {
             val caps = keys.filter { pickSlot(it.spec) <= 0 }.map {
-                RectF(it.x + gapX, it.y + gapY, it.x + it.width - gapX, capBottom(it, keys) - gapY).apply { offset(inset, barHeight + inset) }
+                RectF(it.x + gapX, it.y + gapY, it.x + it.width - gapX, capBottom(it, keys) - gapY).apply { offset(inset, top) }
             }
             drawMasked(canvas, look, caps, radius)
         }
         canvas.save()
-        canvas.translate(inset, barHeight + inset)
+        canvas.translate(inset, top)
         for (key in keys) {
             val spec = key.spec
             val isFunc = isFunctionalKey(spec)
@@ -268,7 +290,7 @@ open class KeyboardPreviewView(context: Context) : View(context) {
                 chip.set(rect.left, rect.top, rect.right, capBottom(key, keys) - gapY)
                 canvas.drawRoundRect(chip, radius, radius, keyPaint)
             }
-            val hitRect = RectF(rect).apply { offset(inset, barHeight + inset) }
+            val hitRect = RectF(rect).apply { offset(inset, top) }
             if (isFunc) funcCaps += hitRect else letterCaps += hitRect
 
             val fallbackText = if (isFunc) "off_key_text_color" else "key_text_color"

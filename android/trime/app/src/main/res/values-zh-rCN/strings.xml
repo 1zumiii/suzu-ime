@@ -316,6 +316,10 @@
     <string name="fixed_apps_clear">自动（清除固定配色）</string>
     <string name="follow_editor_colors_needs_follow_system">需先打开“跟随系统深浅色”</string>
     <string name="keyboard_theme">键盘主题</string>
+    <string name="studio_intro_title">方寸绘境 Lite 正式上线</string>
+    <string name="studio_intro_message">自由设计键盘背景、按键与候选栏，将每一个灵感保存为专属主题。亦可从全新内置主题 “流溢” 开始，开启你的创作之旅。</string>
+    <string name="studio_intro_try">开始创作</string>
+    <string name="studio_intro_dismiss">稍后</string>
     <string name="studio_background">背景</string>
     <string name="studio_candidate">候选栏</string>
     <string name="studio_keys">按键</string>

@@ -54,7 +54,7 @@ class StudioPreview(
     override val screenWidth get() = resources.displayMetrics.run { min(widthPixels, heightPixels) }
     override val barDp get() = BAR_DP
     override val footDp get() = FOOT_DP
-    override val insetDp get() = 0f
+    override val insetDp get() = CARD_INSET_DP
     /** 没单独选颜色时，内置外观在当前深浅下的颜色 */
     fun builtinColor(name: String, style: KeyboardStyle = KeyboardStyle()): Int =
         isDark(shown).let { dark -> KeyboardStyle.parse((style.scheme(dark) + style.capText(dark)).getValue(name)) } ?: Color.WHITE
@@ -84,19 +84,15 @@ class StudioPreview(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // 在给定的空间里尽量放大，保持比例
-        val w = min(MeasureSpec.getSize(widthMeasureSpec).toFloat(), MeasureSpec.getSize(heightMeasureSpec) / ratio)
-        setMeasuredDimension(w.roundToInt(), (w * ratio).roundToInt())
+        val edges = 2 * dp(insetDp)
+        val w = min(MeasureSpec.getSize(widthMeasureSpec).toFloat(), (MeasureSpec.getSize(heightMeasureSpec) - edges) / shownRatio + edges)
+        setMeasuredDimension(w.roundToInt(), cardHeight(w).roundToInt())
     }
 
-    /** 投影和亮边画在卡片外沿，深色主题放在深色页面上也分得开 */
+    /** 投影画在卡片外沿，深色主题放在深色页面上也分得开 */
     private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
         setShadowLayer(dp(16f), 0f, dp(5f), 0xCC000000.toInt())
-    }
-    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = dp(1f)
-        color = 0x12FFFFFF
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -104,8 +100,7 @@ class StudioPreview(
         val h = height.toFloat()
         canvas.drawRoundRect(1f, 1f, w - 1f, h - 1f, cardRadius, cardRadius, shadow)
         super.onDraw(canvas)
-        val half = edge.strokeWidth / 2
-        canvas.drawRoundRect(half, half, w - half, h - half, cardRadius - half, cardRadius - half, edge)
+        drawEdge(canvas)
     }
 
     override fun drawImage(canvas: Canvas, look: KeyboardStyle, target: RectF) {
@@ -128,9 +123,12 @@ class StudioPreview(
     }
 }
 
-/** 编辑器里候选栏和键盘下方留白的高度，背景图按连它们在内的整块取景 */
+/** 候选栏的高度，和键盘下方留白的高度。留白不画出来，但背景图按连它在内的整块取景 */
 internal const val BAR_DP = 40f
 internal const val FOOT_DP = 24f
+
+/** 大预览四周的边距 */
+internal const val CARD_INSET_DP = 8f
 
 /** 预设的缩略图，不响应触摸。[picture] 是预设自己的背景图，取景已经裁好 */
 @SuppressLint("ViewConstructor")

@@ -313,6 +313,10 @@
     <string name="follow_editor_colors_unsupported">目前系統版本不支援此功能</string>
     <string name="follow_editor_colors_needs_follow_system">需先開啟「跟隨系統深淺色」</string>
     <string name="keyboard_theme">鍵盤主題</string>
+    <string name="studio_intro_title">方寸繪境 Lite 正式上線</string>
+    <string name="studio_intro_message">自由設計鍵盤背景、按鍵與候選欄，將每一個靈感儲存為專屬主題。亦可從全新內建主題「流溢」開始，開啟你的創作之旅。</string>
+    <string name="studio_intro_try">開始創作</string>
+    <string name="studio_intro_dismiss">稍後</string>
     <string name="studio_background">背景</string>
     <string name="studio_candidate">候選欄</string>
     <string name="studio_keys">按鍵</string>

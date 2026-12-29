@@ -317,6 +317,10 @@
     <string name="fixed_apps_clear">Automatic (clear fixed colors)</string>
     <string name="follow_editor_colors_needs_follow_system">Turn on Match system light or dark theme first</string>
     <string name="keyboard_theme">Keyboard theme</string>
+    <string name="studio_intro_title">Introducing Fangcun Studio Lite</string>
+    <string name="studio_intro_message">Design your keyboard background, keys and candidate bar freely, and save every idea as a theme of your own. Or begin with Emanation, an all-new built-in theme, and start creating.</string>
+    <string name="studio_intro_try">Start creating</string>
+    <string name="studio_intro_dismiss">Later</string>
     <string name="studio_background">Backdrop</string>
     <string name="studio_candidate">Bar</string>
     <string name="studio_keys">Keys</string>
