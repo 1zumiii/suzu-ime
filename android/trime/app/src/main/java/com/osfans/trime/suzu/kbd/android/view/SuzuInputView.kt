@@ -39,6 +39,8 @@ import com.osfans.trime.core.CompositionProto
 import com.osfans.trime.data.db.ClipboardHelper
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.BuiltinTheme
+import com.osfans.trime.data.theme.KeyboardImage
+import com.osfans.trime.data.theme.KeyboardStyle
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.data.theme.ThemePrefs
@@ -124,14 +126,15 @@ class SuzuInputView(
 ) : ConstraintLayout(context) {
     val themedContext = context.withTheme(android.R.style.Theme_DeviceDefault_Settings)
 
+    private var keyboardStyle = KeyboardStyle.from(prefs.keyboard)
     private var darkPalette = run {
         val initialDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        ThemeSelector.isDark(prefs.keyboard.colorMode.getValue(), initialDark, null)
+        keyboardStyle.forcedDark ?: ThemeSelector.isDark(prefs.keyboard.colorMode.getValue(), initialDark, null)
     }
 
     val themeScope = ThemeScope(BuiltinTheme.theme).apply {
-        updateScheme(BuiltinThemes.scheme(dark = darkPalette, keyBackground = prefs.keyboard.keyBackground.getValue()))
+        updateScheme(keyboardStyle.scheme(darkPalette))
     }
 
     private var hasInputCandidates = false
@@ -189,10 +192,7 @@ class SuzuInputView(
         preeditProvider = preeditProvider,
         preview = keyPreview,
     ).apply {
-        val initialDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        val dark = ThemeSelector.isDark(prefs.keyboard.colorMode.getValue(), initialDark, null)
-        updateTheme(BuiltinThemes.of(dark = dark, keyBackground = prefs.keyboard.keyBackground.getValue()))
+        updateTheme(BuiltinThemes.of(darkPalette, keyboardStyle))
     }
 
     // 键盘页面缓存（按 pageId）
@@ -346,6 +346,8 @@ class SuzuInputView(
         scaleType = ImageView.ScaleType.CENTER_CROP
     }
 
+    private fun backgroundDrawable() = KeyboardImage.drawable(keyboardStyle) ?: themeScope.drawable("keyboard_background")
+
     private val placeholderListener = OnClickListener { }
 
     private val leftPaddingSpace = view(::View) {
@@ -391,7 +393,11 @@ class SuzuInputView(
         }
 
     init {
-        keyboardBackground.imageDrawable = themeScope.drawable("keyboard_background")
+        keyboardBackground.imageDrawable = backgroundDrawable()
+        // 按键里的图按整块键盘定位，键盘大小变了要跟着重画
+        keyboardBackground.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (keyHost.imageCaps != null && (r - l != oldR - oldL || b - t != oldB - oldT)) currentPageView?.repaint()
+        }
 
         keyboardView = constraintLayout {
             isMotionEventSplittingEnabled = true
@@ -470,17 +476,18 @@ class SuzuInputView(
 
     fun applyPalette(colors: HostColors?, night: Boolean) {
         val mode = prefs.keyboard.colorMode.getValue()
-        val keyBackground = prefs.keyboard.keyBackground.getValue()
-        val dark = ThemeSelector.isDark(mode, night, colors)
+        keyboardStyle = KeyboardStyle.from(prefs.keyboard)
+        val dark = keyboardStyle.forcedDark ?: ThemeSelector.isDark(mode, night, colors)
         if (dark != darkPalette) {
             darkPalette = dark
             dismissCandidateActionMenu()
         }
-        val scheme = BuiltinThemes.scheme(dark = dark, keyBackground = keyBackground)
-        themeScope.updateScheme(scheme)
-        keyHost.updateTheme(BuiltinThemes.of(dark = dark, keyBackground = keyBackground))
+        themeScope.updateScheme(keyboardStyle.scheme(dark))
+        keyHost.updateTheme(BuiltinThemes.of(dark, keyboardStyle))
+        keyHost.refreshMetrics()
 
-        keyboardBackground.imageDrawable = themeScope.drawable("keyboard_background")
+        keyboardBackground.imageDrawable = backgroundDrawable()
+        keyHost.imageCaps = KeyboardImage.caps(keyboardStyle, keyboardBackground)
         barAnimator.background = themeScope.decorDrawable(
             "candidate_background",
             "candidate_border_color",

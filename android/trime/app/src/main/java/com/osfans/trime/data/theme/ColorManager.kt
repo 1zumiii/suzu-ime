@@ -44,7 +44,7 @@ object ColorManager {
     private var editorDarkMode: Boolean? = null
 
     private val colorMode = AppPrefs.defaultInstance().keyboard.colorMode
-    private val keyBackground = AppPrefs.defaultInstance().keyboard.keyBackground
+    private val keyboardPrefs = AppPrefs.defaultInstance().keyboard
 
     @Keep
     private val onColorModeChange = PreferenceDelegate.OnChangeListener<AppPrefs.Keyboard.ColorMode> { _, _ ->
@@ -52,7 +52,7 @@ object ColorManager {
     }
 
     @Keep
-    private val onKeyBackgroundChange = PreferenceDelegate.OnChangeListener<Boolean> { _, _ ->
+    private val onStyleChange = PreferenceDelegate.OnChangeListener<Any> { _, _ ->
         activateScheme(notify = true)
     }
 
@@ -90,7 +90,7 @@ object ColorManager {
 
     fun init(configuration: Configuration) {
         colorMode.registerOnChangeListener(onColorModeChange)
-        keyBackground.registerOnChangeListener(onKeyBackgroundChange)
+        KeyboardStyle.PREF_KEYS.forEach { keyboardPrefs.preferenceDelegates[it]?.registerOnChangeListener(onStyleChange) }
         isNightMode = configuration.isNightMode()
         activateScheme(notify = false)
 
@@ -131,16 +131,16 @@ object ColorManager {
 
     private fun requireScope(): ThemeScope = requireNotNull(scope) { "ColorManager is not initialized" }
 
-    /** 浅色和深色各一套，默认跟随系统，也可以在设置里固定一套 */
-    private fun resolveActiveScheme(theme: Theme): ColorScheme {
+    /** 浅色和深色各一套，默认跟随系统，也可以在设置里固定一套；自定义背景按背景的深浅选 */
+    private fun resolveActiveScheme(): ColorScheme {
         // 跟随应用深浅色只在“跟随系统”下生效，固定浅色或深色时不覆盖
-        val dark = when (colorMode.getValue()) {
+        val style = KeyboardStyle.from(keyboardPrefs)
+        val dark = style.forcedDark ?: when (colorMode.getValue()) {
             AppPrefs.Keyboard.ColorMode.FOLLOW_SYSTEM -> editorDarkMode ?: isNightMode
             AppPrefs.Keyboard.ColorMode.LIGHT -> false
             AppPrefs.Keyboard.ColorMode.DARK -> true
         }
-        val base = theme.presetColorSchemes.getValue(if (dark) BuiltinTheme.DARK_SCHEME else BuiltinTheme.LIGHT_SCHEME)
-        return if (keyBackground.getValue()) base + BuiltinTheme.keyBackgroundOverlay(dark) else base
+        return style.scheme(dark)
     }
 
     /**
@@ -153,7 +153,7 @@ object ColorManager {
         notify: Boolean,
     ) {
         val activeScope = scope ?: return
-        val target = scheme ?: resolveActiveScheme(activeScope.theme)
+        val target = scheme ?: resolveActiveScheme()
         if (activeScope.activeColorScheme == target) return
         activeScope.updateScheme(target)
         generation++

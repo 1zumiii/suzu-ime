@@ -9,6 +9,7 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import com.osfans.trime.data.theme.ColorManager
+import com.osfans.trime.data.theme.ImageCaps
 
 interface KeyLooks {
     fun lookFor(spec: KeySpec, pressed: Boolean, on: Boolean): KeyLook
@@ -18,6 +19,9 @@ interface KeyLooks {
 interface KeyHost {
     val palette: KeyLooks
     val metrics: KeyMetrics
+
+    /** 背景图只透过按键显示时用它画，null 是没有 */
+    val imageCaps: ImageCaps? get() = null
 
     fun state(): KeyState
 

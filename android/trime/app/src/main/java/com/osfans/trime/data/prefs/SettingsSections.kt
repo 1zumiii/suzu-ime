@@ -36,7 +36,6 @@ object SettingsSections {
                     listOf(
                         Keyboard.COLOR_MODE,
                         Keyboard.FOLLOW_EDITOR_COLORS,
-                        Keyboard.KEY_BACKGROUND,
                         Keyboard.KEYBOARD_HEIGHT,
                         Keyboard.KEY_VERTICAL_GAP,
                         Keyboard.LANDSCAPE_MODE,

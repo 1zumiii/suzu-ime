@@ -6,8 +6,8 @@ package com.osfans.trime.suzu.kbd
 
 import com.osfans.trime.data.theme.BuiltinTheme
 import com.osfans.trime.data.theme.ColorKey
-import com.osfans.trime.data.theme.ColorScheme
 import com.osfans.trime.data.theme.ColorTable
+import com.osfans.trime.data.theme.KeyboardStyle
 import com.osfans.trime.ime.keyboard.Tone
 
 data class KeyColors(val back: Int, val text: Int, val symbol: Int)
@@ -72,23 +72,13 @@ class KeyboardTheme(
 }
 
 object BuiltinThemes {
-    val light: KeyboardTheme by lazy { of(dark = false, keyBackground = true) }
-    val dark: KeyboardTheme by lazy { of(dark = true, keyBackground = true) }
+    val light: KeyboardTheme by lazy { of(dark = false) }
+    val dark: KeyboardTheme by lazy { of(dark = true) }
 
-    fun scheme(dark: Boolean, keyBackground: Boolean = true): ColorScheme {
+    /** 按键的配色，比整个键盘的配色多一层键帽字色 */
+    fun of(dark: Boolean, style: KeyboardStyle = KeyboardStyle()): KeyboardTheme {
         val theme = BuiltinTheme.theme
-        val schemeName = if (dark) BuiltinTheme.DARK_SCHEME else BuiltinTheme.LIGHT_SCHEME
-        val baseScheme = theme.presetColorSchemes.getValue(schemeName)
-        return if (keyBackground) {
-            baseScheme + BuiltinTheme.keyBackgroundOverlay(dark)
-        } else {
-            baseScheme
-        }
-    }
-
-    fun of(dark: Boolean, keyBackground: Boolean = true): KeyboardTheme {
-        val theme = BuiltinTheme.theme
-        val activeScheme = scheme(dark = dark, keyBackground = keyBackground)
+        val activeScheme = style.scheme(dark) + style.capText(dark)
 
         val resolved = LinkedHashMap<String, Int>()
         val allKeys = LinkedHashSet<String>().apply {

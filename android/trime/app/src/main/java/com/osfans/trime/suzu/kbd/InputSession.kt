@@ -7,6 +7,7 @@ package com.osfans.trime.suzu.kbd
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
+import com.osfans.trime.data.theme.KeyboardStyle
 import com.osfans.trime.ime.keyboard.KeyCommand
 import com.osfans.trime.ime.keyboard.Nav
 import com.osfans.trime.ime.keyboard.Pages
@@ -347,7 +348,7 @@ class InputSession(
         preferenceHistory += key
         when (key) {
             PREF_COLOR_MODE, PREF_FOLLOW_EDITOR_COLORS -> refreshHostColors()
-            PREF_KEY_BACKGROUND -> if (viewAttached) current?.let { palette.show(it, night) }
+            in KeyboardStyle.PREF_KEYS -> if (viewAttached) current?.let { palette.show(it, night) }
         }
     }
 
@@ -764,7 +765,6 @@ class InputSession(
         private const val MAX_CONTEXT_CHARS = 160
         private const val ASCII_TIPS_DURATION_MS = 1000L
         const val PREF_COLOR_MODE = "color_mode"
-        const val PREF_KEY_BACKGROUND = "key_background"
         const val PREF_FOLLOW_EDITOR_COLORS = "follow_editor_colors"
     }
 }

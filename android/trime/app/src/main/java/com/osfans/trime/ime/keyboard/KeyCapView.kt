@@ -134,6 +134,7 @@ class KeyCapView(
             val top = if (slot != null && slot > 0) -radius.toInt() - 1 else paddingTop
             val bottom = if (slot != null && slot < T9.SLOTS - 1) height + radius.toInt() + 1 else height - paddingBottom
             it.setBounds(paddingLeft, top, width - paddingRight, bottom)
+            host.imageCaps?.draw(canvas, this, it.bounds, radius)
             it.draw(canvas)
         }
         val label = spec.displayLabel(state)

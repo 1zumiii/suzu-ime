@@ -10,15 +10,18 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.preference.Preference
 import androidx.preference.PreferenceViewHolder
+import com.osfans.trime.R
 import com.osfans.trime.ui.common.FullBleed
+import com.osfans.trime.ui.main.studio.KeyboardStudioActivity
+import com.osfans.trime.util.startActivity
 
-/** 虚拟键盘页顶部的示意键盘：按当前设置画出主键盘的按键区，只做展示，不可点（见 [KeyboardPreviewView]） */
+/** 虚拟键盘页顶部的示意键盘：按当前设置画出主键盘的按键区，空格键提示进入编辑器，点按打开键盘主题编辑器 */
 class KeyboardPreviewPreference(
     context: Context,
 ) : Preference(context),
     FullBleed {
     init {
-        layoutResource = com.osfans.trime.R.layout.preference_empty_frame
+        layoutResource = R.layout.preference_empty_frame
         isSelectable = false
         isPersistent = false
     }
@@ -34,12 +37,19 @@ class KeyboardPreviewPreference(
         val wrap = LinearLayout(ctx).apply {
             val pad = (16 * d).toInt()
             setPadding(pad, (8 * d).toInt(), pad, (8 * d).toInt())
-            addView(KeyboardPreviewView(ctx), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(
+                KeyboardPreviewView(ctx).apply {
+                    spaceEntryLabel = ctx.getString(R.string.studio_preview_badge)
+                    contentDescription = ctx.getString(R.string.keyboard_theme)
+                    setOnClickListener { ctx.startActivity<KeyboardStudioActivity>() }
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
         }
         root.addView(wrap, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     companion object {
-        private val TAG_KEY = com.osfans.trime.R.id.keyboard_preview_built
+        private val TAG_KEY = R.id.keyboard_preview_built
     }
 }

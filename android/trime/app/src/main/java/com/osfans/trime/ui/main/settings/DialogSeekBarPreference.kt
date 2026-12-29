@@ -115,6 +115,12 @@ class DialogSeekBarPreference : DialogPreference {
                 persistInt(default)
                 notifyChanged()
             },
+            // 数值旁边可以直接输入；有“系统默认”这种文字档位的仍只用滑块
+            parseInput = if (systemDefaultText != null) {
+                null
+            } else {
+                { text -> Regex("\\d+").find(text)?.value?.toIntOrNull()?.let { getProgressForValue(it.coerceIn(min, max)) } }
+            },
         )
     }
 

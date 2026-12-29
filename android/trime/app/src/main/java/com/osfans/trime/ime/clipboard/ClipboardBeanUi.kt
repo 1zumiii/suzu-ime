@@ -9,6 +9,7 @@ import android.content.Context
 import android.text.TextUtils
 import android.view.View
 import com.osfans.trime.R
+import com.osfans.trime.data.theme.KeyboardStyle
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.ime.keyboard.GestureFrame
@@ -43,7 +44,7 @@ class ClipboardBeanUi(
             typeface = theme.fonts.key
             setPaddingDp(8, 4, 8, 4)
             ellipsize = TextUtils.TruncateAt.END
-            setTextColor(scope.colors.keyTextColor)
+            setTextColor(scope.color(KeyboardStyle.CAP_TEXT))
         }
 
     val pin =
@@ -81,7 +82,7 @@ class ClipboardBeanUi(
                     "key_back_color",
                     "key_border_color",
                     dp(theme.style.keyBorder),
-                    dp(theme.style.roundCorner),
+                    dp(KeyboardStyle.cornerDp),
                 )
             add(layout, lParams(matchParent, matchParent))
             layoutParams = lParams(matchParent, wrapContent)
@@ -97,14 +98,14 @@ class ClipboardBeanUi(
 
     /** Restyles the row after a scheme switch. */
     fun refreshColors() {
-        textView.setTextColor(scope.colors.keyTextColor)
+        textView.setTextColor(scope.color(KeyboardStyle.CAP_TEXT))
         pin.drawable?.setTint(scope.colors.keySymbolColor)
         root.background =
             scope.decorDrawable(
                 "key_back_color",
                 "key_border_color",
                 ctx.dp(theme.style.keyBorder),
-                ctx.dp(theme.style.roundCorner),
+                ctx.dp(KeyboardStyle.cornerDp),
             )
     }
 }

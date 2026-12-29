@@ -6,6 +6,7 @@
 package com.osfans.trime.ime.symbol
 
 import android.content.Context
+import com.osfans.trime.data.theme.KeyboardStyle
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.ime.core.AutoScaleTextView
@@ -51,8 +52,10 @@ class PanelItemUi(
         gravity = gravityCenter
         scaleMode = AutoScaleTextView.Mode.Proportional   // 文字比格子宽时整体缩小
         setPaddingDp(4, 2, 4, 2)
-        setTextColor(scope.colors.keyTextColor)
+        setTextColor(labelColor())
     }
+
+    private fun labelColor() = if (flat) scope.colors.keyTextColor else scope.color(KeyboardStyle.CAP_TEXT)
 
     private fun keyBackground() = if (flat) {
         null
@@ -61,7 +64,7 @@ class PanelItemUi(
             "key_back_color",
             "key_border_color",
             ctx.dp(theme.style.keyBorder),
-            ctx.dp(theme.style.roundCorner),
+            ctx.dp(KeyboardStyle.cornerDp),
         )
     }
 
@@ -77,7 +80,7 @@ class PanelItemUi(
 
     /** Restyles the item after a scheme switch. */
     fun refreshColors() {
-        mainText.setTextColor(scope.colors.keyTextColor)
+        mainText.setTextColor(labelColor())
         content.background = keyBackground()
     }
 }

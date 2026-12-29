@@ -13,6 +13,8 @@ import com.osfans.trime.R
 import com.osfans.trime.suzu.kbd.android.AppColorRules
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.prefs.PreferenceDelegateFragment
+import com.osfans.trime.ui.main.studio.KeyboardStudioActivity
+import com.osfans.trime.util.startActivity
 
 class KeyboardSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInstance().keyboard) {
     private val rules by lazy { AppColorRules(requireContext().applicationContext) }
@@ -59,7 +61,20 @@ class KeyboardSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
     override fun onPreferenceUiCreated(screen: PreferenceScreen) {
         val mode = AppPrefs.defaultInstance().advanced.preferenceDelegatesUi.first { it.key == AppPrefs.Advanced.UI_MODE }
         screen.findPreference<Preference>(AppPrefs.Keyboard.COLOR_MODE)?.parent?.addPreference(
-            mode.createUi(screen.context).apply { order = -1 },
+            mode.createUi(screen.context).apply { order = -2 },
+        )
+        screen.findPreference<Preference>(AppPrefs.Keyboard.COLOR_MODE)?.parent?.addPreference(
+            Preference(screen.context).apply {
+                setTitle(R.string.keyboard_theme)
+                setSummary(R.string.keyboard_theme_summary)
+                isIconSpaceReserved = false
+                isPersistent = false
+                order = -1
+                setOnPreferenceClickListener {
+                    context.startActivity<KeyboardStudioActivity>()
+                    true
+                }
+            },
         )
         screen.findPreference<Preference>(AppPrefs.Keyboard.FOLLOW_EDITOR_COLORS)?.let { follow ->
             fixedApps = Preference(screen.context).apply {

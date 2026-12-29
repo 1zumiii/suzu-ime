@@ -42,6 +42,7 @@ import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.daemon.launchOnReady
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.BuiltinTheme
+import com.osfans.trime.data.theme.KeyboardStyle
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.ime.keyboard.InputFeedbackManager
@@ -53,7 +54,6 @@ import com.osfans.trime.suzu.SuzuFeatures
 import com.osfans.trime.suzu.SuzuFix
 import com.osfans.trime.suzu.ai.AiBackends
 import com.osfans.trime.suzu.kbd.Clock
-import com.osfans.trime.suzu.kbd.BuiltinThemes
 import com.osfans.trime.suzu.kbd.ThemeSelector
 import com.osfans.trime.suzu.kbd.EditorSpec
 import com.osfans.trime.suzu.kbd.EffectLog
@@ -421,8 +421,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         val adaptive = fixed == null && pkg.isNotBlank() && followHostColors(prefs)
         val night = resources.configuration.isNightMode()
         val host = if (adaptive) hostColorCache.get(pkg, night) else null
-        val dark = fixed ?: ThemeSelector.isDark(mode, night, host)
-        val scheme = BuiltinThemes.scheme(dark, prefs.keyboard.keyBackground.getValue())
+        val style = KeyboardStyle.from(prefs.keyboard)
+        val dark = style.forcedDark ?: fixed ?: ThemeSelector.isDark(mode, night, host)
+        val scheme = style.scheme(dark)
         val colors = ThemeScope(BuiltinTheme.theme).apply { updateScheme(scheme) }.colors
         return InlineSuggestions.createRequest(this, colors, adaptive || fixed != null)
     }

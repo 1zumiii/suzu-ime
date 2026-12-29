@@ -8,6 +8,8 @@ import android.content.Context
 import android.graphics.Rect
 import android.view.KeyEvent
 import com.osfans.trime.data.prefs.AppPrefs
+import com.osfans.trime.data.theme.ImageCaps
+import com.osfans.trime.data.theme.KeyboardStyle
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.ime.keyboard.InputFeedbackManager
 import com.osfans.trime.ime.keyboard.KeyCommand
@@ -31,6 +33,7 @@ class ControllerKeyHost(
 ) : KeyHost {
     private val keyLooks = KeyboardKeyLooks()
     override val palette get() = keyLooks
+    override var imageCaps: ImageCaps? = null
 
     private var showHints: Boolean = !prefs.keyboard.hideKeyHint.getValue()
     private var showSymbols: Boolean = !prefs.keyboard.hideKeySymbol.getValue()
@@ -77,7 +80,7 @@ class ControllerKeyHost(
     private fun buildMetrics(): KeyMetrics {
         val style = theme.style
         return KeyMetrics(
-            roundCorner = style.roundCorner,
+            roundCorner = KeyboardStyle.cornerDp,
             textSp = style.keyTextSize,
             longTextSp = style.keyLongTextSize.takeIf { it > 0 } ?: style.keyTextSize,
             cornerSp = style.symbolTextSize.takeIf { it > 0 } ?: style.keyTextSize,

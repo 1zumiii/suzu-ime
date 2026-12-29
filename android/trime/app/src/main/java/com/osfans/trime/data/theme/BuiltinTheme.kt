@@ -142,12 +142,13 @@ object BuiltinTheme {
     )
 
     /**
-     * 打开“按键背景”时叠加在配色上的按键底色：字母键一种颜色，功能键稍深。
-     * 关闭时两套配色的按键底色都是透明的。
+     * 叠加在配色上的按键底色：字母键一种颜色，功能键稍深。两套配色本身的按键底色都是透明的。
      */
-    fun keyBackgroundOverlay(dark: Boolean): ColorScheme {
-        val key = if (dark) "#FF3A3B3F" else "#FFFFFFFF"
-        val functional = if (dark) "#FF2B2C30" else "#FFCDD1D8"
+    fun keyBackgroundOverlay(
+        dark: Boolean,
+        key: String = if (dark) "#FF3A3B3F" else "#FFFFFFFF",
+        functional: String = if (dark) "#FF2B2C30" else "#FFCDD1D8",
+    ): ColorScheme {
         return mapOf(
             "key_back_color" to key,
             "bh1" to key, "bh2" to key, "bh3" to key, "bh4" to key, "baoe" to key, "bkg" to key,

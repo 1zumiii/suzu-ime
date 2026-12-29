@@ -59,6 +59,7 @@ class AppPrefs(
 
         fun initDefault(sharedPreferences: SharedPreferences): AppPrefs {
             val instance = AppPrefs(sharedPreferences)
+            instance.keyboard.migrateKeyBackground()
             defaultInstance = instance
             sharedPreferences.registerOnSharedPreferenceChangeListener(
                 defaultInstance().onSharedPreferenceChangeListener,
@@ -115,7 +116,26 @@ class AppPrefs(
             const val HIDE_KEY_HINT = "hide_key_hint"
             const val COLOR_MODE = "color_mode"
             const val FOLLOW_EDITOR_COLORS = "follow_editor_colors"
-            const val KEY_BACKGROUND = "key_background"
+            /** 旧的“按键背景”开关，已并入按键不透明度，只用来读旧设置和旧备份 */
+            const val LEGACY_KEY_BACKGROUND = "key_background"
+            const val BACKGROUND_MODE = "keyboard_background_mode"
+            const val BACKGROUND_COLOR = "keyboard_background_color"
+            const val BACKGROUND_IMAGE = "keyboard_background_image"
+            const val BACKGROUND_DIM = "keyboard_background_dim"
+            const val BACKGROUND_BLUR = "keyboard_background_blur"
+            const val KEY_CORNER = "key_corner_radius"
+            const val KEY_OPACITY = "key_opacity"
+            const val KEY_COLOR = "key_color"
+            const val FUNCTIONAL_KEY_COLOR = "functional_key_color"
+            const val CANDIDATE_COLOR = "candidate_bar_color"
+            const val CANDIDATE_OPACITY = "candidate_bar_opacity"
+            const val BACKGROUND_DIM_COLOR = "keyboard_background_dim_color"
+            const val MASK_OPACITY = "keyboard_mask_key_opacity"
+            const val KEY_TEXT_COLOR = "key_text_color"
+            const val FUNCTIONAL_TEXT_COLOR = "functional_key_text_color"
+            const val CANDIDATE_TEXT_COLOR = "candidate_text_color"
+            const val KEY_MASK = "keyboard_background_key_mask"
+            const val GAP_COLOR = "keyboard_background_gap_color"
             const val KEYBOARD_HEIGHT = "keyboard_height"
             const val KEY_VERTICAL_GAP = "key_vertical_gap"
 
@@ -186,8 +206,61 @@ class AppPrefs(
             summaryOn = { followEditorColorsBlocker() ?: R.string.follow_editor_colors_summary },
         )
 
-        /** 按键画圆角背景。默认画（GBoard 风格），关闭后是无键帽的样式 */
-        val keyBackground = switch(R.string.key_background, KEY_BACKGROUND, true)
+        // 键盘主题：都在键盘主题编辑器里改，设置页不单列。取值范围见 KeyboardStyle
+        enum class BackgroundMode { DEFAULT, COLOR, IMAGE }
+
+        val backgroundMode = enum(BACKGROUND_MODE, BackgroundMode.DEFAULT).apply { register() }
+
+        /** 颜色写作 #RRGGBB */
+        val backgroundColor = string(BACKGROUND_COLOR, "#D9E3F0")
+
+        /** 背景图的标记，没选过图时为空，见 KeyboardImage */
+        val backgroundImage = string(BACKGROUND_IMAGE, "")
+        val backgroundDim = int(BACKGROUND_DIM, 20)
+        val backgroundBlur = int(BACKGROUND_BLUR, 0)
+
+        val keyCorner = int(KEY_CORNER, 6)
+
+        /** 按键底色的不透明度，0 是无键帽的样式 */
+        val keyOpacity = int(KEY_OPACITY, 100)
+
+        /** 按键底色，空的用内置颜色 */
+        val keyColor = string(KEY_COLOR, "")
+
+        /** 功能键底色，空的跟随字母键自动加深或用内置颜色 */
+        val functionalKeyColor = string(FUNCTIONAL_KEY_COLOR, "")
+
+        /** 候选栏底色，空的沿用内置或透明 */
+        val candidateColor = string(CANDIDATE_COLOR, "")
+
+        /** 候选栏底色的不透明度，-1 是没设过：内置背景不透明，自定义背景全透明 */
+        val candidateOpacity = int(CANDIDATE_OPACITY, -1)
+
+        /** 遮罩的颜色，空的按图片深浅自动取黑或白 */
+        val backgroundDimColor = string(BACKGROUND_DIM_COLOR, "")
+
+        /** 图片只在按键上时按键底色的不透明度，和平时的 [keyOpacity] 分开记 */
+        val maskOpacity = int(MASK_OPACITY, 0)
+
+        /** 文字颜色，空的按底色深浅自动取；功能键空的跟随字母键 */
+        val keyTextColor = string(KEY_TEXT_COLOR, "")
+        val functionalTextColor = string(FUNCTIONAL_TEXT_COLOR, "")
+        val candidateTextColor = string(CANDIDATE_TEXT_COLOR, "")
+
+        /** 背景图只透过按键显示 */
+        val keyMask = bool(KEY_MASK, false)
+
+        /** 图片只在按键上时按键之间的底色，空的用内置颜色 */
+        val gapColor = string(GAP_COLOR, "")
+
+        internal fun migrateKeyBackground() {
+            if (!sharedPreferences.contains(LEGACY_KEY_BACKGROUND)) return
+            val off = runCatching { !sharedPreferences.getBoolean(LEGACY_KEY_BACKGROUND, true) }.getOrDefault(false)
+            sharedPreferences.edit {
+                if (off && !sharedPreferences.contains(KEY_OPACITY)) putInt(KEY_OPACITY, 0)
+                remove(LEGACY_KEY_BACKGROUND)
+            }
+        }
 
         /** 竖屏时键盘区的高度，单位 dp。横屏用主题里的固定高度 */
         val keyboardHeight = int(R.string.keyboard_height, KEYBOARD_HEIGHT, 245, 180, 320, "dp", step = 5)

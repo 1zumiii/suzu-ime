@@ -64,6 +64,8 @@ internal object SettingsBackup {
         }
         // An imported launcher preference must not hide the new installation.
         remove(AppPrefs.Advanced.SHOW_APP_ICON)
+        // 背景图不进备份，它的标记也不带
+        remove(AppPrefs.Keyboard.BACKGROUND_IMAGE)
         put(AppUpdater.PREF_AUTO_CHECK, Setting(true))
         put(SuzuFeatures.AI_MASTER, Setting(true))
         SuzuFeatures.Feature.entries.forEach { put(it.key, Setting(true)) }
@@ -146,6 +148,9 @@ internal object SettingsBackup {
         val rules = settings(prefs)
         // 单个值不合法（如跨版本改了取值范围）只跳过这一项，和 apply() 一致，不让整份备份作废
         fun readPrefs(o: JsonObject?) = o.orEmpty().mapNotNull { (key, value) ->
+            if (key == AppPrefs.Keyboard.LEGACY_KEY_BACKGROUND && AppPrefs.Keyboard.KEY_OPACITY !in o.orEmpty()) {
+                return@mapNotNull opacityOfLegacy((value as? JsonPrimitive)?.booleanOrNull)
+            }
             val rule = rules[key] ?: return@mapNotNull null
             val read = (value as? JsonPrimitive)?.let { rule.read(it) } ?: return@mapNotNull null
             key to read
@@ -196,7 +201,9 @@ internal object SettingsBackup {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
         val editor = prefs.edit()
         val rules = settings(prefs)
-        for ((key, raw) in values) {
+        val legacy = values[AppPrefs.Keyboard.LEGACY_KEY_BACKGROUND]
+            ?.takeIf { AppPrefs.Keyboard.KEY_OPACITY !in values }?.let { opacityOfLegacy(it as? Boolean) }
+        for ((key, raw) in values + listOfNotNull(legacy)) {
             if (!replace && prefs.contains(key)) continue
             val rule = rules[key] ?: continue
             val value = raw.toPrimitive()?.let { rule.read(it) } ?: continue
@@ -212,6 +219,10 @@ internal object SettingsBackup {
         runCatching { SuzuFeatures.migrateLegacy(prefs) }
         return true
     }
+
+    /** 旧的“按键背景”开关换成按键不透明度 */
+    private fun opacityOfLegacy(shown: Boolean?): Pair<String, Int>? =
+        shown?.let { AppPrefs.Keyboard.KEY_OPACITY to if (it) 100 else 0 }
 
     private fun Any.toPrimitive(): JsonPrimitive? = when (this) {
         is Boolean -> JsonPrimitive(this)
