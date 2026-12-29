@@ -102,6 +102,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     TextMetrics comment_m;
     float mark_w = 0.0f;
     float mark_side = 0.0f;
+    TextMetrics mark_m;       // 自定义标志按文字排
     float mark_lead = 0.0f;
     float mark_gap = 0.0f;
     float inner_w = 0.0f;
@@ -153,7 +154,9 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
         r.mark_w = static_cast<float>(cnt) * bm.side +
                    (cnt > 1 ? static_cast<float>(cnt - 1) * bm.gap : 0.0f);
       } else {
-        r.mark_w = std::max(bm.side, measure(r.marks, TextRole::kComment, comment_px, comment_weight).width);
+        r.mark_m = measure(r.marks, TextRole::kComment, comment_px * ap.custom_mark_scale, comment_weight);
+        r.mark_w = std::max(bm.side, r.mark_m.width);
+        if (!ap.item_height_fixed) r.total_h = std::max(r.total_h, r.mark_m.height);
       }
     }
     r.inner_w = r.label_m.width + label_gap + r.text_m.width +
@@ -665,14 +668,15 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
           tx += r.mark_side + r.mark_gap;
         }
       } else {
+        const float mark_y = align(r.mark_m) - snap(ap.badge_offset_y * s);   // 与候选文字同一条基线
         DrawCommand mcmd{};
         mcmd.kind = DrawOpKind::kDrawMarker;
         mcmd.layer = RenderLayer::kContent;
         mcmd.blend = l_content.blend;
         mcmd.opacity = l_content.opacity;
         mcmd.marker_kind = MarkerKind::kCustom;
-        mcmd.rect = RectF{std::round(tx), my, std::round(tx + r.mark_w), my + r.mark_side};
-        mcmd.font_size_px = comment_px;
+        mcmd.rect = RectF{std::round(tx), mark_y, std::round(tx + r.mark_w), mark_y + r.mark_m.height};
+        mcmd.font_size_px = comment_px * ap.custom_mark_scale;
         mcmd.selected = r.selected;
         mcmd.font_weight = comment_weight;
         mcmd.color = r.selected ? ap.palette.hl_marker.value_or(sel_text_color) : ap.palette.marker;

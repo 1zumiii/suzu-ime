@@ -35,8 +35,10 @@ namespace suzu::win::tip {
 // 输出 DisplayList，本类仅作为 Direct2D / DirectWrite 薄绘制后端。
 class CandidateRenderer {
  public:
-  CandidateRenderer(const std::wstring& dir, const std::shared_ptr<CandidateSkin::Cache>& cache)
-      : user_dir_(dir), shared_(cache), skin_(cache), anim_epoch_(cache->epoch) {}
+  // prefs 是设置程序写的 state\input_prefs.json，候选窗大小从这里读；为空时总是 100%
+  CandidateRenderer(const std::wstring& dir, const std::shared_ptr<CandidateSkin::Cache>& cache,
+                    const std::wstring& prefs = {})
+      : user_dir_(dir), prefs_path_(prefs), shared_(cache), skin_(cache), anim_epoch_(cache->epoch) {}
   void Preload() {
     ReloadAppearanceIfNeeded();
     RefreshDarkMode();
@@ -103,6 +105,7 @@ class CandidateRenderer {
   bool EnsureCreated();
   bool EnsureTextFormat(UINT dpi);
   void ReloadAppearanceIfNeeded();
+  void ReloadWindowScale();
   void ReleaseTextCache();
 
   // 场景主题：底板、选中框、描边和阴影由 core/render 的场景渲染画成位图垫在最下面，
@@ -180,6 +183,7 @@ class CandidateRenderer {
   static constexpr UINT kMsgSkinReady = WM_APP + 1;
 
   const std::wstring user_dir_;
+  const std::wstring prefs_path_;
   render::Surface* surface_ = nullptr;
   uint32_t request_ = 0;
   UINT dpi_ = 96;
@@ -193,6 +197,7 @@ class CandidateRenderer {
   ID2D1DCRenderTarget* rt_ = nullptr;
   IDWriteTextFormat* format_ = nullptr;
   UINT format_dpi_ = 0;
+  float format_zoom_ = 0.0f;
   float format_font_size_ = 0.0f;
   int format_font_weight_ = 0;
   std::wstring format_family_;
@@ -217,7 +222,9 @@ class CandidateRenderer {
   int margin_bottom_ = 0;
   int sys_shadow_ = 0;
   render::Reach reach_{};
-  float scale_ = 1.0f;
+  float scale_ = 1.0f;         // 屏幕缩放乘 zoom_
+  float zoom_ = 1.0f;          // 这台电脑上候选窗显示成原本大小的多少倍，预览总是 1
+  FILETIME prefs_mtime_{};
   AppearanceConfig appearance_{};
   FILETIME appearance_mtime_{};
   bool appearance_loaded_ = false;

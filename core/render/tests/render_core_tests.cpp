@@ -419,6 +419,31 @@ void TestHorizontalEmojiBaselineAndWrapAndMarkers() {
   CHECK(std::fabs(base_plain - base_emoji) <= 1.0f);
   CHECK(saw_combo_dim && saw_nested && saw_ai_badge);
 
+  // 自定义标志按文字画：字号随倍数走，与候选文字同一条基线，宽度算进格子
+  {
+    CandidateSnapshot one;
+    one.candidates.push_back(CandidateItem{"1", "Plain", "AI"});
+    Appearance custom = ap;
+    custom.show_preedit = false;
+    custom.custom_marks = {"AI"};
+    float size[2]{}, panel[2]{};
+    for (int k = 0; k < 2; ++k) {
+      custom.custom_mark_scale = k == 0 ? 1.0f : 1.5f;
+      const DisplayList& d = session.Build(one, custom, 1.0f, measurer);
+      panel[k] = static_cast<float>(d.panel_w);
+      float text_top = -1.0f;
+      for (const DrawCommand& c : d.commands) {
+        CHECK(c.kind != DrawOpKind::kDrawText || c.text_role != TextRole::kComment);
+        if (c.kind == DrawOpKind::kDrawText && c.text_role == TextRole::kCandidate) text_top = c.rect.top;
+        if (c.kind != DrawOpKind::kDrawMarker) continue;
+        CHECK(c.marker_kind == MarkerKind::kCustom && d.TextOf(c) == "AI");
+        CHECK(std::fabs(c.rect.top - text_top) < 0.01f);   // 假字体的行高和基线都一样，顶边也就一样
+        size[k] = c.font_size_px;
+      }
+    }
+    CHECK(size[0] > 0.0f && std::fabs(size[1] - size[0] * 1.5f) < 0.01f && panel[1] >= panel[0]);
+  }
+
   // 横排 max_width 自动换行
   Appearance wrap_ap = ap;
   wrap_ap.show_preedit = false;

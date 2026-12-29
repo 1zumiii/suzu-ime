@@ -1,4 +1,5 @@
 #include "candidate_renderer.h"
+#include "english_state.h"
 
 // 候选窗的外观读取、窗口范围（阴影、装饰、挂件）和装饰动画。绘制见 candidate_renderer.cpp。
 
@@ -19,7 +20,40 @@ constexpr DWORD kMaxAppearanceBytes = 256 * 1024;
 // 面板四周的阴影宽度（96 DPI 像素）。窗口比面板大这么一圈，阴影画在这一圈里。
 constexpr float kShadowSize = 8.0f;
 
+bool ReadText(const std::wstring& path, DWORD size, std::string& text) {
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_READ,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return false;
+  text.assign(size, '\0');
+  DWORD total = 0;
+  while (total < size) {
+    DWORD got = 0;
+    if (!ReadFile(f, &text[total], size - total, &got, nullptr) || got == 0) break;
+    total += got;
+  }
+  CloseHandle(f);
+  text.resize(total);
+  return true;
+}
+
 }  // namespace
+
+void CandidateRenderer::ReloadWindowScale() {
+  if (prefs_path_.empty()) return;
+  WIN32_FILE_ATTRIBUTE_DATA attr{};
+  if (!GetFileAttributesExW(prefs_path_.c_str(), GetFileExInfoStandard, &attr)) {
+    zoom_ = 1.0f;
+    prefs_mtime_ = {};
+    return;
+  }
+  if (CompareFileTime(&attr.ftLastWriteTime, &prefs_mtime_) == 0) return;
+  std::string json;
+  if (attr.nFileSizeHigh != 0 || attr.nFileSizeLow > kMaxAppearanceBytes ||
+      !ReadText(prefs_path_, attr.nFileSizeLow, json)) return;
+  zoom_ = server::ParseWindowScale(json);
+  prefs_mtime_ = attr.ftLastWriteTime;
+}
 
 void CandidateRenderer::ReloadAppearanceIfNeeded() {
   const ULONGLONG now = GetTickCount64();
@@ -29,6 +63,7 @@ void CandidateRenderer::ReloadAppearanceIfNeeded() {
     return;
   }
   last_appearance_check_ms_ = now;
+  ReloadWindowScale();
 
   const std::wstring path = user_dir_ + L"\\suzu_appearance.json";
 
@@ -50,23 +85,8 @@ void CandidateRenderer::ReloadAppearanceIfNeeded() {
     return;
   }
 
-  HANDLE f = CreateFileW(path.c_str(), GENERIC_READ,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (f == INVALID_HANDLE_VALUE) {
-    return;
-  }
-  std::string json(attr.nFileSizeLow, '\0');
-  DWORD total = 0;
-  while (total < attr.nFileSizeLow) {
-    DWORD got = 0;
-    if (!ReadFile(f, &json[total], attr.nFileSizeLow - total, &got, nullptr) || got == 0) {
-      break;
-    }
-    total += got;
-  }
-  CloseHandle(f);
-  json.resize(total);
+  std::string json;
+  if (!ReadText(path, attr.nFileSizeLow, json)) return;
 
   // 读到写了一半的文件时解析失败，保留原来的外观，下次再读
   AppearanceConfig cfg{};

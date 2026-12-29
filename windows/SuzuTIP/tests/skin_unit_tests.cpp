@@ -438,6 +438,11 @@ void TestBadgeLayout() {
   const BadgeMetrics left = BadgeLayout(em, ratio, row_top, line_h, 1.5f, 1, -8, -4, 4);
   EXPECT(Near(left.lead, -6));
   EXPECT(Near(left.top, base.top + 6));
+  // 缩小候选窗时，标记在屏幕上不小于 10；本来就更小的、放大的都不动
+  const auto shown = [&](float zoom, float scale) { return BadgeScaleAt(zoom, em, ratio, scale) * em * ratio * zoom; };
+  EXPECT(BadgeScaleAt(1, em, ratio, 1) == 1 && BadgeScaleAt(1.5f, em, ratio, 0.5f) == 0.5f);
+  EXPECT(Near(shown(0.7f, 1), 10) && Near(shown(0.7f, 0.5f), em * ratio * 0.5f));
+  EXPECT(Near(shown(0.9f, 1), em * ratio * 0.9f));
 }
 
 void TestAnimationFrames() {

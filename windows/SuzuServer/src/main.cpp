@@ -881,6 +881,8 @@ int RunServerMain(int argc, wchar_t** argv) {
                              const auto* to = static_cast<CoreEvents*>(data);
                              if (type == SUZU_EVENT_DEPLOY_FAILED)
                                to->tray->NotifyLoadFailure();
+                             else if (type == SUZU_EVENT_DEPLOY_SUCCEEDED)
+                               to->bridge->NoteDeployed();
                              else if (type == SUZU_EVENT_CANDIDATES_STALE && detail != nullptr)
                                to->bridge->NoteCandidatesStale(std::atoi(detail));
                            }, &core_events);
@@ -1084,7 +1086,7 @@ int RunServerMain(int argc, wchar_t** argv) {
   PipeServer render_server(16);
   render_server.SetAllowSandboxedClients(true);
   std::thread render_thread([&]() {
-    RunRenderService(render_server, input_pipe_name, dirs.rime);
+    RunRenderService(render_server, input_pipe_name, dirs.rime, dirs.state + L"\\input_prefs.json");
   });
 
   const TransportStatus input_status = input_server.Run(

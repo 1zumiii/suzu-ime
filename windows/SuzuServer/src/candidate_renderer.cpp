@@ -1,4 +1,5 @@
 #include "candidate_renderer.h"
+#include "custom_marks.h"
 #include "candidate_window_helpers.h"
 
 #include <d2d1.h>
@@ -282,7 +283,7 @@ bool CandidateRenderer::EnsureTextFormat(UINT dpi) {
   if (family.empty()) family = bundled_fonts_ != nullptr ? kBundledFamily : kFontFamily;
   IDWriteFontCollection* collection = family == kBundledFamily ? bundled_fonts_ : nullptr;
   const int weight = std::clamp(appearance_.font_weight, 100, 900);
-  if (format_ != nullptr && format_dpi_ == dpi &&
+  if (format_ != nullptr && format_dpi_ == dpi && format_zoom_ == zoom_ &&
       format_font_size_ == desired_font && format_family_ == family &&
       format_font_weight_ == weight) {
     return true;
@@ -290,7 +291,7 @@ bool CandidateRenderer::EnsureTextFormat(UINT dpi) {
   SafeRelease(format_);
   ref_line_valid_ = false;
   ref_format_ = nullptr;
-  scale_ = static_cast<float>(dpi) / 96.0f;
+  scale_ = static_cast<float>(dpi) / 96.0f * zoom_;
   if (FAILED(dwrite_->CreateTextFormat(
           family.c_str(), collection, static_cast<DWRITE_FONT_WEIGHT>(weight),
           DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
@@ -300,6 +301,7 @@ bool CandidateRenderer::EnsureTextFormat(UINT dpi) {
   }
   format_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
   format_dpi_ = dpi;
+  format_zoom_ = zoom_;
   format_font_size_ = desired_font;
   format_font_weight_ = weight;
   format_family_ = family;
@@ -508,6 +510,10 @@ void CandidateRenderer::Update(const protocol::SnapshotResponse& snapshot) {
   suzu::render::Appearance render_ap =
       ToRenderAppearance(appearance_, pal, scale_, work_width_, scene_ != nullptr, SceneUsesOwnColors());
   ApplyScene(render_ap);
+  render_ap.custom_marks = CustomMarks::Read();
+  const float comment_size = render_ap.comment_font_size > 0.0f ? render_ap.comment_font_size : render_ap.font_size * 0.75f;
+  render_ap.custom_mark_scale = skin::BadgeScaleAt(zoom_, comment_size, kMarkerSide, render_ap.badge_scale);
+  render_ap.badge_scale = skin::BadgeScaleAt(zoom_, render_ap.font_size, kMarkerSide, render_ap.badge_scale);
   LiftPager(render_ap);
   palette_ = render_ap.palette;
 
@@ -1404,6 +1410,7 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
   surface_ = nullptr;
   request_ = 0;
   dpi_ = dpi >= 72 ? dpi : 96;
+  zoom_ = 1.0f;
   work_width_ = 0;
   toast_mode_ = false;
   published_ = visible_ = false;

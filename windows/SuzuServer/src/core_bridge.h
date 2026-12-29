@@ -60,6 +60,9 @@ class CoreBridge {
   protocol::ErrorCode Command(const protocol::CommandRequest& req,
                               protocol::SnapshotResponse& out_snap);
 
+  // 方案重新部署过，下一次按键前重读从方案里取的东西。可在任意线程调用。
+  void NoteDeployed() noexcept { marks_stale_ = true; }
+
   // 核心通知候选可以补排（SUZU_EVENT_CANDIDATES_STALE 的令牌），可在任意线程调用。
   // 留到 TIP 来问时用（Command 收到 arg 为 0 的 SUZU_CMD_REFRESH）。
   void NoteCandidatesStale(int32_t token) noexcept { stale_token_ = token; }
@@ -213,6 +216,9 @@ class CoreBridge {
   FocusHint focus_hint_;
   EnglishIdle english_idle_;
   bool english_ascii_ = false;
+  // 从方案重读自定义的 AI 标记文字，交给候选窗
+  void LoadCustomMarks();
+  std::atomic<bool> marks_stale_{false};
   static uint64_t TickNow() noexcept;
   uint64_t (*clock_)() = &TickNow;  // 睡眠的时间也算在内
   std::atomic<uint64_t> english_due_{0};

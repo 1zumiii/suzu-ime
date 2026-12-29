@@ -226,6 +226,7 @@ struct Appearance {
 
   // 自定义 AI 标志（与 Rime llm_rerank/badge 对应）
   std::vector<std::string> custom_marks;
+  float custom_mark_scale = 1.0f;   // 自定义标志按文字画，字号是注释字号的多少倍
 
   // ---- 平台排版口径。默认值即 Windows 的规则，Mac 候选窗用它们保持原来的样子 ----
   std::string label_suffix = ".";

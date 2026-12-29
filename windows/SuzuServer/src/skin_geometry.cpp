@@ -124,6 +124,13 @@ BadgeMetrics BadgeLayout(float em, float side_ratio, float row_top, float line_h
   return BadgeMetrics{m.side, m.gap, m.top, m.lead};
 }
 
+float BadgeScaleAt(float zoom, float font_size, float side_ratio, float badge_scale) noexcept {
+  constexpr float kLeastShown = 10.0f;
+  const float side = font_size * side_ratio * badge_scale;
+  if (!(zoom > 0.0f) || !(side > 0.0f)) return badge_scale;
+  return badge_scale * std::max(1.0f, std::min(side, kLeastShown) / (side * zoom));
+}
+
 size_t AnimationFrameAt(const std::vector<double>& delays, double elapsed_s,
                         double& next_s) noexcept {
   return ::suzu::render::ComputeAnimationFrameAt(delays, elapsed_s, next_s);

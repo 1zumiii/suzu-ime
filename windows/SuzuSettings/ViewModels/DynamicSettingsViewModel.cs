@@ -55,7 +55,7 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     public IReadOnlyList<ShortcutRefGroup> ReferenceGroups { get; init; } = Array.Empty<ShortcutRefGroup>();
     public bool HasReference => ReferenceGroups.Count > 0;
 
-    /// <summary>“英文状态”一组，只在“输入功能”页有。</summary>
+    /// <summary>候选窗大小和“英文状态”一组，只在“输入功能”页有。</summary>
     public InputPrefs? English { get; init; }
     public bool HasEnglish => English != null;
     public bool ShowAiHeader => !SafeOnly;

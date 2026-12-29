@@ -9,8 +9,10 @@ add_library(suzu_renderer STATIC
   src/scene_library.cpp
   src/skin_geometry.cpp
   src/render_service.cpp
+  ../../input-core/src/util/json_lite.cpp
 )
 target_compile_features(suzu_renderer PUBLIC cxx_std_17)
+target_include_directories(suzu_renderer PRIVATE ../../input-core/src)
 target_link_libraries(suzu_renderer PUBLIC suzu_win_pipe suzu_win_skin suzu_render_core d2d1 dwrite ole32 user32 gdi32)
 if(MSVC)
   target_compile_options(suzu_renderer PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
@@ -36,7 +38,6 @@ add_executable(SuzuServer WIN32
   src/update_check.cpp
   src/main.cpp
   src/SuzuServer.rc
-  ../../input-core/src/util/json_lite.cpp
   # 进程代码页设为 UTF-8：核心用窄字符路径，英文系统上的中文用户目录否则打不开
   ../../input-core/cmake/utf8_codepage.manifest
 )

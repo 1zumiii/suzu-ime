@@ -2,6 +2,7 @@
 
 #include "appearance_store.h"
 #include "chord_rule.h"
+#include "custom_marks.h"
 #include "logic/switch_key.h"
 #include "server_log.h"
 
@@ -245,7 +246,28 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
                info.core_version ? info.core_version : "-",
                info.git_commit ? info.git_commit : "-",
                info.has_ai ? 1 : 0);
+  LoadCustomMarks();
   return true;
+}
+
+void CoreBridge::LoadCustomMarks() {
+  marks_stale_ = false;
+  std::vector<std::string> marks;
+  for (const char* key : {"llm_rerank/badge", "llm_rerank/badge2"}) {
+    char* raw = nullptr;
+    if (mgmt_api_.config_get_json == nullptr || mgmt_api_.string_free == nullptr ||
+        mgmt_api_.config_get_json(core_, "rime_ice.schema", key, &raw) != SUZU_OK || raw == nullptr) {
+      continue;
+    }
+    std::vector<std::pair<std::string, suzu::input::json::Value>> fields;
+    std::string error;
+    if (suzu::input::json::parse_flat_object(std::string("{\"mark\":") + raw + "}", &fields, &error) &&
+        fields.size() == 1 && !fields[0].second.str.empty() && !CustomMarks::BuiltIn(fields[0].second.str)) {
+      marks.push_back(fields[0].second.str);
+    }
+    mgmt_api_.string_free(raw);
+  }
+  CustomMarks::Set(std::move(marks));
 }
 
 void CoreBridge::Shutdown() {
@@ -499,6 +521,7 @@ protocol::ErrorCode CoreBridge::ProcessKey(
     return protocol::ErrorCode::kSessionNotFound;
   }
   last_active_session_id_ = req.session_id;
+  if (marks_stale_) LoadCustomMarks();
   RevertEnglishIfIdle();  // 先切回中文，再处理这个键
   english_idle_.KeyAt(clock_());
   ApplyHostEdit(it->second, req.host_edit);

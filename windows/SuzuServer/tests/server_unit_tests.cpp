@@ -78,6 +78,9 @@ void TestEnglishState() {
     const EnglishPrefs off = ParseEnglishPrefs(bad);
     Check(!off.focus_hint && !off.idle_revert, "bad prefs are off");
   }
+  Check(ParseWindowScale("{\"englishFocusHint\":true,\"windowScale\":0.85}") == 0.85f, "window scale read");
+  Check(ParseWindowScale("{\"windowScale\":9}") == 1.5f && ParseWindowScale("{\"windowScale\":0}") == 0.7f, "window scale kept in range");
+  for (const char* bad : {"", "{", "{}", "{\"windowScale\":true}"}) Check(ParseWindowScale(bad) == 1.0f, "bad window scale is 100%");
 }
 
 void TestRefusedChordRule() {

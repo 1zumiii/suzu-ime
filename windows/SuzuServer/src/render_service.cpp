@@ -29,11 +29,12 @@ struct Apartment {
 }  // namespace
 
 static void HandleRender(transport::PipeConnection& conn, const std::wstring& user_dir,
+                         const std::wstring& prefs_path,
                          const std::shared_ptr<tip::CandidateSkin::Cache>& cache) {
   using transport::TransportStatus;
   Apartment apartment;
   SharedFrame frame;
-  tip::CandidateRenderer renderer(user_dir, cache);
+  tip::CandidateRenderer renderer(user_dir, cache, prefs_path);
   render::Reply info{};
   std::vector<uint8_t> reply(sizeof(info));
   while (!conn.IsStopRequested()) {
@@ -61,12 +62,12 @@ static void HandleRender(transport::PipeConnection& conn, const std::wstring& us
 }
 
 void RunRenderService(transport::PipeServer& server, const std::wstring& input_pipe,
-                      const std::wstring& user_dir) {
+                      const std::wstring& user_dir, const std::wstring& prefs_path) {
   auto cache = std::make_shared<tip::CandidateSkin::Cache>();
   // 在首次按键前异步预解码。临时对象不创建窗口，任务只向缓存发布像素。
   tip::CandidateRenderer(user_dir, cache).Preload();
   server.Run(input_pipe + render::kSuffix, [&](transport::PipeConnection& conn) {
-    HandleRender(conn, user_dir, cache);
+    HandleRender(conn, user_dir, prefs_path, cache);
   });
 }
 }  // namespace suzu::win::server

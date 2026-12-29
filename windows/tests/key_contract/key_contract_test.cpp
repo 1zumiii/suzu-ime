@@ -24,6 +24,7 @@
 #include <thread>
 #include <vector>
 
+#include "custom_marks.h"
 #include "core_bridge.h"
 #include "key_flow.h"
 #include "key_translator.h"
@@ -191,6 +192,7 @@ class Harness {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
       }
     }
+    for (const std::string& mark : suzu::win::CustomMarks::Read()) std::printf("自定义标记：%s\n", mark.c_str());
     if (bridge_.CreateSession(session_) != protocol::ErrorCode::kOk) return false;
     protocol::ActivateSessionRequest req;
     req.session_id = session_;

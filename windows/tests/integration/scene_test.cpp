@@ -1,6 +1,7 @@
 // 候选窗接入场景渲染：直接驱动 CandidateRenderer，不需要服务端。
 // 用法：win_scene_test <themes 目录> <临时目录> [导出 BMP 的目录]
 #include "candidate_renderer.h"
+#include "custom_marks.h"
 
 #include <suzu/render/scene_theme.h>
 
@@ -500,6 +501,70 @@ int Run(const fs::path& themes, const fs::path& temp) {
     CHECK(r.Draw(*surface, 2, {192, 1, 3840}, {}) && !r.MayAnimate());
     CHECK(read(2, px, l));
     Dump("toast_frosted_glass", l.width, l.height, px.data());
+  }
+  // 候选窗大小：放大 1.5 倍与屏幕缩放大 1.5 倍画得一样，中英提示也跟着；改了文件下一次画就生效；预览不受影响
+  for (const char* id : {"", "paper_light"}) {
+    write_config(id);
+    const std::wstring prefs = (temp / "input_prefs.json").wstring();
+    std::vector<uint8_t> zoomed, bigger;
+    render::Layout a{}, b{};
+    WriteText(prefs, R"({"windowScale":1.5})");
+    CandidateRenderer r(user, cache, prefs), same(user, cache);
+    for (UINT toast : {0u, 1u}) {
+      CHECK(r.Draw(*surface, 90, {96, toast, 3840}, Sample()) && read(90, zoomed, a));
+      CHECK(same.Draw(*surface, 91, {144, toast, 3840}, Sample()) && read(91, bigger, b));
+      CHECK(a.width == b.width && a.height == b.height && zoomed == bigger);
+    }
+    Sleep(300);
+    WriteText(prefs, R"({"windowScale":0.7})");
+    CHECK(r.Draw(*surface, 92, {96, 0, 3840}, Sample()) && read(92, zoomed, a));
+    CHECK(same.Draw(*surface, 93, {96, 0, 3840}, Sample()) && read(93, bigger, b));
+    const double ratio = double(a.width - a.left - a.right) / (b.width - b.left - b.right);
+    std::printf("window scale 0.7 [%s]: panel width ratio %.3f\n", id, ratio);
+    CHECK(ratio > 0.67 && ratio < 0.74);
+    Preview mine, normal;
+    CHECK(r.RenderPreview({}, user, 96, false, Sample(), mine) && same.RenderPreview({}, user, 96, false, Sample(), normal));
+    CHECK(mine.panel_w == normal.panel_w && mine.pbgra == normal.pbgra);
+  }
+  // 自定义文字标记：候选窗缩到 0.7 倍时字还是原来的大小，内置标记之外的字才走这条路
+  {
+    write_config("");
+    const std::wstring prefs = (temp / "input_prefs.json").wstring();
+    protocol::SnapshotResponse s = Sample();
+    s.preedit.clear();
+    s.candidates.resize(1);
+    s.candidates[0].comment = "AI";
+    // 标记画出的墨迹高度：与没有标记的同一画面相比，右侧多出来的部分
+    auto ink = [&](const char* scale, bool known) {
+      WriteText(prefs, scale);
+      suzu::win::CustomMarks::Set(known ? std::vector<std::string>{"AI"} : std::vector<std::string>{});
+      std::vector<uint8_t> px2;
+      render::Layout a{};
+      CandidateRenderer r(user, cache, prefs);
+      if (!r.Draw(*surface, 94, {192, 0, 3840}, s) || !read(94, px2, a)) return -1;
+      const int left = a.left, right = a.width - a.right, top = a.top, bottom = a.height - a.bottom;
+      // 从右往左找第一段有字的列（标记的最后一个字母 I），量它的高度
+      const auto bg = [&](int x, int y) { return &px2[(static_cast<size_t>(y) * a.width + x) * 4]; };
+      int y0 = 1 << 20, y1 = -1, seen = 0;
+      for (int x = right - 8; x > (left + right) / 2; --x) {
+        bool any = false;
+        const uint8_t* base = bg(x, top + (bottom - top) / 6 + 4);
+        for (int y = top + (bottom - top) / 6 + 4; y < bottom - (bottom - top) / 6 - 4; ++y) {
+          const uint8_t* p = bg(x, y);
+          if (std::abs(p[0] - base[0]) + std::abs(p[1] - base[1]) + std::abs(p[2] - base[2]) > 90) {
+            any = true, y0 = std::min(y0, y), y1 = std::max(y1, y);
+          }
+        }
+        if (any) ++seen;
+        else if (seen > 0) break;
+      }
+      return y1 - y0 + 1;
+    };
+    const int full = ink(R"({"windowScale":1})", true), kept = ink(R"({"windowScale":0.7})", true),
+              shrunk = ink(R"({"windowScale":0.7})", false);
+    suzu::win::CustomMarks::Set({});
+    std::printf("custom mark ink: 1.0 %d, 0.7 %d, 0.7 as plain comment %d px\n", full, kept, shrunk);
+    CHECK(full > 8 && std::abs(kept - full) <= 1 && shrunk < full * 0.85);
   }
   // 发光只加在字的周围，字本身不变；选中的候选用自己的一组。场景接管文字时也一样
   for (const char* id : {"", "still_glow"}) {

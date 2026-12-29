@@ -87,6 +87,10 @@ BadgeMetrics BadgeLayout(float em, float side_ratio, float row_top, float line_h
                          float badge_scale, float offset_x, float offset_y,
                          float comment_gap) noexcept;
 
+// 候选窗缩小到 zoom 倍时标记该用的 badge_scale：在屏幕上的边长不小于 min(原边长, 10)，按 96 DPI 像素计。
+// 作者调得更小的保持原样，zoom 不小于 1 时原样返回。font_size 是候选字号，side_ratio 同上。
+float BadgeScaleAt(float zoom, float font_size, float side_ratio, float badge_scale) noexcept;
+
 // 动图第几帧：各帧停留 delays 秒，循环播放。next_s 返回离下一帧还有多少秒。
 size_t AnimationFrameAt(const std::vector<double>& delays, double elapsed_s,
                         double& next_s) noexcept;

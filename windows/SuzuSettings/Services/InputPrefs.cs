@@ -5,13 +5,15 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace SuzuSettings.Services;
 
 /// <summary>
-/// 停在英文时的两个辅助开关，默认都关闭。存在本机 %LOCALAPPDATA%\Suzu\state\input_prefs.json，不同步。
-/// 拨动就写，输入法服务在下一次换输入框时读到。
+/// 只在这台电脑上用的设置：停在英文时的两个辅助开关（默认都关闭）和候选窗大小。
+/// 存在本机 %LOCALAPPDATA%\Suzu\state\input_prefs.json，不同步，也不进主题、外观包和设置备份。
+/// 改动就写。开关在下一次换输入框时读到，候选窗大小在下一次画候选窗时读到。
 /// </summary>
 public sealed class InputPrefs : ObservableObject
 {
     private readonly string _path;
     private bool _focusHint, _idleRevert;
+    private double _windowPercent = 100;
 
     public InputPrefs(string? stateDir = null)
     {
@@ -23,6 +25,7 @@ public sealed class InputPrefs : ObservableObject
             {
                 _focusHint = IsTrue(o["englishFocusHint"]);
                 _idleRevert = IsTrue(o["englishIdleRevert"]);
+                if (o["windowScale"] is JsonValue v && v.TryGetValue(out double scale)) _windowPercent = Percent(scale * 100);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -45,6 +48,20 @@ public sealed class InputPrefs : ObservableObject
         set { if (SetProperty(ref _idleRevert, value)) Save(); }
     }
 
+    /// <summary>候选窗显示成主题原本大小的百分之几，70 到 150 的整数。数字框清空或填了无效的数时保持原值。</summary>
+    public double WindowPercent
+    {
+        get => _windowPercent;
+        set
+        {
+            double next = double.IsNaN(value) ? _windowPercent : Percent(value);
+            if (SetProperty(ref _windowPercent, next)) Save();
+            else if (!next.Equals(value)) OnPropertyChanged();   // 让输入框变回实际的值
+        }
+    }
+
+    private static double Percent(double value) => Math.Round(Math.Clamp(value, 70, 150));
+
     private static bool IsTrue(JsonNode? v) => v?.GetValueKind() == JsonValueKind.True;
 
     private void Save()
@@ -53,7 +70,12 @@ public sealed class InputPrefs : ObservableObject
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             string next = _path + ".tmp";
-            File.WriteAllText(next, new JsonObject { ["englishFocusHint"] = _focusHint, ["englishIdleRevert"] = _idleRevert }.ToJsonString());
+            File.WriteAllText(next, new JsonObject
+            {
+                ["englishFocusHint"] = _focusHint,
+                ["englishIdleRevert"] = _idleRevert,
+                ["windowScale"] = _windowPercent / 100,
+            }.ToJsonString());
             File.Move(next, _path, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

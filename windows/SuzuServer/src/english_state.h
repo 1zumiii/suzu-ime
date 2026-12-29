@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -27,6 +29,20 @@ inline EnglishPrefs ParseEnglishPrefs(const std::string& text) {
     if (key == "englishIdleRevert") prefs.idle_revert = on;
   }
   return prefs;
+}
+
+// 同一个文件里的候选窗大小：显示成主题原本大小的多少倍。没有写或内容有误时是 1。
+inline float ParseWindowScale(const std::string& text) {
+  std::vector<std::pair<std::string, suzu::input::json::Value>> fields;
+  std::string error;
+  float scale = 1.0f;
+  if (!suzu::input::json::parse_flat_object(text, &fields, &error)) return scale;
+  for (const auto& [key, value] : fields) {
+    if (key == "windowScale" && value.kind == suzu::input::json::Value::Number && std::isfinite(value.num)) {
+      scale = static_cast<float>(std::clamp(value.num, 0.7, 1.5));
+    }
+  }
+  return scale;
 }
 
 // 焦点落进输入框时，停在英文就提示一下。中文是常态，不提示。
