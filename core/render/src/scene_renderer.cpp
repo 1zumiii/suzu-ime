@@ -30,11 +30,34 @@ float SceneElementMargin(const SceneElement& e, const std::vector<SceneLight>& l
   return e.elevation > 0.0f ? std::ceil(m) : 0.0f;
 }
 
-void SceneRingExtent(const SceneRing& r, float& half_w, float& half_h) noexcept {
+RectF SceneRingBounds(const SceneRing& r, bool turning) noexcept {
+  constexpr float kTurn = 6.2831853f;
   const float c = std::cos(r.tilt), s = std::sin(r.tilt);
   const float pad = std::max(r.width, r.radial) * 0.5f + r.glow + 1.0f;
-  half_w = std::sqrt(r.rx * c * r.rx * c + r.ry * s * r.ry * s) + pad;
-  half_h = std::sqrt(r.rx * s * r.rx * s + r.ry * c * r.ry * c) + pad;
+  const float half_w = std::sqrt(r.rx * c * r.rx * c + r.ry * s * r.ry * s), half_h = std::sqrt(r.rx * s * r.rx * s + r.ry * c * r.ry * c);
+  RectF box{-half_w, -half_h, half_w, half_h};
+  if (!turning && r.radial <= 0.0f && r.count > 0 && r.arc * static_cast<float>(r.count) < kTurn) {
+    // 每段弧的两端，加上落在弧上的上下左右四个顶点
+    const float across = std::atan2(-r.ry * s, r.rx * c), down = std::atan2(r.ry * c, r.rx * s);
+    const float tips[4] = {across, across + kTurn * 0.5f, down, down + kTurn * 0.5f};
+    bool first = true;
+    auto add = [&](float a) {
+      const float lx = r.rx * std::cos(a), ly = r.ry * std::sin(a), x = lx * c - ly * s, y = lx * s + ly * c;
+      box = first ? RectF{x, y, x, y} : RectF{std::min(box.left, x), std::min(box.top, y), std::max(box.right, x), std::max(box.bottom, y)};
+      first = false;
+    };
+    for (int i = 0; i < r.count; ++i) {
+      const float head = r.start + kTurn * static_cast<float>(i) / static_cast<float>(r.count);
+      const float from = r.trail > 0.0f ? head - r.arc : head;
+      add(from);
+      add(from + r.arc);
+      for (float tip : tips) {
+        const float ahead = std::fmod(tip - from, kTurn);
+        if ((ahead < 0.0f ? ahead + kTurn : ahead) < r.arc) add(tip);
+      }
+    }
+  }
+  return RectF{box.left - pad, box.top - pad, box.right + pad, box.bottom + pad};
 }
 
 void SceneRenderer::Surface::Reset(size_t count, bool reflects) {

@@ -405,6 +405,33 @@ void TestSceneLimits() {
   for (size_t i = 1; i < full.size(); i += 4) off += std::abs(int{full[i]} - int{joined[i]}) > 30;
   CHECK(off < 100);
 
+  // 留边按实际画出来的弧算：包得住，也不多留。会旋转的按整圈
+  struct { float tilt, start, arc, trail; int count; } arcs[] = {
+      {0.0f, 4.712389f, 1.5707963f, 0.0f, 1}, {0.0f, 0.0f, 3.1415927f, 0.0f, 1}, {0.6f, 2.0f, 1.2f, 0.0f, 1},
+      {-0.4f, 5.5f, 2.0f, 1.0f, 1},           {0.3f, 1.0f, 2.0f, -1.0f, 1},      {0.0f, 0.2f, 0.3f, 0.0f, 2}};
+  for (const auto& a : arcs) {
+    Scene bare;
+    bare.width = 400, bare.height = 400;
+    SceneRing arc{};
+    arc.x = 200, arc.y = 200, arc.rx = 150, arc.ry = 60, arc.width = 3, arc.color = Rgba{255, 255, 255, 255};
+    arc.tilt = a.tilt, arc.start = a.start, arc.arc = a.arc, arc.trail = a.trail, arc.count = a.count;
+    bare.rings.push_back(arc);
+    std::vector<uint8_t> px;
+    CHECK(r.Render(bare, px));
+    float x0 = 400, y0 = 400, x1 = 0, y1 = 0;
+    for (int y = 0; y < 400; ++y) {
+      for (int x = 0; x < 400; ++x) {
+        if (px[(static_cast<size_t>(y) * 400 + x) * 4 + 3] == 0) continue;
+        x0 = std::min(x0, x + 0.0f), y0 = std::min(y0, y + 0.0f), x1 = std::max(x1, x + 1.0f), y1 = std::max(y1, y + 1.0f);
+      }
+    }
+    const RectF box = SceneRingBounds(arc, false), whole = SceneRingBounds(arc, true);
+    CHECK(x1 > x0 && x0 >= 200 + box.left && y0 >= 200 + box.top && x1 <= 200 + box.right && y1 <= 200 + box.bottom);
+    const float slack = a.trail == 0.0f ? 4.0f : 40.0f;  // 拖尾的末端淡到看不见
+    CHECK(x0 - (200 + box.left) < slack && y0 - (200 + box.top) < slack && 200 + box.right - x1 < slack && 200 + box.bottom - y1 < slack);
+    CHECK(whole.left <= box.left && whole.right >= box.right && whole.top <= box.top && whole.bottom >= box.bottom && whole.left == -whole.right);
+  }
+
   // 远超预算的光环：柔光收窄，但线本身还在
   ring.count = 120, ring.glow = 160, ring.width = 8;
   s.rings.assign(8, ring);

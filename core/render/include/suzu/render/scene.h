@@ -236,8 +236,8 @@ struct Scene {
   SceneTextSlide text_slide{};              // 换选滑动时按选中框给文字分色
 };
 
-// 环（含倾斜、柔光、刻度）的半宽与半高
-void SceneRingExtent(const SceneRing& r, float& half_w, float& half_h) noexcept;
+// 环（含倾斜、柔光、刻度）占的范围，相对圆心。只画一段弧时只算那一段；turning 为真（会旋转）时按整圈算，范围不随时间变
+RectF SceneRingBounds(const SceneRing& r, bool turning) noexcept;
 
 // 投影与模型在形状之外需要的留边
 float SceneElementMargin(const SceneElement& e, const std::vector<SceneLight>& lights) noexcept;

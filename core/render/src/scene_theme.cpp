@@ -879,6 +879,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     sc.models.push_back(o);
   }
 
+  std::vector<RectF> ring_bounds;
   for (const SceneThemeRing& t : theme.rings) {
     SceneRing r = t.ring;
     if (!place(t.anchor, t.u, t.v, r.x, r.y)) continue;
@@ -893,6 +894,8 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     r.shadow = t.shadow, r.lift = kRingReach * s;
     AddRingGlows(t.light, r, s, Brightness(t.light.pulse, elapsed_s), !sc.models.empty(), sc.glows);
     sc.rings.push_back(r);
+    const RectF b = SceneRingBounds(r, t.speed != 0.0f);
+    ring_bounds.push_back(RectF{r.x + b.left, r.y + b.top, r.x + b.right, r.y + b.bottom});
   }
   for (const SceneThemeHalo& t : theme.halos) {
     SceneHalo h{};
@@ -938,11 +941,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     y += t.offset_y * s;
     include(x - rx, y - ry, x + rx, y + ry);
   }
-  for (const SceneRing& r : sc.rings) {
-    float w = 0.0f, h = 0.0f;
-    SceneRingExtent(r, w, h);
-    include(r.x - w, r.y - h, r.x + w, r.y + h);
-  }
+  for (const RectF& b : ring_bounds) include(b.left, b.top, b.right, b.bottom);
   std::shared_ptr<PixelFrame> pixel = theme.pixel != nullptr ? BuildPixelFrame(list, theme.pixel, s, elapsed_s) : nullptr;
   if (pixel != nullptr) {
     const float c = static_cast<float>(pixel->cell);
