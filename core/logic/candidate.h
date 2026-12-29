@@ -28,6 +28,7 @@ struct Cand {
     bool latin = false;     // 词典里的英文词，正好打完（bug）：与能打出这段编码的拼音词一起排序（见 latin_word.h）
     bool exact = false;     // 按拼音一字不差打出来的
     bool verbatim = false;  // 学来的、夹着字母的短语（傻子小o）：照用户打过的样子给出，不加空格；模型打不了分，排完放回原处
+    std::string fixed = {};     // 整句里有打错一键的英文时，改对以后的编码
     int not_before = 0;     // 降频候选（cold_word_drop）：排完后前面至少留这么多个别的候选，0 为没有降频
 };
 

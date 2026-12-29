@@ -30,6 +30,7 @@ struct WordGroup {
     bool repaired = false;                  // 含猜出来的手误
     WordIndex::WordRange words;
     std::vector<UserWords::Hit> user;       // 英文段的文字也放在这里，此时 syllables 为空
+    bool fixed = false;                     // 打错一键的英文，user 里是纠正后的词
     std::string code = {};                  // 夹着字母的短语：整个词的读音，字母段前面带“/”。其余为空
 };
 

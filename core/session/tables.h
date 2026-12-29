@@ -47,6 +47,9 @@ public:
 
     std::vector<input::Extra> extras(const std::string & code, const std::string & tag) const;
     std::vector<input::Latin> latin(const std::string & code, uint32_t from, bool lower) const;
+    // 打错一键的英文词（见 latin_fix.cpp）：整段就是一个词的，夹在拼音里的
+    std::vector<input::Extra> fixed_words(const std::string & code) const;
+    std::vector<input::Latin> fixed_latin(const std::string & code, uint32_t from) const;
     std::string readings(std::string_view ch) const;          // 单字的全部读音，常用的在前，以空格分隔
     std::vector<std::string> by_parts(const std::string & schema, const std::string & code, size_t limit) const;   // 部件读音以 code 开头的字，常用的在前
     const Converter * emoji() const { return emoji_.steps.empty() ? nullptr : &emoji_; }
@@ -56,14 +59,21 @@ private:
     using Table = std::shared_ptr<const input::TextTable>;
     std::vector<uint32_t> best(const input::TextTable & t, const std::string & code, size_t limit, bool by_length) const;
 
-    bool pinyin(const std::string & s) const;                 // 整串都能切成打全的音节
+    bool pinyin(const std::string & s, size_t least = 1) const;   // 整串都能切成打全的音节，每个至少 least 键
 
+    std::vector<char> readable(const std::string & code) const;
+    bool inflected(std::string_view code) const;              // 认识的词加了 s、ed、ing 之类的词尾
+    bool unlikely(uint32_t word) const;                       // 不当作纠正目标的词：women、Dewey
+    bool common(uint32_t word) const;                         // 英文词典的这一条是不是常用词
+
+    struct FixCosts { float slip = 4, rare = 2, unsure = 2; } fix_;   // 改一键的代价；不常用的词、还有别的猜法时另加
     struct LatinScores { float known = -8, unknown = -8, letters = 1.5, lower = -14, lower_letter = 3; } latin_;
     mutable std::once_flag letters_once_;                     // 打到大写才用得上，届时再统计
     mutable std::unique_ptr<const LetterModel> letters_;
-    std::unordered_set<std::string> syllables_;               // 当前方案里音节的打法
+    std::unordered_set<std::string> syllables_, heads_;       // 当前方案里音节的打法；它们没打完的样子
+    size_t longest_ = 0;                                      // 最长的打法有几键
     std::shared_ptr<const logic::ConfigReader> cfg_;
-    Table phrases_, english_, mixed_, parts_, readings_;
+    Table phrases_, english_, common_, mixed_, parts_, readings_;
     std::string parts_dict_, parts_tag_, parts_prefix_;
     Converter emoji_, traditional_;
 };

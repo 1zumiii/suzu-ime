@@ -402,7 +402,8 @@ struct TableFixture : Fixture {
         const fs::path d = fs::u8path(env.user_dir);
         put(d / "custom_phrase.txt", "# 注释\n好的呀\tnihao\t1\n您好\tnihao\t5\n");
         put(d / "en.dict.yaml", "name: en\nimport_tables:\n  - en_dicts/ext   # 补充\n...\nnihaos\tnihaos\nGongshi\tGongshi\nhello\thello\nhelp\thelp\nAI\tAI\neBay\teBay\n");
-        put(d / "en_dicts/ext.dict.yaml", "---\n...\nhelp yourself\thelpyourself\t9\nWi-Fi\tWi-Fi\niPhone 4\tiPhone4\nC++\tC++\n");
+        put(d / "en_dicts/ext.dict.yaml", "---\n...\nhelp yourself\thelpyourself\t9\nWi-Fi\tWi-Fi\niPhone 4\tiPhone4\nC++\tC++\nDewey\tDewey\nGitHub\tGitHub\nMonday\tMonday\n");
+        put(d / "en_dicts/en_gloss.txt", "# 注释\nhello\t你好\t-1.8\nmonday\t周一\t-3\n");
         put(d / "en_dicts/cn_en.txt", "好hao公\thaohaogong\nT公\tTgong\n");
         put(d / "parts.dict.yaml", "...\n好\tni'shi\t10\n号\tni'shi\t90\n公\tni\t5\n");
         put(d / "opencc/emoji.json", R"({"segmentation":{"dict":{"type":"text","file":"other.txt"}},"conversion_chain":[{"dict":{"type":"group","dicts":[{"type":"text","file":"a.txt"},{"file":"b.txt"}]}}]})");
@@ -524,6 +525,33 @@ void test_latin() {    // 中英连写：0 关，1 只认带大写的，2 大小
     CHECK(has(type(t, "nihcHellogsui"), "你好Hello公式"));
 }
 
+void test_latin_fix() {    // 英文打错一键
+    TableFixture f("latin_fix");
+    const char * both = "llm_rerank/mixed_mode=2\n";
+    const auto best = [&](const char * mode, const std::string & keys) { auto s = f.make(mode); return top(type(s, keys)); };
+    for (const char * keys : {"helol", "helllo", "hellp", "hrllo"}) CHECK(best("", keys) == "hello");
+    CHECK(best("llm_rerank/typo=false\n", "helol") != "hello" && best("", "hellos") != "hello" && best("", "helo") != "hello");
+    for (const char * keys : {"nihap", "gongshu", "nihaog"}) CHECK(best("", keys) == best("llm_rerank/typo=false\n", keys));   // 拼音打错或没打完的照旧
+    CHECK(best(both, "nihaohelol") == "你好hello" && best(both, "helolgongshi") == "hello公式" && best(both, "gongshihelolnihao") == "公式hello你好");
+    CHECK(best("", "nihaohelol").find("hello") == std::string::npos);
+    CHECK(best("", "gonghsi") != "Gongshi" && best(both, "nihaogonghsi").find("Gongshi") == std::string::npos);   // 更像拼音的词不当目标
+    { auto t = f.make(); CHECK(!has(type(t, "deweh"), "Dewey")); }
+    CHECK(best("", "gihtub") == "GitHub" && best("", "mondya") == "Monday");   // 人名也不当目标
+    CHECK(best((std::string(both) + "llm_rerank/typo=false\n").c_str(), "nihaohelol").find("hello") == std::string::npos);
+    auto s = f.make(both);
+    input::Output o = type(s, "nihaohelol");
+    o = s.key(input::kSpace, 0);
+    s.receipt(o.commit_id, true);
+    CHECK(o.commit == "你好hello" && f.core->words().count("helol") == 0);
+    o = type(s, "helol");
+    CHECK(at(o, "hello") == 0 && at(o, "helol") == 1);                     // 原样留一个，选过以后就当作认识的词
+    o = s.select(o.view.page_token, 1);
+    CHECK(o.commit == "helol");
+    s.receipt(o.commit_id, true);
+    o = type(s, "helol");
+    CHECK(top(o) == "helol" && !has(o, "hello"));
+}
+
 void test_shuangpin_tables() {
     TableFixture f("shuangpin", true);
     auto s = f.make();
@@ -610,6 +638,7 @@ int main(int argc, char ** argv) {
     test_traditional();
     test_shuangpin_tables();
     test_latin();
+    test_latin_fix();
     test_lunar();
     test_tool_switches();
     test_formula();

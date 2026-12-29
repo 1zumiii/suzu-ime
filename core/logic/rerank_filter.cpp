@@ -735,7 +735,8 @@ struct RerankFilter::Impl {
         opts.lower = cfg.mixed_lower;
         // 引擎已经把一段看作英文排在前面时，一定要算出它的分来和中文比，不看这项设置
         opts.lower_ambiguous = opts.lower && (cfg.mixed_ambiguous || !latin.empty());
-        MixedOutcome r = llm->mixed(context, input, beam, cfg.lattice_homophones, cfg.mixed_budget_ms, opts, cfg.mixed_async);
+        const Cand * fixed = !latin.empty() && !latin.front().fixed.empty() ? &latin.front() : nullptr;   // 英文打错一键：按改对的编码打分
+        MixedOutcome r = llm->mixed(context, fixed ? fixed->fixed : input, beam, cfg.lattice_homophones, cfg.mixed_budget_ms, opts, cfg.mixed_async);
         if (!r.ok || r.paths.empty()) {
             dbg("mixed: no result " + r.why);
             return std::nullopt;
@@ -747,6 +748,7 @@ struct RerankFilter::Impl {
         double margin;
         const bool agreed = !latin.empty() && same_latin(best.w, latin.front().text);
         if (all.empty() && !agreed) return std::nullopt;
+        if (fixed) r.plain.reset();              // 那是改过的编码的中文读法
         if (lower_only) {
             const auto zh = std::find_if(all.begin(), all.end(), [&](const Cand & c) { return c.end == input.size() && !has_alpha(c.text); });
             if (!has_alpha(best.w)) {   // 同一张词图里纯中文赢了英文
@@ -778,6 +780,7 @@ struct RerankFilter::Impl {
                 if (s && (!base || *s > *base)) base = s;
             }
             margin = base ? best.s - *base : kInf;
+            if (fixed && base) margin += cfg.uni.bs * fixed->base->slip;
             if (r.latin_scored && margin != kInf) {   // 同一把尺子量出来的分：谁高谁在前
                 latin_yields = margin <= 0;
                 if (margin < cfg.mixed_scored_show && !agreed) return std::nullopt;
@@ -1364,7 +1367,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
             if (im.latin_leads) badge_latin(cap, cfg.badge);
         }
     }
-    if (ok && cfg.typo && !(!cap.empty() && cap.front().latin) && ai_ &&   // 首选是正好打完的英文词，就不算打错
+    if (ok && cfg.typo && !(!cap.empty() && (cap.front().latin || !cap.front().fixed.empty())) && ai_ &&   // 首选是正好打完的英文词，就不算打错
         !im.sp && host_.get_option("ai_rerank")) {
         if (auto m = im.typo_insert(cap, host_.input(), mapped_code(mapped))) {
             if (m->front().text != cap.front().text) post_head = SelectInfo::PostHead::Typo;

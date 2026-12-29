@@ -10,11 +10,50 @@
 
 namespace suzu::input {
 
+namespace {
+
+// 从头到尾都是打全的音节与认识的英文。英文旁边单个字母的音节（lab|e|o）不算，多半是没认出来的零头
+bool reads_whole(const SyllableGraph & g, uint32_t end) {
+    enum : uint8_t { kPlain = 1, kLatin = 2, kLone = 4 };
+    std::vector<uint8_t> at(g.out.size() + 1, 0);
+    at[g.start] = kPlain;
+    for (uint32_t p = g.start; p < end && p < g.out.size(); p++) {
+        if (!at[p]) continue;
+        for (const auto & e : g.out[p]) {
+            if (e.syllables.empty()) { if (at[p] & (kPlain | kLatin)) at[e.end] |= kLatin; }
+            else if (e.match > Match::Fuzzy) continue;
+            else if (e.end - p > 1) at[e.end] |= kPlain;
+            else if (at[p] & (kPlain | kLone)) at[e.end] |= kLone;
+        }
+    }
+    return at[end] != 0;
+}
+
+// 猜一处手误就能读通，而且没有单个字母的音节（me|e|ting 是凑出来的）
+bool reads_repaired(const SyllableGraph & g, uint32_t end) {
+    std::vector<char> at(g.out.size() + 1, 0);
+    at[g.start] = 1;
+    for (uint32_t p = g.start; p < end && p < g.out.size(); p++)
+        for (const auto & e : g.out[p]) if (at[p] && !e.syllables.empty() && e.match <= Match::Repair && e.end - p > 1) at[e.end] = 1;
+    return at[end];
+}
+
+}  // namespace
+
 SyllableGraph Session::graph(const std::string & code, uint32_t from, std::vector<Latin> latin) const {
     const int mode = ext_ ? ext_->latin() : 1;
     if (core_.opt_.latin && mode > 0)
         for (auto & s : core_.opt_.latin(code, from, mode > 1)) latin.push_back(std::move(s));
-    return core_.spelling_->parse(code, from, core_.habits_.costs(), std::move(latin));
+    const PairCosts costs = core_.habits_.costs();
+    SyllableGraph g = core_.spelling_->parse(code, from, costs, latin);
+    // 夹着学过的字母，或当作拼音的手误能读通时，不猜英文打错。认出的英文可能只是半截（less|弄），两种都留下比分数
+    if (mode < 2 || !core_.opt_.fixed_latin || (ext_ && !ext_->fixes()) || std::any_of(g.latin.begin(), g.latin.end(), [](const Latin & s) { return s.text.empty(); }) ||
+        reads_whole(g, static_cast<uint32_t>(code.size())) || reads_repaired(g, static_cast<uint32_t>(code.size()))) return g;
+    auto fixed = core_.opt_.fixed_latin(code, from);
+    if (fixed.empty()) return g;
+    if (!g.latin.empty()) fixed.insert(fixed.end(), latin.begin(), latin.end());
+    SyllableGraph h = core_.spelling_->parse(code, from, costs, std::move(fixed));
+    return h.latin.empty() ? g : h;
 }
 
 Lattice Session::lattice(const std::string & code, uint32_t from) const {
@@ -27,6 +66,8 @@ Lattice Session::lattice(const std::string & code, uint32_t from) const {
             w.begin = s.begin;
             w.end = s.end;
             w.user.push_back({s.text, s.score});
+            w.slip = s.slip;
+            w.fixed = s.slip < 0;
             l.out[s.begin].push_back(std::move(w));
         }
         return l;
@@ -80,6 +121,10 @@ Session::Query Session::run(const std::string & code, uint32_t from, const std::
             c.slip += part.group->slip;
             c.repaired = c.repaired || part.group->repaired;
         }
+        if (std::any_of(s.parts.begin(), s.parts.end(), [](const Sentence::Part & p) { return p.group->fixed; })) {
+            for (const auto & part : s.parts) c.fixed += part.group->fixed ? part.text : code.substr(part.group->begin, part.group->end - part.group->begin);
+            for (char & x : c.fixed) if (x >= 'A' && x <= 'Z') x = static_cast<char>(x + 32);
+        }
         q.cands.push_back(std::move(c));
     }
     q.cands.insert(q.cands.end(), words.begin() + static_cast<std::ptrdiff_t>(lead), words.end());
@@ -115,13 +160,16 @@ void Session::place(std::vector<Candidate> & cands, std::vector<Extra> extras) c
     // 恰好也是一个英文词的编码，拼成整句的几乎都是凑字（asia → 阿斯啊）；没打完的词则让位给还算通顺的整句（的粉丝）
     constexpr float kFluent = -40.f;
     const auto fluent = [&](const Candidate & c) { return c.kind != Kind::Sentence ? c.exact || c.score > core_.opt_.extra_more_score : c.exact && c.score > kFluent; };
-    size_t full = 0, used = 0, exact = 0, tail = 0;   // 覆盖全部编码的拼音候选有几个；各类插在第几个之前
+    if (ext_ && !ext_->fixes()) extras.erase(std::remove_if(extras.begin(), extras.end(), [](const Extra & e) { return e.place == Extra::Place::Fixed; }), extras.end());
+    size_t full = 0, used = 0, exact = 0, tail = 0, fixed = 0;   // 覆盖全部编码的拼音候选有几个；各类插在第几个之前
     while (full < cands.size() && cands[full].end == upto()) full++;
     while (used < full && cands[used].exact && cands[used].kind == Kind::UserWord) used++;
     for (size_t i = 0; i < full; i++) {
         if (cands[i].kind != Kind::Sentence && (cands[i].exact || cands[i].score > core_.opt_.extra_score)) exact = i + 1;
         if (fluent(cands[i])) tail = i + 1;
+        if (cands[i].repaired && cands[i].kind != Kind::Sentence) fixed = i + 1;
     }
+    fixed = std::max(fixed, exact);
     constexpr size_t kMoreShown = 3;
     size_t words = std::max(exact, tail);        // 最后一个覆盖全部编码的拼音词之后
     for (size_t i = words; i < full; i++) if (cands[i].kind != Kind::Sentence) words = i + 1;
@@ -155,6 +203,9 @@ void Session::place(std::vector<Candidate> & cands, std::vector<Extra> extras) c
         core_.words_.lookup(e.cand.word.code, &hits);
         const auto hit = std::find_if(hits.begin(), hits.end(), [&](const UserWords::Hit & h) { return h.text == e.cand.text; });
         if (hit == hits.end()) continue;
+        // 选过原样的写法：它就是一个认识的词，不再当作打错
+        if (e.place == Extra::Place::Fixed && e.cand.kind == Kind::TableMore)
+            for (auto & x : extras) if (&x != &e && x.place == Extra::Place::Fixed) x.cand.text.clear();
         if (e.place == Extra::Place::Tail) { e.place = Extra::Place::Exact; continue; }
         e.cand.kind = Kind::UserTable;
         // 没用过的英文词相当于 extra_score 分的拼音词，高出来的是个人加分。单看次数时只算一半：
@@ -170,9 +221,10 @@ void Session::place(std::vector<Candidate> & cands, std::vector<Extra> extras) c
         if (const auto it = learned.find(i); it != learned.end())
             put([&](const Extra & e) { return std::find(it->second.begin(), it->second.end(), &e) != it->second.end(); });
         if (i == exact) put([](const Extra & e) { return e.place == Extra::Place::Exact; });
+        if (i == fixed) put([](const Extra & e) { return e.place == Extra::Place::Fixed; });
         // 后面还有拼音词时先放几个，其余的让到它们后面
         size_t more = i == words ? extras.size() : kMoreShown;
-        if (i == std::max(exact, tail) || i == words) put([&](const Extra & e) { return e.place != Extra::Place::Late && more && more--; });
+        if (i == std::max(exact, tail) || i == words) put([&](const Extra & e) { return e.place != Extra::Place::Late && e.place != Extra::Place::Fixed && more && more--; });
         if (i == late) put([one = 1](const Extra & e) mutable { return e.place == Extra::Place::Late && one-- > 0; });
         if (i < pinyin.size()) cands.push_back(pinyin[i]);
     }

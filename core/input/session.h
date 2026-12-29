@@ -86,6 +86,7 @@ struct Candidate {
     Typed typed = {};                     // 各音节是怎么打的，选中后用来学习拼写习惯
     float own = 0;                        // 个人词频比词库高出多少（已含在 score 里）
     std::string plain = {};               // 展示时换过写法（繁体）的，这里是原来的文字；没换过时为空
+    std::string fixed = {};               // 整句里有打错一键的英文时，改对以后的编码
     uint32_t hidden = 0;                  // 高亮它时，编码开头有几个字节不显示（计算器的前缀）
 };
 
@@ -93,8 +94,9 @@ struct Candidate {
 struct Extra {
     // Front：最前。Exact：在一字不差的拼音词之后、整句之前；用过的按使用频率与拼音词比先后。
     // Tail：在词与通顺的整句之后、勉强拼出的整句之前；用过的与 Exact 相同，但不越过一字不差的拼音词
+    // Fixed：打错一键的英文词。与 Exact 相同，但也不越过猜出来的拼音词
     // Late：只对上了拼音部分的中英混合词（zhin → 智能 ABC）。让到打出来的拼音词之后，只留一个
-    enum class Place { Front, Exact, Tail, Late };
+    enum class Place { Front, Exact, Fixed, Tail, Late };
     Candidate cand;
     Place place = Place::Front;
 };
@@ -133,6 +135,8 @@ struct Options {
     std::function<std::vector<Extra>(const std::string & code, const std::string & tag)> extras;
     // 编码里可能是英文的各段。lower：全小写的词也认，否则只认带大写的
     std::function<std::vector<Latin>(const std::string & code, uint32_t from, bool lower)> latin;
+    // 怎么都读不通时，猜其中一段是打错一键的英文
+    std::function<std::vector<Latin>(const std::string & code, uint32_t from)> fixed_latin;
     // 模型只给前十来个候选打分。模糊音与误触的词按原价排会全落在外面，所以排队时只算这么多代价，最终排序仍按全价
     float queue_slip = 0.25f;
     float extra_score = -10.f;            // 正好打完的英文词相当于多少分的拼音词：比它常用的简拼、没打完的拼音词排在英文前面
@@ -210,6 +214,7 @@ public:
     struct Item { Candidate cand; int base = -1; bool derived = false; };   // base：第几个基础候选，-1 为新造的；derived：派生的（Emoji、造词工坊），文字与读音对不上
     using Base = std::function<const Candidate *(size_t)>;       // 没有第 i 个时返回空；指针用到下一次调用为止
     virtual int latin() const { return 1; }                      // 中英连写：0 不认，1 只认带大写的，2 大小写都认
+    virtual bool fixes() const { return true; }                  // 英文打错一键时要不要纠正
     virtual bool scored() const { return false; }                // 候选之后还要由模型打分
     virtual void begin(Base base) = 0;                           // 新的一次查询
     virtual void idle() {}                                       // 组合清空，或转去选标点：上一次查询的候选全部作废

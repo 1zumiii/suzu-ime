@@ -106,6 +106,7 @@ input::Options read_options(const logic::ConfigReader & cfg, std::shared_ptr<con
     o.recognizer = std::move(rules.recognizer);
     o.aux_key = rules.aux_key;
     if (tables) o.latin = [t = tables](const std::string & code, uint32_t from, bool lower) { return t->latin(code, from, lower); };
+    if (tables) o.fixed_latin = [t = tables](const std::string & code, uint32_t from) { return t->fixed_latin(code, from); };
     if (tables) o.extras = [t = std::move(tables)](const std::string & code, const std::string & tag) { return t->extras(code, tag); };
     return o;
 }

@@ -33,6 +33,7 @@ struct Latin {
     std::string text;                 // 为空：学过的短语里的字母段，与简拼等别的读法一起留着，不分主次
     float score = 0.f;                // 与拼音词同一口径
     bool sure = false;                // 带大写，几乎一定是英文
+    float slip = 0.f;                 // 打错了一键、text 是纠正后的词时为它的代价（已含在 score 里），小于 0
 };
 
 struct SyllableGraph {

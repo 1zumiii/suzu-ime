@@ -330,7 +330,9 @@ struct PipelineSession::Impl final : input::Extension {
         using Kind = Candidate::Kind;
         k.latin = (c.kind == Kind::Table || c.kind == Kind::UserTable) && !c.word.code.empty() && c.word.code[0] == '/' && logic::has_letter(c.text) && !logic::mixes_letters(c.text);
         k.comment = c.comment;
-        k.verbatim = c.kind == Kind::UserWord && c.word.code.find('/') != std::string::npos;
+        k.fixed = c.fixed;
+        // 后一种是没打对的英文词原样留的一个，跟在纠正的词后面
+        k.verbatim = (c.kind == Kind::UserWord && c.word.code.find('/') != std::string::npos) || (c.kind == Kind::TableMore && code_.compare(session.start(), std::string::npos, c.text) == 0);
         // 自定义短语由用户指定了位置；词典里的英文词正好打完又排在最前时，不让模型造的词挤掉
         lead_table = lead_table && !k.latin && (c.kind == Kind::Table || c.kind == Kind::UserTable);
         // 只看排在最前的几个，本来就排在后面的留在原处
@@ -353,6 +355,7 @@ struct PipelineSession::Impl final : input::Extension {
     }
 
     int latin() const override { return overlay.get_int("llm_rerank/mixed_mode").value_or(1); }
+    bool fixes() const override { return overlay.get_bool("llm_rerank/typo").value_or(true); }
     bool scored() const override { return env.ai && option("ai_rerank") && env.ai->is_ready(); }
 
     // 上一次查询的候选全部作废。组合清空、转去选标点时也要调用，否则快捷键会作用到早已不在窗口里的词上

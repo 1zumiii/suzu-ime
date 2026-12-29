@@ -342,8 +342,13 @@ std::shared_ptr<const Tables> Tables::load(std::shared_ptr<const logic::ConfigRe
         });
     };
     for (const auto & v : spelling.spellings()) t->syllables_.insert(v.begin(), v.end());
+    for (const auto & s : t->syllables_) {
+        t->longest_ = std::max(t->longest_, s.size());
+        for (size_t i = 1; i < s.size(); i++) t->heads_.insert(s.substr(0, i));
+    }
     for (const auto & [name, to] : std::initializer_list<std::pair<const char *, float *>>{{"known", &t->latin_.known}, {"unknown", &t->latin_.unknown},
-             {"letters", &t->latin_.letters}, {"lower", &t->latin_.lower}, {"lower_letter", &t->latin_.lower_letter}})
+             {"letters", &t->latin_.letters}, {"lower", &t->latin_.lower}, {"lower_letter", &t->latin_.lower_letter},
+             {"fix", &t->fix_.slip}, {"fix_rare", &t->fix_.rare}, {"fix_unsure", &t->fix_.unsure}})
         if (auto v = c.get_double(std::string("latin/") + name)) *to = static_cast<float>(*v);
     t->readings_ = cached("readings", lex_files, 0, [&](TextTable::Builder & b) {
         for (uint16_t i = 0; i < lex.syllable_count(); i++) {
@@ -380,6 +385,10 @@ std::shared_ptr<const Tables> Tables::load(std::shared_ptr<const logic::ConfigRe
                 for (const auto & f : files) each_row(f, true, [&](const auto & col) {
                     for (const auto & k : english_keys(std::string(col.size() > 1 ? col[1] : col[0]), keys)) b.add(k, col[0], weight_of(col, 2));
                 });
+            });
+            const std::string file = find_file(src, "en_dicts/en_gloss.txt");   // 有中文意思的都是常用词
+            t->common_ = cached("common", file.empty() ? std::vector<std::string>() : std::vector<std::string>{file}, 0, [&](TextTable::Builder & b) {
+                each_row(file, false, [&](const auto & col) { if (col.size() > 1) b.add(col[0], "1"); });
             });
         } else if (c.get_bool(ns + "/enable_completion").value_or(true)) {   // 中英混合：各双拼的专用表由全拼的那份换算，不必另读
             const size_t cut = list.rfind("cn_en");
@@ -546,11 +555,11 @@ std::vector<input::Latin> Tables::latin(const std::string & code, uint32_t from,
     return out;
 }
 
-bool Tables::pinyin(const std::string & s) const {
+bool Tables::pinyin(const std::string & s, size_t least) const {
     std::vector<char> ok(s.size() + 1, 0);
     ok[0] = 1;
     for (size_t i = 0; i < s.size(); i++)
-        for (size_t e = i + 1; ok[i] && e <= s.size() && e - i <= 6; e++) if (syllables_.count(s.substr(i, e - i))) ok[e] = 1;
+        for (size_t e = i + least; ok[i] && e <= s.size() && e - i <= 6; e++) if (syllables_.count(s.substr(i, e - i))) ok[e] = 1;
     return ok[s.size()];
 }
 
@@ -614,6 +623,7 @@ std::vector<Extra> Tables::extras(const std::string & code, const std::string & 
             }
         }
     }
+    if (tag.empty() && out.empty()) return fixed_words(code);
     return out;
 }
 

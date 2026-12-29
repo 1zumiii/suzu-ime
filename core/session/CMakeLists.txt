@@ -19,7 +19,7 @@ foreach(d logic pipeline addons input)
   endif()
 endforeach()
 
-add_library(suzu_session STATIC "${_core}/config/yaml.cpp" "${_core}/config/loader.cpp" flat_config.cpp lunar.cpp tables.cpp pipeline_session.cpp read_options.cpp)
+add_library(suzu_session STATIC "${_core}/config/yaml.cpp" "${_core}/config/loader.cpp" flat_config.cpp lunar.cpp tables.cpp latin_fix.cpp pipeline_session.cpp read_options.cpp)
 target_compile_features(suzu_session PUBLIC cxx_std_17)
 target_link_libraries(suzu_session PUBLIC suzu_input suzu_logic suzu_pipeline suzu_addons)
 set_target_properties(suzu_session PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
