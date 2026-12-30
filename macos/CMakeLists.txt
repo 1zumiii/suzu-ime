@@ -120,6 +120,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/ReleaseNotes.swift
   SuzuSettings/Sources/Settings/ReleaseNotesImages.swift
   SuzuSettings/Sources/Settings/Components.swift
+  SuzuSettings/Sources/Settings/SettingsFormStyle.swift
   SuzuSettings/Sources/Settings/AppearanceView.swift
   SuzuSettings/Sources/Studio/SceneJSON.swift
   SuzuSettings/Sources/Studio/AppearanceCore.swift

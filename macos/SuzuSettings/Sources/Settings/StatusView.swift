@@ -92,7 +92,7 @@ struct StatusView: View {
                 Spacer()
                 Button("同步用户数据") { store.triggerSyncFromStatus() }
             }
-            .padding(.horizontal, 18)
+            .settingsColumn()
             .padding(.vertical, 12)
         }
         .onAppear { store.refreshStatus() }
@@ -168,6 +168,7 @@ private struct NetworkRoutesSection: View {
                     }
                 }
             }
+            .buttonStyle(.borderless)
 
             Picker(selection: Binding(
                 get: { snap.config.modelRoute },
@@ -186,6 +187,7 @@ private struct NetworkRoutesSection: View {
                     }
                 }
             }
+            .buttonStyle(.borderless)
 
             ForEach(RouteEndpoint.allCases) { endpoint in
                 endpointRow(endpoint, status: snap.status(of: endpoint))
@@ -201,6 +203,7 @@ private struct NetworkRoutesSection: View {
                     Button("重新探测") { monitor.probeNow() }
                         .buttonStyle(.borderless)
                         .controlSize(.small)
+                        .font(.subheadline)
                 }
             }
         } footer: {

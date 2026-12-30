@@ -133,7 +133,7 @@ struct GalleryView: View {
                     }
                 }
             }
-            .padding(.horizontal, 24)
+            .settingsColumn()
             .padding(.vertical, 16)
         }
         .modifier(GalleryRefresh(online: online, enabled: onlineMode))

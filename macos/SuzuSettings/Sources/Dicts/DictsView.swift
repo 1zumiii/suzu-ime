@@ -233,6 +233,7 @@ private struct AddonRow: View {
                                          set: { store.setAddonEnabled(addon, $0) }))
                 .labelsHidden()
                 .toggleStyle(.switch)
+                .controlSize(.mini)
                 .disabled(loading || store.isBuilding)
                 .accessibilityLabel(addon.title)
         }
@@ -272,6 +273,7 @@ private struct DictRow: View {
             Toggle("启用", isOn: Binding(get: { dict.enabled }, set: { store.setEnabled(dict, $0) }))
                 .labelsHidden()
                 .toggleStyle(.switch)
+                .controlSize(.mini)
                 .disabled(store.isBuilding)
                 .accessibilityLabel(dict.name)
             Menu {

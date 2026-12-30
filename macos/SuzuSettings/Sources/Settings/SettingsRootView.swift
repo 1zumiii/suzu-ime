@@ -216,7 +216,7 @@ struct SettingsRootView: View {
                     }
                 }
                 .scrollContentBackground(pleromaActive ? .hidden : .automatic)
-                .frame(maxWidth: section == .appearance ? .infinity : 840, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
@@ -488,7 +488,6 @@ struct SettingsRootView: View {
                 .accessibilityLabel("主题操作")
             }
         }
-        .frame(maxWidth: section == .appearance ? .infinity : 840)
         .padding(.horizontal, 24)
         .padding(.vertical, section == .appearance ? 12 : 16)
     }

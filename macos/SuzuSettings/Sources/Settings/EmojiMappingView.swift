@@ -86,7 +86,7 @@ struct EmojiMappingView: View {
                         .foregroundStyle(.secondary)
                         .padding(.leading, 2)
                 }
-                .padding(.horizontal, 24)
+                .settingsColumn()
                 .padding(.vertical, 20)
             }
             .background(
@@ -144,7 +144,7 @@ struct EmojiMappingView: View {
                 .fixedSize()
                 .accessibilityLabel("更多操作")
             }
-            .padding(.horizontal, 24)
+            .settingsColumn()
             .padding(.vertical, 12)
             .appToastClearance(50)   // 浮动通知显示在这一栏上方
         }

@@ -32,7 +32,7 @@ struct ParametersView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(!store.isDirty)
             }
-            .padding(.horizontal, 18)
+            .settingsColumn()
             .padding(.vertical, 12)
         }
     }
@@ -148,6 +148,7 @@ struct InputFeaturesView: View {
                                     set: { store.setBool(field, $0) }
                                 ))
                                 .toggleStyle(.checkbox)
+                                .labeledContentStyle(.automatic)
                             }
                         }
                         .padding(.vertical, 2)
@@ -243,6 +244,7 @@ private struct EnglishPrefsSection: View {
                 Toggle("", isOn: binding)
                     .labelsHidden()
                     .toggleStyle(.switch)
+                    .controlSize(.mini)
             }
             Text(help)
                 .font(.caption)
@@ -296,6 +298,7 @@ struct FieldRowView: View {
             ))
             .labelsHidden()
             .toggleStyle(.switch)
+            .controlSize(.mini)
             .disabled(off)
 
         case .int:
@@ -321,6 +324,7 @@ struct FieldRowView: View {
             }
             .labelsHidden()
             .pickerStyle(.menu)
+            .buttonStyle(.borderless)
             .fixedSize()
         }
     }

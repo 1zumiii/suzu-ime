@@ -627,7 +627,7 @@ struct FormulaWorkshopView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 24)
+                .settingsColumn()
                 .padding(.vertical, 20)
             }
 
@@ -656,7 +656,7 @@ struct FormulaWorkshopView: View {
                 .buttonStyle(.bordered)
                 .disabled(enabledCount == 0)
             }
-            .padding(.horizontal, 24)
+            .settingsColumn()
             .padding(.vertical, 12)
         }
         .onAppear { loadRules() }

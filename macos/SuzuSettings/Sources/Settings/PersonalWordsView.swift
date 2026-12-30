@@ -23,7 +23,7 @@ struct PersonalWordsView: View {
             .labelsHidden()
             .fixedSize()
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 24)
+            .settingsColumn()
             .padding(.top, 14)
             switch tab {
             case .learned: LearnedWordsView(settings: store)
@@ -64,7 +64,7 @@ struct LearnedWordsView: View {
                     Text(error).font(.caption).foregroundStyle(Color(nsColor: .systemRed))
                 }
             }
-            .padding(.horizontal, 24)
+            .settingsColumn()
             .padding(.top, 14)
             .padding(.bottom, 20)
         }

@@ -145,8 +145,17 @@ enum SyzygyTheme {
     }
 }
 
-/// 仅用于星图上方的设置主页面。普通模式保留系统默认行背景。
+/// 仅用于星图上方的设置主页面。
 struct SettingsForm<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        Form { content }.formStyle(SettingsFormStyle())
+    }
+}
+
+/// 绘境右侧的检查器，沿用系统分组表单。
+struct InspectorForm<Content: View>: View {
     @Environment(\.syzygyActive) private var syzygyActive
     @ViewBuilder var content: Content
 
@@ -198,6 +207,7 @@ struct NumericField: View {
             .labelsHidden()
             .textFieldStyle(.plain)
             .font(.callout.monospacedDigit())
+            .foregroundStyle(Color.primary)
             .multilineTextAlignment(.trailing)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)

@@ -79,7 +79,7 @@ struct ModelSettingsView: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "list.bullet.rectangle")
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(.tint)
                             .frame(width: 20)
                         Text("管理已下载的模型")
                             .foregroundStyle(.primary)
@@ -401,9 +401,9 @@ struct ModelSummaryRow: View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(.tint)
                 .frame(width: 28, height: 28)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
+                .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
                 .accessibilityHidden(true)
             Text(title)
             Spacer(minLength: 12)
@@ -442,10 +442,10 @@ struct ModelRowLayout<Trailing: View>: View {
                         if let badge {
                             Text(badge)
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(.tint)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
-                                .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                .background(.tint.opacity(0.12), in: Capsule())
                         }
                     }
                     Text(detail)
@@ -520,6 +520,7 @@ struct GrammarModelRow: View {
                         set: { store.setGrammarEnabled($0) }
                     ))
                     .toggleStyle(.switch)
+                    .controlSize(.mini)
                     .labelsHidden()
                 } else {
                     Group {

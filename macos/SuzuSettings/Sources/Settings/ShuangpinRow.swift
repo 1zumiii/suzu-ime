@@ -53,6 +53,7 @@ struct ShuangpinRow: View {
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
+                        .buttonStyle(.borderless)
                         .fixedSize()
                     }
                     Picker(field.label, selection: Binding(
@@ -64,6 +65,7 @@ struct ShuangpinRow: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
+                    .buttonStyle(.borderless)
                     .fixedSize()
                 }
             }

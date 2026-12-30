@@ -45,7 +45,7 @@ struct AppearanceForm: View {
     var sceneOff: Bool { !studio.sceneActive }
 
     var body: some View {
-        SettingsForm {
+        InspectorForm {
             if let notice = studio.lightNotice {
                 Section {
                     HStack {
