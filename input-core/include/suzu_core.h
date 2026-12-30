@@ -607,7 +607,10 @@ SUZU_CORE_API SuzuStatus suzu_core_phrases_clear(SuzuCore *core);
  *                  "config_applied"}                             config_applied 为写入的配置项（JSON 数组的字符串），
  *                                                                非 "[]" 时前端按设置页的规则决定是否重新部署
  *   "link"        {"peer","name","platform","up"}               蓝牙接上（up 为 true）或断开了一台设备，不一定已配对。
- *                                                                断开时只有 peer 和 up */
+ *                                                                断开时只有 peer 和 up
+ *   "offer"       {"peer","name","text"}                         对方发来 WebDAV 同步设置（ime-303）。含密码，不写日志，
+ *                                                                请用户确认后才能保存
+ *   "offered"     {"peer","ok","error"}                          suzu_sync_send_offer 的结果。ok 表示送到，对方还没确认 */
 typedef struct SuzuSync SuzuSync;
 typedef void (*SuzuSyncCallback)(void *user_data, const char *event, const char *detail_json);
 
@@ -633,6 +636,12 @@ SUZU_CORE_API SuzuStatus suzu_sync_set_peer(SuzuSync *sync, const char *peer_id,
 /* 取消配对：从信任列表删掉，之后对方连不进来。 */
 SUZU_CORE_API SuzuStatus suzu_sync_forget(SuzuSync *sync, const char *peer_id);
 
+/* 把 WebDAV 同步设置发给已配对的设备，结果见 "offered" 事件。text 是前端之间约定的 JSON，最多 8 KB，核心不解析、不落盘。
+ * 没接上时返回 SUZU_E_NOT_FOUND。 */
+SUZU_CORE_API SuzuStatus suzu_sync_send_offer(SuzuSync *sync, const char *peer_id, const char *text);
+/* 前端能处理 "offer" 事件时打开。默认关着，这时对方会提示本机需要更新。 */
+SUZU_CORE_API void suzu_sync_accept_offers(SuzuSync *sync, bool on);
+
 /* 一条蓝牙连接。只在同步页打开时扫描、广播和连接，任一端离开就断开。
  * 服务 7062DE7D-EDB9-4225-A2E3-C54371B9714C，两个特征都不要求加密，不做系统配对：
  *   3EA2051B-9A9B-47B3-A120-DC1ED327CCB1  中心 → 外设，无响应写
@@ -657,6 +666,56 @@ SUZU_CORE_API void suzu_sync_link_ready(SuzuSyncLink *link);
 SUZU_CORE_API void suzu_sync_link_close(SuzuSyncLink *link, bool link_down);
 /* 释放句柄，在 closed 之后调用；suzu_sync_destroy 之后也可以。 */
 SUZU_CORE_API void suzu_sync_link_free(SuzuSyncLink *link);
+
+/* ------------------------------------------------------------------ 离线同步（ime-303，ABI v1 追加） */
+
+/* 设备不同时在线时，经用户自己的 WebDAV 等存储交换加密的同步包。核心不联网，只读写用户目录 suzu_sync/offline/ 下的
+ * 同步目录；下载、上传和删除由前端的搬运模块做，两者的约定见 input-core/src/sync/folder_protocol.h。
+ *
+ * 一次任务：suzu_sync_offline_begin 给出要读的文件；读完调用 suzu_sync_offline_advance，照事件里的结果重新下载、上传或删除，
+ * 再调用 advance，直到没有事情可做。没做完就停下时调用 suzu_sync_offline_end 说明原因。中途断了，下次重新 begin 即可。
+ *
+ * 事件（与蓝牙同步共用 SuzuSyncCallback）：
+ *   "offline_step"      {"run","error","busy","moved","refetch","upload","erase","blocked"}  advance 做完了一步，
+ *                       后四项是文件名或槽位，每行一个
+ *   "offline_progress"  {"done","total"}                       正在合并第几个包。这时那一步还没做完，不能在回调里调用本组接口
+ *
+ * 除另有说明，正在同步（包括蓝牙同步）时返回 SUZU_E_NOT_READY，不排队；没有开启时返回 SUZU_E_NOT_FOUND；
+ * 读写不了本机的记录时返回 SUZU_E_IO。 */
+
+/* 第一台设备：生成同步码。已经开启时返回 SUZU_E_INVALID_ARGUMENT。 */
+SUZU_CORE_API SuzuStatus suzu_sync_offline_create(SuzuSync *sync);
+/* 用别的设备的同步码加入，不分大小写，忽略空格和连字符。抄错或已经更换过的返回 SUZU_E_VALIDATION，
+ * 已经用它加入时返回 SUZU_E_INVALID_ARGUMENT。 */
+SUZU_CORE_API SuzuStatus suzu_sync_offline_join(SuzuSync *sync, const char *code);
+/* 退出，删掉本机的同步码和记录。词库不受影响，远端的文件留着。 */
+SUZU_CORE_API SuzuStatus suzu_sync_offline_leave(SuzuSync *sync);
+/* 同步码，分 5 组。只在用户主动查看或复制时调用，不写进日志。结果由 suzu_string_free 释放，下同。 */
+SUZU_CORE_API SuzuStatus suzu_sync_offline_code(SuzuSync *sync, char **out_code);
+/* 没有开启时为 {"joined":false,"broken"}，broken 为记录读不出来。否则为
+ * {"joined":true,"state","busy","pending","rotating","old_spaces","moved_by","error","last_check_ms","last_upload_ms",
+ *  "userdb","cold","recent","mapping","devices"}：
+ *   state    ok 同步正常 / partial 有别的设备的包读不了 / waiting 本机的改动还没传上去 / moved 同步码已在 moved_by 上更换
+ *   rotating 正在更换同步码；old_spaces 是换码后还没清理的旧空间数
+ *   devices  [{"slot","self","id","name","platform","time_ms","trouble","unmerged","old"}]，time_ms 为最近上传，
+ *            trouble 为 damaged / newer / rollback / content 或空，unmerged 是还没并入本机的类别 */
+SUZU_CORE_API SuzuStatus suzu_sync_offline_status_json(SuzuSync *sync, char **out_json);
+/* 开关各类内容：{"userdb":bool,"cold":bool,"recent":bool,"mapping":bool}，只改给出的项。之后应马上同步一次。 */
+SUZU_CORE_API SuzuStatus suzu_sync_offline_set(SuzuSync *sync, const char *parts_json);
+
+/* 开始一次任务，之前没做完的作废。task_json：{"task":"sync" / "rotate" / "clean_old" / "remove_device","slot","force"}。
+ * out_plan_json：{"run","dir","moved","own","known","spaces"}。同步码已在别处更换时也返回 SUZU_E_NOT_FOUND，见状态。 */
+SUZU_CORE_API SuzuStatus suzu_sync_offline_begin(SuzuSync *sync, const char *task_json, char **out_plan_json);
+/* 做一步，立即返回，结果见 "offline_step"。report_json：{"unread","gone","retried"}，文件名每行一个。 */
+SUZU_CORE_API SuzuStatus suzu_sync_offline_advance(SuzuSync *sync, uint64_t run, const char *report_json);
+/* 没做完就停下，error 是原因的代号，例如 "network"。 */
+SUZU_CORE_API SuzuStatus suzu_sync_offline_end(SuzuSync *sync, uint64_t run, const char *error);
+
+/* 加入信息：服务、地址、账号和同步码，不含密码。地址里夹着账号密码时返回 SUZU_E_VALIDATION。 */
+SUZU_CORE_API SuzuStatus suzu_sync_offline_invite(SuzuSync *sync, const char *service, const char *address, const char *account,
+                                                  char **out_text);
+/* 解出 {"service","address","account","code"}。只给了同步码时另外三项为空。认不出、不完整或抄错时返回 SUZU_E_VALIDATION。 */
+SUZU_CORE_API SuzuStatus suzu_sync_offline_parse_invite(const char *text, char **out_json);
 
 /* ------------------------------------------------------------------ 候选框图片（背景与挂件，ABI v1 追加，不需要核心实例） */
 

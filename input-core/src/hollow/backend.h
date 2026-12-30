@@ -57,6 +57,8 @@ Engine * engine(RimeCoreState * st);
 // 设备同步与小黑屋
 SuzuStatus start_sync(RimeCoreState * st, std::shared_ptr<UserSyncResult> result);   // 在后台做，结果写进 result
 bool syncing(const RimeCoreState * st);
+// 离线同步：在内存里交换词频，见 Engine::exchange_words。自己取 rime_mu，解析快照时不持锁
+SuzuStatus exchange_words(RimeCoreState * st, const std::string * remote, std::string * before, std::string * after, uint64_t * tick);
 struct DeletedWord { std::string dict, code, raw_code, text; };
 struct DeletedDict { std::string name; std::vector<DeletedWord> words; };
 std::vector<DeletedDict> deleted_words(RimeCoreState * st);

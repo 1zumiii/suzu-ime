@@ -81,6 +81,12 @@ public static class Program
                 Services.UpdateService.FetchLatestAsync,
                 DateTimeOffset.Now).GetAwaiter().GetResult();
         }
+        // SuzuServer 在后台启动，做完一次 WebDAV 自动同步就退出（正式版也有）。不建立界面，退出码见 OfflineBackground
+        if (args.Length == 2 && args[0] == "--sync-offline")
+        {
+            return (int)new Services.Offline.OfflineActions(args[1], new Services.Offline.OfflineCore((string?)null),
+                new Services.Offline.CredentialSecrets()).Background();
+        }
         // 安装程序勾选的模型下载（正式版也有）：以普通用户身份运行、不开窗口，进度写进 --progress-file
         if (args.Length >= 1 && args[0] == "--installer-downloads")
         {
@@ -105,6 +111,7 @@ public static class Program
 #if SUZU_SETTINGS_TEST_CLI
         // 测试故意发坏请求，失败记录不写进本机正在使用的 Suzu 日志
         Models.DiagnosticsLog.LogDirectory = Path.Combine(Path.GetTempPath(), "suzu-settings-tests", "logs");
+        if (args.Length >= 4 && args[0] == "--offline-test") return Services.Offline.OfflineTestCli.Run(args[1..]);
         // Headless control-channel probe for CI & integration tests ONLY.
         if (args.Length >= 2 && args[0] == "--probe-control")
         {
@@ -235,7 +242,7 @@ public static class Program
         foreach (string a in args)
         {
             if (a == "--probe-control" || a == "--invoke-control" ||
-                a == "--invoke-migration-json" || a == "--control-pipe" || a == "--pleroma-download")
+                a == "--invoke-migration-json" || a == "--control-pipe" || a == "--pleroma-download" || a == "--offline-test")
             {
                 Console.Error.WriteLine($"Release SuzuSettings rejects CLI control flag: {a}");
                 return 2;

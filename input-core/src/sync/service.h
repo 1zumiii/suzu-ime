@@ -8,6 +8,8 @@
 //   sync_progress {"peer","stage"}  prepare / transfer / merge / wait
 //   synced       {"peer","ok","error","note","userdb_sent","userdb_received","config_sent","config_received","config_applied"}
 //                config_applied 是写入的配置项（JSON 数组，字符串形式），非空时前端按需重新部署
+//   offer        {"peer","name","text"}                       对方发来 WebDAV 同步设置，含密码，不写日志。前端请用户确认后才保存
+//   offered      {"peer","ok","error"}                       send_offer 的结果。ok 只表示送到了，对方还没确认
 //
 //   link         {"peer","name","platform","up"}                 蓝牙接上或断开了一台设备（不一定已配对）
 //
@@ -37,6 +39,7 @@
 #include "sync/channel.h"
 #include "sync/packet_stream.h"
 #include "sync/session.h"
+#include "sync/session_gate.h"
 #include "sync/store.h"
 
 namespace suzu::input::sync {
@@ -46,7 +49,8 @@ public:
     using Emit = std::function<void(const std::string & event, const std::string & json)>;
 
     // host 的生命周期由调用方保证长于 Service
-    Service(std::string user_dir, HelloInfo me, Host & host, Emit emit);
+    // gate 与离线同步共用，为空时自己建一个
+    Service(std::string user_dir, HelloInfo me, Host & host, Emit emit, std::shared_ptr<SessionGate> gate = nullptr);
     ~Service();
     Service(const Service &) = delete;
     Service & operator=(const Service &) = delete;
@@ -66,6 +70,10 @@ public:
     bool confirm(const std::string & peer_id, bool accept);
     // 立即与已配对设备同步（后台进行）。没接上时返回 false
     bool sync_now(const std::string & peer_id, std::string * err);
+    // 把 WebDAV 同步设置发给已配对的设备（后台进行，结果见 offered）。内容不落盘。没接上时返回 false
+    bool send_offer(const std::string & peer_id, const std::string & text, std::string * err);
+    // 前端能处理 offer 事件时打开，默认关着，对方会提示要更新
+    void accept_offers(bool on) { accept_offers_ = on; }
     // 修改同步内容：{"userdb":bool,"config":bool}，只改给出的项；config 只有主机能改
     bool set_peer(const std::string & peer_id, const std::string & prefs_json, std::string * err);
     bool forget(const std::string & peer_id);
@@ -84,16 +92,19 @@ private:
     struct Want;
     // 返回 true 表示两端都办成了，连接停在帧边界上，还能接着用
     bool handle(Stream & s, bool initiator, Mode mode, const std::string & expect_peer, bool as_host,
-                std::string * connect_error = nullptr, bool * did_sync = nullptr);
+                std::string * connect_error = nullptr, bool * did_sync = nullptr, bool offer_only = false);
     bool run_pair(Handshake & h, bool initiator, bool as_host);
-    bool run_sync(Handshake & h, bool initiator);
+    bool run_sync(Handshake & h, bool initiator, bool offer_only, bool * did_sync);
+    // 取走等着发的，没有时为空。给了 seq 就只取那一份，之后又排上的不动
+    std::string take_offer(const std::string & peer_id, uint64_t seq = 0);
+    void offered(const std::string & peer_id, const std::string & err);
     void link_loop(Link & l);
     bool link_intro(Link & l);
     bool link_serve(Link & l);
     void link_done(Link & l, const std::string & err);
     bool linked(const std::string & peer_id);
     // 经蓝牙办一件事，办完才返回。没接上这台设备、或还没开始就断了时返回 false
-    bool via_link(const std::string & peer_id, Mode mode, bool as_host, std::string * err);
+    bool via_link(const std::string & peer_id, Mode mode, bool as_host, std::string * err, uint64_t offer = 0);
     bool wait_decision(const std::string & peer_id);
     void spawn(std::function<void()> fn);
 
@@ -108,8 +119,11 @@ private:
     std::mutex mu_;                       // 下面的状态
     std::condition_variable cv_;
     std::map<std::string, int> decisions_;   // peer → 0 待定 / 1 接受 / -1 拒绝
-    std::mutex session_mu_;               // 同一时间一次会话（Rime 的同步不能并发）
+    const std::shared_ptr<SessionGate> gate_;   // 同一时间一次会话（Rime 的同步不能并发）
     std::vector<std::shared_ptr<Link>> links_;
+    std::map<std::string, std::pair<uint64_t, std::string>> offers_;   // peer → 序号与等着发的 WebDAV 设置
+    uint64_t offer_seq_ = 0;
+    std::atomic<bool> accept_offers_{false};
     int workers_ = 0;
     std::condition_variable workers_cv_;
     bool stopping_ = false;

@@ -1,8 +1,5 @@
 import AppKit
 import Foundation
-import os
-
-private let syncLog = Logger(subsystem: "izumiii.suzu.inputmethod", category: "sync")
 
 extension SuzuApp {
     // 菜单手动同步，完成或失败由核心事件通知。
@@ -39,23 +36,21 @@ final class DeviceSync: @unchecked Sendable {
 
     private let lock = NSLock()
     private let bluetooth = SyncBluetooth()
-    private var core: CoreHandle?
-    private var syncRef: OpaquePointer?
+    private let service = SyncHandle()
+    private let offline = OfflineHost()
     private var myId = ""
     private var myName = ""
 
     private var pageTimer: DispatchSourceTimer?
     private var pageSeen = Date.distantPast
     private var userDataDir: URL?
-    private var pendingCore: CoreHandle?                  // 已装好、还没启动服务的核心
     private var nearby: [String: Nearby] = [:]           // 蓝牙已接上的设备，按设备 id
     private var prompt: [String: Any]?
+    private var offer: [String: Any]?                   // 对方发来的 WebDAV 设置，含密码，只留在内存里等设置程序取走
     private var busy: [String: String] = [:]
     private var pairing = false
     private var noticeSeq = 0
     private var notices: [[String: Any]] = []             // 最近的结果提示，设置页按 seq 去重
-
-    private var api: UnsafePointer<SuzuCoreApi>? { core?.library.api }
 
     private func switchURL(_ on: Bool) -> URL? { userDataDir?.appendingPathComponent(on ? "suzu_sync/nearby_on" : "suzu_sync/nearby_off") }
 
@@ -76,10 +71,10 @@ final class DeviceSync: @unchecked Sendable {
     private func pageOpen() {
         lock.lock()
         defer { lock.unlock() }
-        guard let core, let syncRef else { return }
+        guard let open = service.current else { return }
         guard nearbyOn else { bluetooth.stop(); return }
         pageSeen = Date()
-        bluetooth.start(core: core, sync: syncRef)
+        bluetooth.start(core: open.core, sync: open.raw)
         guard pageTimer == nil else { return }
         let t = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
         t.schedule(deadline: .now() + 5, repeating: 5)
@@ -99,16 +94,17 @@ final class DeviceSync: @unchecked Sendable {
         lock.lock()
         pageTimer?.cancel()
         pageTimer = nil
+        offer = nil
         lock.unlock()
         bluetooth.stop()
     }
 
     // MARK: - 生命周期
 
-    /// 核心装好后调用。服务等同步页来要时才启动
+    /// 核心装好后调用。服务等设置程序来要时才启动
     func attach(core: CoreHandle, userDataDir: URL) {
         lock.lock()
-        pendingCore = core
+        service.attach(core)
         self.userDataDir = userDataDir
         lock.unlock()
     }
@@ -122,63 +118,42 @@ final class DeviceSync: @unchecked Sendable {
         }
     }
 
-    private func start(core: CoreHandle) {
+    private func start() {
         lock.lock()
         defer { lock.unlock() }
-        guard syncRef == nil else { return }
-        let api = core.library.api
-        guard let create = api.pointee.suzu_sync_create else {
-            syncLog.info("core has no device sync")
-            return
-        }
+        guard service.current == nil else { return }
         let name = Host.current().localizedName ?? "Mac"
-        var out: OpaquePointer?
-        let ctx = Unmanaged.passUnretained(self).toOpaque()
-        let st = name.withCString { n in
-            "macos".withCString { p in
-                create(core.raw, n, p, { user, event, detail in
-                    guard let user, let event, let detail else { return }
-                    Unmanaged<DeviceSync>.fromOpaque(user).takeUnretainedValue()
-                        .onEvent(String(cString: event), String(cString: detail))
-                }, ctx, &out)
-            }
-        }
-        guard st == SUZU_OK, let out else {
-            syncLog.error("sync create failed \(st.rawValue)")
-            return
-        }
-        self.core = core
-        syncRef = out
+        guard let open = service.open(name: name, user: Unmanaged.passUnretained(self).toOpaque(), callback: { user, event, detail in
+            guard let user, let event, let detail else { return }
+            Unmanaged<DeviceSync>.fromOpaque(user).takeUnretainedValue()
+                .onEvent(String(cString: event), String(cString: detail))
+        }) else { return }
+        let api = open.core.library.api
+        api.pointee.suzu_sync_accept_offers?(open.raw, true)
         myName = name
-        myId = (Self.object(Self.takeString(api, { api.pointee.suzu_sync_identity_json?(out, $0) ?? SUZU_E_NOT_IMPLEMENTED }))?["id"] as? String) ?? ""
+        myId = (Self.object(Self.takeString(api, { api.pointee.suzu_sync_identity_json?(open.raw, $0) ?? SUZU_E_NOT_IMPLEMENTED }))?["id"] as? String) ?? ""
     }
 
     /// 停掉服务并放下核心引用。销毁要等进行中的会话结束，放到后台做，完成后才放下旧核心。
     func stop(completion: @escaping @Sendable () -> Void = {}) {
         lock.lock()
-        let h = syncRef
-        let c = core
-        syncRef = nil
-        core = nil
-        pendingCore = nil
+        let old = service.detach()
         nearby.removeAll()
         prompt = nil
+        offer = nil
         busy = [:]
         pairing = false
         lock.unlock()
+        offline.interrupt()
         pageClosed()
         bluetooth.detach()
-        guard let h, let c else { completion(); return }
-        DispatchQueue.global(qos: .utility).async {
-            c.library.api.pointee.suzu_sync_destroy?(h)
-            withExtendedLifetime(c) {}
-            completion()
-        }
+        service.destroy(old, completion: completion)
     }
 
     // MARK: - 事件（核心的工作线程）
 
     private func onEvent(_ event: String, _ detail: String) {
+        if offline.onEvent(event, detail) { return }
         let o = Self.object(detail) ?? [:]
         let peer = o["peer"] as? String ?? ""
         lock.lock()
@@ -197,6 +172,12 @@ final class DeviceSync: @unchecked Sendable {
             prompt = nil
             pairing = false
             addNotice(peer: peer, ok: false, text: o["error"] as? String ?? "", pair: true)
+        case "offer":
+            offer = o
+        case "offered":
+            busy[peer] = nil
+            let ok = o["ok"] as? Bool ?? false
+            addNotice(peer: peer, ok: ok, text: o["error"] as? String ?? "", pair: false, offer: true)
         case "sync_progress":
             busy[peer] = o["stage"] as? String ?? ""
         case "synced":
@@ -204,6 +185,7 @@ final class DeviceSync: @unchecked Sendable {
             let ok = o["ok"] as? Bool ?? false
             let unpaired = o["unpaired"] as? Bool ?? false
             let text = (ok ? o["note"] : o["error"]) as? String ?? ""
+            if ok { DispatchQueue.main.async { OfflineAutoSync.shared.edited() } }
             addNotice(peer: peer, ok: ok || unpaired, text: unpaired && text.isEmpty ? "对方已解除配对" : text, pair: false)
             if ok, let applied = o["config_applied"] as? String, applied != "[]" {
                 // 收到对方的配置：重新读设置并部署，让需要部署的项生效
@@ -220,26 +202,27 @@ final class DeviceSync: @unchecked Sendable {
         lock.unlock()
     }
 
-    private func addNotice(peer: String, ok: Bool, text: String, pair: Bool) {
+    private func addNotice(peer: String, ok: Bool, text: String, pair: Bool, offer: Bool = false) {
         noticeSeq += 1
-        notices.append(["seq": noticeSeq, "peer": peer, "ok": ok, "text": text, "pair": pair])
+        notices.append(["seq": noticeSeq, "peer": peer, "ok": ok, "text": text, "pair": pair, "offer": offer])
         if notices.count > 8 { notices.removeFirst(notices.count - 8) }
     }
 
     // MARK: - 控制通道（设置 App 发来的请求，在控制通道的队列上）
 
     func handle(_ req: UserDictControlIPC.Request) -> UserDictControlIPC.Response {
-        lock.lock()
-        let pending = syncRef == nil ? pendingCore : nil
-        lock.unlock()
-        if let pending { start(core: pending) }   // 打开同步页：开始用同步功能
-        lock.lock()
-        let h = syncRef
-        let api = self.api
-        lock.unlock()
-        guard let h, let api else {
-            return .init(status: Int32(SUZU_E_NOT_READY.rawValue), json: "{\"error\":\"输入核心不支持设备同步或尚未就绪\"}")
-        }
+        start()   // 打开同步页：开始用同步功能
+        return service.use { handle(req, $0.core.library.api, $0.raw) }
+            ?? .init(status: Int32(SUZU_E_NOT_READY.rawValue), json: "{\"error\":\"输入核心不支持设备同步或尚未就绪\"}")
+    }
+
+    /// 离线同步与同步页开没开着无关，不接通蓝牙
+    func handleOffline(_ req: UserDictControlIPC.Request) -> UserDictControlIPC.Response {
+        start()
+        return offline.handle(req, service)
+    }
+
+    private func handle(_ req: UserDictControlIPC.Request, _ api: UnsafePointer<SuzuCoreApi>, _ h: OpaquePointer) -> UserDictControlIPC.Response {
         if req.action != "sync.leave" { pageOpen() }
         let peer = req.peer ?? ""
         func done(_ ok: Bool, _ err: String = "") -> UserDictControlIPC.Response {
@@ -276,6 +259,19 @@ final class DeviceSync: @unchecked Sendable {
             let ok = near && peer.withCString { api.pointee.suzu_sync_now?(h, $0) } == SUZU_OK
             if !ok { lock.lock(); busy[peer] = nil; lock.unlock() }
             return done(ok, "对方不在附近，请确认两台设备都是 3.0 或更高版本，并打开了同步页面")
+        case "sync.send_offer":
+            lock.lock()
+            let near = nearby[peer] != nil && busy[peer] == nil
+            if near { busy[peer] = "offer" }
+            lock.unlock()
+            let ok = near && peer.withCString { p in (req.body ?? "").withCString { api.pointee.suzu_sync_send_offer?(h, p, $0) } } == SUZU_OK
+            if near, !ok { lock.lock(); busy[peer] = nil; lock.unlock() }
+            return done(ok, "对方不在附近，请确认两台设备都打开了同步页面")
+        case "sync.take_offer":
+            lock.lock()
+            defer { lock.unlock() }
+            defer { offer = nil }
+            return .init(status: Int32(SUZU_OK.rawValue), json: Self.json(offer ?? [:]))
         case "sync.set_peer":
             let ok = peer.withCString { p in (req.prefs ?? "{}").withCString { api.pointee.suzu_sync_set_peer?(h, p, $0) } } == SUZU_OK
             return done(ok, "设置没有保存")
@@ -301,6 +297,7 @@ final class DeviceSync: @unchecked Sendable {
             "nearby_on": nearbyOn, "radio": bluetooth.radio.rawValue, "notices": notices,
         ]
         if let prompt { o["prompt"] = prompt }
+        if offer != nil { o["offer"] = true }
         return Self.json(o)
     }
 

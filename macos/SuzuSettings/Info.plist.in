@@ -36,6 +36,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于连接你在局域网里的 WebDAV 服务器。</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

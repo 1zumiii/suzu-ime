@@ -17,6 +17,7 @@
         android:textAppearance="?attr/textAppearanceBodyLarge"
         android:textColor="?attr/colorOnSurfaceVariant" />
     <ImageView
+        android:id="@+id/suzu_pref_chevron"
         android:layout_width="24dp"
         android:layout_height="24dp"
         android:importantForAccessibility="no"

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "backend/snapshot_builder.h"
+#include "suzu_core.h"
 
 namespace suzu::session { class FlatConfig; }
 
@@ -37,6 +38,8 @@ public:
     void stop();
     // 让各设备的用户词互相并入，并写出本机快照。结果同样用 Deploy 通知；没能开始时返回 false
     bool sync();
+    // 离线同步在内存里交换词频，见 sync/folder_sync.h。引擎停着或还没准备好时返回 SUZU_E_NOT_READY
+    SuzuStatus exchange_words(const std::string * remote, std::string * before, std::string * after, uint64_t * tick);
 
     // ---- 按键。引擎还没准备好时最多等 3 秒
     bool key(int code, int mods);

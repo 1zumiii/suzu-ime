@@ -16,6 +16,9 @@ import androidx.core.location.LocationManagerCompat
 import com.osfans.trime.TrimeApplication
 import com.osfans.trime.daemon.RimeDaemon
 import com.osfans.trime.data.base.DataManager
+import com.osfans.trime.suzu.sync.webdav.OfflineCore
+import com.osfans.trime.suzu.sync.webdav.OfflineOffer
+import com.osfans.trime.suzu.sync.webdav.SuzuOffline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,6 +76,8 @@ object SuzuSync {
         val peer: String,
         val ok: Boolean,
         val text: String,
+        /** 是发送 WebDAV 设置的结果 */
+        val offer: Boolean = false,
     )
 
     internal data class State(
@@ -94,6 +99,7 @@ object SuzuSync {
 
     private var native: SyncNative? = null
     private var bluetooth: SyncBluetooth? = null
+    private var offline: OfflineCore? = null
     private var pageOpen = false
     private var noticeSeq = 0L
 
@@ -188,6 +194,18 @@ object SuzuSync {
         return true
     }
 
+    /** WebDAV 同步用的核心，不会打开蓝牙。privateDir 放同步码和同步包。没能启动时返回 null */
+    @Synchronized
+    internal fun offline(
+        ctx: Context,
+        privateDir: String,
+    ): OfflineCore? {
+        offline?.let { return it }
+        if (!start(ctx)) return null
+        val n = native?.takeIf { it.offlineOpen(privateDir) } ?: return null
+        return OfflineCore(n).also { offline = it }
+    }
+
     // ---- 操作（主线程调用，结果见事件）
 
     /** asHost：本机做主机（本机的配置同步给对方），否则对方做主机 */
@@ -213,6 +231,19 @@ object SuzuSync {
         // 先标“同步中”再发起：连不上时 synced 事件可能在调用返回前就到了，后标会一直转圈
         _state.update { it.copy(busy = it.busy + (peer to "connect")) }
         val ok = native?.syncNow(peer) == true
+        if (!ok) _state.update { it.copy(busy = it.busy - peer) }
+        return ok
+    }
+
+    /** 把 WebDAV 设置发给已配对的设备，由对方确认。没接上时返回 false */
+    internal fun sendOffer(
+        peer: String,
+        offer: OfflineOffer,
+    ): Boolean {
+        val s = _state.value
+        if (peer in s.busy || s.nearby.none { it.id == peer }) return false
+        _state.update { it.copy(busy = it.busy + (peer to "offer")) }
+        val ok = native?.sendOffer(peer, offer.text) == true
         if (!ok) _state.update { it.copy(busy = it.busy - peer) }
         return ok
     }
@@ -296,6 +327,10 @@ object SuzuSync {
         event: String,
         detail: String,
     ) {
+        if (event.startsWith("offline_")) {
+            offline?.onEvent(event, detail)
+            return
+        }
         val o = runCatching { JSONObject(detail) }.getOrDefault(JSONObject())
         val peer = o.optString("peer")
         when (event) {
@@ -329,6 +364,14 @@ object SuzuSync {
             "pair_failed" ->
                 _state.update {
                     it.copy(prompt = null, pairing = false, notice = Notice(++noticeSeq, peer, false, o.optString("error")))
+                }
+
+            // 含密码，只交给界面，不留在这里
+            "offer" -> SuzuOffline.receive(TrimeApplication.getInstance(), o.optString("text"), o.optString("name"))
+
+            "offered" ->
+                _state.update {
+                    it.copy(busy = it.busy - peer, notice = Notice(++noticeSeq, peer, o.optBoolean("ok"), o.optString("error"), offer = true))
                 }
 
             "sync_progress" ->

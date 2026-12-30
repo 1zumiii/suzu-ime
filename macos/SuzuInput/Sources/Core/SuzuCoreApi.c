@@ -78,5 +78,17 @@ const SuzuCoreApi *suzu_core_api_load(const char *path, char *error_buf, unsigne
   *(void **)&api->suzu_sync_link_ready = dlsym(lib, "suzu_sync_link_ready");
   *(void **)&api->suzu_sync_link_close = dlsym(lib, "suzu_sync_link_close");
   *(void **)&api->suzu_sync_link_free = dlsym(lib, "suzu_sync_link_free");
+  *(void **)&api->suzu_sync_send_offer = dlsym(lib, "suzu_sync_send_offer");
+  *(void **)&api->suzu_sync_accept_offers = dlsym(lib, "suzu_sync_accept_offers");
+  *(void **)&api->suzu_sync_offline_create = dlsym(lib, "suzu_sync_offline_create");
+  *(void **)&api->suzu_sync_offline_join = dlsym(lib, "suzu_sync_offline_join");
+  *(void **)&api->suzu_sync_offline_leave = dlsym(lib, "suzu_sync_offline_leave");
+  *(void **)&api->suzu_sync_offline_code = dlsym(lib, "suzu_sync_offline_code");
+  *(void **)&api->suzu_sync_offline_status_json = dlsym(lib, "suzu_sync_offline_status_json");
+  *(void **)&api->suzu_sync_offline_set = dlsym(lib, "suzu_sync_offline_set");
+  *(void **)&api->suzu_sync_offline_begin = dlsym(lib, "suzu_sync_offline_begin");
+  *(void **)&api->suzu_sync_offline_advance = dlsym(lib, "suzu_sync_offline_advance");
+  *(void **)&api->suzu_sync_offline_end = dlsym(lib, "suzu_sync_offline_end");
+  *(void **)&api->suzu_sync_offline_invite = dlsym(lib, "suzu_sync_offline_invite");
   return api;
 }

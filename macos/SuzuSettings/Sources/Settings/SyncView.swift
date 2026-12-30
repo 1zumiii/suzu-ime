@@ -48,6 +48,7 @@ final class SyncStore: ObservableObject {
     func progressText(_ id: String) -> String {
         switch progress[id] {
         case "connect": "正在连接…"
+        case "offer": "正在发送…"
         case "prepare": "正在准备数据…"
         case "transfer": "正在传输…"
         case "merge": "正在合并数据…"
@@ -64,6 +65,7 @@ final class SyncStore: ObservableObject {
     private var timer: Timer?
     private var lastSeq = -1
     private var inFlight = false
+    private var taking = false
 
     init(userDataDir: URL) {
         self.userDataDir = userDataDir
@@ -105,6 +107,30 @@ final class SyncStore: ObservableObject {
         timer?.fireDate = Date(timeIntervalSinceNow: 0.2)
         send(.init(action: "sync.now", peer: p.id))
     }
+    /// 把本机的 WebDAV 设置发给这台设备，由它确认后加入
+    func sendOffer(_ p: SyncPeer, _ v: OfflineOffer) {
+        busy.insert(p.id)
+        progress[p.id] = "offer"
+        timer?.fireDate = Date(timeIntervalSinceNow: 0.2)
+        send(.init(action: "sync.send_offer", peer: p.id, body: v.text))
+    }
+
+    /// 取走对方发来的 WebDAV 设置。输入法那边交出后就不再留着
+    private func takeOffer() {
+        guard !taking else { return }
+        taking = true
+        let dir = userDataDir
+        Task.detached(priority: .userInitiated) {
+            let r = UserDictControlIPC.send(request: .init(action: "sync.take_offer"), userDataDir: dir, timeoutSec: 5)
+            await MainActor.run {
+                self.taking = false
+                guard case .success(let v) = r, v.status == 0,
+                      let o = (try? JSONSerialization.jsonObject(with: Data(v.json.utf8))) as? [String: Any], let text = o["text"] as? String else { return }
+                OfflineStore.shared(dir).receive(text, from: o["name"] as? String ?? "")
+            }
+        }
+    }
+
     func setUserdb(_ p: SyncPeer, _ on: Bool) { setPeer(p, ["userdb": on]) }
     func setCold(_ p: SyncPeer, _ on: Bool) { setPeer(p, ["cold": on]) }
     func setRecent(_ p: SyncPeer, _ on: Bool) { setPeer(p, ["recent": on]) }
@@ -179,6 +205,7 @@ final class SyncStore: ObservableObject {
         } else {
             prompt = nil
         }
+        if o["offer"] != nil { takeOffer() }
         let notices = o["notices"] as? [[String: Any]] ?? []
         let newest = notices.compactMap { ($0["seq"] as? NSNumber)?.intValue }.max() ?? 0
         if lastSeq < 0 {
@@ -187,7 +214,9 @@ final class SyncStore: ObservableObject {
             lastSeq = newest
             let ok = n["ok"] as? Bool ?? false
             let text = n["text"] as? String ?? ""
-            if n["pair"] as? Bool ?? false {
+            if n["offer"] as? Bool ?? false {
+                AppToast.shared.show(ok ? String(localized: "已发送，请在对方设备上确认") : String(localized: "没有发送：\(text)"), ok ? .success : .error)
+            } else if n["pair"] as? Bool ?? false {
                 AppToast.shared.show(String(localized: "配对没有完成：\(text)"), .error)
             } else if ok {
                 AppToast.shared.show(text.isEmpty ? String(localized: "同步完成") : text, .success)
@@ -203,6 +232,7 @@ final class SyncStore: ObservableObject {
 struct SyncView: View {
     @ObservedObject var settings: SettingsStore
     @StateObject private var store: SyncStore
+    @ObservedObject private var offline: OfflineStore
     @State private var forgetting: SyncPeer?
     @State private var nearbyAsHost: [String: Bool] = [:]
     @State private var expandedPeers: Set<String> = []
@@ -210,6 +240,7 @@ struct SyncView: View {
     init(settings: SettingsStore) {
         self.settings = settings
         _store = StateObject(wrappedValue: SyncStore(userDataDir: settings.userDataDir))
+        offline = .shared(settings.userDataDir)
     }
 
     var body: some View {
@@ -276,6 +307,8 @@ struct SyncView: View {
                 } footer: {
                     if store.nearbyOn { Text("两台设备都要使用 3.0 或更高版本，并打开同步页面，离开后会断开。") }
                 }
+
+                if !RemoteAdapter.all.isEmpty { OfflineSection(store: offline) }
             }
 
             MigrationSections(store: settings)
@@ -409,6 +442,19 @@ struct SyncView: View {
                         if expandedPeers.contains(p.id) { expandedPeers.remove(p.id) }
                         else { expandedPeers.insert(p.id) }
                     }
+                }
+            }
+            if offline.canOffer {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("WebDAV 同步")
+                        Text("对方确认后就能加入，不用再填").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("发送设置") {
+                        Task { if let v = await offline.makeOffer() { store.sendOffer(p, v) } }
+                    }
+                    .disabled(!store.isNear(p) || store.busy.contains(p.id))
                 }
             }
             Button("解除配对", role: .destructive) { forgetting = p }

@@ -70,6 +70,7 @@ sign_target() {
 while IFS= read -r -d '' dylib; do
   sign_target "$dylib"
 done < <(find "$STAGE_APP/Contents/Frameworks" -maxdepth 1 -type f -name '*.dylib' -print0)
+"$SCRIPT_DIR/../PasswordKeeper/sign.sh" "$SIGN_ID" "$STAGE_APP/Contents/Helpers/SuzuSettings.app/Contents/XPCServices/izumiii.suzu.password-keeper.xpc"
 sign_target "$STAGE_APP/Contents/Helpers/SuzuSettings.app"
 sign_target "$STAGE_APP/Contents/Helpers/SuzuSettingsLauncher.app"
 sign_target "$STAGE_APP/Contents/Helpers/SuzuUpdater.app"

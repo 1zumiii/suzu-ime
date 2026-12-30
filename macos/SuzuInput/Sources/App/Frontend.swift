@@ -85,6 +85,7 @@ enum Frontend {
         AccessibilityStatusReporter.shared.start(userDataDir: support)
         GlyphScanner.startIfNeeded(userDataDir: support)
         UpdateNotifier.shared.start(userDataDir: support)
+        OfflineAutoSync.shared.start(userDataDir: support)
         UserDictControlServer.shared.start(userDataDir: support, handler: answer)
         CoreSwap.start(info: info, rollback: rollback)
         RunningBundle.cleanup(in: support)
@@ -142,6 +143,7 @@ enum Frontend {
         EnglishIdleTimer.shared.stop()
         AccessibilityStatusReporter.shared.stop()
         UpdateNotifier.shared.stop()
+        OfflineAutoSync.shared.stop()
         UserDictControlServer.shared.stop()
         Task {
             let released = await CoreSwap.releaseCurrentCore()
@@ -154,12 +156,15 @@ enum Frontend {
 
     /// 设置 App 经控制通道发来的请求，在后台线程处理
     private nonisolated static func answer(_ req: UserDictControlIPC.Request) -> UserDictControlIPC.Response {
+        // 等一步做完可能要几秒，这期间不能拿着核心，否则换不了新版
+        if req.action.hasPrefix("offline.") { return DeviceSync.shared.handleOffline(req) }
         let core: CoreHandle? = DispatchQueue.main.sync { SuzuApp.core }
         guard let core else {
             return UserDictControlIPC.Response(status: Int32(SUZU_E_NOT_READY.rawValue),
                                                json: "{\"error\":\"输入核心尚未就绪\"}")
         }
         if req.action.hasPrefix("sync.") { return DeviceSync.shared.handle(req) }
+        if !req.action.hasSuffix(".list") { DispatchQueue.main.async { OfflineAutoSync.shared.edited() } }
         switch req.action {
         case "user_dict.deleted.list":
             let (st, json) = core.deletedWordsListJSON(

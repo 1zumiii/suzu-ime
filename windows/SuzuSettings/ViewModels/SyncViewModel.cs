@@ -12,7 +12,7 @@ namespace SuzuSettings.ViewModels;
 public sealed partial class SyncViewModel : ObservableObject
 {
     private readonly ISyncService _service;
-    private bool _inFlight;
+    private bool _inFlight, _taking;
     private int _lastSeq = -1;
     private string _lastStateKey = "";
 
@@ -38,6 +38,12 @@ public sealed partial class SyncViewModel : ObservableObject
     /// <summary>状态（设备列表、查找进度、配对码等）有变化时触发，页面据此重画。</summary>
     public event EventHandler? StateChanged;
 
+    /// <summary>另一台设备经蓝牙发来了 WebDAV 设置（ime-303）。</summary>
+    public event Action<SyncOffer>? OfferReceived;
+
+    /// <summary>发送 WebDAV 设置的结果：是否送到，以及给用户看的话。</summary>
+    public event Action<bool, string>? OfferSent;
+
     /// <summary>页面打开。之后每秒读一次状态，服务据此知道页面还开着，并查找附近的设备。</summary>
     public Task AppearAsync()
     {
@@ -60,6 +66,8 @@ public sealed partial class SyncViewModel : ObservableObject
     }
 
     public Task SyncNowAsync(string peer) => SendAsync("sync.now", peer);
+    /// <summary>把 WebDAV 设置发给这台设备，由对方确认后加入。</summary>
+    public Task SendOfferAsync(string peer, string text) => SendAsync("sync.send_offer", peer, body: text);
     public Task SetUserdbAsync(string peer, bool on) => SetPeerAsync(peer, "userdb", on);
     public Task SetColdAsync(string peer, bool on) => SetPeerAsync(peer, "cold", on);
     public Task SetRecentAsync(string peer, bool on) => SetPeerAsync(peer, "recent", on);
@@ -72,7 +80,25 @@ public sealed partial class SyncViewModel : ObservableObject
 
     public bool IsLinked(SyncPeer p) => State.Nearby.Any(n => n.Id == p.Id);
 
-    private async Task SendAsync(string action, string? peer = null, bool? accept = null, string? prefs = null)
+    private async Task TakeOfferAsync()
+    {
+        if (_taking) return;
+        _taking = true;
+        try
+        {
+            if (await _service.TakeOfferAsync() is { } offer) OfferReceived?.Invoke(offer);
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write(nameof(SyncViewModel), ex);
+        }
+        finally
+        {
+            _taking = false;
+        }
+    }
+
+    private async Task SendAsync(string action, string? peer = null, bool? accept = null, string? prefs = null, string? body = null)
     {
         // 状态轮询不排队：上一次还没回来就跳过；操作总是发出
         bool poll = action == "sync.state";
@@ -86,7 +112,7 @@ public sealed partial class SyncViewModel : ObservableObject
             SyncReply r;
             try
             {
-                r = await _service.InvokeAsync(action, peer, accept, prefs);
+                r = await _service.InvokeAsync(action, peer, accept, prefs, body);
             }
             catch (Exception ex)
             {
@@ -94,7 +120,8 @@ public sealed partial class SyncViewModel : ObservableObject
                 ErrorLog.Write(nameof(SyncViewModel), ex);
                 r = new SyncReply(false, null, "未连接到 Suzu 服务，请先切换到 Suzu 输入法后再试。", true);
             }
-            Apply(r);
+            if (body != null && !r.Ok && !r.Unavailable) OfferSent?.Invoke(false, $"没有发送：{r.Error}");
+            else Apply(r);
         }
         finally
         {
@@ -130,6 +157,7 @@ public sealed partial class SyncViewModel : ObservableObject
             _lastStateKey = key;
             StateChanged?.Invoke(this, EventArgs.Empty);
         }
+        if (r.State.Offer) _ = TakeOfferAsync();
     }
 
     private void UpdateNotice(SyncState s)
@@ -141,13 +169,18 @@ public sealed partial class SyncViewModel : ObservableObject
             return;
         }
         if (newest <= _lastSeq) return;
+        int seen = _lastSeq;
         _lastSeq = newest;
-        SyncNotice n = s.Notices.First(x => x.Seq == newest);
-        Notice = NoticeText(n);
+        foreach (SyncNotice n in s.Notices.Where(n => n.Seq > seen).OrderBy(n => n.Seq))
+        {
+            if (n.Offer) OfferSent?.Invoke(n.Ok, NoticeText(n));
+            else Notice = NoticeText(n);
+        }
     }
 
     public static string NoticeText(SyncNotice n)
     {
+        if (n.Offer) return n.Ok ? "已发送，请在对方设备上确认" : $"没有发送：{n.Text}";
         if (n.Pair) return $"配对没有完成：{n.Text}";
         if (n.Ok) return n.Text.Length == 0 ? "同步完成" : n.Text;
         return $"同步失败：{n.Text}";

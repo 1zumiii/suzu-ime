@@ -1370,6 +1370,139 @@ void test_sync_link() {
     mac.stop();
 }
 
+// 经蓝牙把 WebDAV 设置发给已配对的设备（ime-303）
+void test_sync_offer() {
+    g_case = "sync_offer";
+    using namespace sync_test;
+    const fs::path da = fresh_dir("offer_a"), db = fresh_dir("offer_b");
+    FakeHost ha("snapshot-of-A", R"({"llm_rerank/typo":false})"), hb("snapshot-of-B", "{}");
+    Events ea, eb;
+    sy::Service a(da.u8string(), {"Mac", "macos"}, ha, ea.emit());
+    sy::Service b(db.u8string(), {"Phone", "android"}, hb, eb.emit());
+    std::string err;
+    const std::string id_a = field(a.identity_json(), "id"), id_b = field(b.identity_json(), "id");
+    const std::string text = R"({"address":"https://dav.example.com/","password":"p\"w\\d"})";
+    auto radio = std::make_unique<Radio>(a, b);
+    CHECK(!ea.wait("link").empty() && !eb.wait("link").empty());
+    CHECK(!a.send_offer(id_b, text, &err));                          // 还没配对
+    CHECK(a.pair_linked(id_b, true, &err));
+    CHECK(!ea.wait("pair_code").empty() && !eb.wait("pair_code").empty());
+    CHECK(a.confirm(id_b, true) && b.confirm(id_a, true));
+    CHECK(!ea.wait("paired").empty() && !eb.wait("paired").empty());
+
+    // 对方不能接收（旧版、还没有界面的平台）：说明要更新，连接不断，也不算同步过
+    CHECK(a.send_offer(id_b, text, &err));
+    std::string r = ea.wait("offered");
+    CHECK_EQ(field(r, "ok"), std::string("false"));
+    CHECK(field(r, "error").find("更新") != std::string::npos);
+    CHECK_EQ(eb.count("offer"), 0);
+
+    // 两个方向都能发，内容原样送到，不同步别的
+    a.accept_offers(true);
+    b.accept_offers(true);
+    CHECK(a.send_offer(id_b, text, &err));
+    CHECK_EQ(field(ea.wait("offered", 2), "ok"), std::string("true"));
+    r = eb.wait("offer");
+    CHECK_EQ(field(r, "text"), text);
+    CHECK_EQ(field(r, "peer"), id_a);
+    CHECK_EQ(field(r, "name"), std::string("Mac"));
+    CHECK(b.send_offer(id_a, text, &err));
+    CHECK_EQ(field(eb.wait("offered"), "ok"), std::string("true"));
+    CHECK_EQ(field(ea.wait("offer"), "text"), text);
+    CHECK(ea.count("synced") == 0 && eb.count("synced") == 0 && ea.count("sync_progress") == 0 && eb.count("sync_progress") == 0);
+    CHECK(ha.got_snap.empty() && hb.got_snap.empty() && ha.got_cfg.empty() && hb.got_cfg.empty());
+    CHECK(a.peers_json().find("\"last_ms\":0") != std::string::npos);
+    CHECK(radio->closed_a < 0 && radio->closed_b < 0);
+
+    // 一收到结果马上再发：上一次的收尾不能把新的这份拿走
+    for (int i = 0; i < 60; i++) {
+        const int o = ea.count("offered"), got = eb.count("offer");
+        CHECK(a.send_offer(id_b, text, &err));
+        CHECK_EQ(field(ea.wait("offered", o + 1), "ok"), std::string("true"));
+        CHECK(!eb.wait("offer", got + 1, 2000).empty());
+    }
+
+    // 一边发设置、另一边同时点同步：各自都有结果
+    for (int i = 0; i < 20; i++) {
+        const int o = ea.count("offered"), s = eb.count("synced"), got = eb.count("offer");
+        std::thread t([&] { std::string e; b.sync_now(id_a, &e); });
+        CHECK(a.send_offer(id_b, text, &err));
+        t.join();
+        CHECK_EQ(field(ea.wait("offered", o + 1), "ok"), std::string("true"));
+        CHECK_EQ(field(eb.wait("synced", s + 1), "ok"), std::string("true"));
+        CHECK(!eb.wait("offer", got + 1).empty());
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        CHECK(ea.count("offered") == o + 1 && eb.count("synced") == s + 1 && eb.count("offer") == got + 1);
+    }
+
+    CHECK(!a.send_offer(id_b, std::string(sy::kMaxOffer + 1, 'x'), &err));
+    // 不写进用户目录
+    for (const auto & dir : {da, db})
+        for (const auto & f : fs::recursive_directory_iterator(dir))
+            if (f.is_regular_file()) CHECK(slurp(f.path()).find("dav.example.com") == std::string::npos);
+
+    // 对方已经解除配对：发不出去，内容不留着
+    radio.reset();
+    CHECK(b.forget(id_a));
+    CHECK(!a.send_offer(id_b, text, &err));                          // 没接上
+    const int links = ea.count("link"), o = ea.count("offered");
+    radio = std::make_unique<Radio>(a, b);
+    CHECK(!ea.wait("link", links + 1).empty());
+    CHECK(a.send_offer(id_b, text, &err));
+    CHECK_EQ(field(ea.wait("offered", o + 1), "ok"), std::string("false"));
+    CHECK_EQ(a.peers_json(), std::string("[]"));
+    a.stop();
+    b.stop();
+}
+
+// 与离线同步共用一把锁：离线同步正在合并时蓝牙这边不排队，马上有结果；蓝牙同步时离线同步也拿不到（ime-303）
+void test_sync_gate() {
+    g_case = "sync_gate";
+    using namespace sync_test;
+    const fs::path da = fresh_dir("gate_a"), db = fresh_dir("gate_b");
+    FakeHost ha("snapshot-of-A", "{}"), hb("snapshot-of-B", "{}");
+    Events ea, eb;
+    auto gate = std::make_shared<sy::SessionGate>();
+    std::atomic<int> free_during{0}, stages{0};
+    sy::Service mac(db.u8string(), {"Mac", "macos"}, hb, [&, emit = eb.emit()](const std::string & e, const std::string & d) {
+        if (e == "sync_progress") {
+            stages++;
+            if (gate->try_enter()) free_during++;
+        }
+        emit(e, d);
+    }, gate);
+    sy::Service pc(da.u8string(), {"PC", "windows"}, ha, ea.emit());
+    std::string err;
+    const std::string id_a = field(pc.identity_json(), "id"), id_b = field(mac.identity_json(), "id");
+    auto radio = std::make_unique<Radio>(pc, mac);
+    CHECK(!ea.wait("link").empty() && !eb.wait("link").empty());
+    CHECK(pc.pair_linked(id_b, true, &err));
+    CHECK(!ea.wait("pair_code").empty() && !eb.wait("pair_code").empty());
+    CHECK(pc.confirm(id_b, true) && mac.confirm(id_a, true));
+    CHECK(!ea.wait("paired").empty() && !eb.wait("paired").empty());
+    CHECK(pc.sync_now(id_b, &err));
+    CHECK_EQ(field(ea.wait("synced", 1), "ok"), std::string("true"));
+    CHECK_EQ(field(eb.wait("synced", 1), "ok"), std::string("true"));
+    CHECK(stages > 0 && free_during == 0);
+    {
+        // 结束事件发出时还没放开锁，等一下
+        auto offline = gate->try_enter();
+        for (int i = 0; i < 200 && !offline; i++) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            offline = gate->try_enter();
+        }
+        CHECK(static_cast<bool>(offline));
+        const int exports = hb.exports;
+        CHECK(pc.sync_now(id_b, &err));
+        CHECK_EQ(field(ea.wait("synced", 2), "ok"), std::string("false"));
+        CHECK_EQ(hb.exports, exports);
+    }
+    CHECK(static_cast<bool>(gate->try_enter()));
+    radio.reset();
+    pc.stop();
+    mac.stop();
+}
+
 void test_store_update() {
     using namespace sync_test;
     const fs::path d = fresh_dir("store_update");
@@ -1415,7 +1548,9 @@ int main(int argc, char ** argv) {
     test_sync_service();
     test_packet_stream();
     test_sync_link();
+    test_sync_offer();
     test_store_update();
+    test_sync_gate();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

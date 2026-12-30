@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ~ SPDX-FileCopyrightText: 2026 1zumiii
+  ~ SPDX-License-Identifier: GPL-3.0-or-later
+  -->
+<!-- 设置项右侧的主色实心按钮，用于本区首要操作（如 WebDAV“立即同步”）。实心与浅色两种的尺寸要一致，换文字时宽度才不会跳 -->
+<com.google.android.material.button.MaterialButton xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/suzu_pref_button"
+    style="@style/Widget.Material3.Button"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:minWidth="92dp"
+    android:minHeight="40dp"
+    android:maxLines="1"
+    android:paddingLeft="12dp"
+    android:paddingRight="12dp"
+    android:textSize="13sp"
+    android:focusable="false" />

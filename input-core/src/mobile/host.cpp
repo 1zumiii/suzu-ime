@@ -144,6 +144,12 @@ bool Host::sync() {
     return hollow::start_sync(impl_->st(), nullptr) == SUZU_OK;
 }
 
+SuzuStatus Host::exchange_words(const std::string * remote, std::string * before, std::string * after, uint64_t * tick) {
+    if (!impl_->running()) return SUZU_E_NOT_READY;
+    hollow::wait_ready(impl_->st());
+    return hollow::exchange_words(impl_->st(), remote, before, after, tick);
+}
+
 bool Host::key(int code, int mods) {
     if (!impl_->running()) return false;
     hollow::wait_ready(impl_->st());

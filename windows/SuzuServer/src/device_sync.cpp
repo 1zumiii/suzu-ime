@@ -95,7 +95,7 @@ bool DeviceSync::HasPeers() const {
 }
 
 void DeviceSync::StartIfPaired() {
-  if (HasPeers()) EnsureStarted();
+  if (HasPeers()) EnsureBluetooth();
 }
 
 bool DeviceSync::NearbyOn() const {
@@ -132,16 +132,29 @@ bool DeviceSync::EnsureStarted() {
     return false;
   }
   sync_ = h;
-  ble_ = std::make_shared<BleSync>(*api, h, [this] {
-    std::lock_guard<std::mutex> lk(mu_);
-    return !busy_.empty();
-  });
+  if (api->sync_accept_offers) api->sync_accept_offers(h, true);
   my_name_ = name;
   char* ident = nullptr;
   if (api->sync_identity_json && api->sync_identity_json(h, &ident) == SUZU_OK) {
     my_id_ = JsonStr(TakeString(api->string_free, ident), "id");
   }
   Log("started");
+  return true;
+}
+
+bool DeviceSync::EnsureBluetooth() {
+  if (!EnsureStarted()) return false;
+  std::lock_guard<std::mutex> lk(mu_);
+  if (!sync_) return false;
+  if (!ble_) {
+    ble_ = std::make_shared<BleSync>(*bridge_.management_api(), sync_, [this] {
+      std::lock_guard<std::mutex> busy(mu_);
+      return !busy_.empty();
+    }, [this] {
+      std::lock_guard<std::mutex> left(mu_);
+      offer_.clear();
+    });
+  }
   return true;
 }
 
@@ -155,9 +168,11 @@ void DeviceSync::Stop() {
     ble.swap(ble_);
     nearby_.clear();
     prompt_.clear();
+    offer_.clear();
     busy_.clear();
     pairing_ = false;
   }
+  offline_.Interrupt();
   ble.reset();   // 断开的回调里会拿 mu_，这里不能持有
   if (h) {
     const auto* api = bridge_.management_api();
@@ -168,6 +183,7 @@ void DeviceSync::Stop() {
 // ------------------------------------------------------------------ 事件（核心的工作线程）
 
 void DeviceSync::OnEvent(const std::string& event, const std::string& detail) {
+  if (offline_.OnEvent(event, detail)) return;
   const std::string peer = JsonStr(detail, "peer");
   bool apply_config = false;
   {
@@ -193,12 +209,18 @@ void DeviceSync::OnEvent(const std::string& event, const std::string& detail) {
       prompt_.clear();
       pairing_ = false;
       AddNotice(peer, false, JsonStr(detail, "error"), true);
+    } else if (event == "offer") {
+      offer_ = detail;
+    } else if (event == "offered") {
+      busy_.erase(peer);
+      AddNotice(peer, JsonBool(detail, "ok"), JsonStr(detail, "error"), false, true);
     } else if (event == "sync_progress") {
       busy_[peer] = JsonStr(detail, "stage");
     } else if (event == "synced") {
       busy_.erase(peer);
       const bool ok = JsonBool(detail, "ok");
       const bool unpaired = JsonBool(detail, "unpaired");
+      if (ok) bridge_.NoteEdit();
       std::string text = JsonStr(detail, ok ? "note" : "error");
       if (unpaired && text.empty()) text = "对方已解除配对";
       AddNotice(peer, ok || unpaired, text, false);
@@ -210,11 +232,11 @@ void DeviceSync::OnEvent(const std::string& event, const std::string& detail) {
   if (apply_config && on_config_applied_) on_config_applied_();
 }
 
-void DeviceSync::AddNotice(const std::string& peer, bool ok, const std::string& text, bool pair) {
+void DeviceSync::AddNotice(const std::string& peer, bool ok, const std::string& text, bool pair, bool offer) {
   notice_seq_++;
   notices_.push_back("{\"seq\":" + std::to_string(notice_seq_) + ",\"peer\":" + json::quote(peer) +
                      ",\"ok\":" + (ok ? "true" : "false") + ",\"text\":" + json::quote(text) +
-                     ",\"pair\":" + (pair ? "true" : "false") + "}");
+                     ",\"pair\":" + (pair ? "true" : "false") + ",\"offer\":" + (offer ? "true" : "false") + "}");
   if (notices_.size() > 8) notices_.erase(notices_.begin(), notices_.end() - 8);
 }
 
@@ -223,7 +245,7 @@ void DeviceSync::AddNotice(const std::string& peer, bool ok, const std::string& 
 void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_t& out_status,
                         std::string& out_json) {
   out_status = SUZU_OK;
-  if (!EnsureStarted()) {   // 打开同步页：开始用同步功能
+  if (!EnsureBluetooth()) {   // 打开同步页：开始用同步功能
     out_status = SUZU_E_NOT_READY;
     out_json = "{\"error\":\"输入核心不支持设备同步或尚未就绪\"}";
     return;
@@ -285,6 +307,26 @@ void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_
       }
       return fail("没有连上对方，请确认对方是 3.0 或更高版本，并打开了同步页面");
     }
+  } else if (action == "sync.send_offer") {
+    const std::string body = StrField(kv, "body");
+    bool ready = false;
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      ready = nearby_.count(peer) && !busy_.count(peer);
+      if (ready) busy_[peer] = "offer";   // 先标上：结果可能在调用返回前就到了
+    }
+    if (!ready || !api->sync_send_offer || api->sync_send_offer(h, peer.c_str(), body.c_str()) != SUZU_OK) {
+      if (ready) {
+        std::lock_guard<std::mutex> lk(mu_);
+        busy_.erase(peer);
+      }
+      return fail("对方不在附近，请确认两台设备都打开了同步页面");
+    }
+  } else if (action == "sync.take_offer") {
+    std::lock_guard<std::mutex> lk(mu_);
+    out_json = offer_.empty() ? "{}" : std::move(offer_);
+    offer_.clear();
+    return;
   } else if (action == "sync.set_peer") {
     const std::string prefs = StrField(kv, "prefs");
     if (!api->sync_set_peer || api->sync_set_peer(h, peer.c_str(), prefs.empty() ? "{}" : prefs.c_str()) != SUZU_OK)
@@ -299,6 +341,22 @@ void DeviceSync::Handle(const std::string& action, const JsonKVList& kv, uint32_
     return;
   }
   out_json = StateJson();
+}
+
+void DeviceSync::HandleOffline(const std::string& action, const JsonKVList& kv, uint32_t& out_status,
+                               std::string& out_json) {
+  SuzuSync* h = nullptr;
+  if (EnsureStarted()) {
+    std::lock_guard<std::mutex> lk(mu_);
+    h = sync_;
+  }
+  const auto* api = bridge_.management_api();
+  if (!h || !api) {
+    out_status = SUZU_E_NOT_READY;
+    out_json = "{}";
+    return;
+  }
+  offline_.Handle(action, kv, *api, h, out_status, out_json);   // Stop 在控制连接都结束后才调用
 }
 
 std::string DeviceSync::StateJson() {
@@ -350,6 +408,7 @@ std::string DeviceSync::StateJson() {
   for (size_t i = 0; i < notices_.size(); i++) o += (i ? "," : "") + notices_[i];
   o += "]";
   if (!prompt_.empty()) o += ",\"prompt\":" + prompt_;
+  if (!offer_.empty()) o += ",\"offer\":true";   // 内容含密码，不放进状态，见 sync.take_offer
   return o + "}";
 }
 

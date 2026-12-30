@@ -6,6 +6,8 @@
     <StackPanel Spacing="10">
         <!-- 设备同步（ime-201）：内容随服务端状态在代码里生成，见 MigrationPage.xaml.cs -->
         <StackPanel x:Name="SyncHost" Spacing="10" />
+        <!-- WebDAV 同步（ime-303）：见 MigrationPage.Offline.cs -->
+        <StackPanel x:Name="OfflineHost" Spacing="10" />
 
         <TextBlock Text="从其他输入法迁移" Style="{StaticResource SectionTitleStyle}" />
         <Expander

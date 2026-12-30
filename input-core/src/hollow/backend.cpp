@@ -558,6 +558,22 @@ SuzuStatus start_sync(RimeCoreState * st, std::shared_ptr<UserSyncResult> result
 }
 bool syncing(const RimeCoreState * st) { return st->hollow->syncing; }
 
+SuzuStatus exchange_words(RimeCoreState * st, const std::string * remote, std::string * before, std::string * after, uint64_t * tick) {
+    LegacyWords words;
+    if (remote) {
+        words = parse_snapshot(*remote, "");
+        if (words.damaged) return SUZU_E_VALIDATION;
+        // 以最近一条词的时刻为准。文件头里的可能更晚（学了又撤回），并进来后重启就读不回那么晚
+        words.tick = 0;
+        for (const auto & e : words.entries) words.tick = std::max(words.tick, e.rec.t);
+    }
+    Backend & b = *st->hollow;
+    std::lock_guard<std::mutex> lk(st->rime_mu);
+    if (!b.engine || b.stopping || b.recovering) return SUZU_E_NOT_READY;   // 丢过的词还没补回来，不能先并入别人的
+    for (RimeSessionState * s : b.sessions) if (s->hollow) s->hollow->settle();   // 刚上屏的词也要带上
+    return b.engine->exchange_words(remote ? &words : nullptr, before, after, tick) ? SUZU_OK : SUZU_E_IO;
+}
+
 std::vector<DeletedDict> deleted_words(RimeCoreState * st) {
     std::lock_guard<std::mutex> lk(st->rime_mu);
     Backend & b = *st->hollow;

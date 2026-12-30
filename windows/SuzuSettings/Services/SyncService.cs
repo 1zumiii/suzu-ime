@@ -3,8 +3,8 @@ using System.Text.Json;
 namespace SuzuSettings.Services;
 
 // 设备同步（ime-201）：同步服务跑在 SuzuServer 里（那里持有 Rime），设置程序经控制通道每秒读一次状态、发操作。
-// 动作与 macOS 相同：sync.state / sync.nearby / sync.pair / sync.confirm / sync.now / sync.set_peer / sync.forget，
-// 成功时都回整份状态。
+// 动作与 macOS 相同：sync.state / sync.nearby / sync.pair / sync.confirm / sync.now / sync.set_peer / sync.forget /
+// sync.send_offer，成功时都回整份状态。sync.take_offer 只回对方发来的 WebDAV 设置。
 
 /// <summary>已配对的设备。Host 为本机在这对设备里是主机（配置从主机单向覆盖连接方）。</summary>
 public sealed record SyncPeer(
@@ -27,7 +27,13 @@ public sealed record SyncNearby(string Id, string Name, string Platform);
 /// <summary>等用户核对的配对码。Host 为本机在这次配对里是主机。</summary>
 public sealed record SyncPrompt(string Peer, string Name, string Code, bool Host);
 
-public sealed record SyncNotice(int Seq, string Peer, bool Ok, string Text, bool Pair);
+public sealed record SyncNotice(int Seq, string Peer, bool Ok, string Text, bool Pair, bool Offer = false);
+
+/// <summary>另一台设备经蓝牙发来的 WebDAV 设置（ime-303）。Text 含密码，不写日志。</summary>
+public sealed record SyncOffer(string Name, string Text)
+{
+    public override string ToString() => nameof(SyncOffer);
+}
 
 public sealed record SyncState(
     string Id,
@@ -42,7 +48,8 @@ public sealed record SyncState(
     SyncPrompt? Prompt,
     string Bluetooth = "",
     bool Visible = true,
-    bool NearbyOn = false)
+    bool NearbyOn = false,
+    bool Offer = false)
 {
     /// <summary>蓝牙关着，打开就能用。</summary>
     public bool BluetoothOff => Bluetooth == "off";
@@ -101,7 +108,7 @@ public static class SyncJson
                 .ToHashSet();
             var notices = Array(o, "notices")
                 .Where(n => n.ValueKind == JsonValueKind.Object)
-                .Select(n => new SyncNotice((int)Num(n, "seq"), Str(n, "peer"), Bool(n, "ok", false), Str(n, "text"), Bool(n, "pair", false)))
+                .Select(n => new SyncNotice((int)Num(n, "seq"), Str(n, "peer"), Bool(n, "ok", false), Str(n, "text"), Bool(n, "pair", false), Bool(n, "offer", false)))
                 .ToList();
             SyncPrompt? prompt = null;
             if (o.TryGetProperty("prompt", out JsonElement p) && p.ValueKind == JsonValueKind.Object)
@@ -113,7 +120,22 @@ public static class SyncJson
                 foreach (string id in busy) progress[id] = Str(stages, id);
             return new SyncState(Str(o, "id"), Str(o, "name"), peers, nearby, busy, progress,
                 Bool(o, "pairing", false), Bool(o, "searching", false), notices, prompt, Str(o, "bluetooth"),
-                Bool(o, "visible", true), Bool(o, "nearby_on", false));
+                Bool(o, "visible", true), Bool(o, "nearby_on", false), Bool(o, "offer", false));
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>sync.take_offer 的结果；没有时返回 null。</summary>
+    public static SyncOffer? ParseOffer(string? json)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json ?? "");
+            JsonElement o = doc.RootElement;
+            return o.ValueKind == JsonValueKind.Object && Str(o, "text") is { Length: > 0 } text ? new SyncOffer(Str(o, "name"), text) : null;
         }
         catch (JsonException)
         {
@@ -142,7 +164,10 @@ public sealed record SyncReply(bool Ok, SyncState? State, string Error, bool Una
 
 public interface ISyncService
 {
-    Task<SyncReply> InvokeAsync(string action, string? peer = null, bool? accept = null, string? prefs = null);
+    Task<SyncReply> InvokeAsync(string action, string? peer = null, bool? accept = null, string? prefs = null, string? body = null);
+
+    /// <summary>取走对方发来的 WebDAV 设置，服务端随即清掉。没有时返回 null。</summary>
+    Task<SyncOffer?> TakeOfferAsync();
 }
 
 public sealed class SyncService : ISyncService
@@ -157,12 +182,19 @@ public sealed class SyncService : ISyncService
         _pipeName = pipeName;
     }
 
-    public async Task<SyncReply> InvokeAsync(string action, string? peer = null, bool? accept = null, string? prefs = null)
+    public async Task<SyncOffer?> TakeOfferAsync()
+    {
+        ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, "sync.take_offer", "{}", TimeoutMs);
+        return reply.Status == ControlStatus.Ok && reply.ActionStatus == 0 ? SyncJson.ParseOffer(reply.ResultJson) : null;
+    }
+
+    public async Task<SyncReply> InvokeAsync(string action, string? peer = null, bool? accept = null, string? prefs = null, string? body = null)
     {
         var payload = new Dictionary<string, object>();
         if (peer != null) payload["peer"] = peer;
         if (accept != null) payload["accept"] = accept.Value;
         if (prefs != null) payload["prefs"] = prefs;
+        if (body != null) payload["body"] = body;
         ControlInvokeReply reply = await ControlClient.InvokeAsync(_pipeName, action, JsonSerializer.Serialize(payload), TimeoutMs);
         if (reply.Status != ControlStatus.Ok)
         {

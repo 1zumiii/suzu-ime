@@ -223,8 +223,8 @@ struct BleSync::Scan {
   }
 };
 
-BleSync::BleSync(const CoreBridge::ManagementApi& api, SuzuSync* sync, std::function<bool()> in_use)
-    : api_(api), sync_(sync), in_use_(std::move(in_use)), quit_event_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
+BleSync::BleSync(const CoreBridge::ManagementApi& api, SuzuSync* sync, std::function<bool()> in_use, std::function<void()> on_left)
+    : api_(api), sync_(sync), in_use_(std::move(in_use)), on_left_(std::move(on_left)), quit_event_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
   thread_ = std::thread([this] { Loop(); });
 }
 
@@ -289,10 +289,13 @@ void BleSync::Loop() {
   std::unique_ptr<Scan> scan;
   std::shared_ptr<BlePeripheral> server;
   long long checked = 0, server_after = 0;
+  bool was_open = false;
   std::unique_lock<std::mutex> lk(mu_);
   while (true) {
     const bool open = !quit_ && Now() < active_until_;
     lk.unlock();
+    if (was_open && !open) on_left_();
+    was_open = open;
     const bool keep = open || (scan && in_use_());
     std::string state;
     bool can_advertise = true;

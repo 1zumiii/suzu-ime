@@ -49,6 +49,7 @@
     <Compile Include="..\SuzuSettings\Services\DictService.cs" Link="Linked\Services\DictService.cs" />
     <Compile Include="..\SuzuSettings\Services\LearnedWordsService.cs" Link="Linked\Services\LearnedWordsService.cs" />
     <Compile Include="..\SuzuSettings\Services\SyncService.cs" Link="Linked\Services\SyncService.cs" />
+    <Compile Include="..\SuzuSettings\Services\Offline\*.cs" Link="Linked\Services\Offline\%(Filename)%(Extension)" />
     <Compile Include="..\SuzuSettings\Services\PleromaService.cs" Link="Linked\Services\PleromaService.cs" />
     <Compile Include="..\SuzuSettings\Services\GrammarSwitch.cs" Link="Linked\Services\GrammarSwitch.cs" />
     <Compile Include="..\SuzuSettings\Services\CandidateMappingStore.cs" Link="Linked\Services\CandidateMappingStore.cs" />

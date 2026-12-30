@@ -13,6 +13,7 @@ import androidx.room.Room
 import androidx.room.withTransaction
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.prefs.PreferenceDelegate
+import com.osfans.trime.suzu.sync.webdav.SecretClip
 import com.osfans.trime.util.WeakHashSet
 import com.osfans.trime.util.matchesAny
 import com.osfans.trime.util.removeRegexSet
@@ -159,6 +160,7 @@ object ClipboardHelper :
      */
     override fun onPrimaryClipChanged() {
         val clip = clipboardManager.primaryClip ?: return
+        if (clip.description.label == SecretClip.LABEL) return // 同步码不进剪贴板记录
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val timestamp = clip.description.timestamp
             if (timestamp == lastClipTimestamp) return

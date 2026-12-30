@@ -343,7 +343,10 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
         }
         Self.signposter.endInterval("inline_apply", inlineInterval)
         // 上屏：从冻结的基准在内存里接上，紧接着开始组字时上文也不会落空
-        if let text = next.commitText { reader?.appendCommit(text, since: commitBase) }
+        if let text = next.commitText {
+            reader?.appendCommit(text, since: commitBase)
+            OfflineAutoSync.shared.edited()
+        }
         if updatePanel, SuzuApp.active === self { self.updatePanel(for: client) }
     }
 

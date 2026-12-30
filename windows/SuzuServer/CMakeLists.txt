@@ -29,6 +29,8 @@ add_executable(SuzuServer WIN32
   src/default_theme.cpp
   src/device_sync.cpp
   src/glyph_scan.cpp
+  src/offline_auto.cpp
+  src/offline_host.cpp
   src/server_locks.cpp
   src/server_lifecycle.cpp
   src/server_util.cpp
@@ -68,6 +70,7 @@ target_link_libraries(SuzuServer
     ole32
     runtimeobject
     oleaut32
+    wtsapi32
 )
 
 if(MSVC)
@@ -83,6 +86,8 @@ add_executable(suzu_win_server_unit_tests
   src/server_lifecycle.cpp
   src/appearance_store.cpp
   src/skin_store.cpp
+  src/offline_auto.cpp
+  src/offline_host.cpp
   ../../input-core/src/util/json_lite.cpp
 )
 target_compile_features(suzu_win_server_unit_tests PRIVATE cxx_std_17)
@@ -93,8 +98,11 @@ target_include_directories(suzu_win_server_unit_tests
     "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/src"
 )
-target_link_libraries(suzu_win_server_unit_tests PRIVATE dwrite suzu_win_pipe suzu_win_skin suzu_render_core)
+target_link_libraries(suzu_win_server_unit_tests PRIVATE dwrite wtsapi32 suzu_win_pipe suzu_win_skin suzu_render_core)
 if(MSVC)
   target_compile_options(suzu_win_server_unit_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()
 add_test(NAME suzu_win_server_unit_tests COMMAND suzu_win_server_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/server-test-scratch")
+# 自动同步真的到点启动设置程序（由测试程序自己扮演），约 20 秒，需要有网络连接
+add_test(NAME suzu_win_offline_auto_test COMMAND suzu_win_server_unit_tests --offline-auto "${CMAKE_CURRENT_BINARY_DIR}/offline auto 同步")
+set_tests_properties(suzu_win_offline_auto_test PROPERTIES TIMEOUT 60)

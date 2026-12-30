@@ -71,7 +71,9 @@ final class UpdateNotifier: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        guard response.notification.request.identifier.hasPrefix("suzu.update.") else { return }
+        let id = response.notification.request.identifier
+        if id == "suzu.sync.stopped" { return await MainActor.run { SuzuApp.openSettingsApp() } }
+        guard id.hasPrefix("suzu.update.") else { return }
         await MainActor.run {
             SuzuApp.openSettingsApp(showUpdate: true)
         }

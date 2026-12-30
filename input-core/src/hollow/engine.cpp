@@ -361,6 +361,20 @@ void Engine::merge_peers(SyncJob & job) {
     job.ok = job.ok && core_.words().saved();
 }
 
+bool Engine::exchange_words(const LegacyWords * remote, std::string * before, std::string * after, uint64_t * tick) {
+    UserWords & words = core_.words();
+    if (!words.persistent()) return false;       // 用户词文件用不了，内存里的不全
+    // 各端的词典名与设备 id 不同，写成一样的，内容相同时快照也相同
+    if (before) *before = write_snapshot(words, "suzu", "suzu", "");
+    if (remote) {
+        words.merge(remote->entries, remote->tick);
+        if (!words.saved()) return false;
+    }
+    if (after) *after = write_snapshot(words, "suzu", "suzu", "");
+    if (tick) *tick = words.tick();
+    return true;
+}
+
 bool write_own(SyncJob & job) {
     const fs::path dir = fs::u8path(job.sync_dir) / fs::u8path(job.own_id);
     for (const auto & d : job.dicts)

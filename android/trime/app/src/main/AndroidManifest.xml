@@ -13,6 +13,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 与本机的 AI 重排守护进程（suzud）通信，下载模型、词库与更新 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- WebDAV 同步：自动同步等有网络时再做；Android 17 起连局域网里的服务器要用户授权 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- 设备同步经蓝牙直连。扫描结果不用来推断位置；Android 11 及更早扫描蓝牙要位置权限 -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" tools:targetApi="s" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -41,6 +44,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
         android:roundIcon="@mipmap/ic_app_icon_round"
         android:theme="@style/Theme.TrimeAppTheme"
         android:hasFragileUserData="true"
+        android:networkSecurityConfig="@xml/network_security_config"
         tools:targetApi="29">
         <!-- Shizuku：让 Trime 能在手机上直接拉起 AI 重排守护进程（不依赖电脑），首次使用会弹出 Shizuku 的授权请求 -->
         <provider
@@ -80,6 +84,12 @@ SPDX-License-Identifier: GPL-3.0-or-later
         </service>
 
         <!-- 应用自己的 AI 推理服务（实验，默认不用）：独立进程，只由本应用绑定。见 suzu/ai/AppAiService.kt -->
+        <!-- WebDAV 自动同步，由系统在有网络时启动 -->
+        <service
+            android:name=".suzu.sync.webdav.OfflineJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <service
             android:name=".suzu.ai.AppAiService"
             android:exported="false"

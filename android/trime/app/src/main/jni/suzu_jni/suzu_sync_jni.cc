@@ -18,6 +18,7 @@
 #include "sync/packet_stream.h"
 #include "sync/service.h"
 #include "sync/userdb_sync.h"
+#include "sync_handle.h"
 #include "util/json_lite.h"
 
 namespace sy = suzu::input::sync;
@@ -26,20 +27,6 @@ namespace st = suzu::input::settings;
 namespace {
 
 JavaVM* g_vm = nullptr;
-
-std::string bytes(JNIEnv* env, jbyteArray a) {
-  if (!a) return {};
-  const jsize n = env->GetArrayLength(a);
-  std::string s(static_cast<size_t>(n), '\0');
-  if (n > 0) env->GetByteArrayRegion(a, 0, n, reinterpret_cast<jbyte*>(&s[0]));
-  return s;
-}
-
-jbyteArray to_bytes(JNIEnv* env, const std::string& s) {
-  jbyteArray a = env->NewByteArray(static_cast<jsize>(s.size()));
-  if (a && !s.empty()) env->SetByteArrayRegion(a, 0, static_cast<jsize>(s.size()), reinterpret_cast<const jbyte*>(s.data()));
-  return a;
-}
 
 // Android 的方案与用户词典都叫 suzu（所有词库包共用 suzu.userdb）
 constexpr char kDbName[] = "suzu";
@@ -166,13 +153,6 @@ class AndroidHost final : public sy::Host {
   jmethodID event_ = nullptr;
 };
 
-struct Handle {
-  std::unique_ptr<AndroidHost> host;
-  std::unique_ptr<sy::Service> service;
-};
-
-Handle* H(jlong h) { return reinterpret_cast<Handle*>(h); }
-
 // 一条蓝牙连接在 Java 侧的收发口（SyncNative.LinkPort）
 class JavaPort {
  public:
@@ -235,12 +215,15 @@ LinkRef& L(jlong h) { return *reinterpret_cast<LinkRef*>(h); }
 SYNC_JNI(jlong, nativeCreate)(JNIEnv* env, jobject self, jbyteArray user, jbyteArray name) {
   try {
     if (!g_vm) env->GetJavaVM(&g_vm);
-    auto h = std::make_unique<Handle>();
-    const std::string dir = bytes(env, user);
-    h->host = std::make_unique<AndroidHost>(env, self, dir);
-    AndroidHost* host = h->host.get();
-    h->service = std::make_unique<sy::Service>(dir, sy::HelloInfo{bytes(env, name), "android"}, *host,
-                                               [host](const std::string& e, const std::string& d) { host->emit(e, d); });
+    auto h = std::make_unique<SyncHandle>();
+    h->user_dir = bytes(env, user);
+    h->name = bytes(env, name);
+    h->gate = std::make_shared<sy::SessionGate>();
+    auto host = std::make_unique<AndroidHost>(env, self, h->user_dir);
+    h->emit = [p = host.get()](const std::string& e, const std::string& d) { p->emit(e, d); };
+    h->host = std::move(host);
+    h->service = std::make_unique<sy::Service>(h->user_dir, sy::HelloInfo{h->name, "android"}, *h->host, h->emit, h->gate);
+    h->service->accept_offers(true);
     return reinterpret_cast<jlong>(h.release());
   } catch (...) {
     return 0;
@@ -250,6 +233,7 @@ SYNC_JNI(jlong, nativeCreate)(JNIEnv* env, jobject self, jbyteArray user, jbyteA
 SYNC_JNI(void, nativeDestroy)(JNIEnv*, jobject, jlong h) {
   if (!h) return;
   H(h)->service.reset();   // 等进行中的会话结束（工作线程里会回调 Java，这里不能持有别的锁）
+  H(h)->folder.reset();
   delete H(h);
 }
 
@@ -273,6 +257,11 @@ SYNC_JNI(jboolean, nativeConfirm)(JNIEnv* env, jobject, jlong h, jbyteArray peer
 SYNC_JNI(jboolean, nativeSyncNow)(JNIEnv* env, jobject, jlong h, jbyteArray peer) {
   std::string err;
   return h && H(h)->service->sync_now(bytes(env, peer), &err) ? JNI_TRUE : JNI_FALSE;
+}
+
+SYNC_JNI(jboolean, nativeSendOffer)(JNIEnv* env, jobject, jlong h, jbyteArray peer, jbyteArray text) {
+  std::string err;
+  return h && H(h)->service->send_offer(bytes(env, peer), bytes(env, text), &err) ? JNI_TRUE : JNI_FALSE;
 }
 
 SYNC_JNI(jboolean, nativeSetPeer)(JNIEnv* env, jobject, jlong h, jbyteArray peer, jbyteArray prefs) {

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "api/core_internal.h"
+#include "api/sync_internal.h"
 #include "build_config.h"
 #include "dicts/user_dicts.h"
 #include "settings/settings.h"
@@ -148,11 +149,6 @@ struct SuzuSyncLink {
     std::shared_ptr<sy::PacketStream> stream;
 };
 
-struct SuzuSync {
-    std::unique_ptr<DesktopHost> host;
-    std::unique_ptr<sy::Service> service;
-};
-
 extern "C" SuzuStatus suzu_sync_create(SuzuCore * core, const char * device_name, const char * platform,
                                        SuzuSyncCallback callback, void * user_data, SuzuSync ** out) {
     if (out) *out = nullptr;
@@ -164,7 +160,9 @@ extern "C" SuzuStatus suzu_sync_create(SuzuCore * core, const char * device_name
         auto emit = [callback, user_data](const std::string & event, const std::string & detail) {
             if (callback) callback(user_data, event.c_str(), detail.c_str());
         };
-        s->service = std::make_unique<sy::Service>(core->user_data_dir, me, *s->host, emit);
+        s->gate = std::make_shared<sy::SessionGate>();
+        s->service = std::make_unique<sy::Service>(core->user_data_dir, me, *s->host, emit, s->gate);
+        sy::open_offline(s.get(), core, me, emit);
         *out = s.release();
         return SUZU_OK;
     } catch (...) {
@@ -175,6 +173,7 @@ extern "C" SuzuStatus suzu_sync_create(SuzuCore * core, const char * device_name
 extern "C" void suzu_sync_destroy(SuzuSync * sync) {
     if (!sync) return;
     sync->service.reset();
+    sync->folder.reset();   // 等正在做的一步结束
     delete sync;
 }
 
@@ -252,4 +251,14 @@ extern "C" SuzuStatus suzu_sync_set_peer(SuzuSync * sync, const char * peer_id, 
 extern "C" SuzuStatus suzu_sync_forget(SuzuSync * sync, const char * peer_id) {
     if (!sync || !peer_id) return SUZU_E_INVALID_ARGUMENT;
     return sync->service->forget(peer_id) ? SUZU_OK : SUZU_E_IO;
+}
+
+extern "C" SuzuStatus suzu_sync_send_offer(SuzuSync * sync, const char * peer_id, const char * text) {
+    if (!sync || !peer_id || !text) return SUZU_E_INVALID_ARGUMENT;
+    std::string err;
+    return sync->service->send_offer(peer_id, text, &err) ? SUZU_OK : SUZU_E_NOT_FOUND;
+}
+
+extern "C" void suzu_sync_accept_offers(SuzuSync * sync, bool on) {
+    if (sync) sync->service->accept_offers(on);
 }

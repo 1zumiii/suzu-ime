@@ -776,11 +776,8 @@ public sealed partial class FormulaWorkshopPage : Page
         dialog.PrimaryButtonText = "完成";
         dialog.DefaultButton = ContentDialogButton.Primary;
         // 打开后直接把焦点给输入框，用户切到 Suzu 就能试打
-        dialog.Opened += (_, _) =>
-        {
-            input.IsTabStop = true;
-            input.Focus(FocusState.Programmatic);
-        };
+        dialog.Opened += (_, _) => input.IsTabStop = true;
+        EditorFocus.StartWith(dialog, input);
         await AppDialog.ShowAsync(dialog);
     }
 }

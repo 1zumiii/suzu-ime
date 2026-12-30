@@ -920,12 +920,12 @@
     <string name="suzu_sync_pairing">正在连接…</string>
     <string name="suzu_sync_now">立即同步</string>
     <string name="suzu_sync_running">正在同步…</string>
-    <string name="suzu_sync_connect">正在连接…</string>
+    <string name="suzu_sync_connect">连接中…</string>
     <string name="suzu_engine_preparing">正在准备词库，打的字稍后出现</string>
-    <string name="suzu_sync_prepare">正在准备数据…</string>
-    <string name="suzu_sync_transfer">正在传输…</string>
-    <string name="suzu_sync_merge">正在合并数据…</string>
-    <string name="suzu_sync_wait">等待对方完成…</string>
+    <string name="suzu_sync_prepare">准备中…</string>
+    <string name="suzu_sync_transfer">传输中…</string>
+    <string name="suzu_sync_merge">合并中…</string>
+    <string name="suzu_sync_wait">等待对方…</string>
     <string name="suzu_sync_never">还没有同步过</string>
     <string name="suzu_sync_last_ok">上次同步：%1$s</string>
     <string name="suzu_sync_last_failed">上次同步失败（%1$s）：%2$s</string>

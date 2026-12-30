@@ -83,7 +83,8 @@ bool ControlDispatcher::IsOffQueueAction(const std::string& action) noexcept {
          action == "models.list" || action == "models.install_staged" ||
          action == "migration.preview" || action == "migration.execute" ||
          action.rfind("dicts.", 0) == 0 || action.rfind("pleroma.", 0) == 0 ||
-         action.rfind("user_dict.", 0) == 0 || action.rfind("sync.", 0) == 0;
+         action.rfind("user_dict.", 0) == 0 || action.rfind("sync.", 0) == 0 ||
+         action.rfind("offline.", 0) == 0;
 }
 
 void ControlDispatcher::TriggerSyncUserData() const {
@@ -221,13 +222,15 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
   }
 
   // ---- 设备同步（ime-201）。配对、同步都在核心的后台线程上进行，这里只发起、读状态
-  if (action.rfind("sync.", 0) == 0) {
+  const bool offline = action.rfind("offline.", 0) == 0;
+  if (offline || action.rfind("sync.", 0) == 0) {
     if (!ctx_.is_writer || device_sync_ == nullptr) {
       out_status = SUZU_E_NOT_READY;
       out_result_json = "{\"error\":\"当前会话为只读实例，不能使用设备同步\"}";
       return;
     }
-    device_sync_->Handle(action, kv, out_status, out_result_json);
+    if (offline) device_sync_->HandleOffline(action, kv, out_status, out_result_json);
+    else device_sync_->Handle(action, kv, out_status, out_result_json);
     return;
   }
 
@@ -326,6 +329,7 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
     char* j = nullptr;
     out_status = static_cast<uint32_t>(
         api->deleted_word_restore_json(core, dict.c_str(), raw_code.c_str(), text.c_str(), &j));
+    if (out_status == SUZU_OK) bridge_.NoteEdit();
     if (j) {
       out_result_json = TakeCoreString(api->string_free, j);
     } else if (out_status == SUZU_E_NOT_READY) {
@@ -336,6 +340,7 @@ void ControlDispatcher::DispatchOffQueue(const std::string& action,
 
   if (action.rfind("user_dict.phrases.", 0) == 0) {
     DispatchPhrases(action, kv, out_status, out_result_json);
+    if (out_status == SUZU_OK && action != "user_dict.phrases.list") bridge_.NoteEdit();
     return;
   }
 

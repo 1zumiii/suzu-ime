@@ -86,6 +86,13 @@ int main(void) {
   CHECK(suzu_core_reload_settings(NULL) == SUZU_E_INVALID_ARGUMENT);
   CHECK(suzu_core_reload_settings(core) == SUZU_OK);
 
+  json = NULL;
+  CHECK(suzu_sync_offline_create(NULL) == SUZU_E_INVALID_ARGUMENT);
+  CHECK(suzu_sync_offline_begin(NULL, "{}", &json) == SUZU_E_INVALID_ARGUMENT);
+  CHECK(suzu_sync_offline_advance(NULL, 1, "{}") == SUZU_E_INVALID_ARGUMENT);
+  CHECK(suzu_sync_offline_parse_invite("", &json) == SUZU_E_VALIDATION);
+  CHECK(json == NULL);
+
   CHECK(suzu_session_deactivate(session, &snap) == SUZU_OK);
   suzu_snapshot_release(snap);
   suzu_session_destroy(session);

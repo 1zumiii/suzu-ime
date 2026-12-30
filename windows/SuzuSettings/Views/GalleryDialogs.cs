@@ -33,7 +33,7 @@ public static class GalleryDialogs
         var dialog = AppDialog.CreateForm(root, "保存为我的主题", panel, "保存");
         dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
         nameBox.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
-        dialog.Opened += (_, _) => { nameBox.SelectAll(); nameBox.Focus(FocusState.Programmatic); };
+        EditorFocus.StartWith(dialog, nameBox);
 
         ContentDialogResult result = await AppDialog.ShowAsync(dialog);
         if (result != ContentDialogResult.Primary) return null;
@@ -52,7 +52,7 @@ public static class GalleryDialogs
         var dialog = AppDialog.CreateForm(root, "重命名主题", nameBox, "确定");
         dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
         nameBox.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
-        dialog.Opened += (_, _) => { nameBox.SelectAll(); nameBox.Focus(FocusState.Programmatic); };
+        EditorFocus.StartWith(dialog, nameBox);
 
         ContentDialogResult result = await AppDialog.ShowAsync(dialog);
         if (result != ContentDialogResult.Primary) return null;

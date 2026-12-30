@@ -110,6 +110,10 @@ struct SuzuSettingsMain {
         if CommandLine.arguments.dropFirst().first == "theme" {
             exit(ThemeCommand.main(Array(CommandLine.arguments.dropFirst(2))))
         }
+        // 输入法进程在后台启动，做完一次自动同步就退出。不建立界面
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--sync-offline" {
+            exit(OfflineActions(userDataDir: URL(fileURLWithPath: CommandLine.arguments[2])).background().rawValue)
+        }
         if let idx = CommandLine.arguments.firstIndex(of: "--check-settings"),
            idx + 1 < CommandLine.arguments.count {
             exit(runSelfCheck(dirPath: CommandLine.arguments[idx + 1]))
@@ -121,6 +125,9 @@ struct SuzuSettingsMain {
         if let idx = CommandLine.arguments.firstIndex(of: "--render-update-preview"),
            idx + 1 < CommandLine.arguments.count {
             exit(renderUpdatePreview(to: CommandLine.arguments[idx + 1]))
+        }
+        if let idx = CommandLine.arguments.firstIndex(of: "--render-offline"), idx + 1 < CommandLine.arguments.count {
+            exit(OfflinePreview.main(CommandLine.arguments[idx + 1]))
         }
         if let idx = CommandLine.arguments.firstIndex(of: "--gallery-sync"),
            idx + 2 < CommandLine.arguments.count {

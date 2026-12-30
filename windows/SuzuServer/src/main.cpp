@@ -40,6 +40,7 @@
 #include "tray_icon.h"
 #include "tray_wiring.h"
 #include "device_sync.h"
+#include "offline_auto.h"
 #include "update_check.h"
 
 namespace {
@@ -1038,6 +1039,7 @@ int RunServerMain(int argc, wchar_t** argv) {
   // users can easily open SuzuSettings, deploy, sync, or exit. Disabled when
   // running under automated tests (--stop-event / --no-tray).
   UpdateCheckTimer update_timer;
+  OfflineAutoSync offline_auto;
   g_shutdown_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (!disable_tray && stop_event_name.empty()) {
     const std::wstring settings_exe =
@@ -1064,6 +1066,12 @@ int RunServerMain(int argc, wchar_t** argv) {
                                L"Suzu 有新版本 " + version,
                                L"点这里查看更新。");
                          });
+      offline_auto.Start(settings_exe, core_user_dir,
+                         {[&core_bridge]() { return core_bridge.Edits(); },
+                          [&core_bridge]() { return core_bridge.Composing(); },
+                          [&tray_icon]() {
+                            tray_icon.ShowNotification(L"WebDAV 同步已暂停", L"点击打开设置，在同步页查看原因。", true);
+                          }});
     }
   }
 
@@ -1124,6 +1132,7 @@ int RunServerMain(int argc, wchar_t** argv) {
   g_input_server = nullptr;
   g_control_server = nullptr;
 
+  offline_auto.Stop();
   // 同步服务用着核心：先停它（等进行中的会话结束），再销毁核心
   if (device_sync) {
     dispatcher.SetDeviceSync(nullptr);

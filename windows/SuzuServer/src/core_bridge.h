@@ -67,6 +67,12 @@ class CoreBridge {
   // 留到 TIP 来问时用（Command 收到 arg 为 0 的 SUZU_CMD_REFRESH）。
   void NoteCandidatesStale(int32_t token) noexcept { stale_token_ = token; }
 
+  // 用户词库有了新内容（上屏、改词库、与别的设备同步），自动同步据此决定要不要上传。可在任意线程调用。
+  void NoteEdit() noexcept { ++edits_; }
+  uint64_t Edits() const noexcept { return edits_; }
+  // 最近一次按键后是否还有没上屏的拼音，可在任意线程调用。
+  bool Composing() const noexcept { return composing_; }
+
   // 宿主上屏失败的回报。核心没有这个接口时什么也不做。
   protocol::ErrorCode CommitResult(const protocol::CommitResultRequest& req);
 
@@ -150,6 +156,19 @@ class CoreBridge {
     decltype(&suzu_sync_link_close) sync_link_close = nullptr;
     decltype(&suzu_sync_link_free) sync_link_free = nullptr;
     decltype(&suzu_sync_pair_linked) sync_pair_linked = nullptr;
+    decltype(&suzu_sync_send_offer) sync_send_offer = nullptr;
+    decltype(&suzu_sync_accept_offers) sync_accept_offers = nullptr;
+    // 离线同步（ime-303），旧核心没有时为空
+    decltype(&suzu_sync_offline_create) offline_create = nullptr;
+    decltype(&suzu_sync_offline_join) offline_join = nullptr;
+    decltype(&suzu_sync_offline_leave) offline_leave = nullptr;
+    decltype(&suzu_sync_offline_code) offline_code = nullptr;
+    decltype(&suzu_sync_offline_status_json) offline_status_json = nullptr;
+    decltype(&suzu_sync_offline_set) offline_set = nullptr;
+    decltype(&suzu_sync_offline_begin) offline_begin = nullptr;
+    decltype(&suzu_sync_offline_advance) offline_advance = nullptr;
+    decltype(&suzu_sync_offline_end) offline_end = nullptr;
+    decltype(&suzu_sync_offline_invite) offline_invite = nullptr;
     // 候选框图片处理（方寸绘境导入背景、挂件、边框），旧核心没有时为空
     decltype(&suzu_skin_process) skin_process = nullptr;
     decltype(&suzu_skin_image_free) skin_image_free = nullptr;
@@ -208,6 +227,8 @@ class CoreBridge {
   uint64_t next_session_id_ = 1;
   uint64_t last_active_session_id_ = 0;
   std::atomic<int32_t> stale_token_{0};
+  std::atomic<uint64_t> edits_{0};
+  std::atomic<bool> composing_{false};
   std::unordered_map<uint64_t, SuzuSession*> sessions_;
   std::unordered_map<uint64_t, std::string> session_apps_;
   std::wstring english_path_;

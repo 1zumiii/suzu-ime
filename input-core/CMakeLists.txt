@@ -57,6 +57,7 @@ add_library(suzu_input_core SHARED
   src/api/c_api.cpp
   src/api/session_api.cpp
   src/api/sync_api.cpp
+  src/api/offline_sync_api.cpp
   src/api/skin_api.cpp
   src/skin/skin_image.cpp
   src/sync/userdb_sync.cpp
@@ -70,6 +71,14 @@ add_library(suzu_input_core SHARED
   src/sync/snapshot_patch.cpp
   src/sync/session.cpp
   src/sync/service.cpp
+  src/sync/space_code.cpp
+  src/sync/bundle.cpp
+  src/sync/folder_protocol.cpp
+  src/sync/folder_files.cpp
+  src/sync/folder_state.cpp
+  src/sync/folder_sync.cpp
+  src/sync/folder_merge.cpp
+  src/sync/folder_tasks.cpp
   third_party/monocypher/monocypher.c
   src/api/event_queue.cpp
   src/backend/deleted_words.cpp
@@ -136,6 +145,15 @@ add_subdirectory("${SUZU_REPO_ROOT}/core" suzu_core EXCLUDE_FROM_ALL)
 # 宿主上文由 src/ai/ctxlink_host.cpp 实现（经 suzu_session_set_host_context 推入）
 target_link_libraries(suzu_input_core PRIVATE suzu_runtime suzu_logic)
 target_compile_definitions(suzu_input_core PRIVATE SUZU_HAS_AI=1)
+
+# 离线同步的远端存储接口与搬运流程（ime-303）：不接触密钥，也不进输入法进程，由设置程序链接
+add_library(suzu_sync_remote STATIC EXCLUDE_FROM_ALL
+  src/sync/remote/adapters.cpp src/sync/remote/webdav.cpp src/sync/remote/transfer.cpp src/sync/remote/probe.cpp
+  src/sync/folder_protocol.cpp src/sync/folder_files.cpp src/util/json_lite.cpp)
+target_include_directories(suzu_sync_remote PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src" "${SUZU_REPO_ROOT}/core")
+if(MSVC)
+  target_compile_options(suzu_sync_remote PUBLIC /utf-8 /Zc:preprocessor)
+endif()
 
 # ---------------------------------------------------------------- 测试
 if(SUZU_INPUT_CORE_TESTS)
@@ -323,6 +341,43 @@ if(SUZU_INPUT_CORE_TESTS)
   endif()
   add_test(NAME suzu_sync_unit_tests
     COMMAND suzu_sync_unit_tests "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/sync")
+
+  # 离线同步（ime-303）：同步码、同步包、目录同步与搬运流程
+  add_executable(suzu_offline_sync_test tests/offline_sync_test.cpp
+    src/sync/space_code.cpp src/sync/bundle.cpp src/sync/folder_state.cpp src/sync/folder_sync.cpp src/sync/folder_merge.cpp src/sync/folder_tasks.cpp
+    src/sync/habits_sync.cpp src/sync/mapping_sync.cpp src/sync/crypto.cpp src/sync/pack.cpp
+    src/hollow/legacy_words.cpp ../core/input/user_words.cpp third_party/monocypher/monocypher.c)
+  # 远端存储接口的通用测试：适配器接上就能跑，不联网也不需要账号
+  add_executable(suzu_remote_store_test tests/remote_store_test.cpp
+    tests/remote/fake_dav.cpp tests/remote/store_checks.cpp tests/remote/buggy_dav.cpp)
+  foreach(t suzu_offline_sync_test suzu_remote_store_test)
+    suzu_utf8_codepage(${t})
+    target_include_directories(${t} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests" "${CMAKE_CURRENT_SOURCE_DIR}/include"
+      "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher")
+    target_link_libraries(${t} PRIVATE suzu_sync_remote Threads::Threads)
+    if(WIN32)
+      target_link_libraries(${t} PRIVATE bcrypt)
+    endif()
+  endforeach()
+  add_test(NAME suzu_offline_sync_test COMMAND suzu_offline_sync_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/offline 同步")
+  add_test(NAME suzu_remote_store_test COMMAND suzu_remote_store_test)
+  # 经 C 接口、带真的输入引擎
+  add_executable(suzu_offline_sync_core_test tests/offline_sync_core_test.cpp
+    src/sync/space_code.cpp src/sync/bundle.cpp src/sync/folder_protocol.cpp src/sync/crypto.cpp src/sync/pack.cpp src/util/json_lite.cpp
+    third_party/monocypher/monocypher.c)
+  suzu_utf8_codepage(suzu_offline_sync_core_test)
+  target_include_directories(suzu_offline_sync_core_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher")
+  target_link_libraries(suzu_offline_sync_core_test PRIVATE suzu_input_core)
+  if(MSVC)
+    target_compile_options(suzu_offline_sync_core_test PRIVATE /utf-8 /Zc:preprocessor)
+  endif()
+  if(WIN32)
+    target_link_libraries(suzu_offline_sync_core_test PRIVATE bcrypt)
+  endif()
+  if(APPLE)
+    set_target_properties(suzu_offline_sync_core_test PROPERTIES BUILD_RPATH "${_suzu_test_rpath}")
+  endif()
+  add_test(NAME suzu_offline_sync_core_test COMMAND suzu_offline_sync_core_test "${CMAKE_CURRENT_BINARY_DIR}/test-scratch/offline-core")
 
   # 候选框图片导入：去背景、像素网格还原、裁边与 SVG
   add_executable(suzu_skin_unit_tests tests/skin_unit_tests.cpp src/skin/skin_image.cpp)

@@ -32,6 +32,9 @@ enum UserDictControlIPC {
         var peer: String?
         var accept: Bool?
         var prefs: String?
+        // 离线同步（offline.*）。body 是交给核心的 JSON
+        var run: UInt64?
+        var body: String?
     }
 
     struct Response: Codable, Sendable {

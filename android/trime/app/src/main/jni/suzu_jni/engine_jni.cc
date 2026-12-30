@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine_host.h"
 #include "jni-utils.h"
 #include "logic/formula_variants.h"
 #include "mobile/host.h"
@@ -116,6 +117,8 @@ jobjectArray string_array(JNIEnv* env, const std::vector<std::string>& list) {
 }
 
 }  // namespace
+
+std::shared_ptr<Host> engine_host() { return host(); }
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /* reserved */) {
   g_vm = vm;

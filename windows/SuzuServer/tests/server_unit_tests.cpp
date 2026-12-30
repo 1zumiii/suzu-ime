@@ -19,6 +19,8 @@
 #include "english_state.h"
 #include "device_sync_util.h"
 #include "glyph_scan.h"
+#include "offline_auto.h"
+#include "offline_host.h"
 #include "server_lifecycle.h"
 #include "skin_store.h"
 #include "update_check.h"
@@ -579,7 +581,123 @@ void TestSkinStore(const std::filesystem::path& dir) {
   fs::remove_all(dir, ec);
 }
 
+// 与 Mac 的 OfflineAutoChecks.autoRules 相同
+void TestOfflineAuto() {
+  using suzu::win::server::OfflineAuto;
+  const double start = 2000000000;
+  struct With {
+    bool away = false, dirty = false, composing = false, recovered = false;
+    double back = -1, jitter = 0;
+  };
+  auto due = [&](const OfflineAuto& s, double minutes, With w = {}) {
+    OfflineAuto::Moment m;
+    m.now = start + minutes * 60;
+    m.away = w.away;
+    m.dirty = w.dirty;
+    m.composing = w.composing;
+    m.recovered = w.recovered;
+    m.jitter = w.jitter;
+    if (w.back >= 0) m.back = start + w.back * 60;
+    return s.Due(m);
+  };
+  With away, away_dirty, dirty, back, typing, late, recovered;
+  away.away = away_dirty.away = away_dirty.dirty = dirty.dirty = true;
+  typing.composing = true;
+  typing.back = 19;
+  late.jitter = 600;
+  recovered.recovered = true;
+  OfflineAuto s;
+  s.last = start;
+  Check(!due(s, 5, away_dirty) && due(s, 10, away_dirty), "offline: away waits for the gap");
+  Check(!due(s, 600, away), "offline: away without changes stays quiet");
+  back.back = 19.9;
+  Check(!due(s, 20, back), "offline: settle after coming back");
+  back.back = 19.7;
+  Check(due(s, 20, back), "offline: sync after coming back");
+  back.back = 4;
+  Check(!due(s, 5, back), "offline: checked recently");
+  Check(!due(s, 20, typing), "offline: not while composing");
+  Check(!due(s, 59, dirty) && due(s, 60) && !due(s, 65, late) && due(s, 70, late), "offline: hourly with jitter");
+  Check(due(s, -5), "offline: clock moved back");
+  Check(due(OfflineAuto(), 0), "offline: never synced");
+  s.day = OfflineAuto::DayOf(start);
+  s.uploads = OfflineAuto::kBusyDay;
+  Check(!due(s, 30, away_dirty) && due(s, 60, away_dirty), "offline: slower after many uploads");
+  s.day = "2000-1-1";
+  Check(due(s, 30, away_dirty), "offline: next day recovers");
+  s.failure = "network";
+  s.not_before = start + 90 * 60;
+  Check(!due(s, 70) && due(s, 70, recovered) && due(s, 90), "offline: network retry");
+  s.failure = "busy";
+  Check(!due(s, 70, recovered), "offline: throttled waits");
+  s.not_before.reset();
+  s.needs_user = true;
+  Check(!due(s, 600), "offline: waits for user");
+  s.needs_user = false;
+  s.on = false;
+  Check(!due(s, 600), "offline: switched off");
+
+  const OfflineAuto p = OfflineAuto::Parse(
+      "{\"on\":false,\"last\":1767100000.5,\"failure\":\"busy\",\"failures\":2,\"not_before\":1767100300,\"needs_user\":true,\"day\":\"2026-1-2\",\"uploads\":3}");
+  Check(!p.on && p.last && *p.last == 1767100000.5 && p.failure == "busy" && p.not_before && p.needs_user && p.day == "2026-1-2" && p.uploads == 3,
+        "offline: record read");
+  const OfflineAuto none = OfflineAuto::Parse("{\"on\":true,\"last\":null,\"not_before\":null}");
+  Check(none.on && !none.last && !none.not_before && OfflineAuto::Parse("").on, "offline: empty record");
+}
+
+// 等一步做完：旧任务的结果不要，停止时立刻返回
+void TestOfflineHost() {
+  using namespace suzu::win::server;
+  OfflineHost host;
+  CoreBridge::ManagementApi api;
+  uint32_t status = 0;
+  std::string out;
+  auto step = [&](double run) {
+    suzu::input::json::Value v;
+    v.kind = suzu::input::json::Value::Number;
+    v.num = run;
+    host.Handle("offline.step", {{"run", v}}, api, nullptr, status, out);
+  };
+  Check(!host.OnEvent("synced", "{}") && host.OnEvent("offline_step", "{\"run\":7}"), "offline host: only its own events");
+  step(7);
+  Check(status == SUZU_E_NOT_FOUND, "offline host: not the current run");
+  host.OnEvent("offline_progress", "{\"done\":1,\"total\":2}");
+  step(0);
+  Check(status == SUZU_OK && out == "{\"pending\":true,\"done\":1,\"total\":2}", "offline host: pending with progress");
+  host.OnEvent("offline_step", "{\"run\":0,\"error\":\"\"}");
+  step(0);
+  Check(status == SUZU_OK && out == "{\"run\":0,\"error\":\"\"}", "offline host: step delivered");
+  host.Interrupt();
+  step(0);
+  Check(status == SUZU_E_NOT_FOUND, "offline host: interrupted");
+  host.Handle("offline.state", {}, api, nullptr, status, out);
+  Check(status == SUZU_E_NOT_IMPLEMENTED, "offline host: old core");
+}
+
+// 启动后等 15 秒做第一次。设置程序由本程序扮演：记下收到的目录，返回“等用户处理”
+int RunOfflineAuto(const std::filesystem::path& dir) {
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  std::filesystem::create_directories(dir / L"suzu_sync", ec);
+  std::ofstream(dir / L"suzu_sync" / L"offline_remote.json") << "{}";
+  wchar_t self[MAX_PATH * 2]{};
+  GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)));
+  const HANDLE told = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  suzu::win::server::OfflineAutoSync sync;
+  sync.Start(self, dir.wstring(), {[] { return uint64_t{1}; }, [] { return false; }, [told] { SetEvent(told); }});
+  Check(WaitForSingleObject(told, 40000) == WAIT_OBJECT_0, "offline auto: started and reported back");
+  sync.Stop();
+  CloseHandle(told);
+  Check(ReadAll(dir / L"ran.txt") == "ran", "offline auto: got the user directory");
+  return g_failures == 0 ? 0 : 1;
+}
+
 int wmain(int argc, wchar_t** argv) {
+  if (argc == 3 && std::wstring(argv[1]) == L"--sync-offline") {
+    std::ofstream(std::filesystem::path(argv[2]) / L"ran.txt") << "ran";
+    return 3;
+  }
+  if (argc == 3 && std::wstring(argv[1]) == L"--offline-auto") return RunOfflineAuto(argv[2]);
   const std::filesystem::path scratch =
       argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::temp_directory_path() / L"suzu-server-tests";
   TestEnglishState();
@@ -591,6 +709,8 @@ int wmain(int argc, wchar_t** argv) {
   TestAppearanceStore(scratch / L"appearance");
   TestAppearanceBackup(scratch / L"appearance");
   TestDeviceSyncUtil();
+  TestOfflineAuto();
+  TestOfflineHost();
   TestSkinCodec(scratch / L"skin-codec");
   TestSkinStore(scratch / L"skin-store");
   if (g_failures == 0) std::printf("server unit tests passed\n");

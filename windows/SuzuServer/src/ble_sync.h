@@ -23,8 +23,8 @@ namespace suzu::win::server {
 
 class BleSync {
  public:
-  // in_use：正在同步，这时同步页关了也等它做完
-  BleSync(const CoreBridge::ManagementApi& api, SuzuSync* sync, std::function<bool()> in_use);
+  // in_use：正在同步，这时同步页关了也等它做完。on_left：同步页关了，在自己的线程上调用
+  BleSync(const CoreBridge::ManagementApi& api, SuzuSync* sync, std::function<bool()> in_use, std::function<void()> on_left);
   // 断开所有连接。要在 suzu_sync_destroy 之前
   ~BleSync();
   BleSync(const BleSync&) = delete;
@@ -50,6 +50,7 @@ class BleSync {
   const CoreBridge::ManagementApi& api_;
   SuzuSync* const sync_;
   const std::function<bool()> in_use_;
+  const std::function<void()> on_left_;
 
   std::mutex mu_;
   std::condition_variable cv_;

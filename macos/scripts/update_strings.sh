@@ -12,7 +12,7 @@ WORK="$REPO/tmp/strings-extract"
 rm -rf "$WORK"
 mkdir -p "$WORK" "$(dirname "$STRINGS")"
 cd "$REPO"
-# 源文件跟 CMake 里设置程序的目标走（SUZU_SETTINGS_SOURCES 与 SUZU_SHARED_SOURCES），增删文件不用改这里
+# 源文件跟 CMake 里设置程序的目标走（SUZU_SETTINGS_SOURCES、SUZU_OFFLINE_SOURCES 与 SUZU_SHARED_SOURCES），增删文件不用改这里
 cmake_sources() {
   awk -v head="set($1" '
     index($0, head) == 1 { on = 1; next }
@@ -25,13 +25,13 @@ cmake_sources() {
     }' macos/CMakeLists.txt
 }
 SOURCES=()
-while IFS= read -r f; do SOURCES+=("$f"); done < <(cmake_sources SUZU_SETTINGS_SOURCES; cmake_sources SUZU_SHARED_SOURCES)
+while IFS= read -r f; do SOURCES+=("$f"); done < <(cmake_sources SUZU_SETTINGS_SOURCES; cmake_sources SUZU_OFFLINE_SOURCES; cmake_sources SUZU_SHARED_SOURCES)
 if [ "${#SOURCES[@]}" -eq 0 ]; then
   echo "没能从 macos/CMakeLists.txt 读出设置程序的源文件" >&2
   exit 1
 fi
 swiftc -c -wmo -module-name SuzuSettings -swift-version 6 -target arm64-apple-macosx15.0 \
-  -import-objc-header macos/Shared/Sources/SuzuCore-Bridging-Header.h -I input-core/include -I core/render/include \
+  -import-objc-header macos/SuzuSettings/Sources/Sync/SuzuSettings-Bridging-Header.h -I macos/Shared/Sources -I input-core/include -I core/render/include \
   -emit-localized-strings -emit-localized-strings-path "$WORK" -o "$WORK/SuzuSettings.o" "${SOURCES[@]}"
 
 python3 -I - "$WORK" "$STRINGS" "${SOURCES[@]}" <<'PY'

@@ -42,6 +42,9 @@ struct UserSyncResult {
 };
 SuzuStatus rime_core_sync_user_data(RimeCoreState * state, std::shared_ptr<UserSyncResult> result = {});
 bool rime_core_is_maintaining(RimeCoreState * state);
+// 离线同步在内存里交换词频，见 sync/folder_sync.h。任意线程，不要持有 rime_mu
+SuzuStatus rime_core_exchange_words(RimeCoreState * state, const std::string * remote, std::string * before, std::string * after,
+                                    uint64_t * tick);
 void rime_core_settings_changed(RimeCoreState * state);   // 设置页保存后调用
 
 // 配置与方案列表（输出 malloc 分配的 JSON 字符串，由 suzu_string_free 释放）

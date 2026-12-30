@@ -9,6 +9,9 @@
 //   - "base" 是手上那份对方快照的 id。对方也留着同一份时只发变化：'W' 增量（snapshot_patch.h），否则照旧发 'U'
 //   - "cold_sum"、"recent_sum"、"mapping_sum" 是各类内容的哈希，两端相同就都不发
 //   - 'c' 是压缩过的一帧，解开后第一个字节是原来的类型
+//
+//   'S' 是用户主动发给对方的 WebDAV 同步设置（ime-303），内容由前端定，含密码，不写日志。
+//   只在对方的 'H' 里有 "offers" 时才发，旧版遇到不认识的帧会断开。"offer_only" 表示这次只传它，不同步别的
 #pragma once
 
 #include <functional>
@@ -73,6 +76,9 @@ struct SessionPrefs {
     std::string sent_dir;  // 发给各设备的快照留在这里，下次据此只发变化。空 = 每次发整份
     int version = 2;       // 只供测试：1 = 按旧版收发
     std::function<void(const char *)> progress;
+    std::string offer;           // 要发给对方的 WebDAV 设置，空 = 没有
+    bool offer_only = false;     // 只传 offer
+    bool accept_offers = false;  // 本机的前端能接收
 };
 
 struct SessionResult {
@@ -89,10 +95,17 @@ struct SessionResult {
     bool config_sent = false, config_received = false;
     std::string config_applied = "[]";
     std::string have;   // 这次收到的对方快照的哈希（没收到时沿用原值）
+    bool offer_only = false;   // 任一端说了只传 offer：不算一次同步
+    bool offer_sent = false;
+    bool offer_unsupported = false;   // 对方的版本不能接收
+    std::string offer;   // 收到的
     std::string note;   // 不影响成功的提示（如两端角色对不上）
 };
 
 SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const std::string & peer_id, const SessionPrefs & prefs);
+
+// 一份 offer 最多多少字节
+constexpr size_t kMaxOffer = 8192;
 
 // 快照的哈希（十六进制）
 std::string snapshot_hash(const std::string & snapshot);

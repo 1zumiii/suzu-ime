@@ -302,87 +302,86 @@ std::vector<RecentRow> merge_rows(const std::vector<RecentRow> & local, const st
 
 }  // namespace
 
-bool export_cold_state(const std::string & user_dir, std::string * out, std::string * err, int64_t now_ms_override) {
-    std::lock_guard<std::mutex> lk(habits_mutex());
-    const fs::path dir = fs::u8path(user_dir);
-    const int64_t ts = now_ms_override > 0 ? now_ms_override : now_ms();
-    const ColdMap state = refresh_local_cold_state(dir, ts);
-    const std::string serialized = serialize_cold_state(state);
-    if (!state.empty()) {
-        if (!write_file_atomic(dir / "suzu_sync" / "cold_state.tsv", serialized)) {
-            if (err) *err = "写不进小黑屋同步状态";
-            return false;
-        }
-    }
-    *out = state.empty() ? std::string() : serialized;
-    return true;
-}
-
-bool merge_cold_state(const std::string & user_dir, const std::string & remote, bool * changed, std::string * err,
-                      int64_t now_ms_override) {
+bool exchange_cold_state(const std::string & user_dir, const std::string * remote, std::string * before, std::string * after,
+                         bool * changed, std::string * err, int64_t now_ms_override) {
     if (changed) *changed = false;
     std::lock_guard<std::mutex> lk(habits_mutex());
     const fs::path dir = fs::u8path(user_dir);
     const int64_t ts = now_ms_override > 0 ? now_ms_override : now_ms();
     std::vector<ColdKey> local_order;
     ColdMap merged = refresh_local_cold_state(dir, ts, &local_order);
-    const std::string before_live = serialize_live_cold(merged, local_order);
+    if (before) *before = merged.empty() ? std::string() : serialize_cold_state(merged);
+    if (remote) {
+        const std::string before_live = serialize_live_cold(merged, local_order);
+        const ColdMap incoming = parse_cold_state(*remote);
+        for (const auto & kv : incoming) {
+            auto it = merged.find(kv.first);
+            if (it == merged.end() || kv.second.ts > it->second.ts ||
+                (kv.second.ts == it->second.ts && kv.second.alive && !it->second.alive)) {
+                merged[kv.first] = kv.second;
+            }
+        }
+        const std::string after_live = serialize_live_cold(merged, local_order);
+        // 先写词表，再写状态表。反过来时，中断在两者之间，状态表里有、词表里还没有的规则下次会被当成本机删掉的
+        if (after_live != before_live) {
+            if (!write_file_atomic(dir / "suzu" / "cold_word_drop.tsv", after_live)) {
+                if (err) *err = "写不进小黑屋词表";
+                return false;
+            }
+            if (changed) *changed = true;
+        }
+    }
+    const std::string state = merged.empty() ? std::string() : serialize_cold_state(merged);
+    if (!state.empty() && !write_file_atomic(dir / "suzu_sync" / "cold_state.tsv", state)) {
+        if (err) *err = "写不进小黑屋同步状态";
+        return false;
+    }
+    if (after) *after = state;
+    return true;
+}
 
-    const ColdMap incoming = parse_cold_state(remote);
-    for (const auto & kv : incoming) {
-        auto it = merged.find(kv.first);
-        if (it == merged.end() || kv.second.ts > it->second.ts ||
-            (kv.second.ts == it->second.ts && kv.second.alive && !it->second.alive)) {
-            merged[kv.first] = kv.second;
+bool export_cold_state(const std::string & user_dir, std::string * out, std::string * err, int64_t now_ms_override) {
+    return exchange_cold_state(user_dir, nullptr, nullptr, out, nullptr, err, now_ms_override);
+}
+
+bool merge_cold_state(const std::string & user_dir, const std::string & remote, bool * changed, std::string * err,
+                      int64_t now_ms_override) {
+    return exchange_cold_state(user_dir, &remote, nullptr, nullptr, changed, err, now_ms_override);
+}
+
+bool exchange_recent_words(const std::string & user_dir, const std::string * remote, std::string * before, std::string * after,
+                           bool * changed, std::string * err) {
+    if (changed) *changed = false;
+    std::lock_guard<std::mutex> lk(habits_mutex());
+    const fs::path path = fs::u8path(user_dir) / "recent_words.tsv";
+    std::string text;
+    auto rows = read_file_text(path, &text) ? parse_recent(text) : std::vector<RecentRow>{};
+    std::stable_sort(rows.begin(), rows.end());
+    if (before) {
+        auto copy = rows;
+        *before = serialize_recent(copy);
+    }
+    if (remote) {
+        auto merged = merge_rows(rows, parse_recent(*remote));
+        if (merged != rows) {   // 对方没有本机缺的记录时不动文件（打字时追加的行也不会被覆盖）
+            if (!write_file_atomic(path, serialize_rows(merged))) {
+                if (err) *err = "写不进最近用词";
+                return false;
+            }
+            if (changed) *changed = true;
+            rows = std::move(merged);
         }
     }
-    const std::string after_live = serialize_live_cold(merged, local_order);
-    // 先写词表，再写状态表。反过来时，中断在两者之间，状态表里有、词表里还没有的规则下次会被当成本机删掉的
-    if (after_live != before_live) {
-        if (!write_file_atomic(dir / "suzu" / "cold_word_drop.tsv", after_live)) {
-            if (err) *err = "写不进小黑屋词表";
-            return false;
-        }
-        if (changed) *changed = true;
-    }
-    if (!merged.empty()) {
-        if (!write_file_atomic(dir / "suzu_sync" / "cold_state.tsv", serialize_cold_state(merged))) {
-            if (err) *err = "写不进小黑屋同步状态";
-            return false;
-        }
-    }
+    if (after) *after = serialize_recent(rows);
     return true;
 }
 
 bool export_recent_words(const std::string & user_dir, std::string * out, std::string * err) {
-    (void)err;
-    std::lock_guard<std::mutex> lk(habits_mutex());
-    std::string text;
-    if (!read_file_text(fs::u8path(user_dir) / "recent_words.tsv", &text)) {
-        out->clear();
-        return true;
-    }
-    auto rows = parse_recent(text);
-    *out = serialize_recent(rows);
-    return true;
+    return exchange_recent_words(user_dir, nullptr, nullptr, out, nullptr, err);
 }
 
 bool merge_recent_words(const std::string & user_dir, const std::string & remote, bool * changed, std::string * err) {
-    if (changed) *changed = false;
-    std::lock_guard<std::mutex> lk(habits_mutex());
-    const fs::path path = fs::u8path(user_dir) / "recent_words.tsv";
-    std::string local_text;
-    const bool had_local = read_file_text(path, &local_text);
-    auto local = had_local ? parse_recent(local_text) : std::vector<RecentRow>{};
-    std::stable_sort(local.begin(), local.end());
-    const auto merged = merge_rows(local, parse_recent(remote));
-    if (merged == local) return true;   // 对方没有本机缺的记录：不动文件（打字时追加的行也不会被覆盖）
-    if (!write_file_atomic(path, serialize_rows(merged))) {
-        if (err) *err = "写不进最近用词";
-        return false;
-    }
-    if (changed) *changed = true;
-    return true;
+    return exchange_recent_words(user_dir, &remote, nullptr, nullptr, changed, err);
 }
 
 }  // namespace suzu::input::sync

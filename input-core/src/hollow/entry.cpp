@@ -37,6 +37,11 @@ SuzuDeployState rime_core_deploy_state(const RimeCoreState * st) { return st ? h
 SuzuStatus rime_core_sync_user_data(RimeCoreState * st, std::shared_ptr<UserSyncResult> result) {
     return st ? hollow::start_sync(st, std::move(result)) : SUZU_E_INVALID_ARGUMENT;
 }
+SuzuStatus rime_core_exchange_words(RimeCoreState * st, const std::string * remote, std::string * before, std::string * after, uint64_t * tick) {
+    if (!st) return SUZU_E_INVALID_ARGUMENT;
+    hollow::wait_ready(st);
+    return hollow::exchange_words(st, remote, before, after, tick);
+}
 bool rime_core_is_maintaining(RimeCoreState * st) { return st && (hollow::preparing(st) || hollow::syncing(st)); }
 void rime_core_settings_changed(RimeCoreState * st) {
     if (st) hollow::settings_changed(st);

@@ -77,6 +77,7 @@ for dylib in "${DYLIBS[@]}"; do
 done
 
 if [[ -d "$STAGED_APP/Contents/Helpers/SuzuSettings.app" ]]; then
+  "$SCRIPT_DIR/../PasswordKeeper/sign.sh" "$SIGN_ID" "$STAGED_APP/Contents/Helpers/SuzuSettings.app/Contents/XPCServices/izumiii.suzu.password-keeper.xpc"
   codesign "${SIGN_FLAGS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app"
 fi
 codesign "${SIGN_FLAGS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettingsLauncher.app"

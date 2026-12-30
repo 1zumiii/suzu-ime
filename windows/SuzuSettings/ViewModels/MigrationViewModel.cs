@@ -22,6 +22,9 @@ public sealed partial class MigrationViewModel : PageViewModelBase
     /// <summary>设备同步；没有时页面只显示迁移。</summary>
     public SyncViewModel? Sync { get; init; }
 
+    /// <summary>WebDAV 同步。</summary>
+    public OfflineViewModel? Offline { get; init; }
+
     [ObservableProperty]
     private string _sourceDir;
 

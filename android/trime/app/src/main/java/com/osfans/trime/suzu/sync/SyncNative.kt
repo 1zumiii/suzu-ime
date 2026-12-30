@@ -42,9 +42,45 @@ class SyncNative(
 
     fun syncNow(peer: String): Boolean = ok && nativeSyncNow(handle, peer.utf8())
 
+    /** 把 WebDAV 设置发给已配对的设备，结果见事件 offered */
+    fun sendOffer(peer: String, text: String): Boolean = ok && nativeSendOffer(handle, peer.utf8(), text.utf8())
+
     fun setPeer(peer: String, prefsJson: String): Boolean = ok && nativeSetPeer(handle, peer.utf8(), prefsJson.utf8())
 
     fun forget(peer: String): Boolean = ok && nativeForget(handle, peer.utf8())
+
+    // ---- 离线同步（ime-303），见 input-core/src/sync/folder_sync.h。Int 是它的 Status，0 为成功
+
+    /** privateDir 放同步码和记录，要在 noBackupFilesDir 下 */
+    fun offlineOpen(privateDir: String): Boolean = ok && nativeOfflineOpen(handle, privateDir.utf8())
+
+    fun offlineCreate(): Int = if (ok) nativeOfflineCreate(handle) else NOT_OPEN
+
+    fun offlineJoin(code: String): Int = if (ok) nativeOfflineJoin(handle, code.utf8()) else NOT_OPEN
+
+    fun offlineLeave(): Int = if (ok) nativeOfflineLeave(handle) else NOT_OPEN
+
+    /** 只在用户主动查看或复制时调用 */
+    fun offlineCode(): String = if (ok) nativeOfflineCode(handle).str() else ""
+
+    fun offlineStatus(): String = if (ok) nativeOfflineStatus(handle).str() else ""
+
+    fun offlineSet(partsJson: String): Int = if (ok) nativeOfflineSet(handle, partsJson.utf8()) else NOT_OPEN
+
+    /** 返回计划的 JSON，没能开始时为空 */
+    fun offlineBegin(taskJson: String): String = if (ok) nativeOfflineBegin(handle, taskJson.utf8()).str() else ""
+
+    /** 立即返回，结果见事件 offline_step */
+    fun offlineAdvance(run: Long, reportJson: String): Int = if (ok) nativeOfflineAdvance(handle, run, reportJson.utf8()) else NOT_OPEN
+
+    fun offlineEnd(run: Long, error: String) {
+        if (ok) nativeOfflineEnd(handle, run, error.utf8())
+    }
+
+    fun offlineInvite(service: String, address: String, account: String): String =
+        if (ok) nativeOfflineInvite(handle, service.utf8(), address.utf8(), account.utf8()).str() else ""
+
+    fun offlineParseInvite(text: String): String = if (ok) nativeOfflineParseInvite(text.utf8()).str() else ""
 
     override fun close() {
         if (handle != 0L) nativeDestroy(handle)
@@ -127,6 +163,7 @@ class SyncNative(
     private external fun nativeConfirm(handle: Long, peer: ByteArray, accept: Boolean): Boolean
 
     private external fun nativeSyncNow(handle: Long, peer: ByteArray): Boolean
+    private external fun nativeSendOffer(handle: Long, peer: ByteArray, text: ByteArray): Boolean
 
     private external fun nativeSetPeer(handle: Long, peer: ByteArray, prefs: ByteArray): Boolean
 
@@ -144,7 +181,34 @@ class SyncNative(
 
     private external fun nativeLinkFree(link: Long)
 
+    private external fun nativeOfflineOpen(handle: Long, privateDir: ByteArray): Boolean
+
+    private external fun nativeOfflineCreate(handle: Long): Int
+
+    private external fun nativeOfflineJoin(handle: Long, code: ByteArray): Int
+
+    private external fun nativeOfflineLeave(handle: Long): Int
+
+    private external fun nativeOfflineCode(handle: Long): ByteArray
+
+    private external fun nativeOfflineStatus(handle: Long): ByteArray
+
+    private external fun nativeOfflineSet(handle: Long, parts: ByteArray): Int
+
+    private external fun nativeOfflineBegin(handle: Long, task: ByteArray): ByteArray
+
+    private external fun nativeOfflineAdvance(handle: Long, run: Long, report: ByteArray): Int
+
+    private external fun nativeOfflineEnd(handle: Long, run: Long, error: ByteArray)
+
+    private external fun nativeOfflineInvite(handle: Long, service: ByteArray, address: ByteArray, account: ByteArray): ByteArray
+
+    private external fun nativeOfflineParseInvite(text: ByteArray): ByteArray
+
     companion object {
+        /** FolderSync::Status::NotJoined */
+        private const val NOT_OPEN = 3
+
         private val loaded =
             runCatching { System.loadLibrary("suzu_jni") }
                 .onFailure { Timber.w("SyncNative: libsuzu_jni.so not loaded") }

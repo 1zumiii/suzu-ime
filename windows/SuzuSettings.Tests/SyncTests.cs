@@ -65,13 +65,56 @@ public sealed class SyncTests
     private sealed class FakeSync : ISyncService
     {
         public readonly List<(string Action, string? Peer, bool? Accept, string? Prefs)> Calls = new();
+        public string? Body;
+        public SyncOffer? Offer;
         public Func<string, SyncReply> Reply = _ => new SyncReply(true, SyncJson.Parse(StateJson), "", false);
 
-        public Task<SyncReply> InvokeAsync(string action, string? peer = null, bool? accept = null, string? prefs = null)
+        public Task<SyncReply> InvokeAsync(string action, string? peer = null, bool? accept = null, string? prefs = null, string? body = null)
         {
             Calls.Add((action, peer, accept, prefs));
+            Body = body;
             return Task.FromResult(Reply(action));
         }
+
+        public Task<SyncOffer?> TakeOfferAsync()
+        {
+            Calls.Add(("sync.take_offer", null, null, null));
+            (SyncOffer? got, Offer) = (Offer, null);
+            return Task.FromResult(got);
+        }
+    }
+
+    // 经蓝牙传 WebDAV 设置（ime-303）
+    [Fact]
+    public async Task OffersAreTakenOnceAndResultsReported()
+    {
+        var fake = new FakeSync();
+        var vm = new SyncViewModel(fake);
+        var got = new List<SyncOffer>();
+        var sent = new List<(bool, string)>();
+        vm.OfferReceived += got.Add;
+        vm.OfferSent += (ok, text) => sent.Add((ok, text));
+        await vm.AppearAsync();
+        Assert.DoesNotContain(fake.Calls, c => c.Action == "sync.take_offer");
+
+        fake.Offer = SyncJson.ParseOffer("{\"peer\":\"sz02\",\"name\":\"Mac\",\"text\":\"{\\\"code\\\":1}\"}");
+        fake.Reply = _ => new SyncReply(true, SyncJson.Parse(StateJson.Replace("\"pairing\":", "\"offer\":true,\"pairing\":")), "", false);
+        await vm.RefreshAsync();
+        await vm.RefreshAsync();   // 服务端已经清掉，再取是空的
+        Assert.Equal(new SyncOffer("Mac", "{\"code\":1}"), Assert.Single(got));
+        Assert.Null(SyncJson.ParseOffer("{}"));
+
+        string Notice(int seq, bool ok, string text) => StateJson.Replace("\"seq\":1,\"peer\":\"sz02\",\"ok\":true,\"text\":\"\"",
+            $"\"offer\":true,\"seq\":{seq},\"peer\":\"sz02\",\"ok\":{(ok ? "true" : "false")},\"text\":\"{text}\"");
+        fake.Reply = _ => new SyncReply(true, SyncJson.Parse(Notice(2, true, "")), "", false);
+        await vm.SendOfferAsync("sz02", "内容");
+        Assert.Equal(("sync.send_offer", "内容"), (fake.Calls[^1].Action, fake.Body));
+        fake.Reply = _ => new SyncReply(true, SyncJson.Parse(Notice(3, false, "对方需要更新")), "", false);
+        await vm.RefreshAsync();
+        fake.Reply = _ => new SyncReply(false, null, "对方不在附近", false);
+        await vm.SendOfferAsync("sz02", "内容");
+        Assert.Equal([(true, "已发送，请在对方设备上确认"), (false, "没有发送：对方需要更新"), (false, "没有发送：对方不在附近")], sent);
+        Assert.Equal("", vm.Notice);
     }
 
     [Fact]

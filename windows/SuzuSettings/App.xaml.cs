@@ -240,6 +240,8 @@ public partial class App : Application
                 new MigrationViewModel(service, shell, shell, pickers)
                 {
                     Sync = new SyncViewModel(new SyncService(Program.CustomControlPipe)),
+                    Offline = new OfflineViewModel(new Services.Offline.OfflineActions(Services.Offline.OfflineActions.DefaultUserDir,
+                        new Services.Offline.OfflineCore(Program.CustomControlPipe), new Services.Offline.CredentialSecrets()), shell),
                 }),
             new NavSection(
                 "status",

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 局域网里的 WebDAV 可能只有 http，这里没法按网段写，所以整体放开。能不能用由 RemoteHttp 逐个请求检查，其他下载地址都固定是 https -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

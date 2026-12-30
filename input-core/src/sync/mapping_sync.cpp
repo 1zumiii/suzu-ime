@@ -145,7 +145,7 @@ struct Document {
     }
 };
 
-bool sync_file(const std::string & dir, const State & incoming, std::string * out, std::string * err) {
+bool sync_file(const std::string & dir, const State & incoming, std::string * before_text, std::string * out, std::string * err) {
     std::lock_guard<std::mutex> guard(mapping_mutex);
     const auto root = fs::u8path(dir);
     const auto live = root / "emoji_custom.txt";
@@ -184,6 +184,7 @@ bool sync_file(const std::string & dir, const State & incoming, std::string * ou
     }
     for (auto & [k, e] : state)
         if (e.live() && !present.count(k)) ++e.version;
+    if (before_text) *before_text = encode(state);
     for (const auto & [k, remote] : incoming) {
         auto & e = state[k];
         // 并发调整同一候选时优先靠前的位置。
@@ -213,16 +214,20 @@ bool sync_file(const std::string & dir, const State & incoming, std::string * ou
 }  // namespace
 
 bool export_mapping(const std::string & dir, std::string * out, std::string * err) {
-    return sync_file(dir, {}, out, err);
+    return sync_file(dir, {}, nullptr, out, err);
 }
 
-bool merge_mapping(const std::string & dir, const std::string & data, std::string * err) {
+bool exchange_mapping(const std::string & dir, const std::string * remote, std::string * before, std::string * after, std::string * err) {
     State incoming;
-    if (!decode(data, incoming)) {
+    if (remote && !decode(*remote, incoming)) {
         *err = "对方的候选映射格式错误";
         return false;
     }
-    return sync_file(dir, incoming, nullptr, err);
+    return sync_file(dir, incoming, before, after, err);
+}
+
+bool merge_mapping(const std::string & dir, const std::string & data, std::string * err) {
+    return exchange_mapping(dir, &data, nullptr, nullptr, err);
 }
 
 }  // namespace suzu::input::sync

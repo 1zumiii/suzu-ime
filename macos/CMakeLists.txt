@@ -29,6 +29,7 @@ set(SUZU_DICT_PACK_DIR "frost" CACHE STRING "词库：frost（按 dicts.json 下
 # The Ninja Swift driver otherwise defaults to the build machine's macOS version.
 set(_swift_target "${CMAKE_OSX_ARCHITECTURES}-apple-macosx${CMAKE_OSX_DEPLOYMENT_TARGET}")
 set(_bridging_header "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources/SuzuCore-Bridging-Header.h")
+set(_settings_bridging_header "${CMAKE_CURRENT_SOURCE_DIR}/SuzuSettings/Sources/Sync/SuzuSettings-Bridging-Header.h")
 set(_shared_res "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Resources")
 set(_input_res "${CMAKE_CURRENT_SOURCE_DIR}/SuzuInput/Resources")
 set(_settings_res "${CMAKE_CURRENT_SOURCE_DIR}/SuzuSettings/Resources")
@@ -59,6 +60,7 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/NetworkRoutes.swift
   Shared/Sources/MacInputFeatures.swift
   Shared/Sources/UserDictControlIPC.swift
+  Shared/Sources/OfflineAuto.swift
   Shared/Sources/DefaultTheme.swift)
 
 set(SUZU_FRONTEND_SOURCES
@@ -69,6 +71,9 @@ set(SUZU_FRONTEND_SOURCES
   SuzuInput/Sources/App/UpdateNotifier.swift
   SuzuInput/Sources/App/CoreSwap.swift
   SuzuInput/Sources/App/DeviceSync.swift
+  SuzuInput/Sources/App/SyncHandle.swift
+  SuzuInput/Sources/App/OfflineHost.swift
+  SuzuInput/Sources/App/OfflineAutoSync.swift
   SuzuInput/Sources/App/SyncBluetooth.swift
   SuzuInput/Sources/App/SyncLink.swift
   SuzuInput/Sources/App/SyncMacFinder.swift
@@ -98,6 +103,17 @@ set(SUZU_FRONTEND_SOURCES
   SuzuInput/Sources/UI/CandidatePanel.swift
   SuzuInput/Sources/UI/MenuBarIcon.swift
   SuzuInput/Sources/UI/PanelClickArea.swift)
+
+# 离线同步里不含界面的部分，设置程序与测试共用
+set(SUZU_OFFLINE_SOURCES
+  SuzuSettings/Sources/Sync/RemoteAddress.swift
+  SuzuSettings/Sources/Sync/RemoteHTTP.swift
+  SuzuSettings/Sources/Sync/RemoteService.swift
+  SuzuSettings/Sources/Sync/OfflineCore.swift
+  SuzuSettings/Sources/Sync/OfflineOffer.swift
+  SuzuSettings/Sources/Sync/OfflineState.swift
+  SuzuSettings/Sources/Sync/OfflineTransport.swift
+  SuzuSettings/Sources/Sync/OfflineStore.swift)
 
 set(SUZU_SETTINGS_SOURCES
   Shared/Sources/UpdateHandoff.swift
@@ -193,6 +209,9 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/AboutView.swift
   SuzuSettings/Sources/Settings/PairSheet.swift
   SuzuSettings/Sources/Settings/SyncView.swift
+  SuzuSettings/Sources/Sync/OfflineSection.swift
+  SuzuSettings/Sources/Sync/OfflineSetupSheet.swift
+  SuzuSettings/Sources/App/OfflinePreview.swift
   SuzuSettings/Sources/Models/ModelLibrary.swift
   SuzuSettings/Sources/Models/RangeDownloader.swift
   SuzuSettings/Sources/Models/ModelStore.swift
@@ -277,8 +296,13 @@ add_custom_command(TARGET SuzuInput POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy ${_scene_files} "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/scenes/"
   COMMENT "复制图标、本地化资源与 3D 模型到应用包")
 
+add_library(suzu_remote_bridge STATIC SuzuSettings/Sources/Sync/RemoteBridge.cpp)
+target_compile_features(suzu_remote_bridge PRIVATE cxx_std_17)
+target_include_directories(suzu_remote_bridge PUBLIC SuzuSettings/Sources/Sync)
+target_link_libraries(suzu_remote_bridge PUBLIC suzu_sync_remote)
+
 # 独立按需启动的 SwiftUI 设置 App（打包到 Suzu.app/Contents/Helpers/SuzuSettings.app）
-add_executable(SuzuSettings MACOSX_BUNDLE ${SUZU_SETTINGS_SOURCES} ${SUZU_SHARED_SOURCES})
+add_executable(SuzuSettings MACOSX_BUNDLE ${SUZU_SETTINGS_SOURCES} ${SUZU_OFFLINE_SOURCES} ${SUZU_SHARED_SOURCES})
 set_target_properties(SuzuSettings PROPERTIES
   OUTPUT_NAME "SuzuSettings"
   Swift_LANGUAGE_VERSION 6
@@ -291,10 +315,10 @@ set_target_properties(SuzuSettings PROPERTIES
 target_compile_options(SuzuSettings PRIVATE
   "-target" "${_swift_target}"
   "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header>"
-  "$<$<COMPILE_LANGUAGE:Swift>:${_bridging_header}>"
+  "$<$<COMPILE_LANGUAGE:Swift>:${_settings_bridging_header}>"
   "$<$<AND:$<COMPILE_LANGUAGE:Swift>,$<CONFIG:Debug>>:-DDEBUG>")
 target_include_directories(SuzuSettings PRIVATE "${_core_include}" "${_render_include}" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources")
-target_link_libraries(SuzuSettings PRIVATE suzu_input_core suzu_render_core "-framework AppKit" "-framework SwiftUI" "-framework Carbon")
+target_link_libraries(SuzuSettings PRIVATE suzu_input_core suzu_render_core suzu_remote_bridge "-framework AppKit" "-framework SwiftUI" "-framework Carbon" "-framework Security")
 set(_model_catalog "${SUZU_REPO_ROOT}/models.json")
 set(_pleroma_catalog "${SUZU_REPO_ROOT}/pleroma.json")
 set(_dict_catalog "${SUZU_REPO_ROOT}/dicts.json")
@@ -311,8 +335,15 @@ set_property(TARGET SuzuSettings APPEND PROPERTY LINK_DEPENDS
   "${_theme_features}" "${_theme_format}" "${_theme_edit}"
   "${_settings_strings}" "${_icon_out}/Assets.car" "${_shared_res}/AppIcon.icns")
 add_dependencies(SuzuSettings SuzuIconAssets)
+# 仓库里编译好的那份，不在这里编译，见 PasswordKeeper/build.sh
+set(_keeper "${CMAKE_CURRENT_SOURCE_DIR}/PasswordKeeper")
+set(_keeper_out "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/XPCServices/izumiii.suzu.password-keeper.xpc/Contents")
+set_property(TARGET SuzuSettings APPEND PROPERTY LINK_DEPENDS "${_keeper}/PasswordKeeper" "${_keeper}/Info.plist")
 add_custom_command(TARGET SuzuSettings POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE:SuzuSettings>.d"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${_keeper_out}/MacOS"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_keeper}/Info.plist" "${_keeper_out}/"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_keeper}/PasswordKeeper" "${_keeper_out}/MacOS/"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     "${_model_catalog}" "${_pleroma_catalog}" "${_dict_catalog}" "${_default_theme_zip}" "${_default_theme_json}"
@@ -476,6 +507,38 @@ if(SUZU_MAC_FRONTEND_TESTS)
   add_test(NAME suzu_frontend_checks COMMAND SuzuFrontendChecks "${CMAKE_CURRENT_BINARY_DIR}/frontend-test")
   set_tests_properties(suzu_frontend_checks PROPERTIES TIMEOUT 20)
 
+  # 离线同步：地址规则、HTTP，以及带真核心的两台设备对着本机的测试服务走一遍。只连 127.0.0.1，密码存在内存里
+  add_executable(SuzuOfflineChecks
+    Tests/OfflineChecks.swift
+    Tests/OfflineAutoChecks.swift
+    Tests/OfflineDevice.swift
+    Tests/RemoteChecks.swift
+    Tests/DavServer.swift
+    SuzuInput/Sources/Core/CoreBridge.swift
+    SuzuInput/Sources/Core/SuzuCoreApi.c
+    SuzuInput/Sources/App/SyncHandle.swift
+    SuzuInput/Sources/App/OfflineHost.swift
+    SuzuSettings/Sources/Settings/AppToast.swift
+    Shared/Sources/UserDictControlIPC.swift
+    Shared/Sources/OfflineAuto.swift
+    ${SUZU_OFFLINE_SOURCES})
+  set_target_properties(SuzuOfflineChecks PROPERTIES
+    OUTPUT_NAME "Suzu 测试 - 离线同步"
+    Swift_LANGUAGE_VERSION 6
+    BUILD_WITH_INSTALL_RPATH ON
+    INSTALL_RPATH "@executable_path/Suzu.app/Contents/Frameworks")
+  target_compile_options(SuzuOfflineChecks PRIVATE
+    "-target" "${_swift_target}"
+    "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header>"
+    "$<$<COMPILE_LANGUAGE:Swift>:${_settings_bridging_header}>")
+  target_include_directories(SuzuOfflineChecks PRIVATE "${_core_include}" "${_render_include}" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources")
+  target_link_libraries(SuzuOfflineChecks PRIVATE suzu_input_core suzu_remote_bridge "-framework AppKit" "-framework Security")
+  add_dependencies(SuzuOfflineChecks SuzuBuildIdentity)
+  foreach(_part rules http devices auto)
+    add_test(NAME suzu_offline_${_part} COMMAND SuzuOfflineChecks ${_part} "${CMAKE_CURRENT_BINARY_DIR}/offline-test")
+    set_tests_properties(suzu_offline_${_part} PROPERTIES TIMEOUT 60)
+  endforeach()
+
   # 外壳更换前端：用几种假前端检查顺序、拒绝和退回
   set(_fakes "${CMAKE_CURRENT_BINARY_DIR}/fake-frontends")
   function(suzu_fake_frontend id)
@@ -498,6 +561,9 @@ if(SUZU_MAC_FRONTEND_TESTS)
   suzu_fake_frontend(size FAKE_SIZE_DELTA=8)
   suzu_fake_frontend(fails FAKE_STARTS=false)
   suzu_fake_frontend(stuck FAKE_RELEASES=0)
+  add_test(NAME suzu_password_keeper
+    COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/Tests/password_keeper_test.sh" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/keeper-test")
+  set_tests_properties(suzu_password_keeper PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
   add_test(NAME suzu_shell_checks COMMAND SuzuShellChecks "${_fakes}")
   set_tests_properties(suzu_shell_checks PROPERTIES TIMEOUT 20)
 

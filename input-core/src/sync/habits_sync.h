@@ -33,4 +33,11 @@ bool export_recent_words(const std::string & user_dir, std::string * out, std::s
 // 合并对方发来的 recent_words.tsv 并原子写回本机 recent_words.tsv。
 bool merge_recent_words(const std::string & user_dir, const std::string & remote, bool * changed, std::string * err);
 
+// 离线同步用：在一把锁里取出并入前的内容（*before）、并入 remote（为空时不并入）、取出并入后的内容（*after）。
+// 三步之间没有空隙，别处的改动要么在 before 里，要么留到下一次。before、after 可为空
+bool exchange_cold_state(const std::string & user_dir, const std::string * remote, std::string * before, std::string * after,
+                         bool * changed, std::string * err, int64_t now_ms_override = 0);
+bool exchange_recent_words(const std::string & user_dir, const std::string * remote, std::string * before, std::string * after,
+                           bool * changed, std::string * err);
+
 }  // namespace suzu::input::sync

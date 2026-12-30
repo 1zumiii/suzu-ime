@@ -178,6 +178,18 @@ bool CoreBridge::Initialize(const std::wstring& dll_dir,
   LoadSym(mod, "suzu_sync_link_close", mgmt_api_.sync_link_close);
   LoadSym(mod, "suzu_sync_link_free", mgmt_api_.sync_link_free);
   LoadSym(mod, "suzu_sync_pair_linked", mgmt_api_.sync_pair_linked);
+  LoadSym(mod, "suzu_sync_send_offer", mgmt_api_.sync_send_offer);
+  LoadSym(mod, "suzu_sync_accept_offers", mgmt_api_.sync_accept_offers);
+  LoadSym(mod, "suzu_sync_offline_create", mgmt_api_.offline_create);
+  LoadSym(mod, "suzu_sync_offline_join", mgmt_api_.offline_join);
+  LoadSym(mod, "suzu_sync_offline_leave", mgmt_api_.offline_leave);
+  LoadSym(mod, "suzu_sync_offline_code", mgmt_api_.offline_code);
+  LoadSym(mod, "suzu_sync_offline_status_json", mgmt_api_.offline_status_json);
+  LoadSym(mod, "suzu_sync_offline_set", mgmt_api_.offline_set);
+  LoadSym(mod, "suzu_sync_offline_begin", mgmt_api_.offline_begin);
+  LoadSym(mod, "suzu_sync_offline_advance", mgmt_api_.offline_advance);
+  LoadSym(mod, "suzu_sync_offline_end", mgmt_api_.offline_end);
+  LoadSym(mod, "suzu_sync_offline_invite", mgmt_api_.offline_invite);
   LoadSym(mod, "suzu_skin_process", mgmt_api_.skin_process);
   LoadSym(mod, "suzu_skin_image_free", mgmt_api_.skin_image_free);
 
@@ -374,6 +386,8 @@ void CoreBridge::ConvertSnapshot(const SuzuSnapshot* src,
   out.changed = src->changed;
   out.handled = src->handled;
   out.composing = src->composing;
+  composing_ = src->composing;
+  if (src->commit_text != nullptr && src->commit_text[0] != '\0') NoteEdit();
   out.ascii_mode = src->ascii_mode;
   out.is_last_page = src->is_last_page;
   out.preedit_caret = src->preedit_caret;
@@ -432,6 +446,7 @@ protocol::ErrorCode CoreBridge::DestroySession(uint64_t session_id) {
   }
   sessions_.erase(it);
   session_apps_.erase(session_id);
+  composing_ = false;
   if (last_active_session_id_ == session_id) {
     last_active_session_id_ = sessions_.empty() ? 0 : sessions_.begin()->first;
   }

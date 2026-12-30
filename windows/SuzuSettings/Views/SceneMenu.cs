@@ -62,7 +62,7 @@ public static class SceneMenu
         var box = new TextBox { Header = "名称", Text = name, MaxLength = 40, MinWidth = 300 };
         ContentDialog dialog = AppDialog.CreateForm(owner, title, box, confirm);
         box.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(box.Text);
-        dialog.Opened += (_, _) => { box.SelectAll(); box.Focus(FocusState.Programmatic); };
+        EditorFocus.StartWith(dialog, box);
         return await AppDialog.ShowAsync(dialog) == ContentDialogResult.Primary && box.Text.Trim() is { Length: > 0 } text ? text : null;
     }
 }

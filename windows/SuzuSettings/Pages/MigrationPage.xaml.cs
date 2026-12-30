@@ -43,13 +43,18 @@ public sealed partial class MigrationPage : Page
             Sync.StateChanged += OnSyncStateChanged;
             Sync.PropertyChanged += OnSyncPropertyChanged;
             // 卡片在代码里拼，颜色不会随主题自动换：切换外观后按新主题重画
-            ActualThemeChanged += (_, _) => Render();
+            ActualThemeChanged += (_, _) => { Render(); RenderOffline(); };
             Render();
             _ = Sync.AppearAsync();
             _timer = DispatcherQueue.CreateTimer();
             _timer.Interval = TimeSpan.FromSeconds(1);
-            _timer.Tick += (_, _) => _ = Sync?.RefreshAsync();
+            _timer.Tick += (_, _) =>
+            {
+                _ = Sync?.RefreshAsync();
+                TickOffline();
+            };
             _timer.Start();
+            OpenOffline();
         }
     }
 
@@ -63,6 +68,7 @@ public sealed partial class MigrationPage : Page
         {
             Sync.StateChanged -= OnSyncStateChanged;
             Sync.PropertyChanged -= OnSyncPropertyChanged;
+            CloseOffline();
         }
         _pairDialog?.Hide();
         Bindings.StopTracking();
@@ -159,6 +165,7 @@ public sealed partial class MigrationPage : Page
             busy.Children.Add(Caption(vm.State.Progress.GetValueOrDefault(p.Id) switch
             {
                 "connect" => "正在连接…",
+                "offer" => "正在发送…",
                 "prepare" => "正在准备数据…",
                 "transfer" => "正在传输…",
                 "merge" => "正在合并数据…",
@@ -220,6 +227,12 @@ public sealed partial class MigrationPage : Page
                 row.Padding = new Thickness(0, 10, 0, 10);
                 root.Children.Add(row);
             }
+        }
+
+        if (OfferRow(vm, p) is { } offer)
+        {
+            root.Children.Add(Divider());
+            root.Children.Add(offer);
         }
 
         // 解除配对

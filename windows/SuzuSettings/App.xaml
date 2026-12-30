@@ -59,6 +59,21 @@
                     <SolidColorBrush x:Key="StudioBadgeBrush" Color="#0D000000" />
                     <SolidColorBrush x:Key="StudioSceneCardBrush" Color="#08000000" />
                     <SolidColorBrush x:Key="StudioSceneCardSelectedBrush" Color="#184F80CF" />
+                    <!-- 方案 A 弹窗视觉画刷（浅色：暖纸白 + 官网钴蓝） -->
+                    <LinearGradientBrush x:Key="DialogSurfaceBrush" StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#FCFFFEFB" Offset="0" />
+                        <GradientStop Color="#FAF7F5F0" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="DialogBorderBrush" Color="#22000000" />
+                    <SolidColorBrush x:Key="DialogFooterBrush" Color="#08000000" />
+                    <SolidColorBrush x:Key="DialogDividerBrush" Color="#14000000" />
+                    <SolidColorBrush x:Key="DialogGroupBrush" Color="#CCFFFFFF" />
+                    <SolidColorBrush x:Key="DialogGroupBorderBrush" Color="#16000000" />
+                    <SolidColorBrush x:Key="DialogPreviewPillBrush" Color="#124F80CF" />
+                    <SolidColorBrush x:Key="DialogPreviewPillBorderBrush" Color="#294F80CF" />
+                    <SolidColorBrush x:Key="DialogIconBadgeBrush" Color="#184F80CF" />
+                    <SolidColorBrush x:Key="DialogIconBadgeBorderBrush" Color="#334F80CF" />
+                    <SolidColorBrush x:Key="DialogSmokeBrush" Color="#5210121A" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <!-- 系统强调色一组改成 Suzu 紫，供直接取 SystemAccentColor* 的旧画刷用。
@@ -107,6 +122,21 @@
                     <SolidColorBrush x:Key="StudioBadgeBrush" Color="#14FFFFFF" />
                     <SolidColorBrush x:Key="StudioSceneCardBrush" Color="#0AFFFFFF" />
                     <SolidColorBrush x:Key="StudioSceneCardSelectedBrush" Color="#287B57D8" />
+                    <!-- 方案 A 弹窗视觉画刷（深色：暗紫玻璃质感） -->
+                    <LinearGradientBrush x:Key="DialogSurfaceBrush" StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#F2242230" Offset="0" />
+                        <GradientStop Color="#F51C1A25" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="DialogBorderBrush" Color="#24FFFFFF" />
+                    <SolidColorBrush x:Key="DialogFooterBrush" Color="#38000000" />
+                    <SolidColorBrush x:Key="DialogDividerBrush" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="DialogGroupBrush" Color="#0BFFFFFF" />
+                    <SolidColorBrush x:Key="DialogGroupBorderBrush" Color="#16FFFFFF" />
+                    <SolidColorBrush x:Key="DialogPreviewPillBrush" Color="#188864F0" />
+                    <SolidColorBrush x:Key="DialogPreviewPillBorderBrush" Color="#309B7BF7" />
+                    <SolidColorBrush x:Key="DialogIconBadgeBrush" Color="#248864F0" />
+                    <SolidColorBrush x:Key="DialogIconBadgeBorderBrush" Color="#40A58BFF" />
+                    <SolidColorBrush x:Key="DialogSmokeBrush" Color="#8F0A0912" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
@@ -137,6 +167,17 @@
                     <SolidColorBrush x:Key="StudioBadgeBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="StudioSceneCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="StudioSceneCardSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="DialogSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="DialogBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="DialogFooterBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="DialogDividerBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="DialogGroupBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="DialogGroupBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="DialogPreviewPillBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="DialogPreviewPillBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="DialogIconBadgeBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="DialogIconBadgeBorderBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="DialogSmokeBrush" Color="#80000000" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 

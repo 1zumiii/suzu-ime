@@ -17,6 +17,10 @@
 -keep class com.osfans.trime.suzu.SuzuFix { *; }
 # 设备同步的 JNI 入口与回调（syncUserData、onEvent）
 -keep class com.osfans.trime.suzu.sync.SyncNative { *; }
+# WebDAV 同步的 JNI 入口与回调（Port）
+-keep class com.osfans.trime.suzu.sync.webdav.RemoteNative { *; }
+-keep class com.osfans.trime.suzu.sync.webdav.RemoteNative$Port { *; }
+-keep class * implements com.osfans.trime.suzu.sync.webdav.RemoteNative$Port { *; }
 
 # remove kotlin null checks
 -assumenosideeffects class kotlin.jvm.internal.Intrinsics {

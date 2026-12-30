@@ -19,6 +19,7 @@ struct Wants {
     bool recent = false;
     bool mapping = false;
     bool host = false, config = false;
+    bool offers = false, offer_only = false;
     std::string have;
     int version = 1;
     std::string base, cold_sum, recent_sum, mapping_sum;
@@ -29,6 +30,7 @@ std::string encode_wants(const SessionPrefs & p, const Wants & mine) {
            ",\"recent\":" + (p.recent ? "true" : "false") + ",\"mapping\":" + (p.mapping ? "true" : "false") +
            ",\"host\":" + (p.host ? "true" : "false") +
            ",\"config\":" + (p.config ? "true" : "false") +
+           (p.accept_offers ? ",\"offers\":true" : "") + (p.offer_only ? ",\"offer_only\":true" : "") +
            ",\"have\":" + json::quote(mine.have) +
            (mine.version < 2 ? "" : ",\"v\":2,\"base\":" + json::quote(mine.base) + ",\"cold_sum\":" + json::quote(mine.cold_sum) +
                                         ",\"recent_sum\":" + json::quote(mine.recent_sum) + ",\"mapping_sum\":" + json::quote(mine.mapping_sum)) + "}";
@@ -45,6 +47,8 @@ bool decode_wants(const std::string & s, Wants * w) {
         else if (e.first == "mapping" && e.second.kind == json::Value::Bool) w->mapping = e.second.b;
         else if (e.first == "host" && e.second.kind == json::Value::Bool) w->host = e.second.b;
         else if (e.first == "config" && e.second.kind == json::Value::Bool) w->config = e.second.b;
+        else if (e.first == "offers" && e.second.kind == json::Value::Bool) w->offers = e.second.b;
+        else if (e.first == "offer_only" && e.second.kind == json::Value::Bool) w->offer_only = e.second.b;
         else if (e.first == "have" && e.second.kind == json::Value::String) w->have = e.second.str;
         else if (e.first == "v" && e.second.kind == json::Value::Number && e.second.num >= 2) w->version = 2;
         else if (e.first == "base" && e.second.kind == json::Value::String) w->base = e.second.str;
@@ -63,7 +67,7 @@ SessionResult fail(SessionResult r, const std::string & why) {
 
 struct Incoming {
     bool userdb = false, patch = false, same = false, config = false, cold = false, recent = false, mapping = false;
-    std::string snapshot, config_json, cold_data, recent_data, mapping_data;
+    std::string snapshot, config_json, cold_data, recent_data, mapping_data, offer;
 };
 
 bool receive_all(SecureChannel & ch, Incoming * in) {
@@ -103,6 +107,10 @@ bool receive_all(SecureChannel & ch, Incoming * in) {
             case 'R':
                 in->recent = true;
                 in->recent_data = std::move(body);
+                break;
+            case 'S':
+                if (body.size() > kMaxOffer) return false;
+                in->offer = std::move(body);
                 break;
             default: return false;
         }
@@ -163,8 +171,11 @@ private:
 
 std::string snapshot_hash(const std::string & snapshot) { return to_hex(blake2b(snapshot, 32)); }
 
-SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const std::string & peer_id, const SessionPrefs & prefs) {
+SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const std::string & peer_id, const SessionPrefs & wanted) {
+    SessionPrefs prefs = wanted;
+    if (prefs.offer_only) prefs.userdb = prefs.cold = prefs.recent = prefs.mapping = prefs.config = false;
     SessionResult r;
+    r.offer_only = prefs.offer_only;
     r.have = prefs.have;
     // 1. 交换意愿。小的几类先导出，把哈希带上：两端一样就不用发
     Wants theirs, ours;
@@ -197,6 +208,12 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
         return fail(r, body.empty() ? "对方正在和别的设备同步，请稍后再试" : body);
     }
     if (t != 'H' || !decode_wants(body, &theirs)) return fail(r, "对方的消息不对");
+    const bool only = prefs.offer_only || theirs.offer_only;
+    r.offer_only = only;
+    if (only) {
+        prefs.userdb = prefs.cold = prefs.recent = prefs.mapping = prefs.config = false;
+        prefs.progress = nullptr;
+    }
     const bool userdb = prefs.userdb && theirs.userdb;
     const bool cold = prefs.cold && theirs.cold;
     const bool recent = prefs.recent && theirs.recent;
@@ -204,8 +221,8 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
     // 配置只从主机流向连接方，开关在主机上。两端角色对不上（都是主机或都是连接方）时不同步配置
     const bool roles_ok = prefs.host != theirs.host;
     const bool send_config = roles_ok && prefs.host && prefs.config;
-    const bool recv_config = roles_ok && theirs.host && theirs.config;
-    if (!roles_ok) r.note = "两台设备的主机设置对不上，没有同步配置，请重新配对";
+    const bool recv_config = !only && roles_ok && theirs.host && theirs.config;
+    if (!roles_ok && !only) r.note = "两台设备的主机设置对不上，没有同步配置，请重新配对";
 
     const bool v2 = prefs.version >= 2 && theirs.version >= 2;
     const auto same = [&](const std::string & a, const std::string & b) { return v2 && !a.empty() && a == b; };
@@ -258,6 +275,11 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
             if (!send_content(ch, v2, 'C', host.export_config())) return false;
             r.config_sent = true;
         }
+        if (!prefs.offer.empty()) {
+            r.offer_unsupported = !theirs.offers;
+            if (theirs.offers && !ch.send('S', prefs.offer)) return false;
+            r.offer_sent = theirs.offers;
+        }
         return ch.send('E', "");
     };
 
@@ -281,6 +303,7 @@ SessionResult run_session(SecureChannel & ch, bool initiator, Host & host, const
             r.error = "对方的词频拼不回来，请再同步一次";
         }
     }
+    if (prefs.accept_offers) r.offer = std::move(in.offer);
     if (prefs.progress && (in.userdb || in.cold || in.recent || in.mapping || in.config)) prefs.progress("merge");
     bool ok = r.error.empty();
     if (userdb && in.userdb) {

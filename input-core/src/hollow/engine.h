@@ -107,6 +107,8 @@ public:
     // 依次是 begin_sync、read_peers、merge_peers、write_own。不能同步时为空
     std::optional<SyncJob> begin_sync(const std::string & sync_dir, const std::string & own_id);
     void merge_peers(SyncJob & job);
+    // 离线同步：拼音词直接在内存里交换，不碰同步目录。取出并入前的、并入 remote（可为空）、取出并入后的，一次做完
+    bool exchange_words(const LegacyWords * remote, std::string * before, std::string * after, uint64_t * tick);
     // 手机端的用户词典管理页。name 见 dicts()，拼音词典之外的名字都不认；返回词条数，失败为 -1
     std::vector<std::pair<std::string, std::string>> dicts() const;   // 词典名与它的词在读音前的标记
     bool backup(const std::string & name, const std::string & path, const std::string & own_id) const;   // 写一份快照

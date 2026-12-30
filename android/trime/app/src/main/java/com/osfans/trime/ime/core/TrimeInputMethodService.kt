@@ -73,6 +73,7 @@ import com.osfans.trime.suzu.kbd.android.followHostColors
 import com.osfans.trime.suzu.kbd.android.from
 import com.osfans.trime.suzu.kbd.android.view.AndroidKeyboardRenderer
 import com.osfans.trime.suzu.kbd.android.view.panel.PanelHost
+import com.osfans.trime.suzu.sync.webdav.OfflineAutoSync
 import com.osfans.trime.util.isNightMode
 import com.osfans.trime.util.styledFloat
 import kotlinx.coroutines.CoroutineScope
@@ -149,6 +150,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
                     Intent.ACTION_SCREEN_OFF -> {
                         AiBackends.onScreenStateChanged(this@TrimeInputMethodService, screenOn = false)
                         enqueueRuntimeOptions { setRuntimeOption("screen_off", true) }
+                        OfflineAutoSync.onScreenOff(this@TrimeInputMethodService)
                     }
                     Intent.ACTION_SCREEN_ON -> {
                         AiBackends.onScreenStateChanged(this@TrimeInputMethodService, screenOn = true)
@@ -255,7 +257,10 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
                 },
             ),
             host = hostActions,
-            onCommitted = { text -> InputFeedbackManager.textCommitSpeak(text) },
+            onCommitted = { text ->
+                InputFeedbackManager.textCommitSpeak(text)
+                OfflineAutoSync.onCommitted()
+            },
             observer = SuzuFixBridge,
         )
         SuzuFix.inputConnection = { currentInputConnection }

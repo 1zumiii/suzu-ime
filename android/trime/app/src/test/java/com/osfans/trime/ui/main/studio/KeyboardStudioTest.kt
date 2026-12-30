@@ -40,6 +40,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import android.os.Looper
 import java.io.File
 
@@ -183,6 +184,7 @@ class KeyboardStudioTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)   // 默认的替身不会真的画
     fun `透明的图垫白，再编辑时不变黑`() {
         val clear = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
         assertEquals(Color.WHITE, KeyboardImage.opaque(clear).getPixel(30, 20))

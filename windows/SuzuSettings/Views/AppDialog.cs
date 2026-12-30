@@ -19,9 +19,17 @@ namespace SuzuSettings.Views;
 public static class AppDialog
 {
     private static readonly SemaphoreSlim Slot = new(1, 1);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ContentDialog, UIElement> FooterLeftMap = new();
 
     /// <summary>当前开着的对话框。</summary>
     public static ContentDialog? Current { get; private set; }
+
+    /// <summary>把辅助操作（例如“测试连接”与状态反馈）放到对话框底部操作栏左侧。</summary>
+    public static void SetFooterLeft(ContentDialog dialog, UIElement content)
+    {
+        FooterLeftMap.Remove(dialog);
+        FooterLeftMap.Add(dialog, content);
+    }
 
     /// <summary>建一个挂在 owner 所在窗口、跟随 owner 主题的对话框。content 是字符串时自动换行。</summary>
     public static ContentDialog Create(FrameworkElement owner, object? title, object content) =>
@@ -89,6 +97,8 @@ public static class AppDialog
         }
 
         Current = dialog;
+        FooterLeftMap.TryGetValue(dialog, out UIElement? footerLeft);
+        DialogSheet.ApplyChrome(dialog, footerLeft);
         long t0 = RequestLog.NowMs;
         DiagnosticsLog.Write("dialog-open", title);
         var result = ContentDialogResult.None;
@@ -105,6 +115,11 @@ public static class AppDialog
         }
     }
 
+    /// <summary>把“取消”放到主按钮左边。已由 <see cref="DialogSheet.ApplyChrome"/> 全局统一处理，保留此方法兼容旧调用。</summary>
+    public static void PutCancelFirst(ContentDialog dialog)
+    {
+    }
+
     /// <summary>红色的确认按钮，用于删除等不可撤销的操作。</summary>
     public static Style DangerButtonStyle()
     {
@@ -118,6 +133,7 @@ public static class AppDialog
     {
         null => dialog == null ? "无" : dialog.GetType().Name,
         string s => s,
+        FrameworkElement { Tag: string tag } when tag.Length > 0 => tag,
         object o => o.ToString() ?? dialog.GetType().Name,
     };
 }
