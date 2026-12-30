@@ -8,7 +8,7 @@ public class CanvasViewTests
     // 1.25 倍屏幕上的一张图：候选框 500×50 DIP，四周有光影
     private static CanvasPanel Panel(double scale) => new(100 * scale, 60 * scale, 500 * scale, 50 * scale, scale);
     private static (double Left, double Top, double Unit) Place(CanvasView v, double w, double h, double scale) =>
-        v.Place(w, h, 700 * scale, 170 * scale, Panel(scale), 1.25);
+        v.Place(w, h, Panel(scale), 1.25);
 
     /// <summary>候选框左边缘在画布上的位置和它显示出来的宽度。</summary>
     private static (double X, double W) Shown(CanvasView v, double w, double h)
@@ -22,9 +22,8 @@ public class CanvasViewTests
     public void Presets_really_change_the_size_even_when_it_no_longer_fits()
     {
         var v = new CanvasView();
-        Assert.Equal(500, Shown(v, 900, 400).W, 3);
-        Assert.InRange(Shown(v, 420, 300).W, 1, 320);   // 窄画布：自动缩到放得下
-        Assert.True(v.IsFit && v.Zoom < 0.7);
+        Assert.Equal(420 * 0.84, Shown(v, 420, 300).W, 3);   // 窄画布：自动缩到放得下
+        Assert.True(v.IsFit && v.Zoom < 0.71);
         foreach (double z in new[] { 0.5, 1, 1.5, 2, 3, 4 })
         {
             v.SetZoom(z);
@@ -33,7 +32,58 @@ public class CanvasViewTests
             Assert.InRange(v.RenderScale, 1, 2);
         }
         v.Fit();
-        Assert.True(Shown(v, 420, 300).W < 320);
+        Assert.Equal(420 * 0.84, Shown(v, 420, 300).W, 3);
+    }
+
+    [Theory]
+    [InlineData(500, 50, 856, 540, 856 * 0.84 / 500)]   // 横排：按宽度放大
+    [InlineData(200, 300, 856, 540, (540 - 144) / 300.0)]   // 竖排：按高度，避开工具栏
+    [InlineData(120, 50, 856, 540, 2)]                  // 很短的候选框不会放得过大
+    public void Fit_sizes_and_centers_the_panel_itself(double w, double h, double stageW, double stageH, double zoom)
+    {
+        // 左边伸出去的光环再宽，也不影响大小和位置
+        foreach (double ring in new[] { 0.0, 360 })
+        {
+            var v = new CanvasView();
+            var panel = new CanvasPanel(ring, 40, w, h, 1);
+            var (left, top, unit) = v.Place(stageW, stageH, panel, 1);
+            Assert.Equal(zoom, v.Zoom, 6);
+            Assert.InRange(left + (panel.X + w / 2) * unit, stageW / 2 - 0.5, stageW / 2 + 0.5);
+            Assert.InRange(top + (panel.Y + h / 2) * unit, stageH / 2 - 0.5, stageH / 2 + 0.5);
+            Assert.InRange(v.RenderScale, zoom - 0.02, 2);
+        }
+    }
+
+    [Fact]
+    public void Fit_settles_on_one_render_scale()
+    {
+        // 出图倍数变了，候选框像素取整会让倍数微动，不能因此来回重画
+        for (double stage = 300; stage < 1400; stage += 0.5)
+        {
+            var v = new CanvasView();
+            double scale = v.RenderScale;
+            for (int i = 0; i < 4; i++)
+            {
+                double s = 1.25 * v.RenderScale;
+                scale = v.RenderScale;
+                v.Place(stage, 540, new CanvasPanel(0, 0, Math.Round(501.3 * s), Math.Round(50.4 * s), s), 1.25);
+            }
+            Assert.Equal(scale, v.RenderScale);
+        }
+    }
+
+    [Fact]
+    public void Label_shows_a_number_only_after_zooming_by_hand()
+    {
+        var v = new CanvasView();
+        Shown(v, 856, 540);
+        Assert.Equal("适应", v.Label);
+        v.ZoomBy(1.15, 0, 0);
+        Assert.Equal("165%", v.Label);
+        v.SetZoom(1);
+        Assert.Equal("100%", v.Label);
+        v.Fit();
+        Assert.Equal("适应", v.Label);
     }
 
     [Fact]
@@ -63,7 +113,7 @@ public class CanvasViewTests
         var (left, w) = Shown(v, 900, 400);
         Assert.Equal(48, left + w, 0);
         v.PanBy(30, 0);   // 拖过头的部分不攒着
-        Assert.Equal(78, Shown(v, 900, 400).X + 500, 0);
+        Assert.Equal(78, Shown(v, 900, 400).X + w, 0);
     }
 
     [Fact]

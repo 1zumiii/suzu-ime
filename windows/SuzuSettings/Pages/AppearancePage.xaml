@@ -55,7 +55,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                         <DropDownButton x:Name="ZoomButton" MinWidth="68" Padding="8,4,6,4" MinHeight="0" FontSize="12"
                                         Background="Transparent" BorderThickness="0"
-                                        Content="100%" AutomationProperties.Name="画布缩放"
+                                        Content="适应" AutomationProperties.Name="画布缩放"
                                         ToolTipService.ToolTip="画布缩放（滚轮）">
                             <DropDownButton.Flyout>
                                 <MenuFlyout>

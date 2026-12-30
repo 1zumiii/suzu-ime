@@ -81,7 +81,7 @@ public sealed class PreviewCanvas : UserControl
     private double _nextFrame;   // 下一张最早什么时候画，毫秒
     private readonly CanvasView _view = new();
     private readonly TranslateTransform _dotsShift = new();
-    private double _shownZoom;
+    private string _shownZoom = "";
     private int _backdrop;
 
     // 预览图在画布上的位置：左上角，和每像素多少 DIP
@@ -138,10 +138,10 @@ public sealed class PreviewCanvas : UserControl
 
     public AppearanceViewModel? ViewModel { get; private set; }
 
-    /// <summary>缩放倍数变了，工具栏上的数字跟着更新。</summary>
-    public event Action<double>? ZoomChanged;
+    /// <summary>缩放倍数变了，工具栏上的文字跟着更新。</summary>
+    public event Action<string>? ZoomChanged;
 
-    /// <summary>缩到刚好放下整个画面。</summary>
+    /// <summary>候选框居中，按画布大小缩放。</summary>
     public void FitView()
     {
         _view.Fit();
@@ -347,6 +347,10 @@ public sealed class PreviewCanvas : UserControl
         });
     }
 
+    private uint _askedDpi;
+
+    private uint WantedDpi => (uint)Math.Max(96, Math.Round(96.0 * (XamlRoot?.RasterizationScale ?? 1.0) * _view.RenderScale));
+
     private void Render()
     {
         if (ViewModel is not { } vm) return;
@@ -355,8 +359,7 @@ public sealed class PreviewCanvas : UserControl
             _again = true;
             return;
         }
-        double scale = Math.Max(0.1, (XamlRoot?.RasterizationScale ?? 1.0) * _view.RenderScale);
-        uint dpi = (uint)Math.Max(96, Math.Round(96.0 * scale));
+        uint dpi = _askedDpi = WantedDpi;
         string json = JsonSerializer.Serialize(AppearanceFormat.ToFlat(vm.ToSettings()));
         var request = new NativePreviewRequest(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, vm.SceneDraft, _highlighted);
         byte[]? spare = _spare;
@@ -448,7 +451,8 @@ public sealed class PreviewCanvas : UserControl
         }
         else
         {
-            (_left, _top, _unit) = _view.Place(w, h, f.FullWidth, f.FullHeight, _panel, XamlRoot?.RasterizationScale ?? 1.0);
+            (_left, _top, _unit) = _view.Place(w, h, _panel, XamlRoot?.RasterizationScale ?? 1.0);
+            if (WantedDpi != _askedDpi) QueueRender();   // 适合窗口时倍数跟着画布变，按新的倍数出图才清楚
         }
         _image.Width = f.FullWidth * _unit;
         _image.Height = f.FullHeight * _unit;
@@ -459,7 +463,7 @@ public sealed class PreviewCanvas : UserControl
         _dotsShift.Y = (_view.OffsetY % DotStep) - DotStep;
         _regions = _composed.Select(r => r.IsLight ? KeepVisible(r, w, h) : r).ToList();
         DrawMarks();
-        if (_shownZoom != _view.Zoom) ZoomChanged?.Invoke(_shownZoom = _view.Zoom);
+        if (_shownZoom != _view.Label) ZoomChanged?.Invoke(_shownZoom = _view.Label);
     }
 
     /// <summary>灯光标记的大小不随缩放变。灯常常在画布外面，标记停在最近的边上，仍然点得到。</summary>
