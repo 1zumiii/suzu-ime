@@ -717,7 +717,7 @@ class KeyboardStudioActivity : AppCompatActivity() {
                 when {
                     // 没用图片时，标记仍要对应键盘那份图
                     picture == null -> saved.style.image
-                    picture === saved.picture && value.crop == saved.crop && KeyboardImage.exists(saved.style.image) -> saved.style.image
+                    picture === saved.picture && value.crop == saved.crop && KeyboardImage.exists(saved.style.image) && KeyboardImage.fits(ratio) -> saved.style.image
                     else -> KeyboardImage.save(picture.bitmap, value.crop, ratio, isNew = picture.source == null || picture.source != KeyboardImage.originalSource())
                 }
             }

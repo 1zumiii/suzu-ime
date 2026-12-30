@@ -155,6 +155,49 @@ class KeyboardStudioTest {
     }
 
     @Test
+    fun `竖着滑过滑块不改值，横着拖和点一下才改`() {
+        val activity = Robolectric.buildActivity(KeyboardStudioActivity::class.java).setup().get()
+        val changes = ArrayList<Int>()
+        var ends = 0
+        val slider = SlimSlider(activity, 0..100, 20, onChange = { changes += it }, onEnd = { ends++ }).apply { layout(0, 0, 900, 90) }
+        fun touch(action: Int, x: Float, y: Float) = slider.dispatchTouchEvent(MotionEvent.obtain(0, 0, action, x, y, 0))
+        for (end in listOf(MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP)) {
+            touch(MotionEvent.ACTION_DOWN, 700f, 40f)
+            touch(MotionEvent.ACTION_MOVE, 705f, 240f)
+            touch(end, 705f, 240f)
+        }
+        assertTrue(changes.isEmpty())
+        assertEquals(20, slider.value)
+        assertEquals(0, ends)
+        touch(MotionEvent.ACTION_DOWN, 200f, 40f)
+        touch(MotionEvent.ACTION_MOVE, 450f, 45f)
+        assertEquals(50, slider.value)
+        touch(MotionEvent.ACTION_MOVE, 900f, 240f)   // 拖起来以后手指偏了也跟着
+        touch(MotionEvent.ACTION_UP, 900f, 240f)
+        assertEquals(100, slider.value)
+        assertEquals(1, ends)
+        touch(MotionEvent.ACTION_DOWN, 0f, 40f)
+        touch(MotionEvent.ACTION_UP, 0f, 40f)
+        assertEquals(0, slider.value)
+        assertEquals(2, ends)
+    }
+
+    @Test
+    fun `透明的图垫白，再编辑时不变黑`() {
+        val clear = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+        assertEquals(Color.WHITE, KeyboardImage.opaque(clear).getPixel(30, 20))
+        val solid = solid(Color.RED).apply { setHasAlpha(false) }
+        assertTrue(solid === KeyboardImage.opaque(solid))
+    }
+
+    @Test
+    fun `改过键盘高度后，存下的图不再合用`() {
+        KeyboardImage.save(solid(Color.BLACK), ImageCrop(), 0.5f, isNew = true)!!
+        assertTrue(KeyboardImage.fits(0.5f))
+        assertFalse(KeyboardImage.fits(0.7f))
+    }
+
+    @Test
     fun `预览候选放不下时从最后省去`() {
         val widths = listOf(60f, 60f, 50f, 60f)
         assertEquals(4, fitting(widths, 230f))

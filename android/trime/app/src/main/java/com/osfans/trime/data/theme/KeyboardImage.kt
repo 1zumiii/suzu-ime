@@ -25,6 +25,7 @@ import com.osfans.trime.data.prefs.AppPrefs.Keyboard.BackgroundMode
 import com.osfans.trime.util.appContext
 import timber.log.Timber
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -48,9 +49,9 @@ object KeyboardImage {
 
     fun isDark(token: String): Boolean = token.split("|").getOrNull(1) == "d"
 
-    /** 读取用户选的图，长边不超过 [MAX_IMPORT_PX]；读不了返回 null */
+    /** 读取用户选的图，长边不超过 [MAX_IMPORT_PX]，透明处垫白；读不了返回 null */
     fun decode(context: Context, uri: Uri): Bitmap? = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val longest = max(info.size.width, info.size.height)
@@ -67,7 +68,19 @@ object KeyboardImage {
             val options = BitmapFactory.Options().apply { inSampleSize = sample }
             context.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, options) }
         }
+        bitmap?.let(::opaque)
     }.onFailure { Timber.w(it, "Cannot decode keyboard background") }.getOrNull()
+
+    /** 存成 JPEG 时透明处会变黑，先垫白，编辑时看到的也就是存下来的样子 */
+    internal fun opaque(bitmap: Bitmap): Bitmap {
+        if (!bitmap.hasAlpha()) return bitmap
+        val out = createBitmap(bitmap.width, bitmap.height)
+        Canvas(out).apply {
+            drawColor(-1)
+            drawBitmap(bitmap, 0f, 0f, null)
+        }
+        return out
+    }
 
     /** 重新编辑时用的原图；早先只存了裁剪后的图，就用那张 */
     fun originalSource(): File? = (if (originalFile.exists()) originalFile else file).takeIf { it.exists() }
@@ -82,6 +95,13 @@ object KeyboardImage {
         write(cropped, file)
         token(System.currentTimeMillis().toString(), isDark(cropped), crop)
     }.onFailure { Timber.w(it, "Cannot save keyboard background") }.getOrNull()
+
+    /** 存下的图是不是按这个高宽比裁的；改过键盘高度后就不是了 */
+    fun fits(ratio: Float): Boolean {
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, size)
+        return size.outWidth > 0 && abs(size.outHeight - size.outWidth * ratio) <= 1f
+    }
 
     internal fun write(bitmap: Bitmap, target: File) {
         val temp = File(target.path + ".tmp")

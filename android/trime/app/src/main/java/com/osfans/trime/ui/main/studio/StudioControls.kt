@@ -18,6 +18,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.EditorInfo
@@ -34,6 +35,7 @@ import com.osfans.trime.R
 import com.osfans.trime.data.theme.KeyboardStyle
 import com.osfans.trime.ui.common.mdi
 import com.osfans.trime.ui.common.themeColor
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal fun Context.px(dp: Int) = (dp * resources.displayMetrics.density).toInt()
@@ -99,6 +101,10 @@ internal class SlimSlider(
     private val thumbR = context.dpf(7f)
     private val thumbRActive = context.dpf(8.5f)
     private var lastWidth = 0
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var moved = false
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
@@ -146,7 +152,7 @@ internal class SlimSlider(
         canvas.drawCircle(cx, cy, radius - thumbRingPaint.strokeWidth / 2f, thumbRingPaint)
     }
 
-    /** 按下就算选了当前位置，值没变也上报：默认色的滑块停在哪，点那里就能选定 */
+    /** [pressed] 是点一下或刚开始拖，值没变也上报：默认色的滑块停在哪，点那里就能选定 */
     private fun updateFromX(x: Float, pressed: Boolean = false) {
         val left = padX
         val right = (width - padX).coerceAtLeast(left + 1f)
@@ -158,25 +164,41 @@ internal class SlimSlider(
         }
     }
 
+    /** 横着拖或点一下才改值；竖着滑是在滚动页面，由外层接走 */
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                parent?.requestDisallowInterceptTouchEvent(true)
-                dragging = true
-                updateFromX(event.x, pressed = true)
-                invalidate()
+                downX = event.x
+                downY = event.y
+                moved = false
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                updateFromX(event.x)
+                val dx = abs(event.x - downX)
+                val dy = abs(event.y - downY)
+                if (dx > slop || dy > slop) moved = true
+                if (dragging) {
+                    updateFromX(event.x)
+                } else if (dx > slop && dx > dy) {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    dragging = true
+                    updateFromX(event.x, pressed = true)
+                    invalidate()
+                }
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                dragging = false
-                invalidate()
-                onEnd()
+                if (event.actionMasked == MotionEvent.ACTION_UP && !moved) {
+                    dragging = true
+                    updateFromX(event.x, pressed = true)
+                }
+                if (dragging) {
+                    dragging = false
+                    invalidate()
+                    onEnd()
+                }
                 return true
             }
         }
