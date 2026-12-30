@@ -69,6 +69,8 @@ final class CandidatePanel: NSPanel {
         hidesOnDeactivate = false
         isMovable = false
         isReleasedWhenClosed = false
+        // 列入窗口菜单的窗口，每次出现和消失系统都会向聚焦搜索登记一次，打字时会一直刷
+        isExcludedFromWindowsMenu = true
         ignoresMouseEvents = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
         contentView = surface

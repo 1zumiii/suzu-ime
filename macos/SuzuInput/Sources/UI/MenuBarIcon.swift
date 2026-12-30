@@ -98,6 +98,7 @@ final class MenuBarIcon: NSObject {
         created.hasShadow = false
         created.ignoresMouseEvents = true
         created.hidesOnDeactivate = false
+        created.isExcludedFromWindowsMenu = true   // 见 CandidatePanel
         created.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         created.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         created.alphaValue = 0

@@ -18,6 +18,7 @@ final class PanelClickWindow: NSPanel {
         hidesOnDeactivate = false
         isMovable = false
         isReleasedWhenClosed = false
+        isExcludedFromWindowsMenu = true   // 见 CandidatePanel
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
         // 明确设为 false：系统默认让全透明的像素漏过点击
         ignoresMouseEvents = false
