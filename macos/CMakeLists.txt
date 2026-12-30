@@ -83,6 +83,7 @@ set(SUZU_FRONTEND_SOURCES
   SuzuInput/Sources/Input/HostContextReader.swift
   SuzuInput/Sources/Input/HostTextEstimate.swift
   SuzuInput/Sources/Input/SuzuInputController.swift
+  SuzuInput/Sources/Input/SuzuInputController+Menu.swift
   SuzuInput/Sources/Input/SchemaSettingsCache.swift
   SuzuInput/Sources/Input/SwapActions.swift
   SuzuInput/Sources/Input/InputActivity.swift
