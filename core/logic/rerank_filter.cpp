@@ -1457,7 +1457,7 @@ std::vector<Cand> RerankFilter::begin(const std::function<std::optional<Cand>()>
         if (short_pinyin(input)) {
             const char * why = nullptr;
             if (diag_stuck) why = "stuck";
-            else if (native.size() < 3) why = "native";
+            else if (native.empty()) why = "native";   // 只有一两个候选很常见，不算异常
             else if (cap.size() < 3 && cap.size() < native.size()) why = "cap";
             const int64_t now = now_sec();
             if (why && sh.diag_dumps < 200 && now - sh.diag_last >= 30 && !host_.user_dir().empty()) {
