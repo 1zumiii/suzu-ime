@@ -85,7 +85,7 @@ public:
         suzu::addons::update_cold_word_file(core_->user_data_dir, [&] {
             bool changed = false;
             ok = sy::merge_cold_state(core_->user_data_dir, data, &changed, err);
-            return ok && changed;
+            return changed;   // 状态表没写成时词表也可能已经换了，照样要刷新
         });
 #else
         bool changed = false;

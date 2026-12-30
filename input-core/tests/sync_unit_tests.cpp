@@ -502,6 +502,32 @@ void test_sync_habits() {
     CHECK(!ch_a);
 }
 
+// 合并小黑屋要写词表和状态表两个文件。任何一次没写成，重试后都要与一次写成的结果相同，
+// 不能把对方新加的规则当成本机删掉的，也不能让对方恢复的词又回来
+void test_cold_interrupted() {
+    g_case = "cold_interrupted";
+    namespace sy = suzu::input::sync;
+    const std::string remote = "1\t2000\tdrop\t新词\n0\t2000\tdrop\t旧词\n";
+    for (const char * blocked : {"suzu/cold_word_drop.tsv", "suzu_sync/cold_state.tsv"}) {
+        const fs::path d = fresh_dir("cold_interrupted"), live = d / "suzu" / "cold_word_drop.tsv";
+        std::string out, err;
+        bool changed = false;
+        spit(live, "drop\t旧词\n");
+        CHECK(sy::export_cold_state(d.u8string(), &out, &err, 1000));
+        // 临时文件的位置被目录占住，这个文件就写不进去
+        const fs::path tmp = d / (std::string(blocked) + ".tmp");
+        fs::create_directories(tmp);
+        CHECK(!sy::merge_cold_state(d.u8string(), remote, &changed, &err, 3000));
+        CHECK_EQ(changed, slurp(live) != "drop\t旧词\n");   // 词表已经换了就要通知调用方重新读，哪怕状态表没写成
+        fs::remove(tmp);
+        CHECK(sy::export_cold_state(d.u8string(), &out, &err, 4000));
+        CHECK(sy::merge_cold_state(d.u8string(), remote, &changed, &err, 5000));
+        CHECK_EQ(slurp(live), std::string("drop\t新词\n"));
+        CHECK(sy::export_cold_state(d.u8string(), &out, &err, 6000));
+        CHECK(out.rfind("1\t", out.find("\tdrop\t新词\n")) != std::string::npos);
+    }
+}
+
 void test_sync_interruption() {
     g_case = "sync_interruption";
     using namespace sync_test;
@@ -1384,6 +1410,7 @@ int main(int argc, char ** argv) {
     test_sync_delta();
     test_sync_random();
     test_sync_mapping();
+    test_cold_interrupted();
     test_sync_interruption();
     test_sync_service();
     test_packet_stream();

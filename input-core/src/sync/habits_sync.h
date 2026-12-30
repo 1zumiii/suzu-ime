@@ -23,7 +23,7 @@ namespace suzu::input::sync {
 bool export_cold_state(const std::string & user_dir, std::string * out, std::string * err, int64_t now_ms_override = 0);
 
 // 合并对方发来的小黑屋状态表，并原子写回 suzu/cold_word_drop.tsv 与 suzu_sync/cold_state.tsv。
-// *changed 表示 suzu/cold_word_drop.tsv 内容是否发生变化（用于通知调用方热重载）。
+// *changed 表示 suzu/cold_word_drop.tsv 内容是否发生变化（用于通知调用方热重载）。返回 false 时也可能为 true：词表已写、状态表没写成。
 bool merge_cold_state(const std::string & user_dir, const std::string & remote, bool * changed, std::string * err,
                       int64_t now_ms_override = 0);
 

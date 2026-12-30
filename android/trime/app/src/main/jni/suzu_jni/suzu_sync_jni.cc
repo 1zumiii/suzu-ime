@@ -114,7 +114,7 @@ class AndroidHost final : public sy::Host {
     suzu::addons::update_cold_word_file(user_dir_, [&] {
       bool changed = false;
       ok = sy::merge_cold_state(user_dir_, data, &changed, err);
-      return ok && changed;
+      return changed;  // 状态表没写成时词表也可能已经换了，照样要刷新
     });
     return ok;
   }

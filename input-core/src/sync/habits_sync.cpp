@@ -337,18 +337,19 @@ bool merge_cold_state(const std::string & user_dir, const std::string & remote, 
         }
     }
     const std::string after_live = serialize_live_cold(merged, local_order);
-    if (!merged.empty()) {
-        if (!write_file_atomic(dir / "suzu_sync" / "cold_state.tsv", serialize_cold_state(merged))) {
-            if (err) *err = "写不进小黑屋同步状态";
-            return false;
-        }
-    }
+    // 先写词表，再写状态表。反过来时，中断在两者之间，状态表里有、词表里还没有的规则下次会被当成本机删掉的
     if (after_live != before_live) {
         if (!write_file_atomic(dir / "suzu" / "cold_word_drop.tsv", after_live)) {
             if (err) *err = "写不进小黑屋词表";
             return false;
         }
         if (changed) *changed = true;
+    }
+    if (!merged.empty()) {
+        if (!write_file_atomic(dir / "suzu_sync" / "cold_state.tsv", serialize_cold_state(merged))) {
+            if (err) *err = "写不进小黑屋同步状态";
+            return false;
+        }
     }
     return true;
 }
