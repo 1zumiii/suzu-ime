@@ -542,7 +542,6 @@ enum WorkshopCodec {
 
 struct FormulaWorkshopView: View {
     @ObservedObject var store: SettingsStore
-    @Environment(\.syzygyActive) private var syzygyActive
 
     @State private var rules: [WorkshopRule] = []
     @State private var showTypePicker: Bool = false
@@ -614,7 +613,7 @@ struct FormulaWorkshopView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 32)
-                        .background(SyzygyTheme.cardSurface(syzygyActive: syzygyActive), in: RoundedRectangle(cornerRadius: 12))
+                        .background(SyzygyTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
                                 .stroke(WorkshopPalette.cardBorder, lineWidth: 1)
@@ -837,7 +836,7 @@ struct FormulaWorkshopView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(SyzygyTheme.cardSurface(syzygyActive: syzygyActive), in: RoundedRectangle(cornerRadius: 12))
+        .background(SyzygyTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
                 .stroke(WorkshopPalette.cardBorder, lineWidth: 1)

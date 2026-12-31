@@ -133,6 +133,18 @@ final class ModelStore: ObservableObject {
         }
     }
 
+    /// 没有选中的下载模型时：优先已在本机的推荐模型，其次任一已在本机的模型，都没有就下载推荐模型
+    func useDefault() {
+        if hasLegacy && legacyModelID == nil {
+            useLegacy()
+            return
+        }
+        let local = models.filter { isAvailable($0) }
+        if let model = local.first(where: { $0.id == recommendedModel?.id }) ?? local.first ?? recommendedModel ?? models.first {
+            use(model)
+        }
+    }
+
     /// 只下载到本机，不切换（模型管理页用）
     func download(_ model: CatalogModel) {
         guard !cached.contains(model.id) else { return }
@@ -229,7 +241,7 @@ final class ModelStore: ObservableObject {
         start(title: model.title, target: "pleroma/\(model.id)", downloading: true) { progress in
             try await downloads.install(model, progress: progress)
         } finish: { _ in
-            pleroma.refresh()
+            pleroma.modelDownloaded()
         }
     }
 

@@ -13,12 +13,6 @@ final class SettingsScrollbars: NSObject {
     private let installed = NSHashTable<SlimScroller>.weakObjects()
     private let pending = NSHashTable<NSScrollView>.weakObjects()
 
-    var syzygy = false {
-        didSet {
-            for bar in installed.allObjects { bar.indicator.needsDisplay = true }
-        }
-    }
-
     /// 滚动条自己画，不占位。系统设成“始终显示滚动条”时，SwiftUI 会反复换回占一列的旧样式，
     /// 页面禁用、恢复（如套用主题）时内容就左右跳动，所以让本程序始终用浮动样式。只对本进程生效，不写入偏好
     static func useOverlayStyle() {
@@ -216,7 +210,7 @@ private final class ScrollIndicator: NSView {
         guard !thumb.isEmpty else { return }
         let width: CGFloat = active ? 6 : 3
         let rect = NSRect(x: bounds.midX - width / 2, y: thumb.minY, width: width, height: thumb.height)
-        let color = SettingsScrollbars.shared.syzygy ? NSColor(SyzygyTheme.accent) : NSColor.secondaryLabelColor
+        let color = SyzygyTheme.accentNSColor
         color.withAlphaComponent(active ? 0.85 : 0.55).setFill()
         NSBezierPath(roundedRect: rect, xRadius: width / 2, yRadius: width / 2).fill()
         if !loggedDraw {

@@ -56,13 +56,16 @@ struct PleromaModel: Decodable, Identifiable, Hashable, Sendable {
         sha256 == catalogModel.sha256 && vocab_sha256 == catalogModel.vocab_sha256
     }
 
+    /// 精排模型自带所需的一切，没有词表文件
+    private var hasVocab: Bool { !vocab.isEmpty }
+
     var canDownload: Bool {
         let filename = #"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$"#
-        return [id, file, vocab, vocab_remote].allSatisfy { $0.range(of: filename, options: .regularExpression) != nil }
+        return (hasVocab ? [id, file, vocab, vocab_remote] : [id, file]).allSatisfy { $0.range(of: filename, options: .regularExpression) != nil }
             && repo.range(of: #"^IzumiThe3rd/[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil
             && CatalogModel.isHex(revision, count: 40)
-            && [sha256, vocab_sha256].allSatisfy { CatalogModel.isHex($0, count: 64) }
-            && (1...10_000_000_000).contains(size) && (1...10_000_000).contains(vocab_size)
+            && (hasVocab ? [sha256, vocab_sha256] : [sha256]).allSatisfy { CatalogModel.isHex($0, count: 64) }
+            && (1...10_000_000_000).contains(size) && (!hasVocab || (1...10_000_000).contains(vocab_size))
     }
 }
 
@@ -123,7 +126,7 @@ struct PleromaDownloads: Sendable {
         let vocabulary = stage.appendingPathComponent("vocabulary")
         let installedVocab = directory.appendingPathComponent(model.vocab)
         // 已在的共享词表校验通过才复用；损坏时（核心此时显示为需下载）重新下载一份，装好后整体替换
-        let shared = Self.intact(installedVocab, size: model.vocab_size, sha256: model.vocab_sha256)
+        let shared = model.vocab.isEmpty || Self.intact(installedVocab, size: model.vocab_size, sha256: model.vocab_sha256)
         let total = Double(model.size + model.vocab_size)
         do {
             try await fetch(model, remote: model.file, sha256: model.sha256, to: weights, size: model.size) { progress(Double($0) / total) }

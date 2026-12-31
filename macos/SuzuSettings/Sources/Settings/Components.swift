@@ -34,17 +34,6 @@ struct NoInitialFocus<Trigger: Equatable>: NSViewRepresentable {
     }
 }
 
-private struct SyzygyActiveKey: EnvironmentKey {
-    static let defaultValue: Bool = false
-}
-
-extension EnvironmentValues {
-    var syzygyActive: Bool {
-        get { self[SyzygyActiveKey.self] }
-        set { self[SyzygyActiveKey.self] = newValue }
-    }
-}
-
 enum SyzygyTheme {
     private static func dynamicColor(
         light: (CGFloat, CGFloat, CGFloat, CGFloat),
@@ -106,13 +95,10 @@ enum SyzygyTheme {
     static let lightPreviewWell = Color(red: 0xE8 / 255.0, green: 0xE5 / 255.0, blue: 0xDD / 255.0)
 
     /// 原生分组表单和自绘卡片共用底色，压低正文下方的星图对比度。
-    static func cardSurface(syzygyActive: Bool) -> Color {
-        guard syzygyActive else { return Color(nsColor: .controlBackgroundColor) }
-        return dynamicColor(
-            light: (0xFF / 255.0, 0xFE / 255.0, 0xFB / 255.0, 0.84),
-            dark: { NSColor.controlBackgroundColor.withAlphaComponent(0.64) }
-        )
-    }
+    static let cardSurface = dynamicColor(
+        light: (0xFF / 255.0, 0xFE / 255.0, 0xFB / 255.0, 0.84),
+        dark: { NSColor.controlBackgroundColor.withAlphaComponent(0.64) }
+    )
 
     /// 画廊卡片底色：浅色为暖白卡片，深色保持半透明微亮
     static func galleryCardSurface(hovered: Bool) -> Color {
@@ -156,12 +142,11 @@ struct SettingsForm<Content: View>: View {
 
 /// 绘境右侧的检查器，沿用系统分组表单。
 struct InspectorForm<Content: View>: View {
-    @Environment(\.syzygyActive) private var syzygyActive
     @ViewBuilder var content: Content
 
     var body: some View {
         Form {
-            content.listRowBackground(syzygyActive ? SyzygyTheme.cardSurface(syzygyActive: true) : nil)
+            content.listRowBackground(SyzygyTheme.cardSurface)
         }
         .formStyle(.grouped)
     }
@@ -169,10 +154,9 @@ struct InspectorForm<Content: View>: View {
 
 struct SettingsSymbol: View {
     let name: String
-    @Environment(\.syzygyActive) private var syzygyActive
 
     var body: some View {
-        let tintColor = syzygyActive ? SyzygyTheme.accent : Color.accentColor
+        let tintColor = SyzygyTheme.accent
         Image(systemName: name)
             .font(.system(size: 18, weight: .medium))
             .foregroundStyle(tintColor)

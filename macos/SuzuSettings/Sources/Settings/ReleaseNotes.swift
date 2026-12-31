@@ -258,7 +258,7 @@ struct ReleaseNotesView: View {
         case .quote(let inner):
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Color.accentColor.opacity(0.6))
+                    .fill(SyzygyTheme.accent.opacity(0.6))
                     .frame(width: 3)
                 ReleaseNotesView(blocks: inner)
                     .foregroundStyle(.secondary)

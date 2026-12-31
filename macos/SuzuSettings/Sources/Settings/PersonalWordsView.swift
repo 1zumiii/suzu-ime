@@ -40,7 +40,6 @@ struct LearnedWordsView: View {
         let range: LearnedRange
     }
 
-    @Environment(\.syzygyActive) private var syzygyActive
     @ObservedObject var settings: SettingsStore
     @StateObject private var store: LearnedWordsStore
     @State private var opening: Opening?
@@ -261,7 +260,7 @@ struct LearnedWordsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 13)
-            .background(SyzygyTheme.cardSurface(syzygyActive: syzygyActive), in: RoundedRectangle(cornerRadius: 12))
+            .background(SyzygyTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
                     .stroke(
@@ -316,7 +315,7 @@ struct LearnedWordsView: View {
     private func card(@ViewBuilder _ content: () -> some View) -> some View {
         content()
             .frame(maxWidth: .infinity)
-            .background(SyzygyTheme.cardSurface(syzygyActive: syzygyActive), in: RoundedRectangle(cornerRadius: 12))
+            .background(SyzygyTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08), lineWidth: 1))
     }
 }

@@ -19,7 +19,6 @@ struct GalleryView: View {
     @ObservedObject var library: ThemeLibraryStore
     @ObservedObject var online: OnlineGallery
 
-    @Environment(\.syzygyActive) private var syzygyActive
     /// 右上角“在线”开关：打开时整页改为浏览在线画廊
     @AppStorage(OnlineGallery.modeKey) private var onlineMode = true
     @State private var filter: GalleryFilter = .all
@@ -35,7 +34,7 @@ struct GalleryView: View {
     private var wantLimit: Int { pager.want }
     private static let batchSize = 16
 
-    private var accent: Color { syzygyActive ? SyzygyTheme.accent : Color.accentColor }
+    private var accent: Color { SyzygyTheme.accent }
 
     private let columns = [
         GridItem(.adaptive(minimum: 270, maximum: 420), spacing: 14, alignment: .top),
@@ -432,10 +431,9 @@ private struct GalleryThemeCard: View {
     var updateVersion: String? = nil
     var onUpdate: () -> Void = {}
 
-    @Environment(\.syzygyActive) private var syzygyActive
     @State private var hovered = false
 
-    private var accent: Color { syzygyActive ? SyzygyTheme.accent : Color.accentColor }
+    private var accent: Color { SyzygyTheme.accent }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

@@ -226,6 +226,9 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Models/RangeDownloader.swift
   SuzuSettings/Sources/Models/ModelStore.swift
   SuzuSettings/Sources/Models/ModelSettingsView.swift
+  SuzuSettings/Sources/Models/HenosisCelestialArt.swift
+  SuzuSettings/Sources/Models/HenosisCardView.swift
+  SuzuSettings/Sources/Models/InferenceModeBar.swift
   SuzuSettings/Sources/Models/PleromaView.swift
   SuzuSettings/Sources/Models/StarDots.swift
   SuzuSettings/Sources/Models/PleromaDownloads.swift

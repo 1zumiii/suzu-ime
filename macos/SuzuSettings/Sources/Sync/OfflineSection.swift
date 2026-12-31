@@ -210,7 +210,7 @@ struct OfflineSection: View {
     private func color(_ s: OfflineState) -> Color {
         switch symbol(s) {
         case "checkmark.circle.fill": .green
-        case "arrow.up.circle.fill": .accentColor
+        case "arrow.up.circle.fill": SyzygyTheme.accent
         default: .orange
         }
     }

@@ -37,7 +37,7 @@ struct StudioCanvas: NSViewRepresentable {
     }
 
     func updateNSView(_ v: StudioCanvasView, context: Context) {
-        v.accent = context.environment.syzygyActive ? SyzygyTheme.accentNSColor : .controlAccentColor
+        v.accent = SyzygyTheme.accentNSColor
         v.update(appearance: appearance, draft: draft, dark: dark, highlighted: highlighted,
                  decorations: .init(background: store.skinBackground, widget: store.skinWidget, frame: store.skinFrame))
         v.hold(hold)

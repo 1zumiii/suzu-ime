@@ -138,10 +138,9 @@ struct OnlineThemeCard: View {
     let onDownload: () -> Void
     let onApply: (String) -> Void
 
-    @Environment(\.syzygyActive) private var syzygyActive
     @State private var hovered = false
 
-    private var accent: Color { syzygyActive ? SyzygyTheme.accent : Color.accentColor }
+    private var accent: Color { SyzygyTheme.accent }
     private var official: Bool { theme.claimsOfficial }
 
     var body: some View {

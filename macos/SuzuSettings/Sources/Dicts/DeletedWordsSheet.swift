@@ -159,7 +159,6 @@ final class DeletedWordsStore: ObservableObject {
 
 struct DeletedWordsSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.syzygyActive) private var syzygyActive
     @StateObject private var store: DeletedWordsStore
     @State private var query: String = ""
     @State private var debounceTask: Task<Void, Never>?
@@ -169,7 +168,7 @@ struct DeletedWordsSheet: View {
     }
 
     private var tint: Color {
-        syzygyActive ? SyzygyTheme.accent : Color.accentColor
+        SyzygyTheme.accent
     }
 
     var body: some View {

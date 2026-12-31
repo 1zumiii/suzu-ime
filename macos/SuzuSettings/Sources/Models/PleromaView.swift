@@ -30,6 +30,9 @@ struct PleromaCombination: Equatable {
         case .partner: return .init(a: id == a ? b : a, b: id, weightA: weightA)
         }
     }
+
+    /// 界面上显示的百分比
+    static func percent(_ weight: Double) -> String { String(Int((weight * 100).rounded())) }
 }
 
 /// 选组合后的去向，设置页与首次引导共用：已就绪直接启用，缺资产且都能下载时等用户确认下载，否则不动
@@ -42,6 +45,7 @@ enum PleromaActivationPlan: Equatable {
 private struct PleromaLibrary: Decodable {
     let dir: String
     let models: [PleromaModel]
+    let refiners: [PleromaModel]
     let presets: [PleromaPreset]
     let error: String?
 }
@@ -50,6 +54,7 @@ private struct PleromaLoaded: Decodable {
     let mode: String
     let model: String
     let model_b: String?
+    let refiner: String?
 }
 
 private struct PleromaStatus: Decodable {
@@ -69,12 +74,17 @@ private struct PleromaSelection: Decodable {
     let mode: String
     let id_single: String
     let model_single: String
+    let refine: Bool
     let status: PleromaStatus?
 }
 
 @MainActor
 final class PleromaStore: ObservableObject {
     @Published private(set) var models: [PleromaModel] = []
+    /// 精排模型（Ennoia），名录里没有时为空
+    @Published private(set) var refiner: PleromaModel?
+    /// 配置里是否已启用精排，且文件在本机
+    @Published private(set) var refine = false
     @Published private(set) var presets: [PleromaPreset] = []
     @Published private(set) var libraryDir = ""
     @Published private(set) var enabled = false
@@ -87,6 +97,8 @@ final class PleromaStore: ObservableObject {
     @Published var weightA = 0.5
     @Published private(set) var statusText = ""
     @Published private(set) var statusOK = false
+    /// 输入法报告加载失败，原因在 statusText
+    @Published private(set) var loadFailed = false
     @Published private(set) var error: String?
 
     private let userDataDir: URL
@@ -95,6 +107,7 @@ final class PleromaStore: ObservableObject {
     var downloads: PleromaDownloads {
         PleromaDownloads(directory: userDataDir.appendingPathComponent("pleroma", isDirectory: true))
     }
+    private var loaded = false
     private var modelA = ""
     private var modelB = ""
     private var modelSingle = ""
@@ -108,6 +121,9 @@ final class PleromaStore: ObservableObject {
 
     var availableModels: [PleromaModel] { models.filter(\.available) }
     var isSyzygy: Bool { enabled && mode == "fused" }
+    /// 用户选了“汇流”。Ennoia 还没下载时先按两个模型运行，下载完再启用精排
+    @Published var wantsHenosis = false
+    var isHenosis: Bool { isSyzygy && wantsHenosis }
     var isLibrarySingle: Bool { enabled && mode == "single" && !idSingle.isEmpty }
     var combination: PleromaCombination? {
         if !idA.isEmpty, !idB.isEmpty, idA != idB {
@@ -141,6 +157,19 @@ final class PleromaStore: ObservableObject {
         return next
     }
 
+    /// 切到这个组合要下载的全部模型：选了“汇流”时连同精排模型一起
+    func downloadList(for combination: PleromaCombination, henosis: Bool? = nil) -> [PleromaModel] {
+        let missing = missingModels(for: combination)
+        guard henosis ?? wantsHenosis, let refiner, !refiner.available else { return missing }
+        return missing + [refiner]
+    }
+
+    /// 单个模型下载结束。等着用的精排模型到了就启用
+    func modelDownloaded() {
+        refresh()
+        if isHenosis, !refine, refiner?.available == true { write(["refine": true]) }
+    }
+
     /// 组合的下载已开始（ModelStore 只负责下载和进度）
     func expectDownload(for combination: PleromaCombination) {
         awaitingDownload = combination
@@ -160,7 +189,7 @@ final class PleromaStore: ObservableObject {
     }
 
     func uses(_ id: String) -> Bool {
-        (isSyzygy && (idA == id || idB == id)) || (isLibrarySingle && idSingle == id)
+        (isSyzygy && (idA == id || idB == id || (refine && refiner?.id == id))) || (isLibrarySingle && idSingle == id)
     }
 
     func title(of id: String) -> String {
@@ -191,6 +220,7 @@ final class PleromaStore: ObservableObject {
         if let lib: PleromaLibrary = call({ suzu_pleroma_library_json_ex(userDataDir.path, catalogPath, modelsPath, &$0) }) {
             models = lib.models
             presets = lib.presets
+            refiner = lib.refiners.first
             libraryDir = lib.dir
         }
         refreshStatus(full: true)
@@ -208,11 +238,19 @@ final class PleromaStore: ObservableObject {
         modelA = sel.model_a
         modelB = sel.model_b
         modelSingle = sel.model_single
-        if full { weightA = sel.weight_a }
+        if refine != sel.refine { refine = sel.refine }
+        if full {
+            weightA = sel.weight_a
+            // 从没选过组合时默认汇流
+            if sel.refine || (!loaded && sel.id_a.isEmpty) { wantsHenosis = true }
+            loaded = true
+        }
         updateStatusText(sel.status)
     }
 
     private func updateStatusText(_ s: PleromaStatus?) {
+        let failed = enabled && s?.state == "failed" && s?.error != nil
+        if loadFailed != failed { loadFailed = failed }
         guard enabled else {
             statusText = ""
             statusOK = false
@@ -234,8 +272,9 @@ final class PleromaStore: ObservableObject {
             statusText = String(localized: "正在加载")
             statusOK = false
         case "ready":
-            if let l = s.loaded, mode == "fused", l.mode == "fused", l.model == modelA, l.model_b == modelB {
-                statusText = String(localized: "已加载两个模型")
+            if let l = s.loaded, mode == "fused", l.mode == "fused", l.model == modelA, l.model_b == modelB,
+               (l.refiner != nil) == refine {
+                statusText = refine ? String(localized: "已加载三个模型") : String(localized: "已加载两个模型")
                 statusOK = true
             } else if let l = s.loaded, l.mode == "single", wantSingle,
                       mode == "fused" || l.model == modelSingle {
@@ -287,9 +326,25 @@ final class PleromaStore: ObservableObject {
         write(["weight_a": weightA])
     }
 
+    /// 这两个模型的默认配比：有对应的预设就用预设的，否则各占一半
+    func tuned(_ pair: PleromaCombination) -> PleromaCombination {
+        if let p = presets.first(where: { $0.a == pair.a && $0.b == pair.b }) { return p.combination }
+        if let p = presets.first(where: { $0.a == pair.b && $0.b == pair.a }) {
+            return .init(a: pair.a, b: pair.b, weightA: 1 - p.weight_a)
+        }
+        return .init(a: pair.a, b: pair.b, weightA: 0.5)
+    }
+
+    /// 换掉一个模型，配比回到新组合的默认值
+    func replacing(_ slot: PleromaCombination.Slot, in pair: PleromaCombination, with id: String) -> PleromaCombination {
+        let next = pair.replacing(slot, with: id)
+        return next == pair ? pair : tuned(next)
+    }
+
     func apply(_ pair: PleromaCombination) {
         supersedePendingDownload()
-        var changes: [String: Any] = ["enabled": true, "mode": "fused", "weight_a": pair.weightA]
+        var changes: [String: Any] = ["enabled": true, "mode": "fused", "weight_a": pair.weightA,
+                                      "refine": wantsHenosis && refiner?.available == true]
         // 已有自定义模型可能不在随包名录中。未替换的槽位沿用已保存的路径。
         if pair.a != idA || models.contains(where: { $0.id == pair.a }) { changes["id_a"] = pair.a }
         if pair.b != idB || models.contains(where: { $0.id == pair.b }) { changes["id_b"] = pair.b }
@@ -345,85 +400,6 @@ final class PleromaStore: ObservableObject {
 }
 
 // MARK: - Pleroma 原版主题几何纹理、切换胶囊与图形
-
-/// 推理模式切换胶囊：单模型时保持清爽的 macOS 原生质感，联合推理时带双环标识与柔和星曜微光
-struct InferenceModeSwitch: View {
-    @Binding var mode: InferenceMode
-    var disabled: Bool = false
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        HStack(spacing: 2) {
-            segmentButton(title: String(localized: "单模型"), target: .single, showsGlyph: false)
-            segmentButton(title: String(localized: "联合推理"), target: .syzygy, showsGlyph: true)
-        }
-        .padding(3)
-        .background(
-            Capsule()
-                .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            scheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08),
-                            lineWidth: 0.75
-                        )
-                )
-        )
-        .opacity(disabled ? 0.5 : 1)
-        .disabled(disabled)
-    }
-
-    private func segmentButton(title: String, target: InferenceMode, showsGlyph: Bool) -> some View {
-        let selected = mode == target
-        let isSyzygySelected = selected && target == .syzygy
-        let fg: Color = {
-            if isSyzygySelected { return .white }
-            if selected { return scheme == .dark ? .white : .primary }
-            return .secondary
-        }()
-
-        return Button {
-            guard !disabled, mode != target else { return }
-            withAnimation(.easeInOut(duration: 0.18)) {
-                mode = target
-            }
-        } label: {
-            HStack(spacing: 5) {
-                if showsGlyph {
-                    SyzygyRingsGlyph(color: fg, size: 14)
-                }
-                Text(title)
-                    .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(fg)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .background {
-                if isSyzygySelected {
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [SyzygyTheme.accent, SyzygyTheme.accentDeep],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(Color.white.opacity(0.38), lineWidth: 0.8)
-                        )
-                        .shadow(color: SyzygyTheme.accent.opacity(scheme == .dark ? 0.45 : 0.30), radius: 5, y: 1)
-                } else if selected {
-                    Capsule()
-                        .fill(scheme == .dark ? Color.white.opacity(0.16) : Color.white)
-                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.10), radius: 2, y: 1)
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-}
 
 /// 与安卓端一致的 Syzygy 双环标识
 struct SyzygyRingsGlyph: View {
@@ -680,367 +656,43 @@ struct SyzygyCardArt: View {
     }
 }
 
-// MARK: - Syzygy 设置区
-
-struct SyzygySection: View {
-    @ObservedObject var store: PleromaStore
-    let choose: (PleromaCombination) -> Void
-    @State private var showWeightPopover = false
-    @Environment(\.colorScheme) private var scheme
-
-    static let colorA = SyzygyTheme.accent
-    static let colorB = Color.secondary.opacity(0.25)
-
-    private var trayBg: Color {
-        scheme == .dark ? Color.white.opacity(0.05) : Color.white.opacity(0.65)
-    }
-
-    private var trayBorder: Color {
-        scheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.08)
-    }
-
-    private var chipBg: Color {
-        scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)
-    }
+/// 与上面两个同一画风的“精排模型”图标：两条交错的椭圆轨道，中间一点
+struct RefinerModelGlyph: View {
+    var color: Color = .accentColor
+    var size: CGFloat = 16
 
     var body: some View {
-        let combination = store.combination
-        let idA = combination?.a ?? store.idA
-        let idB = combination?.b ?? store.idB
-        let weight = combination?.weightA ?? store.weightA
-        Section {
-            VStack(alignment: .leading, spacing: 14) {
-                // 顶部：Syzygy 双环标识 + 副标题
-                HStack(spacing: 8) {
-                    SyzygyRingsGlyph(color: SyzygyTheme.accent, size: 20)
-                    Text("Syzygy 联合推理")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+        Canvas { ctx, s in
+            let u = min(s.width, s.height) / 24
+            let style = StrokeStyle(lineWidth: 1.5 * u, lineCap: .round)
+            for angle in [-40.0, 40.0] {
+                ctx.drawLayer { layer in
+                    layer.translateBy(x: 12 * u, y: 12 * u)
+                    layer.rotate(by: .degrees(angle))
+                    layer.stroke(Path(ellipseIn: CGRect(x: -10 * u, y: -4.6 * u, width: 20 * u, height: 9.2 * u)),
+                                 with: .color(color), style: style)
                 }
-
-                Menu {
-                    ForEach(store.presets, id: \.self) { p in
-                        let missing = store.missingModels(for: p.combination)
-                        Button {
-                            choose(p.combination)
-                        } label: {
-                            choiceLabel(p.name, needsDownload: !missing.isEmpty, selected: p == store.currentPreset)
-                        }
-                        .disabled(missing.contains { !$0.canDownload })
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(store.currentPreset?.name ?? String(localized: "自定义"))
-                            .font(.system(size: 24, weight: .bold))
-                            .foregroundStyle(.primary)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .disabled(store.presets.isEmpty)
-
-                // 模型权重比例条
-                VStack(spacing: 8) {
-                    HStack {
-                        Text("\(store.shortTitle(of: idA)) · \(Self.percent(weight))%")
-                            .font(.subheadline)
-                            .foregroundStyle(.primary.opacity(0.88))
-                            .monospacedDigit()
-                        Spacer()
-                        Text("\(Self.percent(1 - weight))% · \(store.shortTitle(of: idB))")
-                            .font(.subheadline)
-                            .foregroundStyle(.primary.opacity(0.88))
-                            .monospacedDigit()
-                    }
-                    GeometryReader { geo in
-                        let w = max(geo.size.width, 1)
-                        let fillW = max(min(CGFloat(weight) * w, w), 0)
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Self.colorB)
-                            Capsule()
-                                .fill(LinearGradient(colors: [Self.colorA, Self.colorA.mix(with: .white, by: 0.22)],
-                                                     startPoint: .leading, endPoint: .trailing))
-                                .frame(width: fillW)
-                        }
-                    }
-                    .frame(height: 6)
-                }
-
-                // 底部紧凑三栏控制条：基础模型 / 协同模型 / 组合权重
-                HStack(spacing: 0) {
-                    modelSlotMenu(
-                        title: String(localized: "基础模型"),
-                        selectedId: idA,
-                        onSelect: { id in
-                            if let combination { choose(combination.replacing(.base, with: id)) }
-                        }
-                    ) {
-                        BaseModelGlyph(color: SyzygyTheme.accent, size: 16)
-                    }
-
-                    slotDivider
-
-                    modelSlotMenu(
-                        title: String(localized: "协同模型"),
-                        selectedId: idB,
-                        onSelect: { id in
-                            if let combination { choose(combination.replacing(.partner, with: id)) }
-                        }
-                    ) {
-                        PartnerModelGlyph(color: SyzygyTheme.accent, size: 16)
-                    }
-
-                    slotDivider
-
-                    weightControlSlot(weight)
-                        .disabled(!store.isSyzygy)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(trayBg)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .strokeBorder(trayBorder, lineWidth: 0.75)
-                        )
-                )
             }
-            .background {
-                SyzygyCardArt()
-                    .mask(LinearGradient(stops: [
-                        .init(color: .clear, location: 0), .init(color: .black, location: 0.10),
-                        .init(color: .black, location: 0.90), .init(color: .clear, location: 1)
-                    ], startPoint: .top, endPoint: .bottom))
-                    .allowsHitTesting(false)
-            }
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                if !store.statusText.isEmpty {
-                    Label(store.statusText, systemImage: store.statusOK ? "checkmark.circle.fill" : "clock")
-                        .font(.callout)
-                        .foregroundStyle(store.statusOK ? Color(nsColor: .systemGreen) : .secondary)
-                }
-                Text("权重为 0% 的模型不参与计算。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.top, 4)
+            ctx.fill(Path(ellipseIn: CGRect(x: 10 * u, y: 10 * u, width: 4 * u, height: 4 * u)), with: .color(color))
         }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
-
-    private var slotDivider: some View {
-        Rectangle()
-            .fill(trayBorder)
-            .frame(width: 1, height: 18)
-            .padding(.horizontal, 10)
-    }
-
-    @ViewBuilder
-    private func choiceLabel(_ title: String, needsDownload: Bool, selected: Bool) -> some View {
-        if needsDownload {
-            Label(title, systemImage: "arrow.down.circle")
-                .labelStyle(.titleAndIcon)
-                .accessibilityLabel(Text("\(title)，需要下载"))
-        } else if selected {
-            Label(title, systemImage: "checkmark")
-                .labelStyle(.titleAndIcon)
-        } else {
-            Text(title)
-        }
-    }
-
-    /// 下拉胶囊的固定宽度：三栏的胶囊对齐，名字长短不同也不挤压左侧标题
-    private static let chipWidth: CGFloat = 108
-
-    private func chip(_ text: String) -> some View {
-        HStack(spacing: 4) {
-            Text(text)
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.primary)
-                .monospacedDigit()
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .frame(width: Self.chipWidth)
-        .background(
-            Capsule()
-                .fill(chipBg)
-                .overlay(Capsule().strokeBorder(trayBorder, lineWidth: 0.75))
-        )
-        .contentShape(Capsule())
-    }
-
-    /// 窄窗口将标签移到菜单上方，保留两个模型的角色名称。
-    private func modelSlotMenu<Icon: View>(
-        title: String,
-        selectedId: String,
-        onSelect: @escaping (String) -> Void,
-        @ViewBuilder icon: () -> Icon
-    ) -> some View {
-        let label = HStack(spacing: 5) {
-            icon()
-            Text(title).font(.callout).foregroundStyle(.secondary).fixedSize()
-        }
-        let menu = ModelMenuButton(
-            items: store.models.map { m in
-                ModelMenuButton.Item(id: m.id, code: m.shortTitle, note: m.pickerNote,
-                                     selected: m.id == selectedId, needsDownload: !m.available,
-                                     enabled: m.available || m.canDownload)
-            },
-            onSelect: onSelect
-        ) {
-            chip(store.shortTitle(of: selectedId))
-        }
-        .fixedSize()
-        .disabled(store.combination == nil)
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                label
-                Spacer(minLength: 0)
-                menu
-            }
-            VStack(spacing: 6) {
-                label
-                menu
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func weightControlSlot(_ weight: Double) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(SyzygyTheme.accent)
-                .accessibilityHidden(true)
-            Button {
-                showWeightPopover.toggle()
-            } label: {
-                chip("\(Self.percent(weight))% : \(Self.percent(1 - weight))%")
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("组合权重")
-            .accessibilityValue("\(Self.percent(weight))% : \(Self.percent(1 - weight))%")
-            .popover(isPresented: $showWeightPopover, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("组合权重")
-                        .font(.headline)
-                    HStack {
-                        Text("\(store.shortTitle(of: store.idA)) · \(Self.percent(store.weightA))%")
-                            .font(.callout)
-                            .monospacedDigit()
-                        Spacer()
-                        Text("\(Self.percent(1 - store.weightA))% · \(store.shortTitle(of: store.idB))")
-                            .font(.callout)
-                            .monospacedDigit()
-                    }
-                    WeightSlider(
-                        value: $store.weightA,
-                        colorA: Self.colorA,
-                        colorB: Self.colorB,
-                        label: String(localized: "基础模型的权重"),
-                        step: 0.05
-                    ) {
-                        store.commitWeight()
-                    }
-                    .frame(width: 240)
-                }
-                .padding(16)
-            }
-        }
-        .fixedSize()
-        .help("组合权重")
-    }
-
-    static func percent(_ w: Double) -> String { String(Int((w * 100).rounded())) }
 }
 
-/// 两端分色的权重滑块：滑块左侧是模型 A 的份额，右侧是模型 B 的份额。
-/// 拖动时实时改值，松手后 commit；支持辅助功能的增减操作（每次 5%）。
-struct WeightSlider: View {
-    @Binding var value: Double
-    let colorA: Color
-    let colorB: Color
-    let label: String
-    var step = 0.01
-    let commit: () -> Void
-
-    private let thumb: CGFloat = 20
-    private let track: CGFloat = 6
-
-    var body: some View {
-        GeometryReader { geo in
-            let width = max(geo.size.width - thumb, 1)
-            let x = CGFloat(min(max(value, 0), 1)) * width
-            ZStack(alignment: .leading) {
-                HStack(spacing: 0) {
-                    Rectangle().fill(colorA).frame(width: x)
-                    Rectangle().fill(colorB)
-                }
-                .frame(width: width, height: track)
-                .clipShape(Capsule())
-                .offset(x: thumb / 2)
-                Circle()
-                    .fill(Color.white)
-                    .overlay(Circle().strokeBorder(Color.black.opacity(0.15), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.25), radius: 1.5, y: 0.5)
-                    .frame(width: thumb, height: thumb)
-                    .offset(x: x)
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { g in
-                        let v = min(max((g.location.x - thumb / 2) / width, 0), 1)
-                        value = (Double(v) / step).rounded() * step
-                    }
-                    .onEnded { _ in commit() }
-            )
-        }
-        .frame(height: 24)
-        .frame(minWidth: 120)
-        .accessibilityElement()
-        .accessibilityLabel(label)
-        .accessibilityValue("\(Int((value * 100).rounded()))%")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: value = min(1, value + 0.05)
-            case .decrement: value = max(0, value - 0.05)
-            @unknown default: return
-            }
-            commit()
-        }
-    }
+struct ModelMenuItem {
+    let id: String
+    let code: String
+    let note: String
+    let selected: Bool
+    let needsDownload: Bool
+    let enabled: Bool
 }
 
 /// 模型下拉菜单：代号在左，灰色说明在右，中间用右对齐制表位补齐，各行右端对齐。
 /// SwiftUI 的 Menu 只能显示一行纯文字，这里直接弹出 NSMenu。
 struct ModelMenuButton<Label: View>: View {
-    struct Item {
-        let id: String
-        let code: String
-        let note: String
-        let selected: Bool
-        let needsDownload: Bool
-        let enabled: Bool
-    }
-
-    let items: [Item]
+    let items: [ModelMenuItem]
     let onSelect: (String) -> Void
     @ViewBuilder let label: () -> Label
     @State private var anchor = MenuAnchor.Box()

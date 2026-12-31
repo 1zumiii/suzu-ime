@@ -71,10 +71,8 @@ struct SettingsRootView: View {
     @StateObject private var pleroma: PleromaStore
     @StateObject private var gallery: ThemeLibraryStore
     @AppStorage("didDismissSetupGuide") private var didDismissSetupGuide = false
-    @AppStorage("settingsThemeMode") private var settingsThemeMode: String = "system"
-    @AppStorage("syzygyDarkAutoMigrated") private var syzygyDarkAutoMigrated: Bool = false
-    @AppStorage("lastKnownSyzygyState") private var lastKnownSyzygyState: Int = -1
-    @Environment(\.colorScheme) private var colorScheme
+    /// 只有 "dark" 和 "light"，与推理模式无关。旧版写过 "system"，按深色处理
+    @AppStorage("settingsThemeMode") private var settingsThemeMode: String = "dark"
     @State private var selection: SettingsSection? = .appearance
     @State private var showSaveToGallery = false
     @State private var showGuide = false
@@ -94,15 +92,7 @@ struct SettingsRootView: View {
         _gallery = StateObject(wrappedValue: ThemeLibraryStore(userDataDir: store.userDataDir).attached(to: store))
     }
 
-    private var pleromaActive: Bool { pleroma.isSyzygy }
-
-    private var isEffectiveDark: Bool {
-        switch settingsThemeMode {
-        case "dark": return true
-        case "light": return false
-        default: return colorScheme == .dark
-        }
-    }
+    private var isEffectiveDark: Bool { settingsThemeMode != "light" }
 
     var body: some View {
         NavigationSplitView {
@@ -172,7 +162,7 @@ struct SettingsRootView: View {
                 }
             }
             .background {
-                if pleromaActive && !isEffectiveDark {
+                if !isEffectiveDark {
                     LinearGradient(
                         colors: [SyzygyTheme.sidebarTop, SyzygyTheme.sidebarBottom],
                         startPoint: .top,
@@ -210,21 +200,19 @@ struct SettingsRootView: View {
                     case .sync:
                         SyncView(settings: store)
                     case .status:
-                        StatusView(store: store)
+                        StatusView(store: store, models: models, pleroma: pleroma)
                     case .about:
                         AboutView(store: store)
                     }
                 }
-                .scrollContentBackground(pleromaActive ? .hidden : .automatic)
+                .scrollContentBackground(.hidden)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                if pleromaActive {
-                    PleromaMacBackdrop()
-                        .anchorPreference(key: BackdropOrigin.self, value: .topLeading) { $0 }
-                        .ignoresSafeArea()
-                }
+                PleromaMacBackdrop()
+                    .anchorPreference(key: BackdropOrigin.self, value: .topLeading) { $0 }
+                    .ignoresSafeArea()
             }
             .overlay { AppToastHost(clearance: toastClearance) }
             .onPreferenceChange(AppToastClearanceKey.self) { toastClearance = $0 }
@@ -248,15 +236,11 @@ struct SettingsRootView: View {
                 .accessibilityHidden(true)
             }
         }
-        .environment(\.syzygyActive, pleromaActive)
-        .tint(pleromaActive ? SyzygyTheme.accent : nil)
+        .tint(SyzygyTheme.accent)
         .onChange(of: selection) { SettingsScrollbars.shared.pageChanged() }
-        .onChange(of: pleromaActive, initial: true) { _, active in
-            SettingsScrollbars.shared.syzygy = active
-        }
         .onAppear {
             pleroma.refresh()
-            syncInitialThemeOnAppear()
+            SyzygyTheme.applyAppAppearance(mode: isEffectiveDark ? "dark" : "light")
             gallery.installDefaultThemeIfPending(to: store)
             // 启动时统一探测各站点与 CDN 线路，各功能共用结果；再静默查软件更新与词库更新，有新版本在侧栏标出来
             dicts.refreshPackStatus()
@@ -289,20 +273,6 @@ struct SettingsRootView: View {
             showGuide = fullGuide || guideAtInference
         }
         .onDisappear { finishThemeSwitch() }
-        .onChange(of: pleromaActive) { oldVal, newVal in
-            guard oldVal != newVal else { return }
-            let targetState = newVal ? 1 : 0
-            // 窗口刚打开时 pleroma.refresh() 会把初始 false 刷成真实状态；
-            // 若与上次记录一致，说明只是初始化加载，不播切换动画也不覆盖用户手动主题。
-            guard lastKnownSyzygyState != targetState else { return }
-            lastKnownSyzygyState = targetState
-            if newVal {
-                syzygyDarkAutoMigrated = true
-                triggerThemeSwitch(to: "dark")
-            } else {
-                triggerThemeSwitch(to: "light")
-            }
-        }
         .onReceive(NotificationCenter.default.publisher(for: SettingsAppDelegate.showGuide)) { _ in
             guard !showGuide else { return }
             guideAtInference = false
@@ -328,25 +298,6 @@ struct SettingsRootView: View {
                 showGuide = false
             }
         }
-    }
-
-    private func syncInitialThemeOnAppear() {
-        let isSyzygy = pleroma.isSyzygy
-        if isSyzygy {
-            if !syzygyDarkAutoMigrated || lastKnownSyzygyState == 0 {
-                syzygyDarkAutoMigrated = true
-                lastKnownSyzygyState = 1
-                settingsThemeMode = "dark"
-            }
-        } else {
-            if lastKnownSyzygyState == 1 {
-                lastKnownSyzygyState = 0
-                settingsThemeMode = "light"
-            } else if lastKnownSyzygyState == -1 {
-                lastKnownSyzygyState = 0
-            }
-        }
-        SyzygyTheme.applyAppAppearance(mode: settingsThemeMode)
     }
 
     private func triggerThemeSwitch(to mode: String) {
@@ -396,7 +347,7 @@ struct SettingsRootView: View {
 
     private func sidebarRow(_ section: SettingsSection) -> some View {
         let isSelected = (selection ?? .appearance) == section
-        let accent = pleromaActive ? SyzygyTheme.accent : Color.accentColor
+        let accent = SyzygyTheme.accent
         return Button {
             selection = section
         } label: {
@@ -457,6 +408,20 @@ struct SettingsRootView: View {
             Spacer(minLength: 8)
             if section == .aiAndRanking {
                 Button("管理模型") { selection = .models }
+            } else if section == .models {
+                HStack(spacing: 8) {
+                    Text("启用 AI 排序")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                    Toggle("", isOn: Binding(
+                        get: { pleroma.enabled || models.activeTitle != nil },
+                        set: { on in toggleAIOrdering(on) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(HenosisPalette.purple)
+                    .disabled(models.isBusy)
+                }
             } else if section == .gallery {
                 GalleryOnlineHeaderControls(online: onlineGallery)
             } else if section == .appearance {
@@ -490,6 +455,18 @@ struct SettingsRootView: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, section == .appearance ? 12 : 16)
+    }
+
+    private func toggleAIOrdering(_ on: Bool) {
+        guard on else {
+            pleroma.turnOff()
+            models.disable()
+            return
+        }
+        if pleroma.mode == "fused", let combination = pleroma.combination {
+            if case .ready = pleroma.choose(combination) { return }
+        }
+        if !pleroma.resumeSingle() { models.useDefault() }
     }
 }
 

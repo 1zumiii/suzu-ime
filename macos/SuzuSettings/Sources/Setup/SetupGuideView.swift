@@ -105,7 +105,7 @@ struct SetupGuideView: View {
     }
     @State private var inputEnabled = false
     @State private var axTrusted: Bool?
-    @State private var inferenceMode: InferenceMode = .syzygy
+    @State private var inferenceMode: InferenceMode = .henosis
     @State private var presetID: String?
 
     var body: some View {
@@ -132,6 +132,7 @@ struct SetupGuideView: View {
             }
         }
         .frame(width: 760, height: 520)
+        .tint(SyzygyTheme.accent)
         .onAppear {
             refreshInputSource()
             refreshAccessibility()
@@ -193,7 +194,7 @@ struct SetupGuideView: View {
             HStack(spacing: 12) {
                 ZStack {
                     Circle()
-                        .fill(done || current ? Color.accentColor : Color.clear)
+                        .fill(done || current ? SyzygyTheme.accent : Color.clear)
                     Circle()
                         .strokeBorder(done || current ? Color.clear : Color.secondary.opacity(0.6), lineWidth: 1.5)
                     if done {
@@ -219,7 +220,7 @@ struct SetupGuideView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(current ? Color.accentColor.opacity(0.12) : Color.clear,
+            .background(current ? SyzygyTheme.accent.opacity(0.12) : Color.clear,
                         in: RoundedRectangle(cornerRadius: 8))
             .contentShape(RoundedRectangle(cornerRadius: 8))
         }
@@ -256,7 +257,7 @@ struct SetupGuideView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("第 \(step.rawValue + 1) 步，共 \(SetupStep.allCases.count) 步")
                 .font(.callout.weight(.medium))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(SyzygyTheme.accent)
             Text(step.title)
                 .font(.largeTitle.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
@@ -366,8 +367,7 @@ struct SetupGuideView: View {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("推理模式").font(.body.weight(.medium))
-                            Text(inferenceMode == .syzygy ? String(localized: "两个模型按权重组合打分")
-                                                          : String(localized: "用一个模型打分"))
+                            Text(modeHint)
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
@@ -378,8 +378,8 @@ struct SetupGuideView: View {
                     .padding(.vertical, 14)
                     Divider().padding(.leading, 16)
                     Group {
-                        if inferenceMode == .syzygy {
-                            SetupPresetRow(models: models, pleroma: pleroma, presetID: $presetID)
+                        if inferenceMode != .single {
+                            SetupPresetRow(models: models, pleroma: pleroma, henosis: inferenceMode == .henosis, presetID: $presetID)
                         } else if let model = featuredModel {
                             SingleCatalogRow(store: models, pleroma: pleroma, model: model,
                                              shared: pleroma.models.first { $0.matches(model) && $0.available })
@@ -399,12 +399,20 @@ struct SetupGuideView: View {
                     .foregroundStyle(Color(nsColor: .systemRed))
             }
             HStack(spacing: 4) {
-                Text("其他模型和开关在设置的“模型”页。")
+                Text("其他模型和开关在设置的“模型与推理”页。")
                     .foregroundStyle(.secondary)
-                Button("前往“模型”页", action: showModels)
+                Button("前往“模型与推理”页", action: showModels)
                     .buttonStyle(.link)
             }
             .font(.callout)
+        }
+    }
+
+    private var modeHint: String {
+        switch inferenceMode {
+        case .single: return String(localized: "适合轻量使用")
+        case .syzygy: return String(localized: "适合日常输入")
+        case .henosis: return String(localized: "适合连续输入")
         }
     }
 
@@ -500,9 +508,9 @@ private struct StatusLine<Action: View>: View {
         HStack(spacing: 14) {
             Image(systemName: symbol)
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(SyzygyTheme.accent)
                 .frame(width: 40, height: 40)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                .background(SyzygyTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.headline)
@@ -606,7 +614,7 @@ private struct SetupPinyinCard: View {
             HStack(spacing: 12) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                     .font(.system(size: 16))
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(selected ? SyzygyTheme.accent : Color.secondary)
                     .frame(width: 18)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
@@ -627,10 +635,12 @@ private struct SetupPinyinCard: View {
     }
 }
 
-/// 引导页里的联合推理组合：下拉选组合，右侧按本机情况下载或使用
+/// 引导页里交织和汇流的组合：下拉选组合，右侧按本机情况下载或使用
 private struct SetupPresetRow: View {
     @ObservedObject var models: ModelStore
     @ObservedObject var pleroma: PleromaStore
+    /// 汇流：组合之外再加精排模型
+    let henosis: Bool
     @Binding var presetID: String?
 
     /// 没选过时：正在用的组合，否则“综合增强”
@@ -669,7 +679,7 @@ private struct SetupPresetRow: View {
     private var presetMenu: some View {
         Menu {
             ForEach(pleroma.presets, id: \.self) { p in
-                let missing = pleroma.missingModels(for: p.combination)
+                let missing = pleroma.downloadList(for: p.combination, henosis: henosis)
                 Button {
                     presetID = p.id
                 } label: {
@@ -704,9 +714,9 @@ private struct SetupPresetRow: View {
 
     private func detail(_ preset: PleromaPreset) -> String {
         let c = preset.combination
-        let pair = "\(pleroma.shortTitle(of: c.a)) \(SyzygySection.percent(c.weightA))% + "
-            + "\(pleroma.shortTitle(of: c.b)) \(SyzygySection.percent(1 - c.weightA))%"
-        let missing = pleroma.missingModels(for: c)
+        let pair = "\(pleroma.shortTitle(of: c.a)) \(PleromaCombination.percent(c.weightA))% + "
+            + "\(pleroma.shortTitle(of: c.b)) \(PleromaCombination.percent(1 - c.weightA))%" + (henosis ? " + \(pleroma.refiner?.shortTitle ?? "Ennoia")" : "")
+        let missing = pleroma.downloadList(for: c, henosis: henosis)
         guard !missing.isEmpty else { return "\(pair) · \(String(localized: "已下载"))" }
         let bytes = missing.reduce(0) { $0 + $1.size + $1.vocab_size }
         let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
@@ -716,18 +726,22 @@ private struct SetupPresetRow: View {
     /// 启用规则与“模型”页共用 PleromaStore.plan/choose；下载结束后是否启用由 PleromaStore 决定
     @ViewBuilder
     private func action(_ preset: PleromaPreset) -> some View {
-        let plan = pleroma.plan(for: preset.combination)
-        if pleroma.isSyzygy && pleroma.currentPreset == preset {
+        let missing = pleroma.downloadList(for: preset.combination, henosis: henosis)
+        if pleroma.isSyzygy && pleroma.currentPreset == preset && pleroma.refine == henosis {
             SelectedMark()
-        } else if plan == .ready {
-            Button("使用") { pleroma.choose(preset.combination) }
-                .disabled(models.isBusy)
+        } else if missing.isEmpty {
+            Button("使用") {
+                pleroma.wantsHenosis = henosis
+                pleroma.choose(preset.combination)
+            }
+            .disabled(models.isBusy)
         } else {
             Button("下载并使用") {
-                models.downloadForCombination(pleroma.missingModels(for: preset.combination), in: pleroma, use: preset.combination)
+                pleroma.wantsHenosis = henosis
+                models.downloadForCombination(missing, in: pleroma, use: preset.combination)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(models.isBusy || plan == .unavailable)
+            .disabled(models.isBusy || !missing.allSatisfy(\.canDownload))
         }
     }
 }

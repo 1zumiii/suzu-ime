@@ -5,7 +5,6 @@ import SwiftUI
 
 struct EmojiMappingView: View {
     @ObservedObject var store: SettingsStore
-    @Environment(\.syzygyActive) private var syzygyActive
 
     @State private var editingId: UUID?
     @State private var isNewDraft: Bool = false
@@ -74,7 +73,7 @@ struct EmojiMappingView: View {
                             }
                         }
                     }
-                    .background(SyzygyTheme.cardSurface(syzygyActive: syzygyActive), in: RoundedRectangle(cornerRadius: 12))
+                    .background(SyzygyTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
                             .stroke(Color.primary.opacity(0.08), lineWidth: 1)
@@ -227,7 +226,7 @@ struct EmojiMappingView: View {
                 } label: {
                     Image(systemName: "checkmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(canCommit ? Color.accentColor : Color.secondary.opacity(0.4))
+                        .foregroundStyle(canCommit ? SyzygyTheme.accent : Color.secondary.opacity(0.4))
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }

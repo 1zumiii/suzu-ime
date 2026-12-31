@@ -5,7 +5,6 @@ import SwiftUI
 
 struct LearnedWordsSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.syzygyActive) private var syzygyActive
     @ObservedObject var store: LearnedWordsStore
     @State private var filter: LearnedFilter
     @State private var lastToggled: String?
@@ -47,7 +46,7 @@ struct LearnedWordsSheet: View {
 
             list
                 .frame(maxHeight: .infinity)
-                .background(SyzygyTheme.cardSurface(syzygyActive: syzygyActive), in: RoundedRectangle(cornerRadius: 10))
+                .background(SyzygyTheme.cardSurface, in: RoundedRectangle(cornerRadius: 10))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.07), lineWidth: 1))
 

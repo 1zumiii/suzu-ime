@@ -3,9 +3,9 @@ import SwiftUI
 
 // MARK: - 模型页
 
-/// 推理模式：单个模型，或两个模型按权重组合（Syzygy）
+/// 推理模式：原初（Arche，一个模型）、交织（Syzygy，两个模型）、汇流（Henosis，两个模型加精排）
 enum InferenceMode: Hashable {
-    case single, syzygy
+    case single, syzygy, henosis
 }
 
 struct ModelSettingsView: View {
@@ -18,82 +18,106 @@ struct ModelSettingsView: View {
     @ObservedObject var pleroma: PleromaStore
     @State private var showsManager = false
     @State private var pendingDownload: PendingDownload?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        SettingsForm {
-            Section {
-                Toggle("启用 AI 排序", isOn: Binding(get: { aiEnabled }, set: { setAI($0) }))
-                    .disabled(store.isBusy)
-                HStack {
-                    Text("推理模式")
-                    Spacer(minLength: 12)
-                    InferenceModeSwitch(
-                        mode: Binding(get: { mode }, set: { setMode($0) }),
-                        disabled: !aiEnabled || store.isBusy
-                    )
-                }
-                ModelStatusMessage(store: store)
-                if let title = store.progressTitle(for: ModelStore.combinationTarget) {
-                    ModelProgressView(store: store, title: title, stopsDownload: true)
-                }
-                if let error = pleroma.error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(Color(nsColor: .systemRed))
-                }
-            } header: {
-                Text("AI 排序")
-            }
-            if mode == .syzygy {
-                SyzygySection(store: pleroma, choose: chooseCombination)
-                    .disabled(store.isBusy)
-            } else {
-                Section {
-                    if let error = store.catalogError {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(Color(nsColor: .systemRed))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                // 仅在有下载进度、状态消息或错误时显示提示卡（启用 AI 排序开关已移至页眉右侧）
+                if store.progressTitle(for: ModelStore.combinationTarget) != nil
+                    || pleroma.error != nil
+                    || pleroma.loadFailed
+                    || store.error != nil
+                    || store.feedback != nil {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ModelStatusMessage(store: store)
+                        if let title = store.progressTitle(for: ModelStore.combinationTarget) {
+                            ModelProgressView(store: store, title: title, stopsDownload: true)
+                        }
+                        // 平时不显示加载状态（在“高级与诊断”里看），加载失败才提示
+                        if let error = pleroma.error ?? (pleroma.loadFailed ? pleroma.statusText : nil) {
+                            Label(error, systemImage: "exclamationmark.triangle")
+                                .font(.caption)
+                                .foregroundStyle(Color(nsColor: .systemRed))
+                        }
                     }
-                    ForEach(store.models) { model in
-                        SingleCatalogRow(store: store, pleroma: pleroma, model: model,
-                                         shared: pleroma.models.first { $0.matches(model) && $0.available })
-                    }
-                    ForEach(librarySingles) { model in
-                        SingleLibraryRow(pleroma: pleroma, model: model, busy: store.isBusy)
-                    }
-                    if store.hasCustomLegacy {
-                        CustomModelRow(store: store)
-                    }
-                } header: {
-                    Text("AI 排序模型")
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(surfaceCard)
                 }
-            }
-            if store.grammarInstalled {
-                Section {
-                    GrammarModelRow(store: store)
-                } header: {
-                    Text("语法模型")
-                }
-            }
-            Section {
-                Button {
-                    showsManager = true
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "list.bullet.rectangle")
-                            .foregroundStyle(.tint)
-                            .frame(width: 20)
-                        Text("管理已下载的模型")
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
+
+                // 推理模式：原初 / 交织 / 汇流
+                InferenceDepthBar(
+                    mode: Binding(get: { mode }, set: { setMode($0) }),
+                    disabled: !aiEnabled || store.isBusy
+                )
+
+                // 主演进星卡（三态原地平滑生长）
+                ContinuumInferenceCard(
+                    tier: mode,
+                    store: store,
+                    pleroma: pleroma,
+                    librarySingles: librarySingles,
+                    chooseCombination: chooseCombination,
+                    ennoia: ennoia,
+                    downloadEnnoia: downloadEnnoia
+                )
+                .opacity(aiEnabled ? 1 : 0.55)
+                .disabled(!aiEnabled || (store.isBusy && !downloadingEnnoia))
+
+                if store.grammarInstalled {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("语法模型")
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                        GrammarModelRow(store: store)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(surfaceCard)
                     }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-            } header: {
-                Text("存储")
+
+                // 底部存储入口
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("存储")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                    Button {
+                        showsManager = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "list.bullet.rectangle")
+                                .font(.system(size: 13))
+                                .foregroundStyle(HenosisPalette.purple)
+                                .frame(width: 24, height: 24)
+                                .background(HenosisPalette.purple.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+                            Text("管理已下载的模型")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.primary)
+                            if !installedSummary.isEmpty {
+                                Text("· \(installedSummary)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .background(surfaceCard)
+                        .contentShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
+            .settingsColumn()
+            .padding(.top, 18)
+            .padding(.bottom, 24)
         }
         .onAppear {
             store.refresh()
@@ -123,6 +147,45 @@ struct ModelSettingsView: View {
         }
     }
 
+    private var surfaceCard: some View {
+        RoundedRectangle(cornerRadius: 12)
+            .fill(scheme == .dark ? Color.white.opacity(0.04) : Color.white.opacity(0.82))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(
+                        scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07),
+                        lineWidth: 0.75
+                    )
+            )
+    }
+
+    private var installedSummary: String {
+        var names: [String] = []
+        for m in pleroma.availableModels {
+            if !names.contains(m.shortTitle) { names.append(m.shortTitle) }
+        }
+        if let refiner = pleroma.refiner, refiner.available { names.append(refiner.shortTitle) }
+        return names.joined(separator: "、")
+    }
+
+    private var ennoia: EnnoiaAvailability {
+        guard let refiner = pleroma.refiner else { return .missing }
+        if store.progressTitle(for: "pleroma/\(refiner.id)") != nil { return .downloading(store.progress) }
+        guard refiner.available else { return .missing }
+        return pleroma.refine && pleroma.statusOK ? .ready : .waiting
+    }
+
+    /// 下载 Ennoia 时卡片上要能点“停止”
+    private var downloadingEnnoia: Bool {
+        if case .downloading = ennoia { return true }
+        return false
+    }
+
+    private func downloadEnnoia() {
+        guard let refiner = pleroma.refiner, refiner.canDownload, !store.isBusy else { return }
+        store.download(refiner, in: pleroma)
+    }
+
     /// 共用的模型已经由上面的单模型列表显示。
     private var librarySingles: [PleromaModel] {
         pleroma.availableModels.filter { model in
@@ -130,59 +193,32 @@ struct ModelSettingsView: View {
         }
     }
 
-    private var aiEnabled: Bool { pleroma.enabled || store.activeTitle != nil }
-
-    private var mode: InferenceMode {
-        if pleroma.enabled { return pleroma.mode == "fused" ? .syzygy : .single }
-        if store.activeTitle != nil { return .single }
-        return pleroma.mode == "fused" ? .syzygy : .single   // AI 关闭时显示上次的模式
-    }
-
-    private func setAI(_ on: Bool) {
-        guard on else {
-            pleroma.turnOff()
-            store.disable()
-            return
-        }
-        if pleroma.mode == "fused", let combination = pleroma.combination {
-            chooseCombination(combination)
-        } else if !pleroma.resumeSingle() {
-            useDefaultCatalogModel()
-        }
-    }
+    private var aiEnabled: Bool { InferenceStatus(store: store, pleroma: pleroma).enabled }
+    private var mode: InferenceMode { InferenceStatus(store: store, pleroma: pleroma).mode }
 
     private func setMode(_ next: InferenceMode) {
         guard next != mode else { return }
         switch next {
+        case .henosis:
+            pleroma.wantsHenosis = true
+            // 汇流不能调配比，进来时回到默认值
+            if let combination = pleroma.combination { chooseCombination(pleroma.tuned(combination)) }
         case .syzygy:
+            pleroma.wantsHenosis = false
             if let combination = pleroma.combination { chooseCombination(combination) }
         case .single:
-            if !pleroma.resumeSingle(), store.activeTitle == nil { useDefaultCatalogModel() }
+            if !pleroma.resumeSingle(), store.activeTitle == nil { store.useDefault() }
         }
     }
 
     private func chooseCombination(_ combination: PleromaCombination) {
         guard !store.isBusy else { return }
         if case .download = pleroma.choose(combination) {
-            pendingDownload = PendingDownload(combination: combination, models: pleroma.missingModels(for: combination))
+            pendingDownload = PendingDownload(combination: combination,
+                                              models: pleroma.downloadList(for: combination).filter(\.canDownload))
         }
     }
 
-    /// 没有选中的下载模型时：优先已在本机的推荐模型，其次任一已在本机的模型，都没有就下载推荐模型
-    private func useDefaultCatalogModel() {
-        if store.hasLegacy && store.legacyModelID == nil {
-            store.useLegacy()
-            return
-        }
-        let local = store.models.filter { store.isAvailable($0) }
-        if let rec = store.recommendedModel, local.contains(where: { $0.id == rec.id }) {
-            store.use(rec)
-        } else if let first = local.first {
-            store.use(first)
-        } else if let rec = store.recommendedModel ?? store.models.first {
-            store.use(rec)
-        }
-    }
 }
 
 /// 单模型列表里的一行下载模型：已选中时打勾，在本机时“使用”，否则“下载”。
@@ -275,9 +311,12 @@ struct ModelManagerSheet: View {
                                           shared: pleroma.models.first { $0.matches(model) })
                     }
                 }
-                Section("联合推理模型") {
+                Section("组合与精排模型") {
                     ForEach(pleroma.models.filter { model in !store.models.contains { model.matches($0) } }) { model in
                         ManagerLibraryRow(store: store, pleroma: pleroma, model: model)
+                    }
+                    if let refiner = pleroma.refiner {
+                        ManagerLibraryRow(store: store, pleroma: pleroma, model: refiner)
                     }
                 }
                 ModelStatusMessage(store: store)
@@ -467,7 +506,7 @@ struct ModelRowLayout<Trailing: View>: View {
     }
 }
 
-private struct CustomModelRow: View {
+struct CustomModelRow: View {
     @ObservedObject var store: ModelStore
 
     var body: some View {

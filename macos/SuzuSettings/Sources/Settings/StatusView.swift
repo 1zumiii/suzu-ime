@@ -5,6 +5,8 @@ import SwiftUI
 
 struct StatusView: View {
     @ObservedObject var store: SettingsStore
+    @ObservedObject var models: ModelStore
+    @ObservedObject var pleroma: PleromaStore
 
     var body: some View {
         VStack(spacing: 0) {
@@ -17,6 +19,11 @@ struct StatusView: View {
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
+                    }
+                    LabeledContent("推理模式") {
+                        let status = InferenceStatus(store: models, pleroma: pleroma)
+                        Text(status.summary)
+                            .foregroundStyle(status.ready ? .green : status.enabled ? .orange : .secondary)
                     }
                     LabeledContent("AI 模型权重") {
                         if store.statusInfo.modelExists, let mb = store.statusInfo.modelSizeMB {
@@ -88,14 +95,20 @@ struct StatusView: View {
 
             Divider()
             HStack {
-                Button("刷新状态") { store.refreshStatus() }
+                Button("刷新状态") {
+                    store.refreshStatus()
+                    pleroma.refresh()
+                }
                 Spacer()
                 Button("同步用户数据") { store.triggerSyncFromStatus() }
             }
             .settingsColumn()
             .padding(.vertical, 12)
         }
-        .onAppear { store.refreshStatus() }
+        .onAppear {
+            store.refreshStatus()
+            pleroma.refresh()
+        }
         .onReceive(DistributedNotificationCenter.default().publisher(
             for: Notification.Name("izumiii.suzu.inputmethod.Suzu.updateFinished")
         )) { _ in

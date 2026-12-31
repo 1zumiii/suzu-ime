@@ -121,7 +121,6 @@ struct LearnedHeatmap: View {
     var today = LearnedDate.number(daysAgo: 0)
     let open: (Int) -> Void
 
-    @Environment(\.syzygyActive) private var syzygyActive
     @State private var mode: Mode = .bars
     @State private var hoveredDay: Int?
     @State private var hoveredCount: Int = 0
@@ -207,8 +206,8 @@ struct LearnedHeatmap: View {
         let chartHeight: CGFloat = 148
         let bottomAxis: CGFloat = 18
         let topPad: CGFloat = 12
-        let top = syzygyActive ? SyzygyTheme.accent : Color.accentColor
-        let bottom = syzygyActive ? SyzygyTheme.accentDeep : Color.accentColor.opacity(0.7)
+        let top = SyzygyTheme.accent
+        let bottom = SyzygyTheme.accentDeep
 
         return Canvas { context, size in
             guard !bars.isEmpty else { return }
