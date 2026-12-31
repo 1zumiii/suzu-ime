@@ -1,6 +1,7 @@
 #include "runtime/refine_stage.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace suzu {
 
@@ -42,7 +43,9 @@ RefineStage::Outcome RefineStage::refine(const SeenText & seen, const std::vecto
     if (seen.text.empty() || scores->size() != cands.size()) return Outcome::Skipped;
     see(seen);
     std::vector<std::vector<int>> ids(cands.size());
-    std::vector<char> usable(cands.size(), 1);
+    std::vector<char> usable(cands.size(), 0);
+    std::vector<size_t> missing;
+    size_t anchor = cands.size();
     for (size_t i = 0; i < cands.size(); i++) {
         for (size_t p = 0; p < cands[i].size();) {
             size_t n = 1;
@@ -50,10 +53,25 @@ RefineStage::Outcome RefineStage::refine(const SeenText & seen, const std::vecto
             ids[i].push_back(r_->id(std::string_view(cands[i]).substr(p, n)));
             p += n;
         }
-        if ((i < oov.size() && oov[i]) || ids[i].empty() ||
-            std::find(ids[i].begin(), ids[i].end(), Refiner::kUnknown) != ids[i].end()) usable[i] = 0;
+        if (ids[i].empty() || std::find(ids[i].begin(), ids[i].end(), Refiner::kUnknown) != ids[i].end()) continue;
+        if (i < oov.size() && oov[i]) {
+            missing.push_back(i);
+        } else {
+            usable[i] = 1;
+            if (anchor == cands.size() || (*scores)[i] > (*scores)[anchor]) anchor = i;
+        }
     }
-    const std::vector<size_t> picked = refine_pick(*scores, usable, opt_);
+    auto picked = refine_pick(*scores, usable, opt_);
+    // 领先幅度只适用于有分的候选。缺字时保留一个共同候选作参照，仍受 top 限制。
+    if (!missing.empty() && opt_.top >= 2 && opt_.weight > 0) {
+        if (picked.empty() && anchor < cands.size()) picked.push_back(anchor);
+        const size_t limit = static_cast<size_t>(opt_.top);
+        missing.resize(std::min(missing.size(), limit - (anchor < cands.size() ? 1 : 0)));
+        if (picked.size() + missing.size() > limit) picked.resize(limit - missing.size());
+        picked.insert(picked.end(), missing.begin(), missing.end());
+    } else {
+        missing.clear();
+    }
     if (picked.empty()) return Outcome::Skipped;
     if (track_.pending() > kStep) return Outcome::Warming;
     std::vector<std::vector<int>> words;
@@ -65,7 +83,15 @@ RefineStage::Outcome RefineStage::refine(const SeenText & seen, const std::vecto
         track_.forget();   // 停在半途，记忆不可信
         return Outcome::Skipped;
     }
-    refine_merge(picked, r, opt_.weight, scores);
+    if (std::any_of(r.begin(), r.end(), [](double s) { return !std::isfinite(s) || s <= -1e9; }))
+        return Outcome::Skipped;
+    // 共同候选仍按原规则融合。用它们的最高分对齐两边的尺度，避免把 <unk> 算进加权和。
+    const size_t common = picked.size() - missing.size();
+    const double shift = common ? (*scores)[anchor] - *std::max_element(r.begin(), r.begin() + common) : 0;
+    for (size_t j = 0; j < missing.size(); j++) (*scores)[missing[j]] = r[common + j] + shift;
+    picked.resize(common);
+    r.resize(common);
+    if (common > 1) refine_merge(picked, r, opt_.weight, scores);
     return Outcome::Done;
 }
 

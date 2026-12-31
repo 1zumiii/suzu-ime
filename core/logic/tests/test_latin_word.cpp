@@ -111,6 +111,19 @@ TCASE("latin_word_typo") {
     CHECK(rank(ai, "live", {}).empty());
 }
 
+TCASE("unknown_slots") {
+    Ai ai;
+    ai.s = {{"没傻", -18}, {"没沙", -4}};
+    auto r = rank(ai, "meisha", {cand("没傻", 6, -2), cand("没啥", 6, -15), cand("没沙", 6, -8)});
+    CHECK(r.size() == 3 && r[0].text == "没沙" && r[1].text == "没啥" && r[2].text == "没傻");
+    ai.s["没傻"] = -5;
+    r = rank(ai, "meisha", {cand("没傻", 6, -2), cand("没啥", 6, -15), cand("没沙", 6, -8)});
+    CHECK(r.size() == 3 && r[0].text == "没傻" && r[1].text == "没啥" && r[2].text == "没沙");
+    ai.s.clear();
+    r = rank(ai, "meisha", {cand("没啥", 6, -15), cand("没沙", 6, -8)});
+    CHECK(r.size() == 2 && r[0].text == "没啥" && r[1].text == "没沙");
+}
+
 TCASE("latin_word_gate") {
     // 门控只管中文之间，英文留在原来的名次
     std::vector<Feat> f(3);

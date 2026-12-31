@@ -351,7 +351,6 @@ private:
     void finish_generate(const std::shared_ptr<ScoreJob> & job, Clock::time_point deadline, double budget_ms, GenResult * res);
     void wait_job(std::unique_lock<std::mutex> & lk, const std::shared_ptr<ScoreJob> & job, Clock::time_point deadline,
                   double budget_ms);
-    static void mark_oov(const ScoreJob & job, std::vector<double> * sc);
     static void fill_generated(const ScoreJob & job, const std::vector<double> & flat, GenResult * res);
     void run_prepare(const TokenSeq & ctx, const SeenText & seen);
     SeenText seen_for_locked(const std::string & context) const;

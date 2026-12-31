@@ -170,6 +170,15 @@ bool FusedModel::has_context(const TokenSeq & ctx) const {
     return a_->has_context(to_a(ctx)) && b_->has_context(to_b(ctx));
 }
 
+// 只有能读完整个候选的模型才投票，不能把两边各自缺字的词拼成有效分。
+static double blend_word(const TokenSeq & a, const TokenSeq & b, double sa, double sb, double wa, double wb) {
+    const bool has_a = std::find(a.begin(), a.end(), kUnkToken) == a.end();
+    const bool has_b = std::find(b.begin(), b.end(), kUnkToken) == b.end();
+    if (!has_a) return has_b ? sb : kOovScore;
+    if (!has_b) return sa;
+    return wa * sa + wb * sb;
+}
+
 bool FusedModel::score(const TokenSeq & ctx, const std::vector<TokenSeq> & cands, std::vector<double> * out,
                        DecodeStats * st) {
     const TokenSeq ca = to_a(ctx), cb = to_b(ctx);
@@ -181,7 +190,7 @@ bool FusedModel::score(const TokenSeq & ctx, const std::vector<TokenSeq> & cands
     merge_stats(ta, tb, st);
     if (!oa || !ob || sa.size() != sb.size()) return false;
     out->resize(sa.size());
-    for (size_t i = 0; i < sa.size(); i++) (*out)[i] = wa_ * sa[i] + wb_ * sb[i];
+    for (size_t i = 0; i < sa.size(); i++) (*out)[i] = blend_word(va[i], vb[i], sa[i], sb[i], wa_, wb_);
     return true;
 }
 
@@ -227,7 +236,8 @@ bool FusedModel::score_groups(const std::vector<ScoreGroup> & groups, std::vecto
     for (size_t g = 0; g < sa.size(); g++) {
         if (sa[g].size() != sb[g].size()) return false;
         (*out)[g].resize(sa[g].size());
-        for (size_t i = 0; i < sa[g].size(); i++) (*out)[g][i] = wa_ * sa[g][i] + wb_ * sb[g][i];
+        for (size_t i = 0; i < sa[g].size(); i++)
+            (*out)[g][i] = blend_word(wa[g][i], wb[g][i], sa[g][i], sb[g][i], wa_, wb_);
     }
     return true;
 }

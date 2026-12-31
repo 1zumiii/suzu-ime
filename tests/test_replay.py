@@ -29,6 +29,18 @@ def run(records, *options):
 
 
 class ReplayHeadTest(unittest.TestCase):
+    def test_oov_slots(self):
+        r = record("slots")
+        g = [{"t": "没啥", "r": 1, "oov": 1}, {"t": "没沙", "r": 2, "s": -12},
+             {"t": "没傻", "r": 3, "s": -3}]
+        r["rp"].update(hn=5, g=g)
+        self.assertEqual(replay.evaluate(r, {}, None), ("没啥", True))
+        g[0], g[1] = g[1], g[0]
+        self.assertEqual(replay.evaluate(r, {}, None), ("没傻", True))
+        r["rp"]["gp1"] = 2
+        self.assertEqual(replay.evaluate(r, {}, None), ("小姨", True))
+
+
     def test_legacy_pin_excluded_from_rate(self):
         pin = record("pin")
         dup = record("dup")

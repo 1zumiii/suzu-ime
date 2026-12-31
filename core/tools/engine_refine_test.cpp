@@ -108,6 +108,12 @@ int run_refine(Caller & c) {
     c.e.set_enabled(true);
     set("fake");
     check("关闭再开启：重新加载，记忆是空的", loads == 3 && log->memory.empty(), std::to_string(loads));
+    const std::vector<std::string> rare = {"经理", "𰻞面", "龘"};
+    c.e.set_seen("这是一段上文", 104);
+    const auto rescued = c.e.score("这是一段上文", rare, 0);
+    const auto hit = c.e.score("这是一段上文", rare, 0);
+    check("精排补分和全模型缺字在缓存命中后不变", rescued.scores.size() == 3 && rescued.scores[1] > -1e9 &&
+          rescued.scores[2] <= -1e9 && hit.cache_hit && hit.scores == rescued.scores);
     check("统计", count("refined") > 0 && c.status().find("\"refine_ms\"") != std::string::npos);
     return finish();
 }

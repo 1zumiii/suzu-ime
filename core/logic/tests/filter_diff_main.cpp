@@ -84,7 +84,9 @@ int main() {
     host.cfg.v["llm_rerank/mixed_lower_first"] = "10.5";
     host.cfg.v["llm_rerank/sentence_keep"] = "0";   // 旧版不分字数的整句上限不存在
     t::FakeBackend ai;
-    ai.score_of = hscore;
+    // 有意差异：缺字的候选（-1e12）现在留在原位，参考实现一律排到末尾。这里换成别的无效分，恢复旧规则，
+    // 其余行为仍逐字比较；新规则由 test_latin_word.cpp 覆盖
+    ai.score_of = [](const std::string & text) { return std::optional<double>(hscore(text).value_or(-1e11)); };
     auto st = std::make_unique<SessionState>();
     std::string line;
     int n = 0, bad = 0, scen = 0, intended = 0, stitched = 0, spliced = -1;

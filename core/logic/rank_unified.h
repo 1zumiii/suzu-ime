@@ -47,6 +47,7 @@ struct Feat {
     std::optional<BaseScore> base;  // 输入核心的基础分
     bool composed = false;          // 由几个词拼成的句子
     int id = 0;                     // 调用方用来找回候选的编号
+    bool oov = false;               // 已请求打分但模型缺字，重排时保留原位
 };
 
 // 排序解释用（SUZU_RANK_EXPLAIN）：unified_score 当场写下的各项。默认构建不写
@@ -82,7 +83,7 @@ double unified_score(const Feat & f, const UnifiedParams & p, double lam, double
 //   拼凑句按 bw 扣模型分。搜索会给出许多拼凑句，模型常偏爱通顺的那条，而基础分在用模型时几乎不起作用，不扣就会压过整词
 std::vector<Feat> & fill_base(std::vector<Feat> & feats, const UnifiedParams & p);
 
-// 按总分降序（同分按原名次）排好的下标与总分
+// 模型缺字的候选留在原位，其余按总分降序（同分按原名次）
 struct Ordered {
     std::vector<int> idx;           // feats 的下标
     std::vector<double> total;

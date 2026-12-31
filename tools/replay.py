@@ -207,14 +207,17 @@ def unified_top(rec, p):
     if not g:
         return (rec["of"], True) if rp.get("uni") else (None, False)
     g, _ = u_feats(g)
-    use_model = any(e.get("s") is not None for e in g)
+    use_model = any(e.get("s") is not None or e.get("oov") for e in g)
     cc = cand_chars(rp, g)
     lam = u_lam(p, ctx_han(rp), len(rec["input"]), use_model, cc)
     gate = u_gate(p, ctx_han(rp), cc)
     g = u_fill_base(g, p)
     smax = max((e["s"] for e in g if e.get("s") is not None), default=NEG)
-    top = u_top(g, p, lam, smax)
-    if lam > 0 and gate > 0:      # 首位门控，与 rank_unified.gate_top 相同
+    fixed = lam > 0 and g[0].get("oov")
+    if lam > 0 and not fixed:
+        g = [e for e in g if not e.get("oov")]
+    top = g[0] if fixed else u_top(g, p, lam, smax)
+    if not fixed and lam > 0 and gate > 0:      # 首位门控，与 rank_unified.gate_top 相同
         base = u_top(g, p, 0.0, smax)
         if top is not base:
             s1, s0 = top.get("s"), base.get("s")

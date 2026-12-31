@@ -545,15 +545,22 @@ int run_fusion(Caller & c, const std::string & model, const std::string & vocab,
     }
     const std::string ctx = "他在公司当";
     std::vector<std::string> C = {"经理", "经历", "精力", "敬礼"};
-    // 一个只有模型 A 认识的字：组合时含它的候选必须记为无效分
+    // 加入两边各自独有的字，以及没有一边能读全的词
     {
         suzu::Vocab va, vbv;
         std::string err;
         if (va.load(vocab, &err) && vbv.load(vb, &err)) {
-            for (size_t i = 3; i < va.size(); i++) {
-                const std::string & p = va.piece((suzu::Token)i);
-                if (p.size() == 3 && (unsigned char)p[0] >= 0xE4 && vbv.find(p) < 0) { C.push_back("经" + p); break; }
-            }
+            auto unique = [](const suzu::Vocab & va, const suzu::Vocab & vbv) -> std::string {
+                for (size_t i = 3; i < va.size(); i++) {
+                    const std::string & p = va.piece((suzu::Token)i);
+                    if (p.size() == 3 && (unsigned char)p[0] >= 0xE4 && vbv.find(p) < 0) return p;
+                }
+                return {};
+            };
+            const auto a = unique(va, vbv), b = unique(vbv, va);
+            if (!a.empty()) C.push_back("经" + a);
+            if (!b.empty()) C.push_back("经" + b);
+            if (!a.empty() && !b.empty()) C.push_back(a + b);
         }
     }
     auto scores = [&](double budget = 0) {
@@ -577,7 +584,12 @@ int run_fusion(Caller & c, const std::string & model, const std::string & vocab,
         if (f.size() != a.size() || f.size() != b.size() || f.empty()) { *why = "size"; return false; }
         for (auto & kv : f) {
             const double x = a.at(kv.first), y = b.at(kv.first);
-            if (x <= -1e9 || y <= -1e9) continue;   // 单个模型的无效分不参与比较
+            if (x <= -1e9 || y <= -1e9) {
+                const double expected = std::max(x, y);
+                if (expected <= -1e9 ? kv.second <= -1e9 : std::fabs(kv.second - expected) <= tol) continue;
+                *why = kv.first + " single-model fallback";
+                return false;
+            }
             if (std::fabs(kv.second - (w * x + (1 - w) * y)) > tol) {
                 *why = kv.first + " " + std::to_string(kv.second) + " vs " + std::to_string(w * x + (1 - w) * y);
                 return false;
@@ -600,9 +612,7 @@ int run_fusion(Caller & c, const std::string & model, const std::string & vocab,
     std::string why;
     auto f04 = scores();
     check("组合分数 = 0.4·A + 0.6·B", close(f04, sa, sb, 0.4, 2e-3, &why), why);
-    if (C.size() > 4)
-        check("只有一个模型认识的字：组合时记为无效分", f04.count(C.back()) && f04[C.back()] <= -1e9,
-              C.back() + " " + std::to_string(f04[C.back()]));
+    check("单边缺字与双边缺字的结果可缓存", scores() == f04);
     check("状态里有组合权重", c.status().find("\"fusion_weight_a\":0.4000") != std::string::npos);
 
     const long long l0 = loads();

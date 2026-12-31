@@ -28,12 +28,14 @@ std::optional<double> latin_word_score(AiBackend & llm, const std::string & cont
 
 bool gate_beside_latin(std::vector<int> & order, const std::vector<int> & base_order, const std::vector<bool> & latin,
                        const std::vector<Feat> & feats, const UnifiedParams & p, double lam, double gate, GateTrace * trace) {
+    // 门控也只能移动参与重排的中文候选。
+    const auto movable = [&](int i) { return !latin[i] && !feats[i].oov; };
     std::vector<int> han;
-    for (int i : order) if (!latin[i]) han.push_back(i);
-    const auto base = std::find_if(base_order.begin(), base_order.end(), [&](int i) { return !latin[i]; });
+    for (int i : order) if (movable(i)) han.push_back(i);
+    const auto base = std::find_if(base_order.begin(), base_order.end(), movable);
     if (base == base_order.end() || !unified_gate_top(han, *base, feats, p, lam, gate, trace)) return false;
     auto next = han.begin();
-    for (int & i : order) if (!latin[i]) i = *next++;
+    for (int & i : order) if (movable(i)) i = *next++;
     return true;
 }
 

@@ -13,6 +13,8 @@
 
 namespace suzu {
 
+constexpr double kOovScore = -1e12;   // 没有模型能读完整个候选
+
 struct ModelOptions {
     bool identify_model = false;
     std::string model_path;

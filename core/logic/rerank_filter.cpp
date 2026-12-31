@@ -147,6 +147,7 @@ JValue feat_json(const RFeat & x) {
     o.set("ty", JValue::str(x.ty));
     if (x.q) o.set("q", JValue::number(*x.q));
     if (x.f.s) o.set("s", JValue::number(*x.f.s));
+    if (x.f.oov) o.set("oov", JValue::integer(1));
     if (x.mr) o.set("mr", JValue::integer(*x.mr));
     o.set("fq", JValue::number(x.f.fq));
     if (x.dw_int) o.set("dw", JValue::integer(*x.dw_int));
@@ -462,6 +463,7 @@ struct RerankFilter::Impl {
             else if (is_finite(c.quality)) x.q = x.f.q = c.quality;
             auto it = scores.find(c.text);
             if (it != scores.end() && valid_score(it->second)) x.f.s = it->second;
+            else if (it != scores.end() && it->second == -1e12) x.f.oov = true;
             auto mi = mrank.find(c.text);
             if (mi != mrank.end()) x.mr = mi->second;
             x.f.fq = word_freq_eff(c.text);
@@ -1224,7 +1226,7 @@ struct RerankFilter::Impl {
             const RFeat & x = feats[sorted[i]];
             Cand c = x.cand;
             std::string b;
-            if (i == 0 && !pinned_head && !cfg.badge.empty() && ((lam > 0 && x.f.s) || sorted[i] != base_top)) {
+            if (i == 0 && !x.f.oov && !pinned_head && !cfg.badge.empty() && ((lam > 0 && x.f.s) || sorted[i] != base_top)) {
                 b = (sorted[i] == base_top && cfg.badge_dim) ? cfg.badge + "\xEF\xB8\x8E" : cfg.badge;
             }
             if (!b.empty()) {

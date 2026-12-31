@@ -46,7 +46,7 @@ public:
     // 查一个字的编号，没有返回 -1（不回落到 <unk>）
     Token find(const std::string & piece) const;
 
-    // 候选与词典里要当作“词表外”的编号：<unk>，以及组合词表里只有部分模型认识的字（见 make_union）。
+    // 要求各模型都能解码的生成词典里要当作“词表外”的编号：<unk>，以及组合词表里只有部分模型认识的字（见 make_union）。
     // 单个模型的词表只有 <unk> 一项，行为与只比较 kUnkToken 相同
     bool is_unknown(Token t) const {
         return t == kUnkToken || is_latin(t) || ((size_t)t < unknown_.size() && unknown_[(size_t)t]);
@@ -54,7 +54,7 @@ public:
 
     // 两个模型的组合词表（组合推理用）：a 的编号原样保留，b 独有的字接在后面。
     // to_a、to_b 把组合编号映射回各自的词表（不认识的字映射为 <unk>，0~2 号特殊符号一一对应）。
-    // 只有一方认识的字记为 is_unknown：离线融合把含这类字的候选记为无效，这里同样处理
+    // 只有一方认识的字仍从生成词典排除。已有候选打分由 FusedModel 按整词判断。
     static Vocab make_union(const Vocab & a, const Vocab & b, std::vector<Token> * to_a, std::vector<Token> * to_b);
 
     // 字表与“词表外”标记都相同（换模型时据此判断词典索引能否沿用）

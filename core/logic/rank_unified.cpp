@@ -1,5 +1,5 @@
 // r      候选在打分组内的 Rime 原名次（最近使用提升之前），1 起
-// s      模型分；λ 为 0 时不参与。模型在用而某候选无效分（如含词表外字）时，总分为 −∞
+// s      模型分；λ 为 0 时不参与。缺字候选不参与模型重排，其他无效分仍为 −∞
 // dw     词在词典里的权重（词频）；单字、四字以上等不在索引里的取 dw_unknown
 // λ      不用模型时为 0；随上文汉字数线性增长，lam_ctx_full 个汉字时达到 lam_max。
 //        上文不足 2 个汉字时，候选不少于 nc_min_chars 个字取 lam_max，否则为 0；输入只有 1～2 个字母时再乘 lam_short
@@ -65,6 +65,7 @@ double unified_lam(const UnifiedParams & p, int ctx_chars, int input_len, bool u
 // 观察点只读已经算出的量或用与下一行完全相同的表达式求单项，不改变 t 的计算顺序
 double unified_score(const Feat & f, const UnifiedParams & p, double lam, double smax, UnifiedTerms * terms) {
     SUZU_EXPLAIN_DO(*terms = UnifiedTerms{});
+    if (f.oov) lam = 0;
     if (f.wd) { SUZU_EXPLAIN_DO(terms->weird = true); return kNegInf; }
     double t = f.base ? 0 : -p.alpha * std::log(static_cast<double>(f.r));
     SUZU_EXPLAIN_DO(terms->prior = t);
@@ -113,7 +114,10 @@ Ordered unified_order(const std::vector<Feat> & feats, const UnifiedParams & p, 
     for (const auto & f : feats) if (f.s && *f.s > smax) smax = *f.s;
     std::vector<std::pair<int, double>> arr;
     arr.reserve(feats.size());
-    for (size_t i = 0; i < feats.size(); i++) arr.emplace_back(static_cast<int>(i), unified_score(feats[i], p, lam, smax));
+    for (size_t i = 0; i < feats.size(); i++) {
+        if (lam > 0 && feats[i].oov) continue;
+        arr.emplace_back(static_cast<int>(i), unified_score(feats[i], p, lam, smax));
+    }
     // 与 Lua 的 table.sort 同一算法：总分与原名次都相同时（如名次相同的两个生成词），先后与原实现一致
     lua_sort(arr, [&](const std::pair<int, double> & a, const std::pair<int, double> & b) {
         if (a.second != b.second) return a.second > b.second;
@@ -121,7 +125,16 @@ Ordered unified_order(const std::vector<Feat> & feats, const UnifiedParams & p, 
     });
     Ordered o;
     o.smax = smax;
-    for (auto & [i, t] : arr) { o.idx.push_back(i); o.total.push_back(t); }
+    size_t next = 0;
+    for (size_t i = 0; i < feats.size(); i++) {
+        if (lam > 0 && feats[i].oov) {
+            o.idx.push_back(static_cast<int>(i));
+            o.total.push_back(unified_score(feats[i], p, 0, smax));
+        } else {
+            o.idx.push_back(arr[next].first);
+            o.total.push_back(arr[next++].second);
+        }
+    }
     return o;
 }
 

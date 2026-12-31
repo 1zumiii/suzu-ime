@@ -163,8 +163,6 @@ int default_inference_threads() {
     return default_thread_plan().n_threads;
 }
 
-constexpr double kOovScore = -1e12;   // 低于 Lua 端的有效分下限（-1e9）
-
 namespace {
 
 constexpr int kWarmJobs = 8;   // 预热期最多这么多个任务
@@ -690,10 +688,10 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
         }
     }
     // 含词表外字（编成 <unk>）的候选：模型分不可信。<unk> 在训练语料里很常见，单个 <unk> 的对数概率远高于
-    // 任何真实的词，生僻字候选会因此排到首位。这类候选记为无效分，由 Lua 排到同组末尾。
+    // 任何真实的词，生僻字候选会因此排到首位。组合中单边缺字由 FusedModel 按整词处理。
     job->oov.assign(job->cand_tokens.size(), 0);
     for (size_t i = 0; i < job->oov.size(); i++)
-        for (Token t : job->cand_tokens[i]) if (vocab->is_unknown(t)) { job->oov[i] = 1; break; }
+        for (Token t : job->cand_tokens[i]) if (t == kUnkToken || vocab->is_latin(t)) { job->oov[i] = 1; break; }
 
 #ifdef SUZU_TEST_SCORE_ADMISSION
     wait_before_score_admission();
@@ -711,7 +709,6 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
         stats_.ok++;
         stats_.cache_hits++;
         stats_.wait_ms.add(ms_between(t0, Clock::now()));
-        mark_oov(*job, &res->scores);
         res->status = ScoreStatus::Ok;
         res->cache_hit = true;
         return nullptr;
@@ -761,12 +758,7 @@ void Engine::finish_score(const std::shared_ptr<ScoreJob> & job, Clock::time_poi
     if (!job->ok) { stats_.skip_error++; res->status = ScoreStatus::Error; return; }
     stats_.ok++;
     res->scores = job->scores;
-    mark_oov(*job, &res->scores);
     res->status = ScoreStatus::Ok;
-}
-
-void Engine::mark_oov(const ScoreJob & job, std::vector<double> * sc) {
-    for (size_t i = 0; i < sc->size() && i < job.oov.size(); i++) if (job.oov[i]) (*sc)[i] = kOovScore;
 }
 
 void Engine::fill_generated(const ScoreJob & job, const std::vector<double> & flat, GenResult * res) {
@@ -1969,6 +1961,13 @@ void Engine::run_score(const std::shared_ptr<ScoreJob> & job) {
     if (ok && job->gen && job->prior) {
         for (size_t i = 0; i < scores.size() && i < job->prior->size(); i++)
             if (scores[i] > SuzuModel::kNotReached / 2) scores[i] += (*job->prior)[i];
+    }
+    // 在精排前屏蔽 <unk>，让缓存与首次返回都保留精排补出的分数。
+    if (ok && !job->gen) {
+        for (size_t i = 0; i < scores.size() && i < job->oov.size(); i++) {
+            if (job->oov[i]) scores[i] = kOovScore;
+            else if (scores[i] == kOovScore) job->oov[i] = 1;
+        }
     }
     const bool settled = !ok || job->gen || !refine_ || job->seen.text.empty() || run_refine(*job, &scores);
     if (ok && job->gen) scores = top_k_flat(scores, job->k);
