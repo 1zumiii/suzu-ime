@@ -77,8 +77,7 @@ struct SettingsRootView: View {
     @State private var showSaveToGallery = false
     @State private var showGuide = false
     @State private var didCheckGuide = false
-    /// 只为介绍联合推理打开引导：直接停在推理模式这一步
-    @State private var guideAtInference = false
+    @State private var showSpotlight = false
     @State private var wipe: DotWipe?
     @State private var toastClearance: CGFloat = 0
     @State private var wipeTask: Task<Void, Never>?
@@ -128,7 +127,6 @@ struct SettingsRootView: View {
                         }
                         HStack(spacing: 8) {
                             Button {
-                                guideAtInference = false
                                 showGuide = true
                             } label: {
                                 Label("使用引导", systemImage: "questionmark.circle")
@@ -268,14 +266,17 @@ struct SettingsRootView: View {
             if CommandLine.arguments.contains("--updated") { selection = .about }
             // 安装包在没能自动添加输入法时用 --setup 打开设置，这时引导一定要出现。
             let fullGuide = !didDismissSetupGuide || CommandLine.arguments.contains("--setup")
-            // 联合推理上线后，新老用户都看一次推理模式这一步；看过留下标记，之后的版本不再弹出
-            guideAtInference = !fullGuide && !InferenceIntro.seen(userDataDir: store.userDataDir)
-            showGuide = fullGuide || guideAtInference
+            showGuide = fullGuide
+            // 老用户升级后看一次新功能介绍，弹出就算看过
+            if !fullGuide, FeatureSpotlightRecord.needsShow(userDataDir: store.userDataDir) {
+                FeatureSpotlightRecord.markSeen(userDataDir: store.userDataDir)
+                showSpotlight = true
+            }
         }
         .onDisappear { finishThemeSwitch() }
         .onReceive(NotificationCenter.default.publisher(for: SettingsAppDelegate.showGuide)) { _ in
             guard !showGuide else { return }
-            guideAtInference = false
+            showSpotlight = false
             showGuide = true
         }
         .onReceive(NotificationCenter.default.publisher(for: SettingsAppDelegate.showAbout)) { _ in
@@ -288,11 +289,19 @@ struct SettingsRootView: View {
                 store.showUpdateSheet = true
             }
         }
+        .sheet(isPresented: $showSpotlight) {
+            let spotlight = FeatureSpotlight.current
+            FeatureSpotlightView(spotlight: spotlight, dismiss: { showSpotlight = false }) {
+                spotlight.prepare(pleroma)
+                selection = spotlight.section
+                showSpotlight = false
+            }
+        }
         .sheet(isPresented: $showGuide, onDismiss: {
             didDismissSetupGuide = true
-            InferenceIntro.markSeen(userDataDir: store.userDataDir)
+            FeatureSpotlightRecord.markSeen(userDataDir: store.userDataDir)
         }) {
-            SetupGuideView(store: store, models: models, pleroma: pleroma, startAtInference: guideAtInference,
+            SetupGuideView(store: store, models: models, pleroma: pleroma,
                            finish: { showGuide = false }) {
                 selection = .models
                 showGuide = false

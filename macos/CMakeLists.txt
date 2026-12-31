@@ -234,7 +234,9 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Models/PleromaDownloads.swift
   SuzuSettings/Sources/Migration/SquirrelMigrator.swift
   SuzuSettings/Sources/Migration/MigrationView.swift
-  SuzuSettings/Sources/Setup/SetupGuideView.swift)
+  SuzuSettings/Sources/Setup/SetupGuideView.swift
+  SuzuSettings/Sources/Setup/FeatureSpotlight.swift
+  Shared/Sources/FeatureSpotlightRecord.swift)
 
 set(_core_include "${CMAKE_CURRENT_SOURCE_DIR}/../input-core/include")
 set(_render_include "${CMAKE_CURRENT_SOURCE_DIR}/../core/render/include")
@@ -372,7 +374,7 @@ add_custom_command(TARGET SuzuSettings POST_BUILD
 
 # 输入源工具（注册、启用、回读、切换），不包成 .app，运行时 Dock 里不出现图标。
 add_executable(suzu-input-source InputSourceTool/main.swift InputSourceTool/SandboxInputSourceCache.swift
-  InputSourceTool/IndexPrebuilder.swift SuzuInput/Sources/Core/CoreRuntime.swift)
+  InputSourceTool/IndexPrebuilder.swift SuzuInput/Sources/Core/CoreRuntime.swift Shared/Sources/FeatureSpotlightRecord.swift)
 set_target_properties(suzu-input-source PROPERTIES Swift_LANGUAGE_VERSION 6)
 target_compile_options(suzu-input-source PRIVATE "-target" "${_swift_target}")
 target_link_libraries(suzu-input-source PRIVATE "-framework Carbon")

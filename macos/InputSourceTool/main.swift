@@ -66,8 +66,6 @@ struct InputSourceInstaller {
     let helperURL: URL
     private let firstEnableURL: URL
     private let selectURL: URL
-    /// 设置程序看过联合推理介绍后留下的标记（SetupGuideView 的 InferenceIntro）
-    private let introURL: URL
 
     init() {
         // 本工具在 Suzu.app/Contents/Helpers/ 里，设置应用在它旁边。
@@ -82,7 +80,6 @@ struct InputSourceInstaller {
         let userDataDir = Self.userDataDir
         firstEnableURL = userDataDir.appendingPathComponent(Self.firstEnableMarker)
         selectURL = userDataDir.appendingPathComponent(Self.selectMarker)
-        introURL = userDataDir.appendingPathComponent(".intro-inference-seen")
     }
 
     /// 注册 Suzu.app。Suzu 还不在启用列表里时尝试启用，并留下标记供后面的步骤使用。
@@ -144,8 +141,8 @@ struct InputSourceInstaller {
     func finish() -> Int32 {
         guard FileManager.default.fileExists(atPath: firstEnableURL.path) else {
             InstallerTasks.log("upgrade; keeping the current input source")
-            // 还没看过联合推理介绍的老用户，升级后打开一次设置，设置会停在引导的推理模式这一步
-            if !FileManager.default.fileExists(atPath: introURL.path),
+            // 这一版有新功能要介绍、用户还没看过时，升级后打开一次设置，设置会弹出介绍
+            if FeatureSpotlightRecord.needsShow(userDataDir: Self.userDataDir),
                ProcessInfo.processInfo.environment["COMMAND_LINE_INSTALL"] == nil {
                 openSettings(arguments: [])
             }
