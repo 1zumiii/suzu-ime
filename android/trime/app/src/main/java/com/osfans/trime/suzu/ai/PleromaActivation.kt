@@ -29,8 +29,9 @@ class PleromaActivation(
     /** 切到主线程执行 */
     private val post: (() -> Unit) -> Unit,
 ) {
-    data class Combination(val a: String, val b: String, val weightA: Double) {
-        fun sameModels(other: Combination) = a == other.a && b == other.b
+    /** [henosis] 为 true 时是汇流：两个模型之上再加精排模型 */
+    data class Combination(val a: String, val b: String, val weightA: Double, val henosis: Boolean = false) {
+        fun sameModels(other: Combination) = a == other.a && b == other.b && henosis == other.henosis
     }
 
     sealed interface Outcome {
@@ -70,8 +71,10 @@ class PleromaActivation(
 
     /** 组合里还没下载的模型；名录里找不到的模型不算缺失，交给核心校验 */
     fun missingOf(c: Combination): List<PleromaCore.Model> {
-        val models = library()?.models.orEmpty()
-        return listOf(c.a, c.b).mapNotNull { id -> models.firstOrNull { it.id == id }?.takeIf { !it.available } }
+        val library = library()
+        val models = library?.models.orEmpty()
+        return listOf(c.a, c.b).mapNotNull { id -> models.firstOrNull { it.id == id }?.takeIf { !it.available } } +
+            listOfNotNull(library?.refiner?.takeIf { c.henosis && !it.available })
     }
 
     /** 选了一个组合：资产齐全就直接启用；否则记为当前选择，等用户确认下载 */
@@ -156,7 +159,7 @@ class PleromaActivation(
             val main = Handler(Looper.getMainLooper())
             PleromaActivation(
                 library = PleromaCore::library,
-                write = { c -> PleromaCore.setPair(c.a, c.b, c.weightA, enable = true) },
+                write = { c -> PleromaCore.setPair(c.a, c.b, c.weightA, enable = true, refine = c.henosis) },
                 reload = { AiBackends.reloadIfRunning(appContext) },
                 download = PleromaDownloads::startCombination,
                 post = { block -> main.post(block) },

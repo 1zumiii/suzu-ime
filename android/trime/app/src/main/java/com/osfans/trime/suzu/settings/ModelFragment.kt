@@ -37,7 +37,7 @@ import kotlinx.coroutines.launch
 class ModelFragment : PaddingPreferenceFragment() {
     private val viewModel: MainViewModel by activityViewModels()
 
-    private var card: ModelCardPreference? = null
+    private var card: InferenceCardPreference? = null
     private var grammarNotice: GrammarNoticePreference? = null
     private var grammarSwitch: SwitchPreferenceCompat? = null
     private var storagePref: Preference? = null
@@ -97,14 +97,14 @@ class ModelFragment : PaddingPreferenceFragment() {
         }
         pleroma = pl
         preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
-            // 顶部：推理方式切换；单模型时是当前模型卡片，Syzygy 时是组合卡片和“组合配置”
+            // 顶部：推理模式切换；原初是当前模型卡片，交织和汇流是组合卡片和“组合配置”
             pl.addMode(this)
             if (pl.enabled) {
                 card = null
                 pl.addCard(this)
                 pl.addConfig(this)
             } else {
-                card = ModelCardPreference(ctx) { onModelCardClick() }.also(::addPreference)
+                card = InferenceCardPreference(ctx, InferenceTier.SINGLE) { onModelCardClick() }.also(::addPreference)
             }
             addCategory(getString(R.string.suzu_cat_ai_inference)) {
                 addPreference(
@@ -184,22 +184,22 @@ class ModelFragment : PaddingPreferenceFragment() {
             percent = (state as? SuzuAssets.State.Downloading)?.percent
             when {
                 state is SuzuAssets.State.Downloading -> {
-                    label = getString(R.string.suzu_model_card_downloading, state.percent, state.doneMb, state.totalMb)
+                    status = getString(R.string.suzu_model_card_downloading, state.percent, state.doneMb, state.totalMb)
                     name = state.model?.title ?: getString(R.string.suzu_model_name)
                     action = getString(R.string.suzu_cancel_download_short)
                 }
                 SuzuAssets.isInstalled(SuzuAsset.Model) -> {
-                    label = getString(R.string.suzu_model_card_in_use)
+                    status = null
                     name = SuzuAssets.installedModelTitle() ?: getString(R.string.suzu_model_name)
                     action = getString(R.string.suzu_choose_model)
                 }
                 state is SuzuAssets.State.Failed -> {
-                    label = getString(R.string.suzu_model_card_failed)
+                    status = getString(R.string.suzu_model_card_failed)
                     name = state.message
                     action = getString(R.string.suzu_choose_model_retry)
                 }
                 else -> {
-                    label = getString(R.string.suzu_model_card_missing)
+                    status = getString(R.string.suzu_model_card_missing)
                     name = getString(R.string.suzu_model_none)
                     action = getString(R.string.suzu_choose_model_download)
                 }

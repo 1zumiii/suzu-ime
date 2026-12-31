@@ -26,15 +26,18 @@ import com.osfans.trime.ui.common.themeColor
 import com.osfans.trime.ui.common.radioSheet
 import com.osfans.trime.ui.common.settingsSheet
 import com.osfans.trime.util.addCategory
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /** 联合推理里选中的两个模型与权重；模型没下载时只存在页面和 [PleromaActivation] 里，下载完才写入核心 */
 private typealias Pair = PleromaActivation.Combination
 
 /**
- * 模型页的组合推理（Syzygy）部分：顶部的推理方式切换、组合卡片、“组合配置”分组（模型 A、模型 B、组合权重）。
+ * 模型页的推理模式部分：顶部的三档切换（原初、交织、汇流）、组合卡片、“组合配置”分组。
+ * 交织可以调组合权重；汇流用默认配比，换成精排模型一行。还差 Ennoia 时先按两个模型运行，下载完再启用精排。
  * 模型库和选择都经核心读写（[PleromaCore]），改完重启推理服务生效。onModeChanged 在切换推理方式后调用，页面据此重建。
  */
 class PleromaPrefs(
@@ -42,7 +45,9 @@ class PleromaPrefs(
     private val onModeChanged: () -> Unit,
 ) {
     private var mode: InferenceModePreference? = null
-    private var card: PleromaCardPreference? = null
+    private var card: InferenceCardPreference? = null
+    private var refinerRow: Preference? = null
+    private var builtTier: InferenceTier? = null
     private var modelA: Preference? = null
     private var modelB: Preference? = null
     private var weight: Preference? = null
@@ -54,7 +59,18 @@ class PleromaPrefs(
     companion object {
         /** 用户切到了联合推理，但组合的模型还没下载完，选择还没写入核心。页面重建时保持联合推理的界面 */
         private var viewFused = false
+
+        /** 用户切到了汇流，但 Ennoia 还没启用 */
+        private var viewHenosis = false
         private var draft: Pair? = null
+
+        /** 从新功能介绍过来：缺 Ennoia 时先把页面停在汇流，只是展示，下载才生效 */
+        fun previewHenosis() {
+            val refiner = PleromaCore.library()?.refiner ?: return
+            if (refiner.available) return
+            viewFused = true
+            viewHenosis = true
+        }
     }
 
     /** 模型库里有模型时才显示切换 */
@@ -65,16 +81,25 @@ class PleromaPrefs(
     /** 页面按联合推理排版：已启用，或已切过去、等着下载 */
     val enabled get() = hasLibrary && (applied || viewFused)
 
+    private val refiner get() = library?.refiner
+
+    private val tier: InferenceTier
+        get() = when {
+            !enabled -> InferenceTier.SINGLE
+            refiner != null && (viewHenosis || applied && sel?.refine == true) -> InferenceTier.HENOSIS
+            else -> InferenceTier.SYZYGY
+        }
+
     fun addMode(screen: PreferenceScreen) {
         if (!hasLibrary) return
-        mode = InferenceModePreference(
-            ctx,
-            listOf(ctx.getString(R.string.suzu_pleroma_mode_single), ctx.getString(R.string.suzu_pleroma_mode_fused)),
-        ) { which -> switchMode(which == 1) }.also(screen::addPreference)
+        mode = InferenceModePreference(ctx, ctx.inferenceTierLabels(refiner != null)) { which ->
+            switchMode(InferenceTier.entries[which])
+        }.also(screen::addPreference)
     }
 
     fun addCard(screen: PreferenceScreen) {
-        card = PleromaCardPreference(ctx) { pickPreset() }.also(screen::addPreference)
+        builtTier = tier
+        card = InferenceCardPreference(ctx, tier) { pickPreset() }.also(screen::addPreference)
         applyRow = AssetPreference(ctx).apply {
             title = ctx.getString(R.string.suzu_download_and_use)
             isVisible = false
@@ -98,17 +123,27 @@ class PleromaPrefs(
                 icon = PartnerModelIconDrawable(ctx.themeColor(androidx.appcompat.R.attr.colorPrimary), ctx.iconPx())
                 setOnPreferenceClickListener { pickModel("id_b"); true }
             }.also(::addPreference)
-            weight = Preference(ctx).apply {
-                title = ctx.getString(R.string.suzu_pleroma_weight)
-                mdiIcon("tune")
-                setOnPreferenceClickListener { editWeight(); true }
-            }.also(::addPreference)
+            weight = null
+            refinerRow = null
+            if (tier == InferenceTier.HENOSIS) {
+                refinerRow = Preference(ctx).apply {
+                    title = ctx.getString(R.string.suzu_pleroma_refiner)
+                    icon = RingsIconDrawable(InferenceTier.GOLD, ctx.iconPx())
+                    setOnPreferenceClickListener { confirmDownload(current()); true }
+                }.also(::addPreference)
+            } else {
+                weight = Preference(ctx).apply {
+                    title = ctx.getString(R.string.suzu_pleroma_weight)
+                    mdiIcon("tune")
+                    setOnPreferenceClickListener { editWeight(); true }
+                }.also(::addPreference)
+            }
         }
     }
 
     /** “存储”里列出的联合推理模型：已下载、不与“模型”页共用文件的。正在用的不能删 */
     fun storageActions(onChanged: () -> Unit): List<SheetAction> =
-        library?.models.orEmpty().filter { it.available && it.owned }.map { model ->
+        stored.map { model ->
             val inUse = uses(model.id)
             SheetAction(
                 title = model.shortTitle,
@@ -120,15 +155,19 @@ class PleromaPrefs(
             ) { if (!inUse) confirmRemove(model, onChanged) }
         }
 
-    val storageCount get() = library?.models.orEmpty().count { it.available && it.owned }
+    /** 模型库目录里已下载的模型，含精排模型 */
+    private val stored
+        get() = library?.models.orEmpty().filter { it.available && it.owned } + library?.refiners.orEmpty().filter { it.available }
+
+    val storageCount get() = stored.size
 
     fun renderDownloads() {
         val download = PleromaDownloads.state.value
         applyRow?.apply {
             val combining = download?.takeIf { it.id == PleromaDownloads.COMBINATION }
             val missing = missingOf(current())
-            // 已启用时换成要下载的组合，也在这里显示进度
-            isVisible = combining != null || (!applied && missing.isNotEmpty())
+            // 已启用时换成要下载的组合，也在这里显示进度。汇流还差 Ennoia 时也从这里下载
+            isVisible = combining != null || (missing.isNotEmpty() && (!applied || viewHenosis))
             percent = combining?.percent
             summary = if (combining != null) {
                 ctx.getString(R.string.suzu_pleroma_download_tap_stop, combining.percent)
@@ -157,6 +196,7 @@ class PleromaPrefs(
 
     private fun uses(id: String): Boolean {
         val selected = sel?.takeIf { it.enabled } ?: return false
+        if (id == refiner?.id) return selected.mode != "single" && selected.refine
         return if (selected.mode == "single") id == selected.id_single else id == selected.id_a || id == selected.id_b
     }
 
@@ -166,7 +206,9 @@ class PleromaPrefs(
     private fun usable(m: PleromaCore.Model) = m.available || m.canDownload
 
     private fun missingOf(p: Pair?): List<PleromaCore.Model> =
-        if (p == null) emptyList() else listOf(p.a, p.b).mapNotNull { id -> model(id)?.takeIf { !it.available } }
+        if (p == null) emptyList()
+        else listOf(p.a, p.b).mapNotNull { id -> model(id)?.takeIf { !it.available } } +
+            listOfNotNull(refiner?.takeIf { p.henosis && !it.available })
 
     /** 启用结果的提示：失败时显示核心给的原因，返回是否已启用 */
     private fun report(outcome: PleromaActivation.Outcome, context: Context = ctx): Boolean = when (outcome) {
@@ -187,7 +229,9 @@ class PleromaPrefs(
             library?.presets.orEmpty().filter { p -> listOf(p.a, p.b).all { id -> model(id)?.let(::usable) == true } }
 
     /** 卡片上显示的组合：已启用时是核心里的选择，否则是待下载的组合，再否则是上次的选择或“综合增强” */
-    private fun current(): Pair? {
+    private fun current(): Pair? = currentPair()?.copy(henosis = tier == InferenceTier.HENOSIS)
+
+    private fun currentPair(): Pair? {
         val s = sel
         if (s != null && s.enabled) return Pair(s.id_a, s.id_b, s.weight_a)
         draft?.let { return it }
@@ -199,9 +243,28 @@ class PleromaPrefs(
     private fun presetOf(p: Pair?) =
         library?.presets.orEmpty().firstOrNull { p != null && it.a == p.a && it.b == p.b && kotlin.math.abs(it.weight_a - p.weightA) < 0.005 }
 
+    /** 汇流不能调配比：有预设的按预设，没有的保持原样 */
+    private fun tuned(p: Pair): Pair {
+        val preset = library?.presets.orEmpty().firstOrNull { it.a == p.a && it.b == p.b } ?: return p
+        return p.copy(weightA = preset.weight_a)
+    }
+
+    /** 交给 [PleromaActivation] 启用。只差 Ennoia 时先启用两个模型，页面仍停在汇流 */
+    private fun activate(p: Pair): PleromaActivation.Outcome {
+        val outcome = activation.choose(p)
+        if (!p.henosis || outcome !is PleromaActivation.Outcome.NeedsDownload || outcome.missing.any { !it.refiner }) return outcome
+        val s = sel
+        val base = p.copy(henosis = false)
+        if (s != null && applied && s.mode != "single" && Pair(s.id_a, s.id_b, s.weight_a) == base) {
+            activation.cancel()
+            return PleromaActivation.Outcome.Applied(base)
+        }
+        return activation.choose(base)
+    }
+
     /** 选了一个组合：模型都在就直接用，否则留在页面上并提示下载。下载中的旧组合随之作废 */
     private fun choose(p: Pair, prompt: Boolean = true) {
-        val outcome = activation.choose(p)
+        val outcome = activate(p)
         if (outcome !is PleromaActivation.Outcome.NeedsDownload) {
             draft = null
             report(outcome)
@@ -238,10 +301,19 @@ class PleromaPrefs(
     fun render() {
         library = PleromaCore.library()
         sel = PleromaCore.selection()
+        if (applied) viewFused = false
+        if (applied && sel?.refine == true) viewHenosis = false
+        // 停在汇流、组合已在用，而 Ennoia 已下载：启用精排。写不进去就退回交织，不反复尝试
+        if (viewHenosis && applied && refiner?.available == true) {
+            current()?.let { report(activation.choose(it)) }
+            viewHenosis = false
+            sel = PleromaCore.selection()
+        }
+        // 模式变了（如精排没启用成功），卡片和分组要换一套，由页面重建
+        if (builtTier != null && builtTier != tier) return onModeChanged()
         val s = sel ?: PleromaCore.Selection()
-        if (s.enabled) viewFused = false
         mode?.apply {
-            selected = if (enabled) 1 else 0
+            selected = tier.ordinal
             update()
         }
         val p = current()
@@ -250,33 +322,48 @@ class PleromaPrefs(
         val tb = titleOf(p?.b ?: s.id_b)
         val missing = missingOf(p)
         card?.apply {
-            label = ctx.getString(R.string.suzu_pleroma_card_label)
             name = if (applied) s.preset.ifBlank { ctx.getString(R.string.suzu_pleroma_custom) }
                    else presetOf(p)?.let { it.name.ifBlank { it.title } } ?: ctx.getString(R.string.suzu_pleroma_custom)
             // 已加载时不写：权重条两端已经写了两个模型
             status = if (applied) statusText(s) else if (missing.isNotEmpty()) ctx.getString(R.string.suzu_pleroma_needs_download) else null
-            left = "$ta · $a%"
-            right = "${100 - a}% · $tb"
-            weightA = a
+            weights = InferenceCardPreference.Weights("$ta · $a%", "${100 - a}% · $tb", a)
+            ennoia = refiner?.takeIf { p?.henosis == true }?.let { ennoiaOf(it, s) }
             action = ctx.getString(R.string.suzu_pleroma_pick_preset)
             update()
         }
         modelA?.summary = ta
         modelB?.summary = tb
         weight?.summary = ctx.getString(R.string.suzu_pleroma_weight_summary, a, 100 - a)
+        refinerRow?.apply {
+            val downloaded = refiner?.available == true
+            summary = if (downloaded) refiner?.shortTitle else ctx.getString(R.string.suzu_ennoia_missing)
+            isSelectable = !downloaded
+        }
         renderDownloads()
     }
 
-    /** 切到联合推理：沿用上次的组合，没有就用“综合增强”。模型没下载也切过去，再提示下载 */
-    private fun switchMode(fused: Boolean) {
-        if (!fused) {
+    private fun ennoiaOf(refiner: PleromaCore.Model, s: PleromaCore.Selection): InferenceCardPreference.Ennoia {
+        val active = s.refine && (s.status?.get("loaded") as? JsonObject)?.containsKey("refiner") == true
+        val state = when {
+            !refiner.available -> R.string.suzu_ennoia_missing
+            active -> R.string.suzu_ennoia_ready
+            else -> R.string.suzu_ennoia_idle
+        }
+        return InferenceCardPreference.Ennoia(ctx.getString(state), String.format(Locale.ROOT, "%.1f MB", refiner.size / 1e6), active)
+    }
+
+    /** 切换推理模式。组合沿用上次的，没有就用“综合增强”。模型没下载也切过去，再提示下载 */
+    private fun switchMode(next: InferenceTier) {
+        viewHenosis = next == InferenceTier.HENOSIS
+        if (next == InferenceTier.SINGLE) {
             viewFused = false
             draft = null
             activation.cancel()
             if (applied && !save { PleromaCore.setEnabled(false) }) return
         } else {
-            val p = current() ?: return render()
-            val outcome = activation.choose(p)
+            val base = currentPair()?.copy(henosis = viewHenosis) ?: return render()
+            val p = if (viewHenosis) tuned(base) else base
+            val outcome = activate(p)
             if (outcome is PleromaActivation.Outcome.NeedsDownload) {
                 draft = p
                 viewFused = true
@@ -323,9 +410,9 @@ class PleromaPrefs(
         ) { which ->
             val id = list[which].id
             // 选了另一边正在用的模型时两边互换，同 Mac
-            val next = if (slot == "id_a") Pair(id, if (id == p.b) p.a else p.b, p.weightA)
-                       else Pair(if (id == p.a) p.b else p.a, id, p.weightA)
-            choose(next)
+            val next = if (slot == "id_a") p.copy(a = id, b = if (id == p.b) p.a else p.b)
+                       else p.copy(a = if (id == p.a) p.b else p.a, b = id)
+            choose(if (p.henosis) tuned(next) else next)
         }
     }
 
@@ -345,7 +432,7 @@ class PleromaPrefs(
                 SheetOption(preset.name.ifBlank { preset.title }, text, badgeIf(missingOf(Pair(preset.a, preset.b, preset.weight_a)).isNotEmpty()))
             },
             selected = list.indexOfFirst { p != null && it.a == p.a && it.b == p.b && kotlin.math.abs(it.weight_a - p.weightA) < 0.005 },
-        ) { which -> list[which].let { preset -> choose(Pair(preset.a, preset.b, preset.weight_a)) } }
+        ) { which -> list[which].let { preset -> choose(Pair(preset.a, preset.b, preset.weight_a, henosis = p?.henosis == true)) } }
     }
 
     /** 滑杆上方左右两端分别是模型 A、模型 B 与各自的占比，拖动时跟着变 */
@@ -413,6 +500,14 @@ class PleromaPrefs(
         return true
     }
 }
+
+/** 切换条上的名字，顺序同 [InferenceTier]；名录里没有精排模型时不列汇流 */
+fun Context.inferenceTierLabels(henosis: Boolean): List<CharSequence> =
+    listOfNotNull(
+        getString(R.string.suzu_pleroma_mode_single),
+        getString(R.string.suzu_pleroma_mode_fused),
+        if (henosis) getString(R.string.suzu_pleroma_mode_henosis) else null,
+    )
 
 /** 和 MDI 图标同样大小（24dp） */
 private fun android.content.Context.iconPx() = (24 * resources.displayMetrics.density).toInt()

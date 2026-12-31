@@ -73,6 +73,50 @@ private fun circleThrough(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float,
 
 private fun withAlpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a.coerceIn(0, 255) shl 24)
 
+/** 沿圆周的非对称色温渐隐：在 peakDeg 最亮（暖金），向两侧分别在 spreadLeft / spreadRight 度内经淡紫灰渐隐到透明 */
+internal fun arcSweep(
+    cx: Float,
+    cy: Float,
+    peakDeg: Float,
+    spreadLeft: Float,
+    spreadRight: Float,
+    peakColor: Int,
+    midWarm: Int,
+    coolTail: Int,
+): Shader {
+    val fl = spreadLeft / 360f
+    val fr = spreadRight / 360f
+    val transparent = coolTail and 0x00FFFFFF
+    val g = android.graphics.SweepGradient(
+        cx,
+        cy,
+        intArrayOf(
+            transparent,
+            transparent,
+            coolTail,
+            midWarm,
+            peakColor,
+            midWarm,
+            coolTail,
+            transparent,
+            transparent,
+        ),
+        floatArrayOf(
+            0f,
+            (0.5f - fl).coerceAtLeast(0.001f),
+            0.5f - fl * 0.58f,
+            0.5f - fl * 0.24f,
+            0.5f,
+            0.5f + fr * 0.24f,
+            0.5f + fr * 0.58f,
+            (0.5f + fr).coerceAtMost(0.999f),
+            1f,
+        ),
+    )
+    g.setLocalMatrix(android.graphics.Matrix().apply { setRotate(peakDeg - 180f, cx, cy) })
+    return g
+}
+
 /** 线条图标的公共部分：24 格坐标系，描边宽度随尺寸缩放 */
 abstract class LineIconDrawable(
     color: Int,
@@ -176,7 +220,6 @@ class PleromaCardDrawable(
     private val rect = RectF()
     private val clip = Path()
     private val planetClip = Path()
-    private val matrix = android.graphics.Matrix()
 
     override fun draw(canvas: Canvas) {
         val b = bounds
@@ -366,51 +409,6 @@ class PleromaCardDrawable(
         canvas.drawRoundRect(rect, radius - inset, radius - inset, border)
     }
 
-    /** 沿圆周的非对称色温渐隐：在 peakDeg 最亮（暖金），向两侧分别在 spreadLeft / spreadRight 度内经淡紫灰渐隐到透明 */
-    private fun arcSweep(
-        cx: Float,
-        cy: Float,
-        peakDeg: Float,
-        spreadLeft: Float,
-        spreadRight: Float,
-        peakColor: Int,
-        midWarm: Int,
-        coolTail: Int,
-    ): Shader {
-        val fl = spreadLeft / 360f
-        val fr = spreadRight / 360f
-        val transparent = coolTail and 0x00FFFFFF
-        val g = android.graphics.SweepGradient(
-            cx,
-            cy,
-            intArrayOf(
-                transparent,
-                transparent,
-                coolTail,
-                midWarm,
-                peakColor,
-                midWarm,
-                coolTail,
-                transparent,
-                transparent,
-            ),
-            floatArrayOf(
-                0f,
-                (0.5f - fl).coerceAtLeast(0.001f),
-                0.5f - fl * 0.58f,
-                0.5f - fl * 0.24f,
-                0.5f,
-                0.5f + fr * 0.24f,
-                0.5f + fr * 0.58f,
-                (0.5f + fr).coerceAtMost(0.999f),
-                1f,
-            ),
-        )
-        matrix.setRotate(peakDeg - 180f, cx, cy)
-        g.setLocalMatrix(matrix)
-        return g
-    }
-
     override fun setAlpha(alpha: Int) {
         fill.alpha = alpha
     }
@@ -453,9 +451,10 @@ class ToggleTrackDrawable(
     override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
-/** 选中“联合推理”的胶囊：自上而下的紫色渐变、浅色细边和一圈柔光，与桌面端一致 */
+/** 选中的胶囊：渐变底、浅色细边和一圈柔光，与桌面端一致。交织自上而下是紫色，汇流从左到右由紫到金 */
 class FusedToggleDrawable(
     private val density: Float,
+    private val henosis: Boolean = false,
 ) : Drawable() {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { isDither = true }
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -467,12 +466,12 @@ class FusedToggleDrawable(
 
     override fun onBoundsChange(bounds: Rect) {
         fill.shader = LinearGradient(
-            0f,
+            bounds.left.toFloat(),
             bounds.top.toFloat(),
-            0f,
-            bounds.bottom.toFloat(),
+            if (henosis) bounds.right.toFloat() else bounds.left.toFloat(),
+            if (henosis) bounds.top.toFloat() else bounds.bottom.toFloat(),
             0xFF9B7BF7.toInt(),
-            0xFF613BC7.toInt(),
+            if (henosis) 0xFFE6B96A.toInt() else 0xFF613BC7.toInt(),
             Shader.TileMode.CLAMP,
         )
     }
@@ -481,7 +480,7 @@ class FusedToggleDrawable(
         rect.set(bounds)
         val r = rect.height() / 2f
         for (i in GLOW.indices step 2) {
-            glow.color = withAlpha(0x9B7BF7, GLOW[i + 1])
+            glow.color = withAlpha(if (henosis) 0xC49AB0 else 0x9B7BF7, GLOW[i + 1])
             glow.strokeWidth = density * GLOW[i]
             canvas.drawRoundRect(rect, r, r, glow)
         }

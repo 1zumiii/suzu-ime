@@ -57,8 +57,8 @@ class SetupActivity : AppCompatActivity() {
 
     private fun completeSetup() {
         SetupPage.markDecided()
-        // 引导里已经介绍过联合推理，回到设置时不再弹介绍
-        com.osfans.trime.suzu.settings.PleromaIntro.markSeen()
+        // 引导里已经介绍过推理模式，回到设置时不再弹介绍
+        com.osfans.trime.suzu.settings.FeatureIntro.markSeen()
         com.osfans.trime.ui.main.studio.StudioIntro.markSeen()
         startActivity<MainActivity>()
         finish()

@@ -28,7 +28,9 @@ import com.osfans.trime.suzu.SuzuModels
 import com.osfans.trime.suzu.ai.PleromaActivation
 import com.osfans.trime.suzu.ai.PleromaCore
 import com.osfans.trime.suzu.ai.PleromaDownloads
+import com.osfans.trime.suzu.settings.InferenceTier
 import com.osfans.trime.suzu.settings.inferenceModeToggle
+import com.osfans.trime.suzu.settings.inferenceTierLabels
 import com.osfans.trime.suzu.settings.inferenceToggleHeight
 import com.osfans.trime.suzu.settings.SettingsDeploy
 import com.osfans.trime.suzu.settings.FuzzyDeployQueue.State
@@ -47,8 +49,8 @@ class SetupFragment : Fragment() {
     private var toggleHolder: FrameLayout? = null
 
     companion object {
-        /** 推理模式一步的选择：默认联合推理和“综合增强”，翻页、转屏后保留 */
-        private var fused = true
+        /** 推理模式一步的选择：默认汇流和“综合增强”，翻页、转屏后保留 */
+        private var chosen = InferenceTier.HENOSIS
         private var presetId: String? = null
     }
 
@@ -139,16 +141,15 @@ class SetupFragment : Fragment() {
             if (page == SetupPage.Model) {
                 toggleHolder?.apply {
                     removeAllViews()
-                    val labels = listOf(getString(R.string.suzu_pleroma_mode_single), getString(R.string.suzu_pleroma_mode_fused))
-                    addView(ctx.inferenceModeToggle(labels, if (fused) 1 else 0) { i ->
-                        fused = i == 1
-                        // 切回单模型：下载中的组合作废，下载完的文件留下但不启用
-                        if (!fused) PleromaActivation.shared.cancel()
+                    addView(ctx.inferenceModeToggle(ctx.inferenceTierLabels(library?.refiner != null), tier.ordinal) { i ->
+                        chosen = InferenceTier.entries[i]
+                        // 换了模式：下载中的组合作废，下载完的文件留下但不启用
+                        PleromaActivation.shared.cancel()
                         sync()
                         (activity as? SetupActivity)?.updateButtons()
                     }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ctx.inferenceToggleHeight()))
                 }
-                if (fused) {
+                if (tier != InferenceTier.SINGLE) {
                     syncFused()
                     return
                 }
@@ -183,9 +184,13 @@ class SetupFragment : Fragment() {
         }
     }
 
-    // ---- 推理模式一步的联合推理：选组合，模型没下载就下载，下载完自动启用
+    // ---- 推理模式一步的交织和汇流：选组合，模型没下载就下载，下载完自动启用
 
     private val library get() = PleromaCore.library()
+
+    /** 名录里没有精排模型时，汇流按交织处理 */
+    private val tier get() = if (chosen == InferenceTier.HENOSIS && library?.refiner == null) InferenceTier.SYZYGY else chosen
+    private val henosis get() = tier == InferenceTier.HENOSIS
 
     private fun shortTitle(id: String) = library?.models?.firstOrNull { it.id == id }?.shortTitle ?: id
 
@@ -196,12 +201,11 @@ class SetupFragment : Fragment() {
         }
     }
 
-    private fun missingOf(p: PleromaCore.Preset) =
-        listOf(p.a, p.b).mapNotNull { id -> library?.models?.firstOrNull { it.id == id && !it.available } }
+    private fun missingOf(p: PleromaCore.Preset) = PleromaActivation.shared.missingOf(combinationOf(p))
 
     private fun applied(p: PleromaCore.Preset): Boolean {
         val s = PleromaCore.selection() ?: return false
-        return s.enabled && s.mode != "single" && s.id_a == p.a && s.id_b == p.b && abs(s.weight_a - p.weight_a) < 0.005
+        return s.enabled && s.mode != "single" && s.id_a == p.a && s.id_b == p.b && abs(s.weight_a - p.weight_a) < 0.005 && s.refine == henosis
     }
 
     private fun syncFused() {
@@ -230,7 +234,8 @@ class SetupFragment : Fragment() {
                 presets.map { p ->
                     val a = (p.weight_a * 100).roundToInt()
                     val badge = if (missingOf(p).isNotEmpty()) getString(R.string.suzu_pleroma_badge_download) else null
-                    SheetOption(p.name.ifBlank { p.title }, "${shortTitle(p.a)} $a% + ${shortTitle(p.b)} ${100 - a}%", badge)
+                    val refiner = if (henosis) library?.refiner?.let { " + ${it.shortTitle}" }.orEmpty() else ""
+                    SheetOption(p.name.ifBlank { p.title }, "${shortTitle(p.a)} $a% + ${shortTitle(p.b)} ${100 - a}%$refiner", badge)
                 },
                 presets.indexOf(preset),
                 enabled = download == null,
@@ -260,7 +265,7 @@ class SetupFragment : Fragment() {
         }
     }
 
-    private fun combinationOf(p: PleromaCore.Preset) = PleromaActivation.Combination(p.a, p.b, p.weight_a)
+    private fun combinationOf(p: PleromaCore.Preset) = PleromaActivation.Combination(p.a, p.b, p.weight_a, henosis)
 
     /** 已就绪直接启用，缺资产时下载后启用；下载期间改了选择或切回单模型则不启用。规则与模型页共用 */
     private fun use(p: PleromaCore.Preset) {

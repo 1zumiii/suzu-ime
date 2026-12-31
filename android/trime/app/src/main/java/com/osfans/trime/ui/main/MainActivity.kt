@@ -48,7 +48,7 @@ import com.osfans.trime.ui.common.SheetButton
 import com.osfans.trime.ui.common.mdi
 import com.osfans.trime.ui.common.settingsSheet
 import com.osfans.trime.ui.common.themeColor
-import com.osfans.trime.suzu.settings.PleromaIntro
+import com.osfans.trime.suzu.settings.FeatureIntro
 import com.osfans.trime.ui.main.studio.StudioIntro
 import com.osfans.trime.ui.setup.SetupActivity
 import com.osfans.trime.util.item
@@ -156,11 +156,11 @@ class MainActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         processIntent(intent)
         if (savedInstanceState == null) checkNotificationPermission()
-        // 升级上来的老用户不走引导，弹一次联合推理介绍
+        // 升级上来的老用户不走引导，弹一次新功能介绍
         if (savedInstanceState == null) {
-            // 一次只弹一个，没看过联合推理的下次打开再介绍绘境 Lite
-            if (PleromaIntro.seen()) StudioIntro.showIfNeeded(this)
-            PleromaIntro.showIfNeeded(this) {
+            // 一次只弹一个，没看过新功能的下次打开再介绍绘境 Lite
+            if (FeatureIntro.seen()) StudioIntro.showIfNeeded(this)
+            FeatureIntro.showIfNeeded(this) {
                 navController.popBackStack(NavigationRoute.Main, false)
                 navController.navigate(NavigationRoute.Models)
             }

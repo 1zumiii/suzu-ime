@@ -158,7 +158,7 @@ internal class PleromaInstaller(
         val vocab = stage.resolve("vocabulary")
         val installedVocab = directory.resolve(model.vocab)
         // 已在的共享词表校验通过才复用；损坏时（核心此时显示为需下载）重新下载一份，装好后原子替换
-        val shared = installedVocab.exists() && intact(installedVocab, model.vocab_size, model.vocab_sha256)
+        val shared = model.refiner || installedVocab.exists() && intact(installedVocab, model.vocab_size, model.vocab_sha256)
         val total = model.size + model.vocab_size
         try {
             download(model, model.file, model.sha256, weights, model.size) { report(it, total) }
@@ -172,7 +172,7 @@ internal class PleromaInstaller(
                 if (!shared) {
                     // 校验过的新词表：没有就放进去，已有（损坏，或另一个下载刚装好的同一份）就整体替换，读者不会看到半个文件
                     if (!vocab.renameTo(installedVocab)) throw IOException("Cannot install vocabulary")
-                } else if (!installedVocab.exists() || installedVocab.length() != model.vocab_size) {
+                } else if (!model.refiner && (!installedVocab.exists() || installedVocab.length() != model.vocab_size)) {
                     throw PleromaTransfer.IntegrityError()
                 }
                 // 同名旧文件（例如大小不符的残留）同样整体替换；改名失败时旧文件原样保留

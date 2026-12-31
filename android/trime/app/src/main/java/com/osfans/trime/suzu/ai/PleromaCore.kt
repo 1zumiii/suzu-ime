@@ -51,6 +51,9 @@ object PleromaCore {
         val vocab_size: Long = 0,
     ) {
         val expert get() = role == "expert"
+
+        /** 精排模型（Ennoia）：只有一个文件，没有词表 */
+        val refiner get() = role == "refiner"
         val pickerTitle get() = picker_title.ifBlank { title }
 
         /** 卡片和提示里用的短名：去掉“Suzu-Pleroma-”“Suzu-UER6-”这类前缀和括号说明，同 Mac */
@@ -62,10 +65,13 @@ object PleromaCore {
         }
 
         val canDownload get() =
-            listOf(id, file, vocab, vocab_remote).all { filename.matches(it) } &&
-                repository.matches(repo) && hex40.matches(revision) &&
-                hex64.matches(sha256) && hex64.matches(vocab_sha256) &&
-                size in 1..10_000_000_000L && vocab_size in 1..10_000_000L
+            listOf(id, file).all { filename.matches(it) } &&
+                repository.matches(repo) && hex40.matches(revision) && hex64.matches(sha256) &&
+                size in 1..10_000_000_000L &&
+                (
+                    refiner || listOf(vocab, vocab_remote).all { filename.matches(it) } &&
+                        hex64.matches(vocab_sha256) && vocab_size in 1..10_000_000L
+                )
     }
 
     @Serializable
@@ -86,7 +92,11 @@ object PleromaCore {
         val presets: List<Preset> = emptyList(),
         val capabilities: List<String> = emptyList(),
         val error: String? = null,
-    )
+        val refiners: List<Model> = emptyList(),
+    ) {
+        /** 汇流用的精排模型；名录里没有时不提供汇流 */
+        val refiner get() = refiners.firstOrNull()
+    }
 
     /** 推理服务要加载的模型，核心按选择与文件是否齐全算出；fused 为 false 时只用 model（模型库里的单个模型） */
     @Serializable
@@ -111,6 +121,8 @@ object PleromaCore {
         val mode: String = "fused",
         val weight_a: Double = 0.5,
         val schedule: Int = 1,
+        /** 组合之上开了精排（汇流），且文件在 */
+        val refine: Boolean = false,
         /** 与当前组合一致的预设的语义名（核心匹配），自定义组合时为空串 */
         val preset: String = "",
         val load: Load? = null,
@@ -154,13 +166,14 @@ object PleromaCore {
     /** 写选择；校验失败时 body 是核心给的 {"键": "原因"} */
     fun setEnabled(on: Boolean) = write(buildJsonObject { put("enabled", on) })
 
-    fun setPair(a: String, b: String, weightA: Double, enable: Boolean? = null) =
+    fun setPair(a: String, b: String, weightA: Double, enable: Boolean? = null, refine: Boolean? = null) =
         write(buildJsonObject {
             put("mode", "fused")
             put("id_a", a)
             put("id_b", b)
             put("weight_a", weightA)
             if (enable != null) put("enabled", enable)
+            if (refine != null) put("refine", refine)
         })
 
     fun setWeight(weightA: Double) = write(buildJsonObject { put("weight_a", weightA) })

@@ -75,7 +75,7 @@ class PersonalWordsFragment : PaddingPreferenceFragment() {
                 InferenceModePreference(
                     ctx,
                     listOf(getString(R.string.suzu_learned_tab_auto), getString(R.string.emoji_custom)),
-                    fusedIcon = false,
+                    tiers = false,
                 ) {
                     tab = it
                     build()
