@@ -114,7 +114,6 @@ add_executable(suzu_win_tip_skin_tests
   ../SuzuServer/src/appearance_config.cpp
   ../SuzuServer/src/candidate_skin.cpp
   ../SuzuServer/src/skin_geometry.cpp
-  ../SuzuServer/src/pixel_text.cpp
 )
 target_compile_features(suzu_win_tip_skin_tests PRIVATE cxx_std_17)
 target_include_directories(suzu_win_tip_skin_tests

@@ -13,6 +13,7 @@
 #include "suzu/render/scene.h"
 #include "suzu/render/scene_theme.h"
 #include "suzu/render/text_style.h"
+#include "suzu/render/pixel_text.h"
 
 struct SuzuRenderSession {
   suzu::render::RenderSession core;
@@ -783,6 +784,44 @@ int suzu_render_check_model(const uint8_t* data, size_t size, char* out_error, s
     return 0;
   } catch (...) {
     CopyError("internal error", out_error, error_capacity);
+    return 0;
+  }
+}
+
+float suzu_render_pixel_font_grid(const char* family_utf8) {
+  return family_utf8 != nullptr ? suzu::render::pixel_text::OwnGrid(family_utf8) : 0.0f;
+}
+
+float suzu_render_pixel_cell(float unit) { return suzu::render::pixel_text::CellSize(unit); }
+
+int suzu_render_pixel_has_color(const uint8_t* cells, int32_t width, int32_t height, const uint8_t ink[3]) {
+  if (cells == nullptr || ink == nullptr || width <= 0 || height <= 0) return 0;
+  try {
+    const size_t size = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+    return suzu::render::pixel_text::HasColor({width, height, {cells, cells + size}}, {ink[0], ink[1], ink[2]}) ? 1 : 0;
+  } catch (...) {
+    return 0;
+  }
+}
+
+int suzu_render_pixel_text(const uint8_t* cells, int32_t width, int32_t height, const uint8_t* fine, int32_t fine_scale,
+                           const uint8_t ink[3], int local, float cell, uint8_t* out, size_t out_capacity) {
+  if (cells == nullptr || ink == nullptr || out == nullptr || width <= 0 || height <= 0 || !(cell > 0.0f)) return 0;
+  try {
+    namespace pixel = suzu::render::pixel_text;
+    const size_t size = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+    const pixel::Ink color{ink[0], ink[1], ink[2]};
+    pixel::Block b{width, height, {cells, cells + size}};
+    pixel::Harden(b, local != 0, color);
+    if (fine != nullptr && fine_scale > 1) {
+      const size_t n = static_cast<size_t>(fine_scale);
+      pixel::Refine(b, {width * fine_scale, height * fine_scale, {fine, fine + size * n * n}}, fine_scale, color);
+    }
+    const pixel::Block big = pixel::Enlarge(b, cell);
+    if (big.pixels.empty() || big.pixels.size() > out_capacity) return 0;
+    std::copy(big.pixels.begin(), big.pixels.end(), out);
+    return 1;
+  } catch (...) {
     return 0;
   }
 }

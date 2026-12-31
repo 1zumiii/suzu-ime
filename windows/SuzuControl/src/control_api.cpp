@@ -351,6 +351,7 @@ thread_local std::vector<SuzuControlScenePart> g_tl_preview_parts;
 thread_local int32_t g_tl_preview_play = -1;             // 下一张预览当作发生了这件事
 thread_local suzu::render::SceneStates::Hold g_tl_preview_hold{};
 thread_local float g_tl_preview_pager_gap = 0.0f;
+thread_local suzu::win::render::Reach g_tl_preview_reach{};
 
 const std::shared_ptr<suzu::win::tip::CandidateSkin::Cache>& PreviewCache() {
   static const auto cache = std::make_shared<suzu::win::tip::CandidateSkin::Cache>();
@@ -388,6 +389,14 @@ void suzu_win_control_preview_hold_state(int32_t part_kind, int32_t part_index, 
 }
 
 float suzu_win_control_preview_pager_gap(void) { return g_tl_preview_pager_gap; }
+
+void suzu_win_control_preview_reach(int32_t out_reach[4]) {
+  if (out_reach == nullptr) return;
+  out_reach[0] = g_tl_preview_reach.left;
+  out_reach[1] = g_tl_preview_reach.top;
+  out_reach[2] = g_tl_preview_reach.right;
+  out_reach[3] = g_tl_preview_reach.bottom;
+}
 
 void suzu_win_control_set_scene_draft(const char* id_utf8, const char* json_utf8) {
   try {
@@ -588,6 +597,7 @@ int32_t RenderPreview(const char* appearance_json_utf8, const char* user_dir_utf
                                     p.anchor.Height()});
     }
     g_tl_preview_pager_gap = pv.pager_gap;
+    g_tl_preview_reach = pv.reach;
     out_result->flags = (pv.animated ? SUZU_CONTROL_PREVIEW_ANIMATED : 0u) |
                         (pv.scene_failed ? SUZU_CONTROL_PREVIEW_SCENE_FAILED : 0u) |
                         (pv.clipped ? SUZU_CONTROL_PREVIEW_CLIPPED : 0u);

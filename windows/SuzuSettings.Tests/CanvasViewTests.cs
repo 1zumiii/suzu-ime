@@ -41,7 +41,7 @@ public class CanvasViewTests
     [InlineData(120, 50, 856, 540, 2)]                  // 很短的候选框不会放得过大
     public void Fit_sizes_and_centers_the_panel_itself(double w, double h, double stageW, double stageH, double zoom)
     {
-        // 左边伸出去的光环再宽，也不影响大小和位置
+        // 左边的光影再宽，也不影响大小和位置
         foreach (double ring in new[] { 0.0, 360 })
         {
             var v = new CanvasView();
@@ -53,6 +53,36 @@ public class CanvasViewTests
             Assert.InRange(v.RenderScale, zoom - 0.02, 2);
         }
     }
+
+    [Fact]
+    public void Fit_centers_the_panel_together_with_what_sticks_out()
+    {
+        // “投币梦游”：左边的摇杆伸出去 38，右边 3
+        var reach = new CanvasReach(38, 14, 3, 11);
+        var v = new CanvasView();
+        var panel = new CanvasPanel(60, 40, 399, 39, 1, reach);
+        var (left, top, unit) = v.Place(685, 433, panel, 1);
+        double x0 = left + (panel.X - reach.Left) * unit, x1 = left + (panel.X + panel.W + reach.Right) * unit;
+        double y0 = top + (panel.Y - reach.Top) * unit, y1 = top + (panel.Y + panel.H + reach.Bottom) * unit;
+        Assert.InRange(x0 - (685 - x1), -1, 1);   // 两边留白一样
+        Assert.InRange(y0 - (433 - y1), -1, 1);
+        Assert.True(x0 > 685 * 0.03);
+        v.PanBy(10, 0);   // 从适合窗口直接拖，不跳
+        Assert.Equal(left + 10, v.Place(685, 433, panel, 1).Left, 0);
+
+        // 放得下时，装置不影响大小
+        v.Fit();
+        v.Place(685, 433, panel with { Reach = new(10, 5, 10, 5) }, 1);
+        Assert.Equal(685 * 0.84 / 399, v.Zoom, 6);
+    }
+
+    [Theory]
+    [InlineData(686, 805, true, 312)]    // 用户的窗口：按宽高比
+    [InlineData(686, 1200, true, 312)]   // 窗口变高，多出来的给下面的面板
+    [InlineData(1400, 805, true, 443)]   // 又宽又矮：面板仍有四成多
+    [InlineData(300, 300, false, 170)]
+    public void Canvas_keeps_its_shape_until_the_split_is_moved(double width, double room, bool beside, double height) =>
+        Assert.Equal(height, CanvasView.RestingHeight(width, room, beside), 0);
 
     [Fact]
     public void Fit_settles_on_one_render_scale()

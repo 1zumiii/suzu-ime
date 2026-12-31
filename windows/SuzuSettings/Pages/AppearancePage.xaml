@@ -17,9 +17,9 @@
     </Page.KeyboardAccelerators>
     <Grid x:Name="Root" SizeChanged="Root_SizeChanged">
         <Grid.RowDefinitions>
-            <RowDefinition x:Name="CanvasRow" Height="6*" MinHeight="170" />
+            <RowDefinition x:Name="CanvasRow" Height="*" MinHeight="170" />
             <RowDefinition Height="Auto" />
-            <RowDefinition x:Name="StudioRow" Height="5*" MinHeight="120" />
+            <RowDefinition x:Name="StudioRow" Height="*" MinHeight="120" />
             <RowDefinition x:Name="InspectorRow" Height="0" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>

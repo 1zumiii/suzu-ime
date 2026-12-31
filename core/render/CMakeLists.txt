@@ -36,6 +36,7 @@ add_library(suzu_render_core STATIC
   src/pixel_theme.cpp
   src/pixel_place.cpp
   src/pixel_paint.cpp
+  src/pixel_text.cpp
   src/stroke.cpp
   src/appearance/json_edit.cpp
   src/appearance/nodes.cpp

@@ -81,7 +81,10 @@ public readonly record struct CanvasRegion(CanvasElement Element, double X, doub
 }
 
 /// <summary>预览图里候选框的位置和每 DIP 的像素数。</summary>
-public readonly record struct CanvasPanel(double X, double Y, double W, double H, double Scale);
+public readonly record struct CanvasPanel(double X, double Y, double W, double H, double Scale, CanvasReach Reach = default);
+
+/// <summary>摇杆、管子这类装置伸到候选框外多远，像素。光影不算。</summary>
+public readonly record struct CanvasReach(double Left, double Top, double Right, double Bottom);
 
 /// <summary>画布点选：哪些元素在哪里、点到了谁。不依赖界面，便于测试。</summary>
 public static class CanvasHit

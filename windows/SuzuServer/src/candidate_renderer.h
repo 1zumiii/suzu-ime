@@ -20,7 +20,7 @@
 
 #include "appearance_config.h"
 #include "candidate_skin.h"
-#include "pixel_text.h"
+#include <suzu/render/pixel_text.h>
 
 #include <suzu/render/scene_states.h>
 
@@ -32,6 +32,8 @@ struct IDWriteTextFormat;
 struct IDWriteTextLayout;
 
 namespace suzu::win::tip {
+
+namespace pixel = suzu::render::pixel_text;
 
 // One message-only window per active rendering connection.
 // 布局、基线对齐、自动换行、高亮块、翻页器与 AI 标识全部由 suzu::render::RenderSession

@@ -425,7 +425,7 @@ public sealed class PreviewCanvas : UserControl
         _bitmap.Invalidate();
         if (firstFrame) _image.Opacity = 1;
 
-        var panel = new CanvasPanel(_frame.PanelX, _frame.PanelY, _frame.PanelWidth, _frame.PanelHeight, _frame.Dpi / 96.0);
+        var panel = new CanvasPanel(_frame.PanelX, _frame.PanelY, _frame.PanelWidth, _frame.PanelHeight, _frame.Dpi / 96.0, _frame.Reach);
         // 场景里没有卡片时，点候选的空白处仍然算点到背景；场景不画背景图片
         List<CanvasRegion> native = _frame.Regions.Where(r => r.Element != CanvasElement.Card || vm.HasItemBoard).Concat(vm.FrameBars(panel)).ToList();
         List<CanvasRegion> regions = CanvasHit.Compose(native, panel, vm.SceneActive && !vm.SceneFailed ? vm.Decor with { BackgroundPath = "" } : vm.Decor,

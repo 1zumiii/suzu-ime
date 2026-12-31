@@ -15,7 +15,7 @@ namespace SuzuSettings.Views;
 /// </summary>
 public sealed class StateMachineView : UserControl
 {
-    private const double Side = 172, SideLeast = 480, WideRow = 560;
+    private const double Side = 172, SideLeast = 480, WideRow = 430;
     private const string Rest = "自动运行";
 
     private readonly Grid _all = new();
@@ -361,29 +361,30 @@ public sealed class StateMachineView : UserControl
             Grid.SetRow(e, line);
             row.Children.Add(e);
         }
+        // 秒数和触发条件同在一格，有没有延时各行都对得齐
         GridLength fill = new(1, GridUnitType.Star);
-        foreach (GridLength w in wide ? new[] { fill, fill, GridLength.Auto, GridLength.Auto, fill, GridLength.Auto } : new[] { fill, fill, GridLength.Auto })
+        var when = new Grid { ColumnSpacing = 6, ColumnDefinitions = { new ColumnDefinition { Width = fill }, new ColumnDefinition { Width = GridLength.Auto } }, Children = { cue, delay } };
+        Grid.SetColumn(delay, 1);
+        foreach (GridLength w in wide ? new[] { fill, new(1.5, GridUnitType.Star), GridLength.Auto, fill, GridLength.Auto } : new[] { fill, GridLength.Auto, fill, GridLength.Auto })
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         Place(from, 0);
-        Place(cue, 1);
         if (wide)
         {
-            Place(delay, 2);
-            Place(arrow, 3);
-            Place(to, 4);
-            Place(tools, 5);
+            Place(when, 1);
+            Place(arrow, 2);
+            Place(to, 3);
+            Place(tools, 4);
         }
         else
         {
-            // 窄时分两行，目标状态在第二行
+            // 很窄时触发条件放到第二行
             row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Place(delay, 2);
-            var target = new Grid { ColumnSpacing = 6, ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = fill } }, Children = { arrow, to } };
-            Grid.SetColumn(to, 1);
-            Place(target, 0, 1);
-            Grid.SetColumnSpan(target, 2);
-            Place(tools, 2, 1);
+            Place(arrow, 1);
+            Place(to, 2);
+            Place(tools, 3);
+            Place(when, 0, 1);
+            Grid.SetColumnSpan(when, 3);
         }
         return new() { Child = row, Padding = new Thickness(8, 6, 8, 6), CornerRadius = new CornerRadius(6), Background = Brush("StudioHeaderBrush") };
     }

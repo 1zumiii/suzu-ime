@@ -20,10 +20,13 @@ public sealed partial class AppearancePage : Page
         InitializeComponent();
         ActualThemeChanged += (_, _) => SyncSystemTheme();
         Splitter.Moved += MoveSplit;
-        Splitter.ResetRequested += () => SetSplit(6, 5);
+        Splitter.ResetRequested += () =>
+        {
+            s_split = null;
+            ApplySplit(Root.ActualWidth, Root.ActualHeight);
+        };
         SideSplitter.Moved += dx => SetInspector(InspectorColumn.ActualWidth - dx);
         SideSplitter.ResetRequested += () => SetInspector(DefaultInspector);
-        SetSplit(s_canvas, s_studio);
     }
 
     public AppearanceViewModel? ViewModel { get; private set; }
@@ -80,10 +83,12 @@ public sealed partial class AppearancePage : Page
         Grid.SetColumn(InspectorCard, side ? 2 : 0);
         Grid.SetRow(InspectorCard, side ? 0 : 3);
         Grid.SetRowSpan(InspectorCard, side ? 3 : 1);
+        ApplySplit(e.NewSize.Width, e.NewSize.Height);
     }
 
-    // 每次切到这一页都会新建页面，拖好的比例和宽度留到设置程序关闭
-    private static double s_canvas = 6, s_studio = 5, s_inspector = DefaultInspector;
+    // 每次切到这一页都会新建页面，拖好的比例和宽度留到设置程序关闭。没拖过时画布按固定的宽高比，其余给下面的面板
+    private static (double Canvas, double Studio)? s_split;
+    private static double s_inspector = DefaultInspector;
 
     /// <summary>想要的宽度放不下时让给画布，窗口变宽后再恢复。</summary>
     private static double InspectorWidth(double total) =>
@@ -94,6 +99,7 @@ public sealed partial class AppearancePage : Page
         s_inspector = width;
         s_inspector = InspectorWidth(Root.ActualWidth);
         InspectorColumn.Width = new GridLength(s_inspector);
+        ApplySplit(Root.ActualWidth, Root.ActualHeight);
     }
 
     /// <summary>拖分隔条：两块的高度此消彼长，仍用星号比例，窗口变高变矮时一起伸缩。</summary>
@@ -102,16 +108,23 @@ public sealed partial class AppearancePage : Page
         double canvas = CanvasRow.ActualHeight, studio = StudioRow.ActualHeight, total = canvas + studio;
         if (total <= CanvasRow.MinHeight + StudioRow.MinHeight) return;
         canvas = Math.Clamp(canvas + dy, CanvasRow.MinHeight, total - StudioRow.MinHeight);
-        // 换算回原来两行的总份数，窄窗口下属性栏那一行的高度不受影响
-        double weight = (CanvasRow.Height.Value + StudioRow.Height.Value) / total;
-        SetSplit(canvas * weight, (total - canvas) * weight);
+        // 换算成份数，窄窗口下属性栏那一行的高度不受影响
+        double weight = InspectorRow.ActualHeight > 0 ? InspectorRow.Height.Value / InspectorRow.ActualHeight : 10 / total;
+        s_split = (canvas * weight, (total - canvas) * weight);
+        ApplySplit(Root.ActualWidth, Root.ActualHeight);
     }
 
-    private void SetSplit(double canvas, double studio)
+    private void ApplySplit(double width, double height)
     {
-        (s_canvas, s_studio) = (canvas, studio);
-        CanvasRow.Height = new GridLength(canvas, GridUnitType.Star);
-        StudioRow.Height = new GridLength(studio, GridUnitType.Star);
+        if (s_split is { } split)
+        {
+            CanvasRow.Height = new GridLength(split.Canvas, GridUnitType.Star);
+            StudioRow.Height = new GridLength(split.Studio, GridUnitType.Star);
+            return;
+        }
+        bool side = width >= SideBySideWidth;
+        CanvasRow.Height = new GridLength(CanvasView.RestingHeight(side ? width - SideSplitter.Width - InspectorColumn.Width.Value : width, height, side));
+        StudioRow.Height = new GridLength(5, GridUnitType.Star);
     }
 
     private void Zoom_Click(object sender, RoutedEventArgs e)

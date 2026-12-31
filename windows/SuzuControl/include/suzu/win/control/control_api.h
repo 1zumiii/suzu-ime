@@ -194,6 +194,10 @@ SUZU_WIN_CONTROL_API void suzu_win_control_preview_hold_state(int32_t part_kind,
 // Distance between the visible edges of the two page arrows in the last preview on this thread, at 96 DPI.
 SUZU_WIN_CONTROL_API float suzu_win_control_preview_pager_gap(void);
 
+// How far solid parts stick out of the panel in the last preview on this thread, in its pixels; left, top, right, bottom.
+// Light and shadow do not count.
+SUZU_WIN_CONTROL_API void suzu_win_control_preview_reach(int32_t out_reach[4]);
+
 // Previews use this JSON in place of the file of scene theme `id_utf8`, so edits show before they are saved.
 // Pass NULL or an empty id to go back to the files.
 SUZU_WIN_CONTROL_API void suzu_win_control_set_scene_draft(

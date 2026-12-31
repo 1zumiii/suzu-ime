@@ -1,12 +1,14 @@
 #include "candidate_renderer.h"
 
-// 场景要求像素化文字时，候选窗里的字和标记怎么画。规则见 pixel_text.h。
+// 场景要求像素化文字时，候选窗里的字和标记怎么画。规则见 suzu/render/pixel_text.h。
 
 #include <dwrite_1.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
+#include <vector>
 
 #include <suzu/win/transport/pipe_endpoint.h>
 
@@ -46,7 +48,9 @@ const std::wstring& CandidateRenderer::FamilyOf(suzu::render::TextRole role) con
 
 float CandidateRenderer::GridOf(suzu::render::TextRole role) {
   const std::wstring& family = FamilyOf(role);
-  const float own = pixel::OwnGrid(family);
+  std::string name;
+  transport::WideToUtf8(family, name);
+  const float own = pixel::OwnGrid(name);
   if (own <= 0.0f || BundledFor(family) != nullptr) return own;
   UINT32 index = 0;
   BOOL exists = FALSE;   // 这台电脑上没有这款字体时，写出来的是别的字体
@@ -161,39 +165,50 @@ bool CandidateRenderer::MakeBlocks(const suzu::render::DrawCommand& cmd, suzu::r
     }
   }
 
-  bool ok = w <= 4096 && h <= 1024 && EnsurePixelTarget(w, h);
-  const RECT rc{0, 0, w, h};
-  ID2D1SolidColorBrush* brush = nullptr;
-  ok = ok && SUCCEEDED(pixel_rt_->BindDC(pixel_dc_, &rc)) &&
-       SUCCEEDED(pixel_rt_->CreateSolidColorBrush(D2D1::ColorF(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f), &brush));
-  if (ok) {
+  // 每格画成 n×n 个像素
+  const auto draw = [&](int n, pixel::Block& to) {
+    const int wide = w * n, high = h * n;
+    if (wide > 4096 || high > 1024 || !EnsurePixelTarget(wide, high)) return false;
+    const RECT rc{0, 0, wide, high};
+    ID2D1SolidColorBrush* brush = nullptr;
+    if (FAILED(pixel_rt_->BindDC(pixel_dc_, &rc)) ||
+        FAILED(pixel_rt_->CreateSolidColorBrush(D2D1::ColorF(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f), &brush))) return false;
+    const D2D1::Matrix3x2F finer = D2D1::Matrix3x2F::Scale(static_cast<float>(n), static_cast<float>(n));
     pixel_rt_->BeginDraw();
     pixel_rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
     if (drawn_marker) {
-      pixel_rt_->SetTransform(D2D1::Matrix3x2F::Scale(1.0f / unit, 1.0f / unit) * D2D1::Matrix3x2F::Translation(ox, oy));
+      pixel_rt_->SetTransform(D2D1::Matrix3x2F::Scale(1.0f / unit, 1.0f / unit) * D2D1::Matrix3x2F::Translation(ox, oy) * finer);
       suzu::render::DrawCommand solid = cmd;
       solid.opacity = 1.0f;
       DrawMarker(pixel_rt_, solid, -cmd.rect.left, -cmd.rect.top, brush);
     } else {
-      pixel_rt_->SetTransform(D2D1::Matrix3x2F::Identity());
+      pixel_rt_->SetTransform(finer);
       pixel_rt_->DrawTextLayout(D2D1::Point2F(ox, oy), layout, brush,
                                 static_cast<D2D1_DRAW_TEXT_OPTIONS>(D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_NO_SNAP));
     }
-    ok = SUCCEEDED(pixel_rt_->EndDraw());
+    const bool drawn = SUCCEEDED(pixel_rt_->EndDraw());
     GdiFlush();
-  }
-  SafeRelease(brush);
+    brush->Release();
+    if (!drawn) return false;
+    to = {wide, high, std::vector<uint8_t>(static_cast<size_t>(wide) * high * 4)};
+    for (int y = 0; y < high; ++y) {
+      std::copy_n(static_cast<const uint8_t*>(pixel_bits_) + static_cast<size_t>(y) * pixel_w_ * 4, static_cast<size_t>(wide) * 4,
+                  to.pixels.begin() + static_cast<ptrdiff_t>(y) * wide * 4);
+    }
+    return true;
+  };
+  constexpr int kFine = 8;
+  const pixel::Ink ink{color.b, color.g, color.r};
+  pixel::Block cells, fine;
+  const bool ok = draw(1, cells);
+  if (ok && !drawn_marker && pixel::HasColor(cells, ink)) draw(kFine, fine);
   SafeRelease(layout);
   if (!ok) {
     ReleasePixelTarget();
     return false;
   }
-  pixel::Block cells{w, h, std::vector<uint8_t>(static_cast<size_t>(w) * h * 4)};
-  for (int y = 0; y < h; ++y) {
-    std::copy_n(static_cast<const uint8_t*>(pixel_bits_) + static_cast<size_t>(y) * pixel_w_ * 4, static_cast<size_t>(w) * 4,
-                cells.pixels.begin() + static_cast<ptrdiff_t>(y) * w * 4);
-  }
-  pixel::Harden(cells, !drawn_marker && GridOf(role) <= 0.0f);
+  pixel::Harden(cells, !drawn_marker && GridOf(role) <= 0.0f, ink);
+  if (!fine.pixels.empty()) pixel::Refine(cells, fine, kFine, ink);
   out.image = pixel::Enlarge(cells, cell);
   return true;
 }

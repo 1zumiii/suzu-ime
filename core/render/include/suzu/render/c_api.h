@@ -278,6 +278,24 @@ int suzu_render_resize_pbgra(const uint8_t* src_pbgra,
                              uint8_t* dst_pbgra,
                              size_t dst_capacity);
 
+// ---- 像素化文字 ----
+//
+// 步骤：按字号除以“一格多大”的字号，把字写在每格一个像素的小画布上；画布里有 emoji 时再按 fine_scale 倍（建议 8）写一遍；
+// 两张一起交给 suzu_render_pixel_text，得到放大好的图。
+
+// 像素字体名字里写着自己是几格画的，没写返回 0
+float suzu_render_pixel_font_grid(const char* family_utf8);
+// 一格多少像素；返回 0 时不到一个像素，字照原样画
+float suzu_render_pixel_cell(float unit);
+// 有没有不是文字颜色的格子
+int suzu_render_pixel_has_color(const uint8_t* cells, int32_t width, int32_t height, const uint8_t ink[3]);
+// 图都是预乘四通道，行间没有空隙；ink 是文字颜色，通道次序与图相同。fine 可以为 NULL。
+// local：字体本来不是像素字体时为 1。输出宽高是 ceil(width * cell)、ceil(height * cell)，成功返回 1
+int suzu_render_pixel_text(const uint8_t* cells, int32_t width, int32_t height,
+                           const uint8_t* fine, int32_t fine_scale,
+                           const uint8_t ink[3], int local, float cell,
+                           uint8_t* out, size_t out_capacity);
+
 // ---- 场景主题 ----
 //
 // 句柄之间互不引用，可以各自先销毁。SuzuRenderScene 与 SuzuRenderList 建好后不再改变，可以跨线程共用；

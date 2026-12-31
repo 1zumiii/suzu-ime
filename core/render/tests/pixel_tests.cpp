@@ -2,6 +2,8 @@
 #include <cmath>
 #include <string>
 
+#include "suzu/render/c_api.h"
+#include "suzu/render/pixel_text.h"
 #include "suzu/render/scene_theme.h"
 #include "test_util.h"
 
@@ -94,7 +96,77 @@ void TestPour() {
   CHECK(!Load(Swap(kRig, "\"parts\":", "\"pour\":{\"speed\":1},\"parts\":"), t, error));
 }
 
+namespace {
+
+// 像素字：格数、每格多大、定成有或没有、放大
+void TestText() {
+  namespace pixel = pixel_text;
+  CHECK(pixel::OwnGrid("Fusion Pixel 12px Prop zh-Hans") == 12 && pixel::OwnGrid("缝合像素 8px") == 8);
+  CHECK(pixel::OwnGrid("Segoe UI") == 0 && pixel::OwnGrid("") == 0 && pixel::OwnGrid("A 3px B") == 0 && pixel::OwnGrid("Axpx") == 0 && pixel::OwnGrid("字12px") == 0);
+  CHECK(pixel::CellSize(2.05f) == 2 && pixel::CellSize(1.5f) == 1.5f && pixel::CellSize(0.97f) == 1 && pixel::CellSize(0.6f) == 0);
+
+  pixel::Block b{2, 1, {0, 100, 0, 100, 0, 120, 0, 120}};
+  const pixel::Block raw = b;
+  pixel::Harden(b, false, {0, 255, 0});   // 100 不到四成半，120 够了
+  CHECK(b.pixels == (std::vector<uint8_t>{0, 0, 0, 0, 0, 255, 0, 255}) && !pixel::HasColor(b, {0, 255, 0}));
+  const pixel::Block two = pixel::Enlarge(b, 2);
+  CHECK(two.width == 4 && two.height == 2 && two.pixels[4 + 3] == 0 && two.pixels[2 * 4 + 3] == 255);
+  const pixel::Block half = pixel::Enlarge(b, 1.5f);   // 中间那个像素两格各占一半
+  CHECK(half.width == 3 && half.height == 2 && half.pixels[3] == 0 && std::abs(half.pixels[4 + 3] - 128) <= 1 && half.pixels[8 + 3] == 255);
+  CHECK(pixel::Enlarge({}, 2).pixels.empty() && pixel::Enlarge(b, 0).pixels.empty());
+
+  const uint8_t ink[3] = {0, 255, 0};
+  std::vector<uint8_t> out(two.pixels.size());
+  CHECK(suzu_render_pixel_text(raw.pixels.data(), 2, 1, nullptr, 0, ink, 0, 2, out.data(), out.size()) == 1 && out == two.pixels);
+  CHECK(suzu_render_pixel_text(raw.pixels.data(), 2, 1, nullptr, 0, ink, 0, 2, out.data(), out.size() - 1) == 0);
+}
+
+// 彩色的圆不论落在格子的什么位置，画出来左右、上下都对称，边上一圈半透明；旁边的文字不变
+void TestEmoji() {
+  namespace pixel = pixel_text;
+  constexpr int n = 8, w = 24, h = 18;
+  const pixel::Ink white{255, 255, 255};
+  const auto disc = [&](int scale, float cx, float cy, float r) {
+    pixel::Block b{w * scale, h * scale, std::vector<uint8_t>(static_cast<size_t>(w * h * scale * scale * 4))};
+    for (int y = 0; y < b.height; ++y) {
+      for (int x = 0; x < b.width; ++x) {
+        uint8_t* p = &b.pixels[(static_cast<size_t>(y) * b.width + x) * 4];
+        const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(scale) - cx, v = (static_cast<float>(y) + 0.5f) / static_cast<float>(scale) - cy;
+        if (u * u + v * v < r * r) p[1] = 180, p[2] = p[3] = 255;
+        if (x / scale == 1 && y / scale == 4) p[0] = p[1] = p[2] = p[3] = 255;   // 文字的一格
+      }
+    }
+    return b;
+  };
+  for (const float r : {5.5f, 5.9f, 6.0f, 6.3f}) {
+    for (const float at : {11.0f, 11.2f, 11.5f, 11.7f}) {
+      pixel::Block b = disc(1, at, 9.3f, r);
+      pixel::Harden(b, false, white);
+      pixel::Refine(b, disc(n, at, 9.3f, r), n, white);
+      const auto alpha = [&](int x, int y) { return static_cast<int>(b.pixels[(static_cast<size_t>(y) * w + x) * 4 + 3]); };
+      CHECK(alpha(1, 4) == 255 && alpha(2, 4) == 0);
+      int left = w, right = 0, top = h, bottom = 0;
+      for (int y = 0; y < h; ++y) {
+        for (int x = 4; x < w; ++x) {
+          if (alpha(x, y) != 0) left = std::min(left, x), right = std::max(right, x), top = std::min(top, y), bottom = std::max(bottom, y);
+        }
+      }
+      int off = 0, rim = 0;
+      for (int y = top; y <= bottom; ++y) {
+        for (int x = left; x <= right; ++x) off = std::max({off, std::abs(alpha(x, y) - alpha(left + right - x, y)), std::abs(alpha(x, y) - alpha(x, top + bottom - y))});
+        rim = std::max(rim, alpha(right, y));
+      }
+      // 按 1/8 格取样，两边最多差 1/8 格（32），再加圆的取样误差
+      CHECK(off <= 48 && rim > 40 && rim < 216);
+    }
+  }
+}
+
+}  // namespace
+
 void RunPixelTests() {
+  TestText();
+  TestEmoji();
   TestFire();
   TestPour();
   std::string error;

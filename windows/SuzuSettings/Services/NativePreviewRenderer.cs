@@ -19,7 +19,8 @@ public sealed record NativePreviewFrame(
     bool Clipped,
     IReadOnlyList<CanvasRegion> Regions,
     IReadOnlyList<CanvasPart> Parts,
-    double PagerGap = 0);
+    double PagerGap = 0,
+    CanvasReach Reach = default);
 
 /// <summary>
 /// 要画什么。Draft 是正在编辑、还没写进文件的场景，Highlighted 是示例里选中第几个。
@@ -114,11 +115,21 @@ public static class NativePreviewRenderer
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate float PagerGapFn();
 
-    private static readonly Lazy<(PlayFn? Play, HoldFn? Hold, PagerGapFn? PagerGap)> Extras = new(() =>
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void ReachFn([Out, MarshalAs(UnmanagedType.LPArray, SizeConst = 4)] int[] reach);
+
+    private static CanvasReach LastReach()
+    {
+        var r = new int[4];
+        Extras.Value.Reach?.Invoke(r);
+        return new(r[0], r[1], r[2], r[3]);
+    }
+
+    private static readonly Lazy<(PlayFn? Play, HoldFn? Hold, PagerGapFn? PagerGap, ReachFn? Reach)> Extras = new(() =>
     {
         nint dll = NativeApi.Value.Library;
         return dll == 0 ? default : (Export<PlayFn>(dll, "suzu_win_control_preview_play"), Export<HoldFn>(dll, "suzu_win_control_preview_hold_state"),
-            Export<PagerGapFn>(dll, "suzu_win_control_preview_pager_gap"));
+            Export<PagerGapFn>(dll, "suzu_win_control_preview_pager_gap"), Export<ReachFn>(dll, "suzu_win_control_preview_reach"));
     });
 
     /// <summary>让一个部件停在某个状态，null 放开。一直有效，画完画布的图要放开，免得影响同一线程上的卡片。</summary>
@@ -252,7 +263,7 @@ public static class NativePreviewRenderer
             return new NativePreviewFrame(
                 res.FullW, res.FullH, res.PanelX, res.PanelY, res.PanelW, res.PanelH, pixels,
                 dpi, (res.Flags & 1) != 0, (res.Flags & 2) != 0, (res.Flags & 4) != 0, ReadRegions(regions), ReadParts(parts),
-                Extras.Value.PagerGap?.Invoke() ?? 0);
+                Extras.Value.PagerGap?.Invoke() ?? 0, LastReach());
         }
         catch
         {
