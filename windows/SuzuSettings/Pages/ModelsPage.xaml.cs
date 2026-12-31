@@ -20,6 +20,20 @@ public sealed partial class ModelsPage : Page
 
     public ModelsViewModel? ViewModel { get; private set; }
 
+    // 蒙版上的“选择其他组合”：没下载的带下载图标，同预设下拉框
+    private void OnOtherPresetsOpening(object? sender, object e)
+    {
+        if (sender is not MenuFlyout menu || ViewModel is not { } vm) return;
+        menu.Items.Clear();
+        foreach (PleromaPreset preset in vm.OtherPresets)
+        {
+            var item = new MenuFlyoutItem { Text = preset.Name };
+            if (vm.MissingModels(preset).Count > 0) item.Icon = new FontIcon { Glyph = "\uE896" };
+            item.Click += (_, _) => _ = vm.ChooseOtherPresetAsync(preset);
+            menu.Items.Add(item);
+        }
+    }
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);

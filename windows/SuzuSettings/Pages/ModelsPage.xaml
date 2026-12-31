@@ -389,6 +389,16 @@
                                     CornerRadius="17" Padding="20,7" FontWeight="SemiBold" Command="{x:Bind ViewModel.DownloadMissingCommand}"
                                     Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSyzygy), Mode=OneWay}" />
                         </Grid>
+                        <Button Style="{StaticResource SubtleButtonStyle}" HorizontalAlignment="Center" AutomationProperties.Name="选择其他组合"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowOtherPresets), Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="选择其他组合" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <FontIcon Glyph="&#xE70D;" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <MenuFlyout Placement="Bottom" Opening="OnOtherPresetsOpening" />
+                            </Button.Flyout>
+                        </Button>
                         <StackPanel Spacing="12" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MissingDownloading), Mode=OneWay}">
                             <ui:HenosisFlowBar Width="300" Percent="{x:Bind ViewModel.LibraryDownloadPercent, Mode=OneWay}"
                                                Background="{ThemeResource PleromaBarTrackBrush}"

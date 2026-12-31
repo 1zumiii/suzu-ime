@@ -574,6 +574,34 @@ public class ModelsPleromaTests
         Assert.True(vm.IsSingle);
     }
 
+    [Fact]
+    public async Task Other_presets_can_be_chosen_while_models_are_missing()
+    {
+        AddGeneralPreset(sophiaAvailable: false);
+        _pleroma.Library.Refiners.Add(Ennoia(available: true));
+        _pleroma.Library.Models.Add(new()
+        {
+            Id = "far", Title = "Far", File = "far.gguf", Vocab = "far.txt", Repo = "a/far", Revision = new string('c', 40),
+        });
+        _pleroma.Library.Presets.Add(new() { Id = "far", DisplayName = "远", A = "v2pg", B = "far", WeightA = 0.3 });
+        _pleroma.Library.Presets.Add(new() { Id = "ready", DisplayName = "齐", A = "v2pg", B = "tech", WeightA = 0.6 });
+        ModelsViewModel vm = await Activated();
+        vm.ModeIndex = ModelsViewModel.SyzygyMode;
+        Assert.True(vm is { NeedsModels: true, ShowOtherPresets: true });
+
+        // 没下载的：蒙版换成它的模型，不写配置；切到汇流仍是它
+        await vm.ChooseOtherPresetAsync(_pleroma.Library.Presets.Single(p => p.Id == "far"));
+        Assert.Contains("Far", vm.MissingTitle);
+        vm.ModeIndex = ModelsViewModel.HenosisMode;
+        Assert.Equal("far", vm.PresetChoices[vm.PresetIndex].Preset?.Id);
+        Assert.False(_pleroma.Enabled);
+
+        // 齐了的：直接启用
+        await vm.ChooseOtherPresetAsync(_pleroma.Library.Presets.Single(p => p.Id == "ready"));
+        Assert.True(_pleroma is { Enabled: true, Refine: true, IdB: "tech" });
+        Assert.False(vm.NeedsModels);
+    }
+
     private async Task<ModelsViewModel> Activated()
     {
         ModelsViewModel vm = Create();

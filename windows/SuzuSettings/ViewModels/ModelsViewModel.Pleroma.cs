@@ -220,6 +220,24 @@ public sealed partial class ModelsViewModel
     public string MissingDownloadText =>
         $"下载（{CardMissing().Sum(m => m.SizeBytes + m.VocabSizeBytes) / (1024.0 * 1024.0):F1} MB）";
 
+    /// <summary>蒙版上可以换的组合：除当前以外的预设。</summary>
+    internal IReadOnlyList<PleromaPreset> OtherPresets => ListedPresets.Where((_, i) => i != PresetIndex).ToList();
+
+    /// <summary>组合本身的模型没下载时可以换一个组合；只缺 Ennoia 时不用换（同 Mac）。</summary>
+    public bool ShowOtherPresets => MissingIdle && CardMissing().Any(m => m.Role != "refiner") && OtherPresets.Count > 0;
+
+    /// <summary>在蒙版上换组合：模型齐了就启用，没齐就让蒙版改为提示下载它的模型。</summary>
+    internal Task ChooseOtherPresetAsync(PleromaPreset p)
+    {
+        if (IsLibraryDownloading) return Task.CompletedTask;
+        if (MissingModels(p).Count == 0) return UsePresetAsync(p, showResult: false);
+        // 已经启用着组合（文件被移走）时带上预设，否则草稿会让位给已保存的选择
+        bool enabled = _selection is { Enabled: true, Mode: "fused" };
+        SetFusionIntent(new FusionIntent(p.A, p.B, p.WeightA, showDraft: true, enabled ? p : null));
+        if (_selection != null) ApplySelection(_selection, full: false);
+        return Task.CompletedTask;
+    }
+
     public string MissingProgressText => $"{(int)Math.Round(LibraryDownloadPercent)}%";
 
     /// <summary>从下拉框或模型管理下载别的模型时，卡片里显示进度；蒙版上另有自己的进度。</summary>
@@ -232,7 +250,7 @@ public sealed partial class ModelsViewModel
                  {
                      nameof(EnnoiaSizeText), nameof(EnnoiaFileText), nameof(EnnoiaName), nameof(EnnoiaReady),
                      nameof(EnnoiaStateText), nameof(NeedsModels), nameof(MissingDownloading), nameof(MissingIdle), nameof(MissingTitle),
-                     nameof(MissingDownloadText), nameof(MissingProgressText), nameof(ShowPairDownload), nameof(InferenceSummary),
+                     nameof(MissingDownloadText), nameof(ShowOtherPresets), nameof(MissingProgressText), nameof(ShowPairDownload), nameof(InferenceSummary),
                  })
         {
             OnPropertyChanged(name);
@@ -682,9 +700,10 @@ public sealed partial class ModelsViewModel
         List<PleromaModel> all = _library?.Models ?? new List<PleromaModel>();
         // 已下载的排在前面
         List<string> ordered = all.Where(m => m.Available).Concat(all.Where(m => !m.Available)).Select(m => m.Id).ToList();
-        string a = _selection?.IdA ?? "", b = _selection?.IdB ?? "";
+        // 在蒙版上换过组合、还没下载：切换交织和汇流时保留
+        string a = CurrentA, b = CurrentB;
         // 第一次用：默认“综合增强”（同 Mac）。两个模型都在就直接启用，否则进草稿，卡片上显示“下载并使用”
-        double weight = a.Length == 0 && b.Length == 0 ? 0.5 : _selection!.WeightA;
+        double weight = a.Length == 0 && b.Length == 0 ? 0.5 : Draft?.Weight ?? _selection!.WeightA;
         if (a.Length == 0 && b.Length == 0 && DefaultPreset is { } preset)
         {
             a = preset.A;
