@@ -70,6 +70,7 @@ std::string EngineStats::json() const {
            ",\"wait_ms\":" + wait_ms.json() + ",\"queue_ms\":" + queue_ms.json() +
            ",\"compute_ms\":" + compute_ms.json() + ",\"prepare_ms\":" + prepare_ms.json() +
            ",\"refined\":" + std::to_string(refined) + ",\"refine_skipped\":" + std::to_string(refine_skipped) +
+           ",\"refine_warming\":" + std::to_string(refine_warming) +
            ",\"refine_ms\":" + refine_ms.json();
 }
 

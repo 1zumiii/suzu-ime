@@ -556,7 +556,7 @@ bool Engine::prepare(const std::string & context) {
     cv_.notify_all();
     if (sync_ai()) {
         // 只用于回放测试：等工作线程做完这次预解码（最多 10 秒）
-        for (int i = 0; i < 10000 && prepare_pending_ && state_ == EngineState::Ready; ++i) {
+        for (int i = 0; i < 10000 && (prepare_pending_ || warming_) && state_ == EngineState::Ready; ++i) {
             mu_.unlock();
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             mu_.lock();
@@ -1398,7 +1398,10 @@ void Engine::shutdown() {
     }
     if (t.joinable()) t.join();
     if (lexicon_thread_.joinable()) lexicon_thread_.join();
+    if (refine_thread_.joinable()) refine_thread_.join();
     std::lock_guard<std::mutex> lk(mu_);
+    refine_loaded_.reset();
+    refine_ready_ = warming_ = false;
     worker_running_ = false;
     stop_ = false;
     load_requested_ = unload_requested_ = prepare_pending_ = false;
@@ -1429,6 +1432,7 @@ void Engine::worker_main() {
             lk.lock();
             continue;
         }
+        if (refine_loaded_) adopt_refine_locked();
         if (forget_memo_) {
             forget_memo_ = false;
             lk.unlock();
@@ -1529,6 +1533,7 @@ void Engine::worker_main() {
             }
             running_since_ms_ = beat_sample_ms_ = now_ms();
             beat_sample_ = heartbeat_.load(std::memory_order_relaxed);
+            warming_ = warming_ || (refine_ && !seen.text.empty());
             lk.unlock();
             if (!injected_stall()) {
                 if (model_) model_->set_prefix_epoch(epoch);
@@ -1543,6 +1548,13 @@ void Engine::worker_main() {
                 last_prepared_.clear();
                 clear_prep_track_locked();
             }
+            continue;
+        }
+        if (warming_) {   // 每读一小段就回到循环开头，有请求先处理
+            lk.unlock();
+            const bool more = refine_ && refine_->step();
+            lk.lock();
+            warming_ = more;
             continue;
         }
         // 空闲：按需等到空闲卸载的时刻
@@ -1594,6 +1606,7 @@ void Engine::do_load(const EngineConfig & cfg) {
         stats_.loads++;
     }
     if (lexicon_thread_.joinable()) lexicon_thread_.join();   // 上一次加载的词典索引线程（它结束时要拿 mu_，此处不持锁）
+    if (refine_thread_.joinable()) refine_thread_.join();
     fused_ = nullptr;
     model_.reset();
     refine_.reset();
@@ -1685,7 +1698,6 @@ void Engine::do_load(const EngineConfig & cfg) {
         m->score(warm, {{kUnkToken}, {kUnkToken, kUnkToken}}, &sc, nullptr);
         m->reset();
         m->set_abort(&abort_flag_, &heartbeat_);   // 熔断器取消任务、观察进展都经由它
-        if (plan.fused && !cfg.refiner_path.empty()) load_refine_stage(cfg, all_threads);
     }
     double ms = ms_between(t0, Clock::now());
     std::shared_ptr<const Lexicon> rebind_base;
@@ -1714,7 +1726,6 @@ void Engine::do_load(const EngineConfig & cfg) {
             if (this == &shared_engine()) std::call_once(exit_hook, [] { std::atexit([] { shared_engine().shutdown(); }); });
             model_ = std::move(m);
             fused_ = fm;
-            refine_ready_ = refine_ != nullptr;
             identity_ = model_->identity();
             vocab_ = std::make_shared<Vocab>(model_->vocab());
             loaded_gen_ = gen;
@@ -1733,10 +1744,10 @@ void Engine::do_load(const EngineConfig & cfg) {
                     std::snprintf(b, sizeof b, ",\"schedule\":%d,\"threads_each\":%d", cfg.fusion_schedule,
                                   mo.n_threads);
                     d += ",\"model_b\":" + json_quote(plan.model_b) + b;
-                    if (refine_ready_) d += ",\"refiner\":" + json_quote(cfg.refiner_path);
                 }
                 fusion_loaded_ = d;
             }
+            if (plan.fused && !cfg.refiner_path.empty()) start_refine_load_locked(cfg, gen, all_threads);
             log_event("model ready in %.0f ms (threads=%d small=%d max_candidates=%d%s)", ms, mo.n_threads,
                       mo.small_batch_threads, cfg.max_candidates, plan.fused ? " fused" : "");
             if (!cfg.lexicon_dir.empty()) {
@@ -1797,7 +1808,9 @@ std::string Engine::fusion_status_json() const {
     std::snprintf(b, sizeof b, "{\"state\":\"%s\",\"enabled\":%s,\"weight_a\":%.4f,\"planned\":\"%s\"",
                   state_name(state_), enabled_ ? "true" : "false", cfg_.weight_a, plan.fused ? "fused" : "single");
     std::string s = b;
-    if (state_ == EngineState::Ready && !fusion_loaded_.empty()) s += ",\"loaded\":{" + fusion_loaded_ + "}";
+    if (state_ == EngineState::Ready && !fusion_loaded_.empty())
+        s += ",\"loaded\":{" + fusion_loaded_ +
+             (refine_ready_ || refine_loaded_ ? ",\"refiner\":" + json_quote(cfg_.refiner_path) : std::string()) + "}";
     if (!fusion_error_.empty()) s += ",\"error\":" + json_quote(fusion_error_);
     return s + "}";
 }
@@ -1889,7 +1902,8 @@ void Engine::do_unload(const char * why, bool keep_pool) {
         lex_bindings_.clear();
         lex_base_sig_.clear();
     }
-    refine_ready_ = false;
+    refine_ready_ = warming_ = false;
+    refine_loaded_.reset();
     vocab_.reset();
     lexicon_.reset();
     cache_.clear();
@@ -1949,7 +1963,7 @@ void Engine::run_score(const std::shared_ptr<ScoreJob> & job) {
         for (size_t i = 0; i < scores.size() && i < job->prior->size(); i++)
             if (scores[i] > SuzuModel::kNotReached / 2) scores[i] += (*job->prior)[i];
     }
-    if (ok && !job->gen && refine_ && !job->seen.text.empty()) run_refine(*job, &scores);
+    const bool settled = !ok || job->gen || !refine_ || job->seen.text.empty() || run_refine(*job, &scores);
     if (ok && job->gen) scores = top_k_flat(scores, job->k);
     if (ok && pj) gscores = top_k_flat(gscores, pj->k);
     double ms = ms_between(t0, Clock::now());
@@ -2005,7 +2019,7 @@ void Engine::run_score(const std::shared_ptr<ScoreJob> & job) {
         }
     }
     if (ok) {
-        if (fresh) cache_.put(job->key, scores);
+        if (fresh && settled) cache_.put(job->key, scores);
         last_prepared_ = job->ctx;          // 打分时上文已在缓存里
         track_prep_locked(job->ctx, kPrepDone, now_ms(), true);
     } else if (model_) {
@@ -2627,7 +2641,7 @@ void Engine::run_prepare(const TokenSeq & ctx, const SeenText & seen) {
     DecodeStats st;
     const Clock::time_point t0 = Clock::now();
     bool ok = model_->prepare(ctx, &st);
-    if (refine_ && !seen.text.empty()) refine_->prepare(seen);
+    if (refine_ && !seen.text.empty()) refine_->see(seen);   // 只登记，回到循环里分小段读
     double ms = ms_between(t0, Clock::now());
     std::lock_guard<std::mutex> lk(mu_);
     stats_.prepare_done++;

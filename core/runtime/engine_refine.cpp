@@ -44,35 +44,52 @@ SeenText Engine::seen_for_locked(const std::string & context) const {
     return seen_;
 }
 
-void Engine::load_refine_stage(const EngineConfig & cfg, int n_threads) {
-    RefineStage::Loader loader;
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        loader = refiner_loader_;
-    }
-    const Clock::time_point t0 = Clock::now();
-    std::string err;
-    std::unique_ptr<Refiner> r = loader ? loader(cfg.refiner_path, n_threads, &err) : nullptr;   // 在组合算完之后才算，用全部线程
-    if (!r) {
-        log_event("WARN: refiner unavailable: %s", err.c_str());
-        return;
-    }
-    std::vector<double> warm;   // 第一次计算要分配缓冲区，别落在用户的按键上
-    r->score({Refiner::kStart, Refiner::kUnknown}, {{Refiner::kUnknown + 3}, {Refiner::kUnknown + 3, Refiner::kUnknown + 4}}, &warm);
-    r->clear();
-    refine_ = std::make_unique<RefineStage>(std::move(r), cfg.refine);
-    refine_->set_abort(&abort_flag_, &heartbeat_);
-    log_event("refiner ready in %.0f ms", ms_between(t0, Clock::now()));
+// 组合模型就绪之后在单独的线程里读，打分不必等它；读不到就一直按组合打分。调用时持有 mu_
+void Engine::start_refine_load_locked(const EngineConfig & cfg, uint64_t gen, int n_threads) {
+    refine_thread_ = std::thread([this, cfg, gen, n_threads, loader = refiner_loader_] {
+        const Clock::time_point t0 = Clock::now();
+        std::string err;
+        std::unique_ptr<Refiner> r = loader ? loader(cfg.refiner_path, n_threads, &err) : nullptr;   // 在组合算完之后才算，用全部线程
+        if (!r) {
+            log_event("WARN: refiner unavailable: %s", err.c_str());
+            return;
+        }
+        std::vector<double> warm;   // 第一次计算要分配缓冲区，别落在用户的按键上
+        r->score({Refiner::kStart, Refiner::kUnknown}, {{Refiner::kUnknown + 3}, {Refiner::kUnknown + 3, Refiner::kUnknown + 4}}, &warm);
+        r->clear();
+        auto stage = std::make_unique<RefineStage>(std::move(r), cfg.refine);
+        stage->set_abort(&abort_flag_, &heartbeat_);
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (gen != loaded_gen_ || gen != cfg_gen_ || state_ != EngineState::Ready) return;
+            refine_loaded_ = std::move(stage);
+            log_event("refiner ready in %.0f ms", ms_between(t0, Clock::now()));
+            cv_.notify_all();
+        }
+        notify_load();
+    });
 }
 
-void Engine::run_refine(const ScoreJob & job, std::vector<double> * scores) {
+// 工作线程接过加载好的精排模型。调用时持有 mu_
+void Engine::adopt_refine_locked() {
+    refine_ = std::move(refine_loaded_);
+    refine_ready_ = true;
+}
+
+bool Engine::run_refine(const ScoreJob & job, std::vector<double> * scores) {
     const Clock::time_point t0 = Clock::now();
-    const bool done = refine_->refine(job.seen, job.cands, job.oov, scores);
+    const RefineStage::Outcome r = refine_->refine(job.seen, job.cands, job.oov, scores);
     const double ms = ms_between(t0, Clock::now());
     std::lock_guard<std::mutex> lk(mu_);
-    if (!done) { stats_.refine_skipped++; return; }
-    stats_.refined++;
-    stats_.refine_ms.add(ms);
+    if (r == RefineStage::Outcome::Done) {
+        stats_.refined++;
+        stats_.refine_ms.add(ms);
+        return true;
+    }
+    warming_ = true;   // 跳过时也可能有新文字没读
+    if (r == RefineStage::Outcome::Warming) stats_.refine_warming++;
+    else stats_.refine_skipped++;
+    return r != RefineStage::Outcome::Warming;
 }
 
 }  // namespace suzu

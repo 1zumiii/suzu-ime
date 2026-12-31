@@ -355,8 +355,9 @@ private:
     static void fill_generated(const ScoreJob & job, const std::vector<double> & flat, GenResult * res);
     void run_prepare(const TokenSeq & ctx, const SeenText & seen);
     SeenText seen_for_locked(const std::string & context) const;
-    void load_refine_stage(const EngineConfig & cfg, int n_threads);
-    void run_refine(const ScoreJob & job, std::vector<double> * scores);
+    void start_refine_load_locked(const EngineConfig & cfg, uint64_t gen, int n_threads);
+    void adopt_refine_locked();
+    bool run_refine(const ScoreJob & job, std::vector<double> * scores);   // 返回分数能不能缓存
     // 上文未命中的归因（只记计数，不留文字）。prep_recent_ 记最近几段上文各自的准备状态，
     // 打分或生成任务开始时据此判定：真算到上文时属于哪一类（见 EngineStats::MissKind）
     enum PrepState { kPrepPending, kPrepReplaced, kPrepDone, kPrepFailed };
@@ -451,6 +452,9 @@ private:
     bool refine_ready_ = false;        // 精排模型已就绪；否则一切与没有精排时相同
     RefineStage::Loader refiner_loader_ = load_refiner;
     std::unique_ptr<RefineStage> refine_;   // 只在工作线程上访问
+    std::unique_ptr<RefineStage> refine_loaded_;   // 加载线程交来的，等工作线程接过去
+    std::thread refine_thread_;             // 与 lexicon_thread_ 同样回收
+    bool warming_ = false;                  // 还有可见文字没读进精排的记忆，空闲时分小段读
     TokenSeq last_prepared_;
     std::deque<PrepRec> prep_recent_;                      // 最多 kPrepTrack 条，最新的在后
     std::deque<std::pair<double, TokenSeq>> miss_recent_;  // 判为 no_prepare / other_ctx 的上文，用来数“预解码来晚了”

@@ -24,23 +24,23 @@ void refine_merge(const std::vector<size_t> & picked, const std::vector<double> 
     for (size_t j = 0; j < picked.size(); j++) (*scores)[picked[j]] = v[j] + shift;
 }
 
-bool RefineStage::run(const SeenText & seen, const std::vector<std::vector<int>> & words, std::vector<double> * out) {
+void RefineStage::see(const SeenText & seen) {
     const std::u32string text = utf8_to_u32(seen.text);
-    if (text.empty()) return false;
-    const std::vector<int> ids = track_.sync(text, seen.at);
-    if (ids.empty() && words.empty()) return true;
-    if (r_->score(ids, words, out)) return true;
-    track_.forget();   // 停在半途，记忆不可信
+    if (!text.empty()) track_.sync(text, seen.at);
+}
+
+bool RefineStage::step() {
+    if (track_.pending() == 0) return false;
+    if (!track_.read(kStep)) return false;
+    if (track_.pending() > 0) return true;
+    r_->maintain();
     return false;
 }
 
-void RefineStage::prepare(const SeenText & seen) {
-    if (run(seen, {}, nullptr)) r_->maintain();
-}
-
-bool RefineStage::refine(const SeenText & seen, const std::vector<std::string> & cands, const std::vector<char> & oov,
-                         std::vector<double> * scores) {
-    if (seen.text.empty() || scores->size() != cands.size()) return false;
+RefineStage::Outcome RefineStage::refine(const SeenText & seen, const std::vector<std::string> & cands,
+                                         const std::vector<char> & oov, std::vector<double> * scores) {
+    if (seen.text.empty() || scores->size() != cands.size()) return Outcome::Skipped;
+    see(seen);
     std::vector<std::vector<int>> ids(cands.size());
     std::vector<char> usable(cands.size(), 1);
     for (size_t i = 0; i < cands.size(); i++) {
@@ -54,13 +54,19 @@ bool RefineStage::refine(const SeenText & seen, const std::vector<std::string> &
             std::find(ids[i].begin(), ids[i].end(), Refiner::kUnknown) != ids[i].end()) usable[i] = 0;
     }
     const std::vector<size_t> picked = refine_pick(*scores, usable, opt_);
-    if (picked.empty()) return false;
+    if (picked.empty()) return Outcome::Skipped;
+    if (track_.pending() > kStep) return Outcome::Warming;
     std::vector<std::vector<int>> words;
     for (size_t i : picked) words.push_back(std::move(ids[i]));
+    std::vector<int> rest;
     std::vector<double> r;
-    if (!run(seen, words, &r) || r.size() != picked.size()) return false;
+    if (!track_.take_rest(&rest)) return Outcome::Skipped;
+    if (!r_->score(rest, words, &r) || r.size() != picked.size()) {
+        track_.forget();   // 停在半途，记忆不可信
+        return Outcome::Skipped;
+    }
     refine_merge(picked, r, opt_.weight, scores);
-    return true;
+    return Outcome::Done;
 }
 
 }  // namespace suzu

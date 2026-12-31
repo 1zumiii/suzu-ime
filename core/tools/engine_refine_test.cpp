@@ -28,7 +28,9 @@ int run_refine(Caller & c) {
             cfg.refine.margin = 100;   // 总是比较，结果才好预期
         });
         const double t0 = now_ms();
-        while (c.e.score("他在公司当", C, 0).status != ScoreStatus::Ok && now_ms() - t0 < 60000) sleep_ms(20);
+        const auto on = [&] { return c.e.fusion_status_json().find("\"refiner\"") != std::string::npos; };
+        while ((c.e.score("他在公司当", C, 0).status != ScoreStatus::Ok || (refiner == "fake" && !on())) && now_ms() - t0 < 60000) sleep_ms(20);
+        if (refiner == "missing") sleep_ms(200);   // 在单独的线程里加载
     };
     const auto score = [&](const std::string & ctx, const std::string & seen, int64_t now = 100) {
         c.e.set_seen(seen, now);
@@ -78,10 +80,23 @@ int run_refine(Caller & c) {
     for (int i = 0; i < 200 && log->memory.size() != 10; i++) sleep_ms(5);
     check("预解码时读入新增的字", log->ever == ever + "了很久的", log->ever);
 
+    // 突然换到一大段新文字：第一下不等，用组合的分数，也不缓存；空闲时读完，下一次参与
+    {
+        const std::string t = "这是突然切换过来的一大段文字而且马上就要接着打字他在公司当";
+        const auto base = c.e.score(t, C, 0);
+        const int k = log->scored;
+        const auto first = score(t, t, 101);
+        check("新文字很多：第一下用组合的分数", first.scores == base.scores && log->scored == k && count("refine_warming") == 1);
+        for (int i = 0; i < 200 && log->ever.size() < ever.size() + t.size(); i++) sleep_ms(5);
+        sleep_ms(20);
+        const auto next = score(t, t, 101);
+        check("读完后同样的请求参与重排，没有拿到旧缓存", !next.cache_hit && log->scored == k + 1 && next.scores != base.scores);
+    }
+
     // 精排中途失败：这一次用组合的分数
-    const auto want = c.e.score("失败时的上文他在公司当", C, 0);
+    const auto want = c.e.score("失败他在公司当", C, 0);
     log->fail = true;
-    const auto f = score("失败时的上文他在公司当", "失败时的上文他在公司当", 102);
+    const auto f = score("失败他在公司当", "失败他在公司当", 102);
     check("精排失败：退回组合的分数", f.status == ScoreStatus::Ok && f.scores == want.scores && log->memory.empty());
 
     score("清空之前的内容", "清空之前的内容", 103);

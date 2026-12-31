@@ -8,6 +8,7 @@ namespace {
 constexpr size_t kMinOverlap = 4;    // 上文窗口滑动时，首尾至少重叠这么多字才算同一段
 constexpr size_t kCurMax = 400;      // 当前这一段最多记这么多字，只用来比对
 constexpr int kMaxRewind = 40;       // 退格最多找这么远
+constexpr size_t kQueueMax = 600;    // 排队的编号上限；一直没空读时宁可从头来
 
 std::string utf8_of(char32_t c) {
     std::string s;
@@ -60,22 +61,57 @@ std::u32string utf8_to_u32(const std::string & s) {
 
 void MemoTrack::forget() {
     r_.clear();
+    queue_.clear();
+    mark_ = kNone;
     cur_.clear();
     cut_ = false;
     at_ = 0;
     before_.reset();
 }
 
-std::vector<int> MemoTrack::sync(const std::u32string & text, int64_t now) {
+bool MemoTrack::read(size_t max) {
+    while (max > 0 && !queue_.empty()) {
+        if (mark_ == 0) {
+            before_ = r_.save();
+            mark_ = kNone;
+        }
+        const size_t n = std::min({max, queue_.size(), mark_});
+        const std::vector<int> ids(queue_.begin(), queue_.begin() + (std::ptrdiff_t)n);
+        if (!r_.score(ids, {}, nullptr)) {
+            forget();   // 停在半途，记忆不可信
+            return false;
+        }
+        queue_.erase(queue_.begin(), queue_.begin() + (std::ptrdiff_t)n);
+        if (mark_ != kNone) mark_ -= n;
+        max -= n;
+    }
+    return true;
+}
+
+bool MemoTrack::take_rest(std::vector<int> * rest) {
+    if (mark_ != kNone) {
+        if (mark_ > 0 && !read(mark_)) return false;
+        before_ = r_.save();
+        mark_ = kNone;
+    }
+    *rest = std::move(queue_);
+    queue_.clear();
+    return true;
+}
+
+void MemoTrack::sync(const std::u32string & text, int64_t now) {
     if (at_ && (now - at_ > kKeepSec || now < at_ - kKeepSec)) {
         n_.expire++;
         forget();
     }
+    if (queue_.size() > kQueueMax) forget();
     at_ = now;
-    if (r_.size() == 0) return take(text, true);
+    if (r_.size() == 0 && queue_.empty()) return take(text, true);
 
     // 退回最少、新读最少的对法
-    const int reach = std::min({r_.undoable(), (int)cur_.size(), kMaxRewind});
+    const bool waiting = mark_ != kNone;   // 当前这一段还没开始读：只在队里退
+    const int unread = (int)(waiting ? queue_.size() - mark_ : queue_.size());
+    const int reach = std::min({unread + (waiting ? 0 : r_.undoable()), (int)cur_.size(), kMaxRewind});
     int back = -1;
     size_t used = 0, cost = (size_t)-1;
     for (int d = 0; d <= reach && (size_t)d < cost; d++) {
@@ -84,7 +120,8 @@ std::vector<int> MemoTrack::sync(const std::u32string & text, int64_t now) {
         const size_t c = (size_t)d + text.size() - k;
         if (c < cost) { cost = c; back = d; used = k; }
     }
-    if (back > 0 && !r_.rewind(back)) back = -1;
+    if (back > unread && !r_.rewind(back - unread)) back = -1;
+    if (back > 0) queue_.resize(queue_.size() - (size_t)std::min(back, unread));
     if (back >= 0) {
         cur_.resize(cur_.size() - (size_t)back);
         if (back) n_.rewind++;
@@ -98,30 +135,33 @@ std::vector<int> MemoTrack::sync(const std::u32string & text, int64_t now) {
                            cur_.find(text) != std::u32string::npos;
     if (rewritten) {
         n_.rewrite++;
-        if (!before_ || !r_.load(*before_)) r_.clear();
+        if (waiting) {
+            queue_.resize(mark_);
+        } else {
+            queue_.clear();
+            if (!before_ || !r_.load(*before_)) r_.clear();
+        }
     } else {
         n_.fresh++;
-        before_ = r_.save();
+        mark_ = queue_.size();
     }
     cur_.clear();
     return take(text, true);
 }
 
-std::vector<int> MemoTrack::take(const std::u32string & s, bool start) {
-    std::vector<int> ids;
-    ids.reserve(s.size() + 1);
+void MemoTrack::take(const std::u32string & s, bool start) {
+    const size_t had = queue_.size();
     if (start) {
-        ids.push_back(Refiner::kStart);
+        queue_.push_back(Refiner::kStart);
         cut_ = false;
     }
-    for (char32_t c : s) ids.push_back(r_.id(utf8_of(c)));
+    for (char32_t c : s) queue_.push_back(r_.id(utf8_of(c)));
     cur_ += s;
     if (cur_.size() > kCurMax) {
         cur_.erase(0, cur_.size() - kCurMax);
         cut_ = true;
     }
-    n_.read += ids.size();
-    return ids;
+    n_.read += queue_.size() - had;
 }
 
 }  // namespace suzu
