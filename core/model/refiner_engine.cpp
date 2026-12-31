@@ -14,6 +14,7 @@
 #include "infer/native/kernels.h"
 #include "infer/native/pool.h"
 #include "model/refiner_ops.h"
+#include "model/refiner_ops_x86.h"
 #include "model/refiner_weights.h"
 
 namespace suzu {
@@ -660,6 +661,13 @@ std::unique_ptr<Refiner> load_refiner(const std::string & path, int n_threads, s
 #if SUZU_REFINER_HAS_NEON
         if (refiner_ops::use_neon_aux(nn::best_kernels())) {
             auto impl = std::make_unique<RefinerImpl<refiner_ops::NeonOps>>(n_threads);
+            if (!impl->init(path, err)) return nullptr;
+            return impl;
+        }
+#endif
+#if SUZU_REFINER_HAS_AVX2
+        if (refiner_ops::use_avx2_aux(nn::best_kernels())) {
+            auto impl = std::make_unique<RefinerImpl<refiner_ops::Avx2Ops>>(n_threads);
             if (!impl->init(path, err)) return nullptr;
             return impl;
         }

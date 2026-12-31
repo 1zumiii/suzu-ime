@@ -18,6 +18,7 @@
 #include "infer/sha256.h"
 #include "model/refiner.h"
 #include "model/refiner_ops.h"
+#include "model/refiner_ops_x86.h"
 
 namespace {
 
@@ -517,6 +518,59 @@ void test_refiner_engine(const fs::path & scratch) {
     }
 }
 
+#if SUZU_REFINER_HAS_AVX2
+// AVX2 算子与通用写法逐位相同
+void test_x86_ops() {
+    using S = suzu::refiner_ops::ScalarOps;
+    using A = suzu::refiner_ops::Avx2Ops;
+    if (!suzu::nn::find_kernels("avx2")) { std::printf("skip  no avx2\n"); return; }
+    std::mt19937 rng(4242);
+    std::normal_distribution<float> nd(0.0f, 3.0f);
+    const auto rnd = [&](size_t n) { std::vector<float> v(n); for (float & x : v) x = nd(rng); return v; };
+    const auto same = [](const std::vector<float> & a, const std::vector<float> & b) {
+        return std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
+    };
+    bool ok[8] = {true, true, true, true, true, true, true, true};
+    for (int rep = 0; rep < 20; ++rep) {
+        auto a = rnd(768), b = rnd(768), w = rnd(768), c = rnd(768);
+        a[0] = 200.0f; a[1] = -200.0f; a[2] = 0.0f;   // 指数的截断两端
+        for (int n : {64, 768, 77}) {
+            const float x = S::dot(a.data(), b.data(), n), y = A::dot(a.data(), b.data(), n);
+            ok[0] = ok[0] && std::memcmp(&x, &y, sizeof x) == 0;
+        }
+        auto y1 = b, y2 = b;
+        S::axpy(y1.data(), a.data(), 0.37f, 768); A::axpy(y2.data(), a.data(), 0.37f, 768);
+        ok[1] = ok[1] && same(y1, y2);
+        for (const float * nw : {(const float *)nullptr, (const float *)w.data()}) {
+            S::rms_norm(a.data(), nw, 768, 1e-6f, y1.data()); A::rms_norm(a.data(), nw, 768, 1e-6f, y2.data());
+            ok[2] = ok[2] && same(y1, y2);
+        }
+        const float * src[4] = {a.data(), b.data(), c.data(), w.data()}, * ws[4] = {w.data(), a.data(), b.data(), c.data()};
+        for (int taps = 1; taps <= 4; ++taps) {
+            S::conv_silu(src, ws, taps, c.data(), 768, y1.data()); A::conv_silu(src, ws, taps, c.data(), 768, y2.data());
+            ok[3] = ok[3] && same(y1, y2);
+        }
+        S::silu_mul(a.data(), b.data(), 768, y1.data()); A::silu_mul(a.data(), b.data(), 768, y2.data());
+        ok[4] = ok[4] && same(y1, y2);
+        y1 = b; y2 = b;
+        S::mul_silu_inplace(y1.data(), a.data(), 768); A::mul_silu_inplace(y2.data(), a.data(), 768);
+        ok[4] = ok[4] && same(y1, y2);
+        auto m1 = rnd(64 * 64), m2 = m1;
+        y1 = b; y2 = b;
+        S::readout(y1.data(), m1.data(), a.data(), 0.7f); A::readout(y2.data(), m1.data(), a.data(), 0.7f);
+        ok[5] = ok[5] && same(y1, y2);
+        S::fold_rank1(m1.data(), a.data(), b.data(), 0.93f); A::fold_rank1(m2.data(), a.data(), b.data(), 0.93f);
+        ok[6] = ok[6] && same(m1, m2);
+        const auto z = rnd(8), g1 = rnd(8 * 256), g2 = rnd(16 * 256);
+        std::vector<float> o1(16), o2(16);
+        S::expand_tile(z.data(), g1.data(), g2.data(), 1.3f, o1.data()); A::expand_tile(z.data(), g1.data(), g2.data(), 1.3f, o2.data());
+        ok[7] = ok[7] && same(o1, o2);
+    }
+    const char * names[8] = {"dot", "axpy", "rms_norm", "conv_silu", "silu_mul", "readout", "fold_rank1", "expand_tile"};
+    for (int i = 0; i < 8; ++i) check(ok[i], std::string("avx2 matches scalar: ") + names[i]);
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -526,6 +580,9 @@ int main(int argc, char ** argv) {
     fs::create_directories(scratch, ec);
 
     std::printf("kernel: %s\n", suzu::nn::best_kernels().name);
+#if SUZU_REFINER_HAS_AVX2
+    test_x86_ops();
+#endif
     test_suzuw_format(scratch);
     test_refiner_engine(scratch);
 
