@@ -1,16 +1,5 @@
 import SwiftUI
 
-// MARK: - Ennoia 的状态
-
-enum EnnoiaAvailability: Equatable {
-    /// 输入法已经加载
-    case ready
-    /// 已下载，输入法还没加载
-    case waiting
-    case missing
-    case downloading(Double)
-}
-
 // MARK: - 推理卡片
 
 struct ContinuumInferenceCard: View {
@@ -19,8 +8,13 @@ struct ContinuumInferenceCard: View {
     @ObservedObject var pleroma: PleromaStore
     let librarySingles: [PleromaModel]
     let chooseCombination: (PleromaCombination) -> Void
-    let ennoia: EnnoiaAvailability
-    let downloadEnnoia: () -> Void
+    /// 输入法已经加载 Ennoia
+    let ennoiaReady: Bool
+    /// 当前模式还没下载的模型，不为空时卡片盖上蒙版
+    let missing: [PleromaModel]
+    /// 正在下载这些模型时的进度
+    let downloading: Double?
+    let downloadMissing: () -> Void
 
     @Environment(\.colorScheme) private var scheme
 
@@ -110,13 +104,13 @@ struct ContinuumInferenceCard: View {
                 ennoiaFooter
             }
         }
-        // 缺 Ennoia 时内容虚化垫在蒙版下面，不能操作
-        .blur(radius: needsEnnoia ? 2.5 : 0)
-        .opacity(needsEnnoia ? 0.32 : 1)
-        .disabled(needsEnnoia)
-        .accessibilityHidden(needsEnnoia)
+        // 缺模型时内容虚化垫在蒙版下面，不能操作
+        .blur(radius: masked ? 2.5 : 0)
+        .opacity(masked ? 0.32 : 1)
+        .disabled(masked)
+        .accessibilityHidden(masked)
         .padding(20)
-        .overlay { if needsEnnoia { ennoiaMask } }
+        .overlay { if masked { downloadMask } }
         .background(
             RoundedRectangle(cornerRadius: 16)
                 .fill(HenosisPalette.cardBackground(tier: tier, scheme: scheme))
@@ -392,7 +386,7 @@ struct ContinuumInferenceCard: View {
                 if isHenosis, let refiner = pleroma.refiner {
                     slotDivider
                     modelSlot(title: String(localized: "精排"), selectedId: refiner.id, items: [slotItem(refiner, selected: true)]) { _ in
-                        if !refiner.available { downloadEnnoia() }
+                        if !refiner.available { downloadMissing() }
                     } icon: {
                         RefinerModelGlyph(color: goldText, size: 16)
                     }
@@ -509,9 +503,9 @@ struct ContinuumInferenceCard: View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(HenosisPalette.gold.opacity(ennoia == .ready ? 1 : 0.4))
+                    .fill(HenosisPalette.gold.opacity(ennoiaReady ? 1 : 0.4))
                     .frame(width: 6, height: 6)
-                Text(ennoia == .ready ? "Ennoia 已就绪" : "Ennoia 按需加载")
+                Text(ennoiaReady ? "Ennoia 已就绪" : "Ennoia 按需加载")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(goldText)
                     .fixedSize()
@@ -534,28 +528,33 @@ struct ContinuumInferenceCard: View {
         }
     }
 
-    /// Ennoia 没下载或正在下载：卡片盖上蒙版，只留下载这一件事
-    private var needsEnnoia: Bool {
-        guard isHenosis else { return false }
-        switch ennoia {
-        case .missing, .downloading: return true
-        case .ready, .waiting: return false
+    /// 缺模型或正在下载：卡片盖上蒙版，只留下载这一件事
+    private var masked: Bool { !isSingle && !missing.isEmpty }
+
+    private var maskTitle: String {
+        if isHenosis, missing.contains(where: { $0.id == pleroma.refiner?.id }) {
+            return String(localized: "下载 Ennoia，体验 Henosis 的全部潜能")
         }
+        let names = missing.map(\.shortTitle).joined(separator: "、")
+        return isHenosis ? String(localized: "下载 \(names)，体验 Henosis 的全部潜能")
+                         : String(localized: "下载 \(names)，体验 Syzygy 的全部潜能")
     }
 
-    private var ennoiaMask: some View {
+    private var maskAccent: Color { isHenosis ? goldText : HenosisPalette.badgeColor(tier: tier, scheme: scheme) }
+
+    private var downloadMask: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 16)
                 .fill(scheme == .dark ? Color.black.opacity(0.34) : Color.white.opacity(0.52))
             VStack(spacing: 14) {
-                TierGlyph(tier: .henosis, color: goldText, size: 28)
-                if case .downloading(let progress) = ennoia {
-                    Text("正在下载 Ennoia")
+                TierGlyph(tier: tier, color: maskAccent, size: 28)
+                if let downloading {
+                    Text("正在下载模型")
                         .font(.system(size: 16, weight: .semibold))
-                    HenosisFlowBar(progress: progress, height: 6)
+                    HenosisFlowBar(progress: downloading, height: 6)
                         .frame(width: 300)
                     HStack(spacing: 12) {
-                        Text("\(Int((progress * 100).rounded()))%")
+                        Text("\(Int((downloading * 100).rounded()))%")
                             .font(.callout)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
@@ -564,23 +563,25 @@ struct ContinuumInferenceCard: View {
                             .disabled(!store.canCancel)
                     }
                 } else {
-                    Text("下载 Ennoia，体验 Henosis 的全部潜能")
+                    Text(maskTitle)
                         .font(.system(size: 16, weight: .semibold))
-                    Button(action: downloadEnnoia) {
+                    Button(action: downloadMissing) {
                         Text("下载（\(downloadSize)）")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Color(red: 0.06, green: 0.08, blue: 0.14))
                             .padding(.horizontal, 20)
                             .padding(.vertical, 8)
                             .background(
-                                LinearGradient(colors: [HenosisPalette.purple, HenosisPalette.gold],
+                                LinearGradient(colors: isHenosis ? [HenosisPalette.purple, HenosisPalette.gold]
+                                                                 : [HenosisPalette.purpleSoft, HenosisPalette.purple],
                                                startPoint: .leading, endPoint: .trailing),
                                 in: Capsule()
                             )
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .disabled(pleroma.refiner?.canDownload != true || store.isBusy)
+                    .disabled(store.isBusy || !missing.allSatisfy(\.canDownload))
+                    if offersOtherPresets { otherPresets }
                 }
             }
             .multilineTextAlignment(.center)
@@ -588,11 +589,28 @@ struct ContinuumInferenceCard: View {
         }
     }
 
-    /// 组合里别的模型也没下载时，一起算上
+    /// 组合本身的模型没下载时可以换一个组合；只缺 Ennoia 时不用换
+    private var offersOtherPresets: Bool {
+        pleroma.presets.count > 1 && missing.contains { $0.id != pleroma.refiner?.id }
+    }
+
+    private var otherPresets: some View {
+        Menu("选择其他组合") {
+            ForEach(pleroma.presets.filter { $0 != pleroma.currentPreset }, id: \.self) { preset in
+                Button(preset.name) { chooseCombination(preset.combination) }
+                    .disabled(pleroma.missingModels(for: preset.combination).contains { !$0.canDownload })
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .fixedSize()
+        .disabled(store.isBusy)
+    }
+
     private var downloadSize: String {
-        let models = pleroma.combination.map { pleroma.downloadList(for: $0, henosis: true) } ?? []
-        let bytes = models.reduce(0) { $0 + $1.size + $1.vocab_size }
-        return bytes > 0 ? ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) : ennoiaSize
+        ByteCountFormatter.string(fromByteCount: missing.reduce(0) { $0 + $1.size + $1.vocab_size }, countStyle: .file)
     }
 
     private func shortCatalogTitle(_ title: String) -> String {

@@ -18,20 +18,22 @@ struct ModelSettingsView: View {
     @ObservedObject var pleroma: PleromaStore
     @State private var showsManager = false
     @State private var pendingDownload: PendingDownload?
+    /// 切到了交织或汇流，但组合的模型还没下载、没有启用：页面先停在这一档，由卡片上的蒙版提示下载
+    @State private var previewMode: InferenceMode?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 // 仅在有下载进度、状态消息或错误时显示提示卡（启用 AI 排序开关已移至页眉右侧）
-                if store.progressTitle(for: ModelStore.combinationTarget) != nil
+                if combinationProgress != nil
                     || pleroma.error != nil
                     || pleroma.loadFailed
                     || store.error != nil
                     || store.feedback != nil {
                     VStack(alignment: .leading, spacing: 8) {
                         ModelStatusMessage(store: store)
-                        if let title = store.progressTitle(for: ModelStore.combinationTarget) {
+                        if let title = combinationProgress {
                             ModelProgressView(store: store, title: title, stopsDownload: true)
                         }
                         // 平时不显示加载状态（在“高级与诊断”里看），加载失败才提示
@@ -59,11 +61,13 @@ struct ModelSettingsView: View {
                     pleroma: pleroma,
                     librarySingles: librarySingles,
                     chooseCombination: chooseCombination,
-                    ennoia: ennoia,
-                    downloadEnnoia: downloadEnnoia
+                    ennoiaReady: pleroma.refine && pleroma.statusOK,
+                    missing: missing,
+                    downloading: downloadingMissing,
+                    downloadMissing: downloadMissing
                 )
                 .opacity(aiEnabled ? 1 : 0.55)
-                .disabled(!aiEnabled || (store.isBusy && !downloadingEnnoia))
+                .disabled(!aiEnabled || (store.isBusy && downloadingMissing == nil))
 
                 if store.grammarInstalled {
                     VStack(alignment: .leading, spacing: 8) {
@@ -124,6 +128,9 @@ struct ModelSettingsView: View {
             pleroma.startWatching()
         }
         .onDisappear { pleroma.stopWatching() }
+        .onChange(of: pleroma.isSyzygy) { _, active in
+            if active { previewMode = nil }
+        }
         .onChange(of: store.cached) { _, _ in pleroma.refresh() }
         .onChange(of: store.isBusy) { _, busy in
             if !busy { pleroma.refresh() }
@@ -168,31 +175,33 @@ struct ModelSettingsView: View {
         return names.joined(separator: "、")
     }
 
-    private var ennoia: EnnoiaAvailability {
-        guard let refiner = pleroma.refiner else { return .missing }
-        if !refiner.available, store.progressTitle(for: "pleroma/\(refiner.id)") != nil
-            || store.progressTitle(for: ModelStore.combinationTarget) != nil { return .downloading(store.progress) }
-        guard refiner.available else { return .missing }
-        return pleroma.refine && pleroma.statusOK ? .ready : .waiting
+    /// 当前模式还没下载的模型
+    private var missing: [PleromaModel] {
+        guard mode != .single, let combination = pleroma.combination else { return [] }
+        return pleroma.downloadList(for: combination, henosis: mode == .henosis)
     }
 
-    /// 下载 Ennoia 时卡片上要能点“停止”
-    private var downloadingEnnoia: Bool {
-        if case .downloading = ennoia { return true }
-        return false
+    private var downloadingMissing: Double? {
+        let targets = missing.map { "pleroma/\($0.id)" }
+        guard !targets.isEmpty else { return nil }
+        return (targets + [ModelStore.combinationTarget]).contains { store.progressTitle(for: $0) != nil } ? store.progress : nil
     }
 
-    private func downloadEnnoia() {
-        guard let refiner = pleroma.refiner, refiner.canDownload, !store.isBusy else { return }
-        // 组合里别的模型也没下载时一起下载，下载完启用整个组合
-        if let combination = pleroma.combination {
-            let models = pleroma.downloadList(for: combination)
-            if models.contains(where: { $0.id != refiner.id }) {
-                store.downloadForCombination(models, in: pleroma, use: combination)
-                return
-            }
+    /// 组合的下载进度。卡片盖着蒙版时已经显示在蒙版上
+    private var combinationProgress: String? {
+        downloadingMissing == nil ? store.progressTitle(for: ModelStore.combinationTarget) : nil
+    }
+
+    private func downloadMissing() {
+        guard !store.isBusy, missing.allSatisfy(\.canDownload), let combination = pleroma.combination else { return }
+        let henosis = mode == .henosis
+        pleroma.wantsHenosis = henosis
+        // 两个模型已在用、只差 Ennoia：下载完打开精排即可。否则下载完启用整个组合
+        if pleroma.isSyzygy, missing.count == 1, let refiner = pleroma.refiner, missing[0].id == refiner.id {
+            store.download(refiner, in: pleroma)
+        } else {
+            store.downloadForCombination(missing, in: pleroma, use: henosis ? pleroma.tuned(combination) : combination)
         }
-        store.download(refiner, in: pleroma)
     }
 
     /// 共用的模型已经由上面的单模型列表显示。
@@ -203,7 +212,8 @@ struct ModelSettingsView: View {
     }
 
     private var aiEnabled: Bool { InferenceStatus(store: store, pleroma: pleroma).enabled }
-    private var mode: InferenceMode { InferenceStatus(store: store, pleroma: pleroma).mode }
+    private var activeMode: InferenceMode { InferenceStatus(store: store, pleroma: pleroma).mode }
+    private var mode: InferenceMode { previewMode ?? activeMode }
 
     private func setMode(_ next: InferenceMode) {
         guard next != mode else { return }
@@ -211,13 +221,21 @@ struct ModelSettingsView: View {
         case .henosis:
             pleroma.wantsHenosis = true
             // 汇流不能调配比，进来时回到默认值
-            if let combination = pleroma.combination { chooseCombination(pleroma.tuned(combination)) }
+            if let combination = pleroma.combination { enter(.henosis, with: pleroma.tuned(combination)) }
         case .syzygy:
             pleroma.wantsHenosis = false
-            if let combination = pleroma.combination { chooseCombination(combination) }
+            if let combination = pleroma.combination { enter(.syzygy, with: combination) }
         case .single:
+            previewMode = nil
+            guard activeMode != .single else { return }
             if !pleroma.resumeSingle(), store.activeTitle == nil { store.useDefault() }
         }
+    }
+
+    /// 模型齐了就启用，没下载就先停在这一档，卡片上提示下载
+    private func enter(_ next: InferenceMode, with combination: PleromaCombination) {
+        guard !store.isBusy else { return }
+        if case .download = pleroma.choose(combination), !pleroma.isSyzygy { previewMode = next }
     }
 
     private func chooseCombination(_ combination: PleromaCombination) {
