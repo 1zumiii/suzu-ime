@@ -318,7 +318,8 @@ void test_suzuw_format(const fs::path & scratch) {
         check(r == nullptr && !err.empty(), "load_refiner rejects missing file");
     }
 
-    // 坏包拒绝测试
+    // 坏包拒绝测试。先解除映射：Windows 不允许改写仍被映射的文件
+    w.reset();
     auto mut = [&](auto fn, const char * label, bool do_resign = true) {
         auto bad = bf1.bytes;
         fn(bad);
