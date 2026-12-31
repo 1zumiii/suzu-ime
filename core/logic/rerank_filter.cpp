@@ -169,7 +169,7 @@ JValue feat_json(const RFeat & x) {
 
 // ---------------------------------------------------------------- 上文
 
-std::string session_context(SessionHost & host, SessionState & st, AiBackend * ai, const std::string & extra) {
+std::string visible_context(SessionHost & host, SessionState & st, AiBackend * ai, const std::string & extra) {
     auto map_ctx = [&](const std::string & raw) { return st.formula_ctx.map(host, raw); };
     std::string base;
     for (const auto & h : st.history) base += h;
@@ -184,6 +184,13 @@ std::string session_context(SessionHost & host, SessionState & st, AiBackend * a
         }
     }
     return clean_context(map_ctx(append_commit_once(base, extra)));
+}
+
+std::string session_context(SessionHost & host, SessionState & st, AiBackend * ai, const std::string & extra) {
+    const std::string seen = visible_context(host, st, ai, extra);
+    if (!st.carry_on || host.get_option("ai_no_log")) return seen;
+    const std::string bare = strip_spaces(seen), full = shared().carry.join(bare, now_sec());
+    return full == bare ? seen : full;
 }
 
 // ---------------------------------------------------------------- 过滤器内部
@@ -1031,6 +1038,10 @@ struct RerankFilter::Impl {
 
         const std::string context = strip_spaces(f.context_text());
         if (rp) { rp->set("c", JValue::str(context)); rp->set("cw", JValue::integer(llm ? llm->context_chars() : 0)); rp->set("cv", JValue::integer(2)); }
+        if (rp && f.st_.carry_on) {   // 上文开头有几个字是续接来的
+            const int cr = utf8_len(context) - utf8_len(strip_spaces(visible_context(host, st, llm, host.confirmed_text())));
+            if (cr > 0) rp->set("cr", JValue::integer(cr));
+        }
         const int kmax = cand_limit(!all.empty() && all[0].type == "sentence");
         std::vector<std::string> cands;
         for (size_t i = 0; i < all.size() && static_cast<int>(i) < kmax; i++) cands.push_back(all[i].text);

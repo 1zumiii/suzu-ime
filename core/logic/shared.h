@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "logic/ai_backend.h"
+#include "logic/context_carry.h"
 #include "logic/context_text.h"
 #include "logic/formula_variants.h"
 #include "logic/glyph_guard.h"
@@ -55,6 +56,7 @@ struct FilterCache {
 struct Shared {
     std::recursive_mutex mu;            // 适配层的入口加这把锁：Lua 状态原本也是串行执行的
     PersonalPairs pairs;
+    ContextCarry carry;                 // 刚打过的文字，所有输入框共用
     GlyphGuard glyph;
     WeirdWords weird;
     RuntimeOverrides overrides;
@@ -109,6 +111,7 @@ struct SessionState {
     // 上文接入层（ai_rerank_app_ctx）
     bool app_ctx = false;
     bool history_mode = false;
+    bool carry_on = false;   // 眼前的上文太短时接上刚打过的文字
     std::optional<std::string> app_last_prep;
     int64_t app_last_prep_t = 0;
     // 过滤器

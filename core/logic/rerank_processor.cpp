@@ -213,6 +213,7 @@ size_t find_overlap(const std::vector<std::string> & prev, const std::vector<std
 }  // namespace
 
 void RerankProcessor::reset_globals() {
+    shared().carry.clear();
     g_applied_schema.reset();
     g_applied_selection.reset();
     g_applied_selection_set = false;
@@ -556,6 +557,7 @@ void RerankProcessor::on_option(const std::string & name) {
         }
         if (!done) ai_->set_enabled(v);
     }
+    if (name == "ai_rerank" && !host_.get_option(name)) shared().carry.clear();
     if (name == "ai_no_log" && host_.get_option(name)) {
         // 进入受限输入框时切断学习，不与上一个输入框连起来
         st_.formula_ctx.clear();
@@ -895,6 +897,7 @@ AppContext::AppContext(SessionHost & host, SessionState & st, AiBackend * ai) : 
 void AppContext::init() {
     st_.app_ctx = true;
     st_.history_mode = host_.config().get_string("llm_rerank/context_source").value_or("") == "history";
+    st_.carry_on = host_.config().get_int("llm_rerank/context_carry").value_or(1) != 0;
 }
 
 std::optional<std::string> AppContext::app_context_text(const std::string & extra) {
@@ -928,7 +931,7 @@ void AppContext::on_option(const std::string & name) {
     if (name != "ai_ctx_prepare" || !host_.get_option(name)) return;
     host_.set_option(name, false);
     if (!host_.input().empty() || host_.get_option("ascii_mode") || !host_.get_option("ai_rerank")) return;
-    if (auto text = app_context_text()) prepare_text(*text);
+    if (app_context_text()) prepare_text(session_context(host_, st_, ai_));
 }
 
 void AppContext::on_edit() {
@@ -941,7 +944,11 @@ void AppContext::on_commit() {
     // 上屏这一刻就预解码下一段上文（光标前文 + 刚上屏的字）；要在 kick 之前取快照
     if (!host_.get_option("ascii_mode")) {
         auto txt = host_.commit_text();
-        if (txt && !txt->empty()) prepare_text(session_context(host_, st_, ai_, *txt));
+        if (txt && !txt->empty()) {
+            if (st_.carry_on && !host_.get_option("ai_no_log"))
+                shared().carry.note(strip_spaces(visible_context(host_, st_, ai_, *txt)), now_sec());
+            prepare_text(session_context(host_, st_, ai_, *txt));
+        }
     }
     ai_->kick_context();
 }

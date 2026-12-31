@@ -44,7 +44,10 @@ private:
     bool keep_tail_long(const Cand & c);
 };
 
-// 取 RerankFilter 与处理器共用的上文（原 _G.ai_rerank_context_get）
+// 光标前看得到的上文：宿主文字或本会话的上屏历史，不含续接的部分
+std::string visible_context(SessionHost & host, SessionState & st, AiBackend * ai, const std::string & extra = "");
+
+// 取 RerankFilter 与处理器共用的上文（原 _G.ai_rerank_context_get）：看得到的上文太短时接上刚打过的文字
 std::string session_context(SessionHost & host, SessionState & st, AiBackend * ai, const std::string & extra = "");
 
 // 组字过程中的有效上文：session_context 再接上分段选词已选定、未上屏的文字。
