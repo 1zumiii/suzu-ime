@@ -6,10 +6,8 @@
     xmlns:svc="using:SuzuSettings.Services"
     xmlns:vm="using:SuzuSettings.ViewModels">
     <!--
-      对齐 Mac 端模型页（macos/SuzuSettings/Sources/Models/ModelSettingsView.swift、PleromaView.swift）：
-      AI 排序（开关 + 推理模式）→ 单模型列表或 Syzygy 组合 → 语法模型 → 存储（模型管理）。
-      分组、顺序和文案照搬 Mac，样式用本程序的卡片：每行左边名称和“说明 · 状态”，右边一个主操作。
-      联合推理使用 Windows 原生控件和独立的 Syzygy 卡片材质。
+      对齐 Mac 端模型页（macos/SuzuSettings/Sources/Models/ModelSettingsView.swift、HenosisCardView.swift）：
+      AI 排序开关 → 推理模式三档 → 一张随模式变化的卡片 → 语法模型 → 存储（模型管理）。
     -->
     <Page.Resources>
         <ResourceDictionary>
@@ -18,13 +16,6 @@
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
         </Style>
-        <Style x:Key="FooterTextStyle" TargetType="TextBlock" BasedOn="{StaticResource CardDescriptionStyle}">
-            <Setter Property="Margin" Value="2,4,0,0" />
-        </Style>
-        <Style x:Key="RowLabelStyle" TargetType="TextBlock">
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
-        </Style>
         <Style x:Key="SyzygyComboBoxStyle" TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
             <Setter Property="MinHeight" Value="32" />
             <Setter Property="CornerRadius" Value="4" />
@@ -32,12 +23,20 @@
             <Setter Property="BorderBrush" Value="{ThemeResource PleromaCardStrokeBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
-        <Style x:Key="SyzygyWeightButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-            <Setter Property="MinHeight" Value="32" />
-            <Setter Property="CornerRadius" Value="4" />
-            <Setter Property="Background" Value="{ThemeResource PleromaControlBrush}" />
-            <Setter Property="BorderBrush" Value="{ThemeResource PleromaCardStrokeBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
+        <Style x:Key="SlotLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <!-- 原初卡片里的一格模型 -->
+        <Style x:Key="ModelTileStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="{ThemeResource TierTileBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource TierTrayStrokeBrush}" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="12,10" />
         </Style>
         <!-- 组合下拉框的一项：列表里是“短名（说明）”，选中后只显示短名；没下载的后面跟下载图标（选中时提示下载） -->
         <DataTemplate x:Key="ModelChoiceTemplate" x:DataType="svc:PleromaModel">
@@ -100,106 +99,176 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <FontIcon Glyph="&#xE9F5;" FontSize="18" VerticalAlignment="Center"
                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock Grid.Column="1" Text="推理模式" Style="{StaticResource CardTitleStyle}" VerticalAlignment="Center" />
-                    <!-- 分段切换（同 Mac 的 segmented picker）：两个单选按钮放在一条凹槽里 -->
-                    <Border Grid.Column="2" Style="{StaticResource SegmentTrackStyle}"
-                            AutomationProperties.Name="推理模式">
-                        <StackPanel Orientation="Horizontal" Spacing="2">
-                            <RadioButton Content="单模型" GroupName="InferenceMode" MinWidth="64"
-                                         Style="{StaticResource SegmentRadioButtonStyle}"
-                                         IsChecked="{x:Bind ViewModel.IsSingle, Mode=OneWay}"
-                                         IsEnabled="{x:Bind ViewModel.AiEnabled, Mode=OneWay}"
-                                         Checked="OnSingleModeChecked" />
-                            <RadioButton GroupName="InferenceMode"
-                                         Style="{StaticResource SegmentRadioButtonStyle}"
-                                         AutomationProperties.Name="联合推理"
-                                         IsChecked="{x:Bind ViewModel.IsSyzygy, Mode=OneWay}"
-                                         IsEnabled="{x:Bind ViewModel.AiEnabled, Mode=OneWay}"
-                                         Checked="OnSyzygyModeChecked">
-                                <Grid>
-                                    <StackPanel Orientation="Horizontal" Spacing="5"
-                                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSyzygy), Mode=OneWay}">
-                                        <ui:SyzygyRingsGlyph Width="14" Height="14" VerticalAlignment="Center"
-                                                             Foreground="{ThemeResource PleromaModeSelectedTextBrush}" />
-                                        <TextBlock Text="联合推理" FontWeight="SemiBold" VerticalAlignment="Center"
-                                                   Foreground="{ThemeResource PleromaModeSelectedTextBrush}" />
-                                    </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Spacing="5"
-                                                Visibility="{x:Bind ui:UiConverters.ToCollapsedWhen(ViewModel.IsSyzygy), Mode=OneWay}">
-                                        <ui:SyzygyRingsGlyph Width="14" Height="14" VerticalAlignment="Center"
-                                                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock Text="联合推理" VerticalAlignment="Center"
-                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    </StackPanel>
-                                </Grid>
-                            </RadioButton>
-                        </StackPanel>
-                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="推理模式" Style="{StaticResource CardTitleStyle}" />
+                        <TextBlock Text="根据输入需求选择不同的模型协作方式。" Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <Button Grid.Column="2" Width="28" Height="28" Padding="0" CornerRadius="14" VerticalAlignment="Center"
+                            ToolTipService.ToolTip="如何选择模式？" AutomationProperties.Name="如何选择模式？">
+                        <FontIcon Glyph="&#xE9CE;" FontSize="13" />
+                        <Button.Flyout>
+                            <Flyout Placement="Bottom">
+                                <Flyout.FlyoutPresenterStyle>
+                                    <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                                        <Setter Property="MaxWidth" Value="680" />
+                                    </Style>
+                                </Flyout.FlyoutPresenterStyle>
+                                <ui:InferenceModeGuide />
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                    <ui:InferenceModeSwitch Grid.Column="3" VerticalAlignment="Center"
+                                            Mode="{x:Bind ViewModel.ModeIndex, Mode=TwoWay}"
+                                            IsEnabled="{x:Bind ViewModel.AiEnabled, Mode=OneWay}" />
                 </Grid>
             </Border>
             <TextBlock Text="{x:Bind ViewModel.PleromaError, Mode=OneWay}" Style="{StaticResource CaptionErrorStyle}" Margin="2,4,0,0"
                        IsTextSelectionEnabled="True"
                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasPleromaError), Mode=OneWay}" />
+            <TextBlock Text="{x:Bind ViewModel.LoadError, Mode=OneWay}" Style="{StaticResource CaptionErrorStyle}" Margin="2,4,0,0"
+                       IsTextSelectionEnabled="True"
+                       Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasLoadError), Mode=OneWay}" />
 
-            <!-- ================= Syzygy 组合推理 ================= -->
-            <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
-                            IsEnabled="{x:Bind ViewModel.AiEnabled, Mode=OneWay}"
-                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSyzygy), Mode=OneWay}">
-                <StackPanel Spacing="4">
-                    <Grid Margin="0,16,0,0" CornerRadius="8" BorderThickness="1"
-                          Background="{ThemeResource PleromaCardBrush}"
-                          BorderBrush="{ThemeResource PleromaCardStrokeBrush}">
-                        <StackPanel Padding="18" Spacing="14">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <ui:SyzygyRingsGlyph Width="20" Height="20" VerticalAlignment="Center"
-                                                     Foreground="{ThemeResource PleromaAccentBrush}" />
-                                <TextBlock VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2">
-                                    <Run Text="Syzygy" FontSize="17" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                    <Run Text="  组合推理" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                </TextBlock>
-                            </StackPanel>
+            <!-- ================= 推理卡片：三档共用一张，底色和天象随模式变化 ================= -->
+            <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False" Margin="0,12,0,0"
+                            IsEnabled="{x:Bind ViewModel.AiEnabled, Mode=OneWay}">
+                <Grid CornerRadius="12">
+                    <Border CornerRadius="12" BorderThickness="1" Background="{ThemeResource ArcheCardBrush}" BorderBrush="{ThemeResource ArcheCardStrokeBrush}"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSingle), Mode=OneWay}" />
+                    <Border CornerRadius="12" BorderThickness="1" Background="{ThemeResource SyzygyCardBrush}" BorderBrush="{ThemeResource SyzygyCardStrokeBrush}"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSyzygy), Mode=OneWay}" />
+                    <Border CornerRadius="12" BorderThickness="1" Background="{ThemeResource HenosisCardBrush}" BorderBrush="{ThemeResource HenosisCardStrokeBrush}"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsHenosis), Mode=OneWay}" />
+                    <ui:CelestialArt Mode="{x:Bind ViewModel.ModeIndex, Mode=OneWay}" />
 
-                            <!-- 预设：原生下拉框，列出名录里的全部预设，缺模型的带下载图标、选中后下载再启用（同模型下拉框）；
-                                 与当前组合不一致时显示“自定义”。还没选过组合时默认“综合增强”，缺模型时旁边给“下载并使用” -->
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <ComboBox MinWidth="220" Style="{StaticResource SyzygyComboBoxStyle}"
+                    <ContentControl x:Name="CardContent" HorizontalContentAlignment="Stretch" IsTabStop="False"
+                                    IsEnabled="{x:Bind ui:UiConverters.Not(ViewModel.NeedsModels), Mode=OneWay}">
+                    <StackPanel Padding="20" Spacing="16" Background="Transparent">
+                        <StackPanel Spacing="6" MinHeight="104">
+                            <ui:TierBadge Mode="{x:Bind ViewModel.ModeIndex, Mode=OneWay}" Text="{x:Bind ViewModel.ModeBadge, Mode=OneWay}" />
+                            <TextBlock Text="{x:Bind ViewModel.SingleTitle, Mode=OneWay}" FontSize="24" FontWeight="SemiBold"
+                                       Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSingle), Mode=OneWay}" />
+                            <!-- 预设：缺模型的带下载图标、选中后下载再启用；与当前组合不一致时显示“自定义” -->
+                            <StackPanel Orientation="Horizontal" Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsFused), Mode=OneWay}">
+                                <ComboBox FontSize="22" FontWeight="SemiBold" Background="Transparent" BorderThickness="0" Margin="-12,0,0,0"
                                           ItemsSource="{x:Bind ViewModel.PresetChoices, Mode=OneWay}"
                                           SelectedIndex="{x:Bind ViewModel.PresetIndex, Mode=TwoWay}"
                                           ItemTemplate="{StaticResource PresetChoiceTemplate}"
                                           IsEnabled="{x:Bind ui:UiConverters.Not(ViewModel.IsLibraryDownloading), Mode=OneWay}"
                                           AutomationProperties.Name="组合预设" />
-                                <Button Content="下载并使用" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center"
-                                        Command="{x:Bind ViewModel.DownloadCurrentPresetCommand}"
-                                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.CurrentPresetNeedsDownload), Mode=OneWay}" />
+                                <Border CornerRadius="10" Padding="8,2" BorderThickness="1" VerticalAlignment="Center"
+                                        Background="{ThemeResource HenosisGoldFillBrush}" BorderBrush="{ThemeResource HenosisGoldStrokeBrush}"
+                                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsHenosis), Mode=OneWay}">
+                                    <TextBlock Text="前文记忆" FontSize="11" Foreground="{ThemeResource HenosisGoldTextBrush}" />
+                                </Border>
                             </StackPanel>
+                            <TextBlock Text="{x:Bind ViewModel.ModeDescription, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
+                                       MaxWidth="440" HorizontalAlignment="Left" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
 
-                            <!-- 比例条：金色对应基础模型，灰色对应协同模型。 -->
-                            <StackPanel Spacing="8">
+                        <!-- 原初：点一格就用，没下载的先下载 -->
+                        <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSingle), Mode=OneWay}">
+                            <TextBlock Text="没有读到模型列表。确认输入法服务在运行，然后点“刷新”。" Style="{StaticResource CardDescriptionStyle}"
+                                       Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsCatalogUnavailable), Mode=OneWay}" />
+                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}">
+                                <ItemsRepeater.Layout>
+                                    <UniformGridLayout MinItemWidth="230" MinItemHeight="66" MinColumnSpacing="10" MinRowSpacing="10"
+                                                       MaximumRowsOrColumns="3" ItemsStretch="Fill" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ModelItemViewModel">
+                                        <Grid>
+                                            <Button Style="{StaticResource ModelTileStyle}" Command="{x:Bind PickCommand}" AutomationProperties.Name="{x:Bind ShortTitle}">
+                                                <StackPanel Spacing="2">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock Text="{x:Bind ShortTitle}" FontWeight="SemiBold" />
+                                                        <Border CornerRadius="8" Padding="6,1" VerticalAlignment="Center" Background="{ThemeResource TierTileSelectedBrush}"
+                                                                Visibility="{x:Bind ui:UiConverters.ToVisibility(IsRecommended)}">
+                                                            <TextBlock Text="推荐" FontSize="10" Foreground="{ThemeResource PleromaAccentBrush}" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <TextBlock Text="{x:Bind Detail, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
+                                                    <ProgressBar Maximum="100" Value="{x:Bind DownloadPercent, Mode=OneWay}"
+                                                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(IsDownloading), Mode=OneWay}" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Border CornerRadius="8" BorderThickness="1" IsHitTestVisible="False" Background="{ThemeResource TierTileSelectedBrush}"
+                                                    BorderBrush="{ThemeResource TierTileSelectedStrokeBrush}" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsActive), Mode=OneWay}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,8,8,0" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                                <FontIcon Glyph="&#xE73E;" FontSize="13" Foreground="{ThemeResource PleromaAccentBrush}"
+                                                          Visibility="{x:Bind ui:UiConverters.ToVisibility(IsActive), Mode=OneWay}" AutomationProperties.Name="正在使用" />
+                                                <FontIcon Glyph="&#xE896;" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                          Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowDownloadButton), Mode=OneWay}" AutomationProperties.Name="未下载" />
+                                                <Button Content="停止" Padding="8,2" FontSize="12" ToolTipService.ToolTip="已下载的部分会保留"
+                                                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowCancelButton), Mode=OneWay}" Command="{x:Bind CancelDownloadCommand}" />
+                                                <Button Style="{StaticResource SubtleButtonStyle}" Padding="5" AutomationProperties.Name="更多操作" ToolTipService.ToolTip="更多操作">
+                                                    <FontIcon Glyph="&#xE712;" FontSize="13" />
+                                                    <Button.Flyout>
+                                                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                            <MenuFlyoutItem Text="重新下载" Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowRedownload)}" Command="{x:Bind DownloadCommand}" />
+                                                            <MenuFlyoutItem Text="从文件导入…" Command="{x:Bind InstallCommand}" />
+                                                        </MenuFlyout>
+                                                    </Button.Flyout>
+                                                </Button>
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                            <!-- 以前单独选用过的组合模型 -->
+                            <ItemsRepeater ItemsSource="{x:Bind ViewModel.LibraryRows, Mode=OneWay}">
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:LibraryRowViewModel">
+                                        <Grid>
+                                            <Button Style="{StaticResource ModelTileStyle}" Command="{x:Bind UseCommand}">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{x:Bind Detail}" Style="{StaticResource CardDescriptionStyle}" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Border CornerRadius="8" BorderThickness="1" IsHitTestVisible="False" Background="{ThemeResource TierTileSelectedBrush}"
+                                                    BorderBrush="{ThemeResource TierTileSelectedStrokeBrush}" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsSelected), Mode=OneWay}">
+                                                <FontIcon Glyph="&#xE73E;" FontSize="13" Margin="0,12,12,0" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                          Foreground="{ThemeResource PleromaAccentBrush}" AutomationProperties.Name="正在使用" />
+                                            </Border>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
+
+                        <!-- 交织、汇流：比例条和模型格子 -->
+                        <StackPanel Spacing="12" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsFused), Mode=OneWay}">
+                            <StackPanel Spacing="7">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{x:Bind ViewModel.WeightLabelA, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.WeightLabelB, Mode=OneWay}" TextAlignment="Right"
+                                    <TextBlock Text="{x:Bind ViewModel.WeightLabelA, Mode=OneWay}" FontSize="13" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="1" Text="✦ 汇入 Ennoia 精排" FontSize="12" Foreground="{ThemeResource HenosisGoldTextBrush}"
+                                               Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsHenosis), Mode=OneWay}" />
+                                    <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.WeightLabelB, Mode=OneWay}" FontSize="13" TextAlignment="Right"
                                                TextTrimming="CharacterEllipsis" />
                                 </Grid>
-                                <Grid Height="6" CornerRadius="3" Background="{ThemeResource PleromaBarTrackBrush}"
-                                      AutomationProperties.Name="组合比例">
+                                <ui:HenosisFlowBar Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsHenosis), Mode=OneWay}" />
+                                <Grid Height="7" CornerRadius="3.5" Background="{ThemeResource TierPartnerBrush}" AutomationProperties.Name="组合比例"
+                                      Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSyzygy), Mode=OneWay}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="{x:Bind ui:UiConverters.Star(ViewModel.WeightPercent), Mode=OneWay}" />
                                         <ColumnDefinition Width="{x:Bind ui:UiConverters.Star(ViewModel.WeightPercentB), Mode=OneWay}" />
                                     </Grid.ColumnDefinitions>
-                                    <Border CornerRadius="3" Background="{ThemeResource PleromaAccentBrush}" />
+                                    <Border Background="{ThemeResource PleromaAccentBrush}" />
                                 </Grid>
                             </StackPanel>
 
                             <Border CornerRadius="10" Padding="12,9" BorderThickness="1"
-                                    Background="{ThemeResource PleromaTrayBrush}"
-                                    BorderBrush="{ThemeResource PleromaTrayStrokeBrush}">
+                                    Background="{ThemeResource TierTrayBrush}" BorderBrush="{ThemeResource TierTrayStrokeBrush}">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -208,212 +277,134 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
                                         <ui:BaseModelGlyph VerticalAlignment="Center" Foreground="{ThemeResource PleromaAccentBrush}" />
-                                        <TextBlock Text="基础模型" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <ComboBox MinWidth="170" VerticalAlignment="Center" Style="{StaticResource SyzygyComboBoxStyle}"
+                                        <TextBlock Grid.Column="1" Text="基础" Style="{StaticResource SlotLabelStyle}" />
+                                        <ComboBox Grid.Column="2" HorizontalAlignment="Stretch" Style="{StaticResource SyzygyComboBoxStyle}"
                                                   ItemsSource="{x:Bind ViewModel.ModelChoices, Mode=OneWay}"
                                                   SelectedIndex="{x:Bind ViewModel.IndexA, Mode=TwoWay}"
-                                                  ItemTemplate="{StaticResource ModelChoiceTemplate}"
-                                                  AutomationProperties.Name="基础模型" />
-                                    </StackPanel>
-                                    <Rectangle Grid.Column="1" Width="1" Height="18" Margin="10,0" Fill="{ThemeResource PleromaTrayStrokeBrush}" />
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                                  ItemTemplate="{StaticResource ModelChoiceTemplate}" AutomationProperties.Name="基础模型" />
+                                    </Grid>
+                                    <Rectangle Grid.Column="1" Width="1" Height="18" Margin="10,0" Fill="{ThemeResource TierTrayStrokeBrush}" />
+                                    <Grid Grid.Column="2" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
                                         <ui:PartnerModelGlyph VerticalAlignment="Center" Foreground="{ThemeResource PleromaAccentBrush}" />
-                                        <TextBlock Text="协同模型" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <ComboBox MinWidth="170" VerticalAlignment="Center" Style="{StaticResource SyzygyComboBoxStyle}"
+                                        <TextBlock Grid.Column="1" Text="协同" Style="{StaticResource SlotLabelStyle}" />
+                                        <ComboBox Grid.Column="2" HorizontalAlignment="Stretch" Style="{StaticResource SyzygyComboBoxStyle}"
                                                   ItemsSource="{x:Bind ViewModel.ModelChoices, Mode=OneWay}"
                                                   SelectedIndex="{x:Bind ViewModel.IndexB, Mode=TwoWay}"
-                                                  ItemTemplate="{StaticResource ModelChoiceTemplate}"
-                                                  AutomationProperties.Name="协同模型" />
-                                    </StackPanel>
-                                    <Rectangle Grid.Column="3" Width="1" Height="18" Margin="10,0" Fill="{ThemeResource PleromaTrayStrokeBrush}" />
-                                    <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                                        <FontIcon Glyph="&#xE9E9;" FontSize="14" VerticalAlignment="Center"
-                                                  Foreground="{ThemeResource PleromaAccentBrush}" />
-                                        <TextBlock Text="组合权重" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <Button MinWidth="110" Style="{StaticResource SyzygyWeightButtonStyle}" AutomationProperties.Name="组合权重">
-                                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                                <TextBlock Text="{x:Bind ViewModel.WeightRatioText, Mode=OneWay}" FontWeight="Medium" />
-                                                <FontIcon Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center"
-                                                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                            </StackPanel>
-                                            <Button.Flyout>
-                                                <Flyout Placement="Bottom">
-                                                    <StackPanel Spacing="10" Width="380">
-                                                        <Grid ColumnSpacing="12">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="*" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="组合权重" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-                                                            <TextBlock Grid.Column="1" Text="已针对组合调优，一般不用改。"
-                                                                       FontSize="12" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center"
-                                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                                        </Grid>
-                                                        <!-- 模型名可能很长：两边各占一半，放不下时截断 -->
-                                                        <Grid ColumnSpacing="12">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="*" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="{x:Bind ViewModel.WeightLabelA, Mode=OneWay}" TextTrimming="CharacterEllipsis"
-                                                                       ToolTipService.ToolTip="{x:Bind ViewModel.WeightLabelA, Mode=OneWay}" />
-                                                            <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.WeightLabelB, Mode=OneWay}" TextAlignment="Right"
-                                                                       TextTrimming="CharacterEllipsis"
-                                                                       ToolTipService.ToolTip="{x:Bind ViewModel.WeightLabelB, Mode=OneWay}" />
-                                                        </Grid>
-                                                        <Slider Minimum="0" Maximum="100" StepFrequency="5" SmallChange="5" LargeChange="10"
-                                                                IsThumbToolTipEnabled="False"
-                                                                Value="{x:Bind ViewModel.WeightPercent, Mode=TwoWay}"
-                                                                AutomationProperties.Name="基础模型的权重" />
-                                                    </StackPanel>
-                                                </Flyout>
-                                            </Button.Flyout>
-                                        </Button>
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-                        </StackPanel>
-                    </Grid>
-
-                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="2,4,0,0"
-                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasPleromaStatus), Mode=OneWay}">
-                        <FontIcon Glyph="{x:Bind ViewModel.PleromaStatusGlyph, Mode=OneWay}" FontSize="12"
-                                  Foreground="{x:Bind ui:UiConverters.PleromaStatusForeground(ViewModel.PleromaStatusOk), Mode=OneWay}" />
-                        <TextBlock Text="{x:Bind ViewModel.PleromaStatusText, Mode=OneWay}" FontSize="12" TextWrapping="Wrap"
-                                   Foreground="{x:Bind ui:UiConverters.PleromaStatusForeground(ViewModel.PleromaStatusOk), Mode=OneWay}" />
-                    </StackPanel>
-                    <Grid ColumnSpacing="8" Margin="2,4,0,0"
-                          Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsLibraryDownloading), Mode=OneWay}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <ProgressBar Minimum="0" Maximum="100" VerticalAlignment="Center"
-                                     Value="{x:Bind ViewModel.LibraryDownloadPercent, Mode=OneWay}" />
-                        <Button Grid.Column="1" Content="停止"
-                                ToolTipService.ToolTip="已下载的部分会保留"
-                                Command="{x:Bind ViewModel.CancelLibraryDownloadCommand}" />
-                    </Grid>
-                    <TextBlock Text="权重为 0% 的模型不参与计算。" Style="{StaticResource FooterTextStyle}" />
-                </StackPanel>
-            </ContentControl>
-
-            <!-- ================= 单模型：AI 排序模型 ================= -->
-            <StackPanel Spacing="4" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSingle), Mode=OneWay}">
-                <TextBlock Text="AI 排序模型" Style="{StaticResource SectionTitleStyle}" Margin="0,20,0,6" AutomationProperties.HeadingLevel="Level2" />
-
-                <TextBlock
-                    Text="没有读到模型列表。确认输入法服务在运行，然后点“刷新”。"
-                    Style="{StaticResource CardDescriptionStyle}"
-                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsCatalogUnavailable), Mode=OneWay}" />
-
-                <ItemsRepeater ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}">
-                    <ItemsRepeater.Layout>
-                        <StackLayout Orientation="Vertical" Spacing="4" />
-                    </ItemsRepeater.Layout>
-                    <ItemsRepeater.ItemTemplate>
-                        <DataTemplate x:DataType="vm:ModelItemViewModel">
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <StackPanel Spacing="8">
-                                    <Grid ColumnSpacing="12">
+                                                  ItemTemplate="{StaticResource ModelChoiceTemplate}" AutomationProperties.Name="协同模型" />
+                                    </Grid>
+                                    <Rectangle Grid.Column="3" Width="1" Height="18" Margin="10,0" Fill="{ThemeResource TierTrayStrokeBrush}" />
+                                    <!-- 汇流：精排模型，目前只有一个，不用选 -->
+                                    <Grid Grid.Column="4" ColumnSpacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsHenosis), Mode=OneWay}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ui:RefinerModelGlyph VerticalAlignment="Center" Foreground="{ThemeResource HenosisGoldTextBrush}" />
+                                        <TextBlock Grid.Column="1" Text="精排" Style="{StaticResource SlotLabelStyle}" />
+                                        <Border Grid.Column="2" Height="32" CornerRadius="4" Padding="12,0" BorderThickness="1"
+                                                Background="{ThemeResource PleromaControlBrush}" BorderBrush="{ThemeResource PleromaCardStrokeBrush}">
+                                            <TextBlock Text="{x:Bind ViewModel.EnnoiaName, Mode=OneWay}" VerticalAlignment="Center" />
+                                        </Border>
+                                    </Grid>
+                                    <!-- 交织：配比滑块，调过以后可以还原 -->
+                                    <Grid Grid.Column="4" ColumnSpacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSyzygy), Mode=OneWay}">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <FontIcon Glyph="&#xE950;" FontSize="18" VerticalAlignment="Center"
-                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                            <TextBlock Text="{x:Bind Title}" Style="{StaticResource CardTitleStyle}" />
-                                            <TextBlock Text="{x:Bind Detail, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                                                        Visibility="{x:Bind ui:UiConverters.ToVisibility(IsActive), Mode=OneWay}">
-                                                <FontIcon Glyph="&#xE73E;" FontSize="14" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                                <TextBlock Text="正在使用" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-                                            </StackPanel>
-                                            <Button
-                                                Content="使用"
-                                                Style="{StaticResource AccentButtonStyle}"
-                                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowUseButton), Mode=OneWay}"
-                                                Command="{x:Bind ActivateCommand}" />
-                                            <Button
-                                                Content="{x:Bind DownloadButtonText, Mode=OneWay}"
-                                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowDownloadButton), Mode=OneWay}"
-                                                Command="{x:Bind DownloadCommand}" />
-                                            <Button
-                                                Content="停止"
-                                                ToolTipService.ToolTip="已下载的部分会保留"
-                                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowCancelButton), Mode=OneWay}"
-                                                Command="{x:Bind CancelDownloadCommand}" />
-                                            <Button
-                                                Style="{StaticResource SubtleButtonStyle}"
-                                                Padding="8"
-                                                AutomationProperties.Name="更多操作"
-                                                ToolTipService.ToolTip="更多操作">
-                                                <FontIcon Glyph="&#xE712;" FontSize="14" />
-                                                <Button.Flyout>
-                                                    <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                                        <MenuFlyoutItem
-                                                            Text="重新下载"
-                                                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowRedownload)}"
-                                                            Command="{x:Bind DownloadCommand}" />
-                                                        <MenuFlyoutItem Text="从文件导入…" Command="{x:Bind InstallCommand}" />
-                                                    </MenuFlyout>
-                                                </Button.Flyout>
-                                            </Button>
-                                        </StackPanel>
+                                        <TextBlock Text="{x:Bind ViewModel.WeightRatioText, Mode=OneWay}" MinWidth="42" Style="{StaticResource SlotLabelStyle}" />
+                                        <Slider Grid.Column="1" Minimum="0" Maximum="100" StepFrequency="5" SmallChange="5" LargeChange="10" VerticalAlignment="Center"
+                                                IsThumbToolTipEnabled="False" Value="{x:Bind ViewModel.WeightPercent, Mode=TwoWay}"
+                                                AutomationProperties.Name="基础模型的权重" />
+                                        <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Padding="6" VerticalAlignment="Center"
+                                                Command="{x:Bind ViewModel.ResetWeightCommand}" ToolTipService.ToolTip="恢复默认配比" AutomationProperties.Name="恢复默认配比"
+                                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.WeightChanged), Mode=OneWay}">
+                                            <FontIcon Glyph="&#xE7A7;" FontSize="13" />
+                                        </Button>
                                     </Grid>
-                                    <ProgressBar
-                                        Minimum="0"
-                                        Maximum="100"
-                                        Value="{x:Bind DownloadPercent, Mode=OneWay}"
-                                        Visibility="{x:Bind ui:UiConverters.ToVisibility(IsDownloading), Mode=OneWay}" />
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsRepeater.ItemTemplate>
-                </ItemsRepeater>
-
-                <!-- 模型库里的通才：可以单独使用 -->
-                <ItemsRepeater ItemsSource="{x:Bind ViewModel.LibraryRows, Mode=OneWay}">
-                    <ItemsRepeater.Layout>
-                        <StackLayout Orientation="Vertical" Spacing="4" />
-                    </ItemsRepeater.Layout>
-                    <ItemsRepeater.ItemTemplate>
-                        <DataTemplate x:DataType="vm:LibraryRowViewModel">
-                            <Border Style="{StaticResource SettingsCardStyle}">
-                                <Grid ColumnSpacing="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <FontIcon Glyph="&#xE950;" FontSize="18" VerticalAlignment="Center"
-                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock Text="{x:Bind Title}" Style="{StaticResource CardTitleStyle}" />
-                                        <TextBlock Text="{x:Bind Detail}" Style="{StaticResource CardDescriptionStyle}" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(IsSelected), Mode=OneWay}">
-                                            <FontIcon Glyph="&#xE73E;" FontSize="14" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                            <TextBlock Text="正在使用" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                        <Button Content="使用" Style="{StaticResource AccentButtonStyle}"
-                                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowUseButton), Mode=OneWay}"
-                                                Command="{x:Bind UseCommand}" />
-                                    </StackPanel>
                                 </Grid>
                             </Border>
-                        </DataTemplate>
-                    </ItemsRepeater.ItemTemplate>
-                </ItemsRepeater>
-            </StackPanel>
+                            <Grid ColumnSpacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowPairDownload), Mode=OneWay}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ProgressBar Minimum="0" Maximum="100" VerticalAlignment="Center" AutomationProperties.Name="下载进度"
+                                             Value="{x:Bind ViewModel.LibraryDownloadPercent, Mode=OneWay}" />
+                                <Button Grid.Column="1" Content="停止" ToolTipService.ToolTip="已下载的部分会保留"
+                                        Command="{x:Bind ViewModel.CancelLibraryDownloadCommand}" />
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- 汇流：Ennoia 的状态 -->
+                        <StackPanel Spacing="14" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsHenosis), Mode=OneWay}">
+                            <Rectangle Height="1" Fill="{ThemeResource HenosisGoldStrokeBrush}" Opacity="0.6" />
+                            <Grid>
+                                <Border CornerRadius="12" Padding="10,3" BorderThickness="1" HorizontalAlignment="Left"
+                                        Background="{ThemeResource HenosisGoldFillBrush}" BorderBrush="{ThemeResource HenosisGoldStrokeBrush}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <Ellipse Width="6" Height="6" VerticalAlignment="Center" Fill="{ThemeResource HenosisGoldTextBrush}"
+                                                 Opacity="{x:Bind ui:UiConverters.DotOpacity(ViewModel.EnnoiaReady), Mode=OneWay}" />
+                                        <TextBlock Text="{x:Bind ViewModel.EnnoiaStateText, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource HenosisGoldTextBrush}" />
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Text="{x:Bind ViewModel.EnnoiaFileText, Mode=OneWay}" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                            </Grid>
+                        </StackPanel>
+                    </StackPanel>
+                    </ContentControl>
+
+                    <!-- 缺模型：内容虚化在蒙版下面，只留下载 -->
+                    <ui:BlurredCover Host="{x:Bind CardContent}" Active="{x:Bind ViewModel.NeedsModels, Mode=OneWay}"
+                                     Stamp="{x:Bind ViewModel.ModeIndex, Mode=OneWay}" />
+                    <Border Margin="1" CornerRadius="11" Background="{ThemeResource CardMaskBrush}"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.NeedsModels), Mode=OneWay}" />
+                    <StackPanel Spacing="14" Padding="20" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.NeedsModels), Mode=OneWay}">
+                        <ui:HenosisGlyph Width="28" Height="28" HorizontalAlignment="Center" Foreground="{ThemeResource HenosisGoldTextBrush}"
+                                         Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsHenosis), Mode=OneWay}" />
+                        <ui:SyzygyRingsGlyph Width="32" Height="32" HorizontalAlignment="Center" Foreground="{ThemeResource PleromaAccentBrush}"
+                                             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSyzygy), Mode=OneWay}" />
+                        <TextBlock Text="{x:Bind ViewModel.MissingTitle, Mode=OneWay}" FontSize="16" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" />
+                        <Grid HorizontalAlignment="Center" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MissingIdle), Mode=OneWay}">
+                            <Button Content="{x:Bind ViewModel.MissingDownloadText, Mode=OneWay}" Style="{StaticResource HenosisButtonStyle}"
+                                    Command="{x:Bind ViewModel.DownloadMissingCommand}"
+                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsHenosis), Mode=OneWay}" />
+                            <Button Content="{x:Bind ViewModel.MissingDownloadText, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}"
+                                    CornerRadius="17" Padding="20,7" FontWeight="SemiBold" Command="{x:Bind ViewModel.DownloadMissingCommand}"
+                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSyzygy), Mode=OneWay}" />
+                        </Grid>
+                        <StackPanel Spacing="12" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.MissingDownloading), Mode=OneWay}">
+                            <ui:HenosisFlowBar Width="300" Percent="{x:Bind ViewModel.LibraryDownloadPercent, Mode=OneWay}"
+                                               Background="{ThemeResource PleromaBarTrackBrush}"
+                                               Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsHenosis), Mode=OneWay}" />
+                            <ProgressBar Width="300" Maximum="100" Value="{x:Bind ViewModel.LibraryDownloadPercent, Mode=OneWay}" AutomationProperties.Name="下载进度"
+                                         Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSyzygy), Mode=OneWay}" />
+                            <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
+                                <TextBlock Text="{x:Bind ViewModel.MissingProgressText, Mode=OneWay}" VerticalAlignment="Center"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <Button Content="停止" Padding="10,3" ToolTipService.ToolTip="已下载的部分会保留"
+                                        Command="{x:Bind ViewModel.CancelLibraryDownloadCommand}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+            </ContentControl>
 
             <!-- ================= 语法模型（不再提供下载，装了才显示） ================= -->
             <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.GrammarInstalled), Mode=OneWay}">
@@ -529,8 +520,8 @@
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                             <Button Content="正在使用" IsEnabled="False"
                                                     Visibility="{x:Bind ui:UiConverters.ToVisibility(IsActive), Mode=OneWay}" />
-                                            <!-- 模型库接管推理时，选中的下载模型不在推理，但切回单模型要用它：不给删 -->
-                                            <Border Background="Transparent" ToolTipService.ToolTip="切回单模型时使用它。换成别的模型后才能删除。"
+                                            <!-- 模型库接管推理时，选中的下载模型不在推理，但切回原初要用它：不给删 -->
+                                            <Border Background="Transparent" ToolTipService.ToolTip="切回原初时使用它。换成别的模型后才能删除。"
                                                     Visibility="{x:Bind ui:UiConverters.ToVisibility(ShowSelectedBadge), Mode=OneWay}">
                                                 <Button Content="已选中" IsEnabled="False" />
                                             </Border>

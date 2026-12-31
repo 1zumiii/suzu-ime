@@ -50,11 +50,28 @@ public sealed partial class StatusViewModel : PageViewModelBase
     [ObservableProperty]
     private string _dirsText = "";
 
-    protected override Task OnActivateAsync(CancellationToken cancellationToken)
+    /// <summary>推理模式和加载状态的来源，与“模型与推理”页是同一份。</summary>
+    public ModelsViewModel? Models { get; init; }
+
+    /// <summary>推理模式一行：模式 · 加载状态。</summary>
+    [ObservableProperty]
+    private string _inferenceText = Placeholder;
+
+    /// <summary>页面打开时定时调用。</summary>
+    public async Task PollInferenceAsync()
+    {
+        if (Models == null) return;
+        await Models.PollAsync();
+        InferenceText = Models.InferenceSummary;
+    }
+
+    protected override async Task OnActivateAsync(CancellationToken cancellationToken)
     {
         BindStatus(_status.CurrentStatus);
         BindNetworkRoutes(NetworkRoutes.Shared.Snapshot);
-        return Task.CompletedTask;
+        if (Models == null) return;
+        await Models.ActivateAsync(cancellationToken);
+        InferenceText = Models.InferenceSummary;
     }
 
     // ---------------------------------------------------------------- 网络线路

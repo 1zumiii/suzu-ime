@@ -110,12 +110,11 @@ public static class DialogSheet
         commandSpace.BorderThickness = new Thickness(0, 1, 0, 0);
         commandSpace.Padding = new Thickness(20, 13, 20, 13);
 
-        // 重建列：第 0 列占满剩余空间（可选放 footerLeft），其余紧凑放 [Secondary] [Close] [Primary]，间距用按钮左边距。
-        // 模板的视觉状态会改列号：三个按钮都在时 Secondary 为 2，没有 Close 时为 4，只有一个按钮时它为 4。
-        // 列号照着避开，状态设的值盖过这里的值也不会叠在一起
+        // 按钮自己排一行：[Secondary] [Close] [Primary]，左边剩下的空间可选放 footerLeft。
+        // 模板的视觉状态会随按钮增减改 Grid.Column，留在原来的网格里会有两个按钮叠在一起
         commandSpace.ColumnDefinitions.Clear();
         commandSpace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        for (int i = 0; i < 5; i++) commandSpace.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        commandSpace.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         if (footerLeft is FrameworkElement leftEl)
         {
@@ -126,15 +125,20 @@ public static class DialogSheet
             commandSpace.Children.Add(leftEl);
         }
 
-        StyleActionButton(secondary, col: 2);
-        StyleActionButton(close, col: 3);
-        StyleActionButton(primary, col: 5);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, XYFocusKeyboardNavigation = Microsoft.UI.Xaml.Input.XYFocusKeyboardNavigationMode.Enabled };
+        foreach (Button? button in new[] { secondary, close, primary })
+        {
+            if (button == null) continue;
+            commandSpace.Children.Remove(button);
+            StyleActionButton(button);
+            actions.Children.Add(button);
+        }
+        Grid.SetColumn(actions, 1);
+        commandSpace.Children.Add(actions);
     }
 
-    private static void StyleActionButton(Button? btn, int col)
+    private static void StyleActionButton(Button btn)
     {
-        if (btn == null) return;
-        Grid.SetColumn(btn, col);
         btn.FlowDirection = FlowDirection.LeftToRight;
         btn.HorizontalAlignment = HorizontalAlignment.Stretch;
         btn.VerticalAlignment = VerticalAlignment.Center;

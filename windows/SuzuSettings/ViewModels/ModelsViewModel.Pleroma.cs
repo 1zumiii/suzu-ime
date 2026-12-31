@@ -10,6 +10,7 @@ public sealed partial class ModelsViewModel
 {
     public const int SingleMode = 0;
     public const int SyzygyMode = 1;
+    public const int HenosisMode = 2;
 
     public const string DownloadUnpublishedText = "下载地址尚未发布。拿到模型文件后，可以放进模型库文件夹。";
 
@@ -48,13 +49,41 @@ public sealed partial class ModelsViewModel
     private bool _aiEnabled = true;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSyzygy))]
-    [NotifyPropertyChangedFor(nameof(IsSingle))]
+    [NotifyPropertyChangedFor(nameof(IsSyzygy), nameof(IsSingle), nameof(IsHenosis), nameof(IsFused), nameof(ModeBadge), nameof(ModeDescription),
+        nameof(InferenceSummary))]
     private int _modeIndex = SingleMode;
 
+    /// <summary>原初（Arche）：一个模型。</summary>
+    public bool IsSingle => ModeIndex == SingleMode;
+
+    /// <summary>交织（Syzygy）：两个模型。</summary>
     public bool IsSyzygy => ModeIndex == SyzygyMode;
 
-    public bool IsSingle => ModeIndex != SyzygyMode;
+    /// <summary>汇流（Henosis）：两个模型加精排。</summary>
+    public bool IsHenosis => ModeIndex == HenosisMode;
+
+    public bool IsFused => ModeIndex != SingleMode;
+
+    /// <summary>用户选了汇流。Ennoia 还没下载时先按两个模型运行，下载完再启用精排。</summary>
+    private bool _wantsHenosis;
+    private bool _selectionLoaded;
+
+    /// <summary>这次打开后用户自己切到了原初，不再给没选过组合的用户预先展示汇流。</summary>
+    private bool _singlePicked;
+
+    public string ModeBadge => ModeIndex switch
+    {
+        SyzygyMode => "Syzygy · 交织",
+        HenosisMode => "Henosis · 汇流",
+        _ => "Arche · 原初",
+    };
+
+    public string ModeDescription => ModeIndex switch
+    {
+        SyzygyMode => "结合两个模型的判断，发挥各自的优势。",
+        HenosisMode => "在双模型协同的基础上，借助 Ennoia 进一步优化候选排序。",
+        _ => "使用单个模型，兼顾输入准确性与运行效率。",
+    };
 
     /// <summary>组合下拉框里的模型：模型库里的全部模型，没下载的带下载图标。</summary>
     [ObservableProperty]
@@ -70,7 +99,7 @@ public sealed partial class ModelsViewModel
     [ObservableProperty]
     private ObservableCollection<PresetChoice> _presetChoices = new() { new PresetChoice("自定义", null, false) };
 
-    /// <summary>当前组合是缺模型的预设（还没选过组合时默认的“综合增强”通常如此）：卡片上显示“下载并使用”。</summary>
+    /// <summary>当前组合是缺模型的预设（还没选过组合时默认的“综合增强”通常如此）。</summary>
     [ObservableProperty]
     private bool _currentPresetNeedsDownload;
 
@@ -83,7 +112,10 @@ public sealed partial class ModelsViewModel
     public string WeightLabelB => $"{100 - Math.Round(WeightPercent)}% · {(TitleB.Length > 0 ? TitleB : "模型 B")}";
 
     /// <summary>控制条上的权重：“40% : 60%”。</summary>
-    public string WeightRatioText => $"{Math.Round(WeightPercent)}% : {100 - Math.Round(WeightPercent)}%";
+    public string WeightRatioText => $"{Math.Round(WeightPercent)}:{100 - Math.Round(WeightPercent)}";
+
+    /// <summary>配比调过，和这两个模型的默认值不同：旁边显示还原按钮。</summary>
+    public bool WeightChanged => Math.Abs(TunedWeight(CurrentA, CurrentB) * 100 - WeightPercent) >= 0.5;
 
     /// <summary>模型 A 的权重，0～100。滑块拖动时先改这里，停下片刻再写入。</summary>
     [ObservableProperty]
@@ -93,6 +125,7 @@ public sealed partial class ModelsViewModel
     [NotifyPropertyChangedFor(nameof(WeightLabelB))]
     [NotifyPropertyChangedFor(nameof(WeightRatioText))]
     [NotifyPropertyChangedFor(nameof(WeightPercentB))]
+    [NotifyPropertyChangedFor(nameof(WeightChanged))]
     private double _weightPercent = 50;
 
     /// <summary>协同模型（B）的权重，0～100。</summary>
@@ -107,23 +140,138 @@ public sealed partial class ModelsViewModel
     public string TitleB => IndexB >= 0 && IndexB < ModelChoices.Count ? ModelChoices[IndexB].ShortTitle : "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasPleromaStatus))]
+    [NotifyPropertyChangedFor(nameof(HasPleromaStatus), nameof(InferenceSummary))]
     private string _pleromaStatusText = "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PleromaStatusGlyph))]
     private bool _pleromaStatusOk;
 
     public bool HasPleromaStatus => PleromaStatusText.Length > 0;
-
-    /// <summary>状态同时用图标和文字表示：已加载打勾，其余是时钟。</summary>
-    public string PleromaStatusGlyph => PleromaStatusOk ? "" : "";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPleromaError))]
     private string _pleromaError = "";
 
     public bool HasPleromaError => PleromaError.Length > 0;
+
+    /// <summary>输入法加载模型失败的原因。平时的加载状态只在诊断页显示，失败才在模型页提示。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasLoadError))]
+    private string _loadError = "";
+
+    public bool HasLoadError => LoadError.Length > 0;
+
+    /// <summary>诊断页的一行汇总：模式 · 加载状态。</summary>
+    public string InferenceSummary
+    {
+        get
+        {
+            if (!AiEnabled) return "已关闭";
+            string name = ModeIndex switch { SyzygyMode => "交织", HenosisMode => "汇流", _ => "原初" };
+            string detail = IsHenosis && Draft == null && Refiner is not { Available: true } ? "Ennoia 还没下载"
+                : LibraryInCharge || Draft != null ? PleromaStatusText
+                : Items.FirstOrDefault(c => c.IsActive)?.ShortTitle ?? "";
+            return detail.Length > 0 ? $"{name} · {detail}" : name;
+        }
+    }
+
+    // ---- 精排模型（Ennoia）
+
+    private PleromaModel? Refiner => _library?.Refiner;
+
+    public string EnnoiaSizeText => Refiner?.SizeText ?? "";
+
+    public string EnnoiaFileText => $"模型文件 {EnnoiaSizeText}";
+
+    public string EnnoiaName => Refiner?.ShortTitle ?? "Ennoia";
+
+    public bool EnnoiaReady => _selection is { Refine: true } && PleromaStatusOk;
+
+    public string EnnoiaStateText => EnnoiaReady ? "Ennoia 已就绪" : "Ennoia 按需加载";
+
+    // ---- 缺模型：卡片虚化，盖上蒙版，只留下载这一件事（同 Mac 的 ennoiaMask，交织也用）
+
+    /// <summary>当前这一档还没下载的模型：组合的两个，汇流再加 Ennoia。</summary>
+    private List<PleromaModel> CardMissing()
+    {
+        if (!IsFused || _library == null) return new List<PleromaModel>();
+        string a = _fusionIntent?.A ?? _selection?.IdA ?? "", b = _fusionIntent?.B ?? _selection?.IdB ?? "";
+        PleromaPreset? pair = a.Length > 0 || b.Length > 0 ? new PleromaPreset { A = a, B = b } : DefaultPreset;
+        return pair == null ? new List<PleromaModel>() : DownloadList(pair, IsHenosis);
+    }
+
+    public bool NeedsModels => CardMissing().Count > 0;
+
+    public bool MissingDownloading => CardMissing().Any(m => m.Id == LibraryDownloadingId);
+
+    public bool MissingIdle => NeedsModels && !MissingDownloading;
+
+    public string MissingTitle
+    {
+        get
+        {
+            List<PleromaModel> missing = CardMissing();
+            if (missing.FirstOrDefault(m => m.Id == LibraryDownloadingId) is { } now) return $"正在下载 {now.ShortTitle}";
+            string names = IsHenosis ? EnnoiaName : string.Join(" 和 ", missing.Select(m => m.ShortTitle));
+            return $"下载 {names}，体验 {(IsHenosis ? "Henosis" : "Syzygy")} 的全部潜能";
+        }
+    }
+
+    public string MissingDownloadText =>
+        $"下载（{CardMissing().Sum(m => m.SizeBytes + m.VocabSizeBytes) / (1024.0 * 1024.0):F1} MB）";
+
+    public string MissingProgressText => $"{(int)Math.Round(LibraryDownloadPercent)}%";
+
+    /// <summary>从下拉框或模型管理下载别的模型时，卡片里显示进度；蒙版上另有自己的进度。</summary>
+    public bool ShowPairDownload => IsLibraryDownloading && !NeedsModels;
+
+    private void NotifyEnnoia()
+    {
+        DownloadMissingCommand.NotifyCanExecuteChanged();
+        foreach (string name in new[]
+                 {
+                     nameof(EnnoiaSizeText), nameof(EnnoiaFileText), nameof(EnnoiaName), nameof(EnnoiaReady),
+                     nameof(EnnoiaStateText), nameof(NeedsModels), nameof(MissingDownloading), nameof(MissingIdle), nameof(MissingTitle),
+                     nameof(MissingDownloadText), nameof(MissingProgressText), nameof(ShowPairDownload), nameof(InferenceSummary),
+                 })
+        {
+            OnPropertyChanged(name);
+        }
+    }
+
+    partial void OnLibraryDownloadingIdChanged(string value) => NotifyEnnoia();
+
+    partial void OnLibraryDownloadProgressChanged(double value) => OnPropertyChanged(nameof(MissingProgressText));
+
+    private bool CanDownloadMissing() => !IsLibraryDownloading && CardMissing() is { Count: > 0 } models && models.All(m => m.CanDownload);
+
+    /// <summary>蒙版上的“下载”：补齐这一档缺的全部模型，下载完启用。</summary>
+    [RelayCommand(CanExecute = nameof(CanDownloadMissing))]
+    private Task DownloadMissing()
+    {
+        List<PleromaModel> missing = CardMissing();
+        if (missing.Count == 0) return Task.CompletedTask;
+        if (missing.All(m => m.Role == "refiner")) return DownloadLibraryModelAsync(missing[0]);
+        List<PleromaPreset> presets = ListedPresets;
+        PleromaPreset preset = PresetIndex >= 0 && PresetIndex < presets.Count ? presets[PresetIndex]
+            : new PleromaPreset { DisplayName = "自定义", A = CurrentA, B = CurrentB, WeightA = WeightPercent / 100.0 };
+        return UsePresetAsync(preset, henosis: IsHenosis);
+    }
+
+    /// <summary>Ennoia 到了而且正选着汇流：启用精排。</summary>
+    private async Task EnableRefinerIfWantedAsync()
+    {
+        if (_wantsHenosis && Refiner is { Available: true } && _selection is { Enabled: true, Mode: "fused", Refine: false })
+            await WriteAsync(new Dictionary<string, object> { ["refine"] = true });
+    }
+
+    /// <summary>从新功能介绍过来：组合推理已在用、只差 Ennoia 时直接展示汇流，用户点下载后启用。</summary>
+    public void ShowHenosis()
+    {
+        if (Refiner is not { Available: false } || _selection is not { Enabled: true, Mode: "fused" } sel) return;
+        _wantsHenosis = true;
+        ApplySelection(sel, full: false);
+    }
 
     /// <summary>单模型列表里额外列出的模型库通才（与下载模型同名的不重复列）。</summary>
     [ObservableProperty]
@@ -196,7 +344,21 @@ public sealed partial class ModelsViewModel
     private bool LibraryInCharge =>
         _selection is { Enabled: true } s && (s.Mode == "fused" || s.IdSingle.Length > 0);
 
-    private PleromaModel? FindModel(string id) => _library?.Models.FirstOrDefault(m => m.Id == id);
+    private PleromaModel? FindModel(string id) =>
+        _library?.Models.FirstOrDefault(m => m.Id == id) ?? _library?.Refiners.FirstOrDefault(m => m.Id == id);
+
+    private string CurrentA => Draft?.A ?? _selection?.IdA ?? "";
+
+    private string CurrentB => Draft?.B ?? _selection?.IdB ?? "";
+
+    /// <summary>这两个模型的默认配比：有对应的预设就用预设的（A、B 对调时取反），否则各占一半（同 Mac）。</summary>
+    private double TunedWeight(string a, string b)
+    {
+        List<PleromaPreset> presets = _library?.Presets ?? new List<PleromaPreset>();
+        if (presets.FirstOrDefault(p => p.A == a && p.B == b) is { } same) return same.WeightA;
+        if (presets.FirstOrDefault(p => p.A == b && p.B == a) is { } swapped) return 1 - swapped.WeightA;
+        return 0.5;
+    }
 
     private bool IsAvailable(string id) => FindModel(id) is { Available: true };
 
@@ -221,6 +383,7 @@ public sealed partial class ModelsViewModel
                 _library = lib;
                 RebuildChoices();
                 RebuildLibraryRows();
+                NotifyEnnoia();
             }
         }
         PleromaSelection? sel = await _pleroma.ReadAsync();
@@ -232,6 +395,7 @@ public sealed partial class ModelsViewModel
     {
         await RefreshPleromaAsync(full: _library == null);
         if (IsCatalogUnavailable) await RefreshModelCatalogAsync(CancellationToken.None);
+        ShowDefaultHenosis();
     });
 
     private void RebuildChoices()
@@ -264,7 +428,8 @@ public sealed partial class ModelsViewModel
         // “模型”页已列出的不再重复列：两份名录的 id 大小写不同（PG200 / pg200），所以按 id（不分大小写）或同一文件名认
         var catalogIds = new HashSet<string>(Items.Select(c => c.Item.Id), StringComparer.OrdinalIgnoreCase);
         var catalogFiles = new HashSet<string>(Items.Select(c => c.Item.File).Where(f => f.Length > 0), StringComparer.OrdinalIgnoreCase);
-        List<PleromaModel> all = _library?.Models.Where(m => !catalogIds.Contains(m.Id) && !catalogFiles.Contains(m.File)).ToList()
+        List<PleromaModel> all = _library?.Models.Where(m => !catalogIds.Contains(m.Id) && !catalogFiles.Contains(m.File))
+                                     .Concat(_library.Refiners).ToList()
                                  ?? new List<PleromaModel>();
         // 单模型只用“模型”页随包名录里的模型，联合推理的模型只在组合里选（用户 2026-12-10 定）。
         // 例外：以前已经单独选用了某个联合推理模型的，留着这一行，让用户看得到正在用什么、也能换回去
@@ -279,6 +444,7 @@ public sealed partial class ModelsViewModel
             ManagerLibraryRows = new ObservableCollection<LibraryRowViewModel>(all.Select(m => new LibraryRowViewModel(m, this)));
         }
         MarkLibraryRows();
+        OnPropertyChanged(nameof(SingleTitle));
     }
 
     private void MarkLibraryRows()
@@ -289,7 +455,7 @@ public sealed partial class ModelsViewModel
         foreach (LibraryRowViewModel r in LibraryRows.Concat(ManagerLibraryRows))
         {
             r.IsSelected = single && s!.IdSingle == r.Model.Id;
-            r.InUse = r.IsSelected || (fused && (s!.IdA == r.Model.Id || s.IdB == r.Model.Id));
+            r.InUse = r.IsSelected || (fused && (s!.IdA == r.Model.Id || s.IdB == r.Model.Id || (s.Refine && r.Model.Role == "refiner")));
         }
     }
 
@@ -305,10 +471,13 @@ public sealed partial class ModelsViewModel
         // 别处（Mac、另一个设置窗口）已经启用了组合：草稿作废，以文件为准
         if (Draft is { Preset: null } && sel is { Enabled: true, Mode: "fused" }) SetFusionIntent(null);
         FusionIntent? draft = Draft;
+        // 从没选过组合时默认汇流
+        if (full && draft == null && (sel.Refine || (!_selectionLoaded && sel.IdA.Length == 0))) _wantsHenosis = true;
+        if (full) _selectionLoaded = true;
         _suppress = true;
         try
         {
-            ModeIndex = draft != null || (sel.Enabled && sel.Mode == "fused") ? SyzygyMode : SingleMode;
+            ModeIndex = draft == null && !(sel.Enabled && sel.Mode == "fused") ? SingleMode : _wantsHenosis ? HenosisMode : SyzygyMode;
             IndexA = IndexOfChoice(draft?.A ?? sel.IdA);
             IndexB = IndexOfChoice(draft?.B ?? sel.IdB);
             if (full || draft != null) WeightPercent = Math.Round((draft?.Weight ?? sel.WeightA) * 100);
@@ -322,9 +491,22 @@ public sealed partial class ModelsViewModel
         OnPropertyChanged(nameof(TitleB));
         OnPropertyChanged(nameof(WeightLabelA));
         OnPropertyChanged(nameof(WeightLabelB));
+        OnPropertyChanged(nameof(WeightChanged));
         UpdateStatusText(sel);
         ApplyOverride();
+        NotifyEnnoia();
         RebuildLibraryRows();
+    }
+
+    /// <summary>从没选过组合、也没有模型在用的用户：先展示汇流和“下载并使用”，用户点了才下载。</summary>
+    private void ShowDefaultHenosis()
+    {
+        if (_singlePicked || _fusionIntent != null || Items.Any(c => c.Item is { Active: true, Installed: true }) ||
+            _selection is not { Enabled: false, Mode: "fused", IdA.Length: 0 } sel ||
+            DefaultPreset is not { } p || MissingModels(p).Count == 0) return;
+        _wantsHenosis = true;
+        SetFusionIntent(new FusionIntent(p.A, p.B, p.WeightA, showDraft: true));
+        ApplySelection(sel, full: false);
     }
 
     private int IndexOfChoice(string id)
@@ -358,6 +540,8 @@ public sealed partial class ModelsViewModel
     private void UpdateStatusText(PleromaSelection sel)
     {
         const string waiting = "等待输入法加载，打字时生效";
+        LoadError = Draft == null && sel.Enabled && LibraryInCharge && sel.Status is { State: "failed", Error.Length: > 0 } failed
+            ? $"加载失败：{failed.Error}" : "";
         if (Draft != null)
         {
             PleromaStatusText = (_library?.Models.Count ?? 0) < 2
@@ -392,9 +576,10 @@ public sealed partial class ModelsViewModel
             PleromaStatusText = "正在加载";
             PleromaStatusOk = false;
         }
-        else if (s.State == "ready" && fused && s.LoadedMode == "fused" && s.LoadedModel == sel.ModelA && s.LoadedModelB == sel.ModelB)
+        else if (s.State == "ready" && fused && s.LoadedMode == "fused" && s.LoadedModel == sel.ModelA && s.LoadedModelB == sel.ModelB
+                 && !string.IsNullOrEmpty(s.LoadedRefiner) == sel.Refine)
         {
-            PleromaStatusText = "已加载两个模型";
+            PleromaStatusText = sel.Refine ? "已加载三个模型" : "已加载两个模型";
             PleromaStatusOk = true;
         }
         else if (s.State == "ready" && s.LoadedMode == "single" && wantSingle && (fused || s.LoadedModel == sel.ModelSingle))
@@ -425,6 +610,13 @@ public sealed partial class ModelsViewModel
     {
         PleromaError = "";
         PleromaWriteResult r = await _pleroma!.WriteAsync(changes);
+        if (!r.Ok && changes.TryGetValue("refine", out object? refine) && refine is true)
+        {
+            // Ennoia 的文件可能在设置开着时被移走：重读一遍，先按两个模型保存，卡片改成提示下载（同 Mac）
+            await RefreshPleromaAsync(full: true);
+            if (Refiner is not { Available: true })
+                return await WriteSelectionAsync(new Dictionary<string, object>(changes) { ["refine"] = false }, fullRefresh);
+        }
         if (!r.Ok)
         {
             PleromaError = r.Errors.Count > 0
@@ -439,6 +631,7 @@ public sealed partial class ModelsViewModel
 
     partial void OnAiEnabledChanged(bool value)
     {
+        OnPropertyChanged(nameof(InferenceSummary));
         if (_suppress) return;
         if (!value)
         {
@@ -473,14 +666,17 @@ public sealed partial class ModelsViewModel
     partial void OnModeIndexChanged(int value)
     {
         if (_suppress) return;
-        _ = GuardedAsync(() => value == SyzygyMode ? UseSyzygyAsync() : ResumeSingleAsync());
+        _singlePicked = value == SingleMode;
+        NotifyEnnoia();
+        if (value != SingleMode) _wantsHenosis = value == HenosisMode;
+        _ = GuardedAsync(() => value == SingleMode ? ResumeSingleAsync() : UseFusedAsync());
     }
 
     /// <summary>
-    /// 切到 Syzygy。沿用上次的 A、B；第一次用时先挑已下载的，不够再挑没下载的，各占一半。
+    /// 切到交织或汇流。沿用上次的 A、B；第一次用时先挑已下载的，不够再挑没下载的，各占一半。
     /// 两个都已下载就直接启用；否则进入草稿，等用户下载。
     /// </summary>
-    private async Task UseSyzygyAsync()
+    private async Task UseFusedAsync()
     {
         PleromaError = "";
         List<PleromaModel> all = _library?.Models ?? new List<PleromaModel>();
@@ -497,6 +693,8 @@ public sealed partial class ModelsViewModel
         }
         if (FindModel(a) == null) a = ordered.FirstOrDefault(id => id != b) ?? "";
         if (FindModel(b) == null || b == a) b = ordered.FirstOrDefault(id => id != a) ?? "";
+        // 汇流不能调配比，进来时回到默认值
+        if (_wantsHenosis) weight = TunedWeight(a, b);
 
         var intent = new FusionIntent(a, b, weight, showDraft: !IsAvailable(a) || !IsAvailable(b));
         SetFusionIntent(intent);
@@ -518,11 +716,13 @@ public sealed partial class ModelsViewModel
         {
             if (!ReferenceEquals(_fusionIntent, intent) || intent.A == intent.B ||
                 !IsAvailable(intent.A) || !IsAvailable(intent.B)) return false;
-            bool saved = await WriteSelectionAsync(new Dictionary<string, object>
+            var changes = new Dictionary<string, object>
             {
                 ["enabled"] = true, ["mode"] = "fused",
                 ["id_a"] = intent.A, ["id_b"] = intent.B, ["weight_a"] = intent.Weight,
-            }, fullRefresh: false);
+            };
+            if (Refiner is { } refiner) changes["refine"] = _wantsHenosis && refiner.Available;
+            bool saved = await WriteSelectionAsync(changes, fullRefresh: false);
             if (ReferenceEquals(_fusionIntent, intent) && (saved || !intent.ShowDraft))
                 SetFusionIntent(null);
             if (saved && _selection != null) ApplySelection(_selection, full: true);
@@ -535,7 +735,7 @@ public sealed partial class ModelsViewModel
     {
         if (Draft is { Preset: null } draft && await CommitFusionAsync(draft))
         {
-            Feedback.Show(FeedbackSeverity.Success, "已启用组合推理", "");
+            Feedback.Show(FeedbackSeverity.Success, "已启用模型组合", "");
         }
     }
 
@@ -634,16 +834,17 @@ public sealed partial class ModelsViewModel
         }
 
         FusionIntent? draft = Draft;
-        string curA = draft?.A ?? _selection?.IdA ?? "";
-        string curB = draft?.B ?? _selection?.IdB ?? "";
+        string curA = CurrentA, curB = CurrentB;
         string mine = isA ? curA : curB, other = isA ? curB : curA;
         if (picked.Id == mine) return;
         string newOther = picked.Id == other ? mine : other;
+        // 换了模型，配比回到新组合的默认值
+        double weight = isA ? TunedWeight(picked.Id, newOther) : TunedWeight(newOther, picked.Id);
 
         if (draft != null)
         {
             SetFusionIntent(new FusionIntent(isA ? picked.Id : newOther, isA ? newOther : picked.Id,
-                draft.Weight, showDraft: true));
+                weight, showDraft: true));
             _ = GuardedAsync(async () =>
             {
                 await CommitDraftIfReadyAsync();
@@ -653,9 +854,13 @@ public sealed partial class ModelsViewModel
         }
 
         _fusionIntent = null;
-        var changes = new Dictionary<string, object> { [isA ? "id_a" : "id_b"] = picked.Id };
+        _weightCts?.Cancel();
+        var changes = new Dictionary<string, object> { [isA ? "id_a" : "id_b"] = picked.Id, ["weight_a"] = weight };
         if (newOther != other && newOther.Length > 0) changes[isA ? "id_b" : "id_a"] = newOther;
-        _ = GuardedAsync(() => WriteAsync(changes));
+        _ = GuardedAsync(async () =>
+        {
+            if (await WriteAsync(changes) && _selection != null) ApplySelection(_selection, full: true);
+        });
     }
 
     partial void OnPresetIndexChanged(int value)
@@ -667,13 +872,9 @@ public sealed partial class ModelsViewModel
         _ = UsePresetAsync(p, showResult: false);
     }
 
-    /// <summary>卡片上的“下载并使用”：下载当前（默认）预设缺的模型并启用。</summary>
+    /// <summary>配比回到这两个模型的默认值。</summary>
     [RelayCommand]
-    private Task DownloadCurrentPreset()
-    {
-        List<PleromaPreset> presets = ListedPresets;
-        return PresetIndex >= 0 && PresetIndex < presets.Count ? UsePresetAsync(presets[PresetIndex]) : Task.CompletedTask;
-    }
+    private void ResetWeight() => WeightPercent = Math.Round(TunedWeight(CurrentA, CurrentB) * 100);
 
     partial void OnWeightPercentChanged(double value)
     {
@@ -715,7 +916,9 @@ public sealed partial class ModelsViewModel
     internal Task DownloadLibraryModelAsync(PleromaModel m) =>
         GuardedAsync(async () =>
         {
-            if (await DownloadLibraryAssetAsync(m)) await CommitDraftIfReadyAsync();
+            if (!await DownloadLibraryAssetAsync(m)) return;
+            await CommitDraftIfReadyAsync();
+            await EnableRefinerIfWantedAsync();
         });
 
     private async Task<bool> DownloadLibraryAssetAsync(PleromaModel m)
@@ -834,6 +1037,20 @@ public sealed partial class ModelsViewModel
         new[] { p.A, p.B }.Distinct(StringComparer.Ordinal)
             .Select(FindModel).OfType<PleromaModel>().Where(m => !m.Available).ToList();
 
+    /// <summary>启用这个预设要下载的全部模型：汇流时连同 Ennoia。</summary>
+    internal List<PleromaModel> DownloadList(PleromaPreset p, bool henosis)
+    {
+        List<PleromaModel> missing = MissingModels(p);
+        if (henosis && Refiner is { Available: false } r) missing.Add(r);
+        return missing;
+    }
+
+    /// <summary>名录里有精排模型，可以用汇流。</summary>
+    internal bool HasRefiner => Refiner != null;
+
+    /// <summary>配置里已启用精排。</summary>
+    internal bool RefineActive => _selection is { Refine: true };
+
     /// <summary>预设的两个模型都在名录里，没下载的也都能下载。</summary>
     internal bool CanUsePreset(PleromaPreset p) =>
         FindModel(p.A) != null && FindModel(p.B) != null && MissingModels(p).All(m => m.CanDownload);
@@ -853,12 +1070,18 @@ public sealed partial class ModelsViewModel
     /// <summary>预设说明里的短名（同卡片上的名字）。</summary>
     internal string ShortModelName(string id) => FindModel(id)?.ShortTitle ?? id;
 
-    /// <summary>下载预设缺的模型（一个接一个），都下好后启用这个组合。下载失败或停止时不启用，原因写在 ManagerMessage。</summary>
-    internal Task UsePresetAsync(PleromaPreset p, bool showResult = true) =>
+    /// <summary>
+    /// 下载预设缺的模型（一个接一个），两个都下好就启用这个组合；汇流再接着下 Ennoia，到了自动启用精排。
+    /// 下载失败或停止时原因写在 ManagerMessage。henosis 由引导给出（点“使用”才换模式），不给时按当前模式。
+    /// </summary>
+    internal Task UsePresetAsync(PleromaPreset p, bool showResult = true, bool? henosis = null) =>
         GuardedAsync(async () =>
         {
             List<PleromaModel> missing = MissingModels(p);
-            if (missing.Count > 0 && IsLibraryDownloading) return;
+            // 只是换了预设、模型都在时不自动下 Ennoia，卡片的蒙版上有下载按钮
+            bool withRefiner = (henosis ?? (_wantsHenosis && missing.Count > 0)) && Refiner is { Available: false, CanDownload: true };
+            if ((missing.Count > 0 || withRefiner) && IsLibraryDownloading) return;
+            if (henosis is { } wanted) _wantsHenosis = wanted;
             ManagerMessage = "";
             var intent = new FusionIntent(p.A, p.B, p.WeightA, showDraft: missing.Count > 0 && Draft != null, p);
             SetFusionIntent(intent);
@@ -868,7 +1091,13 @@ public sealed partial class ModelsViewModel
                 {
                     if (!ReferenceEquals(_fusionIntent, intent) || !await DownloadLibraryAssetAsync(m)) return;
                 }
-                if (await CommitFusionAsync(intent) && (showResult || missing.Count > 0))
+                if (!await CommitFusionAsync(intent)) return;
+                if (withRefiner && Refiner is { } refiner)
+                {
+                    if (!await DownloadLibraryAssetAsync(refiner)) return;
+                    await EnableRefinerIfWantedAsync();
+                }
+                if (showResult || missing.Count > 0)
                     ShowManagerMessage($"已启用“{p.Name}”，下一次按键生效。", error: false);
             }
             finally

@@ -285,6 +285,7 @@ public sealed partial class ModelDownloadService : IModelDownloadService
 
         // 远端词表：名录写了就用它（几个模型共用一份词表），缺省为模型文件名 + ".vocab.txt"
         string vocabRemote = string.IsNullOrEmpty(item.VocabFile) ? item.File + ".vocab.txt" : item.VocabFile;
+        if (!item.HasVocab) vocabRemote = item.File;   // 精排模型没有词表，只下模型这一个文件
         if (!IsSafeFileName(item.Id) || !IsSafeFileName(item.File) || !IsSafeFileName(vocabRemote))
         {
             throw new InvalidOperationException("模型信息有误，无法下载。");
@@ -296,7 +297,7 @@ public sealed partial class ModelDownloadService : IModelDownloadService
         Directory.CreateDirectory(runDir);
 
         string modelPath = Path.Combine(runDir, item.File);
-        string vocabPath = Path.Combine(runDir, item.File + ".vocab.txt");
+        string vocabPath = item.HasVocab ? Path.Combine(runDir, item.File + ".vocab.txt") : "";
 
         long totalExpected = Math.Max(1, item.SizeBytes + item.VocabSizeBytes);
         List<(string Model, string Vocab)> sources;
@@ -304,7 +305,7 @@ public sealed partial class ModelDownloadService : IModelDownloadService
         {
             // 按应用级模型下载线路排序（手动选择或启动探测结果）；文件均按 SHA-256 校验。
             string? sha = IsSha256(item.Sha256) ? item.Sha256 : null;
-            string? vocabSha = IsSha256(item.VocabSha256) ? item.VocabSha256 : null;
+            string? vocabSha = !item.HasVocab ? sha : IsSha256(item.VocabSha256) ? item.VocabSha256 : null;
             sources = NetworkRoutes.Shared.OrderedModelPairs(item.Repo, item.Revision, item.File, vocabRemote, sha, vocabSha);
             if (NetworkRoutes.Shared.Snapshot.Config.ModelRoute == ModelRoutePreference.Auto &&
                 sources.Count >= 2 &&
@@ -341,13 +342,16 @@ public sealed partial class ModelDownloadService : IModelDownloadService
                     cancellationToken,
                     resumable: true);
 
-                await DownloadFileAsync(
-                    vocabUrl,
-                    vocabPath,
-                    item.VocabSizeBytes,
-                    bytes => progress?.Report(Math.Clamp((double)(item.SizeBytes + bytes) / totalExpected, 0, 1.0)),
-                    cancellationToken,
-                    resumable: true);
+                if (item.HasVocab)
+                {
+                    await DownloadFileAsync(
+                        vocabUrl,
+                        vocabPath,
+                        item.VocabSizeBytes,
+                        bytes => progress?.Report(Math.Clamp((double)(item.SizeBytes + bytes) / totalExpected, 0, 1.0)),
+                        cancellationToken,
+                        resumable: true);
+                }
 
                 progress?.Report(1.0);
                 return (modelPath, vocabPath);

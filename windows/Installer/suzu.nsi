@@ -69,7 +69,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Suzu"
 !define MUI_UNFINISHPAGE_NOREBOOTSUPPORT
 
 !define MUI_FINISHPAGE_TITLE "${PRODUCT} 已安装"
-!define MUI_FINISHPAGE_TEXT "按 Win + 空格 即可切换到 Suzu。没有下载的模型可以在 Suzu 设置的“模型”页下载。"
+!define MUI_FINISHPAGE_TEXT "按 Win + 空格 即可切换到 Suzu。没有下载的模型可以在 Suzu 设置的“模型与推理”页下载。"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "打开 Suzu 设置"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchSettings
@@ -94,9 +94,9 @@ Function LaunchSettings
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\settings\SuzuSettings.exe"'
 FunctionEnd
 
-; 安装时可选下载的组合推理预设（两个模型）。名称与大小同 share\pleroma.json。
+; 安装时可选下载的组合推理预设（两个模型，另加精排模型 Ennoia）。名称与大小同 share\pleroma.json。
 !define AI_PRESET_ID "general"
-!define AI_PRESET_TEXT "AI 模型：综合增强（约 103 MB，推荐）"
+!define AI_PRESET_TEXT "AI 模型：综合增强（约 155 MB，推荐）"
 !define DOWNLOAD_PROGRESS "$TEMP\SuzuSetup-download.txt"
 
 Var HaveModel      ; 1 = 用户目录里已经有 AI 模型
@@ -120,7 +120,7 @@ Function ModelsPage
   ${NSD_CreateCheckbox} 0 34u 100% 12u "${AI_PRESET_TEXT}"
   Pop $ModelBox
   ${NSD_Check} $ModelBox
-  ${NSD_CreateLabel} 0 56u 100% 24u "不勾选也可以以后在 Suzu 设置的“模型”页下载。"
+  ${NSD_CreateLabel} 0 56u 100% 24u "不勾选也可以以后在 Suzu 设置的“模型与推理”页下载。"
   Pop $0
   GetDlgItem $0 $HWNDPARENT 1
   SendMessage $0 ${WM_SETTEXT} 0 "STR:安装(&I)"
@@ -218,8 +218,8 @@ Function DownloadModels
 
   failed:
   !insertmacro ShowDownloadText "模型下载失败：$R7"
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "模型下载失败：$R7$\r$\n$\r$\nSuzu 已经装好。点“重试”再下载一次；点“取消”跳过，以后可以在 Suzu 设置的“模型”页下载。" /SD IDCANCEL IDRETRY retry
-  !insertmacro ShowDownloadText "已跳过模型下载，可以以后在 Suzu 设置的“模型”页下载。"
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "模型下载失败：$R7$\r$\n$\r$\nSuzu 已经装好。点“重试”再下载一次；点“取消”跳过，以后可以在 Suzu 设置的“模型与推理”页下载。" /SD IDCANCEL IDRETRY retry
+  !insertmacro ShowDownloadText "已跳过模型下载，可以以后在 Suzu 设置的“模型与推理”页下载。"
   Delete "${DOWNLOAD_PROGRESS}"
 FunctionEnd
 

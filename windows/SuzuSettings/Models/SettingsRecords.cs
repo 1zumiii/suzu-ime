@@ -128,7 +128,8 @@ public sealed record ModelCatalogItem(
     bool VocabInstalled = false,
     string VocabFile = "",
     string Sha256 = "",
-    string VocabSha256 = "");
+    string VocabSha256 = "",
+    bool HasVocab = true);
 
 public sealed record GrammarStatusInfo(
     bool Installed,

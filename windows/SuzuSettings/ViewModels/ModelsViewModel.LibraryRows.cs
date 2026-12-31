@@ -62,7 +62,7 @@ public sealed partial class LibraryRowViewModel : ObservableObject
     public IAsyncRelayCommand DownloadCommand { get; }
 }
 
-// 模型页的推理模式：单模型，或两个模型按权重组合（Syzygy）。照 Mac 端
+// 模型页的推理模式：原初（一个模型）、交织（两个模型）、汇流（两个模型加精排）。照 Mac 端
 // macos/SuzuSettings/Sources/Models/ModelSettingsView.swift 与 PleromaView.swift 的取舍、顺序和文案。
 //
 // 和 Mac 不同的一处（用户 2026-12-10 定）：切到 Syzygy 不要求先有两个已下载的模型。模式照常切换，

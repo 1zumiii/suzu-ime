@@ -79,8 +79,7 @@ public sealed class LearnedActivityChart : UserControl
         _canvas.PointerExited += (_, _) => Hover(null);
         _canvas.Tapped += OnTapped;
         ActualThemeChanged += (_, _) => Redraw();
-        Loaded += (_, _) => { SyzygyTheme.Changed += Redraw; Redraw(); };
-        Unloaded += (_, _) => SyzygyTheme.Changed -= Redraw;
+        Loaded += (_, _) => Redraw();
     }
 
     /// <summary>点了某一天，参数形如 20261224。</summary>

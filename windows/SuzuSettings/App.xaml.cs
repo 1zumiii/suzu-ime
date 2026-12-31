@@ -22,7 +22,7 @@ public partial class App : Application
         UnhandledException += (_, e) => Models.ErrorLog.Write("Unhandled", e.Exception);
     }
 
-    // 主题色与卡片底色的画刷交给 SyzygyTheme：平时 Suzu 淡紫，Syzygy 模式下换成 Mac 的 Syzygy 紫
+    // 主题色与卡片底色的画刷交给 SyzygyTheme
     private void ApplyAccentPalette() => SyzygyTheme.Install(Resources);
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -44,7 +44,6 @@ public partial class App : Application
         HangWatchdog.Start(window.DispatcherQueue);
         PopupGuard.Start(window);
         ClickWatch.Start(window, pickers.WindowHandle);
-        _ = InitSyzygyThemeAsync();
         // 新用户第一次打开设置：装上默认外观（流溢）
         if (s_gallery != null) _ = s_gallery.InstallDefaultThemeIfPendingAsync();
 
@@ -76,22 +75,6 @@ public partial class App : Application
         };
     }
 
-    // 照 Mac：模型页选了 Syzygy（联合推理）时换主题。启动时按已保存的选择定一次，之后跟着模型页的模式选择走
-    private static async Task InitSyzygyThemeAsync()
-    {
-        try
-        {
-            PleromaSelection? sel = await new PleromaService(Program.CustomControlPipe).ReadAsync();
-            if (sel != null && !s_syzygyDecided) SyzygyTheme.Report(sel is { Enabled: true, Mode: "fused" }, initial: true);
-        }
-        catch (Exception ex)
-        {
-            Models.ErrorLog.Write("SyzygyTheme", ex);
-        }
-    }
-
-    // 模型页已经给出过模式（读到选择或用户切换过）时，以它为准，启动时那次读取晚到也不覆盖
-    private static bool s_syzygyDecided;
     private static GalleryViewModel? s_gallery;
 
     private void OnRedirectedActivation(object? sender, AppActivationArguments e)
@@ -130,17 +113,6 @@ public partial class App : Application
     // input-core 设置表（settings_fields.h）里放在“快捷键”页的分组
     private static readonly string[] ShortcutsGroups = { "快捷键", "输入工具" };
 
-    private static ModelsViewModel WatchSyzygy(ModelsViewModel models)
-    {
-        models.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName != nameof(ModelsViewModel.IsSyzygy)) return;
-            s_syzygyDecided = true;
-            SyzygyTheme.Report(models.IsSyzygy, initial: false);
-        };
-        return models;
-    }
-
     private static ShellViewModel CreateShell(WindowPickerService pickers)
     {
         ISettingsService service = new SettingsService(Program.CustomControlPipe);
@@ -161,6 +133,8 @@ public partial class App : Application
         appearance.SaveToGallery = gallery.SaveCurrentToGalleryFromEditorAsync;
         appearance.DefaultGallerySaveName = () => gallery.DefaultSaveName;
         s_gallery = gallery;
+        var models = new ModelsViewModel(service, shell, shell, pickers, shell, downloader,
+            new PleromaService(Program.CustomControlPipe), launcher);
         appearance.OpenGallery = () => (((App)Current)._window as MainWindow)?.SelectPage("gallery");
 
         shell.RegisterSections(new[]
@@ -229,10 +203,9 @@ public partial class App : Application
                 new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: false, snapshots: snapshots)),
             new NavSection(
                 "models",
-                "模型",
+                "模型与推理",
                 "",
-                WatchSyzygy(new ModelsViewModel(service, shell, shell, pickers, shell, downloader,
-                    new PleromaService(Program.CustomControlPipe), launcher))),
+                models),
             new NavSection(
                 "migration",
                 "同步与迁移",
@@ -249,6 +222,7 @@ public partial class App : Application
                 "",
                 new StatusViewModel(service, shell, shell, shell, launcher)
                 {
+                    Models = models,
                     PickBackupSaveFile = pickers.PickBackupSaveFileAsync,
                     PickBackupOpenFile = pickers.PickBackupOpenFileAsync,
                     PickDiagnosticsSaveFile = pickers.PickDiagnosticsSaveFileAsync,

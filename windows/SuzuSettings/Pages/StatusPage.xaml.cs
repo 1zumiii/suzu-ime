@@ -14,7 +14,20 @@ public sealed partial class StatusPage : Page
     {
         InitializeComponent();
         ActualThemeChanged += (_, _) => UpdateRouteVisuals();
+        // 加载状态由输入法写入，页面打开时每秒看一次
+        _poll.Tick += async (_, _) =>
+        {
+            if (_polling || ViewModel == null) return;
+            _polling = true;
+            try { await ViewModel.PollInferenceAsync(); }
+            finally { _polling = false; }
+        };
+        Loaded += (_, _) => _poll.Start();
+        Unloaded += (_, _) => _poll.Stop();
     }
+
+    private readonly Microsoft.UI.Xaml.DispatcherTimer _poll = new() { Interval = TimeSpan.FromSeconds(1) };
+    private bool _polling;
 
     public StatusViewModel? ViewModel { get; private set; }
 

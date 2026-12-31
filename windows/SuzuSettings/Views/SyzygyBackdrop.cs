@@ -11,7 +11,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 namespace SuzuSettings.Views;
 
 /// <summary>
-/// Syzygy 模式下内容区的星图底纹，照 Mac 的 PleromaMacBackdrop：浅色时一层极淡的冷紫底晕，
+/// 内容区的星图底纹，照 Mac 的 PleromaMacBackdrop：浅色时一层极淡的冷紫底晕，
 /// 右上、左下两团星云紫 / 靛蓝微光，18 像素间距的淡紫点阵，两条细扫弧。
 /// 按物理像素逐点画进位图（在后台线程算），窗口大小、缩放或外观变化后稍等片刻重画，期间先拉伸旧图。
 /// </summary>

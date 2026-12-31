@@ -95,6 +95,8 @@ public static class UiConverters
     public static Brush PleromaStatusForeground(bool success) =>
         Resource(success ? "SystemFillColorSuccessBrush" : "TextFillColorSecondaryBrush");
 
+    public static double DotOpacity(bool on) => on ? 1 : 0.4;
+
     /// <summary>行内提示的文字颜色：出错时红色，其余次要文字色。</summary>
     public static Brush MessageForeground(bool error) =>
         Resource(error ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");

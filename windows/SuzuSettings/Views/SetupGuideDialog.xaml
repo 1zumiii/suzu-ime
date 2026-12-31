@@ -307,7 +307,7 @@
                     <StackPanel Spacing="12" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsModelStep), Mode=OneWay}">
                         <Border Style="{StaticResource SettingsCardStyle}" Padding="0">
                             <StackPanel>
-                                <!-- 推理模式：单模型 / 联合推理（同模型页的分段切换）。只改引导里展示的内容，点“使用”才生效 -->
+                                <!-- 推理模式：原初 / 交织 / 汇流（同模型页的分段切换）。只改引导里展示的内容，点“使用”才生效 -->
                                 <Grid Padding="16,14" ColumnSpacing="12"
                                       Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasPleroma)}">
                                     <Grid.ColumnDefinitions>
@@ -318,31 +318,14 @@
                                         <TextBlock Text="推理模式" Style="{StaticResource CardTitleStyle}" />
                                         <TextBlock Text="{x:Bind ViewModel.ModeSubtitle, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
                                     </StackPanel>
-                                    <Border Grid.Column="1" Style="{StaticResource SegmentTrackStyle}" AutomationProperties.Name="推理模式">
-                                        <StackPanel Orientation="Horizontal" Spacing="2">
-                                            <RadioButton Content="单模型" GroupName="GuideInferenceMode" MinWidth="64"
-                                                         Style="{StaticResource SegmentRadioButtonStyle}"
-                                                         IsChecked="{x:Bind ViewModel.UseSingle, Mode=OneWay}"
-                                                         Checked="OnSingleModeChecked" />
-                                            <RadioButton GroupName="GuideInferenceMode" AutomationProperties.Name="联合推理"
-                                                         Style="{StaticResource SegmentRadioButtonStyle}"
-                                                         IsChecked="{x:Bind ViewModel.UseSyzygy, Mode=OneWay}"
-                                                         Checked="OnSyzygyModeChecked">
-                                                <StackPanel Orientation="Horizontal" Spacing="5">
-                                                    <ui:SyzygyRingsGlyph Width="14" Height="14" VerticalAlignment="Center"
-                                                                         Foreground="{x:Bind ui:GuideVisuals.SegmentForeground(ViewModel.UseSyzygy), Mode=OneWay}" />
-                                                    <TextBlock Text="联合推理" VerticalAlignment="Center"
-                                                               Foreground="{x:Bind ui:GuideVisuals.SegmentForeground(ViewModel.UseSyzygy), Mode=OneWay}"
-                                                               FontWeight="{x:Bind ui:GuideVisuals.Weight(ViewModel.UseSyzygy), Mode=OneWay}" />
-                                                </StackPanel>
-                                            </RadioButton>
-                                        </StackPanel>
-                                    </Border>
+                                    <ui:InferenceModeSwitch Grid.Column="1" VerticalAlignment="Center"
+                                                            Mode="{x:Bind ViewModel.ModeIndex, Mode=TwoWay}"
+                                                            IsEnabled="{x:Bind ViewModel.CanSwitchMode, Mode=OneWay}" />
                                 </Grid>
                                 <Border Style="{StaticResource RowDividerStyle}"
                                         Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasPleroma)}" />
 
-                                <!-- 联合推理：选组合，右侧按本机情况“使用”或“下载并使用” -->
+                                <!-- 交织、汇流：选组合，右侧按本机情况“使用”或“下载并使用” -->
                                 <StackPanel Padding="16,12" Spacing="10"
                                             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowPresetRow), Mode=OneWay}">
                                     <Grid ColumnSpacing="12">
@@ -380,7 +363,7 @@
                                     </Grid>
                                 </StackPanel>
 
-                                <!-- 单模型：正在用的模型，没有时是推荐模型 -->
+                                <!-- 原初：正在用的模型，没有时是推荐模型 -->
                                 <StackPanel Padding="16,12" Spacing="10"
                                             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowSingleRow), Mode=OneWay}">
                                     <Grid ColumnSpacing="12" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasFeaturedModel), Mode=OneWay}">
@@ -451,8 +434,8 @@
                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasMessage), Mode=OneWay}" />
 
                         <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock Text="其他模型和开关在设置的“模型”页。" Style="{StaticResource BodySecondaryStyle}" VerticalAlignment="Center" />
-                            <HyperlinkButton Content="前往“模型”页" Padding="2,0" Click="OnOpenModels" />
+                            <TextBlock Text="其他模型和开关在设置的“模型与推理”页。" Style="{StaticResource BodySecondaryStyle}" VerticalAlignment="Center" />
+                            <HyperlinkButton Content="前往“模型与推理”页" Padding="2,0" Click="OnOpenModels" />
                         </StackPanel>
                     </StackPanel>
                 </Grid>

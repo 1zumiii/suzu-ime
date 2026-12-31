@@ -9,7 +9,7 @@ namespace SuzuSettings.ViewModels;
 /// <summary>
 /// 使用引导（首次安装后打开，或从导航栏“使用引导”打开）。步骤、文案与 Mac 的 SetupGuideView 对齐：
 /// 添加输入法 → 选择输入方案 → 选择推理模式。Mac 的“辅助功能”步骤 Windows 不需要：TSF 直接提供光标前的文字。
-/// 输入方案、推理模式分别借用“输入功能”页和“模型”页的视图模型，读写、下载和启用的逻辑与设置页是同一份。
+/// 输入方案、推理模式分别借用“输入功能”页和“模型与推理”页的视图模型，读写、下载和启用的逻辑与设置页是同一份。
 /// </summary>
 public sealed partial class SetupGuideViewModel : ObservableObject
 {
@@ -22,8 +22,7 @@ public sealed partial class SetupGuideViewModel : ObservableObject
     private readonly Func<bool> _addSuzu;
     private List<PleromaPreset> _presets = new();
 
-    /// <param name="startStep">从哪一步开始；不给时没添加输入法从第 1 步开始；已添加（安装程序会自动添加）从输入方案开始。
-    /// 升级后自动弹出时给 <see cref="ModelStep"/>，只介绍推理模式。</param>
+    /// <param name="startStep">从哪一步开始；不给时没添加输入法从第 1 步开始；已添加（安装程序会自动添加）从输入方案开始。</param>
     public SetupGuideViewModel(ModelsViewModel? models, Func<bool>? isListed = null, Func<bool>? addSuzu = null, int? startStep = null,
         DynamicSettingsViewModel? input = null)
     {
@@ -33,8 +32,8 @@ public sealed partial class SetupGuideViewModel : ObservableObject
         _addSuzu = addSuzu ?? InputMethodList.TryAddSuzu;
         _inputListed = _isListed();
         _stepIndex = startStep ?? (_inputListed ? SchemeStep : InputStep);
-        // 同 Mac：默认展示联合推理（引导页要介绍新功能），只是展示，点“使用”才生效
-        _useSyzygy = HasPleroma;
+        // 同 Mac：默认展示汇流，只是展示，点“使用”才生效
+        _modeIndex = HasPleroma ? ModelsViewModel.HenosisMode : ModelsViewModel.SingleMode;
         if (models != null) models.PropertyChanged += OnModelsChanged;
         RefreshModels();
         if (input != null) input.PropertyChanged += OnInputChanged;
@@ -218,12 +217,19 @@ public sealed partial class SetupGuideViewModel : ObservableObject
     // ---- 第 3 步：推理模式
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(UseSingle), nameof(ModeSubtitle), nameof(ShowPresetRow), nameof(ShowSingleRow))]
-    private bool _useSyzygy;
+    [NotifyPropertyChangedFor(nameof(UseHenosis), nameof(ModeSubtitle), nameof(ShowPresetRow), nameof(ShowSingleRow))]
+    private int _modeIndex;
 
-    public bool UseSingle => !UseSyzygy;
+    partial void OnModeIndexChanged(int value) => RefreshPreset();
 
-    public string ModeSubtitle => UseSyzygy ? "两个模型按权重组合打分" : "用一个模型打分";
+    public bool UseHenosis => ModeIndex == ModelsViewModel.HenosisMode;
+
+    public string ModeSubtitle => ModeIndex switch
+    {
+        ModelsViewModel.HenosisMode => "适合连续输入",
+        ModelsViewModel.SyzygyMode => "适合日常输入",
+        _ => "适合轻量使用",
+    };
 
     public string ModelRailStatus => ModelReady ? "已就绪" : "可选";
 
@@ -233,9 +239,9 @@ public sealed partial class SetupGuideViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ModelRailStatus), nameof(ModelStepName))]
     private bool _modelReady;
 
-    // 联合推理：预设下拉框
+    // 交织、汇流：预设下拉框
 
-    public bool ShowPresetRow => UseSyzygy && HasPleroma;
+    public bool ShowPresetRow => ModeIndex != ModelsViewModel.SingleMode && HasPleroma;
 
     /// <summary>预设下拉框，缺模型的带下载图标（同模型页）。</summary>
     [ObservableProperty]
@@ -257,7 +263,10 @@ public sealed partial class SetupGuideViewModel : ObservableObject
     private bool _showPresetDownload;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSwitchMode))]
     private bool _isLibraryDownloading;
+
+    public bool CanSwitchMode => !IsLibraryDownloading;
 
     [ObservableProperty]
     private double _libraryDownloadPercent;
@@ -269,12 +278,12 @@ public sealed partial class SetupGuideViewModel : ObservableObject
 
     [RelayCommand]
     private Task UsePreset() =>
-        Models != null && SelectedPreset is { } p ? Models.UsePresetAsync(p) : Task.CompletedTask;
+        Models != null && SelectedPreset is { } p ? Models.UsePresetAsync(p, henosis: UseHenosis) : Task.CompletedTask;
 
     [RelayCommand]
     private void CancelDownload() => Models?.CancelLibraryDownloadCommand.Execute(null);
 
-    // 单模型：正在用的模型，没有时是名录里的第一个（推荐模型）
+    // 原初：正在用的模型，没有时是名录里的第一个（推荐模型）
 
     public bool ShowSingleRow => !ShowPresetRow;
 
@@ -351,11 +360,13 @@ public sealed partial class SetupGuideViewModel : ObservableObject
         }
         int a = (int)Math.Round(p.WeightA * 100);
         string pair = $"{m.ShortModelName(p.A)} {a}% + {m.ShortModelName(p.B)} {100 - a}%";
-        List<PleromaModel> missing = m.MissingModels(p);
+        bool henosis = UseHenosis && m.HasRefiner;
+        if (henosis) pair += $" + {m.EnnoiaName}";
+        List<PleromaModel> missing = m.DownloadList(p, henosis);
         long bytes = missing.Sum(x => x.SizeBytes + x.VocabSizeBytes);
         PresetDetail = missing.Count == 0 ? $"{pair} · 已下载" : $"{pair} · 需下载 {bytes / (1024.0 * 1024.0):F1} MB";
         bool busy = m.IsLibraryDownloading;
-        PresetIsCurrent = m.IsCurrentPreset(p);
+        PresetIsCurrent = m.IsCurrentPreset(p) && m.RefineActive == henosis;
         ShowPresetUse = !PresetIsCurrent && missing.Count == 0 && !busy;
         ShowPresetDownload = !PresetIsCurrent && missing.Count > 0 && !busy;
     }

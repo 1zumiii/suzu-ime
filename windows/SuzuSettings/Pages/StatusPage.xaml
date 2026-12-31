@@ -127,6 +127,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <TextBlock Grid.Row="0" Text="输入引擎" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.CoreText, Mode=OneWay}" />
@@ -134,8 +135,10 @@
                 <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Bind ViewModel.DeployText, Mode=OneWay}" />
                 <TextBlock Grid.Row="2" Text="AI 排序" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.AiText, Mode=OneWay}" />
-                <TextBlock Grid.Row="3" Text="数据目录" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Row="3" Grid.Column="1" Text="{x:Bind ViewModel.DirsText, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                <TextBlock Grid.Row="3" Text="推理模式" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Row="3" Grid.Column="1" Text="{x:Bind ViewModel.InferenceText, Mode=OneWay}" TextWrapping="Wrap" />
+                <TextBlock Grid.Row="4" Text="数据目录" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.DirsText, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
             </Grid>
         </Border>
 

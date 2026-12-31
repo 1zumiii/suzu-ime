@@ -38,11 +38,16 @@ public abstract class PleromaGlyph : UserControl
         AutomationProperties_Hide();
     }
 
+    /// <summary>Thickness 为 0 时填实，不描边。</summary>
     protected abstract IEnumerable<(string Data, double Opacity, double Thickness)> Strokes();
 
     private void ApplyStroke()
     {
-        foreach ((Path p, _) in _paths) p.Stroke = Foreground;
+        foreach ((Path p, _) in _paths)
+        {
+            if (p.StrokeThickness > 0) p.Stroke = Foreground;
+            else p.Fill = Foreground;
+        }
     }
 
     private void AutomationProperties_Hide() =>
@@ -58,6 +63,37 @@ public sealed class SyzygyRingsGlyph : PleromaGlyph
     {
         yield return ("M14.65,12 A6.96,6.96 0 1 1 0.73,12 A6.96,6.96 0 1 1 14.65,12 Z", 1, 1.8);
         yield return ("M23.27,12 A6.96,6.96 0 1 1 9.35,12 A6.96,6.96 0 1 1 23.27,12 Z", 1, 1.8);
+    }
+}
+
+/// <summary>原初（Arche）的标识：四角星。</summary>
+public sealed class ArcheGlyph : PleromaGlyph
+{
+    protected override IEnumerable<(string, double, double)> Strokes()
+    {
+        yield return ("M12,0.7 L14.7,9.3 L23.3,12 L14.7,14.7 L12,23.3 L9.3,14.7 L0.7,12 L9.3,9.3 Z", 1, 0);
+    }
+}
+
+/// <summary>汇流（Henosis）的标识：同心环。</summary>
+public sealed class HenosisGlyph : PleromaGlyph
+{
+    protected override IEnumerable<(string, double, double)> Strokes()
+    {
+        yield return ("M1.2,12 A10.8,10.8 0 1 1 22.8,12 A10.8,10.8 0 1 1 1.2,12 Z", 1, 1.6);
+        yield return ("M5,12 A7,7 0 1 1 19,12 A7,7 0 1 1 5,12 Z", 1, 1.6);
+        yield return ("M8.9,12 A3.1,3.1 0 1 1 15.1,12 A3.1,3.1 0 1 1 8.9,12 Z", 1, 0);
+    }
+}
+
+/// <summary>“精排模型”图标：两条交错的椭圆轨道，中间一点。</summary>
+public sealed class RefinerModelGlyph : PleromaGlyph
+{
+    protected override IEnumerable<(string, double, double)> Strokes()
+    {
+        yield return ("M4.34,18.43 A10,4.6 -40 1 1 19.66,5.57 A10,4.6 -40 1 1 4.34,18.43 Z", 1, 1.5);
+        yield return ("M4.34,5.57 A10,4.6 40 1 1 19.66,18.43 A10,4.6 40 1 1 4.34,5.57 Z", 1, 1.5);
+        yield return ("M10,12 A2,2 0 1 1 14,12 A2,2 0 1 1 10,12 Z", 1, 0);
     }
 }
 

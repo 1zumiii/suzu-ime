@@ -17,9 +17,9 @@ public sealed partial class SetupGuideDialog : ContentDialog
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1.5) };
     private bool _polling;
 
-    public SetupGuideDialog(XamlRoot root, ModelsViewModel? models, DynamicSettingsViewModel? input, int? startStep = null)
+    public SetupGuideDialog(XamlRoot root, ModelsViewModel? models, DynamicSettingsViewModel? input)
     {
-        ViewModel = new SetupGuideViewModel(models, startStep: startStep, input: input);
+        ViewModel = new SetupGuideViewModel(models, input: input);
         InitializeComponent();
         XamlRoot = root;
         // 弹出层不继承窗口内容的主题：跟随左下角切换的浅色/深色
@@ -37,7 +37,7 @@ public sealed partial class SetupGuideDialog : ContentDialog
 
     public SetupGuideViewModel ViewModel { get; }
 
-    /// <summary>用户点了“前往‘模型’页”。</summary>
+    /// <summary>用户点了“前往‘模型与推理’页”。</summary>
     public bool OpenModels { get; private set; }
 
     private async void OnTick(object? sender, object e)
@@ -73,10 +73,6 @@ public sealed partial class SetupGuideDialog : ContentDialog
 
     private void OnShuangpinChecked(object sender, RoutedEventArgs e) => ViewModel.SetPinyinMode(true);
 
-    private void OnSingleModeChecked(object sender, RoutedEventArgs e) => ViewModel.UseSyzygy = false;
-
-    private void OnSyzygyModeChecked(object sender, RoutedEventArgs e) => ViewModel.UseSyzygy = true;
-
     private async void OnOpenLanguageSettings(object sender, RoutedEventArgs e)
     {
         LanguageSettingsError.Visibility = Visibility.Collapsed;
@@ -111,9 +107,6 @@ public static class GuideVisuals
     public static Visibility CurrentNumber(bool current, bool done) => current && !done ? Visibility.Visible : Visibility.Collapsed;
 
     public static FontWeight Weight(bool emphasized) => emphasized ? FontWeights.SemiBold : FontWeights.Normal;
-
-    public static Brush SegmentForeground(bool selected) =>
-        ThemeBrushes.Get(selected ? "PleromaModeSelectedTextBrush" : "TextFillColorSecondaryBrush");
 
 }
 

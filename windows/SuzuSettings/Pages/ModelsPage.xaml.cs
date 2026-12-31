@@ -72,18 +72,6 @@ public sealed partial class ModelsPage : Page
         }
     }
 
-    // 分段切换：用户点了哪段就切到哪种模式。x:Bind 回写选中状态时也会触发，
-    // 那时值没变，ModeIndex 不会再次写入。
-    private void OnSingleModeChecked(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel != null) ViewModel.ModeIndex = ModelsViewModel.SingleMode;
-    }
-
-    private void OnSyzygyModeChecked(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel != null) ViewModel.ModeIndex = ModelsViewModel.SyzygyMode;
-    }
-
     /// <summary>在组合的下拉框里选了没下载的模型：提示下载。下载地址还没发布时只有“打开模型库文件夹”。</summary>
     private async void OnDownloadPrompt(PleromaModel model)
     {

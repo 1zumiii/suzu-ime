@@ -12,12 +12,15 @@ public sealed partial class ModelItemViewModel : ObservableObject
     public ModelItemViewModel(ModelCatalogItem item, ModelsViewModel owner)
     {
         Item = item;
+        _owner = owner;
         DownloadCommand = new AsyncRelayCommand(() => owner.DownloadAndInstallAsync(this), () => CanDownload);
         InstallCommand = new AsyncRelayCommand(() => owner.InstallFromFileAsync(item), () => !IsDownloading);
         ActivateCommand = new AsyncRelayCommand(() => owner.ActivateAsync(item), () => CanActivate && !IsDownloading);
         DeleteCommand = new AsyncRelayCommand(() => owner.RemoveCatalogModelAsync(item), () => ShowDeleteButton);
         CancelDownloadCommand = new RelayCommand(() => Cts?.Cancel());
     }
+
+    private readonly ModelsViewModel _owner;
 
     /// <summary>正在进行的下载；“停止”按钮取消它。</summary>
     internal CancellationTokenSource? Cts { get; set; }
@@ -38,6 +41,16 @@ public sealed partial class ModelItemViewModel : ObservableObject
     public ModelCatalogItem Item { get; }
 
     public string Title => Item.Title;
+
+    /// <summary>卡片上的短名：“Suzu-UER6-PG200”显示为“PG200”。</summary>
+    public string ShortTitle => Item.Title[(Item.Title.LastIndexOf('-') + 1)..];
+
+    /// <summary>名录里的第一个是推荐模型。</summary>
+    public bool IsRecommended { get; init; }
+
+    /// <summary>点原初卡片上的一格：已在本机就使用，否则下载完再使用。</summary>
+    [RelayCommand]
+    private Task PickAsync() => _owner.PickCatalogModelAsync(this);
 
     public string SizeText => $"{Item.SizeBytes / (1024.0 * 1024.0):F1} MB";
 
@@ -253,6 +266,7 @@ public sealed partial class ModelsViewModel : PageViewModelBase
         RefreshAiEnabled();
         await RefreshPleromaAsync(full: true);
         await RefreshModelCatalogAsync(cancellationToken);
+        ShowDefaultHenosis();
     }
 
     private async Task RefreshModelCatalogAsync(CancellationToken cancellationToken)
@@ -291,12 +305,36 @@ public sealed partial class ModelsViewModel : PageViewModelBase
             }
             else
             {
-                next.Add(new ModelItemViewModel(item, this) { PartialProgress = _downloader?.PartialProgress(item) ?? 0 });
+                next.Add(new ModelItemViewModel(item, this)
+                {
+                    PartialProgress = _downloader?.PartialProgress(item) ?? 0,
+                    IsRecommended = next.Count == 0,
+                });
             }
         }
         Items = next;
+        OnPropertyChanged(nameof(SingleTitle));
+        OnPropertyChanged(nameof(InferenceSummary));
         ApplyOverride();
         RebuildLibraryRows();
+    }
+
+    /// <summary>原初卡片的标题：正在用的模型，没有时是推荐模型。</summary>
+    public string SingleTitle =>
+        LibraryRows.FirstOrDefault(r => r.IsSelected)?.Model.ShortTitle
+        ?? (Items.FirstOrDefault(c => c.Item.Active) ?? Items.FirstOrDefault())?.ShortTitle ?? "未选择";
+
+    internal async Task PickCatalogModelAsync(ModelItemViewModel card)
+    {
+        if (card.IsActive || card.IsDownloading) return;
+        if (!card.Item.Installed)
+        {
+            await DownloadAndInstallAsync(card);
+            // 下载期间换了模式，或没装上：不再切换
+            if (!IsSingle || Items.FirstOrDefault(c => c.Item.Id == card.Item.Id) is not { Item.Installed: true } ready || ready.IsActive) return;
+            card = ready;
+        }
+        await ActivateAsync(card.Item);
     }
 
     internal Task DownloadAndInstallAsync(ModelItemViewModel card) =>

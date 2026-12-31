@@ -13,6 +13,34 @@
             <ResourceDictionary.ThemeDictionaries>
                 <!-- Windows 模型页的 Syzygy 卡片与推理模式切换。 -->
                 <ResourceDictionary x:Key="Light">
+                    <!-- 缺模型时盖在推理卡片上的蒙版 -->
+                    <SolidColorBrush x:Key="CardMaskBrush" Color="#85FFFFFF" />
+                    <!-- 三档推理卡片，色值照 Mac 的 HenosisPalette。 -->
+                    <LinearGradientBrush x:Key="ArcheCardBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#DBFFFFFF" Offset="0" />
+                        <GradientStop Color="#C7FFFFFF" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="ArcheCardStrokeBrush" Color="#14000000" />
+                    <LinearGradientBrush x:Key="SyzygyCardBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#EBF5F2FF" Offset="0" />
+                        <GradientStop Color="#E0FFFFFF" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="SyzygyCardStrokeBrush" Color="#404F80CF" />
+                    <LinearGradientBrush x:Key="HenosisCardBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#EBF8F4FF" Offset="0" />
+                        <GradientStop Color="#F2FCF9F2" Offset="0.65" />
+                        <GradientStop Color="#E0FAF0DE" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="HenosisCardStrokeBrush" Color="#59CE9E48" />
+                    <SolidColorBrush x:Key="HenosisGoldTextBrush" Color="#AD731A" />
+                    <SolidColorBrush x:Key="HenosisGoldFillBrush" Color="#2BF5CF87" />
+                    <SolidColorBrush x:Key="HenosisGoldStrokeBrush" Color="#52C9963C" />
+                    <SolidColorBrush x:Key="TierPartnerBrush" Color="#B08CE0" />
+                    <SolidColorBrush x:Key="TierTrayBrush" Color="#A6FFFFFF" />
+                    <SolidColorBrush x:Key="TierTrayStrokeBrush" Color="#14000000" />
+                    <SolidColorBrush x:Key="TierTileBrush" Color="#09000000" />
+                    <SolidColorBrush x:Key="TierTileSelectedBrush" Color="#1F8B6CFF" />
+                    <SolidColorBrush x:Key="TierTileSelectedStrokeBrush" Color="#A68B6CFF" />
                     <!-- 浅色强调色同步官网钴蓝 #4F80CF，供直接取 SystemAccentColor* 的旧画刷用。
                          控件用的强调色画刷（AccentFillColor*、TextOnAccentFillColor* 等）在 WinUI 字典内部解析，
                          App 级同名覆盖对控件模板无效，由 SyzygyTheme 在启动时直接改框架画刷实例的颜色。 -->
@@ -76,6 +104,34 @@
                     <SolidColorBrush x:Key="DialogSmokeBrush" Color="#5210121A" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
+                    <!-- 缺模型时盖在推理卡片上的蒙版 -->
+                    <SolidColorBrush x:Key="CardMaskBrush" Color="#57000000" />
+                    <!-- 三档推理卡片，色值照 Mac 的 HenosisPalette。 -->
+                    <LinearGradientBrush x:Key="ArcheCardBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#0DFFFFFF" Offset="0" />
+                        <GradientStop Color="#08FFFFFF" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="ArcheCardStrokeBrush" Color="#1AFFFFFF" />
+                    <LinearGradientBrush x:Key="SyzygyCardBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#C728213C" Offset="0" />
+                        <GradientStop Color="#E61A1824" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="SyzygyCardStrokeBrush" Color="#3D9A7EFF" />
+                    <LinearGradientBrush x:Key="HenosisCardBrush" StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#C22C2244" Offset="0" />
+                        <GradientStop Color="#E6191726" Offset="0.55" />
+                        <GradientStop Color="#9E2B231C" Offset="1" />
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="HenosisCardStrokeBrush" Color="#47EEC882" />
+                    <SolidColorBrush x:Key="HenosisGoldTextBrush" Color="#F5CF87" />
+                    <SolidColorBrush x:Key="HenosisGoldFillBrush" Color="#24F5CF87" />
+                    <SolidColorBrush x:Key="HenosisGoldStrokeBrush" Color="#4DF5CF87" />
+                    <SolidColorBrush x:Key="TierPartnerBrush" Color="#70B8F2" />
+                    <SolidColorBrush x:Key="TierTrayBrush" Color="#0DFFFFFF" />
+                    <SolidColorBrush x:Key="TierTrayStrokeBrush" Color="#17FFFFFF" />
+                    <SolidColorBrush x:Key="TierTileBrush" Color="#0DFFFFFF" />
+                    <SolidColorBrush x:Key="TierTileSelectedBrush" Color="#388B6CFF" />
+                    <SolidColorBrush x:Key="TierTileSelectedStrokeBrush" Color="#A68B6CFF" />
                     <!-- 系统强调色一组改成 Suzu 紫，供直接取 SystemAccentColor* 的旧画刷用。
                          控件用的强调色画刷（AccentFillColor*、TextOnAccentFillColor* 等）在 WinUI 字典内部解析，
                          App 级同名覆盖对控件模板无效，由 SyzygyTheme 在启动时直接改框架画刷实例的颜色。 -->
@@ -139,6 +195,24 @@
                     <SolidColorBrush x:Key="DialogSmokeBrush" Color="#8F0A0912" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
+                    <!-- 缺模型时盖在推理卡片上的蒙版 -->
+                    <SolidColorBrush x:Key="CardMaskBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <!-- 三档推理卡片，色值照 Mac 的 HenosisPalette。 -->
+                    <SolidColorBrush x:Key="ArcheCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="ArcheCardStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="SyzygyCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="SyzygyCardStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="HenosisCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="HenosisCardStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="HenosisGoldTextBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="HenosisGoldFillBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="HenosisGoldStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="TierPartnerBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
+                    <SolidColorBrush x:Key="TierTrayBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="TierTrayStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="TierTileBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="TierTileSelectedBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="TierTileSelectedStrokeBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="PleromaModeSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="PleromaModeSelectedTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
                     <SolidColorBrush x:Key="PleromaCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
@@ -257,6 +331,51 @@
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="Padding" Value="3" />
                 <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <!-- 汇流的下载按钮：紫到金 -->
+            <Style x:Key="HenosisButtonStyle" TargetType="Button">
+                <Setter Property="Foreground" Value="#0F1424" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Padding" Value="20,8" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="Root" CornerRadius="17" Padding="{TemplateBinding Padding}">
+                                <Grid.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                        <GradientStop Color="#8B6CFF" Offset="0" />
+                                        <GradientStop Color="#F5CF87" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Grid.Background>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Root.Opacity" Value="0.9" /></VisualState.Setters></VisualState>
+                                        <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Root.Opacity" Value="0.75" /></VisualState.Setters></VisualState>
+                                        <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value="0.4" /></VisualState.Setters></VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <!-- 推理模式切换：三档底色各不相同，由 InferenceModeSwitch 画在内容里，模板只管布局。 -->
+            <Style x:Key="InferenceSegmentStyle" TargetType="RadioButton">
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="FocusVisualMargin" Value="-2" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RadioButton">
+                            <Grid Background="Transparent">
+                                <ContentPresenter Content="{TemplateBinding Content}" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
             <Style x:Key="SegmentRadioButtonStyle" TargetType="RadioButton">
                 <Setter Property="MinWidth" Value="0" />

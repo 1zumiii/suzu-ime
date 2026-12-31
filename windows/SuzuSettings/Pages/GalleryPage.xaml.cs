@@ -66,18 +66,12 @@ public sealed partial class GalleryPage : Page
         if (_navigated) DispatcherQueue.TryEnqueue(Render);
     }
 
-    private void OnSyzygyChanged()
-    {
-        if (_navigated) DispatcherQueue.TryEnqueue(Render);
-    }
-
     public GalleryViewModel? ViewModel { get; private set; }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
         _navigated = true;
-        SyzygyTheme.Changed += OnSyzygyChanged;
         if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         if (ViewModel != null) ViewModel.CardsPrepared -= OnCardsPrepared;
         ViewModel = e.Parameter as GalleryViewModel;
@@ -93,7 +87,6 @@ public sealed partial class GalleryPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         _navigated = false;
-        SyzygyTheme.Changed -= OnSyzygyChanged;
         _draggingId = null;
         DropOverlay.Visibility = Visibility.Collapsed;
         if (ViewModel != null)

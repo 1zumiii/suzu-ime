@@ -30,7 +30,6 @@ public sealed partial class MainWindow : Window
     private bool _guideOpen;
     private readonly SetupGuideState _guideState = new();
     private readonly SettingsThemeState _themeState = new();
-    private readonly SyzygyThemeState _syzygyThemeState = new();
 
     public MainWindow(ShellViewModel viewModel)
     {
@@ -50,13 +49,8 @@ public sealed partial class MainWindow : Window
         ConfigureWindowSize();
         InitTheme();
         StartStartupAnimation();
-        SyzygyTheme.Changed += OnSyzygyChanged;
-        SyzygyTheme.ModeReported += OnSyzygyModeReported;
-        OnSyzygyChanged();
         Closed += (_, _) =>
         {
-            SyzygyTheme.Changed -= OnSyzygyChanged;
-            SyzygyTheme.ModeReported -= OnSyzygyModeReported;
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _closed = true;
             _toastTimer?.Stop();
@@ -140,8 +134,8 @@ public sealed partial class MainWindow : Window
                 ShowUpdateFromEntry();
                 return;
             }
-            // 升级后第一次打开：这一版引导还没弹过，直接打开推理模式那一步（全新安装由安装程序以 --page guide 打开整个引导）
-            if (Program.StartPage != "guide" && _guideState.NeedsShow()) _ = ShowGuideAsync(SetupGuideViewModel.ModelStep);
+            // 升级后第一次打开：介绍一次新功能（全新安装由安装程序以 --page guide 打开整个引导，走完就算看过）
+            if (Program.StartPage != "guide" && _guideState.NeedsShow()) _ = ShowSpotlightAsync();
         }
         catch (Exception ex)
         {
@@ -243,18 +237,6 @@ public sealed partial class MainWindow : Window
         return false;
     }
 
-    // 照 Mac：进入 Syzygy 自动切深色、退出切回浅色，只在模式真正变化时切一次
-    private void OnSyzygyModeReported(bool syzygy, bool initial)
-    {
-        string? mode = initial ? _syzygyThemeState.OnInitial(syzygy) : _syzygyThemeState.OnChanged(syzygy);
-        if (mode == null) return;
-        // 打开窗口时那次同步直接换（Mac 也不播），使用中切换模式时播动画
-        SwitchTheme(mode, animated: !initial);
-    }
-
-    private void OnSyzygyChanged() =>
-        Backdrop.Visibility = SyzygyTheme.Active ? Visibility.Visible : Visibility.Collapsed;
-
     private void OnGuideClick(object sender, RoutedEventArgs e) => _ = ShowGuideAsync();
 
     private void OnUpdateBannerClick(object sender, RoutedEventArgs e) => ShowUpdateFromEntry();
@@ -263,7 +245,7 @@ public sealed partial class MainWindow : Window
 
     private void InitTheme()
     {
-        ThemeRoot.RequestedTheme = ToElementTheme(_themeState.Load());
+        ThemeRoot.RequestedTheme = ToElementTheme(_themeState.Load() ?? SettingsThemeState.Dark);
         ThemeRoot.ActualThemeChanged += (_, _) => UpdateThemeChrome();
         NavView.PaneOpening += (_, _) =>
         {
@@ -281,7 +263,7 @@ public sealed partial class MainWindow : Window
     private void OnThemeToggleClick(object sender, RoutedEventArgs e)
     {
         string next = SettingsThemeState.Toggle(ThemeRoot.ActualTheme == ElementTheme.Dark);
-        SwitchTheme(next, animated: true);
+        SwitchTheme(next);
     }
 
     private DotWipe? _wipe;
@@ -290,13 +272,13 @@ public sealed partial class MainWindow : Window
     /// 换外观。动画为半色调擦除（见 <see cref="DotWipe"/>）：点阵从左到右长大盖住窗口，换外观后再从左到右消失。
     /// 系统关了动画效果、或窗口还没排版时直接换。
     /// </summary>
-    private void SwitchTheme(string mode, bool animated)
+    private void SwitchTheme(string mode)
     {
         _themeState.Save(mode);
         _wipe?.Cancel();
         _wipe = null;
         var root = (FrameworkElement)Content;
-        bool animate = animated && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled
+        bool animate = new Windows.UI.ViewManagement.UISettings().AnimationsEnabled
             && root.ActualWidth > 0 && root.ActualHeight > 0;
         if (!animate)
         {
@@ -350,21 +332,46 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task ShowGuideAsync(int? startStep = null)
+    private async Task ShowSpotlightAsync()
+    {
+        if (_guideOpen) return;
+        _guideOpen = true;
+        try
+        {
+            XamlRoot root = await LoadedXamlRootAsync();
+            var dialog = new FeatureSpotlightDialog(root, FeatureSpotlight.Current);
+            _guideState.MarkShown();
+            if (await AppDialog.ShowAsync(dialog, queue: true) != ContentDialogResult.Primary) return;
+            SelectPage(FeatureSpotlight.Current.Page);
+            if (ViewModel.PageFor(FeatureSpotlight.Current.Page) is not ModelsViewModel models) return;
+            await models.ActivateAsync(CancellationToken.None);
+            models.ShowHenosis();
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write(nameof(FeatureSpotlightDialog), ex);
+        }
+        finally
+        {
+            _guideOpen = false;
+        }
+    }
+
+    private async Task ShowGuideAsync()
     {
         if (_guideOpen) return;
 
         _guideOpen = true;
         try
         {
-            // 启动时（安装后 --page guide、升级后自动弹出）窗口刚激活，界面还没加载，XamlRoot 为空：等加载完再开
+            // 启动时（安装后 --page guide）窗口刚激活，界面还没加载，XamlRoot 为空：等加载完再开
             XamlRoot root = await LoadedXamlRootAsync();
-            // 推理模式、输入方案借用“模型”页和“输入功能”页的视图模型：先读一遍，不等读完就打开对话框
+            // 推理模式、输入方案借用“模型与推理”页和“输入功能”页的视图模型：先读一遍，不等读完就打开对话框
             var models = ViewModel.PageFor("models") as ModelsViewModel;
             if (models != null) _ = models.ActivateAsync(CancellationToken.None);
             var input = ViewModel.PageFor("features") as DynamicSettingsViewModel;
             if (input != null) _ = input.ActivateAsync(CancellationToken.None);
-            var guide = new SetupGuideDialog(root, models, input, startStep);
+            var guide = new SetupGuideDialog(root, models, input);
             _guideState.MarkShown();
             await AppDialog.ShowAsync(guide, queue: true);
             if (guide.OpenModels) SelectPage("models");

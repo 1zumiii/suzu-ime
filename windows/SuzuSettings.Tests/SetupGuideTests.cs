@@ -118,7 +118,7 @@ public class SetupGuideTests
         _listed = true;
         SetupGuideViewModel vm = Create(models);
 
-        Assert.True(vm.UseSyzygy);   // 同 Mac：默认展示联合推理
+        Assert.True(vm.UseHenosis);   // 同 Mac：默认展示汇流
         Assert.Equal(new[] { "技术增强" }, vm.PresetChoices.Select(c => c.Name));
         Assert.Equal(0, vm.PresetIndex);
         Assert.Equal("Sophia 40% + Nous 60% · 已下载", vm.PresetDetail);

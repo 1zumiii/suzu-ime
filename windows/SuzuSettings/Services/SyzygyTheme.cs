@@ -5,9 +5,9 @@ using Windows.UI;
 namespace SuzuSettings.Services;
 
 /// <summary>
-/// 主题色与卡片底色。照 Mac：平时用 Suzu 的淡紫；模型页选了 Syzygy（联合推理）时换成 Syzygy 紫
-/// （浅色 #734FD9、深色 #9B7BF7，同 Mac 的 SyzygyTheme.accent），卡片改成半透明，透出内容区的星图底纹（<see cref="Views.SyzygyBackdrop"/>）。
-/// 改的是 WinUI 框架字典与 App.xaml 主题字典里已有画刷实例的颜色，控件经 ThemeResource 拿到的就是它们；切换时只改颜色，界面立刻跟着变，不用重建。
+/// 主题色与卡片底色，只有深浅两套，与推理模式无关（同 Mac）：深色为 Syzygy 紫，浅色为官网钴蓝与暖纸底。
+/// 卡片半透明，透出内容区的星图底纹（<see cref="Views.SyzygyBackdrop"/>）。
+/// 改的是 WinUI 框架字典与 App.xaml 主题字典里已有画刷实例的颜色，控件经 ThemeResource 拿到的就是它们。
 /// </summary>
 public static class SyzygyTheme
 {
@@ -106,25 +106,13 @@ public static class SyzygyTheme
 
     private static readonly Color WhiteOnAccent = Rgb(255, 255, 255);
 
-    // 平时：浅色用官网暖纸钴蓝 #4F80CF，深色保持 Suzu 紫，均配纯白字
-    private static readonly Palette NormalLight = new()
-    {
-        Accent = Rgb(0x4F, 0x80, 0xCF), Hover = Rgb(0x5F, 0x8D, 0xD6), Pressed = Rgb(0x3D, 0x6C, 0xB8), OnAccent = WhiteOnAccent,
-        Text1 = Rgb(0x38, 0x64, 0xAB), Text2 = Rgb(0x2D, 0x54, 0x94), Text3 = Rgb(0x4F, 0x80, 0xCF), Card = Rgb(0xFF, 0xFE, 0xFB, 0xE0), Window = Rgb(0, 0, 0, 0),
-    };
-    private static readonly Palette NormalDark = new()
-    {
-        Accent = Rgb(0x88, 0x64, 0xF0), Hover = Rgb(0x96, 0x76, 0xF4), Pressed = Rgb(0x78, 0x55, 0xDF), OnAccent = WhiteOnAccent,
-        Text1 = Rgb(194, 191, 245), Text2 = Rgb(210, 208, 245), Text3 = Rgb(171, 168, 234), Card = Rgb(255, 255, 255, 0x0D), Window = Rgb(0, 0, 0, 0),
-    };
-
-    // Syzygy：浅色同步官网暖纸钴蓝（#4F80CF + 暖白卡片 #FFFEFB@84% + 暖米窗底 #F0EEE8），深色保持原有紫蓝星图
-    private static readonly Palette SyzygyLight = new()
+    // 浅色同步官网暖纸钴蓝（#4F80CF + 暖白卡片 #FFFEFB@84% + 暖米窗底 #F0EEE8），深色为紫蓝星图
+    private static readonly Palette LightPalette = new()
     {
         Accent = Rgb(0x4F, 0x80, 0xCF), Hover = Rgb(0x5F, 0x8D, 0xD6), Pressed = Rgb(0x3D, 0x6C, 0xB8), OnAccent = WhiteOnAccent,
         Text1 = Rgb(0x38, 0x64, 0xAB), Text2 = Rgb(0x2D, 0x54, 0x94), Text3 = Rgb(0x4F, 0x80, 0xCF), Card = Rgb(0xFF, 0xFE, 0xFB, 0xD6), Window = Rgb(0xF0, 0xEE, 0xE8, 0xF2),
     };
-    private static readonly Palette SyzygyDark = new()
+    private static readonly Palette DarkPalette = new()
     {
         Accent = Rgb(0x9B, 0x7B, 0xF7), Hover = Rgb(0xA8, 0x8B, 0xF8), Pressed = Rgb(0x8D, 0x6B, 0xEF), OnAccent = WhiteOnAccent,
         Text1 = Rgb(0xB8, 0xA1, 0xFA), Text2 = Rgb(0xC9, 0xB8, 0xFB), Text3 = Rgb(0xA6, 0x8B, 0xF8), Card = Rgb(0x2B, 0x2B, 0x2B, 0xA3), Window = Rgb(0, 0, 0, 0),
@@ -133,15 +121,8 @@ public static class SyzygyTheme
     private static readonly Brushes LightBrushes = new();
     private static readonly Brushes DarkBrushes = new();
 
-    /// <summary>渐变的深色端。深色的 Syzygy 用 #613BC7，同 Mac 的 SyzygyTheme.accentDeep；其余与按下色相同。</summary>
-    public static Color AccentDeep(bool dark) =>
-        dark ? Active ? Rgb(0x61, 0x3B, 0xC7) : NormalDark.Pressed : SyzygyLight.Pressed;
-
-    /// <summary>Syzygy 主题是否启用。</summary>
-    public static bool Active { get; private set; }
-
-    /// <summary>启用状态变化时触发（界面线程）。</summary>
-    public static event Action? Changed;
+    /// <summary>渐变的深色端，深色用 #613BC7，同 Mac 的 SyzygyTheme.accentDeep。</summary>
+    public static Color AccentDeep(bool dark) => dark ? Rgb(0x61, 0x3B, 0xC7) : LightPalette.Pressed;
 
     /// <summary>启动时调用一次：找到浅色、深色两套强调色画刷并上色。</summary>
     public static void Install(ResourceDictionary appResources)
@@ -158,28 +139,7 @@ public static class SyzygyTheme
             b.Bind(palette, appResources, fw);
             if (!b.Complete) Models.ErrorLog.Write("SyzygyTheme", new InvalidOperationException($"{theme} 主题缺少框架强调色画刷"));
         }
-        LightBrushes.Set(NormalLight);
-        DarkBrushes.Set(NormalDark);
-    }
-
-    /// <summary>
-    /// 模型页给出了当前模式（界面线程）。initial 为窗口打开后第一次读到，主窗口据此照 Mac 自动切深色。
-    /// </summary>
-    public static event Action<bool, bool>? ModeReported;
-
-    public static void Report(bool syzygy, bool initial)
-    {
-        SetActive(syzygy);
-        ModeReported?.Invoke(syzygy, initial);
-    }
-
-    /// <summary>切换 Syzygy 主题（界面线程）。</summary>
-    public static void SetActive(bool active)
-    {
-        if (active == Active) return;
-        Active = active;
-        LightBrushes.Set(active ? SyzygyLight : NormalLight);
-        DarkBrushes.Set(active ? SyzygyDark : NormalDark);
-        Changed?.Invoke();
+        LightBrushes.Set(LightPalette);
+        DarkBrushes.Set(DarkPalette);
     }
 }

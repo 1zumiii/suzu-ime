@@ -16,6 +16,7 @@ internal sealed class FakePleromaService : IPleromaService
     public string IdB { get; set; } = "";
     public string IdSingle { get; set; } = "";
     public double WeightA { get; set; } = 0.5;
+    public bool Refine { get; set; }
     public PleromaStatus? Status { get; set; }
     public List<Dictionary<string, object>> Writes { get; } = new();
 
@@ -32,6 +33,7 @@ internal sealed class FakePleromaService : IPleromaService
         ModelB = Path(IdB),
         IdSingle = IdSingle,
         ModelSingle = Path(IdSingle),
+        Refine = Refine,
         Status = Status,
     });
 
@@ -45,6 +47,8 @@ internal sealed class FakePleromaService : IPleromaService
             {
                 case "enabled": Enabled = (bool)v; break;
                 case "mode": Mode = (string)v; break;
+                case "refine" when (bool)v && Library.Refiner is not { Available: true }: errors[k] = "精排模型还没下载"; break;
+                case "refine": Refine = (bool)v; break;
                 case "weight_a": WeightA = Convert.ToDouble(v); break;
                 case "id_single" when (string)v == "": IdSingle = ""; break;
                 case "id_a" or "id_b" or "id_single":
@@ -499,6 +503,77 @@ public class ModelsPleromaTests
         Assert.Equal(20, vm.WeightPercent);
     }
 
+    private static PleromaModel Ennoia(bool available) => new()
+    {
+        Id = "ennoia", Title = "Suzu-Pleroma-Ennoia", Role = "refiner", File = "ennoia.suzuw", Available = available,
+        Repo = "IzumiThe3rd/Suzu-Pleroma-Ennoia", Revision = new string('b', 40),
+    };
+
+    [Fact]
+    public async Task Henosis_refines_at_the_default_weight_and_syzygy_turns_refining_off()
+    {
+        _pleroma.Library.Refiners.Add(Ennoia(available: true));
+        _pleroma.Enabled = true;
+        (_pleroma.IdA, _pleroma.IdB, _pleroma.WeightA) = ("v2pg", "tech", 0.7);
+        ModelsViewModel vm = await Activated();
+        Assert.True(vm.IsSyzygy);
+        Assert.True(vm.WeightChanged);
+
+        vm.ModeIndex = ModelsViewModel.HenosisMode;
+        Assert.True(vm.IsHenosis);
+        Assert.Equal((true, 0.4), (_pleroma.Refine, _pleroma.WeightA));   // 汇流回到默认配比
+
+        vm.ModeIndex = ModelsViewModel.SyzygyMode;
+        await vm.PollAsync();
+        Assert.True(vm.IsSyzygy);
+        Assert.False(_pleroma.Refine);
+        Assert.True(_pleroma.Enabled);
+    }
+
+    [Fact]
+    public async Task Henosis_without_ennoia_runs_two_models_and_refines_after_the_download()
+    {
+        await WithSophiaDownloadAsync(async (vm, _, started, complete) =>
+        {
+            PleromaModel ennoia = Ennoia(available: false);
+            _pleroma.Library.Refiners.Add(ennoia);
+            await vm.RefreshPleromaAsync(full: true);
+
+            vm.ModeIndex = ModelsViewModel.HenosisMode;
+            _pleroma.Library.Models[_pleroma.Library.Models.FindIndex(m => m.Id == "sophia")] = new() { Id = "sophia", Available = true };
+            await vm.RefreshPleromaAsync(full: true);
+            await vm.UsePresetAsync(_pleroma.Library.Presets.Single(p => p.Id == "general"));
+            Assert.True(_pleroma is { Enabled: true, Refine: false });   // 先按两个模型运行
+            Assert.True(vm is { IsHenosis: true, NeedsModels: true });
+
+            _downloader.ModelDownloadBlocker = _ =>
+            {
+                _pleroma.Library.Refiners[0] = Ennoia(available: true);
+                return Task.CompletedTask;
+            };
+            await vm.DownloadMissingCommand.ExecuteAsync(null);
+            Assert.True(_pleroma.Refine);
+            Assert.False(vm.NeedsModels);
+        });
+    }
+
+    [Fact]
+    public async Task New_user_without_any_model_starts_on_henosis_and_can_leave_it()
+    {
+        _service.Models = new List<ModelCatalogItem> { new("PG200", "Suzu-UER6-PG200", "a.gguf", 1, false, false) };
+        AddGeneralPreset(sophiaAvailable: false);
+        _pleroma.Library.Refiners.Add(Ennoia(available: false));
+        ModelsViewModel vm = await Activated();
+
+        Assert.True(vm.IsHenosis);
+        Assert.True(vm.NeedsModels);
+        Assert.Empty(_pleroma.Writes);   // 只是展示
+
+        vm.ModeIndex = ModelsViewModel.SingleMode;
+        await vm.PollAsync();
+        Assert.True(vm.IsSingle);
+    }
+
     private async Task<ModelsViewModel> Activated()
     {
         ModelsViewModel vm = Create();
@@ -539,7 +614,7 @@ public class ModelsPleromaTests
             try
             {
                 if (guide != null) guide.PresetIndex = Array.FindIndex(guide.PresetChoices.ToArray(), c => c.Preset?.Id == "general");
-                Task download = guide?.UsePresetCommand.ExecuteAsync(null) ?? vm.DownloadCurrentPresetCommand.ExecuteAsync(null);
+                Task download = guide?.UsePresetCommand.ExecuteAsync(null) ?? vm.DownloadMissingCommand.ExecuteAsync(null);
                 await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 vm.ModeIndex = ModelsViewModel.SingleMode;
                 complete.SetResult();

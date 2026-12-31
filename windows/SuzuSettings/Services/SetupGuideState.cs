@@ -1,13 +1,13 @@
 namespace SuzuSettings.Services;
 
 /// <summary>
-/// 记录用户看过哪一版使用引导（%LOCALAPPDATA%\Suzu\state\setup_guide.txt，内容是引导版本号）。
-/// 引导加了值得介绍的新内容时把 <see cref="Revision"/> 加一：升级后第一次打开设置程序，自动弹出一次。
+/// 记录用户看过哪一次新功能介绍（%LOCALAPPDATA%\Suzu\state\setup_guide.txt，内容是编号）。新装的用户走完引导就算看过。
+/// 有值得介绍的新功能时改 <see cref="FeatureSpotlight.Current"/> 的内容，再把 <see cref="Revision"/> 加一：老用户升级后第一次打开设置会看到一次。
 /// </summary>
 public sealed class SetupGuideState
 {
-    /// <summary>1：推理模式（联合推理）那一步。</summary>
-    public const int Revision = 1;
+    /// <summary>1：联合推理；2：汇流。</summary>
+    public const int Revision = 2;
 
     private readonly string _path;
 
@@ -17,7 +17,7 @@ public sealed class SetupGuideState
         _path = Path.Combine(stateDir, "setup_guide.txt");
     }
 
-    /// <summary>当前这一版引导还没弹过。</summary>
+    /// <summary>这一次的介绍还没看过。</summary>
     public bool NeedsShow()
     {
         try
@@ -30,7 +30,7 @@ public sealed class SetupGuideState
         }
     }
 
-    /// <summary>引导已经打开过一次（不论用户怎么关的）。</summary>
+    /// <summary>引导或介绍已经打开过一次（不论用户怎么关的）。</summary>
     public void MarkShown()
     {
         try

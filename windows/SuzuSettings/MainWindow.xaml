@@ -96,7 +96,7 @@
                         <FontIcon Glyph="&#xE945;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavModels" Content="模型" Tag="models">
+                <NavigationViewItem x:Name="NavModels" Content="模型与推理" Tag="models">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE950;" />
                     </NavigationViewItem.Icon>
@@ -164,8 +164,8 @@
             </NavigationView.PaneFooter>
 
             <Grid>
-            <!-- Syzygy 模式下的星图底纹（照 Mac），只铺内容区 -->
-            <ui:SyzygyBackdrop x:Name="Backdrop" Visibility="Collapsed" />
+            <!-- 星图底纹（照 Mac），只铺内容区 -->
+            <ui:SyzygyBackdrop x:Name="Backdrop" />
             <ScrollViewer x:Name="PageScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <!-- 外层不限宽撑满视口，避免 WinUI 3 ScrollViewer 直接包 MaxWidth 子元素时在缩放窗口后算错水平偏移。 -->
                 <Grid HorizontalAlignment="Stretch">

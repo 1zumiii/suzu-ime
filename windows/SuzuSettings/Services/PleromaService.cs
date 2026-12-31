@@ -13,7 +13,7 @@ public sealed class PleromaModel
     public string Id { get; init; } = "";
     public string Title { get; init; } = "";
     public string Note { get; init; } = "";
-    /// <summary>generalist：通才，可以单独使用；expert：领域专家，只在组合里用。</summary>
+    /// <summary>generalist：通才，可以单独使用；expert：领域专家，只在组合里用；refiner：精排模型，只在汇流里用，没有词表。</summary>
     public string Role { get; init; } = "generalist";
     public bool Available { get; init; }
     /// <summary>库目录里的文件名（模型与词表）。</summary>
@@ -104,8 +104,12 @@ public sealed class PleromaLibrary
 {
     public string Dir { get; init; } = "";
     public List<PleromaModel> Models { get; init; } = new();
+    /// <summary>精排模型（Ennoia）。单独一项，不进组合的下拉框。</summary>
+    public List<PleromaModel> Refiners { get; init; } = new();
     public List<PleromaPreset> Presets { get; init; } = new();
     public string? Error { get; init; }
+
+    public PleromaModel? Refiner => Refiners.FirstOrDefault();
 }
 
 /// <summary>输入法写的加载状态（suzu_pleroma_status.json）。</summary>
@@ -116,6 +120,8 @@ public sealed class PleromaStatus
     public string? LoadedMode { get; init; }
     public string? LoadedModel { get; init; }
     public string? LoadedModelB { get; init; }
+    /// <summary>已加载的精排模型，没有时为空。</summary>
+    public string? LoadedRefiner { get; init; }
     public string? Error { get; init; }
 }
 
@@ -131,6 +137,8 @@ public sealed class PleromaSelection
     public string ModelB { get; init; } = "";
     public string IdSingle { get; init; } = "";
     public string ModelSingle { get; init; } = "";
+    /// <summary>已启用精排，且文件在本机。</summary>
+    public bool Refine { get; init; }
     public PleromaStatus? Status { get; init; }
 }
 
@@ -142,7 +150,7 @@ public interface IPleromaService
     /// <summary>读模型库清单。通道不通或核心太旧时返回 null。</summary>
     Task<PleromaLibrary?> LibraryAsync();
     Task<PleromaSelection?> ReadAsync();
-    /// <summary>changes 是 enabled、mode、id_a、id_b、id_single、weight_a、schedule 的任意子集。</summary>
+    /// <summary>changes 是 enabled、mode、id_a、id_b、id_single、weight_a、schedule、refine 的任意子集。</summary>
     Task<PleromaWriteResult> WriteAsync(IReadOnlyDictionary<string, object> changes);
     /// <summary>删除模型库里一个模型的文件（清单不动）。正在使用的模型由核心拒绝，Error 是给用户看的原因。</summary>
     Task<(bool Ok, string? Error)> RemoveAsync(string id);
@@ -156,33 +164,7 @@ public static class PleromaJson
         {
             using JsonDocument doc = JsonDocument.Parse(json);
             JsonElement root = doc.RootElement;
-            var models = new List<PleromaModel>();
-            if (root.TryGetProperty("models", out JsonElement ms) && ms.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement m in ms.EnumerateArray())
-                {
-                    string id = Str(m, "id");
-                    if (id.Length == 0) continue;
-                    models.Add(new PleromaModel
-                    {
-                        Id = id,
-                        Title = Str(m, "title") is { Length: > 0 } t ? t : id,
-                        Note = Str(m, "note"),
-                        Role = Str(m, "role") is { Length: > 0 } r ? r : "generalist",
-                        Available = Bool(m, "available"),
-                        File = Str(m, "file"),
-                        Vocab = Str(m, "vocab"),
-                        Repo = Str(m, "repo"),
-                        Revision = Str(m, "revision"),
-                        Sha256 = Str(m, "sha256"),
-                        SizeBytes = (long)Math.Max(0, Num(m, "size", 0)),
-                        VocabRemote = Str(m, "vocab_remote"),
-                        VocabSha256 = Str(m, "vocab_sha256"),
-                        VocabSizeBytes = (long)Math.Max(0, Num(m, "vocab_size", 0)),
-                        Owned = !(m.TryGetProperty("owned", out JsonElement ow) && ow.ValueKind == JsonValueKind.False),
-                    });
-                }
-            }
+            List<PleromaModel> models = ParseModels(root, "models"), refiners = ParseModels(root, "refiners");
             var presets = new List<PleromaPreset>();
             if (root.TryGetProperty("presets", out JsonElement ps) && ps.ValueKind == JsonValueKind.Array)
             {
@@ -202,12 +184,42 @@ public static class PleromaJson
             string? error = root.TryGetProperty("error", out JsonElement e) && e.ValueKind == JsonValueKind.String
                 ? e.GetString()
                 : null;
-            return new PleromaLibrary { Dir = Str(root, "dir"), Models = models, Presets = presets, Error = error };
+            return new PleromaLibrary { Dir = Str(root, "dir"), Models = models, Refiners = refiners, Presets = presets, Error = error };
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    private static List<PleromaModel> ParseModels(JsonElement root, string key)
+    {
+        var models = new List<PleromaModel>();
+        if (!root.TryGetProperty(key, out JsonElement ms) || ms.ValueKind != JsonValueKind.Array) return models;
+        foreach (JsonElement m in ms.EnumerateArray())
+        {
+            string id = Str(m, "id");
+            if (id.Length == 0) continue;
+            models.Add(new PleromaModel
+            {
+                Id = id,
+                Title = Str(m, "title") is { Length: > 0 } t ? t : id,
+                Note = Str(m, "note"),
+                Role = Str(m, "role") is { Length: > 0 } r ? r : "generalist",
+                Available = Bool(m, "available"),
+                File = Str(m, "file"),
+                Vocab = Str(m, "vocab"),
+                Repo = Str(m, "repo"),
+                Revision = Str(m, "revision"),
+                Sha256 = Str(m, "sha256"),
+                SizeBytes = (long)Math.Max(0, Num(m, "size", 0)),
+                VocabRemote = Str(m, "vocab_remote"),
+                VocabSha256 = Str(m, "vocab_sha256"),
+                VocabSizeBytes = (long)Math.Max(0, Num(m, "vocab_size", 0)),
+                Owned = !(m.TryGetProperty("owned", out JsonElement ow) && ow.ValueKind == JsonValueKind.False),
+            });
+        }
+        return models;
     }
 
     public static PleromaSelection? ParseSelection(string json)
@@ -229,6 +241,7 @@ public static class PleromaJson
                     LoadedMode = hasLoaded ? Str(loaded, "mode") : null,
                     LoadedModel = hasLoaded ? Str(loaded, "model") : null,
                     LoadedModelB = hasLoaded && loaded.TryGetProperty("model_b", out _) ? Str(loaded, "model_b") : null,
+                    LoadedRefiner = hasLoaded && loaded.TryGetProperty("refiner", out _) ? Str(loaded, "refiner") : null,
                     Error = s.TryGetProperty("error", out JsonElement se) && se.ValueKind == JsonValueKind.String ? se.GetString() : null,
                 };
             }
@@ -243,6 +256,7 @@ public static class PleromaJson
                 ModelB = Str(root, "model_b"),
                 IdSingle = Str(root, "id_single"),
                 ModelSingle = Str(root, "model_single"),
+                Refine = Bool(root, "refine"),
                 Status = status,
             };
         }
@@ -301,7 +315,8 @@ public static class PleromaDownloads
         IModelDownloadService downloader, PleromaModel m, string libraryDir,
         IProgress<double>? progress, CancellationToken cancellationToken)
     {
-        if (!ModelDownloadService.IsSafeFileName(m.File) || !ModelDownloadService.IsSafeFileName(m.Vocab))
+        bool hasVocab = m.Role != "refiner";
+        if (!ModelDownloadService.IsSafeFileName(m.File) || (hasVocab && !ModelDownloadService.IsSafeFileName(m.Vocab)))
         {
             throw new InvalidOperationException("模型库清单里的文件名不合法，已拒绝下载。");
         }
@@ -313,21 +328,24 @@ public static class PleromaDownloads
             {
                 throw new InvalidOperationException("文件不完整，请重新下载。");
             }
-            if (m.VocabSha256.Length > 0 && !string.Equals(await Sha256Async(vocabPath), m.VocabSha256, StringComparison.OrdinalIgnoreCase))
+            if (hasVocab && m.VocabSha256.Length > 0 && !string.Equals(await Sha256Async(vocabPath), m.VocabSha256, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException("文件不完整，请重新下载。");
             }
             Directory.CreateDirectory(libraryDir);
-            string vocabDst = Path.Combine(libraryDir, m.Vocab);
-            if (!File.Exists(vocabDst))
+            if (hasVocab)
             {
-                File.Move(vocabPath, vocabDst);
-            }
-            else if (m.VocabSha256.Length > 0 &&
-                     !string.Equals(await Sha256Async(vocabDst), m.VocabSha256, StringComparison.OrdinalIgnoreCase))
-            {
-                // 已在的共享词表校验不通过（核心此时显示为需下载）：换上这份校验过的
-                File.Move(vocabPath, vocabDst, overwrite: true);
+                string vocabDst = Path.Combine(libraryDir, m.Vocab);
+                if (!File.Exists(vocabDst))
+                {
+                    File.Move(vocabPath, vocabDst);
+                }
+                else if (m.VocabSha256.Length > 0 &&
+                         !string.Equals(await Sha256Async(vocabDst), m.VocabSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    // 已在的共享词表校验不通过（核心此时显示为需下载）：换上这份校验过的
+                    File.Move(vocabPath, vocabDst, overwrite: true);
+                }
             }
             File.Move(modelPath, Path.Combine(libraryDir, m.File), overwrite: true);
         }
@@ -344,7 +362,7 @@ public static class PleromaDownloads
     }
 
     /// <summary>
-    /// 安装时用：补齐一个预设缺的模型并启用这个组合。已经下好的不重复下载，全部到位后才写选择。
+    /// 安装时用：补齐一个预设缺的模型和精排模型，启用汇流。已经下好的不重复下载，全部到位后才写选择。
     /// report 收到（已下载字节，总字节），只算缺的部分。
     /// </summary>
     public static async Task InstallPresetAsync(
@@ -358,6 +376,7 @@ public static class PleromaDownloads
             .Select(id => library.Models.FirstOrDefault(m => m.Id == id)
                 ?? throw new InvalidOperationException($"模型列表里没有 {id}"))
             .Where(m => !m.Available).ToList();
+        if (library.Refiner is { Available: false } refiner) missing.Add(refiner);
 
         long total = missing.Sum(TotalBytes), done = 0;
         foreach (PleromaModel m in missing)
@@ -368,11 +387,13 @@ public static class PleromaDownloads
             done += size;
         }
 
-        PleromaWriteResult written = await pleroma.WriteAsync(new Dictionary<string, object>
+        var changes = new Dictionary<string, object>
         {
             ["enabled"] = true, ["mode"] = "fused",
             ["id_a"] = preset.A, ["id_b"] = preset.B, ["weight_a"] = preset.WeightA,
-        });
+        };
+        if (library.Refiner != null) changes["refine"] = true;
+        PleromaWriteResult written = await pleroma.WriteAsync(changes);
         if (!written.Ok)
         {
             throw new InvalidOperationException(written.Message ?? written.Errors.Values.FirstOrDefault() ?? "没能启用模型");
@@ -384,7 +405,8 @@ public static class PleromaDownloads
     /// <summary>交给下载器的条目（与“模型”页同一套下载、暂存与续传）。</summary>
     public static ModelCatalogItem ToCatalogItem(PleromaModel m) =>
         new(m.Id, m.Title, m.File, m.SizeBytes, false, false, m.Repo, m.Revision,
-            VocabSizeBytes: m.VocabSizeBytes, VocabFile: m.VocabRemote, Sha256: m.Sha256, VocabSha256: m.VocabSha256);
+            VocabSizeBytes: m.VocabSizeBytes, VocabFile: m.VocabRemote, Sha256: m.Sha256, VocabSha256: m.VocabSha256,
+            HasVocab: m.Role != "refiner");
 
     private static async Task<string> Sha256Async(string path)
     {
