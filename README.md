@@ -51,11 +51,17 @@ Android 端提供**方寸绘境 Lite**。
   <sub>Android 版方寸绘境 Lite · 主题“流溢”</sub>
 </p>
 
-## Syzygy 联合推理与 Pleroma 系列
+## Henosis 推理与 Pleroma 系列
 
-Suzu 通过 **Syzygy 联合推理**，将通用模型与基于自研 DiffLM V2 架构的 [**Pleroma · Aeon**](https://huggingface.co/IzumiThe3rd/Suzu-Pleroma) 系列模型组合使用，为日常交流、正式表达、游戏与技术讨论等场景提供针对性增强。
+Suzu 提供三种推理模式，默认使用**汇流**：
 
-五款 Aeon 模型每款仅约 55.1 MB，兼顾输入准确率与运行效率。
+| 模式 | 组成 | 特点 |
+|---|---|---|
+| **汇流（Henosis）** | 两个模型与 [Ennoia](https://huggingface.co/IzumiThe3rd/Suzu-Pleroma-Ennoia) | 联系前面输入过的内容，同音词选得更准 |
+| **交织（Syzygy）** | 两个模型 | 结合两个模型的判断，可按场景选择组合并调整权重 |
+| **原初（Arche）** | 一个模型 | 占用最低 |
+
+交织与汇流将通用模型与基于自研 DiffLM V2 架构的 [**Pleroma · Aeon**](https://huggingface.co/IzumiThe3rd/Suzu-Pleroma) 系列模型组合使用，为日常交流、正式表达、游戏与技术讨论等场景提供针对性增强。五款 Aeon 模型每款约 55.1 MB，Ennoia 约 54.5 MB。
 
 <p align="center">
   <a href="docs/syzygy-macos.png"><img src="docs/syzygy-macos.png" width="600" alt="Suzu 联合推理设置"></a>
@@ -102,7 +108,7 @@ Android、macOS 与 Windows 共用同一套自研输入引擎与 AI 推理核心
 
 ## 快速开始
 
-从 [GitHub Releases](https://github.com/1zumiii/suzu-ime/releases/latest) 下载对应平台的安装包。首次使用可先跳过模型下载，直接正常输入拼音。启用 AI 时，选择默认的联合推理“综合增强”组合即可。
+从 [GitHub Releases](https://github.com/1zumiii/suzu-ime/releases/latest) 下载对应平台的安装包。首次使用可先跳过模型下载，直接正常输入拼音。启用 AI 时，选择默认的汇流模式与“综合增强”组合即可。
 
 | 平台 | 系统要求 | 安装包说明 |
 |---|---|---|
@@ -116,7 +122,7 @@ Android、macOS 与 Windows 共用同一套自研输入引擎与 AI 推理核心
 
 1. 从 [Releases](https://github.com/1zumiii/suzu-ime/releases/latest) 下载并安装 APK。骁龙 8 Gen 1 及后续支持 i8mm 指令集的设备推荐 `i8mm` 版本，其余设备选择通用 `arm64` 版本。
 2. 按引导启用并选择 Suzu 输入法，此时即可正常输入。
-3. 在引导页或“设置 → 模型与推理”中选择推理模式并下载模型。默认是联合推理（Syzygy）的“综合增强”组合。
+3. 在引导页或“设置 → 模型与推理”中选择推理模式并下载模型。默认是汇流模式的“综合增强”组合。
 4. 下载完成后，AI 服务随输入法自动启动。键盘工具栏中的 AI 徽标为红色时，点击即可重新启动。
 
 模型下载和 AI 服务均为可选项，不启用 AI 也可正常使用输入法。
@@ -157,9 +163,9 @@ xattr -d com.apple.quarantine ~/Downloads/suzu-macos-*.pkg
 
 ### 选择模型
 
-#### 联合推理（Syzygy，默认推荐）
+#### 汇流（Henosis，默认推荐）与交织（Syzygy）
 
-在“模型与推理”页使用联合推理（Syzygy）时，可直接选择以下五套预设，也可自由搭配两个模型与权重：
+两种模式都可直接选择以下五套预设，也可自由搭配两个模型。交织模式可调整两个模型的权重，汇流模式使用默认权重，并加入 Ennoia 优化候选排序：
 
 | 组合 | 模型与权重 | 适合 |
 |---|---|---|
@@ -171,22 +177,23 @@ xattr -d com.apple.quarantine ~/Downloads/suzu-macos-*.pkg
 
 Sophia（新一代通用模型）与 Aletheia、Anthropos、Nous、Nous-Mix（领域专家）属于 [Pleroma · Aeon 系列](https://huggingface.co/IzumiThe3rd/Suzu-Pleroma)，基于 Suzu 自研差分注意力（DiffLM V2）架构，每个模型仅 55.1 MB。选择组合时自动按需下载，已下载的 PG200 与 PG100 通用模型直接复用，无需重复占用存储。双 6 层组合采用并行推理，实测打分速度比 12 层单模型 PG100 更快。
 
-#### 单模型推理
+#### 原初（Arche）
 
-如需更轻的存储占用或单一模型运行，可切换至单模型推理，按设备性能在两款 UER 通用模型中选择：
+如需更低的存储和内存占用，可切换至原初模式，按设备性能在两款 UER 通用模型中选择：
 
 | 模型 | 定位 | 层数 | 权重大小 | 适用设备 |
 |---|---|---:|---:|---|
 | [Suzu-UER6-PG200](https://huggingface.co/IzumiThe3rd/Suzu-UER6-PG200) | 轻量通用模型 | 6 | 52.8 MB | 移动端及看重长句实时搜索的用户 |
 | [Suzu-UER12-PG100](https://huggingface.co/IzumiThe3rd/Suzu-UER12-PG100) | 高精度通用模型 | 12 | 98.2 MB | 桌面端及支持 i8mm 的主流移动设备 |
 
-PG200 资源占用更低，PG100 在**简拼**与固定候选集排序场景下首选准确率更高。单模型模式下，Android 端会按芯片指令集自动推荐默认模型。已下载的模型均保留在本地，随时可直接切换。
+PG200 资源占用更低，PG100 在**简拼**与固定候选集排序场景下首选准确率更高。原初模式下，Android 端会按芯片指令集自动推荐默认模型。已下载的模型均保留在本地，随时可直接切换。
 
 ## 功能详情
 
 ### AI 输入辅助
 
-- **联合推理（Syzygy）**：支持两个不同架构与字表的本地模型并行协同打分，将通用模型与 Pleroma · Aeon 系列组合，也可自由搭配模型并调整权重。在正式、游戏、技术等领域首选准确率提升 **3.7～6.5 个百分点**，日常通用表现保持稳定，且双 6 层并行打分速度与内存占用均优于 12 层单模型 PG100。
+- **汇流推理（Henosis）**：在双模型的基础上加入 Ennoia，候选分数接近时联系前面输入过的内容再比较一次。连续文本测试中，首选准确率由 94.9% 升至 **96.8%**（与交织模式“综合增强”组合对比，测试条件见 [模型卡](https://huggingface.co/IzumiThe3rd/Suzu-Pleroma-Ennoia)）。推理在本机完成，用于联系前文的内容只保存在内存中。
+- **交织推理（Syzygy）**：支持两个不同架构与字表的本地模型并行协同打分，将通用模型与 Pleroma · Aeon 系列组合，也可自由搭配模型并调整权重。在正式、游戏、技术等领域首选准确率提升 **3.7～6.5 个百分点**，日常通用表现保持稳定，且双 6 层并行打分速度与内存占用均优于 12 层单模型 PG100。
 - **上下文重排**：结合光标前的文字为同音候选打分，优先展示更符合语境的候选词。
 - **智能简拼**：在**简拼**及混合输入时，根据语境补充词库未给出的候选词，减少完整拼音输入的需要。
 - **AI 键盘误触纠错**：自动识别多打或漏打一个字母、字母顺序颠倒（如 `zhnog` → `zhong`）及误触邻键，结合语境提供纠错候选，减少反复删除重打。英文单词打错一个字母时也能纠正（如 `becuase` → because）。
@@ -250,7 +257,7 @@ Suzu for macOS 是围绕本地 AI 设计的原生输入法，采用统一的单�
 Suzu for Windows 是基于 TSF 框架开发的原生输入法，内置输入方案、本地 AI 推理核心与独立 WinUI 3 设置应用，无需安装小狼毫：
 
 - **隔离稳定运行**：输入核心与 AI 推理独立运行，不侵入宿主应用进程，兼顾响应速度与稳定性。
-- **统一 AI 核心与 GPU 加速**：与 Android、macOS 共用推理核心，支持联合推理（Syzygy）、误触纠错与光标换词。配备独立显卡的设备可开启 Vulkan GPU 加速，显卡被其他程序占满时自动切回 CPU。
+- **统一 AI 核心与 GPU 加速**：与 Android、macOS 共用推理核心，支持三种推理模式、误触纠错与光标换词。配备独立显卡的设备可开启 Vulkan GPU 加速，显卡被其他程序占满时自动切回 CPU。
 - **原生候选窗与方寸绘境**：自绘候选面板支持高 DPI 缩放、深浅色模式及方寸绘境外观定制，支持系统托盘快捷切换与快捷键自定义。
 
 选错修正将在后续版本补齐。
