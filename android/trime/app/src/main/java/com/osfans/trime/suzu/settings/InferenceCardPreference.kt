@@ -36,8 +36,15 @@ class InferenceCardPreference(
     /** Ennoia 的状态和文件大小；[active] 表示已经加载 */
     class Ennoia(val state: CharSequence, val size: CharSequence, val active: Boolean)
 
-    /** 缺 Ennoia 时盖住卡片的蒙版；[percent] 不为空表示正在下载，按钮变成停止 */
-    class Mask(val size: CharSequence, val percent: Int?, val enabled: Boolean, val onClick: () -> Unit)
+    /** 缺模型时盖住卡片的蒙版；[percent] 不为空表示正在下载，按钮变成停止。[otherPresets] 为真时可以改选别的组合 */
+    class Mask(
+        val title: CharSequence,
+        val size: CharSequence,
+        val percent: Int?,
+        val enabled: Boolean,
+        val otherPresets: Boolean,
+        val onClick: () -> Unit,
+    )
 
     var name: CharSequence = ""
 
@@ -160,26 +167,34 @@ class InferenceCardPreference(
             cornerRadius = radius
         }
         (holder.findViewById(R.id.inference_card_mask_icon) as ImageView)
-            .setImageDrawable(RingsIconDrawable(InferenceTier.GOLD, (32 * density).toInt()))
+            .setImageDrawable(tier.icon(tier.accent, (32 * density).toInt()))
         (holder.findViewById(R.id.inference_card_mask_text) as TextView).text =
-            if (m.percent == null) ctx.getString(R.string.suzu_ennoia_invite)
+            if (m.percent == null) m.title
             else ctx.getString(R.string.suzu_pleroma_download_progress, m.percent)
         (holder.findViewById(R.id.inference_card_mask_progress) as LinearProgressIndicator).apply {
             isVisible = m.percent != null
-            setIndicatorColor(InferenceTier.GOLD)
+            setIndicatorColor(tier.accent)
             progress = m.percent ?: 0
         }
         (holder.findViewById(R.id.inference_card_mask_button) as TextView).apply {
             val downloading = m.percent != null
             text = if (downloading) ctx.getString(R.string.suzu_pleroma_stop_download) else ctx.getString(R.string.suzu_ennoia_download, m.size)
-            setTextColor(if (downloading) InferenceTier.GOLD else 0xFF1D1730.toInt())
+            setTextColor(if (downloading) tier.accent else 0xFF1D1730.toInt())
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                if (downloading) intArrayOf(0x1FFFFFFF, 0x1FFFFFFF) else intArrayOf(0xFF9B7BF7.toInt(), 0xFFE6B96A.toInt()),
+                when {
+                    downloading -> intArrayOf(0x1FFFFFFF, 0x1FFFFFFF)
+                    tier == InferenceTier.HENOSIS -> intArrayOf(0xFF9B7BF7.toInt(), 0xFFE6B96A.toInt())
+                    else -> intArrayOf(InferenceTier.VIOLET, 0xFF9B7BF7.toInt())
+                },
             ).apply { cornerRadius = 100 * density }
             isEnabled = m.enabled
             alpha = if (m.enabled) 1f else 0.5f
             setOnClickListener { m.onClick() }
+        }
+        holder.findViewById(R.id.inference_card_mask_other).apply {
+            isVisible = m.otherPresets && m.percent == null
+            setOnClickListener { onCardClick() }
         }
     }
 

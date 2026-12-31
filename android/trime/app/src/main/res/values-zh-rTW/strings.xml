@@ -395,7 +395,6 @@
     <string name="suzu_setup_installed">已安裝。</string>
     <string name="suzu_cancel_download">取消下載</string>
     <string name="suzu_download">下載</string>
-    <string name="suzu_pleroma_assets">聯合推理模型</string>
     <string name="suzu_pleroma_reused">共用 AI 排序模型的檔案</string>
     <string name="suzu_pleroma_stop_download">停止下載</string>
     <string name="suzu_pleroma_resume_download">繼續下載</string>
@@ -873,12 +872,13 @@
     <string name="suzu_ennoia_idle">Ennoia 按需載入</string>
     <string name="suzu_ennoia_missing">Ennoia 還沒下載</string>
     <string name="suzu_ennoia_invite">下載 Ennoia，體驗 Henosis 的全部潛能</string>
+    <string name="suzu_pleroma_invite">下載 %1$s，體驗 %2$s 的全部潛能</string>
+    <string name="suzu_pleroma_other_preset">選擇其他組合</string>
     <string name="suzu_ennoia_download">下載（%1$s）</string>
     <string name="suzu_feature_intro_title">新功能：匯流</string>
     <string name="suzu_feature_intro_message">在雙模型協同的基礎上，借助 Ennoia 聯繫前文，同音詞選得更準。模型在本機執行，用到時再下載。</string>
     <string name="suzu_pleroma_custom">自訂組合</string>
     <string name="suzu_pleroma_pick_preset">選擇組合預設</string>
-    <string name="suzu_ai_fused_name">聯合推理-%s</string>
     <string name="suzu_deleted_words_title">小黑屋</string>
     <string name="suzu_deleted_words_summary">找回誤刪的詞</string>
     <string name="suzu_deleted_search_hint">搜尋詞條或拼音</string>

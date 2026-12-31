@@ -153,7 +153,7 @@
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
-    <!-- 缺 Ennoia 时盖在卡片上，只留下载 -->
+    <!-- 缺模型时盖在卡片上，只留下载 -->
     <LinearLayout
         android:id="@+id/inference_card_mask"
         android:layout_width="match_parent"
@@ -195,5 +195,19 @@
             android:paddingStart="24dp"
             android:paddingEnd="24dp"
             android:textAppearance="?attr/textAppearanceTitleSmall" />
+        <TextView
+            android:id="@+id/inference_card_mask_other"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minHeight="44dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="@string/suzu_pleroma_other_preset"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorOnSurfaceVariant" />
     </LinearLayout>
 </FrameLayout>

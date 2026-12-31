@@ -399,7 +399,6 @@
     <string name="suzu_setup_installed">Installed.</string>
     <string name="suzu_cancel_download">Cancel download</string>
     <string name="suzu_download">Download</string>
-    <string name="suzu_pleroma_assets">Joint inference models</string>
     <string name="suzu_pleroma_reused">Uses the file from AI ranking models</string>
     <string name="suzu_pleroma_stop_download">Stop download</string>
     <string name="suzu_pleroma_resume_download">Resume download</string>
@@ -408,7 +407,7 @@
     <string name="suzu_pleroma_needs">Needs %1$s · about %2$d MB</string>
     <string name="suzu_pleroma_needs_download">Models need to be downloaded</string>
     <string name="suzu_pleroma_confirm_title">Download and use models?</string>
-    <string name="suzu_pleroma_confirm_message">%1$s will be downloaded (about %2$d MB). Joint inference turns on when the download finishes.</string>
+    <string name="suzu_pleroma_confirm_message">%1$s will be downloaded (about %2$d MB). It turns on when the download finishes.</string>
     <string name="suzu_pleroma_download_tap_stop">Downloading · %1$d%% · tap to stop</string>
     <string name="suzu_pleroma_intro_open">Open Models &amp; inference</string>
     <string name="suzu_maintenance">Maintenance</string>
@@ -422,7 +421,7 @@
     <string name="suzu_setup_inference_needs">Download needed, about %1$d MB.</string>
     <string name="suzu_setup_inference_ready">Models downloaded.</string>
     <string name="suzu_use">Use</string>
-    <string name="suzu_pleroma_download_pair">Download two models, including a generalist, to use joint inference.</string>
+    <string name="suzu_pleroma_download_pair">Download two models first, including at least one generalist.</string>
     <string name="suzu_pleroma_model_in_use">This model is in use. Switch to another model first.</string>
     <string name="suzu_start_ai">Start AI service</string>
     <string name="suzu_current_color">Colors: %1$s</string>
@@ -883,12 +882,13 @@
     <string name="suzu_ennoia_idle">Ennoia loads on demand</string>
     <string name="suzu_ennoia_missing">Ennoia not downloaded</string>
     <string name="suzu_ennoia_invite">Download Ennoia to unlock the full potential of Henosis</string>
+    <string name="suzu_pleroma_invite">Download %1$s to unlock the full potential of %2$s</string>
+    <string name="suzu_pleroma_other_preset">Choose another combination</string>
     <string name="suzu_ennoia_download">Download (%1$s)</string>
     <string name="suzu_feature_intro_title">New: Henosis</string>
     <string name="suzu_feature_intro_message">Builds on two models, with Ennoia using what you typed before to pick the right words. Models run on this device and are downloaded when needed.</string>
     <string name="suzu_pleroma_custom">Custom combination</string>
     <string name="suzu_pleroma_pick_preset">Choose a preset</string>
-    <string name="suzu_ai_fused_name">Joint: %s</string>
     <string name="suzu_deleted_words_title">Deleted Words</string>
     <string name="suzu_deleted_words_summary">Search and restore deleted user words and force-dropped words</string>
     <string name="suzu_deleted_search_hint">Search words or pinyin</string>

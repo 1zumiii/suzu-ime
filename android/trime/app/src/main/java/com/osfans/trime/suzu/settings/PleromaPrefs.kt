@@ -163,8 +163,8 @@ class PleromaPrefs(
 
     fun renderDownloads() {
         val download = PleromaDownloads.state.value
-        // 汇流缺 Ennoia：卡片盖上蒙版，下载和进度都在上面，不再另外显示一行
-        val masked = tier == InferenceTier.HENOSIS && refiner?.available == false
+        // 缺模型：卡片盖上蒙版，下载和进度都在上面，不再另外显示一行
+        val masked = tier != InferenceTier.SINGLE && missingOf(current()).isNotEmpty()
         card?.apply {
             mask = if (masked) maskOf(download) else null
             update()
@@ -190,7 +190,16 @@ class PleromaPrefs(
         val combining = download?.takeIf { it.id == PleromaDownloads.COMBINATION }
         val size = String.format(Locale.ROOT, "%.1f MB", missing.sumOf { it.size + it.vocab_size } / 1e6)
         val enabled = if (download == null) missing.all { it.canDownload } else combining?.stopping == false
-        return InferenceCardPreference.Mask(size, combining?.percent, enabled) {
+        val henosis = tier == InferenceTier.HENOSIS
+        val title = if (henosis && missing.any { it.refiner }) ctx.getString(R.string.suzu_ennoia_invite)
+                    else ctx.getString(
+                        R.string.suzu_pleroma_invite,
+                        missing.joinToString("、") { it.shortTitle },
+                        if (henosis) "Henosis" else "Syzygy",
+                    )
+        // 只缺 Ennoia 时不用换组合
+        val other = usablePresets.size > 1 && missing.any { !it.refiner }
+        return InferenceCardPreference.Mask(title, size, combining?.percent, enabled, other) {
             if (combining != null) PleromaDownloads.stop() else if (p != null) startDownload(p)
         }
     }
@@ -291,7 +300,8 @@ class PleromaPrefs(
         draft = p
         viewFused = true
         render()
-        if (prompt) confirmDownload(p)
+        // 还没启用时蒙版上就有下载按钮，不再弹窗
+        if (prompt && applied) confirmDownload(p)
     }
 
     private fun confirmDownload(p: Pair?) {
