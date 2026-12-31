@@ -15,6 +15,7 @@
 #include "infer/native/pool.h"
 #include "model/refiner_ops.h"
 #include "model/refiner_ops_x86.h"
+#include "model/refiner_prefix_cache.h"
 #include "model/refiner_weights.h"
 #ifdef SUZU_VULKAN
 #include <atomic>
@@ -79,6 +80,7 @@ public:
     int id(std::string_view ch) const override { return w_->vocab.lookup(ch); }
 
     void clear() override {
+        cache_.clear();
         hist_ = 0;
         tail_ = 0;
         total_ = 0;
@@ -92,6 +94,7 @@ public:
 
     bool rewind(int n) override {
         if (n < 0 || n > tail_) return false;
+        if (n) cache_.clear();
         tail_ -= n;
         total_ -= n;
         return true;
@@ -110,8 +113,13 @@ public:
         if (scores) scores->assign(words.size(), -1e9);
         if (ids.empty() && words.empty()) return true;
         if (!words.empty() && total_ + static_cast<long>(ids.size()) == 0) return false;
-
         size_t p = 0;
+        if (!ids.empty()) {
+            if (ids.size() <= kChunk && ids.size() <= static_cast<size_t>(kTail - tail_))
+                p = accept_prefix(ids);
+            cache_.clear();
+            if (p == ids.size() && words.empty()) return true;
+        }
         while (ids.size() - p > kChunk) {
             if (is_aborted()) return false;
             size_t next_w = 0;
@@ -169,6 +177,7 @@ public:
             s->hist < 0 || s->hist > kHist || s->total < 0) {
             return false;
         }
+        cache_.clear();
         S_ = s->S;
         hist_ = s->hist;
         total_ = s->total;
@@ -247,12 +256,12 @@ private:
     void allocate() {
         const size_t b = kBatch;
         x_.resize(b * kDim);
-        h_.resize(b * kDim);
+        // 已有上文时，根节点另占一行。
+        h_.resize((b + 1) * kDim);
         pr_.resize(b * kProjRows);
         att_.resize(b * kDim);
         y_.resize(b * kDim);
         gu_.resize(b * kGateUpRows);
-        mid_.resize(b * kFfn);
         q_.resize(b * kFfn);
         qd_.resize(b * (kFfn / nn::kBlock));
         lb_.resize(b * (2 * kHeads));
@@ -269,15 +278,13 @@ private:
         S_.assign(static_cast<size_t>(kLayers) * kHeads * kHead * kHead, 0.0f);
         par_.resize(kSlots);
         row_.resize(kSlots);
-        child_.reserve(kBatch);
         edges_.reserve(kBatch * 2);
         need_.reserve(kBatch);
         ids_.reserve(kBatch);
     }
 
-    struct Edge { int word, slot, token; };
-    struct ChildEntry { uint64_t key; int slot; };
-    enum class Step : uint8_t { kProj, kPre, kAtt, kOut, kGateUp, kDown, kHidden, kHeadMul, kLse };
+    struct Edge { int word, slot, token, depth; };
+    enum class Step : uint8_t { kProj, kPre, kAtt, kOut, kGateUp, kActivate, kDown, kHidden, kHeadMul, kLse };
 
     bool is_aborted() const {
         return abort_flag_ && abort_flag_->load(std::memory_order_relaxed);
@@ -316,21 +323,36 @@ private:
 
     int up(int slot) const { return slot - 1 >= kHist - hist_ ? slot - 1 : -1; }
 
-    int find_or_add_child(int parent, int tok) {
-        const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(parent)) << 32) |
-                             static_cast<uint32_t>(tok);
-        for (const auto & e : child_) {
-            if (e.key == key) return e.slot;
+    // 上屏文字与已经算过的路径相同时，将对应槽位移到上文末尾。
+    // 父槽总在子槽之前，从前往后搬不会覆盖尚未读取的数据。
+    size_t accept_prefix(const std::vector<int> & ids) {
+        int parent = kHist + tail_ - 1;
+        size_t used = 0;
+        for (int tok : ids) {
+            const int src = cache_.branches.find(parent, tok);
+            if (src < 0) break;
+            const int dst = kHist + tail_;
+            if (src != dst) {
+                for (int l = 0; l < kLayers; ++l) {
+                    std::copy_n(pre_persist(l, src), 3 * kDim, pre_persist(l, dst));
+                    std::copy_n(k_persist(l, src), kDim, k_persist(l, dst));
+                    std::copy_n(r_persist(l, src), kDim, r_persist(l, dst));
+                    std::copy_n(&decay_persist(l, src, 0), kHeads, &decay_persist(l, dst, 0));
+                }
+                std::copy_n(&hidden_[src * kDim], kDim, &hidden_[dst * kDim]);
+            }
+            parent = src;
+            ++used;
+            ++tail_;
+            ++total_;
         }
-        const int slot = start_ + static_cast<int>(ids_.size());
-        child_.push_back({key, slot});
-        par_[slot] = parent;
-        ids_.push_back(tok);
-        return slot;
+        if (used) tick_beat();
+        return used;
     }
 
     void fold(int n) {
         if (n <= 0 || lost_) return;
+        cache_.clear();  // 折叠会改变浮点运算顺序
 #ifdef SUZU_VULKAN
         if (gpu_) {
             tick_beat();
@@ -386,19 +408,12 @@ private:
         zero_ = false;
     }
 
-    void commit_layer_ctx(int l) {
-        if (ctx_n_ <= 0) return;
-        for (int i = 0; i < ctx_n_; ++i) {
-            const int dst_slot = start_ + i;
-            std::memcpy(pre_persist(l, dst_slot), &pr_[static_cast<size_t>(i) * kProjRows],
-                        static_cast<size_t>(3 * kDim) * sizeof(float));
-            std::memcpy(k_persist(l, dst_slot), &tmp_k_[static_cast<size_t>(i) * kDim],
-                        static_cast<size_t>(kDim) * sizeof(float));
-            std::memcpy(r_persist(l, dst_slot), &tmp_r_[static_cast<size_t>(i) * kDim],
-                        static_cast<size_t>(kDim) * sizeof(float));
-            std::memcpy(&decay_persist(l, dst_slot, 0), &tmp_decay_[static_cast<size_t>(i) * kHeads],
-                        static_cast<size_t>(kHeads) * sizeof(float));
-        }
+    void persist_row(int l, int i) {
+        const int dst = start_ + i;
+        std::copy_n(&pr_[i * kProjRows], 3 * kDim, pre_persist(l, dst));
+        std::copy_n(&tmp_k_[i * kDim], kDim, k_persist(l, dst));
+        std::copy_n(&tmp_r_[i * kDim], kDim, r_persist(l, dst));
+        std::copy_n(&tmp_decay_[i * kHeads], kHeads, &decay_persist(l, dst, 0));
     }
 
     bool step(const int * ids, int c, const std::vector<std::vector<int>> & words,
@@ -408,33 +423,41 @@ private:
             fold(tail_ - kKeep);
             if (lost_) return false;
         }
-        start_ = kHist + tail_;
-        ctx_n_ = c;
+        const int root = kHist + tail_ + c - 1;
+        auto & branches = cache_.branches;
+        branches.prepare(root, words, w, end);
+        const int held = branches.size();
+        start_ = kHist + tail_ + held;
         ids_.assign(ids, ids + c);
-        for (int s = 0; s < start_ + c; ++s) par_[s] = up(s);
-        const int root = start_ + c - 1;
+        for (int s = 0; s <= root; ++s) par_[s] = up(s);
         edges_.clear();
-        child_.clear();
         for (; w < end; ++w) {
             const auto & t = words[w];
             if (t.empty() || std::any_of(t.begin(), t.end(), [](int x) { return x < 4 || x >= kVocab; })) {
                 continue;
             }
-            if (static_cast<int>(ids_.size() + t.size()) - 1 > kBatch) {
+            double sum = 0;
+            const size_t hit = out ? cache_.lookup(t, sum) : 0;
+            if (hit == t.size()) {
+                (*out)[w] = sum;
+                continue;
+            }
+            if (t.size() - 1 > static_cast<size_t>(kBatch - c - branches.size())) {
                 if (c == 0 && ids_.empty()) continue;
                 break;
             }
-            if (out) (*out)[w] = 0.0;
+            if (out) (*out)[w] = sum;
             int p = root;
             for (size_t j = 0; j < t.size(); ++j) {
-                edges_.push_back({static_cast<int>(w), p, t[j]});
+                if (j >= hit) edges_.push_back({static_cast<int>(w), p, t[j], static_cast<int>(j)});
                 if (j + 1 == t.size()) break;
-                p = find_or_add_child(p, t[j]);
+                p = branches.child(p, t[j], start_, ids_, par_);
             }
         }
         *next_w = w;
 
         n_ = static_cast<int>(ids_.size());
+        persist_n_ = c;
         need_.clear();
         std::fill(row_.begin(), row_.end(), -1);
         for (const auto & e : edges_) {
@@ -445,13 +468,19 @@ private:
         }
         peaks_.resize(need_.size());
         lses_.resize(need_.size());
+        if (!n_ && need_.empty()) {
+            tick_beat();
+            return true;
+        }
 #ifdef SUZU_VULKAN
         if (gpu_) {
+            branches.clear();
             if (!step_gpu()) return false;
-            finish(c, out, gpu_->logits());
+            finish(c, words, out, gpu_->logits());
             return true;
         }
 #endif
+        persist_n_ += branches.retain(held, kTail - tail_ - c);
         const size_t need_logits = need_.size() * static_cast<size_t>(kVocab);
         if (need_logits > logits_.size()) logits_.resize(need_logits);
 
@@ -462,19 +491,29 @@ private:
 
         if (n_ > 0 || !need_.empty()) {
             Run job(*this);
-            if (!job.go()) return false;
+            if (!job.go()) {
+                branches.clear();
+                return false;
+            }
         }
 
-        finish(c, out, logits_.data());
+        finish(c, words, out, logits_.data());
         return true;
     }
 
-    void finish(int c, std::vector<double> * out, const float * logits) {
+    void finish(int c, const std::vector<std::vector<int>> & words, std::vector<double> * out, const float * logits) {
         tail_ += c;
         total_ += c;
         if (out) {
+            int next_row = 0;
             for (const auto & e : edges_) {
                 const int r = row_[e.slot];
+                // 行号按首次出现分配，共享前缀只复制一次。
+                if (r == next_row) {
+                    ++next_row;
+                    cache_.save(words[e.word], e.depth, (*out)[e.word],
+                                logits + static_cast<size_t>(r) * kVocab, peaks_[r], lses_[r]);
+                }
                 (*out)[e.word] += static_cast<double>(logits[static_cast<size_t>(r) * kVocab + e.token])
                                 - static_cast<double>(peaks_[r]) - lses_[r];
             }
@@ -518,6 +557,7 @@ private:
         std::vector<double> ms, z;
         for (int t = 0; t < runs / 2 + runs; ++t) {
             if (gpu_cancel_) return -1;
+            cache_.clear();  // 探测设备速度时必须真的计算
             const double t0 = now_ms();
             if (!score({}, words, &z)) return -1;
             if (t >= runs / 2) ms.push_back(now_ms() - t0);
@@ -575,6 +615,7 @@ private:
     }
 
     void enter_gpu(std::unique_ptr<RefinerGpu> gpu) {
+        cache_.branches.clear();
         if (lost_ || !gpu->upload(memory(), kHist + tail_)) {
             gpu_note_ = "off: cannot copy memory";
             gpu_dead_ = std::move(gpu);
@@ -604,15 +645,15 @@ private:
         tick_beat();
         if (is_aborted()) return false;
         if (n_ == 0 && need_.empty()) return true;
-        const RefinerGpu::Rows rows{start_, ctx_n_, n_, ids_.data(), par_.data(), need_.data(), static_cast<int>(need_.size()), zero_};
+        const RefinerGpu::Rows rows{start_, persist_n_, n_, ids_.data(), par_.data(), need_.data(), static_cast<int>(need_.size()), zero_};
         const double t0 = now_ms();
         if ((gpu_test_ == GpuTest::Fail && ++fail_count_ == 3) || !gpu_->step(rows, beats_)) {
             lose_gpu();
             return false;
         }
-        watch_gpu(now_ms() - t0);
         for (size_t i = 0; i < need_.size(); ++i)
             k_.normalizer(gpu_->logits() + i * kVocab, kVocab, &peaks_[i], &lses_[i]);
+        watch_gpu(now_ms() - t0);
         return true;
     }
 
@@ -650,8 +691,8 @@ private:
         std::vector<PlanItem> plan;
 
         explicit Run(RefinerImpl & self) : s(self) {
-            plan.reserve(kLayers * 6 + 3);
-            chunks_.reserve(kLayers * 6 + 3);
+            plan.reserve(kLayers * 7 + 3);
+            chunks_.reserve(kLayers * 7 + 3);
             auto add = [&](Step st, int l, int units, int per) {
                 plan.push_back({st, l, per});
                 chunks_.push_back(static_cast<uint32_t>((units + per - 1) / per));
@@ -666,6 +707,7 @@ private:
                     add(Step::kAtt, l, kHeads, 1);
                     add(Step::kOut, l, L.o.groups, per_32);
                     add(Step::kGateUp, l, L.gate_up.groups, per_32);
+                    add(Step::kActivate, l, s.n_, 1);
                     add(Step::kDown, l, L.down.groups, per_32);
                 }
                 add(Step::kHidden, 0, 1, 1);
@@ -720,19 +762,14 @@ private:
                 case Step::kAtt:
                     break;
                 case Step::kOut:
-                    s.commit_layer_ctx(item.layer);
                     quant(s.att_.data(), kDim, s.n_);
                     break;
                 case Step::kGateUp:
                     residual();
                     normed(L.norm2);
                     break;
+                case Step::kActivate:
                 case Step::kDown:
-                    for (int i = 0; i < s.n_; ++i) {
-                        const float * g = &s.gu_[static_cast<size_t>(i) * kGateUpRows];
-                        Ops::silu_mul(g, g + kFfn, kFfn, &s.mid_[static_cast<size_t>(i) * kFfn]);
-                    }
-                    quant(s.mid_.data(), kFfn, s.n_);
                     break;
                 case Step::kHidden:
                     residual();
@@ -790,6 +827,16 @@ private:
                 case Step::kGateUp:
                     mul(L.gate_up, c, item.per, s.n_, s.gu_.data());
                     break;
+                case Step::kActivate: {
+                    // 这里各行已经独立，顺便并行写回，避免在阶段切换时串行复制。
+                    if (static_cast<int>(c) < s.persist_n_) s.persist_row(item.layer, static_cast<int>(c));
+                    const float * g = &s.gu_[static_cast<size_t>(c) * kGateUpRows];
+                    alignas(64) float mid[kFfn];
+                    Ops::silu_mul(g, g + kFfn, kFfn, mid);
+                    constexpr int blocks = kFfn / nn::kBlock;
+                    s.k_.quantize(mid, blocks, &s.q_[c * kFfn], &s.qd_[c * blocks]);
+                    break;
+                }
                 case Step::kDown:
                     mul(L.down, c, item.per, s.n_, s.y_.data());
                     break;
@@ -886,8 +933,7 @@ private:
                 scale *= decay_slot(d_layer, j, h);
             }
             if (!zero_) {
-                Ops::readout(r, S, k, -eta * scale);
-                Ops::readout(o, S, q, decay * scale);
+                Ops::readout_pair(r, o, S, k, q, -eta * scale, decay * scale);
             }
             Ops::axpy(o, r, Ops::dot(q, k, kHead), kHead);
             Ops::rms_norm(o, L.out_norm, kHead, kEps, o);
@@ -902,7 +948,7 @@ private:
     std::shared_ptr<RefinerWeights> w_;
 
     int start_ = 0;
-    int ctx_n_ = 0;
+    int persist_n_ = 0;  // 上文行，加上 CPU 会暂存的候选行
     int n_ = 0;
     int hist_ = 0;
     int tail_ = 0;
@@ -915,9 +961,9 @@ private:
 
     std::vector<int> ids_, par_, row_, need_;
     std::vector<Edge> edges_;
-    std::vector<ChildEntry> child_;
+    RefinerPrefixCache cache_;
     std::vector<uint8_t> q_;
-    Floats x_, h_, pr_, att_, y_, gu_, mid_, qd_, lb_, qq_;
+    Floats x_, h_, pr_, att_, y_, gu_, qd_, lb_, qq_;
     Floats tmp_k_, tmp_r_, tmp_decay_;
     Floats k_mem_, r_mem_, pre_mem_, decay_mem_, hidden_, S_, logits_, peaks_;
     std::vector<double> lses_;

@@ -95,22 +95,26 @@ struct Avx2Ops {
             _mm256_storeu_ps(y + i, _mm256_mul_ps(_mm256_loadu_ps(y + i), silu(_mm256_loadu_ps(g + i))));
     }
 
-    SUZU_AVX2 static inline void readout(float * y, const float * S, const float * x, float a) {
+    SUZU_AVX2 static inline void readout_pair(float * r, float * o, const float * S,
+                                               const float * k, const float * q, float a, float b) {
         for (int c = 0; c < kHeadDim; c += 32) {
-            V o0 = _mm256_loadu_ps(y + c), o1 = _mm256_loadu_ps(y + c + 8);
-            V o2 = _mm256_loadu_ps(y + c + 16), o3 = _mm256_loadu_ps(y + c + 24);
-            for (int d = 0; d < kHeadDim; ++d) {
-                const V g = _mm256_set1_ps(a * x[d]);
-                const float * s = S + static_cast<size_t>(d) * kHeadDim + c;
-                o0 = _mm256_fmadd_ps(_mm256_loadu_ps(s), g, o0);
-                o1 = _mm256_fmadd_ps(_mm256_loadu_ps(s + 8), g, o1);
-                o2 = _mm256_fmadd_ps(_mm256_loadu_ps(s + 16), g, o2);
-                o3 = _mm256_fmadd_ps(_mm256_loadu_ps(s + 24), g, o3);
+            V u[4], v[4];
+            for (int j = 0; j < 4; ++j) {
+                u[j] = _mm256_loadu_ps(r + c + 8 * j);
+                v[j] = _mm256_loadu_ps(o + c + 8 * j);
             }
-            _mm256_storeu_ps(y + c, o0);
-            _mm256_storeu_ps(y + c + 8, o1);
-            _mm256_storeu_ps(y + c + 16, o2);
-            _mm256_storeu_ps(y + c + 24, o3);
+            for (int d = 0; d < kHeadDim; ++d) {
+                const V x = _mm256_set1_ps(a * k[d]), y = _mm256_set1_ps(b * q[d]);
+                for (int j = 0; j < 4; ++j) {
+                    const V w = _mm256_loadu_ps(S + d * kHeadDim + c + 8 * j);
+                    u[j] = _mm256_fmadd_ps(w, x, u[j]);
+                    v[j] = _mm256_fmadd_ps(w, y, v[j]);
+                }
+            }
+            for (int j = 0; j < 4; ++j) {
+                _mm256_storeu_ps(r + c + 8 * j, u[j]);
+                _mm256_storeu_ps(o + c + 8 * j, v[j]);
+            }
         }
     }
 

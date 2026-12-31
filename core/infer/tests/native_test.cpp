@@ -58,7 +58,7 @@ void test_kernels(const nn::Kernels & k) {
     const nn::Kernels & ref = nn::kScalarKernels;
     const std::string tag = std::string(k.name) + ": ";
     bool mat = true, quant = true;
-    for (int blocks : {1, 24, 96}) {
+    for (int blocks : {1, 24, 64, 96}) {
         const int n = blocks * nn::kBlock, out_rows = 16;
         auto w = random_q8((size_t)blocks * out_rows);
         for (int j = 0; j < nn::kBlock; j++) w[0].q[j] = j % 2 ? 127 : -127;   // 边界值
@@ -561,6 +561,8 @@ int main(int argc, char ** argv) {
     fs::create_directories(dir);
     const auto & k = nn::best_kernels();
     std::printf("kernels: %s\n", k.name);
+    if (const char * requested = std::getenv("SUZU_KERNEL"); requested && std::strcmp(requested, "i8mm") == 0)
+        check(std::strcmp(k.name, requested) == 0, "i8mm 内核已启用");
     test_kernels(k);
     const std::string uer = make_model(false), pleroma = make_model(true);
     write(dir / "uer.gguf", uer);

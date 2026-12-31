@@ -305,7 +305,8 @@ private:
         }
         std::sort(files.begin(), files.end(), [](const Entry & a, const Entry & b) { return a.time < b.time; });
         for (auto & f : files) {
-            if (total <= 256 * 1024 * 1024) break;
+            // 两个主模型加精排模型的重排文件可达约 270 MiB，避免重启时反复挤掉同组权重。
+            if (total <= 320 * 1024 * 1024) break;
             if (fs::remove(f.path, ec)) total -= f.size;
         }
     }

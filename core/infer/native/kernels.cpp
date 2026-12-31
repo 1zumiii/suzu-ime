@@ -14,7 +14,7 @@ const Kernels & best_kernels() {
     static const Kernels * const best = [] {
         if (const char * env = std::getenv("SUZU_KERNEL"))
             if (const Kernels * k = find_kernels(env)) return k;
-        for (const char * n : {"avx512vnni", "avxvnni", "avx2", "neon"})
+        for (const char * n : {"avx512vnni", "avxvnni", "avx2", "i8mm", "neon"})
             if (const Kernels * k = find_kernels(n)) return k;
         return &kScalarKernels;
     }();

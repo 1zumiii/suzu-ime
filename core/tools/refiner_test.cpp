@@ -407,6 +407,76 @@ void test_refiner_engine(const fs::path & scratch) {
         words.push_back(std::move(w));
     }
 
+    {
+        // 已有上文，8 × 12 个非末字加根节点，输出层恰好需要 97 行。
+        std::vector<std::vector<int>> full;
+        for (int i = 0; i < 8; ++i) full.emplace_back(13, 10 + i);
+        std::vector<double> got, expected;
+        check(a->score({Refiner::kStart}, {}, nullptr) && a->score({}, full, &got) &&
+              got.size() == 8 && std::all_of(got.begin(), got.end(), [](double x) {
+                  return std::isfinite(x) && x < 0 && x > -1e9;
+              }), "full prefix batch plus root");
+        const std::vector<std::vector<int>> mixed{{10, 11}, {17, 22}, {43}, {66, 17, 43}, {17, 22}};
+        check(b->score({Refiner::kStart}, mixed, &expected) && a->score({}, mixed, &got) &&
+              got == expected, "evicted, cached, shared and fresh prefixes");
+        const std::vector<std::vector<int>> changed{{10, 33}, {17, 44}, {66, 17, 55}, {99}};
+        std::atomic<uint64_t> beats{0};
+        a->set_abort(nullptr, &beats);
+        b->clear();
+        check(b->score({Refiner::kStart}, changed, &expected) && a->score({}, changed, &got) &&
+              beats == 1 && got == expected, "only last tokens changed: no forward pass");
+        a->set_abort(nullptr, nullptr);
+        b->clear();
+        check(a->score({18}, changed, &got) && b->score({Refiner::kStart, 18}, changed, &expected) &&
+              got == expected, "append invalidates prefix scores");
+        b->clear();
+        check(a->rewind(1) && a->score({}, changed, &got) && b->score({Refiner::kStart}, changed, &expected) &&
+              got == expected, "rewind invalidates prefix scores");
+        a->clear();
+        b->clear();
+    }
+
+    {
+        using Words = std::vector<std::vector<int>>;
+        const Words first{{5, 8, 19}, {5, 9, 20}, {7, 11, 22}};
+        const Words more{{5, 9, 31, 32}, {7, 11, 33, 34}, {5, 8, 42, 43}};
+        const Words probe{{7, 12, 21}, {8, 11}, {5, 9, 20}};
+        std::vector<double> got, expected;
+        const std::vector<int> seed{Refiner::kStart, 4, 6};
+        check(a->score(seed, first, &got) && a->score({}, more, &got) &&
+              b->score(seed, more, &expected) && got == expected &&
+              a->size() == 3 && a->undoable() == 3, "extend multiple branches without committing them");
+        std::atomic<uint64_t> beats{0};
+        a->set_abort(nullptr, &beats);
+        check(a->score({5, 9, 31}, {}, nullptr) && beats == 1 &&
+              a->size() == 6 && a->undoable() == 6, "commit non-contiguous cached path without decoding");
+        a->set_abort(nullptr, nullptr);
+        b->clear();
+        check(a->score({}, probe, &got) && b->score({Refiner::kStart, 4, 6, 5, 9, 31}, probe, &expected) &&
+              got == expected, "committed path matches fresh context");
+        b->clear();
+        check(a->rewind(3) && a->score({}, first, &got) && b->score(seed, first, &expected) &&
+              got == expected, "undo after branch commit");
+        b->clear();
+        check(a->score({7, 11, 29}, more, &got) &&
+              b->score({Refiner::kStart, 4, 6, 7, 11, 29}, more, &expected) &&
+              got == expected, "commit partial branch and score in one call");
+        a->clear();
+        b->clear();
+        const std::vector<int> near_full(63, 7);
+        check(a->score(near_full, first, &got) && a->score({5, 8}, probe, &got) &&
+              b->score(near_full, {}, nullptr) && b->score({5, 8}, probe, &expected) &&
+              got == expected && a->undoable() == b->undoable(), "fold before accepting a long path");
+        Words big(2, std::vector<int>(97, 5));
+        big[1][0] = 7;
+        b->clear();
+        check(a->score({}, big, &got) && b->score(near_full, {}, nullptr) &&
+              b->score({5, 8}, {}, nullptr) && b->score({}, big, &expected) &&
+              got == expected && got[0] > -1e9 && got[1] > -1e9, "full batches after smaller cached requests");
+        a->clear();
+        b->clear();
+    }
+
     // 1. 整段读入 vs 逐字读入
     std::vector<double> ref_scores, step_scores;
     check(a->score(ctx, words, &ref_scores) && ref_scores.size() == words.size(), "chunked score");
@@ -558,8 +628,10 @@ void test_x86_ops() {
         ok[4] = ok[4] && same(y1, y2);
         auto m1 = rnd(64 * 64), m2 = m1;
         y1 = b; y2 = b;
-        S::readout(y1.data(), m1.data(), a.data(), 0.7f); A::readout(y2.data(), m1.data(), a.data(), 0.7f);
-        ok[5] = ok[5] && same(y1, y2);
+        auto r1 = a, r2 = a;
+        S::readout_pair(r1.data(), y1.data(), m1.data(), b.data(), a.data(), -0.3f, 0.7f);
+        A::readout_pair(r2.data(), y2.data(), m1.data(), b.data(), a.data(), -0.3f, 0.7f);
+        ok[5] = ok[5] && same(y1, y2) && same(r1, r2);
         S::fold_rank1(m1.data(), a.data(), b.data(), 0.93f); A::fold_rank1(m2.data(), a.data(), b.data(), 0.93f);
         ok[6] = ok[6] && same(m1, m2);
         const auto z = rnd(8), g1 = rnd(8 * 256), g2 = rnd(16 * 256);

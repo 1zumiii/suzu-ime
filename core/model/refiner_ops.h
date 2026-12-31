@@ -86,6 +86,12 @@ inline float sigmoid_scalar(float x) {
 }
 
 struct ScalarOps {
+    static inline void readout_pair(float * r, float * o, const float * S, const float * k,
+                                    const float * q, float a, float b) {
+        readout(r, S, k, a);
+        readout(o, S, q, b);
+    }
+
     static inline float dot(const float * a, const float * b, int n) {
         float s[4][4] = {};
         int i = 0;
@@ -175,6 +181,30 @@ struct ScalarOps {
 
 #if SUZU_REFINER_HAS_NEON
 struct NeonOps {
+    // 两个向量共用同一行权重，保留每个输出原来的 FMA 顺序。
+    static inline void readout_pair(float * r, float * o, const float * S, const float * k,
+                                    const float * q, float a, float b) {
+        for (int c = 0; c < kHeadDim; c += 16) {
+            float32x4_t u[4], v[4];
+            for (int j = 0; j < 4; ++j) {
+                u[j] = vld1q_f32(r + c + 4 * j);
+                v[j] = vld1q_f32(o + c + 4 * j);
+            }
+            for (int d = 0; d < kHeadDim; ++d) {
+                const float x = a * k[d], y = b * q[d];
+                for (int j = 0; j < 4; ++j) {
+                    const auto w = vld1q_f32(S + d * kHeadDim + c + 4 * j);
+                    u[j] = vfmaq_n_f32(u[j], w, x);
+                    v[j] = vfmaq_n_f32(v[j], w, y);
+                }
+            }
+            for (int j = 0; j < 4; ++j) {
+                vst1q_f32(r + c + 4 * j, u[j]);
+                vst1q_f32(o + c + 4 * j, v[j]);
+            }
+        }
+    }
+
     static inline float32x4_t vexp4(float32x4_t x) {
         x = vminq_f32(vmaxq_f32(x, vdupq_n_f32(-87.0f)), vdupq_n_f32(88.0f));
         const float32x4_t r = vdupq_n_f32(0x1.8p23f);
@@ -237,25 +267,6 @@ struct NeonOps {
 
     static inline void mul_silu_inplace(float * y, const float * g, int n) {
         for (int i = 0; i < n; i += 4) vst1q_f32(y + i, vmulq_f32(vld1q_f32(y + i), vsilu(vld1q_f32(g + i))));
-    }
-
-    static inline void readout(float * y, const float * S, const float * x, float a) {
-        for (int c = 0; c < kHeadDim; c += 16) {
-            float32x4_t o0 = vld1q_f32(y + c), o1 = vld1q_f32(y + c + 4);
-            float32x4_t o2 = vld1q_f32(y + c + 8), o3 = vld1q_f32(y + c + 12);
-            for (int d = 0; d < kHeadDim; ++d) {
-                const float g = a * x[d];
-                const float * s = S + static_cast<size_t>(d) * kHeadDim + c;
-                o0 = vfmaq_n_f32(o0, vld1q_f32(s), g);
-                o1 = vfmaq_n_f32(o1, vld1q_f32(s + 4), g);
-                o2 = vfmaq_n_f32(o2, vld1q_f32(s + 8), g);
-                o3 = vfmaq_n_f32(o3, vld1q_f32(s + 12), g);
-            }
-            vst1q_f32(y + c, o0);
-            vst1q_f32(y + c + 4, o1);
-            vst1q_f32(y + c + 8, o2);
-            vst1q_f32(y + c + 12, o3);
-        }
     }
 
     static inline void fold_rank1(float * S, const float * k, const float * r, float decay) {

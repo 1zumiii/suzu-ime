@@ -49,7 +49,7 @@ struct Kernels {
     void (*normalizer)(const float * x, int n, float * peak, double * lse);
 };
 
-// 当前 CPU 可用的最快内核。环境变量 SUZU_KERNEL 可指定（avx512vnni、avxvnni、avx2、neon、scalar），不支持时忽略
+// 当前 CPU 可用的最快内核。环境变量 SUZU_KERNEL 可指定（avx512vnni、avxvnni、avx2、i8mm、neon、scalar），不支持时忽略
 const Kernels & best_kernels();
 // 按名字取，这台机器不支持时返回空（测试用）
 const Kernels * find_kernels(const char * name);

@@ -1,4 +1,4 @@
-// arm64（DotProd）的内核。布局沿用早期八列重排，重排缓存文件通用；
+// arm64 内核。DotProd 沿用早期八列重排，I8MM 用独立的缓存布局。
 // 分块方式参考 ik_llama.cpp（MIT，cbccaf35，iqk_gemm_legacy_quants.cpp）。
 #if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
 
@@ -128,12 +128,88 @@ static void matmul(const void * group, int blocks, const uint8_t * q, const floa
     }
 }
 
+#if defined(__ANDROID__) && defined(__ARM_FEATURE_MATMUL_INT8) && !defined(SUZU_VULKAN)
+#define SUZU_NEON_I8MM 1
+// 每次取两行激活与两列权重，按 8 字节交错。缩放和累加仍按原来的 32 个元素一组。
+struct MatrixBlock { half d[8]; int8_t q[4][4][16]; };
+
+static void pack_matrix(const Q8Block * const * rows, int blocks, void * group) {
+    auto * dst = static_cast<MatrixBlock *>(group);
+    for (int b = 0; b < blocks; ++b) {
+        for (int i = 0; i < 8; ++i) {
+            dst[b].d[i] = rows[i][b].d;
+            for (int k = 0; k < 4; ++k)
+                std::memcpy(dst[b].q[k][i / 2] + 8 * (i % 2), rows[i][b].q + k * 8, 8);
+        }
+    }
+}
+
+template<int R>
+static inline void matrix_tile(const MatrixBlock * w, int blocks, const int8_t * q, const float * d,
+                               const float * bias, float * out, int stride) {
+    float32x4_t acc[R][2] = {};
+    for (int b = 0; b < blocks; ++b) {
+        int32x4_t dot[(R + 1) / 2][4] = {};
+        for (int k = 0; k < 4; k += 2) {
+            for (int r = 0; r < R; r += 2) {
+                const int8_t * p = q + (r * blocks + b) * kBlock + 8 * k;
+                const auto x = vreinterpretq_s64_s8(vld1q_s8(p));
+                const auto y = r + 1 < R ? vreinterpretq_s64_s8(vld1q_s8(p + blocks * kBlock)) : x;
+                const auto lo = vreinterpretq_s8_s64(vzip1q_s64(x, y));
+                const auto hi = vreinterpretq_s8_s64(vzip2q_s64(x, y));
+                for (int j = 0; j < 4; ++j) {
+                    dot[r / 2][j] = vmmlaq_s32(dot[r / 2][j], lo, vld1q_s8(w[b].q[k][j]));
+                    dot[r / 2][j] = vmmlaq_s32(dot[r / 2][j], hi, vld1q_s8(w[b].q[k + 1][j]));
+                }
+            }
+        }
+        const V dw = load_half(w[b].d);
+        for (int r = 0; r < R; ++r) {
+            for (int j = 0; j < 2; ++j) {
+                const auto x = vreinterpretq_s64_s32(dot[r / 2][2 * j]);
+                const auto y = vreinterpretq_s64_s32(dot[r / 2][2 * j + 1]);
+                const auto v = vreinterpretq_s32_s64(r % 2 ? vuzp2q_s64(x, y) : vuzp1q_s64(x, y));
+                acc[r][j] = vfmaq_f32(acc[r][j], vcvtq_f32_s32(v),
+                                      vmulq_n_f32(j ? dw.b : dw.a, d[r * blocks + b]));
+            }
+        }
+    }
+    for (int r = 0; r < R; ++r) {
+        V v = {acc[r][0], acc[r][1]};
+        store(out + r * stride, bias ? add(v, load(bias)) : v);
+    }
+}
+
+static void matrix_mul(const void * group, int blocks, const uint8_t * q, const float * d, int rows,
+                       const float * bias, float * out, int stride) {
+    const auto * w = static_cast<const MatrixBlock *>(group);
+    auto * a = reinterpret_cast<const int8_t *>(q);
+    while (rows > 0) {
+        const int n = rows < 4 ? rows : 4;
+        switch (n) {
+            case 1: matrix_tile<1>(w, blocks, a, d, bias, out, stride); break;
+            case 2: matrix_tile<2>(w, blocks, a, d, bias, out, stride); break;
+            case 3: matrix_tile<3>(w, blocks, a, d, bias, out, stride); break;
+            default: matrix_tile<4>(w, blocks, a, d, bias, out, stride); break;
+        }
+        rows -= n; a += n * blocks * kBlock; d += n * blocks; out += n * stride;
+    }
+}
+#endif
+
 }  // namespace neon
 
 const Kernels kNeonKernels = {"neon", 8, 0, sizeof(neon::Block8), neon::pack, neon::matmul, neon::quantize, neon::norm,
     neon::add_to, neon::embed, neon::gelu, neon::to_half, neon::attend, neon::diff, neon::normalizer};
 
 const Kernels * find_kernels(const char * name) {
+#ifdef SUZU_NEON_I8MM
+    // 同样大小的两种布局不能共用磁盘缓存。
+    static const Kernels matrix = {"i8mm", 8, 1 << 22, sizeof(neon::MatrixBlock),
+        neon::pack_matrix, neon::matrix_mul, neon::quantize, neon::norm,
+        neon::add_to, neon::embed, neon::gelu, neon::to_half, neon::attend, neon::diff, neon::normalizer};
+    if (!std::strcmp(name, "i8mm")) return &matrix;
+#endif
     if (!std::strcmp(name, "neon")) return &kNeonKernels;
     return std::strcmp(name, "scalar") ? nullptr : &kScalarKernels;
 }
