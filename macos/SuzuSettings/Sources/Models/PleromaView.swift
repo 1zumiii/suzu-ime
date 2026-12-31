@@ -368,7 +368,15 @@ final class PleromaStore: ObservableObject {
               let body = String(data: data, encoding: .utf8) else { return }
         guard perform({
             suzu_pleroma_write_json_ex(userDataDir.path, catalogPath, modelsPath, body, &$0)
-        }) else { return }
+        }) else {
+            // 模型文件可能在设置开着时被移走：重读一遍。只是缺 Ennoia 就先按两个模型保存，页面改成提示下载
+            refresh()
+            if changes["refine"] as? Bool == true, refiner?.available != true {
+                error = nil
+                write(changes.merging(["refine": false]) { $1 })
+            }
+            return
+        }
         SettingsBridge.notifySettingsChanged()
         refreshStatus(full: true)
     }

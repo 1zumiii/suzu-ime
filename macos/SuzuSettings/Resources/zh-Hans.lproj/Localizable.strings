@@ -1492,8 +1492,7 @@
 "Ennoia 按需加载" = "Ennoia 按需加载";
 "模型文件 %@" = "模型文件 %@";
 "正在下载 Ennoia" = "正在下载 Ennoia";
-"还差 Ennoia，下载后自动启用" = "还差 Ennoia，下载后自动启用";
-"在本机运行" = "在本机运行";
+"下载 Ennoia，体验 Henosis 的全部潜能" = "下载 Ennoia，体验 Henosis 的全部潜能";
 "下载（%@）" = "下载（%@）";
 
 /* InferenceModeBar.swift */

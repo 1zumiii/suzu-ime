@@ -110,7 +110,13 @@ struct ContinuumInferenceCard: View {
                 ennoiaFooter
             }
         }
+        // 缺 Ennoia 时内容虚化垫在蒙版下面，不能操作
+        .blur(radius: needsEnnoia ? 2.5 : 0)
+        .opacity(needsEnnoia ? 0.32 : 1)
+        .disabled(needsEnnoia)
+        .accessibilityHidden(needsEnnoia)
         .padding(20)
+        .overlay { if needsEnnoia { ennoiaMask } }
         .background(
             RoundedRectangle(cornerRadius: 16)
                 .fill(HenosisPalette.cardBackground(tier: tier, scheme: scheme))
@@ -499,82 +505,94 @@ struct ContinuumInferenceCard: View {
         ByteCountFormatter.string(fromByteCount: pleroma.refiner?.size ?? 0, countStyle: .file)
     }
 
-    @ViewBuilder
     private var ennoiaFooter: some View {
-        switch ennoia {
-        case .ready, .waiting:
-            HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(HenosisPalette.gold.opacity(ennoia == .ready ? 1 : 0.4))
-                        .frame(width: 6, height: 6)
-                    Text(ennoia == .ready ? "Ennoia 已就绪" : "Ennoia 按需加载")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(goldText)
-                        .fixedSize()
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule()
-                        .fill(HenosisPalette.gold.opacity(scheme == .dark ? 0.14 : 0.16))
-                        .overlay(Capsule().strokeBorder(HenosisPalette.gold.opacity(0.30), lineWidth: 0.75))
-                )
-
-                Spacer(minLength: 8)
-
-                Text("模型文件 \(ennoiaSize)")
-                    .font(.system(size: 11.5))
-                    .monospacedDigit()
-                    .foregroundStyle(.tertiary)
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(HenosisPalette.gold.opacity(ennoia == .ready ? 1 : 0.4))
+                    .frame(width: 6, height: 6)
+                Text(ennoia == .ready ? "Ennoia 已就绪" : "Ennoia 按需加载")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(goldText)
                     .fixedSize()
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(
+                Capsule()
+                    .fill(HenosisPalette.gold.opacity(scheme == .dark ? 0.14 : 0.16))
+                    .overlay(Capsule().strokeBorder(HenosisPalette.gold.opacity(0.30), lineWidth: 0.75))
+            )
 
-        case .downloading(let progress):
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    Text("正在下载 Ennoia")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(goldText)
-                    Spacer()
-                    Text("\(Int((progress * 100).rounded()))% · \(ennoiaSize)")
-                        .font(.system(size: 11.5))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Button("停止") { store.cancel() }
-                        .controlSize(.small)
-                        .disabled(!store.canCancel)
-                }
-                HenosisFlowBar(progress: progress, height: 6)
-            }
+            Spacer(minLength: 8)
 
-        case .missing:
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("还差 Ennoia，下载后自动启用")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(goldText)
-                    Text("在本机运行")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                Button(action: downloadEnnoia) {
-                    Text("下载（\(ennoiaSize)）")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.06, green: 0.08, blue: 0.14))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(
-                            LinearGradient(colors: [HenosisPalette.purple, HenosisPalette.gold],
-                                           startPoint: .leading, endPoint: .trailing),
-                            in: RoundedRectangle(cornerRadius: 8)
-                        )
-                }
-                .buttonStyle(.plain)
-                .disabled(pleroma.refiner?.canDownload != true)
-            }
+            Text("模型文件 \(ennoiaSize)")
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
+                .fixedSize()
         }
+    }
+
+    /// Ennoia 没下载或正在下载：卡片盖上蒙版，只留下载这一件事
+    private var needsEnnoia: Bool {
+        guard isHenosis else { return false }
+        switch ennoia {
+        case .missing, .downloading: return true
+        case .ready, .waiting: return false
+        }
+    }
+
+    private var ennoiaMask: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 16)
+                .fill(scheme == .dark ? Color.black.opacity(0.34) : Color.white.opacity(0.52))
+            VStack(spacing: 14) {
+                TierGlyph(tier: .henosis, color: goldText, size: 28)
+                if case .downloading(let progress) = ennoia {
+                    Text("正在下载 Ennoia")
+                        .font(.system(size: 16, weight: .semibold))
+                    HenosisFlowBar(progress: progress, height: 6)
+                        .frame(width: 300)
+                    HStack(spacing: 12) {
+                        Text("\(Int((progress * 100).rounded()))%")
+                            .font(.callout)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Button("停止") { store.cancel() }
+                            .controlSize(.small)
+                            .disabled(!store.canCancel)
+                    }
+                } else {
+                    Text("下载 Ennoia，体验 Henosis 的全部潜能")
+                        .font(.system(size: 16, weight: .semibold))
+                    Button(action: downloadEnnoia) {
+                        Text("下载（\(downloadSize)）")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.06, green: 0.08, blue: 0.14))
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 8)
+                            .background(
+                                LinearGradient(colors: [HenosisPalette.purple, HenosisPalette.gold],
+                                               startPoint: .leading, endPoint: .trailing),
+                                in: Capsule()
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(pleroma.refiner?.canDownload != true || store.isBusy)
+                }
+            }
+            .multilineTextAlignment(.center)
+            .padding(20)
+        }
+    }
+
+    /// 组合里别的模型也没下载时，一起算上
+    private var downloadSize: String {
+        let models = pleroma.combination.map { pleroma.downloadList(for: $0, henosis: true) } ?? []
+        let bytes = models.reduce(0) { $0 + $1.size + $1.vocab_size }
+        return bytes > 0 ? ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) : ennoiaSize
     }
 
     private func shortCatalogTitle(_ title: String) -> String {

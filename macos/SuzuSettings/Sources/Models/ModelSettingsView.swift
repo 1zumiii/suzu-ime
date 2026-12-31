@@ -170,7 +170,8 @@ struct ModelSettingsView: View {
 
     private var ennoia: EnnoiaAvailability {
         guard let refiner = pleroma.refiner else { return .missing }
-        if store.progressTitle(for: "pleroma/\(refiner.id)") != nil { return .downloading(store.progress) }
+        if !refiner.available, store.progressTitle(for: "pleroma/\(refiner.id)") != nil
+            || store.progressTitle(for: ModelStore.combinationTarget) != nil { return .downloading(store.progress) }
         guard refiner.available else { return .missing }
         return pleroma.refine && pleroma.statusOK ? .ready : .waiting
     }
@@ -183,6 +184,14 @@ struct ModelSettingsView: View {
 
     private func downloadEnnoia() {
         guard let refiner = pleroma.refiner, refiner.canDownload, !store.isBusy else { return }
+        // 组合里别的模型也没下载时一起下载，下载完启用整个组合
+        if let combination = pleroma.combination {
+            let models = pleroma.downloadList(for: combination)
+            if models.contains(where: { $0.id != refiner.id }) {
+                store.downloadForCombination(models, in: pleroma, use: combination)
+                return
+            }
+        }
         store.download(refiner, in: pleroma)
     }
 
