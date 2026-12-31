@@ -872,6 +872,8 @@
     <string name="suzu_ennoia_ready">Ennoia 已就緒</string>
     <string name="suzu_ennoia_idle">Ennoia 按需載入</string>
     <string name="suzu_ennoia_missing">Ennoia 還沒下載</string>
+    <string name="suzu_ennoia_invite">下載 Ennoia，體驗 Henosis 的全部潛能</string>
+    <string name="suzu_ennoia_download">下載（%1$s）</string>
     <string name="suzu_feature_intro_title">新功能：匯流</string>
     <string name="suzu_feature_intro_message">在雙模型協同的基礎上，借助 Ennoia 聯繫前文，同音詞選得更準。模型在本機執行，用到時再下載。</string>
     <string name="suzu_pleroma_custom">自訂組合</string>

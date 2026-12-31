@@ -882,6 +882,8 @@
     <string name="suzu_ennoia_ready">Ennoia ready</string>
     <string name="suzu_ennoia_idle">Ennoia loads on demand</string>
     <string name="suzu_ennoia_missing">Ennoia not downloaded</string>
+    <string name="suzu_ennoia_invite">Download Ennoia to unlock the full potential of Henosis</string>
+    <string name="suzu_ennoia_download">Download (%1$s)</string>
     <string name="suzu_feature_intro_title">New: Henosis</string>
     <string name="suzu_feature_intro_message">Builds on two models, with Ennoia using what you typed before to pick the right words. Models run on this device and are downloaded when needed.</string>
     <string name="suzu_pleroma_custom">Custom combination</string>

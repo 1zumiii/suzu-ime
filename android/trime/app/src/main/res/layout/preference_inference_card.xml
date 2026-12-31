@@ -153,4 +153,47 @@
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
+    <!-- 缺 Ennoia 时盖在卡片上，只留下载 -->
+    <LinearLayout
+        android:id="@+id/inference_card_mask"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="24dp"
+        android:visibility="gone">
+        <ImageView
+            android:id="@+id/inference_card_mask_icon"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:importantForAccessibility="no" />
+        <TextView
+            android:id="@+id/inference_card_mask_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center"
+            android:textAppearance="?attr/textAppearanceTitleMedium"
+            android:textColor="@color/pleroma_onSurface" />
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/inference_card_mask_progress"
+            android:layout_width="220dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:max="100" />
+        <TextView
+            android:id="@+id/inference_card_mask_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minHeight="44dp"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:textAppearance="?attr/textAppearanceTitleSmall" />
+    </LinearLayout>
 </FrameLayout>

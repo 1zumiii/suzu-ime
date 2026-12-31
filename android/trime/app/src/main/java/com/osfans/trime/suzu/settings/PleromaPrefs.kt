@@ -163,11 +163,17 @@ class PleromaPrefs(
 
     fun renderDownloads() {
         val download = PleromaDownloads.state.value
+        // 汇流缺 Ennoia：卡片盖上蒙版，下载和进度都在上面，不再另外显示一行
+        val masked = tier == InferenceTier.HENOSIS && refiner?.available == false
+        card?.apply {
+            mask = if (masked) maskOf(download) else null
+            update()
+        }
         applyRow?.apply {
             val combining = download?.takeIf { it.id == PleromaDownloads.COMBINATION }
             val missing = missingOf(current())
-            // 已启用时换成要下载的组合，也在这里显示进度。汇流还差 Ennoia 时也从这里下载
-            isVisible = combining != null || (missing.isNotEmpty() && (!applied || viewHenosis))
+            // 已启用时换成要下载的组合，也在这里显示进度
+            isVisible = !masked && (combining != null || (!applied && missing.isNotEmpty()))
             percent = combining?.percent
             summary = if (combining != null) {
                 ctx.getString(R.string.suzu_pleroma_download_tap_stop, combining.percent)
@@ -175,6 +181,17 @@ class PleromaPrefs(
                 ctx.getString(R.string.suzu_pleroma_needs, missing.joinToString("、") { it.shortTitle }, mb(missing))
             }
             isEnabled = download == null || combining?.stopping == false
+        }
+    }
+
+    private fun maskOf(download: PleromaDownloads.State?): InferenceCardPreference.Mask {
+        val p = current()
+        val missing = missingOf(p)
+        val combining = download?.takeIf { it.id == PleromaDownloads.COMBINATION }
+        val size = String.format(Locale.ROOT, "%.1f MB", missing.sumOf { it.size + it.vocab_size } / 1e6)
+        val enabled = if (download == null) missing.all { it.canDownload } else combining?.stopping == false
+        return InferenceCardPreference.Mask(size, combining?.percent, enabled) {
+            if (combining != null) PleromaDownloads.stop() else if (p != null) startDownload(p)
         }
     }
 
@@ -281,21 +298,23 @@ class PleromaPrefs(
         p ?: return
         val missing = missingOf(p)
         if (missing.isEmpty() || missing.any { !it.canDownload }) return
-        val app = ctx.applicationContext
         ctx.settingsSheet(
             icon = "download",
             title = ctx.getString(R.string.suzu_pleroma_confirm_title),
             message = ctx.getString(R.string.suzu_pleroma_confirm_message, missing.joinToString("、") { it.shortTitle }, mb(missing)),
             cancel = ctx.getString(android.R.string.cancel),
-            confirm = SheetButton(ctx.getString(R.string.suzu_download_and_use)) {
-                // 下载完成时由 PleromaActivation 决定是否写入：期间改了选择或切回单模型就不写
-                activation.downloadAndUse(p) { outcome ->
-                    if (outcome is PleromaActivation.Outcome.Applied && draft == outcome.combination) draft = null
-                    report(outcome, app)
-                }
-                renderDownloads()
-            },
+            confirm = SheetButton(ctx.getString(R.string.suzu_download_and_use)) { startDownload(p) },
         ).show()
+    }
+
+    /** 下载完成时由 [PleromaActivation] 决定是否写入：期间改了选择或切回单模型就不写 */
+    private fun startDownload(p: Pair) {
+        val app = ctx.applicationContext
+        activation.downloadAndUse(p) { outcome ->
+            if (outcome is PleromaActivation.Outcome.Applied && draft == outcome.combination) draft = null
+            report(outcome, app)
+        }
+        renderDownloads()
     }
 
     fun render() {

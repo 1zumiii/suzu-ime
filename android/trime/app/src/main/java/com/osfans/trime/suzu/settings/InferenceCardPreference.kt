@@ -10,7 +10,10 @@ import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.view.children
 import androidx.core.view.isVisible
 import androidx.preference.Preference
 import androidx.preference.PreferenceViewHolder
@@ -33,6 +36,9 @@ class InferenceCardPreference(
     /** Ennoia 的状态和文件大小；[active] 表示已经加载 */
     class Ennoia(val state: CharSequence, val size: CharSequence, val active: Boolean)
 
+    /** 缺 Ennoia 时盖住卡片的蒙版；[percent] 不为空表示正在下载，按钮变成停止 */
+    class Mask(val size: CharSequence, val percent: Int?, val enabled: Boolean, val onClick: () -> Unit)
+
     var name: CharSequence = ""
 
     /** 需要用户留意的状态（下载中、失败、缺模型），有就代替模式说明 */
@@ -41,6 +47,7 @@ class InferenceCardPreference(
     var percent: Int? = null
     var weights: Weights? = null
     var ennoia: Ennoia? = null
+    var mask: Mask? = null
 
     init {
         layoutResource = R.layout.preference_inference_card
@@ -132,6 +139,47 @@ class InferenceCardPreference(
                 setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null)
             }
             text(R.id.inference_card_ennoia_size).text = e.size
+        }
+        bindMask(holder, radius, density)
+    }
+
+    private fun bindMask(holder: PreferenceViewHolder, radius: Float, density: Float) {
+        val ctx = holder.itemView.context
+        val m = mask
+        // 下面的内容压暗，读屏时跳过
+        (holder.findViewById(R.id.inference_card) as ViewGroup).apply {
+            children.forEach { it.alpha = if (m == null) 1f else 0.28f }
+            importantForAccessibility =
+                if (m == null) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        val cover = holder.findViewById(R.id.inference_card_mask)
+        cover.isVisible = m != null
+        m ?: return
+        cover.background = GradientDrawable().apply {
+            setColor(0x8C14121C.toInt())
+            cornerRadius = radius
+        }
+        (holder.findViewById(R.id.inference_card_mask_icon) as ImageView)
+            .setImageDrawable(RingsIconDrawable(InferenceTier.GOLD, (32 * density).toInt()))
+        (holder.findViewById(R.id.inference_card_mask_text) as TextView).text =
+            if (m.percent == null) ctx.getString(R.string.suzu_ennoia_invite)
+            else ctx.getString(R.string.suzu_pleroma_download_progress, m.percent)
+        (holder.findViewById(R.id.inference_card_mask_progress) as LinearProgressIndicator).apply {
+            isVisible = m.percent != null
+            setIndicatorColor(InferenceTier.GOLD)
+            progress = m.percent ?: 0
+        }
+        (holder.findViewById(R.id.inference_card_mask_button) as TextView).apply {
+            val downloading = m.percent != null
+            text = if (downloading) ctx.getString(R.string.suzu_pleroma_stop_download) else ctx.getString(R.string.suzu_ennoia_download, m.size)
+            setTextColor(if (downloading) InferenceTier.GOLD else 0xFF1D1730.toInt())
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                if (downloading) intArrayOf(0x1FFFFFFF, 0x1FFFFFFF) else intArrayOf(0xFF9B7BF7.toInt(), 0xFFE6B96A.toInt()),
+            ).apply { cornerRadius = 100 * density }
+            isEnabled = m.enabled
+            alpha = if (m.enabled) 1f else 0.5f
+            setOnClickListener { m.onClick() }
         }
     }
 
