@@ -19,6 +19,8 @@
 #include <suzu/win/transport/pipe_client.h>
 #include <suzu/win/transport/pipe_endpoint.h>
 
+#include <suzu/win/skin/skin_codec.h>
+
 #include "suzu/appearance/appearance.h"
 
 namespace {
@@ -346,6 +348,9 @@ thread_local suzu::win::tip::CandidateRenderer* g_tl_preview_renderer = nullptr;
 thread_local std::vector<SuzuControlPreviewRegion> g_tl_preview_regions;
 thread_local int32_t g_tl_preview_highlighted = 0;  // 画布上示例选中的是第几个
 thread_local std::vector<SuzuControlScenePart> g_tl_preview_parts;
+thread_local int32_t g_tl_preview_play = -1;             // 下一张预览当作发生了这件事
+thread_local suzu::render::SceneStates::Hold g_tl_preview_hold{};
+thread_local float g_tl_preview_pager_gap = 0.0f;
 
 const std::shared_ptr<suzu::win::tip::CandidateSkin::Cache>& PreviewCache() {
   static const auto cache = std::make_shared<suzu::win::tip::CandidateSkin::Cache>();
@@ -376,11 +381,67 @@ int32_t suzu_win_control_preview_scene_parts(SuzuControlScenePart* out_parts, in
 
 void suzu_win_control_set_preview_highlighted(int32_t index) { g_tl_preview_highlighted = std::max(0, index); }
 
+void suzu_win_control_preview_play(int32_t event) { g_tl_preview_play = event; }
+
+void suzu_win_control_preview_hold_state(int32_t part_kind, int32_t part_index, int32_t state) {
+  g_tl_preview_hold = {part_kind, part_index, state};
+}
+
+float suzu_win_control_preview_pager_gap(void) { return g_tl_preview_pager_gap; }
+
 void suzu_win_control_set_scene_draft(const char* id_utf8, const char* json_utf8) {
   try {
     const bool on = id_utf8 != nullptr && id_utf8[0] != '\0' && json_utf8 != nullptr;
     PreviewCache()->scenes.SetDraft(on ? id_utf8 : "", on ? json_utf8 : "");
   } catch (...) {
+  }
+}
+
+int32_t suzu_win_control_read_sprite(const char* path_utf8, int32_t max_width, int32_t max_height, int32_t max_frames,
+                                     SuzuControlSprite* out) {
+  if (path_utf8 == nullptr || max_width <= 0 || max_height <= 0 || max_frames <= 0 || out == nullptr ||
+      out->struct_size < sizeof(SuzuControlSprite)) {
+    return SUZU_CONTROL_INVALID_ARGUMENT;
+  }
+  try {
+    std::wstring path;
+    suzu::win::skin::Animation all;
+    if (!Utf8ToWide(path_utf8, path) || !suzu::win::skin::DecodeFile(path, all) || all.frames.empty() || all.width <= 0 ||
+        all.height <= 0) {
+      return SUZU_CONTROL_INVALID_ARGUMENT;
+    }
+    const size_t total = all.frames.size(), count = std::min(total, static_cast<size_t>(max_frames));
+    double seconds = 0.0;
+    for (const double d : all.delays) seconds += d;
+    suzu::win::skin::Animation picked;
+    picked.width = all.width;
+    picked.height = all.height;
+    // 帧太多时隔几帧取一帧，整段的长短不变
+    for (size_t i = 0; i < count; ++i) {
+      picked.frames.push_back(std::move(all.frames[i * total / count]));
+      picked.delays.push_back(0.1);
+    }
+    const double k = std::min({1.0, double(max_width) / picked.width, double(max_height) / picked.height});
+    if (k < 1.0) {
+      suzu::win::skin::Animation small_one;
+      if (!suzu::win::skin::Resize(picked, std::max(1, int(picked.width * k)), std::max(1, int(picked.height * k)), small_one)) {
+        return SUZU_CONTROL_INTERNAL_ERROR;
+      }
+      picked = std::move(small_one);
+    }
+    const size_t each = static_cast<size_t>(picked.width) * picked.height * 4;
+    auto* bytes = static_cast<uint8_t*>(std::malloc(each * count));
+    if (bytes == nullptr) return SUZU_CONTROL_INTERNAL_ERROR;
+    for (size_t i = 0; i < count; ++i) std::memcpy(bytes + i * each, picked.frames[i].data(), each);
+    out->width = picked.width;
+    out->height = picked.height;
+    out->frames = static_cast<int32_t>(count);
+    out->animated = total > 1 ? 1 : 0;
+    out->seconds = seconds;
+    out->rgba = bytes;
+    return SUZU_CONTROL_OK;
+  } catch (...) {
+    return SUZU_CONTROL_INTERNAL_ERROR;
   }
 }
 
@@ -496,6 +557,8 @@ int32_t RenderPreview(const char* appearance_json_utf8, const char* user_dir_utf
     }
 
     g_tl_preview_renderer->SetPreviewTime(sample != nullptr ? sample->seconds : -1.0, sample != nullptr && sample->restart != 0);
+    g_tl_preview_renderer->PlayPreview(std::exchange(g_tl_preview_play, -1));
+    g_tl_preview_renderer->HoldPreview(g_tl_preview_hold.kind, g_tl_preview_hold.source, g_tl_preview_hold.state);
     suzu::win::tip::CandidateRenderer::PreviewOutput pv{};
     if (!g_tl_preview_renderer->RenderPreview(ap, user_dir, dpi == 0 ? 96u : dpi, system_dark != 0, snap, pv) ||
         pv.pbgra.empty()) {
@@ -524,6 +587,7 @@ int32_t RenderPreview(const char* appearance_json_utf8, const char* user_dir_utf
                                     p.half_h, p.tilt, p.stroke, p.anchor.left, p.anchor.top, p.anchor.Width(),
                                     p.anchor.Height()});
     }
+    g_tl_preview_pager_gap = pv.pager_gap;
     out_result->flags = (pv.animated ? SUZU_CONTROL_PREVIEW_ANIMATED : 0u) |
                         (pv.scene_failed ? SUZU_CONTROL_PREVIEW_SCENE_FAILED : 0u) |
                         (pv.clipped ? SUZU_CONTROL_PREVIEW_CLIPPED : 0u);

@@ -57,7 +57,7 @@ public static class SceneMenu
         return items;
     }
 
-    private static async Task<string?> AskNameAsync(FrameworkElement owner, string title, string name, string confirm)
+    public static async Task<string?> AskNameAsync(FrameworkElement owner, string title, string name, string confirm)
     {
         var box = new TextBox { Header = "名称", Text = name, MaxLength = 40, MinWidth = 300 };
         ContentDialog dialog = AppDialog.CreateForm(owner, title, box, confirm);

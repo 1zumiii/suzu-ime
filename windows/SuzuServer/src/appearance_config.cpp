@@ -121,6 +121,7 @@ bool ParseAppearanceJson(const std::string& json, AppearanceConfig& cfg) {
   cfg.pager_font_size = num("pager_font_size");
   cfg.pager_font_weight = whole("pager_font_weight");
   cfg.pager_spacing = num("pager_spacing");
+  cfg.pager_gap = num("pager_gap");
   cfg.has_pager_color = color("color_pager", cfg.pager_color);
   cfg.show_ai_badge = f.Flag("show_ai_badge");
   cfg.has_ai_badge_color = color("color_ai_badge", cfg.ai_badge_color);

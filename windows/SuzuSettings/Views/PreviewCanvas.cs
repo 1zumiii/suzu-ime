@@ -169,6 +169,14 @@ public sealed class PreviewCanvas : UserControl
         QueueRender();
     }
 
+    private int _play = -1;   // 下一张图当作发生了这件事
+
+    private void PlayAction(int action)
+    {
+        _play = action;
+        QueueRender();
+    }
+
     /// <summary>画布底色：0 跟随系统，1 浅色，2 深色。</summary>
     public int BackdropIndex
     {
@@ -256,7 +264,11 @@ public sealed class PreviewCanvas : UserControl
     public void Attach(AppearanceViewModel? viewModel)
     {
         ViewModel = viewModel;
-        if (viewModel != null) viewModel.PropertyChanged += OnViewModelChanged;
+        if (viewModel != null)
+        {
+            viewModel.PropertyChanged += OnViewModelChanged;
+            viewModel.ActionPlayed += PlayAction;
+        }
         Forget();
         _image.Opacity = 0;
         SetLoadingVisible(true);
@@ -268,7 +280,11 @@ public sealed class PreviewCanvas : UserControl
     {
         Animate(false);
         SetLoadingVisible(false);
-        if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelChanged;
+        if (ViewModel != null)
+        {
+            ViewModel.PropertyChanged -= OnViewModelChanged;
+            ViewModel.ActionPlayed -= PlayAction;
+        }
         ViewModel = null;
         Forget();
         NativePreviewRenderer.SetSceneDraft(("", ""));   // 画廊里同一编号的场景要按存档画
@@ -296,7 +312,8 @@ public sealed class PreviewCanvas : UserControl
             case nameof(AppearanceViewModel.SelectedElement) or nameof(AppearanceViewModel.Structure) or nameof(AppearanceViewModel.ElementNames)
                 or nameof(AppearanceViewModel.StructureGroups) or nameof(AppearanceViewModel.GroupItems) or nameof(AppearanceViewModel.GroupIsEmpty) or nameof(AppearanceViewModel.CanReorderItems)
                 or nameof(AppearanceViewModel.SelectedGroupIndex) or nameof(AppearanceViewModel.SelectedChildIndex)
-                or nameof(AppearanceViewModel.ItemActive) or nameof(AppearanceViewModel.PagerDisabled) or nameof(AppearanceViewModel.Border) or nameof(AppearanceViewModel.ElementFields):
+                or nameof(AppearanceViewModel.ItemActive) or nameof(AppearanceViewModel.PagerDisabled) or nameof(AppearanceViewModel.Border) or nameof(AppearanceViewModel.ElementFields)
+                or nameof(AppearanceViewModel.ShownPagerGap):
             case { } name when name.StartsWith("Part", StringComparison.Ordinal):
                 return;
         }
@@ -361,7 +378,8 @@ public sealed class PreviewCanvas : UserControl
         }
         uint dpi = _askedDpi = WantedDpi;
         string json = JsonSerializer.Serialize(AppearanceFormat.ToFlat(vm.ToSettings()));
-        var request = new NativePreviewRequest(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, vm.SceneDraft, _highlighted);
+        var request = new NativePreviewRequest(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, vm.SceneDraft, _highlighted, _play, vm.StateHold);
+        _play = -1;
         byte[]? spare = _spare;
         _spare = null;
         _rendering = true;
@@ -391,6 +409,7 @@ public sealed class PreviewCanvas : UserControl
             return;
         }
 
+        vm.ShownPagerGap = frame!.PagerGap;
         bool firstFrame = _frame is null;
         _spare = _frame?.PbgraPixels;
         _frame = frame!;

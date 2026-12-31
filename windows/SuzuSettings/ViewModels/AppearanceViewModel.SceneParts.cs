@@ -6,7 +6,7 @@ using SuzuSettings.Services;
 namespace SuzuSettings.ViewModels;
 
 /// <summary>
-/// 场景里的灯光、模型、光环和光晕。自己保存的场景直接改；内置的和别人的只读，改动存成一份草稿（见 AppearanceViewModel.SceneDrafts.cs）。
+/// 场景里的灯光、模型、光环、光晕和贴图。自己保存的场景直接改；内置的和别人的只读，改动存成一份草稿（见 AppearanceViewModel.SceneDrafts.cs）。
 /// </summary>
 public sealed partial class AppearanceViewModel
 {
@@ -225,7 +225,7 @@ public sealed partial class AppearanceViewModel
     {
         nameof(PartHasLinks), nameof(PartLinkSummary), nameof(PartName), nameof(PartArc), nameof(PartHasArc), nameof(PartTrail),
         nameof(SceneMoves), nameof(HasMotionSettings), nameof(NoMotionSettings),
-        nameof(PartKind), nameof(PartShown), nameof(ElementFields), nameof(PartAnchorIndex), nameof(PartColor), nameof(PartStrength), nameof(PartHeight),
+        nameof(PartKind), nameof(PartShown), nameof(ElementFields), nameof(PartAnchor), nameof(StateHold), nameof(PartColor), nameof(PartStrength), nameof(PartHeight),
         nameof(PartSize), nameof(PartTilt), nameof(PartTurn), nameof(PartDepth), nameof(PartHasDepth), nameof(PartScaleX), nameof(PartScaleY),
         nameof(PartFixedSize), nameof(PartProportional), nameof(PartDiameter), nameof(PartLine), nameof(PartOpacity),
         nameof(PartFront), nameof(PartBack), nameof(SceneDraft),
@@ -284,13 +284,6 @@ public sealed partial class AppearanceViewModel
         {
             if (PartKind != ScenePartKind.None) SetPartShown(SelectedPart, value);
         }
-    }
-
-    /// <summary>跟随：0 候选框，1 选中候选。</summary>
-    public int PartAnchorIndex
-    {
-        get => _scene?.String(SelectedPart, "anchor", "panel") == "selected" ? 1 : 0;
-        set => SetPart(value is not (0 or 1) || value == PartAnchorIndex, (s, p) => s.SetString(p, "anchor", value == 1 ? "selected" : "panel"), shared: true);
     }
 
     public string PartColor => PartColorOf(SelectedPart);
@@ -372,7 +365,7 @@ public sealed partial class AppearanceViewModel
         }
     }
 
-    public bool PartHasDepth => PartKind is ScenePartKind.Model or ScenePartKind.Ring or ScenePartKind.Halo;
+    public bool PartHasDepth => PartKind is ScenePartKind.Model or ScenePartKind.Ring or ScenePartKind.Halo or ScenePartKind.Sprite;
 
     public bool CanMoveLayer(ScenePartId part, LayerMove to) =>
         SceneEditable && _scene != null && !_scene.AtEnd(part, to is LayerMove.Front or LayerMove.Forward);
@@ -593,7 +586,7 @@ public sealed partial class AppearanceViewModel
 
     public double PartOpacity
     {
-        get => Math.Round(PartKind == ScenePartKind.Halo ? PartNumber("opacity", 1) * 100 : 100);
+        get => Math.Round(PartKind is ScenePartKind.Halo or ScenePartKind.Sprite ? PartNumber("opacity", 1) * 100 : 100);
         set => SetPartNumber(PartOpacity, value, "opacity", 0.01);
     }
 

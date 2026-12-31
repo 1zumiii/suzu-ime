@@ -48,5 +48,8 @@ Palette BuiltinPalette(bool dark) noexcept;
 // 安装目录 share 下的文件或目录，不存在时返回空串。服务在安装根目录，设置程序在 settings 子目录。
 std::wstring FindSharedPath(const wchar_t* relative);
 IDWriteFontCollection* LoadBundledFonts(IDWriteFactory* factory);
+// 随程序带的像素字体 Fusion Pixel（OFL 许可），10 格和 12 格各一款。整个进程只解包一次，调用方释放
+bool IsPixelFamily(const std::wstring& family) noexcept;
+IDWriteFontCollection* LoadPixelFonts(IDWriteFactory* factory);
 
 }  // namespace suzu::win::tip

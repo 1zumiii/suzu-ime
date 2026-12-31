@@ -29,16 +29,28 @@ public sealed partial class AppearanceStudioPanel : UserControl
         if (viewModel != null) viewModel.PickImage = AppearanceDecorForm.PickImageAsync;
         Bindings.Update();
         Themes.Attach(viewModel);
-        if (viewModel != null) viewModel.PropertyChanged += OnViewModelChanged;
+        States.Attach(viewModel);
+        if (viewModel != null)
+        {
+            viewModel.PropertyChanged += OnViewModelChanged;
+            viewModel.StateMachineRequested += ShowStates;
+        }
         ShowSelection();
     }
 
     public void Detach()
     {
-        if (ViewModel != null) ViewModel.PropertyChanged -= OnViewModelChanged;
+        if (ViewModel != null)
+        {
+            ViewModel.PropertyChanged -= OnViewModelChanged;
+            ViewModel.StateMachineRequested -= ShowStates;
+        }
         Themes.Detach();
+        States.Detach();
         Bindings.StopTracking();
     }
+
+    private void ShowStates() => StatesTab.IsChecked = true;
 
     /// <summary>在画布上点选后，把对应的一行滚到看得见的地方。</summary>
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
@@ -88,6 +100,8 @@ public sealed partial class AppearanceStudioPanel : UserControl
         StructureView.Visibility = sender == StructureTab ? Visibility.Visible : Visibility.Collapsed;
         LibraryView.Visibility = sender == LibraryTab ? Visibility.Visible : Visibility.Collapsed;
         MotionView.Visibility = sender == MotionTab ? Visibility.Visible : Visibility.Collapsed;
+        States.Visibility = sender == StatesTab ? Visibility.Visible : Visibility.Collapsed;
+        States.IsOpen = ReferenceEquals(sender, StatesTab);
         Themes.IsOpen = ReferenceEquals(sender, LibraryTab);
     }
 
@@ -170,6 +184,20 @@ public sealed partial class AppearanceStudioPanel : UserControl
     private void AddModel_Click(object sender, RoutedEventArgs e)
     {
         if (sender is MenuFlyoutItem { Tag: string file } item) ViewModel?.AddModel(file, item.Text);
+    }
+
+    private async void ImportSprite_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm) return;
+        try
+        {
+            if (await AppearanceDecorForm.PickImageAsync() is string path) await vm.ImportSpriteAsync(path);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError($"导入贴图失败：{ex}");
+            vm.ReportError("贴图没有导入", ex.Message);
+        }
     }
 
     private async void ImportModel_Click(object sender, RoutedEventArgs e)

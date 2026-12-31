@@ -590,6 +590,15 @@ static bool BuildSelecting(const DisplayList& list, const SceneTheme& theme, flo
   return true;
 }
 
+void MeasureClearance(const DisplayList& list, const SceneTheme& theme, float dpi_scale, SceneMotionState& state, SceneFrame& out) {
+  if (out.scene.pixel != nullptr) return;  // 像素装置自己记着范围
+  if (state.clearance == nullptr) state.clearance = std::make_shared<SceneClearance>();
+  const RectF &r = state.clearance->Measure(list, theme, dpi_scale), &was = out.solid;
+  if (r.left < 0.0f || r.top < 0.0f || r.right > static_cast<float>(list.canvas_w) || r.bottom > static_cast<float>(list.canvas_h)) {
+    out.solid = was.Empty() ? r : RectF{std::min(r.left, was.left), std::min(r.top, was.top), std::max(r.right, was.right), std::max(r.bottom, was.bottom)};
+  }
+}
+
 bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, float dpi_scale,
                           double elapsed_s, SceneMotionState& state, bool reduced_motion,
                           SceneFrame& out, size_t max_pixels) {
@@ -597,13 +606,7 @@ bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, floa
   const bool moving = tail > 0.0f && state.reactions.Step(list, elapsed_s, theme.transitions.speed, tail, reduced_motion, theme.HasStates() ? &theme : nullptr);
   if (!BuildSelecting(list, theme, dpi_scale, elapsed_s, state, reduced_motion, out, max_pixels, tail > 0.0f ? &state.reactions : nullptr)) return false;
   out.settling = out.settling || moving;
-  if (out.scene.pixel == nullptr) {  // 像素装置自己记着范围
-    if (state.clearance == nullptr) state.clearance = std::make_shared<SceneClearance>();
-    const RectF &r = state.clearance->Measure(list, theme, dpi_scale), &was = out.solid;
-    if (r.left < 0.0f || r.top < 0.0f || r.right > static_cast<float>(list.canvas_w) || r.bottom > static_cast<float>(list.canvas_h)) {
-      out.solid = was.Empty() ? r : RectF{std::min(r.left, was.left), std::min(r.top, was.top), std::max(r.right, was.right), std::max(r.bottom, was.bottom)};
-    }
-  }
+  MeasureClearance(list, theme, dpi_scale, state, out);
   return true;
 }
 

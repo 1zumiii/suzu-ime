@@ -7,7 +7,7 @@ namespace SuzuSettings.Services.ThemeKit;
 /// <summary>把工作间里的主题画成图，与 Mac 的 ThemePreview.swift 对应。</summary>
 public sealed class ThemePreview
 {
-    public static readonly string[] Views = { "sheet", "still", "switch", "idle", "detail" };
+    public static readonly string[] Views = { "sheet", "still", "switch", "idle", "states", "detail" };
     public static readonly string[] Words = { "方寸", "绘境", "长一点的候选", "字" };
     /// <summary>动图里用的候选。和画廊封面图统一。</summary>
     public static readonly string[] ShowWords = { "方寸", "绘境", "灯光", "材质", "动画" };
@@ -26,6 +26,9 @@ public sealed class ThemePreview
     /// <summary>有随换选转动的模型。</summary>
     private readonly bool _turns;
 
+    /// <summary>有状态机的部件和各状态的名字。</summary>
+    private readonly IReadOnlyList<(ScenePartId Part, string Name, IReadOnlyList<string> States)> _machines;
+
     public ThemePreview(ThemeDraft draft)
     {
         _draft = draft;
@@ -33,6 +36,10 @@ public sealed class ThemePreview
         _look = draft.Settings with { Layout = "horizontal", ShowComment = true, Extras = draft.Settings.Extras.With("show_model_badge", true).With("show_preedit", true) };
         _straight = draft.Scene;
         _turns = draft.Scene.Parts.Any(p => p.Kind == ScenePartKind.Model && draft.Scene.Number(p, "react", 0) != 0);
+        // 这里的候选框总是横排，只在竖排时显示的部件画不出来
+        _machines = draft.Scene.Parts.Where(p => SceneDocument.TextOf(draft.Scene.Prop(p, "when")) != "vertical")
+            .Select(p => (p, draft.Scene.NameOf(p), (IReadOnlyList<string>)((draft.Scene.Prop(p, "states") as System.Text.Json.Nodes.JsonArray)?.Select(s => SceneDocument.TextOf(s?["name"]) ?? "").ToList() ?? new List<string>())))
+            .Where(m => m.Item3.Count > 0).ToList();
         string[] bent = SceneDocument.AllSlots.Where(s => draft.Scene.GlassNumber(s, "bend") > 0).ToArray();
         _bends = bent.Length > 0;
         if (!_bends) return;
@@ -59,7 +66,7 @@ public sealed class ThemePreview
         int S(int v) => (int)(v * scale);
         var near = new Area(-S(20), -S(12), f.PanelWidth + S(20), f.PanelHeight + S(12));
         var solid = new Area(-f.Reach[0], -f.Reach[1], f.PanelWidth + f.Reach[2], f.PanelHeight + f.Reach[3]);
-        var light = new Area(Math.Max(-f.X, -S(48)), Math.Max(-f.Y, -S(40)), Math.Min(f.Width - f.X, f.PanelWidth + S(48)), Math.Min(f.Height - f.Y, f.PanelHeight + S(40)));
+        var light = new Area(Math.Max(-f.X, -S(72)), Math.Max(-f.Y, -S(48)), Math.Min(f.Width - f.X, f.PanelWidth + S(72)), Math.Min(f.Height - f.Y, f.PanelHeight + S(48)));
         return near.Union(solid).Union(light);
     }
 
@@ -117,6 +124,25 @@ public sealed class ThemePreview
             }
             else notes.Add("不操作时没有动画");
         }
+        if (view == "states")
+        {
+            if (_machines.Count == 0) notes.Add("没有部件写了 states");
+            foreach (var (part, name, states) in _machines)
+            {
+                try
+                {
+                    rows.AddRange(states.Select((state, i) =>
+                    {
+                        ThemeEngine.Hold(part, i);
+                        return One(Draw(list, 0, Begin), $"{name}：{state}");
+                    }).ToList().Chunk(2));
+                }
+                finally
+                {
+                    ThemeEngine.Hold(part, -1);
+                }
+            }
+        }
         if (view == "sheet")
         {
             rows.Add(new[] { One(Draw(new[] { "一", "二" }, 1, Begin), "只有两个单字"), One(Draw(new[] { "这是一个相当长的候选句子", "短" }, 0, Begin), "长候选") });
@@ -128,7 +154,7 @@ public sealed class ThemePreview
             Area all = Extent(f, 5);
             rows.Add(new[] { new Tile(Cut(f, all with { Right = Math.Min(all.Right, all.Left + 300 * 5) }, main), "放大 2.5 倍看细节") });
         }
-        if (rows.Count == 0) throw new ThemeFailure("只有一个候选，没有换选可看");
+        if (rows.Count == 0) throw new ThemeFailure(view == "states" ? "没有部件写了 states" : view == "idle" ? "不操作时没有动画" : "只有一个候选，没有换选可看");
         return (Arrange(rows).Fit(2000), notes);   // 模型看图有大小上限
     }
 

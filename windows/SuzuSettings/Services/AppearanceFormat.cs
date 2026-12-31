@@ -186,7 +186,7 @@ public static class AppearanceFormat
             .Where(kv => kv.Key != "version").ToDictionary(kv => kv.Key, kv => (object?)kv.Value);
 
     /// <summary>翻页箭头的四项设置，取默认值时跟随序号。</summary>
-    public static readonly IReadOnlyList<string> PagerKeys = new[] { "color_pager", "pager_font_size", "pager_font_weight", "pager_spacing" };
+    public static readonly IReadOnlyList<string> PagerKeys = new[] { "color_pager", "pager_font_size", "pager_font_weight", "pager_spacing", "pager_gap" };
 
     /// <summary>
     /// 转成外观包的 appearance.json。colors 是当前实际显示的配色（跟随系统、浅色、深色时为内置配色），

@@ -175,7 +175,7 @@ public sealed partial class AppearanceViewModel
 
     // ---------------------------------------------------------------- 效果
 
-    private static readonly string[] SurfaceEffects = { "glow", "texture", "reflect", "outline", "shadow", "glass", "lift" };
+    private static readonly string[] SurfaceEffects = { "glow", "texture", "reflect", "outline", "shadow", "scanlines", "noise", "sweep", "glass", "lift" };
 
     /// <summary>选中的底板可以有的效果。场景里的渐变是“填充”的一种，不在这里。背景的描边归在“边框”里；没有场景时只有画得出来的几种。</summary>
     private IReadOnlyList<string> BoxEffects
@@ -497,6 +497,7 @@ public sealed partial class AppearanceViewModel
             When(Act("反光需要光源。请为光环或模型启用内置光源，或开启环境反射。"), () => ReflectNeedsLight)))
         .Concat(EffectGroup("outline", OutlineFields().ToArray()).Select(f => When(f, () => SelectedElement != CanvasElement.Panel)))
         .Concat(EffectGroup("shadow", SurfaceShadow().ToArray()))
+        .Concat(PatternFields())
         .Concat(GlassFields())
         .Concat(EffectGroup("lift", Always("抬升高度", 0, 12, 0.5, "px", () => ShapeLift, v => ShapeLift = v)));
 

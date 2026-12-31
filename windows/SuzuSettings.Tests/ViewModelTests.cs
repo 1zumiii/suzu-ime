@@ -333,13 +333,15 @@ public class AppearanceViewModelTests
         await vm.PendingSave;
         Assert.Equal(label, vm.DisplayColors.Label);
         Assert.Equal("#FF8800", vm.PagerDisplayColor);
-        Assert.Equal(6, _service.SavedAppearance!.Extras.Number("pager_spacing"));
+        Assert.Equal(6, _service.SavedAppearance!.Extras.Number("pager_gap"));
 
         vm.ResetElement();
         await vm.PendingSave;
         Assert.False(vm.ElementChanged);
         Assert.Equal((label, 12.0, 600.0, 0.0), Look());
-        Assert.Equal(-1, _service.SavedAppearance!.Extras.Number("pager_spacing"));
+        Assert.Equal(-1, _service.SavedAppearance!.Extras.Number("pager_gap"));
+        vm.ShownPagerGap = 7.3;   // 没单独设时显示画布量出来的
+        Assert.Equal(7.5, Field("间距").Get());
     }
 
     [Fact]
@@ -366,7 +368,8 @@ public class AppearanceViewModelTests
 
         Assert.Equal(AppearanceViewModel.DefaultFontChoice, vm.FontChoices[0]);
         Assert.Contains("不存在的字体", vm.FontChoices);
-        Assert.Equal(4, vm.FontChoices.Count);
+        Assert.Contains("Fusion Pixel 12px Prop zh-Hans", vm.FontChoices);
+        Assert.Equal(6, vm.FontChoices.Count);   // 内置的两款像素字体总在
         Assert.Equal("不存在的字体", vm.SelectedFontChoice);
 
         vm.SelectedFontChoice = AppearanceViewModel.DefaultFontChoice;

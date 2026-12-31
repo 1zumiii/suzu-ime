@@ -20,6 +20,9 @@
 
 #include "appearance_config.h"
 #include "candidate_skin.h"
+#include "pixel_text.h"
+
+#include <suzu/render/scene_states.h>
 
 struct ID2D1Factory;
 struct ID2D1DCRenderTarget;
@@ -66,6 +69,7 @@ class CandidateRenderer {
     bool animated = false;      // 底板持续变化，或换选动画还没到位，需要按帧重画
     bool scene_failed = false;  // 选了场景主题但读不出来
     bool clipped = false;       // 四周的光影放不下，裁掉了外圈
+    float pager_gap = 0.0f;     // 两个箭头看得见的边之间的距离，96 DPI 像素
     render::Reach reach{};      // 模型等伸到候选框外多远
     std::vector<suzu::render::HitRegion> regions;  // 可点选的元素，整张图的物理像素
     std::vector<suzu::render::ScenePart> scene_parts;  // 场景里的部件，坐标同上
@@ -75,6 +79,9 @@ class CandidateRenderer {
   // 之后的预览画动画的第 seconds 秒，不看实际时间，也不管系统有没有关动画。小于 0 恢复按实际时间画。
   // restart 时忘掉上一帧的选中位置，不接着做换选动画。
   void SetPreviewTime(double seconds, bool restart);
+  // 编辑主题时用，对之后的预览起作用。见 SceneReactions::Play 和 Hold
+  void PlayPreview(int event) { preview_play_ = event; }
+  void HoldPreview(int kind, int index, int state) { preview_hold_ = {kind, index, state}; }
 
   // 设置页实时预览同源离屏渲染：直接复用同一套 DisplayList + Direct2D/DirectWrite + CandidateSkin。
   bool RenderPreview(const AppearanceConfig& ap,
@@ -117,6 +124,10 @@ class CandidateRenderer {
   void ApplySceneColors(suzu::render::Palette& palette) const;
   // 箭头按行高居中时字号越大越往下沉，抬回到与序号字号时一样高
   void LiftPager(suzu::render::Appearance& ap);
+  // 单独设了箭头间距时，从看得见的边量起，格子可以交叠
+  void SpacePager(suzu::render::Appearance& ap);
+  float pager_gap_ = 0.0f;
+  void ApplyPreviewRequests(const suzu::render::DisplayList& dl);
   bool SceneUsesOwnColors() const {
     return !(appearance_.scene_custom_colors && appearance_.theme == ThemeMode::kCustom);
   }
@@ -161,10 +172,33 @@ class CandidateRenderer {
                                        suzu::render::TextRole role,
                                        float font_size_px,
                                        int font_weight,
-                                       suzu::render::TextMetrics& out_metrics);
+                                       suzu::render::TextMetrics& out_metrics,
+                                       float shrink = 1.0f);  // 字号已经除过它，字间距照着除
   void EnsureRefLineMetrics();
-  void DrawMarker(const suzu::render::DrawCommand& cmd, float ox, float oy,
+  void DrawMarker(ID2D1RenderTarget* rt, const suzu::render::DrawCommand& cmd, float ox, float oy,
                   ID2D1SolidColorBrush* brush);
+
+  // 像素化文字，见 candidate_renderer_pixel.cpp。不用像素化、或一格不到一个像素时返回 false，照原样画
+  struct PixelBlock {
+    suzu::render::DrawOpKind kind{};
+    suzu::render::MarkerKind marker{};
+    suzu::render::TextRole role{};
+    int weight = 0;
+    float size = 0.0f, width = 0.0f;
+    suzu::render::Rgba color{};
+    std::string text;
+    bool drawn = false;
+    int x = 0, y = 0;  // 图的左上角相对指令的左上角，像素
+    pixel::Block image;
+  };
+  bool DrawBlocks(const suzu::render::DrawCommand& cmd, float ox, float oy, suzu::render::Rgba color);
+  bool MakeBlocks(const suzu::render::DrawCommand& cmd, suzu::render::Rgba color, PixelBlock& out);
+  bool EnsurePixelTarget(int w, int h);
+  void ReleasePixelTarget() noexcept;
+  const std::wstring& FamilyOf(suzu::render::TextRole role) const;
+  float GridOf(suzu::render::TextRole role);  // 像素字体自己的格数，别的字体为 0
+  // 随程序带的字体所在的集合，系统字体返回空
+  IDWriteFontCollection* BundledFor(const std::wstring& family);
 
   // 输出预乘 BGRA 到共享区，保留圆角与阴影的透明度。
   void Render();
@@ -201,11 +235,13 @@ class CandidateRenderer {
   float format_font_size_ = 0.0f;
   int format_font_weight_ = 0;
   std::wstring format_family_;
-  // 安装目录 share\fonts 里内置的字体（只给候选窗用，不装进系统）。只试加载一次。
+  // 安装目录 share\fonts 里内置的字体（只给候选窗用，不装进系统）。只试加载一次，像素字体用到才加载。
   IDWriteFontCollection* bundled_fonts_ = nullptr;
   IDWriteFontCollection* system_fonts_ = nullptr;   // 用内置字体时，表情和标记符号回到系统集合找
+  IDWriteFontCollection* pixel_fonts_ = nullptr;
   bool bundled_fonts_tried_ = false;
-  bool format_bundled_ = false;                     // format_ 用的是内置字体集合
+  bool pixel_fonts_tried_ = false;
+  IDWriteFontCollection* format_fonts_ = nullptr;   // format_ 用的内置集合，系统字体为空；不计引用
   // 候选参考行高缓存（按字号/字重/缩放/字体变化失效），防止 Emoji 把单行撑高
   IDWriteTextFormat* ref_format_ = nullptr;
   float ref_scale_ = 0.0f;
@@ -233,6 +269,7 @@ class CandidateRenderer {
   const std::shared_ptr<CandidateSkin::Cache> shared_;
   std::shared_ptr<const suzu::render::SceneTheme> scene_;         // 已按用户的调整改过
   std::shared_ptr<const suzu::render::SceneTheme> scene_source_;  // 主题文件原样
+  std::string scene_id_;
   suzu::render::SceneAdjust scene_adjust_;
   std::unique_ptr<SceneCanvas> scene_canvas_;
   suzu::render::Palette palette_{};  // 当前候选的配色，已并入场景的
@@ -249,6 +286,9 @@ class CandidateRenderer {
   CandidateSkin skin_;
   std::chrono::steady_clock::time_point anim_epoch_;
   double preview_time_ = -1.0;  // 不小于 0 时代替实际时间
+  bool preview_restart_ = false;
+  int preview_play_ = -1;
+  suzu::render::SceneStates::Hold preview_hold_{};
   bool anim_timer_ = false;
   UINT anim_ms_ = 0;        // 定时器正按场景动画的这个固定间隔走，0 为没有
   int last_scroll_px_ = -1;
@@ -264,6 +304,15 @@ class CandidateRenderer {
   // 共享渲染核心会话（复用 DisplayList 内存池）
   suzu::render::RenderSession render_session_;
   std::vector<CachedLayout> text_cache_;
+  // 画像素字的小画布，和这次排版里画过的
+  ID2D1DCRenderTarget* pixel_rt_ = nullptr;
+  HDC pixel_dc_ = nullptr;
+  HBITMAP pixel_bmp_ = nullptr;
+  HGDIOBJ pixel_old_ = nullptr;
+  void* pixel_bits_ = nullptr;
+  int pixel_w_ = 0;
+  int pixel_h_ = 0;
+  std::vector<PixelBlock> pixel_blocks_;
   // 中/英切换轻量提示框
   IDWriteTextLayout* toast_layout_ = nullptr;
   float toast_x_ = 0.0f;

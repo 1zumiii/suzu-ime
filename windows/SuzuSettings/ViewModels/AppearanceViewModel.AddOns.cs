@@ -50,6 +50,7 @@ public sealed partial class AppearanceViewModel
                 yield return Amount("bloom", () => SceneGlarePercent, v => SceneGlarePercent = v, 30);
                 yield return Amount("contact", () => SceneContact, v => SceneContact = v, 50);
                 yield return Amount("environment", () => EnvironmentStrength, v => EnvironmentStrength = v, 100);
+                yield return new("pixelate", () => ScenePixelated, on => ScenePixelated = on);
                 break;
             case CanvasElement.ScenePart:
                 if (kind is ScenePartKind.Model or ScenePartKind.Ring)
@@ -64,9 +65,11 @@ public sealed partial class AppearanceViewModel
                     yield return Amount("ring_glow", () => PartRingGlow, v => PartRingGlow = v, 6);
                     yield return new("trail", () => PartTrail, on => PartTrail = on, Can: () => PartHasArc);
                 }
+                if (kind == ScenePartKind.Sprite) yield return Amount("bloom", () => PartBloom, v => PartBloom = v, 100);
                 if (kind is ScenePartKind.Light or ScenePartKind.Halo) yield return new("breathe", () => PartPulses, on => PartPulses = on);
                 if (kind != ScenePartKind.Ring) yield return new("sway", () => PartSways, on => PartSways = on);
                 if (kind is ScenePartKind.Model or ScenePartKind.Ring) yield return new("light", () => PartGlowsItself, on => PartGlowsItself = on);
+                foreach (AddOn e in PartPropAddOns(kind)) yield return e;
                 break;
         }
     }

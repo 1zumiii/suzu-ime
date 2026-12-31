@@ -67,6 +67,9 @@ public sealed class ElementField
     /// <summary>会变的选项。</summary>
     public Func<IReadOnlyList<(string Name, string Value)>>? ChoicesNow { get; init; }
 
+    /// <summary>输入框最多几个字。</summary>
+    public int Longest { get; init; } = 40;
+
     public IReadOnlyList<ElementButton> Buttons { get; init; } = Array.Empty<ElementButton>();
     public StrokeModel? Stroke { get; init; }
 

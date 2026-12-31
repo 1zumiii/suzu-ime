@@ -67,7 +67,7 @@ public readonly record struct CanvasRegion(CanvasElement Element, double X, doub
 
     public bool Contains(double x, double y, double slop)
     {
-        if (Element != CanvasElement.ScenePart)
+        if (Element != CanvasElement.ScenePart || Part.Id.Kind == ScenePartKind.Sprite)
             return x >= X - slop && x < X + W + slop && y >= Y - slop && y < Y + H + slop;
         if (!(W > 0 && H > 0)) return false;
         // 部件都是圆或椭圆；光环只有线条附近算点中
@@ -140,7 +140,7 @@ public static class CanvasHit
             CanvasElement.Pager => r with { State = r.X == left },
             _ => r,
         }));
-        all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Model && !p.Behind));
+        all.AddRange(Parts(p => p.Id.Kind is ScenePartKind.Model or ScenePartKind.Sprite && !p.Behind));
         if (decor.Enabled && panel.Scale > 0) AddDecor(all, panel, decor);
         all.AddRange(Parts(p => p.Id.Kind == ScenePartKind.Light));
         return all;

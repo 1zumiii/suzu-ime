@@ -178,6 +178,13 @@ if ((Get-FileHash -LiteralPath $fontDst -Algorithm SHA256).Hash -ne $fontSha256)
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "fonts\LXGWNeoXiHei-LICENSE.md") -Destination (Join-Path $fontsDir "LXGWNeoXiHei-LICENSE.md") -Force
 
+# 像素字体：缝合像素 10px、12px（SIL OFL 1.1），与 Mac 用同一份文件
+$pixelFonts = Join-Path $repoRoot "macos\Shared\Resources\Fonts"
+foreach ($px in 10, 12) {
+  Copy-Item -LiteralPath (Join-Path $pixelFonts "fusion-pixel-${px}px-proportional-zh_hans.ttf.woff2") -Destination $fontsDir -Force
+}
+Copy-Item -LiteralPath (Join-Path $pixelFonts "OFL.txt") -Destination (Join-Path $fontsDir "FusionPixel-OFL.txt") -Force
+
 if ($RimeConfigDir) {
   if (-not (Test-Path (Join-Path $RimeConfigDir "rime_ice.schema.yaml"))) {
     throw "Missing rime_ice.schema.yaml in $RimeConfigDir"

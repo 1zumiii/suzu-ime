@@ -18,9 +18,13 @@ public sealed record NativePreviewFrame(
     bool SceneFailed,
     bool Clipped,
     IReadOnlyList<CanvasRegion> Regions,
-    IReadOnlyList<CanvasPart> Parts);
+    IReadOnlyList<CanvasPart> Parts,
+    double PagerGap = 0);
 
-/// <summary>要画什么。Draft 是正在编辑、还没写进文件的场景，Highlighted 是示例里选中第几个。</summary>
+/// <summary>
+/// 要画什么。Draft 是正在编辑、还没写进文件的场景，Highlighted 是示例里选中第几个。
+/// Play 是这一张当作发生了哪件事（见 AppearanceViewModel.PlayAction，-1 为没有），Hold 是让哪个部件停在哪个状态。
+/// </summary>
 public sealed record NativePreviewRequest(
     string AppearanceJson,
     string? UserDir,
@@ -28,7 +32,9 @@ public sealed record NativePreviewRequest(
     bool SystemDark,
     int PageSize,
     (string Id, string Text) Draft,
-    int Highlighted = 0);
+    int Highlighted = 0,
+    int Play = -1,
+    StateHold? Hold = null);
 
 /// <summary>
 /// 调用同目录 SuzuControl.dll 中的 suzu_win_control_render_preview，
@@ -100,12 +106,35 @@ public static class NativePreviewRenderer
     private delegate void HighlightedFn(int index);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void PlayFn(int action);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void HoldFn(int partKind, int partIndex, int state);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate float PagerGapFn();
+
+    private static readonly Lazy<(PlayFn? Play, HoldFn? Hold, PagerGapFn? PagerGap)> Extras = new(() =>
+    {
+        nint dll = NativeApi.Value.Library;
+        return dll == 0 ? default : (Export<PlayFn>(dll, "suzu_win_control_preview_play"), Export<HoldFn>(dll, "suzu_win_control_preview_hold_state"),
+            Export<PagerGapFn>(dll, "suzu_win_control_preview_pager_gap"));
+    });
+
+    /// <summary>让一个部件停在某个状态，null 放开。一直有效，画完画布的图要放开，免得影响同一线程上的卡片。</summary>
+    private static void Hold(StateHold? hold)
+    {
+        int kind = hold?.Part.Kind switch { ScenePartKind.Sprite => 1, ScenePartKind.Halo => 2, _ => 0 };
+        Extras.Value.Hold?.Invoke(kind, hold?.Part.Index ?? 0, hold?.State ?? -1);
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void FreeBytesFn(nint buf);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void ReleasePreviewFn();
 
-    private static readonly Lazy<(RenderPreviewFn? Render, FreeBytesFn? Free, ReleasePreviewFn? Release, PreviewRegionsFn? Regions, PreviewPartsFn? Parts, SceneDraftFn? Draft, CheckModelFn? Check, HighlightedFn? Highlighted)> NativeApi = new(LoadNative);
+    private static readonly Lazy<(RenderPreviewFn? Render, FreeBytesFn? Free, ReleasePreviewFn? Release, PreviewRegionsFn? Regions, PreviewPartsFn? Parts, SceneDraftFn? Draft, CheckModelFn? Check, HighlightedFn? Highlighted, nint Library)> NativeApi = new(LoadNative);
 
     public static bool IsAvailable => NativeApi.Value.Render is not null && NativeApi.Value.Free is not null;
 
@@ -132,14 +161,18 @@ public static class NativePreviewRenderer
             {
                 ApplyDraft(request.Draft);
                 NativeApi.Value.Highlighted?.Invoke(request.Highlighted);
-                frame = Fit.Find(request, request.Dpi, dpi =>
+                Hold(request.Hold);
+                // 动作不算进“同一张图”，否则每次播放都要重新找合适的精细度
+                frame = Fit.Find(request with { Play = -1, Hold = null }, request.Dpi, dpi =>
                 {
+                    if (request.Play >= 0) Extras.Value.Play?.Invoke(request.Play);
                     NativePreviewFrame? f = Draw(request.AppearanceJson, request.UserDir, dpi, request.SystemDark, request.PageSize, spare);
                     return (f, f is { Clipped: false });
                 });
             }
             finally
             {
+                Hold(null);
                 done(frame);
             }
         });
@@ -160,8 +193,12 @@ public static class NativePreviewRenderer
         return System.Text.Encoding.UTF8.GetString(error, 0, Math.Max(0, Array.IndexOf(error, (byte)0)));
     }
 
-    /// <summary>在后台画一张画廊卡片用的静止画面：候选固定为 words，取动画的第一帧。依次试各个 folders，都画不出来时给 null。</summary>
-    public static Task<ThemeKit.ThemeFrame?> CardAsync(string appearanceJson, IReadOnlyList<string> folders, uint dpi, IReadOnlyList<string> words)
+    /// <summary>
+    /// 在后台画一张画廊卡片：候选固定为 words。依次试各个 folders，都画不出来时给 null。
+    /// 默认是静止画面，取动画的第一帧；连着画动画时给出 seconds 和选中第几个，第一帧 restart。
+    /// </summary>
+    public static Task<ThemeKit.ThemeFrame?> CardAsync(string appearanceJson, IReadOnlyList<string> folders, uint dpi, IReadOnlyList<string> words,
+        int selected = 0, double seconds = 0, bool restart = true)
     {
         if (!IsAvailable) return Task.FromResult<ThemeKit.ThemeFrame?>(null);
         var done = new TaskCompletionSource<ThemeKit.ThemeFrame?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -174,7 +211,7 @@ public static class NativePreviewRenderer
                 {
                     try
                     {
-                        frame = ThemeKit.ThemeEngine.Render(appearanceJson, folder, dpi, words, 0, "", 0, restart: true);
+                        frame = ThemeKit.ThemeEngine.Render(appearanceJson, folder, dpi, words, selected, "", seconds, restart);
                         break;
                     }
                     catch (Exception ex) when (ex is ThemeKit.ThemeFailure or EntryPointNotFoundException or DllNotFoundException)
@@ -192,7 +229,7 @@ public static class NativePreviewRenderer
 
     private static NativePreviewFrame? Draw(string appearanceJson, string? userDir, uint dpi, bool systemDark, int pageSize, byte[]? reuse)
     {
-        var (render, free, _, regions, parts, _, _, _) = NativeApi.Value;
+        var (render, free, _, regions, parts, _, _, _, _) = NativeApi.Value;
         if (render is null || free is null || string.IsNullOrWhiteSpace(appearanceJson))
             return null;
 
@@ -214,7 +251,8 @@ public static class NativePreviewRenderer
             Marshal.Copy(res.PbgraPixels, pixels, 0, (int)res.PbgraSize);
             return new NativePreviewFrame(
                 res.FullW, res.FullH, res.PanelX, res.PanelY, res.PanelW, res.PanelH, pixels,
-                dpi, (res.Flags & 1) != 0, (res.Flags & 2) != 0, (res.Flags & 4) != 0, ReadRegions(regions), ReadParts(parts));
+                dpi, (res.Flags & 1) != 0, (res.Flags & 2) != 0, (res.Flags & 4) != 0, ReadRegions(regions), ReadParts(parts),
+                Extras.Value.PagerGap?.Invoke() ?? 0);
         }
         catch
         {
@@ -264,7 +302,7 @@ public static class NativePreviewRenderer
     private static T? Export<T>(nint handle, string name) where T : Delegate =>
         NativeLibrary.TryGetExport(handle, name, out nint ptr) ? Marshal.GetDelegateForFunctionPointer<T>(ptr) : null;
 
-    private static (RenderPreviewFn?, FreeBytesFn?, ReleasePreviewFn?, PreviewRegionsFn?, PreviewPartsFn?, SceneDraftFn?, CheckModelFn?, HighlightedFn?) LoadNative()
+    private static (RenderPreviewFn?, FreeBytesFn?, ReleasePreviewFn?, PreviewRegionsFn?, PreviewPartsFn?, SceneDraftFn?, CheckModelFn?, HighlightedFn?, nint) LoadNative()
     {
         string[] candidates =
         {
@@ -284,10 +322,10 @@ public static class NativePreviewRenderer
                     Export<PreviewPartsFn>(handle, "suzu_win_control_preview_scene_parts"),
                     Export<SceneDraftFn>(handle, "suzu_win_control_set_scene_draft"),
                     Export<CheckModelFn>(handle, "suzu_win_control_check_model"),
-                    Export<HighlightedFn>(handle, "suzu_win_control_set_preview_highlighted"));
+                    Export<HighlightedFn>(handle, "suzu_win_control_set_preview_highlighted"), handle);
             }
             NativeLibrary.Free(handle);
         }
-        return (null, null, null, null, null, null, null, null);
+        return (null, null, null, null, null, null, null, null, 0);
     }
 }

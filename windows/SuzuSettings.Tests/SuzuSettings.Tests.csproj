@@ -76,6 +76,8 @@
     <Compile Include="..\SuzuSettings\Services\SceneModels.cs" Link="Linked\Services\SceneModels.cs" />
     <Compile Include="..\SuzuSettings\Services\ScenePackage.cs" Link="Linked\Services\ScenePackage.cs" />
     <Compile Include="..\SuzuSettings\Services\SceneDocument.cs" Link="Linked\Services\SceneDocument.cs" />
+    <Compile Include="..\SuzuSettings\Services\SceneDocument.Parts.cs" Link="Linked\Services\SceneDocument.Parts.cs" />
+    <Compile Include="..\SuzuSettings\Services\SpriteArt.cs" Link="Linked\Services\SpriteArt.cs" />
     <Compile Include="..\SuzuSettings\Services\SceneDocument.Slots.cs" Link="Linked\Services\SceneDocument.Slots.cs" />
     <Compile Include="..\SuzuSettings\Services\SceneDocument.Surroundings.cs" Link="Linked\Services\SceneDocument.Surroundings.cs" />
     <Compile Include="..\SuzuSettings\Services\SerialThread.cs" Link="Linked\Services\SerialThread.cs" />

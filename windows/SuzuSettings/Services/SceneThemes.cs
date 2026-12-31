@@ -137,7 +137,8 @@ public static class SceneThemes
     private static bool Moves(JsonElement e) => e.ValueKind switch
     {
         JsonValueKind.Object => !(e.TryGetProperty("hidden", out JsonElement h) && h.ValueKind == JsonValueKind.True) &&
-            e.EnumerateObject().Any(p => p.Name is "motion" or "pulse" || (p.Name is "spin" or "speed" && Turns(p.Value)) || Moves(p.Value)),
+            e.EnumerateObject().Any(p => p.Name is "motion" or "pulse" or "route" or "states" || (p.Name is "spin" or "speed" or "fps" or "rate" && Turns(p.Value)) ||
+                (p.Name == "on" && p.Value.ValueKind == JsonValueKind.Object) || (p.Name == "sweep" && Turns(Get(p.Value, "period"))) || Moves(p.Value)),
         JsonValueKind.Array => e.EnumerateArray().Any(Moves),
         _ => false,
     };

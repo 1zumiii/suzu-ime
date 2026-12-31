@@ -17,6 +17,7 @@
 
 #include "appearance_config.h"
 #include "candidate_skin.h"
+#include "pixel_text.h"
 #include "skin_geometry.h"
 
 namespace {
@@ -119,6 +120,7 @@ void TestFontWeights() {
   cfg = Parse("{\"pager_font_size\":3,\"pager_font_weight\":40,\"pager_spacing\":99,\"color_pager\":\"#112233\"}");
   EXPECT(cfg.pager_font_size == 8 && cfg.pager_font_weight == 100 && cfg.pager_spacing == 24);
   EXPECT(cfg.has_pager_color && cfg.pager_color == 0x112233FF);
+  EXPECT(cfg.pager_gap == -1 && Parse("{\"pager_gap\":6.5}").pager_gap == 6.5f && Parse("{\"pager_gap\":99}").pager_gap == 40);
 
   // 发光：没设不发光；选中跟随平时，其余文字跟随同状态的候选文字，箭头不跟随，none 是明确关掉
   for (const auto& states : cfg.styles) EXPECT(!states[0].Any() && !states[1].Any());
@@ -683,7 +685,25 @@ void TestPanelBorderPerSide() {
   if (SUCCEEDED(com)) CoUninitialize();
 }
 
+// 像素字：格数、每格多大、定成有或没有、放大
+void TestPixelText() {
+  EXPECT(pixel::OwnGrid(L"Fusion Pixel 12px Prop zh-Hans") == 12 && pixel::OwnGrid(L"Fusion Pixel 10px Prop zh-Hans") == 10);
+  EXPECT(pixel::OwnGrid(L"Segoe UI") == 0 && pixel::OwnGrid(L"") == 0 && pixel::OwnGrid(L"A 3px B") == 0 && pixel::OwnGrid(L"Axpx") == 0);
+  EXPECT(pixel::CellSize(2.05f) == 2 && pixel::CellSize(1.5f) == 1.5f && pixel::CellSize(0.97f) == 1 && pixel::CellSize(0.6f) == 0);
+
+  pixel::Block b{2, 1, {50, 0, 0, 100, 0, 60, 0, 120}};
+  pixel::Harden(b, false);   // 100 不到四成半，120 够了，颜色还原成不透明的
+  EXPECT(b.pixels == (std::vector<uint8_t>{0, 0, 0, 0, 0, 127, 0, 255}));
+
+  const pixel::Block two = pixel::Enlarge(b, 2);
+  EXPECT(two.width == 4 && two.height == 2 && two.pixels[4 + 3] == 0 && two.pixels[2 * 4 + 3] == 255);
+  const pixel::Block half = pixel::Enlarge(b, 1.5f);   // 中间那个像素两格各占一半
+  EXPECT(half.width == 3 && half.height == 2 && half.pixels[3] == 0 && std::abs(half.pixels[4 + 3] - 128) <= 1 && half.pixels[8 + 3] == 255);
+  EXPECT(pixel::Enlarge({}, 2).pixels.empty() && pixel::Enlarge(b, 0).pixels.empty());
+}
+
 int main() {
+  TestPixelText();
   TestOldFileCompat();
   TestKeyIsolation();
   TestFontWeights();

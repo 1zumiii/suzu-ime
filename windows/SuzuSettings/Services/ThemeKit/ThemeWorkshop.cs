@@ -163,6 +163,57 @@ public sealed class ThemeWorkshop(string userDir)
         return next;
     }
 
+    /// <summary>
+    /// 把本机的图片、动图和 .glb 放进主题，和绘境里的导入是同一套检查与换算。part 是已有贴图的序号，省略时新建；
+    /// state 是给这个贴图的哪个状态换画面。返回一句说明。
+    /// </summary>
+    public string Import(ThemeDraft draft, string path, string? name, int? part, string? state)
+    {
+        if (!Path.IsPathFullyQualified(path) || !File.Exists(path)) throw new ThemeFailure($"没有这个文件，file 要写完整路径：{path}");
+        string title = (name ?? Path.GetFileNameWithoutExtension(path)).Trim();
+        if (title.Length > 40) title = title[..40];
+        SceneDocument scene = SceneDocument.Parse(draft.Scene.Id, draft.Scene.Text)!;
+        if (Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase))
+        {
+            if (part != null || state != null) throw new ThemeFailure("模型只能新建，part 和 state 用于贴图");
+            if (new FileInfo(path).Length > SceneModels.MaxBytes) throw new ThemeFailure($"模型超过 {SceneModels.MaxBytes >> 20} MB");
+            byte[] bytes = File.ReadAllBytes(path);
+            if (ThemeEngine.CheckModel(bytes) is { } why) throw new ThemeFailure(SceneModels.Explain(why));
+            string file = SceneModels.Save(Path.Combine(draft.Folder, "scenes"), bytes);
+            ScenePartId model = scene.AddModel(file, title);
+            if (model.Kind != ScenePartKind.Model) throw new ThemeFailure("模型放不进场景，数量可能已到上限");
+            Replace(draft, scene.Text);
+            return $"已导入模型“{title}”，编号 [2, {model.Index}]，文件名 {file}";
+        }
+        try
+        {
+            SpriteArt art = SpriteArt.Read(path);
+            bool Has(int index) => scene.Parts.Contains(new(ScenePartKind.Sprite, index));
+            if (state != null)
+            {
+                if (part is not { } at || !Has(at)) throw new ThemeFailure("state 要和 part 一起给，part 是贴图的序号");
+                var to = new ScenePartId(ScenePartKind.Sprite, at);
+                int i = (scene.Prop(to, "states") as JsonArray)?.ToList().FindIndex(s => SceneDocument.TextOf(s?["name"]) == state) ?? -1;
+                if (i < 0) throw new ThemeFailure($"这个贴图没有叫“{state}”的状态，先用 part.put 写好 states");
+                if (!art.Give(scene, to, i)) throw new ThemeFailure("这个贴图没有配色，接不上");
+                Replace(draft, scene.Text);
+                return $"已把 {art.Frames.Count} 帧给了状态“{state}”";
+            }
+            if (part is { } own && !Has(own)) throw new ThemeFailure("没有这个序号的贴图");
+            ScenePartId p = part is { } index ? new(ScenePartKind.Sprite, index) : scene.Add(ScenePartKind.Sprite);
+            if (p.Kind != ScenePartKind.Sprite) throw new ThemeFailure("贴图放不进场景，数量可能已到上限");
+            if (part != null && scene.Prop(p, "states") != null) throw new ThemeFailure("这个贴图有状态机，换画面要给出 state");
+            art.Replace(scene, p);
+            if ((part == null || name != null) && title.Length > 0) scene.SetString(p, "name", title);
+            Replace(draft, scene.Text);
+            return $"已导入贴图“{scene.NameOf(p)}”，编号 [5, {p.Index}]，{art.Frames.Count} 帧";
+        }
+        catch (SpriteFailure ex)
+        {
+            throw new ThemeFailure(ex.Message);
+        }
+    }
+
     /// <summary>外观里的颜色键，对应场景的哪一个颜色。箭头没单独设时跟随序号，不用列。</summary>
     private static readonly (string Key, Func<SceneColors, string?> Pick)[] SceneColorKeys =
     {

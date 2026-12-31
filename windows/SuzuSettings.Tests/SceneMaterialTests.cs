@@ -357,7 +357,7 @@ public sealed class SceneMaterialTests : IDisposable
 
         var parts = new Dictionary<ScenePartKind, string[]>
         {
-            [ScenePartKind.Light] = new[] { "breathe", "sway" }, [ScenePartKind.Halo] = new[] { "breathe", "sway" },
+            [ScenePartKind.Light] = new[] { "breathe", "sway" }, [ScenePartKind.Halo] = new[] { "breathe", "sway", "on_appear", "on_select", "on_page", "states" },
             [ScenePartKind.Ring] = new[] { "turn", "soft_shadow", "bloom", "ring_glow", "trail", "light" },
         };
         foreach (var (kind, effects) in parts)
@@ -377,7 +377,7 @@ public sealed class SceneMaterialTests : IDisposable
         }
         vm.Select(new(CanvasElement.Scene));
         foreach (string e in vm.Effects) vm.RemoveEffect(e);
-        Assert.Equal(new[] { "bloom", "contact", "environment" }, vm.Effects);
+        Assert.Equal(new[] { "bloom", "contact", "environment", "pixelate" }, vm.Effects);
         Assert.False(Room());
     }
 

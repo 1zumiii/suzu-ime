@@ -135,7 +135,9 @@ void CandidateRenderer::SyncScene(const std::wstring& user_dir) {
     theme->Adjust(adjust);
     scene_ = std::move(theme);
   }
-  if (scene_canvas_ != nullptr && scene_source_ != r.theme) scene_canvas_->motion.Reset();
+  // 同一个主题改了内容（在绘境里编辑）时接着演，不从“出现”重来
+  if (scene_canvas_ != nullptr && scene_id_ != appearance_.scene_theme) scene_canvas_->motion.Reset();
+  scene_id_ = appearance_.scene_theme;
   scene_source_ = r.theme;
   scene_adjust_ = adjust;
   if (scene_ != nullptr && scene_canvas_ == nullptr) scene_canvas_ = shared_->scenes.Borrow();
@@ -199,6 +201,7 @@ void CandidateRenderer::UpdateCanvas() {
     const suzu::render::DisplayList& dl = ActiveList();
     if (suzu::render::BuildScene(dl, *scene_, s, 0.0, f, render::kPixels)) {
       canvas_clipped_ = f.clipped;
+      suzu::render::MeasureClearance(dl, *scene_, s, scene_canvas_->motion, f);
       const float l = -static_cast<float>(f.origin_x + dl.panel_x);
       const float t = -static_cast<float>(f.origin_y + dl.panel_y);
       canvas = skin::Union(canvas, skin::RectF{l, t, l + f.scene.width, t + f.scene.height});
@@ -236,6 +239,7 @@ void CandidateRenderer::UpdateCanvas() {
 
 void CandidateRenderer::SetPreviewTime(double seconds, bool restart) {
   preview_time_ = seconds;
+  preview_restart_ = restart;
   if (restart && scene_canvas_ != nullptr) scene_canvas_ = std::make_unique<SceneCanvas>();
 }
 

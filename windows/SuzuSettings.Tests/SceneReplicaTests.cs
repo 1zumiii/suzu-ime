@@ -23,7 +23,7 @@ public sealed class SceneReplicaTests : IDisposable
 
     private static readonly string[] PartControls =
     {
-        "PartAnchorIndex", "PartDepth", "PartStrength", "PartHeight", "PartLightWidth", "PartLightHeight", "PartSize", "PartTilt",
+        "PartAnchor", "PartDepth", "PartStrength", "PartHeight", "PartLightWidth", "PartLightHeight", "PartSize", "PartTilt",
         "PartYaw", "PartRoll", "PartTurn", "PartFixedSize", "PartDiameter", "PartScaleX", "PartScaleY", "PartLine", "PartTicks", "PartArc",
         "PartTrail", "PartRingGlow", "PartCount", "PartStart", "PartOpacity", "PartFront", "PartBack",
         "PartPulses", "PartPulseAmount", "PartPulsePeriod", "PartPulsePhase",

@@ -447,7 +447,7 @@ public sealed class ElementEditor : UserControl
             }
             case ElementFieldKind.Text:
             {
-                var box = new TextBox { MaxLength = 40 };
+                var box = new TextBox { MaxLength = f.Longest };
                 string shown = "";
                 // 焦点离开的当下就提交，等 LostFocus 时可能已经选中了别的部件，名字会写错地方
                 box.LosingFocus += (_, _) => Push(box.Text);

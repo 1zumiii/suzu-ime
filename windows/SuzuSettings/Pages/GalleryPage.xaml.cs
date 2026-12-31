@@ -422,10 +422,15 @@ public sealed partial class GalleryPage : Page
             Tag = item.Id,
         };
 
+        card.PointerEntered += (_, _) => preview.Play(true);
+        card.PointerExited += (_, _) => preview.Play(false);
+        card.PointerCanceled += (_, _) => preview.Play(false);
+
         // 拖拽排序：拖动中只改内存，松手写一次排序文件（G15），结束时清理 _draggingId（G7）
         card.DragStarting += (_, args) =>
         {
             _draggingId = item.Id;
+            preview.Play(false);
             card.Opacity = 0.55;
             args.Data.RequestedOperation = DataPackageOperation.Move;
             args.Data.SetText($"suzu-theme:{item.Id}");

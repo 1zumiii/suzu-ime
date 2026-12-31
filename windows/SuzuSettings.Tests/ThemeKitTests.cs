@@ -64,7 +64,7 @@ public sealed class ThemeKitTests : IDisposable
         Assert.Equal(-32700, _mcp.Reply("""{"id":1,"id":2,"method":"ping"}""")!["error"]!["code"]!.GetValue<int>());
         Assert.Equal(-32601, _mcp.Reply("""{"id":"a","method":"x"}""")!["error"]!["code"]!.GetValue<int>());
         var tools = (JsonArray)Ask("tools/list", new())["tools"]!;
-        Assert.Equal(new[] { "guide", "list", "new", "show", "write", "edit", "set", "preview", "animate", "save" }, tools.Select(t => t!["name"]!.GetValue<string>()));
+        Assert.Equal(new[] { "guide", "list", "new", "show", "write", "edit", "import", "set", "preview", "animate", "save" }, tools.Select(t => t!["name"]!.GetValue<string>()));
 
         Assert.Contains("启用 MCP 服务", Refused("new", """{"theme":"不该有"}"""));
         Assert.False(Directory.Exists(_dir));
@@ -132,6 +132,37 @@ public sealed class ThemeKitTests : IDisposable
         foreach (string bad in new[] { "\"sceneTheme\":\"x\"", "\"fontSize\":\"大\"", "\"textColorHex\":\"红\"", "\"boldHighlight\":3" })
             Refused("set", $"{{\"theme\":\"自检\",\"values\":{{{bad}}}}}");
         Assert.DoesNotContain("自检", Ok("list", "{}"));   // 草稿不列给别的对话
+    }
+
+    [Fact]
+    public void Pictures_and_models_are_imported_like_in_the_studio()
+    {
+        ThemeAccess.Allow(true, _dir);
+        Ok("new", """{"theme":"导入"}""");
+        string file = SpriteTests.Picture(Path.Combine(_dir, "星 星.png"), 6, 4, 0xFFFF0000);
+        string Args(string more) => $$"""{"theme":"导入","file":{{JsonValue.Create(file).ToJsonString()}}{{more}}}""";
+        Assert.Contains("[5, 0]", Ok("import", Args("")));
+        SceneDocument Now() => _shop.Open("导入").Scene;
+        var sprite = new ScenePartId(ScenePartKind.Sprite, 0);
+        Assert.Equal(("星 星", 4), (Now().NameOf(sprite), ((JsonArray)Now().Prop(sprite, "rows")!).Count));
+
+        Ok("edit", """{"theme":"导入","ops":[{"op":"part.put","part":[5,0],"path":["states"],"value":[{"name":"待机"},{"name":"跳跃"}]}]}""");
+        Refused("import", Args(",\"part\":0"));   // 有状态机时要说明换哪个状态
+        Ok("import", Args(",\"part\":\"0\",\"state\":\"跳跃\""));
+        Assert.Equal(("[0]", "[1]"), (Now().Prop(sprite, "states", "0", "frames")!.ToJsonString(), Now().Prop(sprite, "states", "1", "frames")!.ToJsonString()));
+        Refused("import", Args(",\"part\":0,\"state\":\"没有\""));
+        Refused("import", Args(",\"state\":\"跳跃\""));
+        Refused("import", """{"theme":"导入","file":"C:/没有/这个.png"}""");
+
+        var (_, failed, image) = Call("preview", """{"theme":"导入","view":"states"}""");
+        Assert.False(failed);
+        Assert.NotEmpty(image!);
+
+        file = Path.Combine(_dir, "crystal.glb");
+        string root = AppContext.BaseDirectory;
+        while (!Directory.Exists(Path.Combine(root, "core", "render", "themes"))) root = Path.GetDirectoryName(root)!;
+        File.Copy(Directory.GetFiles(Path.Combine(root, "core", "render", "themes"), "*.glb")[0], file);
+        Assert.Contains("[2, 0]", Ok("import", Args(",\"name\":\"晶体\"")));
     }
 
     private static double Thickness(string scene) => JsonNode.Parse(scene)!["materials"]!.AsObject().Max(m => m.Value!["thickness"]?.GetValue<double>() ?? 0);
@@ -437,7 +468,7 @@ public sealed class ThemeKitTests : IDisposable
         JsonNode manifest = JsonNode.Parse(reader.ReadToEnd())!;
         Assert.Equal("方寸绘境", manifest["display_name"]!.GetValue<string>());
         Assert.Equal(Program, manifest["server"]!["mcp_config"]!["command"]!.GetValue<string>());
-        Assert.Equal(10, manifest["tools"]!.AsArray().Count);
+        Assert.Equal(11, manifest["tools"]!.AsArray().Count);
         Assert.NotNull(zip.GetEntry(manifest["server"]!["entry_point"]!.GetValue<string>()));
     }
 

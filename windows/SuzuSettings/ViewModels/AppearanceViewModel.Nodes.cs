@@ -120,6 +120,17 @@ public sealed partial class AppearanceViewModel
         "light" => "内置光源",
         "scroll" => "自动滚动",
         "overlay" => "颜色叠加",
+        "scanlines" => "扫描线",
+        "noise" => "噪点",
+        "sweep" => "扫光",
+        "pixelate" => "像素化",
+        "selected_look" => "选中样式",
+        "on_appear" => "出现动画",
+        "on_select" => "切换动画",
+        "on_page" => "翻页动画",
+        "states" => "状态机",
+        "route" => "路径动画",
+        "stretch" => "伸缩",
         _ => "抬升",
     };
 
@@ -294,7 +305,7 @@ public sealed partial class AppearanceViewModel
             "comment_font_size" => Slider(p, () => IsSet(p.Key) ? N(p.Key) : FontSize * 0.75),
             "pager_font_size" => Slider(p, () => IsSet(p.Key) ? N(p.Key) : LabelFontSize),
             "label_spacing" or "comment_spacing" => Slider(p, () => IsSet(p.Key) ? N(p.Key) : 4),
-            "pager_spacing" => Slider(p, () => IsSet(p.Key) ? N(p.Key) : 0),
+            "pager_gap" => Slider(p, () => IsSet(p.Key) ? N(p.Key) : ShownPagerGap),
             _ => Slider(p, null),
         };
         if (f == null) return null;
@@ -302,6 +313,15 @@ public sealed partial class AppearanceViewModel
         f.Group = group;
         f.Advanced = p.Id is "letter_spacing" or "offset_x" or "offset_y";
         return f;
+    }
+
+    private double _shownPagerGap;
+
+    /// <summary>画布量出来的箭头间距，没单独设时显示它。</summary>
+    public double ShownPagerGap
+    {
+        get => _shownPagerGap;
+        set => SetProperty(ref _shownPagerGap, Math.Round(Math.Max(0, value) * 2) / 2);
     }
 
     /// <summary>get 是没设时也能用的实际值，null 表示默认值本身就有意义；set 只给一直有自己的值的几项。</summary>

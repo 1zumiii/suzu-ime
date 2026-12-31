@@ -314,6 +314,60 @@ int Run(const fs::path& themes, const fs::path& temp) {
     fs::remove(model, ec);
   }
 
+  // 箭头间距按看得见的边算；像素化只改场景的画法，不动排版
+  {
+    AppearanceConfig c;
+    Preview a, b;
+    protocol::SnapshotResponse more = Sample();
+    more.is_last_page = false;   // 只有一页时不画箭头
+    auto paged = [&](Preview& out) {
+      CandidateRenderer r(L"", cache);
+      return r.RenderPreview(c, user, 144, false, more, out);
+    };
+    c.pager_gap = 4;
+    CHECK(paged(a));
+    c.pager_gap = 14;
+    CHECK(paged(b) && b.panel_w > a.panel_w);
+    auto pixels = [](const char* more) {
+      return std::string(R"({"version":1,"name":"p","materials":{"a":{"base":"#203040"}},"slots":{"panel":{"material":"a"}},"ambient":{"intensity":1},"text":{"text":"#FFFFFF"})") + more + "}";
+    };
+    AppearanceConfig s;
+    s.scene_theme = "pixels";
+    cache->scenes.SetDraft("pixels", pixels(""));
+    CHECK(preview(s, a) && !a.scene_failed);
+    cache->scenes.SetDraft("pixels", pixels(R"(,"pixelate":{"cell":2,"levels":8,"text":16})"));
+    CHECK(preview(s, b) && !b.scene_failed && b.panel_w == a.panel_w && b.panel_h == a.panel_h && b.pbgra != a.pbgra);
+    CHECK(Panel(b).range > 90);
+    Dump("pixelate", b.full_w, b.full_h, b.pbgra.data());
+  }
+
+  // 编辑状态机时停在指定的状态；放开后回到起始状态；播放一次换选会走到另一个状态
+  {
+    AppearanceConfig c;
+    c.scene_theme = "states";
+    cache->scenes.SetDraft("states", R"({"version":1,"name":"s","materials":{"a":{"base":"#203040"}},"slots":{"panel":{"material":"a"}},"ambient":{"intensity":1},
+      "sprites":[{"palette":{"a":"#FF0000","b":"#00FF00"},"unit":4,"frames":[["aaaa","aaaa"],["bbbb","bbbb"]],"position":[0.5,0],
+        "states":[{"name":"x","frames":[0],"ease":0},{"name":"y","frames":[1],"ease":0}],"next":[{"from":"x","on":"select","to":"y"}]}]})");
+    auto green = [](const Preview& p) {
+      int n = 0;
+      for (size_t i = 0; i < p.pbgra.size(); i += 4) n += p.pbgra[i + 1] > 150 && p.pbgra[i + 2] < 80 && p.pbgra[i] < 80;
+      return n;
+    };
+    CandidateRenderer r(L"", cache);
+    Preview p;
+    auto draw = [&] { return r.RenderPreview(c, user, 144, false, Sample(), p) && !p.scene_failed; };
+    CHECK(draw() && green(p) == 0);
+    r.HoldPreview(1, 0, 1);
+    CHECK(draw() && green(p) > 50);
+    r.HoldPreview(1, 0, -1);
+    CHECK(draw() && green(p) == 0);
+    r.PlayPreview(1);
+    CHECK(draw());
+    Sleep(60);
+    CHECK(draw() && green(p) > 50);
+    cache->scenes.SetDraft("", "");
+  }
+
   // 空白场景：颜色跟随配色和深浅色，底板和选中框与普通样式相同；改了配色立即跟上
   {
     const std::string blank = R"({"version":1,"name":"b","colors":"user","materials":{"a":{"base":"#FCFCFD","roughness":1},"b":{"base":"#E0EEFF","roughness":1}},

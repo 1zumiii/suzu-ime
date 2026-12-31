@@ -60,6 +60,11 @@ public static class ThemeCommand
             w.Edit(d, ops.ToList());
             return new($"已做完 {ops.Count} 步");
         }),
+        new("import", "把本机的图片、动图或 .glb 模型放进主题。图片会换成像素贴图，超过 128×64 时缩小", new[]
+        {
+            Theme, new Option("file", "文件的完整路径。png、gif、webp、bmp、jpg 或 glb", Required: true), new Option("name", "部件名，省略时用文件名"),
+            new Option("part", "换掉已有贴图的画面时，写它的序号，从 0 数。省略时新建"), new Option("state", "只给这个贴图的某个状态换画面，写状态名，要和 part 一起给"),
+        }, (w, a) => new(w.Import(w.Open(Text(a, "theme")), Text(a, "file"), Maybe(a, "name"), Index(a, "part"), Maybe(a, "state")))),
         new("set", "改不在场景里的参数，如字号、间距，以及候选文字、序号、注释、AI 标记、箭头各自的颜色、字体、发光和偏移", new[]
         {
             Theme, new Option("values", "例：{\"fontSize\":18,\"highlightTextGlowSize\":4}。值为 null 即恢复默认。见 guide settings", "object", Required: true),
@@ -71,7 +76,7 @@ public static class ThemeCommand
         }),
         new("preview", "画出来看，附带尺寸和文字对比度", new[]
         {
-            Theme, new Option("view", "sheet 全部（默认），still 静止，switch 换选过程，idle 不操作时的动画，detail 放大看细节", Choices: ThemePreview.Views),
+            Theme, new Option("view", "sheet 全部（默认），still 静止，switch 换选过程，idle 不操作时的动画，states 状态机的每个状态，detail 放大看细节", Choices: ThemePreview.Views),
             WordList, Background,
         }, (w, a) =>
         {
@@ -110,6 +115,15 @@ public static class ThemeCommand
         a[key] is not { } v ? null : v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : throw new ThemeFailure($"{key} 要是文字");
 
     private static string Text(JsonObject a, string key) => Maybe(a, key) is { Length: > 0 } s ? s : throw new ThemeFailure($"缺少 {key}");
+
+    /// <summary>命令行给的是文字，MCP 给的可能是数。</summary>
+    private static int? Index(JsonObject a, string key) => a[key] switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue(out string? s) && int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out int n) => n,
+        JsonValue v when v.GetValueKind() == JsonValueKind.Number && v.GetValue<double>() is var d && d >= 0 && d < int.MaxValue && d == Math.Floor(d) => (int)d,
+        _ => throw new ThemeFailure($"{key} 要是一个整数"),
+    };
 
     private static IReadOnlyList<string>? Words(JsonObject a)
     {

@@ -6,7 +6,7 @@
     xmlns:vm="using:SuzuSettings.ViewModels"
     xmlns:models="using:SuzuSettings.Models"
     xmlns:local="using:SuzuSettings.Pages">
-    <!-- 绘境画布下面的面板：场景结构（选中、隐藏元素）、资源库（我的主题、主题包）、动画。 -->
+    <!-- 绘境画布下面的面板：场景结构（选中、隐藏元素）、资源库（我的主题、主题包）、动画、状态机。 -->
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -31,6 +31,8 @@
                                      Style="{StaticResource SegmentRadioButtonStyle}" Padding="10,3" FontSize="12.5" Checked="Tab_Checked" />
                         <RadioButton x:Name="MotionTab" Content="动画" GroupName="StudioTabs"
                                      Style="{StaticResource SegmentRadioButtonStyle}" Padding="10,3" FontSize="12.5" Checked="Tab_Checked" />
+                        <RadioButton x:Name="StatesTab" Content="状态机" GroupName="StudioTabs"
+                                     Style="{StaticResource SegmentRadioButtonStyle}" Padding="10,3" FontSize="12.5" Checked="Tab_Checked" />
                     </StackPanel>
                 </Border>
                 <Button Grid.Column="2" Padding="10,4" MinHeight="28" FontSize="12"
@@ -45,6 +47,10 @@
                             <MenuFlyoutItem Text="灯光" Tag="Light" Click="AddPart_Click" />
                             <MenuFlyoutItem Text="光环" Tag="Ring" Click="AddPart_Click" />
                             <MenuFlyoutItem Text="光晕" Tag="Halo" Click="AddPart_Click" />
+                            <MenuFlyoutSubItem Text="贴图">
+                                <MenuFlyoutItem Text="像素星星" Tag="Sprite" Click="AddPart_Click" />
+                                <MenuFlyoutItem Text="导入图片…" Click="ImportSprite_Click" />
+                            </MenuFlyoutSubItem>
                             <MenuFlyoutSubItem Text="3D 模型">
                                 <MenuFlyoutItem Text="金色晶体" Tag="crystal.glb" Click="AddModel_Click" />
                                 <MenuFlyoutItem Text="紫色宝石" Tag="faceted_gem.glb" Click="AddModel_Click" />
@@ -121,6 +127,8 @@
                 </StackPanel>
             </ContentControl>
         </ScrollViewer>
+
+        <ui:StateMachineView x:Name="States" Grid.Row="1" Visibility="Collapsed" />
 
         <ScrollViewer x:Name="MotionView" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Spacing="10" Padding="12,10,12,12">

@@ -56,6 +56,22 @@ public static class ThemeEngine
     private static extern void suzu_win_control_free_bytes(IntPtr bytes);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     private static extern void suzu_win_control_release_preview();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void suzu_win_control_preview_hold_state(int partKind, int partIndex, int state);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int suzu_win_control_check_model(byte[] data, int size, byte[] error, int capacity);
+
+    /// <summary>之后画的都让这个部件停在这个状态，-1 放开。</summary>
+    public static void Hold(ScenePartId part, int state) =>
+        suzu_win_control_preview_hold_state(part.Kind switch { ScenePartKind.Model => 0, ScenePartKind.Sprite => 1, _ => 2 }, part.Index, state);
+
+    /// <summary>引擎能用这个 .glb 时返回 null，否则是原因（英文，见 SceneModels.Explain）。</summary>
+    public static string? CheckModel(byte[] bytes)
+    {
+        var error = new byte[256];
+        return suzu_win_control_check_model(bytes, bytes.Length, error, error.Length) == 0 ? null
+            : Encoding.UTF8.GetString(error, 0, Math.Max(0, Array.IndexOf(error, (byte)0)));
+    }
 
     /// <summary>引擎能用这份场景时返回 null，否则说明在哪一项。</summary>
     public static string? Check(string scene, string folder)

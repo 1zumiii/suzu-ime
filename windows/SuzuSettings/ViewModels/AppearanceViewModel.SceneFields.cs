@@ -23,6 +23,7 @@ public sealed partial class AppearanceViewModel
             Least("横排最小行距", "row_gap", 60),
             Least("竖排最小行距", "column_gap", 60),
             Least("翻页箭头向外偏移", "pager_shift", 40),
+            Fine(Switch("紧凑", () => _scene?.LayoutNumber("compact") > 0, v => SetLayout("compact", v ? 1 : 0)), least),
         }.Concat(In(EffectSection, SurroundingFields())).ToArray();
         ElementField[] whole =
         {
@@ -31,18 +32,20 @@ public sealed partial class AppearanceViewModel
             When(Always("动画速度", 0, 200, 5, "%", () => SceneSpeedPercent, v => SceneSpeedPercent = v), () => SceneMoves),
             When(Act("", new ElementButton("恢复场景原有配色", ResetSceneColors)), () => SceneRecolored),
         };
-        own.First(f => f.Advanced).Summary = () => own.Any(f => f.Advanced && (double)f.Get() > 0) ? "已设置" : "";
+        own.First(f => f.Advanced).Summary = () => own.Any(f => f.Advanced && f.Effect.Length == 0 && f.Get() is > 0.0 or true) ? "已设置" : "";
         foreach (ElementField f in own) f.Enabled = () => SceneEditable;
         foreach (ElementField f in own.Take(1).Concat(whole).Concat(own.Skip(1))) yield return When(f, () => SceneActive);
         ElementField remove = When(Act("", new ElementButton("移除场景", RemoveScene, () => CanChangeTheme)), () => T("scene_theme").Length > 0);
         remove.Last = true;
         yield return remove;
 
-        ElementField Least(string title, string key, double max) => Fine(Always(title, 0, max, 0.5, "px", () => _scene?.LayoutNumber(key) ?? 0, v =>
+        ElementField Least(string title, string key, double max) => Fine(Always(title, 0, max, 0.5, "px", () => _scene?.LayoutNumber(key) ?? 0, v => SetLayout(key, v), least));
+
+        void SetLayout(string key, double v)
         {
             SetWhole(double.IsNaN(v) || v == _scene?.LayoutNumber(key), s => s.SetLayout(key, v));
             OnPropertyChanged(nameof(ElementFields));
-        }, least));
+        }
     }
 
     // ---------------------------------------------------------------- 切换动画
@@ -148,13 +151,13 @@ public sealed partial class AppearanceViewModel
     private IEnumerable<ElementField> ScenePartFields()
     {
         ScenePartKind kind = PartKind;
-        bool light = kind == ScenePartKind.Light, model = kind == ScenePartKind.Model, ring = kind == ScenePartKind.Ring, halo = kind == ScenePartKind.Halo;
+        bool light = kind == ScenePartKind.Light, model = kind == ScenePartKind.Model, ring = kind == ScenePartKind.Ring, halo = kind == ScenePartKind.Halo, sprite = kind == ScenePartKind.Sprite;
         var all = new List<ElementField>
         {
             new() { Title = "名称", Kind = ElementFieldKind.Text, Get = () => PartName, Set = v => PartName = (string)v },
             Switch("显示", () => PartShown, v => PartShown = v),
         };
-        if (!model) all.Add(Tint("颜色", () => PartColor, SetPartColor));
+        if (!model && !sprite) all.Add(Tint("颜色", () => PartColor, SetPartColor));
         if (light)
         {
             all.Add(Always("亮度", 0, 300, 5, "%", () => PartStrength, v => PartStrength = v));
@@ -185,8 +188,9 @@ public sealed partial class AppearanceViewModel
             all.Add(Always("不透明度", 0, 100, 1, "%", () => PartOpacity, v => PartOpacity = v));
             all.Add(Switch("固定尺寸", () => PartFixedSize, v => PartFixedSize = v, note: "关闭后，尺寸随候选框缩放。"));
         }
+        if (sprite) all.AddRange(SpriteFields());
         if (!light) all.Add(Always("Z 轴位置", -200, 200, 1, "px", () => PartDepth, v => PartDepth = v));
-        all.Add(Pick("锚点", () => PartAnchorIndex == 1 ? "selected" : "panel", v => PartAnchorIndex = v == "selected" ? 1 : 0, ("候选框", "panel"), ("选中项", "selected")));
+        all.AddRange(AnchorFields(kind));
         all.Add(Act("对齐", new("水平居中", () => CenterPart(0)), new("垂直居中", () => CenterPart(1))));
 
         int basic = all.Count;
@@ -199,7 +203,9 @@ public sealed partial class AppearanceViewModel
         {
             all.Add(Switch("光照响应", () => PartLit, v => PartLit = v, note: LitNote));
             all.Add(Always("宝石质感", 0, 100, 1, "%", () => PartGem, v => PartGem = v));
+            all.AddRange(ModelShapeFields());
         }
+        if (Reacts(kind)) all.Add(WhenField());
         if (ring)
         {
             all.Add(Always("纵深", 0, 100, 1, "%", () => PartRingDepth, v => PartRingDepth = v));
@@ -218,7 +224,7 @@ public sealed partial class AppearanceViewModel
 
     private IEnumerable<ElementField> PartEffects(ScenePartKind kind)
     {
-        bool light = kind == ScenePartKind.Light, model = kind == ScenePartKind.Model, ring = kind == ScenePartKind.Ring;
+        bool light = kind == ScenePartKind.Light, model = kind == ScenePartKind.Model, ring = kind == ScenePartKind.Ring, halo = kind == ScenePartKind.Halo;
         IEnumerable<ElementField> all = Array.Empty<ElementField>();
         if (model || ring) all = all.Concat(EffectGroup("turn", Always("旋转速度", -180, 180, 1, "°/s", () => PartTurn, v => PartTurn = v)));
         if (model) all = all.Concat(EffectGroup("react", Always("每次转动", -360, 360, 5, "°", () => PartReact, v => PartReact = v)));
@@ -232,7 +238,8 @@ public sealed partial class AppearanceViewModel
             all = all.Concat(EffectGroup("ring_glow", Always("大小", 0, 24, 0.5, "px", () => PartRingGlow, v => PartRingGlow = v)))
                 .Concat(EffectGroup("trail", When(new ElementField { Title = "拖尾", Kind = ElementFieldKind.Mark }, () => PartHasArc)));
         }
-        if (!model && !ring)
+        if (kind == ScenePartKind.Sprite) all = all.Concat(EffectGroup("bloom", Always("强度", 0, 400, 5, "%", () => PartBloom, v => PartBloom = v)));
+        if (light || halo)
         {
             all = all.Concat(EffectGroup("breathe",
                 Always("呼吸幅度", 5, 100, 5, "%", () => PartPulseAmount, v => PartPulseAmount = v),
@@ -264,7 +271,7 @@ public sealed partial class AppearanceViewModel
                 When(Always("呼吸周期", 0.5, 20, 0.5, "s", () => PartOwnLightPeriod, v => PartOwnLightPeriod = v), () => PartOwnLightPulses),
                 Fine(When(Always("呼吸相位", -180, 360, 5, "°", () => PartOwnLightPhase, v => PartOwnLightPhase = v), () => PartOwnLightPulses))));
         }
-        return all;
+        return all.Concat(PartPropEffects(kind));
     }
 
     // ---------------------------------------------------------------- 部件的光影
@@ -284,8 +291,8 @@ public sealed partial class AppearanceViewModel
 
     public double PartBloom
     {
-        get => IsSolidPart ? PartRatio("bloom") : 0;
-        set { if (IsSolidPart) SetPartRatio("bloom", value); }
+        get => IsSolidPart || PartKind == ScenePartKind.Sprite ? PartRatio("bloom") : 0;
+        set { if (IsSolidPart || PartKind == ScenePartKind.Sprite) SetPartRatio("bloom", value); }
     }
 
     /// <summary>光环近大远小的程度。</summary>

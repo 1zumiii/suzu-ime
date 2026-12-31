@@ -238,6 +238,7 @@ public sealed class GalleryMiniPreview : Grid
         _sceneHost.Children.Add(_sceneImage);
         Children.Add(_sceneHost);
 
+        Unloaded += (_, _) => Play(false);
         SizeChanged += (_, e) =>
         {
             Clip = new RectangleGeometry
@@ -255,19 +256,21 @@ public sealed class GalleryMiniPreview : Grid
     public async void ShowRendered(AppearanceSettings? settings, string folder, string? userDir, double scale)
     {
         if (settings is null) return;
+        Play(false);
+        _still = null;
         if (scale <= 0) scale = 1;
         double zoom = scale * CardFrame.Zoom(settings.FontSize);
         uint dpi = (uint)Math.Round(96 * zoom);
         string json = AppearanceFormat.CardJson(settings, ThemeBrushes.Current == ElementTheme.Dark);
         string scene = Path.Combine("scenes", settings.Extras.Text("scene_theme") + ".json");
         long Stamp(string? dir, string file) => string.IsNullOrEmpty(dir) ? 0 : File.GetLastWriteTimeUtc(Path.Combine(dir, file)).Ticks;
+        string[] folders = new[] { folder, userDir }.OfType<string>().Where(d => d.Length > 0).ToArray();
         string key = $"{folder}|{Stamp(folder, "appearance.json")}|{Stamp(folder, scene)}|{Stamp(userDir, scene)}|{dpi}|{json}";
         if (!s_scenes.TryGetValue(key, out SceneImage? image))
         {
             if (_shown == null) _stage.Visibility = Visibility.Collapsed;   // 不先闪一下手绘的
             _shown = key;
-            Services.ThemeKit.ThemeFrame? f = await NativePreviewRenderer.CardAsync(json,
-                new[] { folder, userDir }.OfType<string>().Where(d => d.Length > 0).ToList(), dpi, Words);
+            Services.ThemeKit.ThemeFrame? f = await NativePreviewRenderer.CardAsync(json, folders, dpi, Words);
             if (_shown != key) return;   // 等的时候又换了内容
             if (f is null)
             {
@@ -285,6 +288,94 @@ public sealed class GalleryMiniPreview : Grid
         }
         _shown = key;
         ShowImage(image.Bitmap, image.Frame);
+        _still = new(image, json, folders, dpi, scale, userDir);
+        if (_wanted) Play(true);   // 图画好之前鼠标就停在上面了
+    }
+
+    // ---------------------------------------------------------------- 悬停播放
+
+    private const int HoverDelay = 180, StayTime = 1100;   // 毫秒：停多久才开始，每个候选选中多久
+
+    /// <summary>引擎画好的静止画面，和接着画动画要用的东西。在线主题的封面图和手绘的没有。</summary>
+    private sealed record Still(SceneImage Image, string Json, string[] Folders, uint Dpi, double Scale, string? UserDir);
+
+    private Still? _still;
+    private bool _wanted;
+    private CancellationTokenSource? _show;
+    private static GalleryMiniPreview? s_playing;   // 同时最多一张在动
+
+    /// <summary>鼠标停在卡片上时像打字那样动起来，移开恢复静止。停一小会儿才开始，只是路过时不动。</summary>
+    public void Play(bool on)
+    {
+        _wanted = on;
+        if (!on)
+        {
+            Stop();
+            return;
+        }
+        if (_show != null || _still is not { } still || CalmMotion.HoldsStill(still.UserDir)) return;
+        s_playing?.Stop();
+        s_playing = this;
+        _show = new CancellationTokenSource();
+        _ = PlayAsync(still, _show.Token);
+    }
+
+    private void Stop()
+    {
+        if (_show == null) return;
+        _show.Cancel();
+        _show = null;
+        if (s_playing == this) s_playing = null;
+        if (_still is { } still) ShowImage(still.Image.Bitmap, still.Image.Frame);
+    }
+
+    private async Task PlayAsync(Still still, CancellationToken stopped)
+    {
+        try
+        {
+            await Task.Delay(HoverDelay, stopped);
+            WriteableBitmap? bitmap = null;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (bool first = true; ; first = false)
+            {
+                double now = clock.Elapsed.TotalMilliseconds;
+                Services.ThemeKit.ThemeFrame? f = await NativePreviewRenderer.CardAsync(still.Json, still.Folders, still.Dpi, Words,
+                    (int)(now / StayTime) % Words.Length, now / 1000, first);
+                if (stopped.IsCancellationRequested) return;
+                if (f is null) break;
+                if (bitmap == null || bitmap.PixelWidth != f.Width || bitmap.PixelHeight != f.Height) bitmap = new WriteableBitmap(f.Width, f.Height);
+                using (Stream stream = bitmap.PixelBuffer.AsStream()) stream.Write(f.Pixels, 0, f.Pixels.Length);
+                bitmap.Invalidate();
+                PlaceFrame(bitmap, f, still);
+                await NextScreenFrame(stopped);
+            }
+            Stop();   // 画不出来，回到静止的
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>候选框的左上角和大小照静止画面，换选时不跟着晃。</summary>
+    private void PlaceFrame(WriteableBitmap bitmap, Services.ThemeKit.ThemeFrame f, Still still)
+    {
+        CardFrame rest = still.Image.Frame;
+        var (scale, left, top) = rest.Place(ActualWidth, ActualHeight);
+        double px = XamlRoot?.RasterizationScale ?? 1;
+        _sceneImage.Source = bitmap;
+        _sceneImage.Width = f.Width / still.Scale * scale;
+        _sceneImage.Height = f.Height / still.Scale * scale;
+        Canvas.SetLeft(_sceneImage, Math.Round((left + (rest.Box.X - f.X / still.Scale) * scale) * px) / px);
+        Canvas.SetTop(_sceneImage, Math.Round((top + (rest.Box.Y - f.Y / still.Scale) * scale) * px) / px);
+    }
+
+    private static async Task NextScreenFrame(CancellationToken stopped)
+    {
+        var next = new TaskCompletionSource();
+        void Tick(object? sender, object e) => next.TrySetResult();
+        CompositionTarget.Rendering += Tick;
+        try { await next.Task.WaitAsync(stopped); }
+        finally { CompositionTarget.Rendering -= Tick; }
     }
 
     /// <summary>场景报得出装置伸多远；普通皮肤的画面就是候选框加挂件、边框和阴影，超出太多的只会是阴影。</summary>

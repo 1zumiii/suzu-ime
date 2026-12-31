@@ -12,6 +12,7 @@
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <utility>
 
 #include <suzu/win/skin/skin_codec.h>
 #include <suzu/win/transport/pipe_endpoint.h>
@@ -130,8 +131,8 @@ suzu::render::Appearance ToRenderAppearance(const AppearanceConfig& ap,
   out.pager_next = "\xE2\x80\xBA";  // ›
   out.pager_font_size = ap.pager_font_size;
   out.pager_weight = ap.pager_font_weight;
-  if (ap.pager_spacing >= 0.0f) {
-    // 与 Mac 一样：每个箭头占字号的 12/14 宽，两格之间留 pager_spacing
+  if (ap.pager_spacing >= 0.0f || ap.pager_gap >= 0.0f) {
+    // 与 Mac 一样：每个箭头占字号的 12/14 宽，两格之间留 pager_spacing。pager_gap 见 SpacePager
     const float size = ap.pager_font_size > 0.0f ? ap.pager_font_size : out.label_font_size;
     out.pager_cell_width = size * 12.0f / 14.0f;
     out.pager_spacing = ap.pager_spacing;
@@ -275,13 +276,11 @@ bool CandidateRenderer::EnsureTextFormat(UINT dpi) {
   if (!bundled_fonts_tried_) {
     bundled_fonts_tried_ = true;
     bundled_fonts_ = LoadBundledFonts(dwrite_);
-    if (bundled_fonts_ != nullptr && FAILED(dwrite_->GetSystemFontCollection(&system_fonts_))) {
-      system_fonts_ = nullptr;
-    }
+    if (FAILED(dwrite_->GetSystemFontCollection(&system_fonts_))) system_fonts_ = nullptr;
   }
   std::wstring family = appearance_.font_family;
   if (family.empty()) family = bundled_fonts_ != nullptr ? kBundledFamily : kFontFamily;
-  IDWriteFontCollection* collection = family == kBundledFamily ? bundled_fonts_ : nullptr;
+  IDWriteFontCollection* collection = BundledFor(family);
   const int weight = std::clamp(appearance_.font_weight, 100, 900);
   if (format_ != nullptr && format_dpi_ == dpi && format_zoom_ == zoom_ &&
       format_font_size_ == desired_font && format_family_ == family &&
@@ -305,11 +304,22 @@ bool CandidateRenderer::EnsureTextFormat(UINT dpi) {
   format_font_size_ = desired_font;
   format_font_weight_ = weight;
   format_family_ = family;
-  format_bundled_ = collection != nullptr;
+  format_fonts_ = collection;
   return true;
 }
 
+IDWriteFontCollection* CandidateRenderer::BundledFor(const std::wstring& family) {
+  if (family == kBundledFamily) return bundled_fonts_;
+  if (!IsPixelFamily(family)) return nullptr;
+  if (!pixel_fonts_tried_) {
+    pixel_fonts_tried_ = true;
+    pixel_fonts_ = LoadPixelFonts(dwrite_);
+  }
+  return pixel_fonts_;
+}
+
 void CandidateRenderer::ReleaseTextCache() {
+  pixel_blocks_.clear();
   for (auto& e : text_cache_) {
     SafeRelease(e.layout);
   }
@@ -348,7 +358,8 @@ IDWriteTextLayout* CandidateRenderer::BuildDWriteLayout(
     suzu::render::TextRole role,
     float font_size_px,
     int font_weight,
-    suzu::render::TextMetrics& out_metrics) {
+    suzu::render::TextMetrics& out_metrics,
+    float shrink) {
   out_metrics = {};
   if (dwrite_ == nullptr || format_ == nullptr || wide.empty()) return nullptr;
   IDWriteTextLayout* layout = nullptr;
@@ -359,25 +370,24 @@ IDWriteTextLayout* CandidateRenderer::BuildDWriteLayout(
   }
   const DWRITE_TEXT_RANGE all{0, static_cast<UINT32>(wide.size())};
   // 这种文字单独选了字体
-  bool bundled = format_bundled_;
+  IDWriteFontCollection* bundled = format_fonts_;
   if (const std::wstring& own = appearance_.role_fonts[static_cast<size_t>(role)]; !own.empty() && own != format_family_) {
-    const bool want_bundled = own == kBundledFamily && bundled_fonts_ != nullptr;
-    IDWriteFontCollection* fonts = want_bundled ? bundled_fonts_ : system_fonts_;
-    if (want_bundled != bundled && fonts != nullptr) {
+    IDWriteFontCollection* want = BundledFor(own);
+    if (IDWriteFontCollection* fonts = want != nullptr ? want : system_fonts_; want != bundled && fonts != nullptr) {
       layout->SetFontCollection(fonts, all);
-      bundled = want_bundled;
+      bundled = want;
     }
     layout->SetFontFamilyName(own.c_str(), all);
   }
   if (appearance_.role_italic[static_cast<size_t>(role)]) layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC, all);
-  if (const float gap = appearance_.role_letter_spacing[static_cast<size_t>(role)] * scale_; gap != 0.0f) {
+  if (const float gap = appearance_.role_letter_spacing[static_cast<size_t>(role)] * scale_ / shrink; gap != 0.0f) {
     IDWriteTextLayout1* more = nullptr;
     if (SUCCEEDED(layout->QueryInterface(__uuidof(IDWriteTextLayout1), reinterpret_cast<void**>(&more)))) {
       more->SetCharacterSpacing(gap * 0.5f, gap * 0.5f, 0.0f, all);   // 两边各一半，整段仍居中
       more->Release();
     }
   }
-  ApplyEmojiFont(layout, wide, bundled ? system_fonts_ : nullptr);
+  ApplyEmojiFont(layout, wide, bundled != nullptr ? system_fonts_ : nullptr);
   if (font_size_px > 0.0f && std::fabs(font_size_px - format_->GetFontSize()) > 0.05f) {
     layout->SetFontSize(font_size_px, all);
   }
@@ -432,6 +442,33 @@ void CandidateRenderer::LiftPager(suzu::render::Appearance& ap) {
   };
   const int weight = ap.pager_weight > 0 ? ap.pager_weight : ap.label_weight;
   ap.pager_lift = (drop(ap.pager_font_size, weight) - drop(ap.label_font_size, ap.label_weight)) / scale_;
+}
+
+void CandidateRenderer::SpacePager(suzu::render::Appearance& ap) {
+  const float size = ap.pager_font_size > 0.0f ? ap.pager_font_size : ap.label_font_size;
+  const int weight = ap.pager_weight > 0 ? ap.pager_weight : ap.label_weight;
+  struct Arrow {
+    float width = 0.0f, left = 0.0f, right = 0.0f;
+  };
+  const auto measure = [&](const wchar_t* sign) {
+    Arrow a;
+    suzu::render::TextMetrics m{};
+    IDWriteTextLayout* layout = BuildDWriteLayout(sign, suzu::render::TextRole::kPager, size * scale_, weight, m);
+    if (layout == nullptr) return a;
+    DWRITE_OVERHANG_METRICS ink{};
+    if (SUCCEEDED(layout->GetOverhangMetrics(&ink))) a = {m.width / scale_, -ink.left / scale_, (layout->GetMaxWidth() + ink.right) / scale_};
+    layout->Release();
+    return a;
+  };
+  const Arrow a = measure(L"\u2039"), b = measure(L"\u203A");
+  if (ap.pager_cell_width <= 0.0f) {   // 按箭头本身的宽度排，中间 6
+    pager_gap_ = a.width - a.right + 6.0f + b.left;
+    return;
+  }
+  // 两格挨着时，两个箭头看得见的边之间还空着多少
+  const float inset = ap.pager_cell_width + (a.width - b.width) * 0.5f - a.right + b.left;
+  if (appearance_.pager_gap >= 0.0f) ap.pager_spacing = appearance_.pager_gap - inset;
+  pager_gap_ = ap.pager_spacing + inset;
 }
 
 suzu::render::TextMetrics CandidateRenderer::MeasureText(std::string_view utf8,
@@ -494,9 +531,12 @@ void CandidateRenderer::CurrentBackgrounds(suzu::render::Rgba& panel, suzu::rend
 
 void CandidateRenderer::Update(const protocol::SnapshotResponse& snapshot) {
   if (!EnsureCreated()) return;
+  // 提示和收起之后再弹出，都算重新出现
+  if (toast_mode_ && scene_canvas_ != nullptr) scene_canvas_->motion.Reset();
   toast_mode_ = false;
   ReloadAppearanceIfNeeded();
   if (!appearance_.show_preedit && snapshot.candidates.empty()) {
+    if (scene_canvas_ != nullptr) scene_canvas_->motion.Reset();
     render::Publish(*surface_, {request_}, nullptr);
     published_ = true;
     return;
@@ -515,6 +555,7 @@ void CandidateRenderer::Update(const protocol::SnapshotResponse& snapshot) {
   render_ap.custom_mark_scale = skin::BadgeScaleAt(zoom_, comment_size, kMarkerSide, render_ap.badge_scale);
   render_ap.badge_scale = skin::BadgeScaleAt(zoom_, render_ap.font_size, kMarkerSide, render_ap.badge_scale);
   LiftPager(render_ap);
+  SpacePager(render_ap);
   palette_ = render_ap.palette;
 
   suzu::render::CandidateSnapshot render_snap{};
@@ -567,6 +608,7 @@ void CandidateRenderer::ShowModeToast(bool ascii_mode) {
   SyncScene(user_dir_);
   if (!EnsureTextFormat(dpi_)) return;
   ReleaseTextCache();
+  if (scene_canvas_ != nullptr) scene_canvas_->motion.Reset();
   toast_mode_ = true;
   toast_chinese_ = !ascii_mode;
   const float s = scale_;
@@ -636,8 +678,10 @@ void CandidateRenderer::Destroy() {
   format_font_size_ = 0.0f;
   SafeRelease(bundled_fonts_);
   SafeRelease(system_fonts_);
-  bundled_fonts_tried_ = false;
-  format_bundled_ = false;
+  SafeRelease(pixel_fonts_);
+  bundled_fonts_tried_ = pixel_fonts_tried_ = false;
+  format_fonts_ = nullptr;
+  ReleasePixelTarget();
   SafeRelease(dwrite_);
   SafeRelease(d2d_);
 }
@@ -647,10 +691,10 @@ void CandidateRenderer::RefreshDarkMode() noexcept {
           (appearance_.theme == ThemeMode::kSystem && IsSystemDarkMode());
 }
 
-void CandidateRenderer::DrawMarker(const suzu::render::DrawCommand& cmd,
+void CandidateRenderer::DrawMarker(ID2D1RenderTarget* rt, const suzu::render::DrawCommand& cmd,
                                    float ox, float oy,
                                    ID2D1SolidColorBrush* brush) {
-  if (d2d_ == nullptr || rt_ == nullptr || brush == nullptr) return;
+  if (d2d_ == nullptr || rt == nullptr || brush == nullptr) return;
   const float side = std::min(cmd.rect.Width(), cmd.rect.Height());
   if (side <= 0.0f) return;
   const float em = side / kMarkerSide;
@@ -678,9 +722,9 @@ void CandidateRenderer::DrawMarker(const suzu::render::DrawCommand& cmd,
       sink->Close();
       sink->Release();
       if (fill) {
-        rt_->FillGeometry(g, brush);
+        rt->FillGeometry(g, brush);
       } else {
-        rt_->DrawGeometry(g, brush, stroke);
+        rt->DrawGeometry(g, brush, stroke);
       }
     }
     g->Release();
@@ -933,10 +977,11 @@ void CandidateRenderer::DrawStyled(const std::vector<uint8_t>& pixels, int full_
 
 void CandidateRenderer::DrawTextCommand(const suzu::render::DrawCommand& cmd, float ox, float oy,
                                         suzu::render::Rgba color, ID2D1SolidColorBrush* brush) {
+  if (DrawBlocks(cmd, ox, oy, color)) return;
   const bool marker = cmd.kind == suzu::render::DrawOpKind::kDrawMarker;
   brush->SetColor(ToD2D(color));
   if (marker && cmd.marker_kind != suzu::render::MarkerKind::kCustom) {
-    DrawMarker(cmd, ox, oy, brush);
+    DrawMarker(rt_, cmd, ox, oy, brush);
     return;
   }
   const CachedLayout* cl = FindOrCreateLayout(render_session_.CurrentList().TextOf(cmd),
@@ -1399,6 +1444,17 @@ void CandidateRenderer::Render() {
   ReleaseDC(nullptr, screen);
 }
 
+void CandidateRenderer::ApplyPreviewRequests(const suzu::render::DisplayList& dl) {
+  const bool restart = std::exchange(preview_restart_, false);
+  const int play = std::exchange(preview_play_, -1);
+  if (scene_ == nullptr) return;
+  suzu::render::SceneMotionState& motion = scene_canvas_->motion;
+  motion.reactions.Hold(preview_hold_.kind, preview_hold_.source, preview_hold_.state);
+  // 指定时刻的画面从“出现”已经演完的样子开始
+  if (restart) suzu::render::BuildSceneWithMotion(dl, *scene_, scale_, AnimationElapsed() - 60.0, motion, false, scene_canvas_->frame, render::kPixels);
+  if (play >= 0 && play <= static_cast<int>(suzu::render::kSceneEvents)) motion.reactions.Play(static_cast<suzu::render::SceneEvent>(play));
+}
+
 bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
                                       const std::wstring& skin_user_dir,
                                       UINT dpi,
@@ -1432,6 +1488,7 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
       ToRenderAppearance(appearance_, pal, scale_, 0, scene_ != nullptr, SceneUsesOwnColors());
   ApplyScene(render_ap);
   LiftPager(render_ap);
+  SpacePager(render_ap);
   palette_ = render_ap.palette;
 
   suzu::render::CandidateSnapshot render_snap{};
@@ -1472,6 +1529,7 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
   if (width_ <= 0 || height_ <= 0) return false;
 
   UpdateCanvas();
+  ApplyPreviewRequests(dl);
   Render();
   if (!published_ || bits_ == nullptr || dib_w_ <= 0 || dib_h_ <= 0) return false;
 
@@ -1485,6 +1543,7 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
   out.animated = LiveBackdrop() || settling_;
   out.scene_failed = scene_failed_;
   out.clipped = canvas_clipped_;
+  out.pager_gap = pager_gap_;
   out.reach = reach_;
   out.regions = suzu::render::CollectHitRegions(dl);
   const float dx = static_cast<float>(margin_left_ - dl.panel_x);

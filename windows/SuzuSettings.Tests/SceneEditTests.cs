@@ -133,7 +133,7 @@ public sealed class SceneEditTests : IDisposable
         vm.Select(new(CanvasElement.ScenePart, Main));
         // 控件回传原值不算改动
         vm.PartStrength = vm.PartStrength;
-        vm.PartAnchorIndex = vm.PartAnchorIndex;
+        vm.PartAnchor = vm.PartAnchor;
         vm.SetPartColor("#ffeedd");
         vm.PartShown = true;
         Assert.False(vm.SceneCanRestore);

@@ -81,6 +81,7 @@ struct AppearanceConfig {
   float pager_font_size = 0.0f;
   int pager_font_weight = 0;
   float pager_spacing = -1.0f;
+  float pager_gap = -1.0f;   // 两个箭头看得见的边之间的距离，设了就不看 pager_spacing
   bool has_pager_color = false;
   uint32_t pager_color = 0;
   bool show_ai_badge = true;

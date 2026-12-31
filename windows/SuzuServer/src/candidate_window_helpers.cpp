@@ -2,7 +2,9 @@
 
 #include <dwrite_3.h>
 
+#include <fstream>
 #include <iterator>
+#include <mutex>
 
 namespace suzu::win::tip {
 
@@ -11,6 +13,37 @@ namespace {
 // 内置候选字体：安装目录 share\fonts\LXGWNeoXiHei.ttf（霞鹜新晰黑，IPA 字体许可）
 constexpr wchar_t kBundledFamily[] = L"LXGW Neo XiHei";
 constexpr wchar_t kBundledFontFile[] = L"fonts\\LXGWNeoXiHei.ttf";
+
+struct PixelFont {
+  const wchar_t* family;
+  const wchar_t* file;
+};
+constexpr PixelFont kPixelFonts[] = {
+    {L"Fusion Pixel 10px Prop zh-Hans", L"fonts\\fusion-pixel-10px-proportional-zh_hans.ttf.woff2"},
+    {L"Fusion Pixel 12px Prop zh-Hans", L"fonts\\fusion-pixel-12px-proportional-zh_hans.ttf.woff2"},
+};
+
+// woff2 在内存里解开，加进 builder
+bool AddPacked(IDWriteFactory5* f5, IDWriteInMemoryFontFileLoader* loader, IDWriteFontSetBuilder1* builder, const std::wstring& path) {
+  std::ifstream in(path.c_str(), std::ios::binary);
+  const std::vector<char> packed((std::istreambuf_iterator<char>(in)), {});
+  if (packed.empty()) return false;
+  IDWriteFontFileStream* stream = nullptr;
+  if (FAILED(f5->UnpackFontFile(DWRITE_CONTAINER_TYPE_WOFF2, packed.data(), static_cast<UINT32>(packed.size()), &stream))) return false;
+  UINT64 size = 0;
+  const void* data = nullptr;
+  void* context = nullptr;
+  IDWriteFontFile* file = nullptr;
+  bool ok = false;
+  if (SUCCEEDED(stream->GetFileSize(&size)) && SUCCEEDED(stream->ReadFileFragment(&data, 0, size, &context))) {
+    // 不给所有者，加载器自己留一份
+    ok = SUCCEEDED(loader->CreateInMemoryFontFileReference(f5, data, static_cast<UINT32>(size), nullptr, &file)) && SUCCEEDED(builder->AddFontFile(file));
+    stream->ReleaseFileFragment(context);
+  }
+  SafeRelease(file);
+  SafeRelease(stream);
+  return ok;
+}
 
 }  // namespace
 
@@ -202,6 +235,42 @@ IDWriteFontCollection* LoadBundledFonts(IDWriteFactory* factory) {
     }
   }
   return collection;
+}
+
+bool IsPixelFamily(const std::wstring& family) noexcept {
+  for (const PixelFont& f : kPixelFonts) if (family == f.family) return true;
+  return false;
+}
+
+IDWriteFontCollection* LoadPixelFonts(IDWriteFactory* factory) {
+  // 每次弹出候选窗都会新建绘制器，字体留在进程里。工厂是共享的，各线程都能用
+  static std::mutex lock;
+  static IDWriteFontCollection1* fonts = nullptr;
+  if (factory == nullptr) return nullptr;
+  std::lock_guard<std::mutex> guard(lock);
+  if (fonts == nullptr) {
+    IDWriteFactory5* f5 = nullptr;
+    if (FAILED(factory->QueryInterface(__uuidof(IDWriteFactory5), reinterpret_cast<void**>(&f5)))) return nullptr;
+    IDWriteInMemoryFontFileLoader* loader = nullptr;
+    IDWriteFontSetBuilder1* builder = nullptr;
+    IDWriteFontSet* set = nullptr;
+    if (SUCCEEDED(f5->CreateInMemoryFontFileLoader(&loader)) && SUCCEEDED(f5->RegisterFontFileLoader(loader)) &&
+        SUCCEEDED(f5->CreateFontSetBuilder(&builder))) {
+      bool any = false;
+      for (const PixelFont& f : kPixelFonts) {
+        const std::wstring path = FindSharedPath(f.file);
+        any = (!path.empty() && AddPacked(f5, loader, builder, path)) || any;
+      }
+      if (!any || FAILED(builder->CreateFontSet(&set)) || FAILED(f5->CreateFontCollectionFromFontSet(set, &fonts))) fonts = nullptr;
+      if (fonts == nullptr) f5->UnregisterFontFileLoader(loader);
+    }
+    SafeRelease(set);
+    SafeRelease(builder);
+    SafeRelease(loader);
+    SafeRelease(f5);
+  }
+  if (fonts != nullptr) fonts->AddRef();
+  return fonts;
 }
 
 }  // namespace suzu::win::tip

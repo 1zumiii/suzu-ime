@@ -17,6 +17,9 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     /// <summary>内置字体的字族名，与候选窗的 kBundledFamily 相同。</summary>
     private const string BundledFont = "LXGW Neo XiHei";
 
+    /// <summary>内置的像素字体，与候选窗的 LoadPixelFonts 相同。</summary>
+    private static readonly string[] PixelFonts = { "Fusion Pixel 10px Prop zh-Hans", "Fusion Pixel 12px Prop zh-Hans" };
+
     private readonly ISettingsService _service;
     private bool _loading;
     private bool _loaded;
@@ -147,7 +150,7 @@ public sealed partial class AppearanceViewModel : PageViewModelBase
     /// <summary>页面打开时传入系统里的字体。</summary>
     public void SetInstalledFonts(IEnumerable<string> fonts)
     {
-        _installedFonts = fonts.Where(f => !string.IsNullOrWhiteSpace(f))
+        _installedFonts = fonts.Concat(PixelFonts).Where(f => !string.IsNullOrWhiteSpace(f))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(f => f, StringComparer.CurrentCulture)
             .ToList();

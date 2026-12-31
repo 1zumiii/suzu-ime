@@ -88,7 +88,8 @@ public sealed partial class AppearanceViewModel
             Always("窗光方位", -180, 180, 5, "°", () => WindowTurn, v => WindowTurn = v),
             Always("窗光大小", 20, 300, 5, "%", () => WindowSize, v => WindowSize = v),
             Always("柔和度", 0, 100, 1, "%", () => EnvironmentSoft, v => EnvironmentSoft = v),
-        }.Select(f => When(f, () => ReflectsEnvironment))).ToArray()));
+        }.Select(f => When(f, () => ReflectsEnvironment))).ToArray()))
+        .Concat(PixelFields());
 
     // ---------------------------------------------------------------- 玻璃覆层
 

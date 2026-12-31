@@ -114,7 +114,7 @@ SUZU_WIN_CONTROL_API int32_t suzu_win_control_render_preview(
 
 // What a theme tool wants drawn: its own candidates at a fixed moment of the animation, so that the same input
 // always gives the same picture. A selection change since the previous frame on this thread animates like the
-// candidate window does, unless `restart` is set.
+// candidate window does, unless `restart` is set: that starts with the theme's appear motion already finished.
 typedef struct SuzuControlSample {
   uint32_t struct_size;
   int32_t count;                  // 1-9
@@ -183,11 +183,40 @@ SUZU_WIN_CONTROL_API int32_t suzu_win_control_preview_scene_parts(
 // selection animation.
 SUZU_WIN_CONTROL_API void suzu_win_control_set_preview_highlighted(int32_t index);
 
+// The next preview on this thread acts as if this just happened, for trying out a theme's motion:
+// 0 the window appeared, 1 the selection moved, 2 the page turned, 3 a key was typed.
+SUZU_WIN_CONTROL_API void suzu_win_control_preview_play(int32_t event);
+
+// The next previews on this thread keep one scene part in one of its states. part_kind: 0 model, 1 sprite, 2 halo.
+// state -1 lets it go.
+SUZU_WIN_CONTROL_API void suzu_win_control_preview_hold_state(int32_t part_kind, int32_t part_index, int32_t state);
+
+// Distance between the visible edges of the two page arrows in the last preview on this thread, at 96 DPI.
+SUZU_WIN_CONTROL_API float suzu_win_control_preview_pager_gap(void);
+
 // Previews use this JSON in place of the file of scene theme `id_utf8`, so edits show before they are saved.
 // Pass NULL or an empty id to go back to the files.
 SUZU_WIN_CONTROL_API void suzu_win_control_set_scene_draft(
     const char* id_utf8,
     const char* json_utf8);
+
+// Reads a picture or an animation (PNG, APNG, GIF, WebP, BMP, JPEG) for use as pixels in a scene: scaled down to fit
+// max_width x max_height, at most max_frames frames spread evenly over the whole animation.
+typedef struct SuzuControlSprite {
+  uint32_t struct_size;
+  int32_t width, height;
+  int32_t frames;      // in rgba, one after another
+  int32_t animated;    // the file has more than one frame
+  double seconds;      // length of the whole animation
+  uint8_t* rgba;       // not premultiplied; free with suzu_win_control_free_bytes
+} SuzuControlSprite;
+
+SUZU_WIN_CONTROL_API int32_t suzu_win_control_read_sprite(
+    const char* path_utf8,
+    int32_t max_width,
+    int32_t max_height,
+    int32_t max_frames,
+    SuzuControlSprite* out);
 
 // Checks that a .glb can be used as a scene model. Returns SUZU_CONTROL_OK, or SUZU_CONTROL_INVALID_ARGUMENT
 // with the reason (English, always NUL-terminated) in out_error.
