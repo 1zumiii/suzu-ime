@@ -4,7 +4,7 @@ Generate cross-platform Suzu branding icon assets from SVG source masters.
 Zero external dependencies (Python 3 standard library only).
 
 Outputs:
-  assets/branding/windows/{app.ico, tray-dark.ico, tray-light.ico}
+  assets/branding/windows/{app.ico, tray-dark.ico, tray-light.ico, tray-en-dark.ico, tray-en-light.ico}
   assets/branding/macos/AppIcon.appiconset/{Contents.json, icon_*.png}
   assets/branding/macos/MenuBarIcon.pdf
   assets/branding/android/{ic_launcher_foreground.xml, ic_launcher_background.xml, ic_launcher_monochrome.xml}
@@ -454,13 +454,21 @@ def write_android_drawables(app_shapes: list[dict], mono_shapes: list[dict]) -> 
 # Main entry
 # ---------------------------------------------------------------------------
 
+def write_tray_icons() -> None:
+    """Tray icons: 铃 while typing Chinese, 音 while typing English."""
+    dark = {"#222634": "#ECEAE4", "#7C5CFA": "#A78BFA"}
+    for source, name in (("logo-small.svg", "tray"), ("logo-small-en.svg", "tray-en")):
+        for theme, color_map in (("dark", dark), ("light", None)):
+            vw, vh, shapes = load_svg_shapes(SOURCE_DIR / source, color_map=color_map)
+            write_ico(
+                WIN_DIR / f"{name}-{theme}.ico",
+                [(sz, rasterize_svg(vw, vh, shapes, sz, ss=4)) for sz in (16, 20, 24, 28, 32, 48)],
+            )
+
+
 def main() -> None:
     app_vw, app_vh, app_shapes = load_svg_shapes(SOURCE_DIR / "app-icon.svg")
     small_vw, small_vh, small_light_shapes = load_svg_shapes(SOURCE_DIR / "logo-small.svg")
-    _, _, small_dark_shapes = load_svg_shapes(
-        SOURCE_DIR / "logo-small.svg",
-        color_map={"#222634": "#ECEAE4", "#7C5CFA": "#A78BFA"},
-    )
     mono_vw, mono_vh, mono_shapes = load_svg_shapes(SOURCE_DIR / "logo-monochrome.svg")
 
     # 16px app icon frame: warm-paper card + bold small-size glyph with solid diamond
@@ -497,15 +505,7 @@ def main() -> None:
         app_frames.append((sz, rasterize_svg(app_vw, app_vh, app_shapes, sz, ss=ss)))
     write_ico(WIN_DIR / "app.ico", app_frames)
 
-    tray_sizes = (16, 20, 24, 28, 32, 48)
-    write_ico(
-        WIN_DIR / "tray-dark.ico",
-        [(sz, rasterize_svg(small_vw, small_vh, small_dark_shapes, sz, ss=4)) for sz in tray_sizes],
-    )
-    write_ico(
-        WIN_DIR / "tray-light.ico",
-        [(sz, rasterize_svg(small_vw, small_vh, small_light_shapes, sz, ss=4)) for sz in tray_sizes],
-    )
+    write_tray_icons()
 
     # 2. macOS AppIcon.appiconset + MenuBarIcon.pdf
     print("Generating macOS AppIcon.appiconset & MenuBarIcon.pdf...")

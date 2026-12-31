@@ -3,9 +3,11 @@
 #include <atomic>
 
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 #include <suzu/win/protocol/errors.h>
 #include <suzu/win/protocol/messages.h>
@@ -188,6 +190,8 @@ class CoreBridge {
 
   // 英文状态的两个开关（english_state.h）。以下除 EnglishIdleDue 外都在 CoreQueue 上调用。
   void SetEnglishPrefsPath(const std::wstring& path);
+  // 中英状态变了就调用，在 CoreQueue 上。
+  void SetAsciiListener(std::function<void(bool)> listener) { on_ascii_ = std::move(listener); }
   void SetClockForTest(uint64_t (*clock)()) noexcept { clock_ = clock; }
   // 停在英文满十分钟就切回中文。
   void RevertEnglishIfIdle();
@@ -237,6 +241,7 @@ class CoreBridge {
   FocusHint focus_hint_;
   EnglishIdle english_idle_;
   bool english_ascii_ = false;
+  std::function<void(bool)> on_ascii_;
   // 从方案重读自定义的 AI 标记文字，交给候选窗
   void LoadCustomMarks();
   std::atomic<bool> marks_stale_{false};

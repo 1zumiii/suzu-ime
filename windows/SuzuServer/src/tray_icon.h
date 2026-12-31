@@ -51,6 +51,8 @@ class TrayIcon {
   // 在托盘图标上弹一条系统通知（勿扰时段由系统推迟）。可从任意线程调用；托盘还没建好时丢弃
   void ShowNotification(const std::wstring& title, const std::wstring& text, bool warning = false);
   void NotifyLoadFailure();
+  // 图标跟着中英状态换：中文是“铃”，英文是“音”。可从任意线程调用，托盘还没建好时先记下
+  void SetAsciiMode(bool ascii);
 
  private:
   void ThreadProc();
@@ -61,6 +63,7 @@ class TrayIcon {
   std::atomic<void*> hwnd_{nullptr};
   std::atomic<bool> stop_requested_{false};
   std::atomic<bool> pending_failure_{false};
+  std::atomic<bool> ascii_{false};
   std::thread thread_;
   bool started_ = false;
 };

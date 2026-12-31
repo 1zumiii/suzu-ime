@@ -734,7 +734,9 @@ void CoreBridge::RevertEnglishIfIdle() {
 void CoreBridge::NoteEnglish(uint64_t session_id, bool switched, protocol::SnapshotResponse& snap) {
   const uint64_t now = clock_();
   if (switched && snap.ascii_mode != english_ascii_) focus_hint_.Switched(session_apps_[session_id], snap.ascii_mode, now);
+  const bool changed = snap.ascii_mode != english_ascii_;
   english_ascii_ = snap.ascii_mode;
+  if (changed && on_ascii_) on_ascii_(english_ascii_);
   english_idle_.Update(snap.ascii_mode, now);
   english_due_ = english_idle_.DueAt();
   snap.english_focus_hint = english_prefs_.focus_hint;

@@ -874,6 +874,7 @@ int RunServerMain(int argc, wchar_t** argv) {
 
   TrayIcon tray_icon;  // 比核心事件回调活得久
   CoreBridge core_bridge;
+  core_bridge.SetAsciiListener([&tray_icon](bool ascii) { tray_icon.SetAsciiMode(ascii); });
   struct CoreEvents { TrayIcon* tray; CoreBridge* bridge; } core_events{&tray_icon, &core_bridge};
   RunOnCoreQueue(core_queue, "core.start", [&]() {
     core_bridge.Initialize(core_dir_override, shared_dir, core_user_dir,

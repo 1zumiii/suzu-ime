@@ -303,8 +303,17 @@ class Harness {
     bridge_.SetClockForTest([] { return now; });
     bridge_.SetEnglishPrefsPath(path);
 
+    // 托盘图标听到的状态和通知次数
+    check(Enter(State::kIdleZh), "从中文开始");
+    bool tray = false;
+    int told = 0;
+    bridge_.SetAsciiListener([&](bool ascii) { tray = ascii, ++told; });
+
     // 都关着：不提示，过多久都停在英文
     check(Enter(State::kIdleEn), "进入英文");
+    check(tray && told == 1, "按键切到英文，托盘跟着变");
+    check(bridge_.ToggleOptionAllSessions("ascii_mode") && !tray, "托盘菜单切到中文");
+    check(bridge_.ToggleOptionAllSessions("ascii_mode") && tray && told == 3, "托盘菜单切回英文");
     protocol::SnapshotResponse s = focus(other, "b");
     check(s.ascii_mode && !s.english_focus_hint && !s.english_idle_revert, "默认关闭");
     check(!command(other, kCmdFocusHint, 0).handled, "关着不提示");
@@ -322,7 +331,9 @@ class Harness {
     check(!bridge_.EnglishIdleDue(now) && command(other, kCmdEnglishKey, 500).ascii_mode, "按过键重新计时");
     now += kTen - 500;
     check(bridge_.EnglishIdleDue(now), "到点");
+    check(tray && told == 3, "没切换就不重复通知");
     check(!command(other, kCmdEnglishKey, 0).ascii_mode, "到点后按键前先切回中文");
+    check(!tray && told == 4, "自动切回中文，托盘跟着变");
     check(!focus(session_, "a").ascii_mode && !command(session_, kCmdFocusHint, 0).handled, "别的输入框也是中文，不提示");
 
     // 定时切回：手动切换过的不会被反着切到英文
@@ -352,6 +363,7 @@ class Harness {
     check(PressCaps(false, flow, s) && !s.ascii_mode, "关大写后是中文");
     write("");
     focus(session_, "a");
+    bridge_.SetAsciiListener(nullptr);
     bridge_.DestroySession(other);
     return bad;
   }

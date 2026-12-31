@@ -23,6 +23,7 @@ constexpr UINT kWmTrayIcon = WM_APP + 101;
 constexpr UINT kTrayIconId = 1;
 // lparam 是 new 出来的 std::pair<std::wstring, std::wstring>（标题、正文），窗口过程负责释放
 constexpr UINT kWmShowNotification = WM_APP + 102;
+constexpr UINT kWmAsciiMode = WM_APP + 103;  // wparam 非零为英文
 
 constexpr UINT kCmdOpenSettings = 1001;
 constexpr UINT kCmdSync = 1003;
@@ -40,6 +41,7 @@ struct TrayState {
   HICON custom_icon = nullptr;
   bool icon_added = false;
   bool warning = false;
+  bool ascii = false;
   UINT taskbar_created_msg = 0;
   // 托盘单击和双击都打开设置；双击会先后收到 UP、DBLCLK、UP，只认第一下。
   ULONGLONG last_open_ms = 0;
@@ -75,11 +77,13 @@ int ResolveTrayIconPixels() noexcept {
   return px >= 16 ? px : 16;
 }
 
-// 从 exe 资源加载托盘图标：根据任务栏深浅色自动选择 tray-dark / tray-light，
+// 从 exe 资源加载托盘图标：中文是“铃”，英文是“音”，各按任务栏深浅色选一张，
 // 并按真实高分屏任务栏像素尺寸从 ico 里精确匹配对应分辨率，避免 16px 被拉伸发糊。
-HICON LoadSuzuTrayIcon() noexcept {
+HICON LoadSuzuTrayIcon(bool ascii) noexcept {
   const int px = ResolveTrayIconPixels();
-  const WORD res_id = IsTaskbarLightTheme() ? IDI_SUZU_TRAY_LIGHT : IDI_SUZU_TRAY_DARK;
+  const bool light = IsTaskbarLightTheme();
+  const WORD res_id = ascii ? (light ? IDI_SUZU_TRAY_EN_LIGHT : IDI_SUZU_TRAY_EN_DARK)
+                            : (light ? IDI_SUZU_TRAY_LIGHT : IDI_SUZU_TRAY_DARK);
   HICON icon = static_cast<HICON>(LoadImageW(
       GetModuleHandleW(nullptr), MAKEINTRESOURCEW(res_id), IMAGE_ICON,
       px, px, LR_DEFAULTCOLOR));
@@ -91,34 +95,42 @@ HICON LoadSuzuTrayIcon() noexcept {
   return icon;
 }
 
-void RefreshTrayIconTheme(TrayState* st) {
+void SetTip(NOTIFYICONDATAW& nid, bool ascii) {
+  wcsncpy_s(nid.szTip, ascii ? L"Suzu 输入法 · 英文（点击打开设置）" : L"Suzu 输入法 · 中文（点击打开设置）",
+            _TRUNCATE);
+}
+
+// 任务栏深浅色或中英状态变了，换图标和提示。
+void RefreshTrayIcon(TrayState* st) {
   if (!st || !st->icon_added) return;
-  HICON next_icon = LoadSuzuTrayIcon();
+  HICON next_icon = LoadSuzuTrayIcon(st->ascii);
   if (!next_icon) return;
+  st->nid.hIcon = next_icon;
+  // 用了 NOTIFYICON_VERSION_4，不带 NIF_SHOWTIP 系统不显示提示
+  st->nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+  SetTip(st->nid, st->ascii);
+  Shell_NotifyIconW(NIM_MODIFY, &st->nid);
   if (st->custom_icon) {
     DestroyIcon(st->custom_icon);
   }
   st->custom_icon = next_icon;
-  st->nid.hIcon = next_icon;
-  st->nid.uFlags = NIF_ICON;
-  Shell_NotifyIconW(NIM_MODIFY, &st->nid);
 }
 
 void AddTrayIcon(HWND hwnd, TrayState* st) {
   if (!st) return;
   if (!st->custom_icon) {
-    st->custom_icon = LoadSuzuTrayIcon();
+    st->custom_icon = LoadSuzuTrayIcon(st->ascii);
   }
   NOTIFYICONDATAW nid{};
   nid.cbSize = sizeof(nid);
   nid.hWnd = hwnd;
   nid.uID = kTrayIconId;
-  nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
   nid.uCallbackMessage = kWmTrayIcon;
   nid.hIcon = st->custom_icon
                   ? st->custom_icon
                   : LoadIconW(nullptr, reinterpret_cast<LPCWSTR>(IDI_APPLICATION));
-  wcsncpy_s(nid.szTip, L"Suzu 输入法（点击打开设置）", _TRUNCATE);
+  SetTip(nid, st->ascii);
   if (Shell_NotifyIconW(NIM_ADD, &nid)) {
     nid.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &nid);
@@ -217,7 +229,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd,
 
   if (msg == WM_SETTINGCHANGE && st != nullptr && lparam != 0 &&
       wcscmp(reinterpret_cast<LPCWSTR>(lparam), L"ImmersiveColorSet") == 0) {
-    RefreshTrayIconTheme(st);
+    RefreshTrayIcon(st);
     return 0;
   }
 
@@ -242,6 +254,12 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd,
       }
       return 0;
     }
+    case kWmAsciiMode:
+      if (st && st->ascii != (wparam != 0)) {
+        st->ascii = wparam != 0;
+        RefreshTrayIcon(st);
+      }
+      return 0;
     case kWmShowNotification: {
       std::unique_ptr<std::pair<std::wstring, std::wstring>> note(
           reinterpret_cast<std::pair<std::wstring, std::wstring>*>(lparam));
@@ -353,6 +371,11 @@ void TrayIcon::NotifyLoadFailure() {
     ShowNotification(L"Suzu 无法应用更改", L"请在“高级与诊断”中查看运行状态和日志。", true);
 }
 
+void TrayIcon::SetAsciiMode(bool ascii) {
+  ascii_.store(ascii);
+  if (HWND hwnd = static_cast<HWND>(hwnd_.load())) PostMessageW(hwnd, kWmAsciiMode, ascii ? 1 : 0, 0);
+}
+
 void TrayIcon::ShowNotification(const std::wstring& title, const std::wstring& text, bool warning) {
   HWND hwnd = static_cast<HWND>(hwnd_.load());
   if (!hwnd) return;
@@ -387,6 +410,7 @@ void TrayIcon::ThreadProc() {
     UnregisterClassW(kTrayWndClass, hinst);
     return;
   }
+  state.ascii = ascii_.load();
   AddTrayIcon(hwnd, &state);
   if (pending_failure_.load()) NotifyLoadFailure();
 
