@@ -214,6 +214,9 @@ public:
 
     std::vector<std::pair<std::string, double>> meanings(const std::string & word) override { return engine().meanings(word); }
 
+    bool has_memo() const override { return !engine().config().refiner_path.empty(); }
+    void set_seen(const std::string & text, int64_t now_sec) override { engine().set_seen(text, now_sec); }
+    void forget_memo() override { engine().forget_memo(); }
     bool prepare(const std::string & ctx) override { return engine().prepare(ctx); }
     bool is_ready() override { return engine().is_ready(); }
     int context_chars() const override { return effective_context_chars(engine().config().context_chars); }
@@ -232,6 +235,7 @@ public:
             if (bc.vocab_b_path) c.vocab_b_path = *bc.vocab_b_path;
             if (bc.weight_a) c.weight_a = std::min(1.0, std::max(0.0, *bc.weight_a));
             if (bc.fusion_schedule) c.fusion_schedule = std::min(2, std::max(0, *bc.fusion_schedule));
+            if (bc.refiner_path) c.refiner_path = *bc.refiner_path;
             if (bc.hw_accel) c.hw_accel = *bc.hw_accel;   // 与模型一起下发，免得先按旧设备加载一次
         };
         if (bc.model_path && bc.vocab_path) {

@@ -106,7 +106,7 @@ public:
     void on_edit();
 
 private:
-    void prepare_text(const std::string & c);
+    void prepare_text(const std::string & c, const std::string & extra = "");   // extra：可见文字之后还没进应用的字
     std::optional<std::string> app_context_text(const std::string & extra = "");
     SessionHost & host_;
     SessionState & st_;

@@ -168,6 +168,27 @@ TCASE("pleroma_config") {
     CHECK(ai.applied.size() == 3);
     CHECK_NEAR(ai.applied.back().weight_a.value_or(-1), 0.2, 1e-9);
 
+    // 精排模型：文件在才下发，去掉就撤回
+    CHECK_EQ(ai.applied.back().refiner_path.value_or("?"), std::string());
+    {
+        const std::string y = t::slurp(ud / "suzu_pleroma.yaml");
+        const size_t n = ai.applied.size();
+        t::spit(ud / "suzu_pleroma.yaml", y + "  \"pleroma/refiner\": \"" + (lib / "r.bin").string() + "\"\n");
+        RuntimeOverrides::notify_changed();
+        p.process_key({"r"});
+        CHECK_EQ(ai.applied.size(), n);   // 文件不存在：与没写一样
+        t::spit(lib / "r.bin", "x");
+        RuntimeOverrides::notify_changed();
+        p.process_key({"r"});
+        CHECK_EQ(ai.applied.back().refiner_path.value_or("?"), (lib / "r.bin").string());
+        CHECK_EQ(ai.applied.back().model_b_path.value_or(""), (lib / "b.gguf").string());
+        t::spit(ud / "suzu_pleroma.yaml", y);
+        RuntimeOverrides::notify_changed();
+        p.process_key({"r"});
+        CHECK_EQ(ai.applied.back().refiner_path.value_or("?"), std::string());
+        ai.applied.resize(n);
+    }
+
     // 单独使用模型库里的一个模型：只有模型 A，没有模型 B
     {
         std::string y = t::slurp(ud / "suzu_pleroma.yaml");

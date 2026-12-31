@@ -1,0 +1,16 @@
+# 精排阶段的单测（不需要模型）：
+#   cmake -G Ninja -S core/runtime/tests -B tmp/refine-build && cmake --build tmp/refine-build && ctest --test-dir tmp/refine-build
+cmake_minimum_required(VERSION 3.20)
+project(suzu_refine_tests CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(MSVC)
+  add_compile_options(/utf-8)
+else()
+  add_compile_options(-Wall -Wextra)
+endif()
+set(CORE "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+add_executable(suzu_refine_test refine_test.cpp ${CORE}/runtime/refine_stage.cpp ${CORE}/model/memo_track.cpp)
+target_include_directories(suzu_refine_test PRIVATE ${CORE})
+enable_testing()
+add_test(NAME suzu_refine_test COMMAND suzu_refine_test)

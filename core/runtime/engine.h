@@ -27,6 +27,7 @@
 #include "model/fused_model.h"
 #include "model/suzu_model.h"
 #include "runtime/clock.h"
+#include "runtime/refine_stage.h"
 #include "runtime/result_cache.h"
 #include "runtime/stats.h"
 
@@ -176,6 +177,10 @@ struct EngineConfig {
     // 两个模型怎么算：0 依次（各用全部线程），1 同时（线程对半分，总线程数不变），2 同时（各用全部线程）。
     // M1 Pro 实测（ime Pleroma 探针）：1 比 0 的 P50 低约 18%、P99 与 CPU 时间也更低；2 线程超订，延迟高一个数量级
     int fusion_schedule = 1;
+
+    // 精排：组合推理时再加一个带记忆的模型（见 runtime/refine_stage.h）。路径为空时不用；加载失败时照常按组合打分
+    std::string refiner_path;
+    RefineOptions refine;
 };
 
 // 实际要加载哪些模型（权重为 0 的不算）
@@ -230,6 +235,11 @@ public:
     bool prepare(const std::string & context);
     // 宿主不直接碰模型。下一段输入的任务在工作线程上释放旧候选前缀。
     void end_composition() { prefix_epoch_.fetch_add(1, std::memory_order_relaxed); }
+    // 精排用的可见文字：之后的 prepare、score、score_gen 都按它更新记忆，直到再次调用。空串 = 这些请求不用记忆，
+    // 受限输入框须传空串。后台与异步打分不使用
+    void set_seen(const std::string & text, int64_t now_sec);
+    void forget_memo();                // 清空精排的记忆
+    void set_refiner_loader(RefineStage::Loader loader);   // 测试用：换掉读权重文件的函数
     // 打分：最多等待 budget_ms（<= 0 表示一直等到算完，只用于测试与工具）。
     ScoreResult score(const std::string & context, const std::vector<std::string> & cands, double budget_ms);
     // 非阻塞异步打分（造词工坊多解组内消歧用）：命中缓存立刻返回 Ok；未命中则去重入队并立刻返回 Timeout（0ms 等待），
@@ -343,7 +353,10 @@ private:
                   double budget_ms);
     static void mark_oov(const ScoreJob & job, std::vector<double> * sc);
     static void fill_generated(const ScoreJob & job, const std::vector<double> & flat, GenResult * res);
-    void run_prepare(const TokenSeq & ctx);
+    void run_prepare(const TokenSeq & ctx, const SeenText & seen);
+    SeenText seen_for_locked(const std::string & context) const;
+    void load_refine_stage(const EngineConfig & cfg, int n_threads);
+    void run_refine(const ScoreJob & job, std::vector<double> * scores);
     // 上文未命中的归因（只记计数，不留文字）。prep_recent_ 记最近几段上文各自的准备状态，
     // 打分或生成任务开始时据此判定：真算到上文时属于哪一类（见 EngineStats::MissKind）
     enum PrepState { kPrepPending, kPrepReplaced, kPrepDone, kPrepFailed };
@@ -432,6 +445,12 @@ private:
     std::atomic<uint64_t> prefix_epoch_{0};
     uint64_t prepare_epoch_ = 0;
     TokenSeq prepare_ctx_;
+    SeenText prepare_seen_;
+    SeenText seen_, seen_last_;        // 当前请求用的；最近一次非空的（用来判断文字变没变）
+    bool forget_memo_ = false;
+    bool refine_ready_ = false;        // 精排模型已就绪；否则一切与没有精排时相同
+    RefineStage::Loader refiner_loader_ = load_refiner;
+    std::unique_ptr<RefineStage> refine_;   // 只在工作线程上访问
     TokenSeq last_prepared_;
     std::deque<PrepRec> prep_recent_;                      // 最多 kPrepTrack 条，最新的在后
     std::deque<std::pair<double, TokenSeq>> miss_recent_;  // 判为 no_prepare / other_ctx 的上文，用来数“预解码来晚了”

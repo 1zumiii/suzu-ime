@@ -44,6 +44,7 @@ struct Engine::ScoreJob {
     double est_ms = 0;         // 入队时按基线估的候选解码耗时，0 = 没有基线
     double weight_a = 1.0;     // 组合推理：提交时的权重与它的代次（工作线程按它设置组合，代次过期的结果不进缓存）
     uint64_t wgen = 0;
+    SeenText seen;             // 精排用的可见文字；空 = 这次不精排
     bool background = false;   // 可放弃的后台打分（光标换词）：排在前台任务之后，不发补刷，可整批撤掉
     // 纠错任务（同时标 is_lattice：调度与抢占按词图任务处理）
     bool is_typo = false;

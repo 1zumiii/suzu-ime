@@ -193,6 +193,12 @@ std::string session_context(SessionHost & host, SessionState & st, AiBackend * a
     return full == bare ? seen : full;
 }
 
+SeenScope::SeenScope(SessionHost & host, SessionState & st, AiBackend * ai, const std::string & extra) {
+    if (!ai || !ai->has_memo()) return;
+    ai_ = ai;
+    ai->set_seen(host.get_option("ai_no_log") ? std::string() : strip_spaces(visible_context(host, st, ai, extra)), now_sec());
+}
+
 // ---------------------------------------------------------------- 过滤器内部
 
 struct RerankFilter::Impl {
@@ -1054,6 +1060,8 @@ struct RerankFilter::Impl {
         const bool merged = llm != nullptr && llm->has_score_gen() && !s1_hit;
         const bool wants_gen = cfg.generate && !gen_off && best_e && *best_e == input.size() && llm != nullptr &&
                                llm->has_generate();
+        std::optional<SeenScope> seen;   // 只管这一次主排序
+        seen.emplace(host, st, llm, host.confirmed_text());
         std::optional<ScoreGenOutcome> sg;
         const auto ts = std::chrono::steady_clock::now();
         const long long ts0 = tos();
@@ -1116,6 +1124,7 @@ struct RerankFilter::Impl {
                 if (r.why == "unprepared") llm->prepare(context);
             }
         }
+        seen.reset();
         {
             char b[160];
             std::snprintf(b, sizeof b, "scored: ok=%s ctx_len=%zu cands=%zu input_len=%zu", ok ? "true" : "false",

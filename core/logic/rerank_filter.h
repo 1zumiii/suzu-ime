@@ -50,6 +50,18 @@ std::string visible_context(SessionHost & host, SessionState & st, AiBackend * a
 // 取 RerankFilter 与处理器共用的上文（原 _G.ai_rerank_context_get）：看得到的上文太短时接上刚打过的文字
 std::string session_context(SessionHost & host, SessionState & st, AiBackend * ai, const std::string & extra = "");
 
+// 作用域内的预解码与打分带上可见文字，供带记忆的精排用；离开时撤掉。受限输入框里不给，既不读也不用
+class SeenScope {
+public:
+    SeenScope(SessionHost & host, SessionState & st, AiBackend * ai, const std::string & extra);
+    ~SeenScope() { if (ai_) ai_->set_seen("", 0); }
+    SeenScope(const SeenScope &) = delete;
+    SeenScope & operator=(const SeenScope &) = delete;
+
+private:
+    AiBackend * ai_ = nullptr;
+};
+
 // 组字过程中的有效上文：session_context 再接上分段选词已选定、未上屏的文字。
 // 排序、预解码与缓存都用它；上屏通知里组合还没清空，按上屏文字算，不能再接一次
 inline std::string live_context(SessionHost & host, SessionState & st, AiBackend * ai) {

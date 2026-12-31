@@ -40,6 +40,7 @@ struct PleromaCfg {
     std::string model_a, vocab_a, model_b, vocab_b;
     double weight_a = 1.0;
     int schedule = 1;
+    std::string refiner;   // 精排模型，可以没有
     std::string sig;   // 以上各项拼成的签名，变了才重新下发
 };
 
@@ -97,6 +98,9 @@ PleromaCfg read_pleroma(const std::string & ud, RuntimeOverrides::Snapshot * sel
             char b[48];
             std::snprintf(b, sizeof b, "|%.4f|%d", p.weight_a, p.schedule);
             p.sig = p.model_a + "|" + p.vocab_a + "|" + p.model_b + "|" + p.vocab_b + b;
+            p.refiner = get("pleroma/refiner");
+            if (!file_exists(p.refiner)) p.refiner.clear();
+            if (!p.refiner.empty()) p.sig += "|" + p.refiner;
         }
     }
     if (selection) *selection = std::move(snap);
@@ -347,6 +351,7 @@ void RerankProcessor::trigger_prepare() {
     if (host_.get_option("ascii_mode")) return;
     const std::string cur = strip_spaces(live_context(host_, st_, ai_));
     if (ai_ && cur != st_.last_prep_ctx) {
+        const SeenScope seen(host_, st_, ai_, host_.confirmed_text());
         // prepare 返回 true 才表示预解码真的排上了；模型还没加载好时只触发加载并返回 false
         if (ai_->prepare(cur)) st_.last_prep_ctx = cur;
     }
@@ -413,6 +418,7 @@ void RerankProcessor::apply_config(const std::optional<std::string> & selection)
     const int idle = sc.get_int("llm_rerank/idle_unload_minutes_student").value_or(0);
     bc.idle_unload_sec = std::max(0, idle) * 60;
     if (!ai_->is_daemon()) {
+        bc.refiner_path = "";
         RuntimeOverrides::Snapshot snapshot;
         const PleromaCfg pl = read_pleroma(ud, &snapshot);
         const bool loadable = pleroma_loadable(ud, pl, snapshot);   // 文件损坏或写了一半时不加载
@@ -429,6 +435,7 @@ void RerankProcessor::apply_config(const std::optional<std::string> & selection)
             bc.vocab_b_path = pl.vocab_b;
             bc.weight_a = pl.weight_a;
             bc.fusion_schedule = pl.schedule;
+            bc.refiner_path = pl.refiner;
         } else {
             bc.model_b_path = "";   // 不组合：清掉上一次的模型 B
             bc.vocab_b_path = "";
@@ -557,7 +564,10 @@ void RerankProcessor::on_option(const std::string & name) {
         }
         if (!done) ai_->set_enabled(v);
     }
-    if (name == "ai_rerank" && !host_.get_option(name)) shared().carry.clear();
+    if (name == "ai_rerank" && !host_.get_option(name)) {
+        shared().carry.clear();
+        if (ai_) ai_->forget_memo();
+    }
     if (name == "ai_no_log" && host_.get_option(name)) {
         // 进入受限输入框时切断学习，不与上一个输入框连起来
         st_.formula_ctx.clear();
@@ -911,10 +921,11 @@ std::optional<std::string> AppContext::app_context_text(const std::string & extr
     return std::nullopt;
 }
 
-void AppContext::prepare_text(const std::string & c0) {
+void AppContext::prepare_text(const std::string & c0, const std::string & extra) {
     const std::string c = strip_spaces(c0);
     const int64_t now = now_sec();
     if (ai_ && (!st_.app_last_prep || c != *st_.app_last_prep || now - st_.app_last_prep_t >= kPrepTtl)) {
+        const SeenScope seen(host_, st_, ai_, extra);
         if (ai_->prepare(c)) {
             st_.app_last_prep = c;
             st_.app_last_prep_t = now;
@@ -947,7 +958,7 @@ void AppContext::on_commit() {
         if (txt && !txt->empty()) {
             if (st_.carry_on && !host_.get_option("ai_no_log"))
                 shared().carry.note(strip_spaces(visible_context(host_, st_, ai_, *txt)), now_sec());
-            prepare_text(session_context(host_, st_, ai_, *txt));
+            prepare_text(session_context(host_, st_, ai_, *txt), *txt);
         }
     }
     ai_->kick_context();
@@ -979,7 +990,7 @@ KeyResult AppContext::process_key(const KeyInfo & key) {
         }
         return KeyResult::Noop;
     }
-    prepare_text(live_context(host_, st_, ai_));
+    prepare_text(live_context(host_, st_, ai_), host_.confirmed_text());
     if (!ai_->is_ready()) st_.app_last_prep.reset();
     return KeyResult::Noop;
 }

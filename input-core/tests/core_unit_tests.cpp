@@ -902,6 +902,12 @@ void test_pleroma() {
     CHECK(pleroma::references(ud.u8string(), (ud / "pleroma" / "a.gguf").u8string()));
     spit(ud / "suzu_pleroma.yaml", y);
 
+    // 精排模型不在名录里：设置页改别的项时原样保留，路径仍带引号
+    spit(ud / "suzu_pleroma.yaml", y + "  \"pleroma/refiner\": \"/a b/#1: r.bin\"\n");
+    CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"weight_a": 0.3})", &errors), SUZU_OK);
+    CHECK(slurp(ud / "suzu_pleroma.yaml").find(R"("pleroma/refiner": "/a b/#1: r.bin")") != std::string::npos);
+    spit(ud / "suzu_pleroma.yaml", y);
+
     // 只改权重，其余保留；校验失败什么都不写
     CHECK_EQ(pleroma::write_json(ud.u8string(), R"({"weight_a": 0.2})", &errors), SUZU_OK);
     {

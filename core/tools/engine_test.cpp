@@ -1,12 +1,14 @@
 // 推理核心（runtime/Engine）的端到端测试：真实模型，直接调用 Engine，不经任何宿主。
 // 用法：suzu_engine_test <场景> <suzu.gguf> <suzu.vocab.txt> <临时目录>
-//   场景：student | gen | ctx_miss | idle | race | loading | reinit | toggles | fusion | exit_wait | exit_window
+//   场景：student | gen | ctx_miss | idle | race | loading | reinit | toggles | fusion | refine | exit_wait | exit_window
 // 每个场景单独一个进程（exit_* 检查的是带着工作线程退出）。输出 PASS/FAIL 行，全部通过时退出码为 0。
 #include "tools/engine_test_util.h"
 
 #include <cstdlib>
 
 using namespace engine_test;
+
+int run_refine(Caller & c);   // engine_refine_test.cpp
 
 namespace {
 
@@ -740,6 +742,7 @@ int main(int argc, char ** argv) {
     if (kase == "loading") return run_loading(c, tmp);
     if (kase == "toggles") return run_toggles(c);
     if (kase == "fusion") return run_fusion(c, model, vocab, tmp);
+    if (kase == "refine") return run_refine(c);
     if (kase == "exit_wait") {
         // 工作线程空闲等待时退出
         c.config([](suzu::EngineConfig & cfg) { cfg.idle_unload_sec = 600; });

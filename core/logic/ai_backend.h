@@ -87,6 +87,7 @@ struct BackendConfig {
     std::optional<std::string> model_b_path, vocab_b_path;
     std::optional<double> weight_a;          // 模型 A（model_path）的权重，0~1
     std::optional<int> fusion_schedule;
+    std::optional<std::string> refiner_path;  // 组合之上的精排模型（带记忆），空串表示不用；只有进程内后端用
     std::optional<bool> hw_accel;            // 硬件加速（ime-188）；只有进程内后端用
 };
 
@@ -142,6 +143,11 @@ public:
 
     // 英文词的中文意思，各带一个常用程度：英文与这个意思在中文文字里的频率之比（自然对数，不大于 0 的居多）
     virtual std::vector<std::pair<std::string, double>> meanings(const std::string &) { return {}; }
+
+    // 带记忆的精排（见 runtime/refine_stage.h）。set_seen：之后的 prepare 与打分用这段可见文字更新记忆，空串表示不用
+    virtual bool has_memo() const { return false; }
+    virtual void set_seen(const std::string & /*text*/, int64_t /*now_sec*/) {}
+    virtual void forget_memo() {}
 
     virtual bool prepare(const std::string & ctx) = 0;
     virtual bool is_ready() = 0;

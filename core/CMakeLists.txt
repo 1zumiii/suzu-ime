@@ -53,6 +53,7 @@ add_library(suzu_model STATIC
   model/prefix_tree.cpp
   model/suzu_model.cpp
   model/fused_model.cpp
+  model/memo_track.cpp
   infer/native/engine.cpp
   infer/native/gguf.cpp
   infer/native/pool.cpp
@@ -100,6 +101,8 @@ add_library(suzu_runtime STATIC
   runtime/log.cpp
   runtime/stats.cpp
   runtime/engine.cpp
+  runtime/refine_stage.cpp
+  runtime/engine_refine.cpp
   runtime/cursor_swap.cpp
   runtime/engine_predict.cpp)
 target_link_libraries(suzu_runtime PUBLIC suzu_model suzu_lexicon Threads::Threads)
@@ -153,7 +156,7 @@ if(SUZU_BUILD_TOOLS)
   target_link_libraries(suzu_ctx_test PRIVATE suzu_model)
   add_executable(suzu_sg_test tools/score_gen_test.cpp)
   target_link_libraries(suzu_sg_test PRIVATE suzu_model)
-  add_executable(suzu_engine_test tools/engine_test.cpp tools/engine_predict_test.cpp)
+  add_executable(suzu_engine_test tools/engine_test.cpp tools/engine_predict_test.cpp tools/engine_refine_test.cpp)
   target_link_libraries(suzu_engine_test PRIVATE suzu_runtime)
   add_executable(suzu_parity_cases tools/parity_cases.cpp)
   target_link_libraries(suzu_parity_cases PRIVATE suzu_runtime)

@@ -69,6 +69,8 @@ struct EngineStats {
     LatencyStats queue_ms;        // 任务排队：提交到工作线程开始处理
     LatencyStats compute_ms;      // 工作线程处理一个打分任务的时间
     LatencyStats prepare_ms;      // 工作线程处理一次预解码的时间
+    uint64_t refined = 0, refine_skipped = 0;   // 精排：重排了的；领先明显或没法比而跳过的
+    LatencyStats refine_ms;       // 重排的耗时（已含在 compute_ms 里）
     double last_load_ms = 0;
 
     uint64_t skipped() const { return skip_timeout + skip_loading + skip_no_model + skip_off + skip_error + skip_busy + skip_fault; }

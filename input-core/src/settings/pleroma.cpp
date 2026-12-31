@@ -442,7 +442,7 @@ bool save_selection(const std::string & ud, const std::map<std::string, std::str
          "patch:\n";
     for (auto & kv : sel) {
         const bool quoted = kv.first.rfind("pleroma/id_", 0) == 0 || kv.first.rfind("pleroma/model_", 0) == 0 ||
-                            kv.first.rfind("pleroma/vocab_", 0) == 0;
+                            kv.first.rfind("pleroma/vocab_", 0) == 0 || kv.first == "pleroma/refiner";
         if (quoted && !yaml_safe(kv.second)) continue;
         y << "  " << yq(kv.first) << ": " << (quoted ? yq(kv.second) : kv.second) << "\n";
     }

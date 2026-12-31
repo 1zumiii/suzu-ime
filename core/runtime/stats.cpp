@@ -68,7 +68,9 @@ std::string EngineStats::json() const {
     m += "\"late\":" + std::to_string(ctx_miss_late) + "},";
     return std::string(b) + g + m + "\"fg_preemptions\":" + std::to_string(fg_preemptions) +
            ",\"wait_ms\":" + wait_ms.json() + ",\"queue_ms\":" + queue_ms.json() +
-           ",\"compute_ms\":" + compute_ms.json() + ",\"prepare_ms\":" + prepare_ms.json();
+           ",\"compute_ms\":" + compute_ms.json() + ",\"prepare_ms\":" + prepare_ms.json() +
+           ",\"refined\":" + std::to_string(refined) + ",\"refine_skipped\":" + std::to_string(refine_skipped) +
+           ",\"refine_ms\":" + refine_ms.json();
 }
 
 }  // namespace suzu

@@ -190,7 +190,9 @@ std::vector<double> top_k_flat(const std::vector<double> & sc, int k) {
 std::string plan_key(const EngineConfig & c) {
     const ModelPlan p = model_plan(c);
     if (!p.fused) return p.model + '\t' + p.vocab;
-    return p.model + '\t' + p.vocab + '\t' + p.model_b + '\t' + p.vocab_b + '\t' + std::to_string(c.fusion_schedule);
+    return p.model + '\t' + p.vocab + '\t' + p.model_b + '\t' + p.vocab_b + '\t' + std::to_string(c.fusion_schedule) +
+           '\t' + c.refiner_path + '\t' + std::to_string(c.refine.weight) + '\t' + std::to_string(c.refine.top) + '\t' +
+           std::to_string(c.refine.margin);
 }
 
 bool load_affecting_changed(const EngineConfig & a, const EngineConfig & b) {
@@ -549,6 +551,7 @@ bool Engine::prepare(const std::string & context) {
     track_prep_locked(ctx, kPrepPending, t);
     prepare_ctx_ = std::move(ctx);
     prepare_epoch_ = prefix_epoch_.load(std::memory_order_relaxed);
+    prepare_seen_ = seen_for_locked(context);
     prepare_pending_ = true;
     cv_.notify_all();
     if (sync_ai()) {
@@ -702,6 +705,8 @@ std::shared_ptr<Engine::ScoreJob> Engine::begin_score(const std::string & contex
     job->weight_a = cfg_.weight_a;
     job->wgen = weights_gen_;
     job->key = ResultCache::make_key(job->ctx, job->cands);
+    if (!background && !async) job->seen = seen_for_locked(context);
+    if (!job->seen.text.empty()) job->key += '\x1e' + std::to_string(job->seen.serial);
     if (cache_.get(job->key, &res->scores)) {
         stats_.ok++;
         stats_.cache_hits++;
@@ -1424,6 +1429,13 @@ void Engine::worker_main() {
             lk.lock();
             continue;
         }
+        if (forget_memo_) {
+            forget_memo_ = false;
+            lk.unlock();
+            if (refine_) refine_->forget();
+            lk.lock();
+            continue;
+        }
         if (relex_requested_) {
             relex_requested_ = false;
             if (state_ == EngineState::Ready && model_ && !cfg_.lexicon_dir.empty()) {
@@ -1509,6 +1521,8 @@ void Engine::worker_main() {
             prepare_pending_ = false;
             TokenSeq ctx = std::move(prepare_ctx_);
             const auto epoch = prepare_epoch_;
+            const SeenText seen = std::move(prepare_seen_);
+            prepare_seen_ = {};
             if (ctx == last_prepared_) {   // 排队期间打分任务已经算过同一段上文（前台接手）：不再做
                 track_prep_locked(ctx, kPrepDone, now_ms());
                 continue;
@@ -1518,7 +1532,7 @@ void Engine::worker_main() {
             lk.unlock();
             if (!injected_stall()) {
                 if (model_) model_->set_prefix_epoch(epoch);
-                run_prepare(ctx);
+                run_prepare(ctx, seen);
             }
             const bool aborted = abort_flag_.exchange(false, std::memory_order_relaxed);
             if (aborted && model_) model_->reset();
@@ -1551,6 +1565,7 @@ void Engine::worker_main() {
     lk.unlock();
     fused_ = nullptr;
     model_.reset();
+    refine_.reset();
     pool_.clear();
     lk.lock();
     lex_base_.reset();
@@ -1581,6 +1596,7 @@ void Engine::do_load(const EngineConfig & cfg) {
     if (lexicon_thread_.joinable()) lexicon_thread_.join();   // 上一次加载的词典索引线程（它结束时要拿 mu_，此处不持锁）
     fused_ = nullptr;
     model_.reset();
+    refine_.reset();
     const ModelPlan plan = model_plan(cfg);
     if (plan.fused) log_event("loading fusion: A=%s B=%s weight_a=%.3f schedule=%d threads=%d", plan.model.c_str(),
                               plan.model_b.c_str(), cfg.weight_a, cfg.fusion_schedule, cfg.n_threads);
@@ -1592,6 +1608,7 @@ void Engine::do_load(const EngineConfig & cfg) {
     unsigned hw = std::thread::hardware_concurrency();
     mo.n_threads = cfg.n_threads > 0 ? cfg.n_threads : default_thread_plan().n_threads;
     if (hw > 1 && (unsigned)mo.n_threads > hw - 1) mo.n_threads = (int)hw - 1;
+    const int all_threads = mo.n_threads;
     // 组合且同时算、线程对半分：两个模型各用一半，总线程数不变
     if (plan.fused && cfg.fusion_schedule == 1) mo.n_threads = std::max(1, mo.n_threads / 2);
     mo.small_batch_threads = cfg.small_batch_threads > 0 ? std::min(cfg.small_batch_threads, mo.n_threads) : 0;
@@ -1668,6 +1685,7 @@ void Engine::do_load(const EngineConfig & cfg) {
         m->score(warm, {{kUnkToken}, {kUnkToken, kUnkToken}}, &sc, nullptr);
         m->reset();
         m->set_abort(&abort_flag_, &heartbeat_);   // 熔断器取消任务、观察进展都经由它
+        if (plan.fused && !cfg.refiner_path.empty()) load_refine_stage(cfg, all_threads);
     }
     double ms = ms_between(t0, Clock::now());
     std::shared_ptr<const Lexicon> rebind_base;
@@ -1696,6 +1714,7 @@ void Engine::do_load(const EngineConfig & cfg) {
             if (this == &shared_engine()) std::call_once(exit_hook, [] { std::atexit([] { shared_engine().shutdown(); }); });
             model_ = std::move(m);
             fused_ = fm;
+            refine_ready_ = refine_ != nullptr;
             identity_ = model_->identity();
             vocab_ = std::make_shared<Vocab>(model_->vocab());
             loaded_gen_ = gen;
@@ -1714,6 +1733,7 @@ void Engine::do_load(const EngineConfig & cfg) {
                     std::snprintf(b, sizeof b, ",\"schedule\":%d,\"threads_each\":%d", cfg.fusion_schedule,
                                   mo.n_threads);
                     d += ",\"model_b\":" + json_quote(plan.model_b) + b;
+                    if (refine_ready_) d += ",\"refiner\":" + json_quote(cfg.refiner_path);
                 }
                 fusion_loaded_ = d;
             }
@@ -1857,6 +1877,7 @@ void Engine::do_unload(const char * why, bool keep_pool) {
     bool had = model_ != nullptr;
     fused_ = nullptr;
     model_.reset();
+    refine_.reset();
     if (!keep_pool) pool_.clear();
     lattice_word_cache_.clear();
     lattice_word_ctx_.clear();
@@ -1868,6 +1889,7 @@ void Engine::do_unload(const char * why, bool keep_pool) {
         lex_bindings_.clear();
         lex_base_sig_.clear();
     }
+    refine_ready_ = false;
     vocab_.reset();
     lexicon_.reset();
     cache_.clear();
@@ -1927,6 +1949,7 @@ void Engine::run_score(const std::shared_ptr<ScoreJob> & job) {
         for (size_t i = 0; i < scores.size() && i < job->prior->size(); i++)
             if (scores[i] > SuzuModel::kNotReached / 2) scores[i] += (*job->prior)[i];
     }
+    if (ok && !job->gen && refine_ && !job->seen.text.empty()) run_refine(*job, &scores);
     if (ok && job->gen) scores = top_k_flat(scores, job->k);
     if (ok && pj) gscores = top_k_flat(gscores, pj->k);
     double ms = ms_between(t0, Clock::now());
@@ -2599,11 +2622,12 @@ void Engine::run_typo(const std::shared_ptr<ScoreJob> & job) {
                            total_st.decode_calls, cancelled ? 1 : 0);
 }
 
-void Engine::run_prepare(const TokenSeq & ctx) {
+void Engine::run_prepare(const TokenSeq & ctx, const SeenText & seen) {
     if (!model_) return;
     DecodeStats st;
     const Clock::time_point t0 = Clock::now();
     bool ok = model_->prepare(ctx, &st);
+    if (refine_ && !seen.text.empty()) refine_->prepare(seen);
     double ms = ms_between(t0, Clock::now());
     std::lock_guard<std::mutex> lk(mu_);
     stats_.prepare_done++;
