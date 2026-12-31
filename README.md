@@ -27,26 +27,19 @@ Suzu 是开源的本地 AI 拼音输入法，支持 Android、macOS 与 Windows�
 
 从字体、配色到灯光、材质与 3D 模型，自由设计属于你的候选框。
 
+https://github.com/user-attachments/assets/9d34424a-219e-4adb-9eba-382a778722b9
+
+<p align="center">
+  <sub>影片中的五款主题均可在方寸画廊下载，主题背后的场景为影片效果</sub>
+</p>
+
 桌面端采用自研渲染引擎。在画布上直接选取元素，添加灯光、光晕和 3D 模型，再调整材质与动画，即可搭建自己的场景。
 
 不会做主题，也可以交给 AI。通过 MCP 接入 Claude、Codex 等应用，说出想要的题材，Agent 就能搭建场景，查看渲染效果并继续调整。
 
 主题也能响应输入。借助状态机，打字、换选、翻页或稍作停顿，都能切换场景与动画。
 
-<p align="center">
-  <img src="docs/fangcun-coin-dream.webp" width="600" alt="主题“投币梦游”：猫在候选之间跳跃，停下输入后打瞌睡，继续输入时惊醒"><br>
-  <sub>状态机概念主题“投币梦游”</sub>
-</p>
-
 官方外观可在[方寸画廊](https://github.com/1zumiii/suzu-gallery)一键下载。“天界仪轨”“深海琉璃”“炼金工坊”“阴极射线”与“投币梦游”五款概念主题，展示了渲染引擎的表现上限。新安装时默认使用官方外观“流溢”。
-
-<p align="center">
-  <img src="docs/fangcun-studio.png" width="600" alt="macOS 版方寸绘境：在画布上编辑主题“阴极射线”">
-</p>
-
-<p align="center">
-  <sub>macOS 版方寸绘境 · 主题“阴极射线”</sub>
-</p>
 
 Android 端提供**方寸绘境 Lite**。
 
