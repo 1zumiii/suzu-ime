@@ -26,6 +26,13 @@ struct FakeDaemon {
     std::string version = "4";
     std::atomic<bool> stop{false};
     std::atomic<int> rpc_count{0};
+    std::atomic<bool> memo{false}, drop{false};
+    std::mutex memo_mu;
+    std::vector<std::string> wraps;   // 收到的“清空|时刻|可见文字|内层操作”，单独的清空记为 O
+    std::vector<std::string> take_wraps() {
+        std::lock_guard<std::mutex> lk(memo_mu);
+        return std::move(wraps);
+    }
     std::thread th;
 
     void start() {
@@ -76,9 +83,16 @@ struct FakeDaemon {
             }
         }
     }
-    std::vector<std::string> answer(const std::vector<std::string> & r) {
-        const std::string & op = r[0];
+    std::vector<std::string> answer(std::vector<std::string> r) {
+        if (r[0] == "V" || r[0] == "O") {
+            std::lock_guard<std::mutex> lk(memo_mu);
+            wraps.push_back(r[0] == "O" ? "O" : r[1] + "|" + r[2] + "|" + r[3] + "|" + r[4]);
+            if (r[0] == "O") return drop ? std::vector<std::string>{} : std::vector<std::string>{"OK"};
+            r.erase(r.begin(), r.begin() + 4);
+        }
+        const std::string op = r[0];
         if (op != "H" && op != "C" && op != "X") rpc_count++;
+        if (op == "H" && memo) return {"OK", "1", version, "app", "memo"};
         if (op == "H") return {"OK", "1", version};
         if (op == "C" || op == "X" || op == "T" || op == "Z" || op == "K") return {"OK"};
         if (op == "I" || op == "P") return {"1"};
@@ -290,6 +304,41 @@ TCASE("daemon_backend") {
     d.version = "4";
     sc::conn().close();
     CHECK_EQ(typo("old").why, std::string("unsupported"));
+
+    // 可见文字：守护进程说有精排才发，版本不够也不发；撤掉后不再带
+    using Wraps = std::vector<std::string>;
+    CHECK(!ai.has_memo());
+    ai.set_seen("看得到的字", 100);
+    CHECK(ai.prepare("上文"));
+    CHECK(d.take_wraps().empty());
+    d.memo = true;
+    d.version = "7";
+    sc::conn().close();
+    CHECK(ai.prepare("上文") && !ai.has_memo() && d.take_wraps().empty());
+    d.version = "8";
+    sc::conn().close();
+    CHECK(ai.prepare("上文") && ai.has_memo());
+    CHECK(ai.score("上文", cands, true).ok);
+    CHECK(ai.score_gen("上文", cands, "jintian", 10, false).score.ok);
+    CHECK(d.take_wraps() == (Wraps{"0|100|看得到的字|P", "0|100|看得到的字|Q", "0|100|看得到的字|U", "0|100|看得到的字|Q"}));
+    ai.set_seen("", 0);
+    CHECK(ai.score("上文", cands, true).ok && d.take_wraps().empty());
+    ai.forget_memo();
+    CHECK(d.take_wraps() == Wraps{"O"});
+    // 清空没送到：随下一次可见文字补清，只补一次
+    d.drop = true;
+    ai.forget_memo();
+    d.drop = false;
+    d.take_wraps();
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    ai.set_seen("新的字", 101);
+    CHECK(ai.prepare("上文") && ai.prepare("上文"));
+    CHECK(d.take_wraps() == (Wraps{"1|101|新的字|P", "0|101|新的字|P"}));
+    ai.set_seen("", 0);
+    d.memo = false;
+    d.version = "4";
+    sc::conn().close();
+    CHECK(ai.prepare("上文") && !ai.has_memo());
 
     // 异步连接与主连接并行，同键补刷只读缓存，切换模型或换代不能复用旧响应。
     const int calls = d.rpc_count;

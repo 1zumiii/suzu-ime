@@ -98,6 +98,8 @@ object PleromaCore {
         val vocab_b: String = "",
         val weight_a: Double = 1.0,
         val schedule: Int = 1,
+        /** 组合之上的精排模型，没有时为空串 */
+        val refiner: String = "",
     )
 
     @Serializable

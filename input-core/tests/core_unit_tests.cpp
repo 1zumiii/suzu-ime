@@ -1183,6 +1183,15 @@ void test_pleroma_load_check() {
                                  &errors), SUZU_OK);
     CHECK(planned(true) && planned(false));
     CHECK(pleroma::load_ready(ud.u8string()));
+    // 精排写了才给，文件不在时不影响组合加载
+    CHECK(out.find("refiner") == std::string::npos);
+    const std::string plain_selection = slurp(ud / "suzu_pleroma.yaml"), refiner = (lib / "r.suzuw").generic_u8string();
+    spit(ud / "suzu_pleroma.yaml", plain_selection + "  \"pleroma/refiner\": \"" + refiner + "\"\n");
+    CHECK(planned(false) && out.find("refiner") == std::string::npos);
+    spit(lib / "r.suzuw", "r");
+    CHECK(planned(false) && out.find("\"refiner\":\"" + refiner + "\"") != std::string::npos);
+    fs::remove(lib / "r.suzuw");
+    spit(ud / "suzu_pleroma.yaml", plain_selection);
     const auto enabled_snapshot =
         suzu::logic::RuntimeOverrides::parse_patch_yaml(slurp(ud / "suzu_pleroma.yaml"));
 

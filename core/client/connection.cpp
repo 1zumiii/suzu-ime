@@ -11,6 +11,7 @@
 #include <cstring>
 
 #include "ipc/frame.h"
+#include "ipc/protocol.h"
 
 namespace suzu::client {
 
@@ -62,6 +63,11 @@ void Connection::close_locked() {
 int Connection::peer_version() const {
     std::lock_guard<std::mutex> lk(mu_);
     return fd_ >= 0 ? peer_version_ : 0;
+}
+
+bool Connection::peer_memo() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return peer_memo_;
 }
 
 uint32_t Connection::connected_generation() const {
@@ -128,6 +134,7 @@ bool Connection::connect_locked(long long deadline) {
         return false;
     }
     int version = rep.size() >= 3 ? atoi(rep[2].c_str()) : 0;
+    const bool memo = version >= ipc::kMemoVersion && rep.size() >= 5 && rep[4] == "memo";
     if (token != peer_token_) {
         peer_token_ = token;
         ++generation_;
@@ -139,13 +146,14 @@ bool Connection::connect_locked(long long deadline) {
         if (!ipc::recv_frame(fd, rep, left(), left())) { ::close(fd); fail_locked(); return false; }
     fd_ = fd;
     peer_version_ = version;
+    peer_memo_ = memo;
     fail_streak_ = 0;
     return true;
 }
 
 bool Connection::rpc(const std::vector<std::string> & req, int timeout_ms, std::vector<std::string> * rep,
                      RpcPeer * peer, const uint32_t * required_generation, int min_version,
-                     const std::string * extra, int extra_version) {
+                     const std::string * extra, int extra_version, const std::vector<std::string> * memo) {
     std::lock_guard<std::mutex> lk(mu_);
     const long long deadline = ipc::mono_ms() + timeout_ms;   // 连接、认证、重发配置、请求本身，一共不超过 timeout_ms
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -156,13 +164,15 @@ bool Connection::rpc(const std::vector<std::string> & req, int timeout_ms, std::
         long long t0 = ipc::mono_ms();
         int left = (int)(deadline - t0);
         if (left <= 0) return false;   // 连接已建好，留给下一次请求用
-        std::vector<std::string> with_extra;
+        std::vector<std::string> full;
         const bool append = extra && peer_version_ >= extra_version;
-        if (append) {
-            with_extra = req;
-            with_extra.push_back(*extra);
+        const bool wrap = memo && peer_memo_;
+        if (append || wrap) {
+            if (wrap) full = *memo;
+            full.insert(full.end(), req.begin(), req.end());
+            if (append) full.push_back(*extra);
         }
-        if (ipc::send_frame(fd_, append ? with_extra : req, left)) {
+        if (ipc::send_frame(fd_, append || wrap ? full : req, left)) {
             if (peer) peer->sent = true;
             if (ipc::recv_frame(fd_, *rep, left, left)) return true;
         }

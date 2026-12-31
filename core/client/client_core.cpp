@@ -70,6 +70,20 @@ void report_counters() {
     select_generation(peer.generation);
 }
 
+// 精排用的可见文字，只由输入法线程读写
+std::string g_seen;
+long long g_seen_at = 0;
+bool g_forget_pending = false;
+
+// 打分与预解码走这里：有可见文字时一起带上
+bool seen_rpc(const std::vector<std::string> & req, int timeout_ms, std::vector<std::string> * rep, RpcPeer * peer = nullptr) {
+    if (g_seen.empty()) return conn().rpc(req, timeout_ms, rep, peer);
+    const std::vector<std::string> memo = {"V", g_forget_pending ? "1" : "0", std::to_string(g_seen_at), g_seen};
+    const bool ok = conn().rpc(req, timeout_ms, rep, peer, nullptr, 0, nullptr, 0, &memo);
+    if (ok) g_forget_pending = false;
+    return ok;
+}
+
 std::vector<std::string> head(const std::vector<std::string> & v, size_t n) {
     return v.size() <= n ? v : std::vector<std::string>(v.begin(), v.begin() + n);
 }
@@ -83,7 +97,7 @@ bool do_score(const std::string & ctx, const std::vector<std::string> & cands, i
     std::vector<std::string> rep;
     long long t0 = suzu::ipc::mono_ms();
     RpcPeer peer;
-    bool ok = conn().rpc(req, budget + kMarginMs, &rep, &peer);
+    bool ok = seen_rpc(req, budget + kMarginMs, &rep, &peer);
     long long waited = suzu::ipc::mono_ms() - t0;
     select_generation(peer.generation);
     score_reply(ok, peer.sent && !ok && waited >= budget);
@@ -134,7 +148,7 @@ bool score_gen_u(const std::string & ctx, const std::vector<std::string> & cands
     std::vector<std::string> rep;
     long long t0 = suzu::ipc::mono_ms();
     RpcPeer peer;
-    bool ok = conn().rpc(req, budget + kMarginMs, &rep, &peer);
+    bool ok = seen_rpc(req, budget + kMarginMs, &rep, &peer);
     long long waited = suzu::ipc::mono_ms() - t0;
     select_generation(peer.generation);
     score_reply(ok, peer.sent && !ok && waited >= budget);
@@ -309,6 +323,20 @@ bool score(const std::string & ctx, const std::vector<std::string> & cands, int 
     return do_score(ctx, head(cands, kMaxCandidates), budget, why, ranked, scores);
 }
 
+bool has_memo() { return conn().peer_memo(); }
+
+void set_seen(const std::string & text, long long now_sec) {
+    g_seen = text;
+    g_seen_at = now_sec;
+}
+
+void forget_memo() {
+    g_seen.clear();
+    if (!has_memo()) return;
+    std::vector<std::string> rep;
+    g_forget_pending = !conn().rpc({"O"}, 50, &rep);
+}
+
 logic::AsyncScoreOutcome formula_score_async(const std::string & ctx, const std::vector<std::string> & cands,
                                              const std::string & scope, bool submit) {
     logic::AsyncScoreOutcome o;
@@ -474,7 +502,7 @@ void score_gen(const std::string & ctx, const std::vector<std::string> & cands0,
 
 bool prepare(const std::string & ctx) {
     std::vector<std::string> rep;
-    bool ok = conn().rpc({"P", ctx}, 50, &rep);
+    bool ok = seen_rpc({"P", ctx}, 50, &rep);
     return ok && !rep.empty() && rep[0] == "1";
 }
 

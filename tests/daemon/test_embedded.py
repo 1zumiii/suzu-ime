@@ -87,7 +87,7 @@ try:
     s = socket.create_connection(("127.0.0.1", PORT), timeout=5)
     check("heartbeat", rpc(s, ["B"]) == ["PONG"])
     r = rpc(s, ["H", token])
-    check("auth identifies this app worker", r[:2] == ["OK", str(proc.pid)] and r[2:] == ["7", "app"], str(r))
+    check("auth identifies this app worker", r[:2] == ["OK", str(proc.pid)] and r[2:] == ["8", "app"], str(r))
     # 在反向切换中，启动失败的 shell 也不能覆盖仍在监听的 app 的令牌。
     shell = os.path.join(os.path.dirname(binp), "suzud")
     contender = subprocess.run([shell, "--port", str(PORT), "--model", model, "--rime-dir", rime, "--log-dir", d],

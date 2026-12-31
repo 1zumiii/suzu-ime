@@ -8,7 +8,7 @@ namespace suzu::daemon {
 void print_usage() {
     fprintf(stderr,
             "usage: suzud [--supervise] --model PATH [--student-vocab PATH] [--rime-dir DIR] [--port N]\n"
-            "                [--model-b PATH --vocab-b PATH --weight-a X [--fusion-schedule N]]\n"
+            "                [--model-b PATH --vocab-b PATH --weight-a X [--fusion-schedule N] [--refiner PATH]]\n"
             "                [--log-dir DIR] [--threads N] [--n-seq-max N] [--gen-beam N] [--idle-sec N] [--screen-off-sec N]\n"
             "                [--orphan-sec N] [--budget-ms N] [--sync-budget-ms N] [--poll N]\n"
             "                [--heartbeat-ms N] [--max-backoff-s N]   (supervisor timing, for tests)\n");
@@ -39,6 +39,7 @@ bool parse_options(int argc, char ** argv, Options * o, int * exit_code) {
         else if (a == "--vocab-b") o->vocab_b = v;
         else if (a == "--weight-a") o->weight_a = atof(v);
         else if (a == "--fusion-schedule") o->fusion_schedule = atoi(v);
+        else if (a == "--refiner") o->refiner = v;
         else if (a == "--rime-dir") o->rime_dir = v;
         else if (a == "--log-dir") o->log_dir = v;
         else if (a == "--threads") o->threads = atoi(v);

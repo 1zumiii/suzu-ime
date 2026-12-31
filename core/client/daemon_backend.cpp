@@ -57,6 +57,9 @@ public:
     bool has_host_context() const override { return true; }
     bool has_set_enabled() const override { return true; }
     bool has_screen_off() const override { return true; }
+    bool has_memo() const override { return cc::has_memo(); }
+    void set_seen(const std::string & text, int64_t now_sec) override { cc::set_seen(text, now_sec); }
+    void forget_memo() override { cc::forget_memo(); }
 
     ScoreOutcome score(const std::string & ctx, const std::vector<std::string> & cands, bool allow_sync) override {
         ScoreOutcome o;

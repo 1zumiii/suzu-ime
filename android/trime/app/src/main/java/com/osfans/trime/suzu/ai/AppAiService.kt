@@ -129,10 +129,12 @@ class AppAiService : Service() {
                     "--model-b", mb.path, "--vocab-b", vb.path,
                     "--weight-a", pleroma.weight_a.toString(), "--fusion-schedule", pleroma.schedule.toString(),
                 )
+                // 精排复制不了就只用组合
+                if (pleroma.refiner.isNotEmpty()) copy(pleroma.refiner)?.let { fused += listOf("--refiner", it.path) }
             }
             // 换下来的模型副本不留：每个 50～100 MB
             lib.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
-            AiEvents.append(ctx, "service: pleroma fused=${pleroma.fused} a=${model.name} b=${pleroma.model_b.substringAfterLast('/')} w=${pleroma.weight_a}")
+            AiEvents.append(ctx, "service: pleroma fused=${pleroma.fused} a=${model.name} b=${pleroma.model_b.substringAfterLast('/')} w=${pleroma.weight_a} refiner=${"--refiner" in fused}")
         } else {
             model = syncCopy(File(src, MODEL), File(dst, MODEL)) ?: return null
             vocab = syncCopy(File(src, VOCAB), File(dst, VOCAB)) ?: return null

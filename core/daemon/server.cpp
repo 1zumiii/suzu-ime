@@ -210,17 +210,30 @@ struct Worker {
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
         bool authed = false;
         std::vector<std::string> f;
+        struct SeenGuard {   // 可见文字只管包着的那一个请求
+            Engine * engine = nullptr;
+            ~SeenGuard() { if (engine) engine->set_seen("", 0); }
+        };
         while (!g_stop.load() && ipc::recv_frame(fd, f, authed ? kConnIdleMs : kPreAuthIdleMs, 3000) && !f.empty() && !f[0].empty()) {
             st.requests++;
             st.last_request_s.store((long long)time(nullptr));
             char op = f[0][0];
             std::vector<std::string> reply;
+            SeenGuard seen;
+            if (op == 'V' && authed && f.size() >= 5 && (f[4] == "P" || f[4] == "Q" || f[4] == "U")) {
+                if (f[1] == "1") engine.forget_memo();
+                engine.set_seen(f[3], atoll(f[2].c_str()));
+                seen.engine = &engine;
+                f.erase(f.begin(), f.begin() + 4);
+                op = f[0][0];
+            }
             if (op == 'B') {
                 reply = {"PONG"};
             } else if (op == 'H') {
                 if (f.size() >= 2 && token_ok(f[1])) {
                     authed = true;
                     reply = {"OK", std::to_string((int)getpid()), ipc::kVersion, opt.embedded ? "app" : "shell"};
+                    if (!engine.config().refiner_path.empty()) reply.push_back("memo");
                 } else {
                     ipc::send_frame(fd, {"ERR", "auth"}, 1000);
                     break;
@@ -292,6 +305,9 @@ struct Worker {
                 reply = {engine.is_ready() ? "1" : "0"};
             } else if (op == 'T') {
                 engine.touch();
+                reply = {"OK"};
+            } else if (op == 'O') {
+                engine.forget_memo();
                 reply = {"OK"};
             } else if (op == 'C' && f.size() >= 3) {
                 configure(f[1], atoll(f[2].c_str()));
@@ -425,6 +441,7 @@ int run_worker(const Options & opt) {
         c.vocab_b_path = opt.vocab_b;
         c.weight_a = opt.weight_a;
         c.fusion_schedule = opt.fusion_schedule;
+        c.refiner_path = opt.refiner;
         log_event("fused: weight_a=%.2f schedule=%d", opt.weight_a, opt.fusion_schedule);
     }
     if (opt.threads > 0) c.n_threads = opt.threads;

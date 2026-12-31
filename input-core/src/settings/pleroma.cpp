@@ -556,6 +556,10 @@ SuzuStatus read_json_impl(const Paths & ps, std::string * out) {
             o << ",\"model_b\":" << json::quote(lb) << ",\"vocab_b\":" << json::quote(lvb)
               << ",\"weight_a\":" << json::number(std::min(1.0, std::max(0.0, w)))
               << ",\"schedule\":" << std::min(2, std::max(0, std::atoi(get("pleroma/schedule", "1").c_str())));
+            // 精排是可选的：文件不在就不给，组合照常加载
+            const std::string refiner = get("pleroma/refiner", "");
+            std::error_code ec;
+            if (!refiner.empty() && fs::is_regular_file(fs::u8path(refiner), ec)) o << ",\"refiner\":" << json::quote(refiner);
         }
         o << "}";
     } else {

@@ -28,15 +28,19 @@ public:
     void remember_lexicon(const std::string & name, int timeout_ms);
 
     // 一次请求/应答，总时限 timeout_ms（含必要的重连）。连接在上次请求之后才断开（守护进程刚重启）时，立即重连重试一次。
-    // extra 非空时，连上的守护进程版本不低于 extra_version 才把它追加为请求的最后一段（按重连后的版本判断）
+    // extra 非空时，连上的守护进程版本不低于 extra_version 才把它追加为请求的最后一段（按重连后的版本判断）。
+    // memo 非空时，连上的守护进程有带记忆的精排才把它放在请求前面（见协议的 V）
     bool rpc(const std::vector<std::string> & req, int timeout_ms, std::vector<std::string> * rep,
              RpcPeer * peer = nullptr, const uint32_t * required_generation = nullptr, int min_version = 0,
-             const std::string * extra = nullptr, int extra_version = 0);
+             const std::string * extra = nullptr, int extra_version = 0,
+             const std::vector<std::string> * memo = nullptr);
     uint32_t generation_for(const std::string & token) const;
 
     bool connected() const;
     // 当前连接上守护进程的协议版本（握手应答里的版本号）；没有连接时为 0
     int peer_version() const;
+    // 最近一次连上的守护进程有没有带记忆的精排；断开后保留上次的值
+    bool peer_memo() const;
     uint32_t connected_generation() const;
     void close();
 
@@ -51,6 +55,7 @@ private:
     long long retry_at_ = 0;
     int fail_streak_ = 0;
     int peer_version_ = 0;
+    bool peer_memo_ = false;
     uint32_t generation_ = 0;
     std::string peer_token_;   // 同一工作进程断线重连时保留统计
     std::string dir_;

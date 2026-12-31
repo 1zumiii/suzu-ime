@@ -47,6 +47,12 @@ void set_n_seq_max(long long v);        // 只记录，不下发
 bool score(const std::string & ctx, const std::vector<std::string> & cands, int budget, std::string * why,
            std::vector<std::string> * ranked, std::vector<double> * scores);
 
+// 光标前的可见文字：之后的 prepare、score 与 score_gen 带上它，供守护进程里带记忆的精排用；空串表示不带。
+// 守护进程没有精排时不会发出去
+bool has_memo();
+void set_seen(const std::string & text, long long now_sec);
+void forget_memo();   // 清空守护进程里的记忆；当时连不上就随下一次带可见文字的请求补清
+
 // 非阻塞异步打分（造词工坊多解组内消歧用）：命中本地缓存立刻返回 Ready，未命中则去重投递后台线程并立刻返回 Pending（0ms 等待）。
 logic::AsyncScoreOutcome formula_score_async(const std::string & ctx, const std::vector<std::string> & cands,
                                              const std::string & scope, bool submit);

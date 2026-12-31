@@ -17,6 +17,7 @@ struct Options {
     std::string vocab_b;
     double weight_a = 1.0;
     int fusion_schedule = 1;          // 0~2，含义见 EngineConfig::fusion_schedule
+    std::string refiner;              // 组合之上的精排权重；空 = 不用，只在组合推理时有效
     std::string rime_dir;             // 状态文件、令牌文件所在目录（Trime 的 rime 用户目录）
     std::string log_dir = "/data/local/tmp/suzu_ai";
     int threads = 0;                  // 0 = 按设备 CPU 拓扑自动选择；> 0 时手动覆盖
