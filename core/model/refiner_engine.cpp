@@ -1,0 +1,676 @@
+// 精排模型的原生推理引擎：复用 best_kernels() 与 Pool，实现 Refiner 接口。
+#include "model/refiner.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <new>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "infer/native/kernels.h"
+#include "infer/native/pool.h"
+#include "model/refiner_ops.h"
+#include "model/refiner_weights.h"
+
+namespace suzu {
+namespace {
+
+using Floats = std::vector<float>;
+using namespace refiner_detail;
+
+constexpr int kHist = 3;
+constexpr int kTail = 64;
+constexpr int kKeep = 32;
+constexpr int kChunk = 32;
+constexpr int kBatch = 96;
+constexpr int kPersist = kHist + kTail;
+constexpr int kSlots = kHist + kTail + kBatch;
+constexpr float kEps = 1e-6f;
+
+alignas(64) constexpr float kZero768[kDim] = {};
+
+struct RefinerSnapshot final : Refiner::Snapshot {
+    const Refiner * owner = nullptr;
+    Floats S;
+    Floats k;
+    Floats pre;
+    Floats hidden;
+    int hist = 0;
+    long total = 0;
+};
+
+template<class Ops>
+class RefinerImpl final : public Refiner {
+public:
+    explicit RefinerImpl(int n_threads)
+        : k_(nn::best_kernels()),
+          threads_(std::max(1, n_threads)),
+          pool_(threads_, 0) {}
+
+    bool init(const std::string & path, std::string * err) {
+        if (!w_.template load<Ops>(path, k_, pool_, threads_, err)) return false;
+
+        const size_t b = kBatch;
+        x_.resize(b * kDim);
+        h_.resize(b * kDim);
+        pr_.resize(b * kProjRows);
+        att_.resize(b * kDim);
+        y_.resize(b * kDim);
+        gu_.resize(b * kGateUpRows);
+        mid_.resize(b * kFfn);
+        q_.resize(b * kFfn);
+        qd_.resize(b * (kFfn / nn::kBlock));
+        lb_.resize(b * (2 * kHeads));
+        qq_.resize(b * kDim);
+        tmp_k_.resize(b * kDim);
+        tmp_r_.resize(b * kDim);
+        tmp_decay_.resize(b * kHeads);
+
+        k_mem_.resize(static_cast<size_t>(kLayers) * kPersist * kDim);
+        r_mem_.resize(static_cast<size_t>(kLayers) * kPersist * kDim);
+        pre_mem_.resize(static_cast<size_t>(kLayers) * kPersist * 3 * kDim);
+        decay_mem_.resize(static_cast<size_t>(kLayers) * kPersist * kHeads);
+        hidden_.resize(static_cast<size_t>(kSlots) * kDim);
+        S_.assign(static_cast<size_t>(kLayers) * kHeads * kHead * kHead, 0.0f);
+        par_.resize(kSlots);
+        row_.resize(kSlots);
+        child_.reserve(kBatch);
+        edges_.reserve(kBatch * 2);
+        need_.reserve(kBatch);
+        ids_.reserve(kBatch);
+        return true;
+    }
+
+    int id(std::string_view ch) const override { return w_.vocab.lookup(ch); }
+
+    void clear() override {
+        hist_ = 0;
+        tail_ = 0;
+        total_ = 0;
+        zero_ = true;
+        std::fill(S_.begin(), S_.end(), 0.0f);
+    }
+
+    long size() const override { return total_; }
+    int undoable() const override { return tail_; }
+
+    bool rewind(int n) override {
+        if (n < 0 || n > tail_) return false;
+        tail_ -= n;
+        total_ -= n;
+        return true;
+    }
+
+    bool score(const std::vector<int> & ids, const std::vector<std::vector<int>> & words,
+               std::vector<double> * scores) override {
+        if (is_aborted()) return false;
+        for (int tok : ids) {
+            if (tok < 0 || tok >= kVocab) return false;
+        }
+        if (scores) scores->assign(words.size(), -1e9);
+        if (ids.empty() && words.empty()) return true;
+        if (!words.empty() && total_ + static_cast<long>(ids.size()) == 0) return false;
+
+        size_t p = 0;
+        while (ids.size() - p > kChunk) {
+            if (is_aborted()) return false;
+            size_t next_w = 0;
+            if (!step(ids.data() + p, kChunk, words, 0, 0, nullptr, &next_w)) return false;
+            p += kChunk;
+        }
+        int c = static_cast<int>(ids.size() - p);
+        size_t w_idx = 0;
+        do {
+            if (is_aborted()) return false;
+            size_t next_w = w_idx;
+            if (!step(ids.data() + p, c, words, w_idx, words.size(), scores, &next_w)) return false;
+            p += static_cast<size_t>(c);
+            c = 0;
+            w_idx = next_w;
+        } while (w_idx < words.size());
+        return true;
+    }
+
+    void maintain() override {
+        if (tail_ > kTail - 8) fold(tail_ - kKeep);
+    }
+
+    std::unique_ptr<Snapshot> save() override {
+        fold(tail_);
+        auto s = std::make_unique<RefinerSnapshot>();
+        s->owner = this;
+        s->S = S_;
+        s->hist = hist_;
+        s->total = total_;
+        s->k.resize(static_cast<size_t>(kLayers) * kHist * kDim);
+        s->pre.resize(static_cast<size_t>(kLayers) * kHist * 3 * kDim);
+        for (int l = 0; l < kLayers; ++l) {
+            std::memcpy(&s->k[static_cast<size_t>(l) * kHist * kDim], k_persist(l, 0),
+                        static_cast<size_t>(kHist) * kDim * sizeof(float));
+            std::memcpy(&s->pre[static_cast<size_t>(l) * kHist * 3 * kDim], pre_persist(l, 0),
+                        static_cast<size_t>(kHist) * 3 * kDim * sizeof(float));
+        }
+        s->hidden.assign(&hidden_[static_cast<size_t>(kHist - 1) * kDim],
+                         &hidden_[static_cast<size_t>(kHist) * kDim]);
+        return s;
+    }
+
+    bool load(const Snapshot & base) override {
+        const auto * s = dynamic_cast<const RefinerSnapshot *>(&base);
+        if (!s || s->owner != this) return false;
+        if (s->S.size() != S_.size() ||
+            s->k.size() != static_cast<size_t>(kLayers) * kHist * kDim ||
+            s->pre.size() != static_cast<size_t>(kLayers) * kHist * 3 * kDim ||
+            s->hidden.size() != static_cast<size_t>(kDim) ||
+            s->hist < 0 || s->hist > kHist || s->total < 0) {
+            return false;
+        }
+        S_ = s->S;
+        hist_ = s->hist;
+        total_ = s->total;
+        tail_ = 0;
+        zero_ = (total_ == 0);
+        for (int l = 0; l < kLayers; ++l) {
+            std::memcpy(k_persist(l, 0), &s->k[static_cast<size_t>(l) * kHist * kDim],
+                        static_cast<size_t>(kHist) * kDim * sizeof(float));
+            std::memcpy(pre_persist(l, 0), &s->pre[static_cast<size_t>(l) * kHist * 3 * kDim],
+                        static_cast<size_t>(kHist) * 3 * kDim * sizeof(float));
+        }
+        std::memcpy(&hidden_[static_cast<size_t>(kHist - 1) * kDim], s->hidden.data(),
+                    static_cast<size_t>(kDim) * sizeof(float));
+        return true;
+    }
+
+    void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) override {
+        abort_flag_ = flag;
+        beats_ = beats;
+    }
+
+private:
+    struct Edge { int word, slot, token; };
+    struct ChildEntry { uint64_t key; int slot; };
+    enum class Step : uint8_t { kProj, kPre, kAtt, kOut, kGateUp, kDown, kHidden, kHeadMul, kLse };
+
+    bool is_aborted() const {
+        return abort_flag_ && abort_flag_->load(std::memory_order_relaxed);
+    }
+
+    void tick_beat() const {
+        if (beats_) beats_->fetch_add(1, std::memory_order_relaxed);
+    }
+
+    float * k_persist(int l, int slot) {
+        return &k_mem_[(static_cast<size_t>(l) * kPersist + static_cast<size_t>(slot)) * kDim];
+    }
+    float * r_persist(int l, int slot) {
+        return &r_mem_[(static_cast<size_t>(l) * kPersist + static_cast<size_t>(slot)) * kDim];
+    }
+    float * pre_persist(int l, int slot) {
+        return &pre_mem_[(static_cast<size_t>(l) * kPersist + static_cast<size_t>(slot)) * (3 * kDim)];
+    }
+    float & decay_persist(int l, int slot, int h) {
+        return decay_mem_[(static_cast<size_t>(l) * kPersist + static_cast<size_t>(slot)) * kHeads +
+                          static_cast<size_t>(h)];
+    }
+
+    const float * k_slot(const float * k_layer, int slot) const {
+        if (slot < start_) return k_layer + static_cast<size_t>(slot) * kDim;
+        return &tmp_k_[static_cast<size_t>(slot - start_) * kDim];
+    }
+    const float * r_slot(const float * r_layer, int slot) const {
+        if (slot < start_) return r_layer + static_cast<size_t>(slot) * kDim;
+        return &tmp_r_[static_cast<size_t>(slot - start_) * kDim];
+    }
+    float decay_slot(const float * d_layer, int slot, int h) const {
+        if (slot < start_) return d_layer[static_cast<size_t>(slot) * kHeads + static_cast<size_t>(h)];
+        return tmp_decay_[static_cast<size_t>(slot - start_) * kHeads + static_cast<size_t>(h)];
+    }
+
+    int up(int slot) const { return slot - 1 >= kHist - hist_ ? slot - 1 : -1; }
+
+    int find_or_add_child(int parent, int tok) {
+        const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(parent)) << 32) |
+                             static_cast<uint32_t>(tok);
+        for (const auto & e : child_) {
+            if (e.key == key) return e.slot;
+        }
+        const int slot = start_ + static_cast<int>(ids_.size());
+        child_.push_back({key, slot});
+        par_[slot] = parent;
+        ids_.push_back(tok);
+        return slot;
+    }
+
+    void fold(int n) {
+        if (n <= 0) return;
+        struct FoldJob final : nn::Job {
+            RefinerImpl & s;
+            int n;
+            FoldJob(RefinerImpl & a, int b) : s(a), n(b) {
+                chunks_.push_back(kLayers * kHeads);
+                start();
+            }
+            bool enter(uint32_t) override {
+                s.tick_beat();
+                return true;
+            }
+            void run_chunk(uint32_t, uint32_t c) override {
+                const int l = static_cast<int>(c) / kHeads;
+                const int h = static_cast<int>(c) % kHeads;
+                float * S = &s.S_[static_cast<size_t>(c) * kHead * kHead];
+                for (int i = 0; i < n; ++i) {
+                    const int slot = kHist + i;
+                    const int p = s.up(slot);
+                    if (p < 0) continue;
+                    const float g = s.decay_persist(l, slot, h);
+                    const float * k = s.k_persist(l, p) + h * kHead;
+                    const float * r = s.r_persist(l, slot) + h * kHead;
+                    Ops::fold_rank1(S, k, r, g);
+                }
+            }
+        } job(*this, n);
+        job.enter(0);
+        pool_.run(job, threads_);
+
+        const int keep = tail_ - n;
+        for (int l = 0; l < kLayers; ++l) {
+            std::memmove(k_persist(l, 0), k_persist(l, n), static_cast<size_t>(kHist + keep) * kDim * sizeof(float));
+            std::memmove(r_persist(l, 0), r_persist(l, n), static_cast<size_t>(kHist + keep) * kDim * sizeof(float));
+            std::memmove(pre_persist(l, 0), pre_persist(l, n),
+                         static_cast<size_t>(kHist + keep) * 3 * kDim * sizeof(float));
+            std::memmove(&decay_persist(l, 0, 0), &decay_persist(l, n, 0),
+                         static_cast<size_t>(kHist + keep) * kHeads * sizeof(float));
+        }
+        std::memmove(&hidden_[0], &hidden_[static_cast<size_t>(n) * kDim],
+                     static_cast<size_t>(kHist + keep) * kDim * sizeof(float));
+        hist_ = std::min(kHist, hist_ + n);
+        tail_ = keep;
+        zero_ = false;
+    }
+
+    void commit_layer_ctx(int l) {
+        if (ctx_n_ <= 0) return;
+        for (int i = 0; i < ctx_n_; ++i) {
+            const int dst_slot = start_ + i;
+            std::memcpy(pre_persist(l, dst_slot), &pr_[static_cast<size_t>(i) * kProjRows],
+                        static_cast<size_t>(3 * kDim) * sizeof(float));
+            std::memcpy(k_persist(l, dst_slot), &tmp_k_[static_cast<size_t>(i) * kDim],
+                        static_cast<size_t>(kDim) * sizeof(float));
+            std::memcpy(r_persist(l, dst_slot), &tmp_r_[static_cast<size_t>(i) * kDim],
+                        static_cast<size_t>(kDim) * sizeof(float));
+            std::memcpy(&decay_persist(l, dst_slot, 0), &tmp_decay_[static_cast<size_t>(i) * kHeads],
+                        static_cast<size_t>(kHeads) * sizeof(float));
+        }
+    }
+
+    bool step(const int * ids, int c, const std::vector<std::vector<int>> & words,
+              size_t w, size_t end, std::vector<double> * out, size_t * next_w) {
+        if (tail_ + c > kTail) {
+            if (is_aborted()) return false;
+            fold(tail_ - kKeep);
+        }
+        start_ = kHist + tail_;
+        ctx_n_ = c;
+        ids_.assign(ids, ids + c);
+        for (int s = 0; s < start_ + c; ++s) par_[s] = up(s);
+        const int root = start_ + c - 1;
+        edges_.clear();
+        child_.clear();
+        for (; w < end; ++w) {
+            const auto & t = words[w];
+            if (t.empty() || std::any_of(t.begin(), t.end(), [](int x) { return x < 4 || x >= kVocab; })) {
+                continue;
+            }
+            if (static_cast<int>(ids_.size() + t.size()) - 1 > kBatch) {
+                if (c == 0 && ids_.empty()) continue;
+                break;
+            }
+            if (out) (*out)[w] = 0.0;
+            int p = root;
+            for (size_t j = 0; j < t.size(); ++j) {
+                edges_.push_back({static_cast<int>(w), p, t[j]});
+                if (j + 1 == t.size()) break;
+                p = find_or_add_child(p, t[j]);
+            }
+        }
+        *next_w = w;
+
+        n_ = static_cast<int>(ids_.size());
+        need_.clear();
+        std::fill(row_.begin(), row_.end(), -1);
+        for (const auto & e : edges_) {
+            if (row_[e.slot] < 0) {
+                row_[e.slot] = static_cast<int>(need_.size());
+                need_.push_back(e.slot);
+            }
+        }
+        const size_t need_logits = need_.size() * static_cast<size_t>(kVocab);
+        if (need_logits > logits_.size()) logits_.resize(need_logits);
+        peaks_.resize(need_.size());
+        lses_.resize(need_.size());
+
+        for (int i = 0; i < n_; ++i) {
+            const nn::Q8Block * emb_row = w_.emb_raw + static_cast<size_t>(ids_[i]) * (kDim / nn::kBlock);
+            k_.embed(emb_row, kZero768, kDim, &x_[static_cast<size_t>(i) * kDim]);
+        }
+
+        if (n_ > 0 || !need_.empty()) {
+            Run job(*this);
+            if (!job.go()) return false;
+        }
+
+        tail_ += c;
+        total_ += c;
+        if (out) {
+            for (const auto & e : edges_) {
+                const int r = row_[e.slot];
+                (*out)[e.word] += static_cast<double>(logits_[static_cast<size_t>(r) * kVocab + e.token])
+                                - static_cast<double>(peaks_[r]) - lses_[r];
+            }
+        }
+        return true;
+    }
+
+    struct Run final : nn::Job {
+        RefinerImpl & s;
+        struct PlanItem { Step step; int layer; int per; };
+        std::vector<PlanItem> plan;
+
+        explicit Run(RefinerImpl & self) : s(self) {
+            plan.reserve(kLayers * 6 + 3);
+            chunks_.reserve(kLayers * 6 + 3);
+            auto add = [&](Step st, int l, int units, int per) {
+                plan.push_back({st, l, per});
+                chunks_.push_back(static_cast<uint32_t>((units + per - 1) / per));
+            };
+            const int per_32 = std::max(1, 32 / s.k_.lanes);
+            const int per_64 = std::max(1, 64 / s.k_.lanes);
+            if (s.n_ > 0) {
+                for (int l = 0; l < kLayers; ++l) {
+                    const LayerWeights & L = s.w_.layers[l];
+                    add(Step::kProj, l, L.proj.groups, per_32);
+                    add(Step::kPre, l, s.n_, 1);
+                    add(Step::kAtt, l, kHeads, 1);
+                    add(Step::kOut, l, L.o.groups, per_32);
+                    add(Step::kGateUp, l, L.gate_up.groups, per_32);
+                    add(Step::kDown, l, L.down.groups, per_32);
+                }
+                add(Step::kHidden, 0, 1, 1);
+            }
+            if (!s.need_.empty()) {
+                add(Step::kHeadMul, 0, s.w_.head.groups, per_64);
+                add(Step::kLse, 0, static_cast<int>(s.need_.size()), 1);
+            }
+            start();
+        }
+
+        bool go() {
+            if (!enter(0)) return false;
+            s.pool_.run(*this, s.threads_);
+            return !aborted();
+        }
+
+        void quant(const float * x, int dim, int n) {
+            const int blocks = dim / nn::kBlock;
+            for (int i = 0; i < n; ++i) {
+                s.k_.quantize(x + static_cast<size_t>(i) * dim, blocks,
+                              &s.q_[static_cast<size_t>(i) * dim],
+                              &s.qd_[static_cast<size_t>(i) * blocks]);
+            }
+        }
+
+        void residual() {
+            for (int i = 0; i < s.n_; ++i) {
+                s.k_.add(&s.x_[static_cast<size_t>(i) * kDim], &s.y_[static_cast<size_t>(i) * kDim], kDim);
+            }
+        }
+
+        void normed(const float * w) {
+            for (int i = 0; i < s.n_; ++i) {
+                Ops::rms_norm(&s.x_[static_cast<size_t>(i) * kDim], w, kDim, kEps,
+                              &s.h_[static_cast<size_t>(i) * kDim]);
+            }
+            quant(s.h_.data(), kDim, s.n_);
+        }
+
+        bool enter(uint32_t phase) override {
+            s.tick_beat();
+            if (s.is_aborted()) return false;
+            const PlanItem item = plan[phase];
+            const LayerWeights & L = s.w_.layers[item.layer];
+            switch (item.step) {
+                case Step::kProj:
+                    if (item.layer > 0) residual();
+                    normed(L.norm1);
+                    break;
+                case Step::kPre:
+                case Step::kAtt:
+                    break;
+                case Step::kOut:
+                    s.commit_layer_ctx(item.layer);
+                    quant(s.att_.data(), kDim, s.n_);
+                    break;
+                case Step::kGateUp:
+                    residual();
+                    normed(L.norm2);
+                    break;
+                case Step::kDown:
+                    for (int i = 0; i < s.n_; ++i) {
+                        const float * g = &s.gu_[static_cast<size_t>(i) * kGateUpRows];
+                        Ops::silu_mul(g, g + kFfn, kFfn, &s.mid_[static_cast<size_t>(i) * kFfn]);
+                    }
+                    quant(s.mid_.data(), kFfn, s.n_);
+                    break;
+                case Step::kHidden:
+                    residual();
+                    break;
+                case Step::kHeadMul:
+                    for (size_t i = 0; i < s.need_.size(); ++i) {
+                        Ops::rms_norm(&s.hidden_[static_cast<size_t>(s.need_[i]) * kDim],
+                                      s.w_.norm, kDim, kEps, &s.h_[i * kDim]);
+                    }
+                    quant(s.h_.data(), kDim, static_cast<int>(s.need_.size()));
+                    break;
+                case Step::kLse:
+                    break;
+            }
+            return true;
+        }
+
+        void mul(const PackedMatrix & m, uint32_t chunk, int per, int n_rows, float * out) {
+            const int g0 = static_cast<int>(chunk) * per;
+            const int g1 = std::min(m.groups, g0 + per);
+            const int lanes = s.k_.lanes;
+            for (int g = g0; g < g1; ++g) {
+                const void * grp = m.group(g);
+                float * o = out + g * lanes;
+                const uint8_t * qp = s.q_.data();
+                const float * dp = s.qd_.data();
+                int rem = n_rows;
+                while (rem > 0) {
+                    const int step_rows = std::min(rem, nn::kMaxTile);
+                    s.k_.matmul(grp, m.blocks, qp, dp, step_rows, nullptr, o, m.rows);
+                    rem -= step_rows;
+                    qp += static_cast<size_t>(step_rows) * m.blocks * nn::kBlock;
+                    dp += static_cast<size_t>(step_rows) * m.blocks;
+                    o += static_cast<size_t>(step_rows) * m.rows;
+                }
+            }
+        }
+
+        void run_chunk(uint32_t phase, uint32_t c) override {
+            const PlanItem item = plan[phase];
+            const LayerWeights & L = s.w_.layers[item.layer];
+            switch (item.step) {
+                case Step::kProj:
+                    mul(L.proj, c, item.per, s.n_, s.pr_.data());
+                    break;
+                case Step::kPre:
+                    s.conv(item.layer, static_cast<int>(c));
+                    break;
+                case Step::kAtt:
+                    s.attend(item.layer, static_cast<int>(c));
+                    break;
+                case Step::kOut:
+                    mul(L.o, c, item.per, s.n_, s.y_.data());
+                    break;
+                case Step::kGateUp:
+                    mul(L.gate_up, c, item.per, s.n_, s.gu_.data());
+                    break;
+                case Step::kDown:
+                    mul(L.down, c, item.per, s.n_, s.y_.data());
+                    break;
+                case Step::kHidden:
+                    std::memcpy(&s.hidden_[static_cast<size_t>(s.start_) * kDim], s.x_.data(),
+                                static_cast<size_t>(s.n_) * kDim * sizeof(float));
+                    break;
+                case Step::kHeadMul:
+                    mul(s.w_.head, c, item.per, static_cast<int>(s.need_.size()), s.logits_.data());
+                    break;
+                case Step::kLse:
+                    s.k_.normalizer(&s.logits_[static_cast<size_t>(c) * kVocab], kVocab,
+                                    &s.peaks_[c], &s.lses_[c]);
+                    break;
+            }
+        }
+    };
+
+    void conv(int l, int i) {
+        const LayerWeights & L = w_.layers[l];
+        const int slot = start_ + i;
+        float * dst[3] = {
+            &qq_[static_cast<size_t>(i) * kDim],
+            &tmp_k_[static_cast<size_t>(i) * kDim],
+            &tmp_r_[static_cast<size_t>(i) * kDim],
+        };
+        int anc[4];
+        int taps = 0;
+        for (int j = slot; j >= 0 && taps < 4; j = par_[j]) anc[taps++] = j;
+        for (int z = 0; z < 3; ++z) {
+            const float * src[4];
+            const float * w[4];
+            for (int a = 0; a < taps; ++a) {
+                if (anc[a] < start_) {
+                    src[a] = pre_persist(l, anc[a]) + z * kDim;
+                } else {
+                    src[a] = &pr_[static_cast<size_t>(anc[a] - start_) * kProjRows + z * kDim];
+                }
+                w[a] = L.conv_w[z] + (3 - a) * kDim;
+            }
+            Ops::conv_silu(src, w, taps, L.conv_b[z], kDim, dst[z]);
+            if (z != 2) {
+                for (int h = 0; h < kDim; h += kHead) {
+                    Ops::rms_norm(dst[z] + h, nullptr, kHead, kEps, dst[z] + h);
+                }
+            }
+        }
+        const float * x = &h_[static_cast<size_t>(i) * kDim];
+        for (int h = 0; h < kHeads; ++h) {
+            lb_[static_cast<size_t>(i) * (2 * kHeads) + h] =
+                Ops::dot(x, L.lam_w + h * kDim, kDim) + L.lam_b[h];
+            lb_[static_cast<size_t>(i) * (2 * kHeads) + kHeads + h] =
+                Ops::dot(x, L.beta_w + h * kDim, kDim) + L.beta_b[h];
+        }
+    }
+
+    void attend(int l, int h) {
+        const LayerWeights & L = w_.layers[l];
+        const int hh = h * kHead;
+        const float * S = &S_[(static_cast<size_t>(l) * kHeads + static_cast<size_t>(h)) * kHead * kHead];
+        const float * k_layer = &k_mem_[static_cast<size_t>(l) * kPersist * kDim];
+        const float * r_layer = &r_mem_[static_cast<size_t>(l) * kPersist * kDim];
+        const float * d_layer = &decay_mem_[static_cast<size_t>(l) * kPersist * kHeads];
+        for (int i = 0; i < n_; ++i) {
+            const int slot = start_ + i;
+            const int p = par_[slot];
+            float * r = &tmp_r_[static_cast<size_t>(i) * kDim + hh];
+            float * o = &att_[static_cast<size_t>(i) * kDim + hh];
+            float & decay = tmp_decay_[static_cast<size_t>(i) * kHeads + static_cast<size_t>(h)];
+            std::memset(o, 0, static_cast<size_t>(kHead) * sizeof(float));
+            if (p < 0) {
+                std::memset(r, 0, static_cast<size_t>(kHead) * sizeof(float));
+                decay = 1.0f;
+                continue;
+            }
+            const float * k = k_slot(k_layer, p) + hh;
+            const float * q = &qq_[static_cast<size_t>(i) * kDim + hh];
+            const float en = Ops::dot(k, k, kHead);
+            const float lam = refiner_ops::sigmoid_scalar(lb_[static_cast<size_t>(i) * (2 * kHeads) + h]) * en;
+            const float eta = en > 0.0f
+                ? 2.0f * refiner_ops::sigmoid_scalar(lb_[static_cast<size_t>(i) * (2 * kHeads) + kHeads + h]) /
+                      (en + lam + 1e-5f)
+                : 0.0f;
+            decay = 1.0f - std::min(0.9999f, eta * lam);
+            for (int d = 0; d < kHead; ++d) r[d] *= eta;
+            float scale = 1.0f;
+            for (int j = p; j >= kHist; j = par_[j]) {
+                const int pj = par_[j];
+                if (pj < 0) break;
+                const float * key = k_slot(k_layer, pj) + hh;
+                const float * prev = r_slot(r_layer, j) + hh;
+                Ops::axpy(r, prev, -eta * scale * Ops::dot(k, key, kHead), kHead);
+                Ops::axpy(o, prev, decay * scale * Ops::dot(q, key, kHead), kHead);
+                scale *= decay_slot(d_layer, j, h);
+            }
+            if (!zero_) {
+                Ops::readout(r, S, k, -eta * scale);
+                Ops::readout(o, S, q, decay * scale);
+            }
+            Ops::axpy(o, r, Ops::dot(q, k, kHead), kHead);
+            Ops::rms_norm(o, L.out_norm, kHead, kEps, o);
+            const float * g = &pr_[static_cast<size_t>(i) * kProjRows + 3 * kDim + hh];
+            Ops::mul_silu_inplace(o, g, kHead);
+        }
+    }
+
+    const nn::Kernels & k_;
+    int threads_ = 1;
+    nn::Pool pool_;
+    RefinerWeights w_;
+
+    int start_ = 0;
+    int ctx_n_ = 0;
+    int n_ = 0;
+    int hist_ = 0;
+    int tail_ = 0;
+    long total_ = 0;
+    bool zero_ = true;
+
+    const std::atomic<bool> * abort_flag_ = nullptr;
+    std::atomic<uint64_t> * beats_ = nullptr;
+
+    std::vector<int> ids_, par_, row_, need_;
+    std::vector<Edge> edges_;
+    std::vector<ChildEntry> child_;
+    std::vector<uint8_t> q_;
+    Floats x_, h_, pr_, att_, y_, gu_, mid_, qd_, lb_, qq_;
+    Floats tmp_k_, tmp_r_, tmp_decay_;
+    Floats k_mem_, r_mem_, pre_mem_, decay_mem_, hidden_, S_, logits_, peaks_;
+    std::vector<double> lses_;
+};
+
+}  // namespace
+
+std::unique_ptr<Refiner> load_refiner(const std::string & path, int n_threads, std::string * err) {
+    try {
+#if SUZU_REFINER_HAS_NEON
+        if (refiner_ops::use_neon_aux(nn::best_kernels())) {
+            auto impl = std::make_unique<RefinerImpl<refiner_ops::NeonOps>>(n_threads);
+            if (!impl->init(path, err)) return nullptr;
+            return impl;
+        }
+#endif
+        auto impl = std::make_unique<RefinerImpl<refiner_ops::ScalarOps>>(n_threads);
+        if (!impl->init(path, err)) return nullptr;
+        return impl;
+    } catch (const std::bad_alloc &) {
+        if (err) *err = "out of memory";
+        return nullptr;
+    }
+}
+
+}  // namespace suzu

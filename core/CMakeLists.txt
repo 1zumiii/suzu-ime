@@ -59,7 +59,10 @@ add_library(suzu_model STATIC
   infer/native/kernels.cpp
   infer/native/kernels_scalar.cpp
   infer/native/kernels_x86.cpp
-  infer/native/kernels_neon.cpp)
+  infer/native/kernels_neon.cpp
+  infer/native/mapped_file.cpp
+  infer/native/suzuw.cpp
+  model/refiner_engine.cpp)
 
 # ---------------------------------------------------------------- 词典索引（候选生成用；只依赖词表）
 add_library(suzu_lexicon STATIC lexicon/lexicon.cpp lexicon/lexicon_sources.cpp lexicon/lexicon_typo.cpp lexicon/lexicon_predict.cpp lexicon/stand_in.cpp)
@@ -81,7 +84,8 @@ if(NOT MSVC)
   list(APPEND _suzu_infer_flags "-ffp-contract=off")
 endif()
 set_source_files_properties(infer/native/engine.cpp infer/native/kernels.cpp infer/native/kernels_scalar.cpp
-  infer/native/kernels_x86.cpp infer/native/kernels_neon.cpp PROPERTIES COMPILE_OPTIONS "${_suzu_infer_flags}")
+  infer/native/kernels_x86.cpp infer/native/kernels_neon.cpp model/refiner_engine.cpp
+  PROPERTIES COMPILE_OPTIONS "${_suzu_infer_flags}")
 if(SUZU_VULKAN)
   include(infer/vulkan/vulkan.cmake)
   suzu_add_vulkan(suzu_model)
@@ -155,6 +159,8 @@ if(SUZU_BUILD_TOOLS)
   target_link_libraries(suzu_parity_cases PRIVATE suzu_runtime)
   add_executable(suzu_rescore tools/rescore.cpp)
   target_link_libraries(suzu_rescore PRIVATE suzu_runtime)
+  add_executable(suzu_refiner_test tools/refiner_test.cpp)
+  target_link_libraries(suzu_refiner_test PRIVATE suzu_model)
   if(WIN32)
     target_link_libraries(suzu_engine_test PRIVATE psapi winmm)
   endif()
