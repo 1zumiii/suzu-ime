@@ -216,10 +216,15 @@ final class CandidateSurface: NSView {
         layoutResult = nil
         scrollX = 0
         typesetter?.forget()
+        renderer.restart()
         withoutActions { content.contents = nil; sceneLayer.contents = nil }
         elements = []
         updateTimer()
     }
+
+    /// 试看部件的动作，见 SceneRenderer.play。随后要重画一次
+    func playAction(_ event: Int32) { renderer.play(event) }
+    func holdState(kind: Int32, index: Int32, state: Int32) { renderer.hold(kind: kind, index: index, state: state) }
 
     private func refresh(revealHighlight: Bool = false) {
         guard let typesetter else { return }
@@ -287,7 +292,7 @@ final class CandidateSurface: NSView {
     private func submit(_ job: Job) {
         guard !busy else { pending = job; return }
         busy = true
-        let reduced = holdsStill
+        let reduced = holdsStill || !animates     // 只画一帧的缩略图直接画动作做完的样子
         let elapsed = reduced ? 0 : CACurrentMediaTime() - epoch     // 静止时每次都画同一刻，打字时不会跳
         let margin = Int(Self.sceneMargin * job.layout.scale), backdrop = blursBehind
         renderer.async { [renderer, weak self] in

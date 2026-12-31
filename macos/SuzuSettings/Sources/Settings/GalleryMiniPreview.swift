@@ -10,6 +10,8 @@ struct GalleryMiniPreview: View {
     let media: GalleryPreviewMedia
     /// 外观所在的文件夹，自带的场景从这里读
     let folder: URL
+    /// 鼠标停在卡片上：放开动画，并轮流换选
+    var playing = false
 
     var body: some View {
         ZStack {
@@ -23,7 +25,7 @@ struct GalleryMiniPreview: View {
                     .padding(8)
             } else {
                 CandidateThumbnail(settings: settings, background: media.background, widget: media.widget, frame: media.frame,
-                                   userDataDir: folder)
+                                   userDataDir: folder, playing: playing)
             }
         }
         .accessibilityHidden(true)

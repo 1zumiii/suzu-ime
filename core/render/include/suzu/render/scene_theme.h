@@ -12,10 +12,9 @@
 
 #include "suzu/render/display_list.h"
 #include "suzu/render/scene.h"
+#include "suzu/render/scene_parts.h"
 
 namespace suzu::render {
-
-enum class SceneAnchor : uint8_t { kPanel = 0, kSelected = 1 };
 
 // 来回摆动。x、y 可以有不同相位，相差 90 度即为椭圆轨迹
 struct SceneMotion {
@@ -42,6 +41,7 @@ struct SceneSlot {
   float outline_speed = 0.0f;  // 弧度/秒
   SceneShadow shadow{};        // 长度为 dp
   SceneGlass glass{};          // thickness 为 dp
+  SceneThemeSurfaceFx fx{};
 };
 
 struct SceneThemeLight {
@@ -69,6 +69,8 @@ struct SceneThemeModel {
   float offset_x = 0.0f, offset_y = 0.0f;  // 再平移的固定距离，dp，不随面板大小变
   float size = 24.0f;    // 直径，dp
   Vec3 rotation{};       // 弧度
+  Vec3 squash{1.0f, 1.0f, 1.0f};
+  float bend_x = 0.0f, bend_z = 0.0f, perspective = 0.0f;  // 见 SceneModel
   Vec3 spin{};           // 弧度/秒
   float z = kModelFrontDepth;
   SceneMotion motion{};  // 摆幅为 dp
@@ -78,6 +80,21 @@ struct SceneThemeModel {
   float bloom = 0.0f;
   float react = 0.0f;    // 弧度，见 SceneModel
   bool lit = true;
+  ScenePartProps props{};
+  int source = 0;
+};
+
+struct SceneThemeSprite {
+  std::shared_ptr<const SpriteArt> art;
+  SceneAnchor anchor = SceneAnchor::kPanel;
+  float u = 0.5f, v = 0.5f;
+  float offset_x = 0.0f, offset_y = 0.0f;  // dp
+  float unit = 2.0f;      // 每格多大，dp
+  float fps = 0.0f;
+  float opacity = 1.0f, bloom = 0.0f;
+  float z = kModelFrontDepth;
+  SceneMotion motion{};   // 摆幅为 dp
+  ScenePartProps props{};
   int source = 0;
 };
 
@@ -105,6 +122,7 @@ struct SceneThemeHalo {
   float z = kHaloDepth;
   SceneMotion motion{};  // 摆幅为 dp
   ScenePulse pulse{};
+  ScenePartProps props{};
   int source = 0;
 };
 
@@ -134,6 +152,10 @@ struct SceneTheme {
   std::vector<SceneThemeModel> models;
   std::vector<SceneThemeRing> rings;
   std::vector<SceneThemeHalo> halos;
+  std::vector<SceneThemeSprite> sprites;
+  float pixel_cell = 0.0f;  // 像素化的格子，dp，0 为不用
+  float pixel_text = 0.0f;  // 每个字画成几格高，0 为文字照原样。格子随字号放大缩小
+  int pixel_levels = 8;
   LinearColor ambient{};
   float glare = 0.0f;
   SceneEnvironment environment{};
@@ -148,9 +170,14 @@ struct SceneTheme {
   std::shared_ptr<const PixelTheme> pixel;  // 像素装置，没有时为空
   SceneLayout layout{};
   SceneTransitions transitions{};
+  bool HasStates() const noexcept;
+  void NumberStates() noexcept;  // 给有状态的部件排号，读完主题后调用一次
+  uint64_t serial = 0;  // 每读一次主题换一个，用来判断缓存还能不能用
 
   // 没有任何运动时，平台只需在内容变化时重画，不必开定时器
   bool Animated() const noexcept;
+  // 有部件随选中、换选、翻页或出现变化时，最长的一次要多久，没有时为 0
+  float ReactTail() const noexcept;
   void ApplyTextColors(Palette& palette) const;
   // 把间距放大到主题要求的大小，在排版之前调用
   void ApplyLayout(Appearance& appearance) const noexcept;
@@ -174,7 +201,7 @@ struct SceneFrame {
   Scene scene;
   int origin_x = 0, origin_y = 0;  // DisplayList 画布原点在场景画布中的位置
   bool clipped = false;            // 外扩放不下，四周被裁掉一些
-  RectF solid{};                   // 伸到候选框外、不该压住光标的范围，原点同 DisplayList，没有时为空
+  RectF solid{};                   // 伸到候选框外、不该压住光标的范围，原点同 DisplayList，没有时为空。带动效画时由 SceneClearance 量出
   int panel = -1;                  // 底板在 elements 里的下标，没有时为 -1
   bool settling = false;           // 换选过渡仍在进行，到位前需继续重画
 };
@@ -185,7 +212,7 @@ void ShowBackdrop(const SceneTheme& theme, SceneFrame& frame) noexcept;
 
 // 画布大小不随 elapsed_s 变化。平台的画布有上限时传 max_pixels：超出时裁外扩，内容本身不动；0 为不限
 bool BuildScene(const DisplayList& list, const SceneTheme& theme, float dpi_scale,
-                double elapsed_s, SceneFrame& out, size_t max_pixels = 0);
+                double elapsed_s, SceneFrame& out, size_t max_pixels = 0, const SceneReactions* react = nullptr);
 
 struct CanvasMargins {
   int left = 0, top = 0, right = 0, bottom = 0;
@@ -194,7 +221,7 @@ struct CanvasMargins {
 bool FitMargins(int width, int height, size_t max_pixels, CanvasMargins& m) noexcept;
 
 // 编辑器点选和拖动用：场景里的一个部件。数值经 C ABI 传给设置页，只增不改。
-enum class ScenePartKind : uint8_t { kLight = 1, kModel = 2, kRing = 3, kHalo = 4 };
+enum class ScenePartKind : uint8_t { kLight = 1, kModel = 2, kRing = 3, kHalo = 4, kSprite = 5 };
 
 struct ScenePart {
   ScenePartKind kind = ScenePartKind::kLight;

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <memory>
 #include <vector>
 
 #include "suzu/render/types.h"
@@ -17,6 +18,7 @@ struct Value;
 struct DisplayList;
 struct PixelInk;
 struct SceneFrame;
+class SceneClearance;
 struct SceneTheme;
 
 // 换选时的动法：直接跳过去、滑过去、原地亮起（含残辉）
@@ -83,6 +85,51 @@ struct SceneTextSlide {
   std::array<SceneTextSpot, kMaxSpots> spots{};
 };
 
+struct ScenePose;
+struct ScenePartProps;
+struct SceneTheme;
+struct SceneBeat;
+class SceneStates;
+enum class SceneEvent : uint8_t { kAppear = 0, kSelect = 1, kPage = 2 };
+inline constexpr size_t kSceneEvents = 3;
+
+// 跨帧记住什么时候发生了什么，由画布持有
+class SceneReactions {
+ public:
+  void Reset() noexcept;
+  // reduced 为真时直接到位、不演动作。tail 是主题里最长的一次变化，返回是否还在变
+  bool Step(const DisplayList& list, double now, float speed, float tail, bool reduced, const SceneTheme* states = nullptr);
+  // 有状态机的主题才有
+  const std::shared_ptr<SceneStates>& States() const noexcept { return states_; }
+  void Hold(int kind, int source, int state);  // 见 SceneStates::Hold
+  float Level(int cell, float ease) const noexcept;                         // 这一格选中的程度 [0, 1]
+  ScenePose Acting(const ScenePartProps& p, int cell) const noexcept;       // 各动作叠起来的样子
+  RectF Followed(float seconds, SceneSelectFeel feel) const noexcept;       // 跟过去的选中框
+  bool Ready() const noexcept { return ready_; }
+  void Play(SceneEvent e) noexcept { asked_ = static_cast<int>(e); }        // 下一帧当作发生了这件事，编辑主题时试看用。3 为打字
+
+ private:
+  struct Cell {
+    double on = -1e9, off = -1e9;
+    bool selected = false;
+  };
+  struct Stop {
+    double at = 0.0;
+    RectF rect{};
+  };
+  bool ready_ = false;
+  double now_ = 0.0, changed_ = -1e9;
+  float speed_ = 1.0f;
+  int selected_ = -1, page_ = 0, asked_ = -1;
+  size_t count_ = 0;
+  uint64_t content_ = 0;
+  std::array<double, kSceneEvents> at_{-1e9, -1e9, -1e9};
+  std::array<float, kSceneEvents> way_{1.0f, 1.0f, 1.0f};
+  std::vector<Cell> cells_;
+  std::vector<Stop> stops_;
+  std::shared_ptr<SceneStates> states_;
+};
+
 // 跨帧保存换选过渡进度（滑动、原地亮起与残辉、亮一下），由画布持有
 class SceneMotionState {
  public:
@@ -105,7 +152,11 @@ class SceneMotionState {
     bool settling = false;
   };
 
+  SceneReactions reactions;  // 部件对出现、换选、翻页的反应
+  std::shared_ptr<SceneClearance> clearance;
+
   void Reset() noexcept;
+  void ResetSelect() noexcept;  // 只清掉选中框的过渡
   // 推进一步，计算当前帧的选中框位置/亮度、残辉列表、亮一下强度与是否仍在过渡中
   bool Step(const DisplayList& list, const SceneTheme& theme, float dpi_scale, double elapsed_s,
             bool reduced_motion, Output& out) noexcept;

@@ -645,6 +645,26 @@ void TestScrolledCardsAreClipped() {
   }
 }
 
+// 横排卡片默认在右边空出与序号等宽的地方；主题要求紧凑时去掉，有 AI 标记的那格不变
+void TestCompactCards() {
+  using namespace suzu::render;
+  CandidateSnapshot snap;
+  snap.is_last_page = true;
+  for (int i = 0; i < 3; ++i) snap.candidates.push_back({"1", "x", ""});
+  RenderPipelineConfig pipe;
+  pipe.render_template.kind = RenderTemplateKind::kCardGrid;
+  const auto width = [&](float compact, LayoutOrientation way) {
+    Appearance ap;
+    ap.show_preedit = false, ap.subpixel = true, ap.label_gap = 0.0f, ap.card_compact = compact, ap.orientation = way;
+    RenderSession session;
+    return session.Build(snap, ap, 2.0f, [](std::string_view, TextRole role, float, int) {
+      return TextMetrics{role == TextRole::kCandidate ? 100.0f : role == TextRole::kLabel ? 26.0f : 0.0f, 40.0f, 30.0f};
+    }, &pipe).cells[0].Width();
+  };
+  CHECK(width(0.0f, LayoutOrientation::kHorizontal) - width(1.0f, LayoutOrientation::kHorizontal) == 26.0f);
+  CHECK(width(0.0f, LayoutOrientation::kVertical) == width(1.0f, LayoutOrientation::kVertical));
+}
+
 void TestHitRegions() {
   using namespace suzu::render;
   CandidateSnapshot snap;
@@ -922,6 +942,7 @@ void TestPlatformMetrics() {
 }  // namespace
 
 void RunSceneMotionTests();
+int RunScenePartsTests();
 
 int main() {
   TestCommentSplitAndInvalidUtf8();
@@ -937,10 +958,12 @@ int main() {
   TestRowsStayInsidePanel();
   TestScrolledCardsAreClipped();
   TestHitRegions();
+  TestCompactCards();
   TestElementStyles();
   TestPlatformMetrics();
   RunSceneTests();
   RunSceneMotionTests();
+  g_failed += RunScenePartsTests();
   RunStrokeTests();
   RunTextStyleTests();
   RunAppearanceTests();

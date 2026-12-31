@@ -1,0 +1,114 @@
+// 部件的通用属性（挂载、选中时的样子、动作、路线、伸缩）、贴图、表面花样与像素化的编辑
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <initializer_list>
+#include <string>
+#include <string_view>
+
+#include "scene_editor.h"
+
+namespace suzu::appearance {
+namespace {
+
+constexpr std::initializer_list<std::string_view> kProps{"anchor", "when", "selected", "ease", "follow", "on", "route", "stretch", "states", "next"};
+constexpr std::initializer_list<std::string_view> kModelOwn{"squash", "bend", "perspective"};
+constexpr std::initializer_list<std::string_view> kSpriteOwn{"unit", "fps", "palette", "rows", "frames"};
+
+bool OneOf(std::string_view key, std::initializer_list<std::string_view> all) { return std::find(all.begin(), all.end(), key) != all.end(); }
+
+// 沿 path 走到最里面一层再写，中间没有的补上。value 为 null 即删掉；带 index 时改数组里的一个数，其余的取 defaults
+bool Put(Value& owner, const Value& op, std::initializer_list<std::string_view> heads, std::initializer_list<std::string_view> more = {}) {
+  const Value *path = op.Find("path"), *value = op.Find("value");
+  if (path == nullptr || path->array.empty() || path->array.size() > 4 || value == nullptr) return false;
+  for (const Value& step : path->array) if (!step.Is(Value::Kind::kString) || step.string.empty()) return false;
+  if (!OneOf(path->array[0].string, heads) && !OneOf(path->array[0].string, more)) return false;
+  const bool remove = value->Is(Value::Kind::kNull);
+  Value* at = &owner;
+  for (size_t i = 0; i + 1 < path->array.size(); ++i) {
+    const std::string& key = path->array[i].string;
+    Value* next = FindObject(*at, key);
+    if (next == nullptr) {
+      if (remove) return true;
+      next = &Set(*at, key, Object());
+    }
+    at = next;
+  }
+  const std::string& leaf = path->array.back().string;
+  if (remove) return Remove(*at, leaf), true;
+  const Value* defaults = op.Find("defaults");
+  if (defaults == nullptr) return Set(*at, leaf, *value), true;
+  const double index = NumberOf(&op, "index", -1);
+  if (!value->Is(Value::Kind::kNumber) || index < 0 || index >= static_cast<double>(defaults->array.size())) return false;
+  const Value* old = at->Find(leaf);
+  Value list = old != nullptr && old->array.size() == defaults->array.size() ? *old : *defaults;
+  list.array[static_cast<size_t>(index)] = *value;
+  return Set(*at, leaf, std::move(list)), true;
+}
+
+struct Fx { const char* name; const char* key; };
+constexpr std::array<Fx, 3> kFx{{{"scanlines", "lines"}, {"noise", "noise"}, {"sweep", "sweep"}}};
+
+Value FxStart(std::string_view key) {
+  if (key == "lines") return Object({{"spacing", Number(3)}, {"width", Number(1)}, {"strength", Number(0.25)}, {"color", String("#000000")}});
+  if (key == "noise") return Object({{"strength", Number(0.12)}, {"size", Number(1)}});
+  return Object({{"strength", Number(0.3)}, {"width", Number(0.2)}, {"angle", Number(20)}, {"color", String("#FFFFFF")}, {"period", Number(4)}});
+}
+
+}  // namespace
+
+bool PutPart(int kind, Value& part, const Value& op) {
+  const bool sprite = kind == 5;
+  if (kind == 1 || kind == 3) return Put(part, op, {"anchor"});  // 灯光和光环只换挂在哪
+  return sprite ? Put(part, op, kProps, kSpriteOwn) : kind == 2 ? Put(part, op, kProps, kModelOwn) : Put(part, op, kProps);
+}
+bool PutSlot(Value& slot, const Value& op) { return Put(slot, op, {"surface"}); }
+bool PutScene(Value& root, const Value& op) { return Put(root, op, {"pixelate"}); }
+
+// 一颗小星星，换成自己的图之前先看得见位置
+Value NewSprite() {
+  return Object({{"position", Numbers({0.5, 0})}, {"offset", Numbers({0, -12})}, {"unit", Number(2)}, {"palette", Object({{"a", String("#FFD75E")}, {"b", String("#E08A2C")}})},
+                 {"rows", Strings({"...a...", "...a...", ".aaaaa.", "aaaaaaa", ".aaaaa.", ".abbba.", ".b...b."})}});
+}
+
+bool HasSurfaceFx(const Value* slot, std::string_view name) {
+  for (const Fx& f : kFx) if (name == f.name) return FindObject(FindObject(slot, "surface"), f.key) != nullptr;
+  return false;
+}
+void ListSurfaceFx(const Value* slot, Value& out) {
+  for (const Fx& f : kFx) if (HasSurfaceFx(slot, f.name)) out.array.push_back(String(f.name));
+}
+bool SetSurfaceFx(Value& slot, std::string_view name, bool on) {
+  for (const Fx& f : kFx) {
+    if (name != f.name) continue;
+    Value* all = FindObject(slot, "surface");
+    if (all == nullptr && on) all = &Set(slot, "surface", Object());
+    if (all == nullptr) return true;
+    if (on) Set(*all, f.key, FxStart(f.key));
+    else Remove(*all, f.key);
+    if (all->object.empty()) Remove(slot, "surface");
+    return true;
+  }
+  return false;
+}
+
+bool NeedsPartProps(const Value& root) {
+  const Value* sprites = root.Find("sprites");
+  const Value* layout = root.Find("layout");
+  if (layout != nullptr && layout->Find("compact") != nullptr) return true;
+  if (root.Find("pixelate") != nullptr || (sprites != nullptr && !sprites->array.empty())) return true;
+  for (const char* list : {"lights", "models", "rings", "halos"}) {
+    const Value* all = root.Find(list);
+    if (all == nullptr) continue;
+    for (const Value& p : all->array) {
+      if (const std::string at = StringOf(&p, "anchor", "panel"); at != "panel" && at != "selected") return true;
+      for (const std::string_view key : kProps) if (key != "anchor" && p.Find(key) != nullptr) return true;
+      for (const std::string_view key : kModelOwn) if (p.Find(key) != nullptr) return true;
+    }
+  }
+  const Value* slots = FindObject(&root, "slots");
+  return slots != nullptr && std::any_of(slots->object.begin(), slots->object.end(), [](const auto& s) { return FindObject(&s.second, "surface") != nullptr; });
+}
+
+}  // namespace suzu::appearance

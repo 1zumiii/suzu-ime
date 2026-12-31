@@ -49,17 +49,29 @@ struct CandidateThumbnail: NSViewRepresentable {
     let userDataDir: URL
     /// 正在编辑、还没写进文件的场景
     var draft: Data?
+    /// 平时只画一帧，为真时像打字时那样动起来
+    var playing = false
 
     func makeNSView(context: Context) -> ThumbnailView { ThumbnailView() }
 
-    func updateNSView(_ view: ThumbnailView, context: Context) { view.update(self) }
+    func updateNSView(_ view: ThumbnailView, context: Context) {
+        view.update(self)
+        view.play(playing)
+    }
+
+    static func dismantleNSView(_ view: ThumbnailView, coordinator: ()) { view.play(false) }
 
     @MainActor
     final class ThumbnailView: NSView {
         private let holder = SurfaceHolder(settings: AppearanceSettings())
         private var shown: CandidateThumbnail?
         private var presented: CandidateSurface.Presented?
-        private static let page = SurfaceHolder.sample([("方寸", nil), ("画廊", nil), ("输入", nil)])
+        private static let words: [(String, String?)] = [("方寸", nil), ("画廊", nil), ("输入", nil)]
+        private var show: Task<Void, Never>?
+        /// 动起来以后位置和大小不再变，换选时候选框不会跟着晃
+        private var settled: (origin: CGPoint, zoom: CGFloat)?
+        private(set) var highlighted = 0
+        var isPlaying: Bool { holder.surface.animates }
 
         init() {
             super.init(frame: .zero)
@@ -89,23 +101,54 @@ struct CandidateThumbnail: NSViewRepresentable {
             if let shown, shown.settings == next.settings, shown.draft == next.draft, shown.userDataDir == next.userDataDir, shown.background === next.background,
                shown.widget === next.widget, shown.frame.mapValues(ObjectIdentifier.init) == next.frame.mapValues(ObjectIdentifier.init) { return }
             shown = next
+            settled = nil
             draw()
+        }
+
+        /// 停一小会儿才开始，鼠标只是路过时不动。系统或用户要求减少动态时一直是静止的
+        func play(_ on: Bool) {
+            guard on != (show != nil) else { return }
+            show?.cancel()
+            show = nil
+            guard on else {
+                guard isPlaying else { return }
+                holder.surface.animates = false
+                highlighted = 0
+                return draw()
+            }
+            guard !CalmMotion.holdsStill() else { return }
+            show = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(180))
+                guard !Task.isCancelled else { return }
+                self?.holder.surface.animates = true
+                self?.draw()
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(1100))
+                    guard !Task.isCancelled, let self else { return }
+                    self.highlighted = (self.highlighted + 1) % Self.words.count
+                    self.present()
+                }
+            }
+        }
+
+        private func present() {
+            holder.surface.show(page: SurfaceHolder.sample(Self.words, highlighted: highlighted), message: nil, maxWidth: 2000, scale: window?.backingScaleFactor ?? 2)
         }
 
         private func draw() {
             guard let shown else { return }
             var s = shown.settings
-            s.backgroundScroll = false
-            s.showPagination = false
+            let playing = isPlaying
+            if !playing { s.backgroundScroll = false }
             let decorated = s.decorationsEnabled
             // 带场景的缩略图等场景首帧画好再显现，避免先闪出一帧无场景的白底框
             if !s.sceneTheme.isEmpty, holder.surface.sceneResult.theme == nil, !holder.surface.sceneResult.failed {
                 holder.isHidden = true
             }
-            holder.surface.apply(s, decorations: .init(background: decorated ? shown.background : nil,
+            holder.surface.apply(s, decorations: playing && decorated ? .init(s, in: shown.userDataDir) : .init(background: decorated ? shown.background : nil,
                                                        widget: decorated ? shown.widget.map { SkinAnimation(frames: [$0], delays: [0.1]) } : nil,
                                                        frame: decorated ? shown.frame : [:]), userDataDir: shown.userDataDir, draft: shown.draft)
-            holder.surface.show(page: Self.page, message: nil, maxWidth: 2000, scale: window?.backingScaleFactor ?? 2)
+            present()
         }
 
         override func viewDidChangeBackingProperties() {
@@ -115,12 +158,14 @@ struct CandidateThumbnail: NSViewRepresentable {
 
         override func layout() {
             super.layout()
+            if holder.frame != bounds { settled = nil }
             holder.frame = bounds
             arrange()
         }
 
         private func arrange() {
             guard let presented, bounds.width > 40, bounds.height > 20 else { return }
+            if isPlaying, let settled { return holder.place(origin: settled.origin, zoom: settled.zoom, frame: presented) }
             var view = CanvasViewport()
             let c = presented.canvas, box = presented.box
             let content = CGRect(x: c.minX, y: box.height - c.maxY, width: c.width, height: c.height)
@@ -128,6 +173,7 @@ struct CandidateThumbnail: NSViewRepresentable {
             let solid = content.intersection(CGRect(origin: .zero, size: box).insetBy(dx: -60, dy: -48))
             let origin = view.place(in: CGSize(width: bounds.width + 20, height: bounds.height + 24), box: box, content: solid,
                                     backing: Double(window?.backingScaleFactor ?? 2))
+            settled = (CGPoint(x: origin.x - 10, y: origin.y - 12), view.zoom)
             holder.place(origin: CGPoint(x: origin.x - 10, y: origin.y - 12), zoom: view.zoom, frame: presented)
         }
     }

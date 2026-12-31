@@ -2,10 +2,10 @@ import Foundation
 
 /// 场景里的部件种类，数值与 suzu::render::ScenePartKind 相同
 enum ScenePartKind: Int32, CaseIterable, Sendable {
-    case light = 1, model, ring, halo
+    case light = 1, model, ring, halo, sprite
 
     var key: String {
-        switch self { case .light: "lights"; case .model: "models"; case .ring: "rings"; case .halo: "halos" }
+        switch self { case .light: "lights"; case .model: "models"; case .ring: "rings"; case .halo: "halos"; case .sprite: "sprites" }
     }
     var title: String {
         switch self {
@@ -13,10 +13,11 @@ enum ScenePartKind: Int32, CaseIterable, Sendable {
         case .model: String(localized: "模型")
         case .ring: String(localized: "光环")
         case .halo: String(localized: "光晕")
+        case .sprite: String(localized: "贴图")
         }
     }
     /// 每种最多几个，与引擎 scene_theme.cpp 相同
-    var limit: Int { self == .light ? 4 : 8 }
+    var limit: Int { self == .light ? 4 : self == .sprite ? 12 : 8 }
 }
 
 /// 场景里的一个部件：种类和它在主题文件对应列表里的序号
@@ -53,7 +54,7 @@ struct SceneDocument: Sendable {
     let id: String
     let identity: SceneIdentity
     private(set) var text: String
-    private var root: SceneJSON
+    private(set) var root: SceneJSON
     private(set) var view: SceneJSON
     /// 全部部件，含隐藏的
     private(set) var parts: [ScenePartID] = []
@@ -152,11 +153,11 @@ struct SceneDocument: Sendable {
         return reply["added"].flatMap(Self.id)
     }
 
-    private static func ref(_ p: ScenePartID) -> SceneJSON { .numbers([Double(p.kind.rawValue), Double(p.index)]) }
+    static func ref(_ p: ScenePartID) -> SceneJSON { .numbers([Double(p.kind.rawValue), Double(p.index)]) }
 
     // MARK: 部件
 
-    private func at(_ p: ScenePartID) -> SceneJSON? {
+    func at(_ p: ScenePartID) -> SceneJSON? {
         let list = root[p.kind.key]?.items ?? []
         return list.indices.contains(p.index) ? list[p.index] : nil
     }

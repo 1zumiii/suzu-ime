@@ -48,6 +48,20 @@ enum PanelClickChecks {
             for dx in [-10.0, 0, 10] { try require(big.action(at: NSPoint(x: at.x + dx, y: at.y)) == action, "Arrow \(sign) reacts around its glyph") }
         }
 
+        // 间距从箭头看得见的边量起：0 就是挨着，点两边仍各是各的
+        for gap in [0.0, 6] {
+            s.nodeStyles = ["pagerGap": .number(gap)]
+            let near = CandidateSurface(settings: s)
+            near.show(page: CandidatePage(rows: rows, highlighted: 0, number: 1, last: false), message: nil, maxWidth: 1000, scale: 2)
+            guard let l = near.layoutResult, let a = l.texts.first(where: { $0.string.string == "‹" }), let b = l.texts.first(where: { $0.string.string == "›" }) else { throw Failure(description: "Close arrows are drawn") }
+            func ink(_ t: NSAttributedString) -> CGRect { CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(t), .useGlyphPathBounds) }
+            let left = a.origin.x / 2 + ink(a.string).maxX, right = b.origin.x / 2 + ink(b.string).minX
+            try require(abs(right - left - gap) <= 1.1, "Arrows are \(gap) pt apart: \(right - left)")
+            let y = l.pointSize.height / 2
+            try require(near.action(at: NSPoint(x: left - 3, y: y)) == .previous && near.action(at: NSPoint(x: right + 3, y: y)) == .next, "Close arrows keep their own clicks")
+        }
+        s.nodeStyles = nil
+
         // 整体缩放：窗口、点击位置和辅助功能的位置一起变，图仍按屏幕像素出
         let normal = frames[0].box
         surface.zoom = 0.85

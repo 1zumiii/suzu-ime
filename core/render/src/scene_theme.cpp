@@ -1,6 +1,7 @@
 #include "suzu/render/scene_theme.h"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -8,8 +9,10 @@
 
 #include "json_reader.h"
 #include "pixel_theme.h"
+#include "scene_anchor.h"
 #include "scene_glow.h"
 #include "scene_pager.h"
+#include "scene_parts_load.h"
 
 namespace suzu::render {
 namespace {
@@ -21,25 +24,6 @@ constexpr double kGlowBase = 0.35;  // 发光材质的底色压到光的颜色�
 constexpr size_t kMaxModels = 8;
 constexpr size_t kMaxRings = 8;
 constexpr size_t kMaxHalos = 8;
-constexpr double kTurn = 6.283185307179586;
-
-float Wave(double t, float period, float phase) noexcept {
-  return static_cast<float>(std::sin(std::fmod(t / period, 1.0) * kTurn + phase));
-}
-void Sway(const SceneMotion& m, double t, float& x, float& y) noexcept {
-  if (!Moving(m)) return;
-  x += m.x * Wave(t, m.period_s, m.phase_x);
-  y += m.y * Wave(t, m.period_s, m.phase_y);
-}
-float Swing(const SceneMotion& m, double t) noexcept {
-  return Moving(m) ? m.z * Wave(t, m.period_s, m.phase_z) : 0.0f;
-}
-float Brightness(const ScenePulse& p, double t) noexcept {
-  return Moving(p) ? 1.0f + p.amount * Wave(t, p.period_s, p.phase) : 1.0f;
-}
-float Turned(float base, float speed, double t) noexcept {
-  return static_cast<float>(std::fmod(base + static_cast<double>(speed) * t, kTurn));
-}
 
 struct TextField {
   const char* key;
@@ -62,7 +46,7 @@ class ThemeReader {
   bool Read(const Value& root, SceneTheme& t) {
     float version = 0.0f;
     if (!Keys(root, "theme", {"version", "name", "template", "colors", "materials", "slots", "lights", "models", "rings", "halos",
-                             "ambient", "glare", "frost", "text", "pixel", "layout", "transitions", "environment", "contact"}) || !Num(root, "theme", "frost", 0, 0.9f, t.frost) ||
+                             "ambient", "glare", "frost", "text", "pixel", "layout", "transitions", "environment", "contact", "sprites", "pixelate"}) || !Num(root, "theme", "frost", 0, 0.9f, t.frost) ||
         !Num(root, "theme", "version", 1, 1, version, true) || !Str(root, "theme", "name", t.name, true) ||
         !Template(root, t) || !Choice(root, "theme", "colors", "theme", "user", t.user_colors) ||
         !Num(root, "theme", "glare", 0, 1, t.glare) || !Num(root, "theme", "contact", 0, 1, t.contact) || !Pixel(root, t) || !LoadSceneTransitions(root, t.transitions, error_) || ((t.pixel == nullptr || root.Find("materials") != nullptr) && !Materials(root, t.user_colors)) || !Slots(root, t)) {
@@ -75,7 +59,7 @@ class ThemeReader {
     if (const Value* a = root.Find("ambient")) {
       if (!Keys(*a, "ambient", {"color", "intensity"}) || !Light(*a, "ambient", t.ambient)) return false;
     }
-    return Lights(root, t) && Environment(root, t) && Models(root, t) && Reacts(t) && Rings(root, t) && Halos(root, t) && Text(root, t);
+    return Lights(root, t) && Environment(root, t) && Models(root, t) && Reacts(t) && Rings(root, t) && Halos(root, t) && LoadSceneSprites(root, t, error_) && LoadScenePixelate(root, t, error_) && Text(root, t);
   }
 
  private:
@@ -406,7 +390,7 @@ class ThemeReader {
       SceneSlot& slot = name == "panel" ? t.panel : name == "header" ? t.header : name == "item" ? t.item : name == "base" ? t.base : name == "pager" ? t.pager : t.selected;
       std::string material;
       bool chamfer = false;
-      if (!Keys(v, at, {"material", "shape", "elevation", "lift", "outline", "height", "pager", "caps", "sides", "align", "fill", "corner", "glass", "shadow"}) || !ShadowOf(v, at, slot) || !Str(v, at, "material", material, true) ||
+      if (!Keys(v, at, {"material", "shape", "elevation", "lift", "outline", "height", "pager", "caps", "sides", "align", "fill", "corner", "glass", "shadow", "surface"}) || !LoadSurfaceFx(v, at, slot.fx, error_) || !ShadowOf(v, at, slot) || !Str(v, at, "material", material, true) ||
           !Choice(v, at, "shape", "rounded", "chamfer", chamfer) || !Num(v, at, "elevation", 0, 40, slot.elevation) ||
           !Num(v, at, "lift", 0, 20, slot.lift) || !Outline(v, at, slot) || !Glass(v, at, slot)) {
         return false;
@@ -448,12 +432,7 @@ class ThemeReader {
     return true;
   }
 
-  bool Anchor(const Value& o, const std::string& at, SceneAnchor& out) {
-    bool selected = false;
-    if (!Choice(o, at, "anchor", "panel", "selected", selected)) return false;
-    out = selected ? SceneAnchor::kSelected : SceneAnchor::kPanel;
-    return true;
-  }
+  bool Anchor(const Value& o, const std::string& at, SceneAnchor& out, bool each = false) { return LoadSceneAnchor(o, at, each, out, error_); }
 
   bool Flag(const Value& o, const std::string& where, const char* key, bool& out) {
     const Value* v = o.Find(key);
@@ -538,11 +517,11 @@ class ThemeReader {
       SceneThemeModel m{};
       std::string file;
       bool hidden = false, back = false;
-      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "z", "motion", "light", "shadow", "gem", "bloom", "lit", "react"}) || !Deg(v, at, "react", m.react) || !Flag(v, at, "lit", m.lit) || !Num(v, at, "bloom", 0, 8, m.bloom) ||
+      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "z", "motion", "light", "shadow", "gem", "bloom", "lit", "react", "squash", "bend", "perspective", "when", "selected", "ease", "follow", "on", "route", "stretch", "states", "next"}) || !LoadPartStates(v, at, 0, m.props, error_) || !LoadPartProps(v, at, m.props, error_) || !LoadModelShape(v, at, m, error_) || !Deg(v, at, "react", m.react) || !Flag(v, at, "lit", m.lit) || !Num(v, at, "bloom", 0, 8, m.bloom) ||
           !Glow(v, at, m.light) || !Num(v, at, "shadow", 0, 1, m.shadow) || !Num(v, at, "gem", 0, 1, m.gem) ||
           !Label(v, at, hidden) ||
           !Motion(v, at, 400, m.motion, true) ||
-          !Str(v, at, "file", file, true) || !Anchor(v, at, m.anchor) ||
+          !Str(v, at, "file", file, true) || !Anchor(v, at, m.anchor, true) ||
           !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&m.u, &m.v}, true) ||
           !Nums<2>(v, at, "offset", {{{-200, 200}, {-200, 200}}}, {&m.offset_x, &m.offset_y}) ||
           !Num(v, at, "size", 1, 256, m.size) ||
@@ -622,9 +601,9 @@ class ThemeReader {
       SceneThemeHalo h{};
       float width = 1.0f, height = 1.0f;
       bool hidden = false;
-      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "offset", "size", "diameter", "color", "opacity", "z", "motion", "pulse"}) ||
-          !Label(v, at, hidden) || !Depth(v, at, h.z) ||
-          !Anchor(v, at, h.anchor) || !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&h.u, &h.v}) ||
+      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "offset", "size", "diameter", "color", "opacity", "z", "motion", "pulse", "when", "selected", "ease", "follow", "on", "states", "next"}) || !LoadPartStates(v, at, 0, h.props, error_) ||
+          !LoadPartProps(v, at, h.props, error_) || !Label(v, at, hidden) || !Depth(v, at, h.z) ||
+          !Anchor(v, at, h.anchor, true) || !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&h.u, &h.v}) ||
           !Nums<2>(v, at, "offset", {{{-200, 200}, {-200, 200}}}, {&h.offset_x, &h.offset_y}) ||
           !Nums<2>(v, at, "size", {{{0.05f, 4}, {0.05f, 4}}}, {&width, &height}) ||
           !Num(v, at, "diameter", 1, 400, h.size) || !Color(v, at, "color", h.color, true) ||
@@ -659,35 +638,6 @@ class ThemeReader {
   std::map<std::string, std::shared_ptr<const Mesh>> meshes_;
 };
 
-// 部件定位用的两个矩形：底板，和抬起之后的选中框
-struct Anchors {
-  RectF rect[2];
-  bool has[2] = {false, false};
-
-  Anchors(const DisplayList& list, const SceneTheme& theme, float s) {
-    for (const DrawCommand& c : list.commands) {
-      if (c.kind != DrawOpKind::kFillRoundedRect) continue;
-      const bool panel = c.layer == RenderLayer::kPanelFill;
-      if (!panel && (c.layer != RenderLayer::kHighlight || !c.selected)) continue;
-      RectF r = c.rect;
-      if (!panel) {
-        const float lift = SceneTextLift(theme, c, s);
-        r.top -= lift;
-        r.bottom -= lift;
-      }
-      rect[panel ? 0 : 1] = r;
-      has[panel ? 0 : 1] = true;
-    }
-  }
-  const RectF& Of(SceneAnchor a) const noexcept { return rect[static_cast<size_t>(a)]; }
-  bool Place(SceneAnchor a, float u, float v, float& x, float& y) const noexcept {
-    if (!has[static_cast<size_t>(a)]) return false;
-    x = Of(a).left + Of(a).Width() * u;
-    y = Of(a).top + Of(a).Height() * v;
-    return true;
-  }
-};
-
 }  // namespace
 
 void SceneTheme::ApplyTextColors(Palette& palette) const {
@@ -702,6 +652,8 @@ bool LoadSceneTheme(std::string_view text, const SceneAssetLoader& loader, Scene
   if (!json::Parse(text, root, error)) return false;
   SceneTheme t;
   if (!ThemeReader(loader, error).Read(root, t)) return false;
+  static std::atomic<uint64_t> serial{0};
+  t.serial = ++serial, t.NumberStates();
   out = std::move(t);
   return true;
 }
@@ -711,10 +663,11 @@ std::vector<ScenePart> CollectSceneParts(const DisplayList& list, const SceneThe
   const Anchors anchors(list, theme, s);
   auto add = [&](ScenePartKind kind, const auto& t) -> ScenePart* {
     ScenePart p{};
-    if (!anchors.Place(t.anchor, t.u, t.v, p.x, p.y)) return nullptr;
+    if (!anchors.Has(t.anchor)) return nullptr;
+    p.anchor = anchors.Of(t.anchor);
+    p.x = p.anchor.left + p.anchor.Width() * t.u, p.y = p.anchor.top + p.anchor.Height() * t.v;
     p.kind = kind;
     p.index = t.source;
-    p.anchor = anchors.Of(t.anchor);
     out.push_back(p);
     return &out.back();
   };
@@ -749,6 +702,15 @@ std::vector<ScenePart> CollectSceneParts(const DisplayList& list, const SceneThe
     p->x += m.offset_x * s;
     p->y += m.offset_y * s;
     p->half_w = p->half_h = m.size * s * 0.5f;
+    StretchedHalf(m, p->anchor, s, p->half_w, p->half_h);
+    place(p, m.z, 0.0f);
+  }
+  for (const SceneThemeSprite& m : theme.sprites) {
+    ScenePart* p = add(ScenePartKind::kSprite, m);
+    if (p == nullptr) continue;
+    p->x += m.offset_x * s;
+    p->y += m.offset_y * s;
+    SpriteHalf(m, p->anchor, s, p->half_w, p->half_h);
     place(p, m.z, 0.0f);
   }
   std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -758,7 +720,7 @@ std::vector<ScenePart> CollectSceneParts(const DisplayList& list, const SceneThe
 }
 
 bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, double elapsed_s, SceneFrame& out,
-                size_t max_pixels) {
+                size_t max_pixels, const SceneReactions* react) {
   out = SceneFrame{};
   if (!(s > 0.0f) || list.canvas_w <= 0 || list.canvas_h <= 0) return false;
   Scene& sc = out.scene;
@@ -781,7 +743,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     e.material.dot_spacing *= s;
     e.material.dot_radius *= s;
     e.outline = slot.outline;
-    e.glass = slot.glass, e.glass.thickness *= s;
+    e.glass = slot.glass, e.glass.thickness *= s, e.fx = slot.fx.At(s, elapsed_s);
     e.outline.width *= s;
     for (float& w : e.outline.stroke.sides) w *= s;
     for (float& w : e.outline.stroke.corners) w *= s;
@@ -862,22 +824,10 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     o.selected = l.anchor == SceneAnchor::kSelected;
     sc.lights.push_back(o);
   }
-  for (const SceneThemeModel& m : theme.models) {
-    SceneModel o{};
-    if (!place(m.anchor, m.u, m.v, o.x, o.y)) continue;
-    float dx = m.offset_x, dy = m.offset_y;
-    Sway(m.motion, elapsed_s, dx, dy);
-    o.x += dx * s;
-    o.y += dy * s;
-    auto turn = [&](float base, float speed) { return Turned(base, speed, elapsed_s); };
-    o.mesh = m.mesh;
-    o.radius = m.size * s * 0.5f;
-    o.rotation = Vec3{turn(m.rotation.x, m.spin.x), turn(m.rotation.y, m.spin.y), turn(m.rotation.z, m.spin.z)};
-    o.z = m.z + Swing(m.motion, elapsed_s);
-    o.shadow = m.shadow, o.lift = kModelLift * s, o.gem = m.gem, o.lit = m.lit, o.react = m.react, o.bloom = m.bloom * Brightness(m.light.pulse, elapsed_s);
-    AddModelGlow(m.light, o, s, Brightness(m.light.pulse, elapsed_s), sc.glows);
-    sc.models.push_back(o);
-  }
+  const int cell = theme.pixel_cell > 0.0f ? static_cast<int>(std::lround(theme.pixel_cell * s)) : 0;
+  const PartPlacer placer(list, anchors, react, s, cell > 1 ? static_cast<float>(cell) : 0.0f, elapsed_s);
+  placer.Models(theme, sc);
+  placer.Sprites(theme, sc);
 
   std::vector<RectF> ring_bounds;
   for (const SceneThemeRing& t : theme.rings) {
@@ -897,50 +847,18 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     const RectF b = SceneRingBounds(r, t.speed != 0.0f);
     ring_bounds.push_back(RectF{r.x + b.left, r.y + b.top, r.x + b.right, r.y + b.bottom});
   }
-  for (const SceneThemeHalo& t : theme.halos) {
-    SceneHalo h{};
-    if (!place(t.anchor, t.u, t.v, h.x, h.y)) continue;
-    const RectF& a = anchors.Of(t.anchor);
-    float dx = t.offset_x, dy = t.offset_y;
-    Sway(t.motion, elapsed_s, dx, dy);
-    h.x += dx * s;
-    h.y += dy * s;
-    h.rx = t.size > 0.0f ? t.size * 0.5f * s : a.Width() * t.half_u;
-    h.ry = t.size > 0.0f ? t.size * 0.5f * s : a.Height() * t.half_v;
-    h.color = t.color;
-    h.z = t.z + Swing(t.motion, elapsed_s);
-    h.opacity = std::min(1.0f, t.opacity * Brightness(t.pulse, elapsed_s));
-    h.moving = Moving(t.motion) || Moving(t.pulse);
-    h.selected = t.anchor == SceneAnchor::kSelected;
-    sc.halos.push_back(h);
-  }
+  placer.Halos(theme, sc);
 
   // 画布外扩由投影与模型范围算出，不为具体主题写死
   RectF box{0.0f, 0.0f, static_cast<float>(list.canvas_w), static_cast<float>(list.canvas_h)};
-  auto include = [&](float l, float t, float r, float b) {
+  const std::function<void(float, float, float, float)> include = [&](float l, float t, float r, float b) {
     box = RectF{std::min(box.left, l), std::min(box.top, t), std::max(box.right, r), std::max(box.bottom, b)};
   };
   for (const SceneElement& e : sc.elements) {
     const float m = std::max(SceneElementMargin(e, sc.lights), std::ceil(OutlineReach(e.outline)));
     include(e.rect.left - m, e.rect.top - m, e.rect.right + m, e.rect.bottom + m);
   }
-  // 会摆动的按最大摆幅留边，画布大小不随时间变化
-  for (const SceneThemeModel& m : theme.models) {
-    float x = 0.0f, y = 0.0f;
-    if (!place(m.anchor, m.u, m.v, x, y)) continue;
-    const float r = m.size * 0.5f + (m.bloom > 0.0f ? kBloomSpill : 0.0f), ax = std::fabs(m.motion.x) + r, ay = std::fabs(m.motion.y) + r;
-    include(x + (m.offset_x - ax) * s, y + (m.offset_y - ay) * s, x + (m.offset_x + ax) * s, y + (m.offset_y + ay) * s);
-  }
-  for (const SceneThemeHalo& t : theme.halos) {
-    float x = 0.0f, y = 0.0f;
-    if (!place(t.anchor, t.u, t.v, x, y)) continue;
-    const RectF& a = anchors.Of(t.anchor);
-    const float rx = (t.size > 0.0f ? t.size * 0.5f * s : a.Width() * t.half_u) + std::fabs(t.motion.x) * s;
-    const float ry = (t.size > 0.0f ? t.size * 0.5f * s : a.Height() * t.half_v) + std::fabs(t.motion.y) * s;
-    x += t.offset_x * s;
-    y += t.offset_y * s;
-    include(x - rx, y - ry, x + rx, y + ry);
-  }
+  placer.Reach(theme, include);
   for (const RectF& b : ring_bounds) include(b.left, b.top, b.right, b.bottom);
   std::shared_ptr<PixelFrame> pixel = theme.pixel != nullptr ? BuildPixelFrame(list, theme.pixel, s, elapsed_s) : nullptr;
   if (pixel != nullptr) {
@@ -949,6 +867,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   }
   CanvasMargins edge{static_cast<int>(std::ceil(-box.left)), static_cast<int>(std::ceil(-box.top)),
                      static_cast<int>(std::ceil(box.right)) - list.canvas_w, static_cast<int>(std::ceil(box.bottom)) - list.canvas_h};
+  if (cell > 1) for (int* v : {&edge.left, &edge.top}) *v = (*v + cell - 1) / cell * cell;  // 格子从候选框的原点排起
   if (max_pixels > 0) out.clipped = FitMargins(list.canvas_w, list.canvas_h, max_pixels, edge);
   out.origin_x = edge.left;
   out.origin_y = edge.top;
@@ -982,6 +901,8 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     h.x += ox;
     h.y += oy;
   }
+  for (SceneSprite& p : sc.sprites) p.x += ox, p.y += oy;
+  sc.pixelate = ScenePixelate{cell, theme.pixel_levels};
   return true;
 }
 

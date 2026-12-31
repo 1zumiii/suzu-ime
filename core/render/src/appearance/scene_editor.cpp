@@ -14,8 +14,8 @@ namespace suzu::appearance {
 namespace {
 
 // 部件种类的序号与 render::ScenePartKind 相同
-constexpr std::array<const char*, 5> kLists{"", "lights", "models", "rings", "halos"};
-enum Kind { kNone, kLight, kModel, kRing, kHalo };
+constexpr std::array<const char*, 6> kLists{"", "lights", "models", "rings", "halos", "sprites"};
+enum Kind { kNone, kLight, kModel, kRing, kHalo, kSprite };
 constexpr std::array<const char*, 6> kSlots{"panel", "item", "header", "selected", "base", "pager"};
 constexpr std::array<const char*, 4> kSides{"sides", "corners", "spans", "caps"};
 
@@ -56,7 +56,7 @@ class Scene {
 
   static bool Valid(const Value& root) {
     if (!root.Is(Value::Kind::kObject)) return false;
-    for (int k = kLight; k <= kHalo; ++k) {
+    for (int k = kLight; k <= kSprite; ++k) {
       const Value* list = root.Find(kLists[static_cast<size_t>(k)]);
       if (list == nullptr || list->Is(Value::Kind::kNull)) continue;
       if (!list->Is(Value::Kind::kArray)) return false;
@@ -72,7 +72,7 @@ class Scene {
     return list != nullptr ? list->array.size() : 0;
   }
   Value* Part(int kind, int index) const {
-    if (kind < kLight || kind > kHalo || index < 0 || static_cast<size_t>(index) >= Count(kind)) return nullptr;
+    if (kind < kLight || kind > kSprite || index < 0 || static_cast<size_t>(index) >= Count(kind)) return nullptr;
     return &Find(root_, kLists[static_cast<size_t>(kind)])->array[static_cast<size_t>(index)];
   }
   int Append(int kind, Value part) {
@@ -101,6 +101,8 @@ class Scene {
                   {"color", String("#E5C687")}, {"opacity", Numbers({0.5, 0.9})}});
     } else if (kind == kHalo) {
       o = Object({{"position", Numbers({0.5, 0.5})}, {"size", Numbers({1.3, 2.2})}, {"color", String("#9D8ED1")}, {"opacity", Number(0.5)}});
+    } else if (kind == kSprite) {
+      o = NewSprite();
     } else {
       return false;
     }
@@ -132,7 +134,7 @@ class Scene {
     Value copy = *source;
     const std::string name = Trim(StringOf(&copy, "name"));
     if (!name.empty()) Set(copy, "name", String(name + suffix));
-    if (kind == kModel || (kind == kHalo && copy.Find("diameter") != nullptr)) {
+    if (kind == kModel || kind == kSprite || (kind == kHalo && copy.Find("diameter") != nullptr)) {
       SetItem(copy, "offset", 0, Distance(Item(&copy, "offset", 0, 0) + 14), {0, 0});
     } else if (kind == kLight) {
       SetItem(copy, "position", 0, Ratio(Item(&copy, "position", 0, 0.5) + 0.06, -4, 5), {0.5, 0, 60});
@@ -198,10 +200,10 @@ class Scene {
     int kind = kNone, index = 0;
     double z = 0;
   };
-  static bool Layered(int kind) { return kind == kModel || kind == kRing || kind == kHalo; }
+  static bool Layered(int kind) { return kind == kModel || kind == kRing || kind == kHalo || kind == kSprite; }
   static double Depth(int kind, const Value* part) {
     const bool back = StringOf(part, "layer") == "back";
-    return NumberOf(part, "z", kind == kModel ? (back ? render::kModelBackDepth : render::kModelFrontDepth) : kind == kRing ? render::kRingDepth : render::kHaloDepth);
+    return NumberOf(part, "z", kind == kModel ? (back ? render::kModelBackDepth : render::kModelFrontDepth) : kind == kSprite ? render::kModelFrontDepth : kind == kRing ? render::kRingDepth : render::kHaloDepth);
   }
   // 与默认位置相同时不写 z，旧版也能打开
   static void SetDepth(int kind, Value& part, double z) {
@@ -216,7 +218,7 @@ class Scene {
   // 从后到前，候选框也占一行。深度相同时的先后与渲染器一致
   std::vector<Row> Rows() const {
     std::vector<Row> rows{Row{}};
-    for (int k : {static_cast<int>(kHalo), static_cast<int>(kRing), static_cast<int>(kModel)}) {
+    for (int k : {static_cast<int>(kHalo), static_cast<int>(kRing), static_cast<int>(kModel), static_cast<int>(kSprite)}) {
       for (int i = 0; i < static_cast<int>(Count(k)); ++i) rows.push_back(Row{k, i, Depth(k, Part(k, i))});
     }
     std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.z < b.z; });
@@ -696,7 +698,7 @@ Value Scene::View() const {
     Set(slots, key, std::move(o));
   }
   Value parts = Array();
-  for (int k = kLight; k <= kHalo; ++k) {
+  for (int k = kLight; k <= kSprite; ++k) {
     for (int i = 0; i < static_cast<int>(Count(k)); ++i) {
       const Value* p = Part(k, i);
       Value linked = Array();
@@ -722,7 +724,7 @@ Value Scene::View() const {
                  {"transitions", TransitionsView(root_)}, {"pour", PourView(root_)},
                  {"slots", std::move(slots)}, {"parts", std::move(parts)}, {"layers", std::move(layers)},
                  // 用到了旧版不认识的键
-                 {"needs", String(NeedsSurroundings(root_) ? kSurroundingsSince : NeedsRecentScene(root_) ? kRecentSceneSince : (segmented || Deep() ? kStrokesSince : ""))}});
+                 {"needs", String(NeedsPartProps(root_) ? kPartPropsSince : NeedsSurroundings(root_) ? kSurroundingsSince : NeedsRecentScene(root_) ? kRecentSceneSince : (segmented || Deep() ? kStrokesSince : ""))}});
 }
 
 Value Error(std::string_view what) { return Object({{"error", String(what)}}); }
@@ -767,6 +769,8 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       Scene::SetItem(p, text(op, "key").c_str(), static_cast<size_t>(i), num(op), defaults);
       return true;
     });
+    on_part("part.put", PutPart);
+    (*t)["scene.put"] = [](Scene&, Value& root, const Value& op, auto&) { return PutScene(root, op); };
     on_part("part.move", [num](int kind, Value& p, const Value& op) {
       Scene::Move(kind, p, num(op, "x"), num(op, "y"), num(op, "w"), num(op, "h"));
       return true;
@@ -858,6 +862,7 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       else Set(*o, key, Number(num(op)));
       return true;
     });
+    on_slot("slot.put", [](Scene& s, const std::string& slot, const Value& op) { return s.Slot(slot) != nullptr && PutSlot(*s.Slot(slot), op); });
     on_slot("slot.glass", [text, num](Scene& s, const std::string& slot, const Value& op) { return s.Slot(slot) != nullptr && SetGlassNumber(*s.Slot(slot), text(op, "key"), num(op)); });
     on_slot("slot.glass_color", [text](Scene& s, const std::string& slot, const Value& op) { return s.Slot(slot) != nullptr && SetGlassColor(*s.Slot(slot), text(op, "color")); });
     // 投影自己指定颜色和远近，不看灯光；关掉时换回按高度算的

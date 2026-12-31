@@ -19,6 +19,8 @@ inline constexpr const char* kRecentSceneSince = "3.3.0";
 
 // 从这一版起认识环境反射、接触阴影与玻璃
 inline constexpr const char* kSurroundingsSince = "3.4.0";
+// 从这一版起认识贴图、像素化、表面花样，以及部件的挂载、动作、路线与伸缩
+inline constexpr const char* kPartPropsSince = "3.7.0";
 
 Value LayoutView(const Value& root);
 bool SetLayoutNumber(Value& root, std::string_view key, double value);
@@ -59,6 +61,15 @@ bool Keeps(const Value& op, const Value& target, std::string_view key);
 bool SetLit(Value& target, bool on);
 bool SetTexture(Value& material, std::string_view shape);
 bool SetTextureLayer(Value& material, std::string_view layer);
+// scene_editor_parts.cpp：按路径改通用属性、花样与像素化
+bool PutPart(int kind, Value& part, const Value& op);
+bool PutSlot(Value& slot, const Value& op);
+bool PutScene(Value& root, const Value& op);
+Value NewSprite();
+bool HasSurfaceFx(const Value* slot, std::string_view name);
+void ListSurfaceFx(const Value* slot, Value& out);
+bool SetSurfaceFx(Value& slot, std::string_view name, bool on);
+bool NeedsPartProps(const Value& root);
 Value PourView(const Value& root);
 bool SetPourNumber(Value& root, std::string_view key, double value);
 

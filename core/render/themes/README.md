@@ -17,11 +17,13 @@
 | `slots.pager` | 翻页箭头的底板，字段同 `slots.item`。需要 3.3.0 及以上版本 |
 | `slots.*.shadow` | 自己指定的投影，写了就不按 `elevation` 和灯光算。`color`（默认 `#000000`）、`opacity`（0–1，默认 0.35）、`blur`（0–40，默认 8，向外散开多远）、`spread`（0–20，默认 0）、`x`、`y`（−40–40，默认 0 和 3，向下为正）。需要 3.4.0 及以上版本 |
 | `slots.*.glass` | 罩在文字前面的一层玻璃，外形与底板相同。`thickness`（1–40，默认 6，边缘鼓起的宽度；到半个高度就成了圆管）、`bend`（0–1，边缘把底下的字折弯多少）、`shine`（0–4，表面映出的光）、`soft`（0–1，默认 0.07，映出的光边界有多柔和）、`tint` 与 `color`（染色的程度和颜色，边缘更重）。用到它时文字由场景画。需要 3.4.0 及以上版本 |
+| `slots.*.surface` | 表面的花样，在底板上、文字下面，三种可以同时用。`lines` 扫描线：`spacing`（1–40）、`width`、`strength`（0–1）、`color`、`speed`（dp/秒，向下为正）；`noise` 噪点：`strength`、`size`（0.5–10）、`rate`（每秒换几次，0 为静止）；`sweep` 斜着扫过的一道光：`strength`、`width`（占底板宽度的比例）、`angle`、`color`、`period`（多少秒扫一次，0 为停在 `at`）、`at`（0–1）。需要 3.7.0 及以上版本 |
 | `slots.*.outline` | `width`、`opacity`、`colors`（1–4 个，沿渐变方向排列）、`stops`（每个颜色的位置，0–1，由小到大，个数与 `colors` 相同；省略时均匀排开，用到它时需要 3.4.0 及以上版本）、`angle`、`speed`（度/秒，颜色绕边缘流动）、`segments`、`align`（`inside` 默认、`center`、`outside`） |
 | `slots.*.outline.segments` | 四边和四角分别设置，写了就不看 `width`。`sides`（上、右、下、左的粗细）、`corners`（左上、右上、右下、左下的粗细）、`spans`（每条边占多长，0–1，默认 0.8，其余归两头的角）、`caps`（`flat` 或 `round`，断开处的形状）。需要 3.1.0 及以上版本，旧版会拒绝整个场景 |
-| `lights[]`（最多 4 盏） | `anchor`（`panel` 或 `selected`）、`position`（`[u, v, 高度]`，u、v 为锚点矩形内的比例）、`size`、`color`、`intensity`、`motion`、`pulse` |
+| `lights[]`（最多 4 盏） | `anchor`（见“部件的通用属性”，不能用 `item`）、`position`（`[u, v, 高度]`，u、v 为锚点矩形内的比例）、`size`、`color`、`intensity`、`motion`、`pulse` |
 | `models[]`（最多 8 个） | `file`、`anchor`、`position`（`[u, v]`）、`offset`（`[x, y]`，再平移的固定距离，不随面板大小变）、`size`（直径）、`rotation`、`spin`（度/秒）、`layer`（`front` 或 `back`）、`z`、`motion` |
 | `rings[]`（最多 8 个） | 椭圆环，上半圈在后，下半圈在前。`anchor`、`position`、`size`（均为锚点矩形的比例）、`tilt`、`width`、`color`（必填）、`opacity`（`[后, 前]`）、`count`（等分段数）、`start`、`arc`（每段的角度）、`trail`（渐隐拖尾）、`ticks`（大于 0 时改画此长度的刻度）、`glow`、`speed`、`z` |
+| `sprites[]`（最多 12 个） | 贴图，一格一个字。`palette`（1–48 种颜色，键是一个字符）、`rows`（每行一个字符串，空格和 `.` 为透明）或 `frames`（1–16 帧，每帧写法同 `rows`，大小相同），最大 128×64 格；`fps`（每秒几帧，0–30）、`unit`（一格多大，0.25–20，默认 2）、`opacity`、`bloom`、`anchor`、`position`、`offset`、`z`（默认 5）、`motion`。需要 3.7.0 及以上版本 |
 | `halos[]`（最多 8 个） | 柔光斑，默认在形状之后。`anchor`、`position`、`offset`、`size`（锚点矩形的比例）或 `diameter`（固定大小）、`color`（必填）、`opacity`、`z`、`motion`、`pulse` |
 | `transitions.select` | 换选动效。`style`（`jump` 直接跳、`slide` 滑过去、`glow` 原地亮起，旧的留残辉）、`feel`（`smooth`、`bounce`、`snappy`）、`duration`（滑动用时）、`rise`、`fade`（亮起和暗下的用时），均为 0.01–2 秒；`snap_after`（动到一半卡住超过这么多秒就直接到位，0–5）；`pulse`（刚选中时亮一下：`duration`、`outline_bloom`、`glow` 0–8、`scale` 0–0.25）；`tremor`（选中的文字颤动：`amount` 0–4 pt、`flicker` 0–1、`rate` 每秒 0.5–20 下）。需要 3.3.0 及以上版本 |
 | `ambient` | `color`、`intensity` |
@@ -29,6 +31,7 @@
 | `environment` | 周围的环境，让材质映出东西。写 `{}` 即打开，各项都可省略：`intensity`（0–2，默认 1）；`sky`、`ground`、`window`，上方、下方和斜上方一扇窗的颜色，省略时取主题自己的光（天光随 `ambient`，窗随第一盏灯，只取色相）；`turn`，窗的方位（度）；`size`（0.2–3，默认 1），窗的大小；`soft`（0–1，默认 0），把映出的光再抹开多少。只对 `metal`、`reflect`、模型的 `gem` 和光滑材质的边缘起作用，平放的非金属底板颜色不变。需要 3.4.0 及以上版本，旧版会拒绝整个场景 |
 | `contact` | 接触阴影，0–1。高处的边缘在旁边低处压出的暗，高度取 `elevation` 加 `thickness`。需要 3.4.0 及以上版本 |
 | `frost` | 底板透出多少背后模糊过的画面，0–0.9。平台不能模糊背景时底板保持不透，按 `base` 显示 |
+| `pixelate` | 把整个场景（含 3D 模型）画成像素。`cell`（一格多大，0.5–12，默认 2）、`levels`（明暗分几级，2–64，默认 8）、`text`（每个字画成几格高，8–32，默认 0，即文字按原分辨率画）。格子随字号放大缩小，任何字体都能用，黑体建议 16 以上，宋体建议 20。自带的 `Fusion Pixel 12px Prop zh-Hans` 固定 12 格，字号取 12 的整数倍或 1.5 倍时边缘最清楚。写 `{}` 即打开。需要 3.7.0 及以上版本 |
 | `text` | `text`、`selected`、`preedit`、`label`、`comment`、`marker`、`badge` 的颜色 |
 
 写了 `environment` 时，`metal` 不再画固定的上亮下暗，改为映出环境：没有 `reflect` 时是横向拉丝，`reflect` 越大越像抛光。
@@ -49,7 +52,70 @@
 
 会动的主题每秒重画约 32 次。灯光、描边、环、光斑，以及候选框前面不发光模型的运动开销较小；发光模型或候选框后面的模型运动时需要重画整个场景。
 
-`lights`、`models`、`rings`、`halos` 的每一项还可以写 `name`（设置页里显示的名称）和 `hidden`（为 `true` 时不画，仍会检查内容，也计入数量上限）。
+`lights`、`models`、`rings`、`halos`、`sprites` 的每一项还可以写 `name`（设置页里显示的名称）和 `hidden`（为 `true` 时不画，仍会检查内容，也计入数量上限）。
+
+## 部件的通用属性
+
+`anchor` 是部件挂在哪个矩形上：`panel` 整个候选框（默认）、`selected` 选中的候选、`item` 每个候选各画一个、`pager` 翻页箭头、`header` 拼音行。所挂的东西不存在时不画。`item` 只能用于 `models`、`sprites` 和 `halos`。`item`、`pager`、`header` 以及下面的键都需要 3.7.0 及以上版本，旧版会拒绝整个场景。
+
+下表的键用于 `models`、`sprites` 和 `halos`，其中 `route` 和 `stretch` 不能用于 `halos`。
+
+| 键 | 内容 |
+|---|---|
+| `when` | `always`（默认）、`horizontal`（只在横排时画）、`vertical`（只在竖排时画） |
+| `selected` | 挂在每个候选上时，选中那一格的样子，写法见下。`ease` 是平时与选中之间过渡多久（秒，默认 0.12） |
+| `follow` | 挂在选中的候选上时，换选后用多久跟过去（秒，默认 0，立刻到） |
+| `on` | 发生一件事时演一次。`appear` 是候选框弹出，从所写的样子回到平时；`select` 换选、`page` 翻页，是去到所写的样子再回来。每一项除样子外还有 `rise`（去程，默认 0.1）、`fall`（回程，默认 0.25）、`delay`、`stagger`（挂在每个候选上时，后一个比前一个晚多少秒，最多 0.5）、`directional`（往回换选或翻页时，横移和转动反过来）、`feel`（`smooth`、`bounce`、`snappy`） |
+| `route` | 沿所挂矩形的边移动。`along`（`top` 默认、`bottom`、`left`、`right`、`around` 绕四边、`none`）、`period`（走一趟几秒，默认 6，0 为静止）、`back`（走到头再走回来，默认 `true`）、`flip`（往回走时左右翻转）、`inset`（两头留多少 dp）、`start`（0–1，从哪里起步） |
+| `stretch` | 按所挂矩形的大小伸缩，两头原样，只拉中间。`axis`（`x` 默认、`y`、`both`）、`fit`（`[宽, 高]`，矩形的几倍，默认 1）、`pad`（`[宽, 高]`，再加多少 dp）、`cut_x`、`cut_y`（中段的起止，占原来大小的比例，默认 `[0.4, 0.6]`）、`middle`（`stretch` 拉长，`repeat` 重复排列） |
+
+样子的写法，没写的不变：`move`（`[x, y]`，dp）、`turn`（`[x, y, z]`，度，贴图只看 z）、`scale`（0–3）、`squash`（`[x, y, z]`，三个方向各自的倍数，0.05–3，贴图只看前两个）、`bend`（`[前后, 左右]`，度，底边不动，越往上弯得越多，正数往前、往右，只有模型看）、`bright`（0–4，明暗的倍数）、`opacity`（0–1）、`tint`（颜色，乘在原来的颜色上）、`glow`（`color`、`intensity`，另外加上的光）。
+
+模型平时的形状也能改，直接写在模型上：`squash`、`bend` 同上，`perspective`（0–1，近大远小，默认 0）。转过角度的模型加一点 `perspective` 才看得出立体。
+
+模型的中段只该有截面处处相同的部分，圆角、螺丝等放在两头。动作放完后不再重画。
+
+### 状态机
+
+`states` 列出部件的几种状态（最多 12 个），`next` 列出什么时候从一种换到另一种（最多 32 条），用于 `models`、`sprites` 和 `halos`。第一个状态是起始状态，每次弹出候选框都从它开始。
+
+```json
+"states": [
+  { "name": "待机", "frames": [0, 0, 0, 1], "fps": 2 },
+  { "name": "瞌睡", "frames": [2, 3], "fps": 1, "move": [0, 2], "ease": 0.4 },
+  { "name": "惊醒", "frames": [4], "move": [0, -6], "ease": 0.08 }
+],
+"next": [
+  { "from": "待机", "after": 4, "to": "瞌睡" },
+  { "from": "瞌睡", "on": "type", "to": "惊醒" },
+  { "from": "惊醒", "after": 0.6, "to": "待机" }
+]
+```
+
+| 状态的键 | 内容 |
+|---|---|
+| `name` | 名称，不能重复 |
+| 样子 | 与动作的写法相同，没写的不变 |
+| `ease`、`feel` | 换到这个状态用多久（秒，0–5，默认 0.12），怎么过去（`smooth`、`bounce`、`snappy`） |
+| `frames` | 只用于贴图。依次放哪几帧，从 0 数起，可以重复，默认为全部。贴图的 `frames` 最多 64 帧 |
+| `fps` | 只用于贴图。每秒几帧，默认与贴图相同 |
+| `loop` | 只用于贴图。`false` 为放一遍后停在最后一帧，默认 `true` |
+
+`next` 的每一条写 `to`，再写 `on` 或 `after` 中的一个。`from` 省略时为任意状态。几条同时符合时，用排在前面的。
+
+| 条件 | 什么时候发生 |
+|---|---|
+| `"on": "type"` | 继续打字，候选变了 |
+| `"on": "select"` | 换选。挂在每个候选上时，只有刚选中的那格发生 |
+| `"on": "leave"` | 不再选中，只在挂在每个候选上时发生 |
+| `"on": "page"` | 翻页 |
+| `"on": "appear"` | 候选框弹出 |
+| `"on": "end"` | 画面放完一遍。画面不动的状态为过渡完成 |
+| `"after": 秒数` | 在这个状态停了这么久，0.05–600 |
+
+挂在每个候选上时，各格的状态互不相干。换了一批候选后各格从起始状态重来，已选中的那格直接换到 `select` 所指的状态。
+
+样子与 `selected`、`on` 叠加。系统开了减少动态效果时停在起始状态，每个候选的选中与否照样换。候选框按起始状态给光标让位，其他状态不要伸出太远。含有 `after` 或多帧画面的主题会一直重画。
 
 ## 像素装置
 
@@ -74,7 +140,7 @@
 
 所指的候选或缝不存在时，这个部件不画。
 
-`layout` 是主题要求的最小间距，dp：`item_gap`、`item_height`、`item_padding`、`row_gap`（横排的行距）、`column_gap`（竖排与换行的行距）、`pager_shift`。用户设置得更大时以用户的为准。
+`layout` 是主题要求的最小间距，dp：`item_gap`、`item_height`、`item_padding`、`row_gap`（横排的行距）、`column_gap`（竖排与换行的行距）、`pager_shift`。`compact`（0–1，默认 0）：横排卡片右侧为了让字居中会空出与序号等宽的地方，1 为全部去掉，候选更窄。用户设置得更大时以用户的为准。
 
 ## 安装位置
 

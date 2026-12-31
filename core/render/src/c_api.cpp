@@ -357,6 +357,7 @@ int suzu_render_build(SuzuRenderSession* session,
     ap.subpixel = eff.subpixel != 0;
     ap.comment_verbatim = eff.comment_verbatim != 0;
     ap.item_height_fixed = eff.item_height_fixed != 0;
+    ap.card_compact = static_cast<float>(std::min<int>(eff.card_compact, 100)) / 100.0f;
     ap.overflow_scroll = eff.overflow_scroll != 0;
 
     suzu::render::RenderPipelineConfig pipe;
@@ -510,6 +511,7 @@ int suzu_render_scene_info(const SuzuRenderScene* scene, SuzuRenderSceneInfo* ou
   info.selected_color = FromRgba(t.selected_color);
   info.name_utf8 = t.name.c_str();
   info.frost = t.panel.enabled ? t.frost : 0.0f;
+  info.text_grid = t.pixel_text;
   return WriteOut(info, out_info);
 }
 
@@ -542,6 +544,7 @@ int suzu_render_scene_text_colors(const SuzuRenderScene* scene, SuzuRenderBuildC
     for (const auto& [from, to] : spaces) *to = *from;
     scene->theme.ApplyLayout(ap);
     for (const auto& [from, to] : spaces) *from = *to;
+    config->card_compact = static_cast<uint8_t>(std::lround(ap.card_compact * 100.0f));
     return 1;
   } catch (...) {
     return 0;
@@ -606,6 +609,18 @@ void suzu_render_scene_canvas_set_backdrop(SuzuRenderSceneCanvas* canvas, int re
 
 void suzu_render_scene_canvas_set_reduced_motion(SuzuRenderSceneCanvas* canvas, int reduced) {
   if (canvas != nullptr) canvas->reduced_motion = reduced != 0;
+}
+
+void suzu_render_scene_canvas_restart(SuzuRenderSceneCanvas* canvas) {
+  if (canvas != nullptr) canvas->motion.Reset();
+}
+
+void suzu_render_scene_canvas_play(SuzuRenderSceneCanvas* canvas, int event) {
+  if (canvas != nullptr && event >= 0 && event <= static_cast<int>(suzu::render::kSceneEvents)) canvas->motion.reactions.Play(static_cast<suzu::render::SceneEvent>(event));
+}
+
+void suzu_render_scene_canvas_hold_state(SuzuRenderSceneCanvas* canvas, int part_kind, int part_index, int state) {
+  if (canvas != nullptr) canvas->motion.reactions.Hold(part_kind, part_index, state);
 }
 
 int suzu_render_scene_canvas_set_text(SuzuRenderSceneCanvas* canvas, const uint8_t* dry, const uint8_t* wet, int32_t width,

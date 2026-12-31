@@ -105,7 +105,7 @@ extension SceneStudio {
         // 标记的上下偏移一直写在文件里，0 等于没设
         if p.key == "badgeOffsetY", all[p.key]?.double == 0 { return nil }
         guard let v = p.nested ? all["nodeStyles"]?[p.key] : all[p.key], v != .null, v != .string("") else { return nil }
-        if let n = v.double, n < p.least || (p.standard.double == -1 && n < 0) { return nil }
+        if let n = v.double, (p.least > 0 && n < p.least) || (p.standard.double == -1 && n < 0) { return nil }
         return v
     }
 
@@ -115,6 +115,7 @@ extension SceneStudio {
         let a = store.appearance
         switch p.key {      // 没设时由字体算出来的几项
         case "highlightFontWeight": return .number(a.highlightWeight)
+        case "pagerGap": return .number((max(0, a.pagerSpacing + Double(CandidateStyle.pagerInset(a.resolvedPagerFont(), cell: CGFloat(a.pagerFontSize) * 12 / 14))) * 2).rounded() / 2)
         case "labelSpacing": return .number((CandidateStyle.space(a.resolvedLabelFont()) * 2).rounded() / 2)
         case "commentSpacing": return .number((CandidateStyle.space(a.resolvedCommentFont()) * 2).rounded() / 2)
         default: break
@@ -227,7 +228,7 @@ extension SceneStudio {
     var boxEffects: [String] { hasMaterial ? scene!.effects(slot) : [] }
     var boxEffectsToAdd: [String] {
         guard hasMaterial else { return [] }
-        let all = ["glow", "texture", "reflect", "outline", "shadow"] + (slot == .base ? [] : ["glass"]) + (canLift ? ["lift"] : [])     // 渐变是“填充”的一种
+        let all = ["glow", "texture", "reflect", "outline", "shadow", "scanlines", "noise", "sweep"] + (slot == .base ? [] : ["glass"]) + (canLift ? ["lift"] : [])     // 渐变是“填充”的一种
         return all.filter { !boxEffects.contains($0) }
     }
     func setBoxEffect(_ name: String, _ on: Bool) {
@@ -262,6 +263,17 @@ extension SceneStudio {
         case "breathe": String(localized: "呼吸")
         case "sway": String(localized: "摆动")
         case "light": String(localized: "内置光源")
+        case "scanlines": String(localized: "扫描线")
+        case "noise": String(localized: "噪点")
+        case "sweep": String(localized: "扫光")
+        case "pixelate": String(localized: "像素化")
+        case "selected_look": String(localized: "选中样式")
+        case "on_appear": String(localized: "出现动画")
+        case "on_select": String(localized: "切换动画")
+        case "on_page": String(localized: "翻页动画")
+        case "states": String(localized: "状态机")
+        case "route": String(localized: "路径动画")
+        case "stretch": String(localized: "伸缩")
         case "scroll": String(localized: "自动滚动")
         case "tint": String(localized: "颜色叠加")
         default: String(localized: "抬升")

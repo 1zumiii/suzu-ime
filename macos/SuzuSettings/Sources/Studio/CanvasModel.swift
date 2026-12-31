@@ -141,7 +141,7 @@ enum CanvasHit {
             }
             return r
         }
-        all += add { !$0.behind && $0.id.kind == .model }
+        all += add { !$0.behind && ($0.id.kind == .model || $0.id.kind == .sprite) }
         all += frames.map { CanvasRegion(target: .frame, rect: $0) }
         if let widget { all.append(CanvasRegion(target: .widget, rect: widget)) }
         return all + add { $0.id.kind == .light }

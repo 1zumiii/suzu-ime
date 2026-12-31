@@ -28,6 +28,8 @@ inline constexpr std::array<float, 4> kLambertSigma{1.9350f, 1.0314f, 0.7140f, 0
 inline constexpr float kGlareSigma = 2.5f;
 
 inline float Sat(float v) noexcept { return std::clamp(v, 0.0f, 1.0f); }
+float Ease(SceneSelectFeel feel, float t) noexcept;  // 见 scene_motion.cpp
+
 inline float Luma(const LinearColor& c) noexcept { return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b; }
 // 像素噪声，[-1, 1)。查表比逐像素算散列快，256 像素的周期在这种幅度下看不出来
 inline constexpr int kNoiseSide = 256;
@@ -241,8 +243,9 @@ inline bool SameHeights(const std::vector<SceneElement>& a, const std::vector<Sc
   return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const SceneElement& x, const SceneElement& y) { return x.elevation == y.elevation; });
 }
 inline bool Same(const SceneModel& a, const SceneModel& b) noexcept {
-  return a.mesh == b.mesh && a.x == b.x && a.y == b.y && a.radius == b.radius &&
+  return a.bright == b.bright && a.opacity == b.opacity && Same(a.tint, b.tint) && Same(a.glow, b.glow) && a.mesh == b.mesh && a.x == b.x && a.y == b.y && a.radius == b.radius &&
          a.rotation.x == b.rotation.x && a.rotation.y == b.rotation.y &&
+         a.squash.x == b.squash.x && a.squash.y == b.squash.y && a.squash.z == b.squash.z && a.bend_x == b.bend_x && a.bend_z == b.bend_z && a.perspective == b.perspective &&
          a.rotation.z == b.rotation.z && a.gem == b.gem && a.lit == b.lit;
 }
 inline bool Same(const SceneHalo& a, const SceneHalo& b) noexcept {
@@ -256,9 +259,9 @@ inline bool Same(const std::vector<T>& a, const std::vector<T>& b) noexcept {
 }
 
 inline bool Glows(const SceneModel& m) noexcept {
-  return m.mesh != nullptr && std::any_of(m.mesh->parts.begin(), m.mesh->parts.end(), [](const Mesh::Part& p) {
+  return m.mesh != nullptr && (Luma(m.glow) > 0.0f || std::any_of(m.mesh->parts.begin(), m.mesh->parts.end(), [](const Mesh::Part& p) {
            return Luma(p.material.emission) > 0.0f;
-         });
+         }));
 }
 
 // 渐变在一点的位置 [0, 1]
@@ -325,6 +328,9 @@ inline Vec3 Rotate(Vec3 v, const Vec3& cs_x, const Vec3& cs_y, const Vec3& cs_z)
   v = Vec3{v.x * cs_y.x + v.z * cs_y.y, v.y, -v.x * cs_y.y + v.z * cs_y.x};
   return Vec3{v.x * cs_z.x - v.y * cs_z.y, v.x * cs_z.y + v.y * cs_z.x, v.z};
 }
+
+// 按形变和旋转摆好的顶点与法线，仍在模型自己的尺度上
+void PoseVertices(const Mesh& mesh, const SceneModel& m, std::vector<Vec3>& pos, std::vector<Vec3>& nrm);
 
 // 光环每一段怎么走：步长随线的粗细放宽，但折线偏离圆弧不超过 0.1 像素
 struct RingSteps {

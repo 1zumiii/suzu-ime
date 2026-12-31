@@ -94,6 +94,8 @@ struct DisplayList {
   RectF viewport{};
   RectF header{};        // 拼音行文字（连同 AI 状态）排在哪里，不含平移；没有拼音行时为空
   float rows_w = 0.0f;
+  int page = 0;            // 第几页
+  bool vertical = false;   // 候选竖着排
   std::vector<RectF> cells;  // 每个候选的格子，未按可见范围裁剪；平台用来判断点中了哪个
 
   std::vector<DrawCommand> commands;
@@ -108,6 +110,8 @@ struct DisplayList {
     viewport = RectF{};
     header = {};
     rows_w = 0.0f;
+    page = 0;
+    vertical = false;
     cells.clear();
     active_template = RenderTemplateKind::kClassicBar;
     commands.clear();

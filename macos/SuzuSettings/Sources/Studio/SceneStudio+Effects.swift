@@ -23,7 +23,8 @@ extension SceneStudio {
             return pours ? [] : [AddOn(id: "emphasis", on: { self.selectPulseEnabled }, set: { self.selectPulseEnabled = $0 }),
                                  AddOn(id: "tremble", on: { self.tremorEnabled }, set: { self.tremorEnabled = $0 })]
         case .scene:
-            return [AddOn(id: "bloom", on: { self.glare > 0 }, set: { self.glare = $0 ? 30 : 0 }), surrounding("contact", .contact, 50), surrounding("environment", .reflection, 100)]
+            return [AddOn(id: "bloom", on: { self.glare > 0 }, set: { self.glare = $0 ? 30 : 0 }), surrounding("contact", .contact, 50), surrounding("environment", .reflection, 100),
+                    AddOn(id: "pixelate", keeps: false, on: { self.pixelated }, set: { self.pixelated = $0 })]
         case .part:
             guard let kind = part?.kind else { return [] }
             let solid = kind == .model || kind == .ring
@@ -34,10 +35,11 @@ extension SceneStudio {
                 out.append(amount("ring_glow", .ringGlow, 6))
                 if hasArc { out.append(AddOn(id: "trail", bare: true, keeps: false, on: { self.trail }, set: { self.trail = $0 })) }
             }
-            if !solid { out.append(AddOn(id: "breathe", keeps: false, on: { self.pulseEnabled }, set: { self.pulseEnabled = $0 })) }
+            if kind == .sprite { out.append(amount("bloom", .bloom, 100)) }
+            if kind == .light || kind == .halo { out.append(AddOn(id: "breathe", keeps: false, on: { self.pulseEnabled }, set: { self.pulseEnabled = $0 })) }
             if kind != .ring { out.append(AddOn(id: "sway", keeps: false, on: { self.motionEnabled }, set: { self.motionEnabled = $0 })) }
             if solid { out.append(AddOn(id: "light", keeps: false, on: { self.partLightEnabled }, set: { self.partLightEnabled = $0 })) }
-            return out
+            return out + partPropAddOns
         default: return []
         }
     }

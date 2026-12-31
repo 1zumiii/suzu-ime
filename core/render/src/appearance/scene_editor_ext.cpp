@@ -17,13 +17,14 @@ struct LayoutSpec {
   double hi;
 };
 
-constexpr std::array<LayoutSpec, 6> kLayoutSpecs{{
+constexpr std::array<LayoutSpec, 7> kLayoutSpecs{{
     {"item_gap", 40},
     {"item_height", 80},
     {"item_padding", 40},
     {"row_gap", 60},
     {"column_gap", 60},
     {"pager_shift", 40},
+    {"compact", 1},
 }};
 
 double RoundHundredths(double v) { return std::round(v * 100.0) / 100.0; }
@@ -525,6 +526,7 @@ const Effect* FindEffect(std::string_view name) {
 }  // namespace
 
 bool HasEffect(const Value* slot, const Value* material, std::string_view name) {
+  if (HasSurfaceFx(slot, name)) return true;
   const Effect* e = FindEffect(name);
   const Value* owner = e == nullptr ? nullptr : e->slot ? slot : material;
   return owner != nullptr && (owner->Find(e->key) != nullptr || (name == "shadow" && owner->Find("shadow") != nullptr));
@@ -533,10 +535,12 @@ bool HasEffect(const Value* slot, const Value* material, std::string_view name) 
 Value EffectsOf(const Value* slot, const Value* material) {
   Value out = Array();
   for (const Effect& e : kEffects) if (HasEffect(slot, material, e.name)) out.array.push_back(String(e.name));
+  ListSurfaceFx(slot, out);
   return out;
 }
 
 bool SetPlainEffect(Value& slot, Value& material, std::string_view name, bool on) {
+  if (SetSurfaceFx(slot, name, on)) return true;
   const Effect* e = FindEffect(name);
   if (e == nullptr) return false;
   if (!on) {

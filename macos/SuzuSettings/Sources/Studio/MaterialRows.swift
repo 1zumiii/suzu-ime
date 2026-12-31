@@ -103,6 +103,7 @@ extension AppearanceForm {
             materialRow(String(localized: "染色强度"), .glassTint, 0...100, unit: "%")
             ColorRow(title: String(localized: "染色颜色"), hex: studio.glassColor, opacity: false) { studio.setGlassColor($0) }
             case "shadow": surfaceShadow
+            case "scanlines", "noise", "sweep": surfaceFx(id)
             default: materialRow(String(localized: "抬升高度"), .lift, 0...12, step: 0.5, unit: "pt")
         }
     }

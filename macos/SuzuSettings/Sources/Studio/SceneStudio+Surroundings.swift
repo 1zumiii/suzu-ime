@@ -81,6 +81,7 @@ extension AppearanceForm {
         switch id {
         case "bloom":
             sliderRow(title: String(localized: "强度"), value: Binding(get: { studio.glare }, set: { studio.glare = $0 }), range: 0...100, step: 1, unit: "%")
+        case "pixelate": pixelRows
         case "contact": environmentRow(String(localized: "强度"), .contact, 0...100, unit: "%")
         default:
             environmentRow(String(localized: "强度"), .reflection, 0...200, step: 5, unit: "%")

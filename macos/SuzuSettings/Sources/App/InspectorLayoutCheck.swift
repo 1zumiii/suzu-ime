@@ -40,6 +40,7 @@ import SwiftUI
             for r in rows where r.height > tallest || r.fields > 1 { crowded.append("\(name) 有一行高 \(Int(r.height))，数字框 \(r.fields) 个") }
         }
         for t in targets { try look(t, t.part.map { "part-\($0.kind)" } ?? "\(t)") }
+        try panel(vm, images)
         vm.select(.panel)
         vm.setBoard(.item, true)
         vm.setBoard(.base, true)
@@ -56,6 +57,41 @@ import SwiftUI
         vm.border = .none
         try look(.base, "plain-none")
         try SceneSelfCheck.check(crowded.isEmpty, "控件挤在一起：" + crowded.joined(separator: "、"))
+    }
+
+    /// 画布下面的状态机面板，最窄时也要放得下一条切换条件
+    private static func panel(_ vm: SceneStudio, _ images: URL?) throws {
+        guard let t = vm.structure.map(\.target).first(where: { $0.part?.kind == .sprite }) else { return }
+        vm.select(t)
+        vm.setStates(on: true)
+        vm.shownState = 1
+        vm.addState()
+        vm.addStateMove()
+        vm.setMoveCue(2, "after")
+        for width in [340.0, 560.0, 900.0] {
+            let host = NSHostingView(rootView: StateMachineView(studio: vm))
+            let win = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: width, height: 320), styleMask: [.borderless], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            win.alphaValue = 0
+            win.appearance = NSAppearance(named: .darkAqua)
+            win.contentView = host
+            defer { win.close() }
+            let end = Date().addingTimeInterval(0.3)
+            while Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+            host.layoutSubtreeIfNeeded()
+            // 有控件伸到右边界外就是放不下
+            var most: CGFloat = 0
+            func walk(_ v: NSView) {
+                if v is NSControl { most = max(most, v.convert(v.bounds, to: nil).maxX) }
+                v.subviews.forEach(walk)
+            }
+            walk(host)
+            try SceneSelfCheck.check(most > 0 && most <= width, "状态机面板宽 \(Int(width)) 时放不下，伸到了 \(Int(most))")
+            guard let images, let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: images.appendingPathComponent("states-\(Int(width)).png"))
+        }
+        vm.shownState = nil
     }
 
     /// 打开会带出更多设置的开关

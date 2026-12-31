@@ -81,6 +81,64 @@ extension FrontendChecks {
         try check(row.ink(scene: scene, margin: 8) != nil && hint.ink(scene: scene, margin: 8) != nil, "The scene draws rows and notices")
     }
 
+    /// 标记的偏移只挪位置，间距才改格子的宽度
+    static func badgeRoom() throws {
+        func width(_ change: (inout AppearanceSettings) -> Void) throws -> CGFloat {
+            var s = AppearanceSettings()
+            s.commentFontFamily = "PingFang SC"; s.commentFontSize = 24
+            change(&s)
+            let page = CandidatePage(rows: [.init(text: "你好", comment: "◈", label: nil)], highlighted: 0, number: 0, last: true)
+            guard let row = CandidateTypesetter(style: CandidateStyle(s, scene: nil))?.layout(page, message: nil, maxWidth: 800, scrollX: 0, scale: 2) else { throw Failure(detail: "badge: no layout") }
+            return row.cells[0].width
+        }
+        let plain = try width { _ in }, moved = try width { $0.badgeShiftX = -7 }, closer = try width { $0.badgeOffsetX = -5 }
+        try check(moved == plain && abs(plain - closer - 10) <= 2, "Only the spacing changes the cell: \(plain) \(moved) \(closer)")
+    }
+
+    /// 文字按方格画：格数由主题定，与字体、字号无关。字号凑得成整格时边缘全是硬的，凑不成时笔画一根不少
+    static func blocky() throws {
+        let json = ##"{"version":1,"name":"t","pixelate":{"cell":2,"text":16},"materials":{"m":{"base":"#202028"}},"slots":{"panel":{"material":"m"},"selected":{"material":"m"}}}"##
+        let scene = try SceneTheme.load(Data(json.utf8)) { _ in nil }
+        /// 每格的正中间有没有字
+        func shape(_ size: Double, _ scale: CGFloat, cell: Double) throws -> (cells: [Bool], soft: Bool) {
+            var s = AppearanceSettings()
+            s.fontSize = size; s.fontFamily = "PingFang SC"
+            guard let line = CandidateTypesetter(style: CandidateStyle(s, scene: scene))?.layout(CandidatePage(rows: [.init(text: "赢", comment: nil, label: "1")], highlighted: 0, number: 0, last: true), message: nil, maxWidth: 800, scrollX: 0, scale: scale),
+                  let t = line.texts.first(where: { $0.string.string == "赢" }), let got = line.blocks(t, t.string, grid: scene.textGrid),
+                  let data = got.image.dataProvider?.data as Data? else { throw Failure(detail: "blocky: no picture at \(size)") }
+            let row = got.image.bytesPerRow, w = got.image.width, h = got.image.height
+            func at(_ x: Int, _ y: Int) -> UInt8 { data[y * row + x * 4 + 3] }
+            var cells: [Bool] = [], soft = false
+            for y in 0..<Int(Double(h) / cell) {
+                for x in 0..<Int(Double(w) / cell) { cells.append(at(Int((Double(x) + 0.5) * cell), Int((Double(y) + 0.5) * cell)) > 127) }
+            }
+            for y in 0..<h { for x in 0..<w where at(x, y) != 0 && at(x, y) != 255 { soft = true } }
+            return (cells, soft)
+        }
+        let one = try shape(16, 2, cell: 2)
+        try check(!one.soft && one.cells.count(where: { $0 }) > 40, "Text is drawn in whole blocks")
+        let big = try shape(24, 2, cell: 3), between = try shape(20, 2, cell: 2.5)
+        let filled = [one, big, between].map { $0.cells.count(where: { $0 }) }
+        try check(!big.soft && filled[1] == filled[0] && filled[2] == filled[0], "The font size only enlarges the blocks")
+    }
+
+    /// 主题伸出候选框的东西不压住正在输入的那一行，放在光标上面、下面都一样
+    static func clearance() throws {
+        let json = ##"{"version":1,"name":"t","materials":{"m":{"base":"#202028"}},"slots":{"panel":{"material":"m"},"selected":{"material":"m"}},"sprites":[{"palette":{"a":"#FF0000"},"rows":["a"],"unit":12,"position":[0.5,1]},{"palette":{"a":"#FF0000"},"rows":["a"],"unit":12,"position":[0.5,0]}]}"##
+        let scene = try SceneTheme.load(Data(json.utf8)) { _ in nil }
+        guard let setter = CandidateTypesetter(style: CandidateStyle(AppearanceSettings(), scene: scene)),
+              let row = setter.layout(CandidatePage(rows: [.init(text: "你好", comment: nil, label: "1")], highlighted: 0, number: 0, last: true), message: nil, maxWidth: 800, scrollX: 0, scale: 2),
+              let image = SceneRenderer().draw(row.list, scene: scene, scale: 2, elapsed: 0) else { throw Failure(detail: "clearance: no picture") }
+        let size = row.pointSize, out = image.solid
+        try check(out.minY <= -8 && out.maxY >= row.size.height + 8, "Parts above and below are measured: \(out) of \(row.size)")
+        let solid = NSRect(origin: .zero, size: size).union(CGRect(x: out.minX / 2, y: size.height - out.maxY / 2, width: out.width / 2, height: out.height / 2))
+        for y in [500.0, 60.0] {
+            let line = NSRect(x: 400, y: y, width: 2, height: 18)
+            let box = PanelPlacement.frame(size: size, solid: solid, anchor: line, visible: NSRect(x: 0, y: 0, width: 1440, height: 900), scale: 2)
+            try check(!solid.offsetBy(dx: box.minX, dy: box.minY).intersects(NSRect(x: 0, y: y, width: 1440, height: 18)), "Nothing covers the line at \(y)")
+        }
+    }
+
     static func geometry() throws {
         let left = NSRect(x: -1280, y: -140, width: 1280, height: 900)
         let right = NSRect(x: 0, y: 0, width: 1440, height: 900)

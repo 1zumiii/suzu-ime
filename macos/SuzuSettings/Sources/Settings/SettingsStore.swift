@@ -136,6 +136,7 @@ final class SettingsStore: ObservableObject {
     }
 
     private static func detectCommonFonts() -> [String] {
+        PixelFonts.register
         let installed = Set(NSFontManager.shared.availableFontFamilies)
         let preferred = [
             "PingFang SC",
@@ -153,6 +154,8 @@ final class SettingsStore: ObservableObject {
             "SF Pro",
             "Helvetica Neue",
             "Open Sans",
+            "Fusion Pixel 10px Prop zh-Hans",
+            "Fusion Pixel 12px Prop zh-Hans",
         ]
         return preferred.filter { installed.contains($0) }
     }

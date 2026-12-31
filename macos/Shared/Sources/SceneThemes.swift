@@ -73,6 +73,7 @@ final class SceneTheme: @unchecked Sendable {
     let pixel: Bool           // 像素装置：没选中的标记与注释同色，泡到才亮
     let frosted: Bool         // 底板想透出背后模糊过的画面
     let darkPanel: Bool
+    let textGrid: CGFloat     // 每个字画成几格高，0 为照原样
 
     private init(_ handle: OpaquePointer) {
         self.handle = handle
@@ -87,6 +88,7 @@ final class SceneTheme: @unchecked Sendable {
         takesText = info.takes_text != 0
         pixel = info.pixel != 0
         frosted = info.frost > 0
+        textGrid = CGFloat(info.text_grid)
         darkPanel = Int(info.panel_color.r) * 3 + Int(info.panel_color.g) * 6 + Int(info.panel_color.b) < 1280
     }
 

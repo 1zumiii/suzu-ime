@@ -90,7 +90,7 @@ const std::vector<TextNode>& TextNodes() {
        Join({{"color", "color_highlight_marker", "color_highlight_text"}}, Glow("highlight_marker", "highlight_text"))},
       {"arrow", "pager", "disabled",
        Join({{"color", "color_pager", ""}, {"font", "pager_font_family", ""}, {"size", "pager_font_size", ""}, {"weight", "pager_font_weight", ""},
-             {"spacing", "pager_spacing", ""}, {"offset_x", "pager_offset_x", ""}, {"offset_y", "pager_offset_y", ""}}, Glow("pager", "")),
+             {"spacing", "pager_gap", ""}, {"offset_x", "pager_offset_x", ""}, {"offset_y", "pager_offset_y", ""}}, Glow("pager", "")),
        Join({{"color", "color_disabled_pager", "color_pager"}}, Glow("disabled_pager", ""))},
   };
   return *all;

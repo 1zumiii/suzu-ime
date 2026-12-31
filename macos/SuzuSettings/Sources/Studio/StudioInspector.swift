@@ -293,6 +293,20 @@ struct MaterialPicker: View {
     }
 }
 
+/// 能往两边拉的滑杆从 0 开始填色，看得出往哪边偏了
+private struct CenteredSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+
+    var body: some View {
+        if #available(macOS 26, *), range.lowerBound < 0, range.upperBound > 0 {
+            Slider(value: $value, in: range, neutralValue: 0) { EmptyView() } currentValueLabel: { EmptyView() } minimumValueLabel: { EmptyView() } maximumValueLabel: { EmptyView() } ticks: {}
+        } else {
+            Slider(value: $value, in: range)
+        }
+    }
+}
+
 /// 滑块加数字框。标题和数字在上，滑块在下，属性栏再窄也放得下；compact 时排成一行
 struct AppearanceSlider: View {
     let title: String
@@ -308,11 +322,11 @@ struct AppearanceSlider: View {
         let value = binding(), v = value.wrappedValue
         let known = reach ?? range
         let full = min(known.lowerBound, v)...max(known.upperBound, v)
-        let slider = Slider(value: Binding(get: { v }, set: { raw in
+        let slider = CenteredSlider(value: Binding(get: { v }, set: { raw in
             // 不逐个绘制刻度，写回时按步长对齐
             let snapped = (range.lowerBound + ((raw - range.lowerBound) / step).rounded() * step).clamped(to: full)
             if snapped != value.wrappedValue { value.wrappedValue = snapped }
-        }), in: full)
+        }), range: full)
         .labelsHidden()
         .controlSize(.small)
         .accessibilityLabel(title)

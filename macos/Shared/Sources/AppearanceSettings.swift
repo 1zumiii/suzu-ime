@@ -679,6 +679,7 @@ struct AppearanceSettings: Codable, Equatable, Sendable {
         if trimmed.isEmpty {
             return NSFont.systemFont(ofSize: size, weight: weight)
         }
+        PixelFonts.register
         // 设置里存的可能是 PostScript 名，先换成字族名再按字重挑
         let family = NSFont(name: trimmed, size: size)?.familyName ?? trimmed
         let desc = NSFontDescriptor(fontAttributes: [

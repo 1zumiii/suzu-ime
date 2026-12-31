@@ -128,7 +128,9 @@ struct CandidateStyle: @unchecked Sendable {
         gaps = Dictionary(uniqueKeysWithValues: spaced.map { ($0, CGFloat(s.nodeNumber($0.rawValue + "LetterSpacing", -2...20, or: 0))) }).filter { $0.value != 0 }
         slanted = Set(spaced.filter { s.nodeStyles?[$0.rawValue + "Italic"]?.flag == true })
         pagerLift = Self.drop(pagerFont) - Self.drop(.systemFont(ofSize: 14, weight: .medium))
-        pager = .init(cell: CGFloat(s.pagerFontSize) * 12 / 14, spacing: CGFloat(s.pagerSpacing))
+        let cell = CGFloat(s.pagerFontSize) * 12 / 14, gap = s.nodeNumber("pagerGap", -1...40, or: -1)
+        // 单独设了间距就从箭头看得见的边量起，格子可以交叠；没设的旧主题仍按格子之间的距离
+        pager = .init(cell: cell, spacing: gap < 0 ? CGFloat(s.pagerSpacing) : CGFloat(gap) - Self.pagerInset(pagerFont, cell: cell))
 
         func gray(_ v: UInt8) -> SuzuRenderRgba { SuzuRenderRgba(r: v, g: v, b: v, a: 255) }
         var c = SuzuRenderBuildConfig()
@@ -232,6 +234,16 @@ struct CandidateStyle: @unchecked Sendable {
         return (font.ascender + font.descender) / 2 - CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).midY
     }
 
+    /// 两个翻页格挨着时，两个箭头看得见的边之间还空着多少
+    static func pagerInset(_ font: NSFont, cell: CGFloat) -> CGFloat {
+        func measure(_ s: String) -> (width: CGFloat, ink: CGRect) {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [.font: font]))
+            return (CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)), CTLineGetBoundsWithOptions(line, .useGlyphPathBounds))
+        }
+        let a = measure("‹"), b = measure("›")
+        return cell + (a.width - b.width) / 2 - a.ink.maxX + b.ink.minX
+    }
+
     private static func differs(_ a: SuzuRenderRgba, _ b: SuzuRenderRgba) -> Bool {
         a.r != b.r || a.g != b.g || a.b != b.b || a.a != b.a
     }
@@ -241,7 +253,7 @@ struct CandidateStyle: @unchecked Sendable {
 final class CandidateTypesetter {
     private enum Role: UInt8 { case preedit = 0, label, candidate, comment, pager, badge }
     private struct Key: Hashable { let role: UInt8; let selected: Bool; let text: String }
-    private struct Measured { let width: CGFloat; let ascent: CGFloat; let descent: CGFloat }
+    private struct Measured { var width: CGFloat; let ascent: CGFloat; let descent: CGFloat }
 
     private let session: OpaquePointer
     private var cache: [Key: Measured] = [:]
@@ -374,9 +386,10 @@ final class CandidateTypesetter {
             let words = out.attributedSubstring(from: NSRange(location: 0, length: start))
             if !words.string.allSatisfy(\.isWhitespace) { add(words, origin, .comment, CGRect(x: rect.minX, y: rect.minY, width: cut, height: rect.height), NSRange(location: 0, length: start)) }
             let own = style.settings
-            let dx = CGFloat((own.badgeShiftX ?? 0) - (own.commentOffsetX ?? 0)) * scale, dy = CGFloat(own.commentOffsetY ?? 0) * scale
+            let gap = max(own.badgeOffsetX, -CandidateStyle.space(style.commentFont)) * scale
+            let dx = CGFloat((own.badgeShiftX ?? 0) - (own.commentOffsetX ?? 0)) * scale + gap, dy = CGFloat(own.commentOffsetY ?? 0) * scale
             add(out.attributedSubstring(from: NSRange(location: start, length: out.length - start)), CGPoint(x: origin.x + cut + dx, y: (y + dy).rounded()),
-                .marker, CGRect(x: rect.minX + cut + dx, y: rect.minY + dy - CGFloat(own.badgeOffsetY) * scale, width: rect.width - cut, height: rect.height), NSRange(location: start, length: out.length - start))
+                .marker, CGRect(x: rect.minX + cut + dx, y: rect.minY + dy - CGFloat(own.badgeOffsetY) * scale, width: rect.width - cut - gap, height: rect.height), NSRange(location: start, length: out.length - start))
         }
         return CandidateLayout(scale: scale, size: CGSize(width: Int(view.panel_w), height: Int(view.panel_h)), texts: texts,
                                highlight: highlight, panel: panel, cards: cards, viewport: CGRect(view.viewport), rowsWidth: CGFloat(view.rows_w),
@@ -430,7 +443,7 @@ final class CandidateTypesetter {
         if role == .comment {
             let a = style.settings
             let whole = BadgeGlyph.attributed(s, font: style.commentFont, color: color, badgeColor: marker, base: markFont,
-                                              offset: CGPoint(x: a.badgeOffsetX, y: a.badgeOffsetY), scale: a.badgeScale,
+                                              offset: CGPoint(x: badgeGap(s) == nil ? a.badgeOffsetX : 0, y: a.badgeOffsetY), scale: a.badgeScale,
                                               stroke: CGFloat(a.badgeStroke ?? 1))
             guard let gap = style.gaps[.comment] else { return whole }
             // 标记前的间距也写在 kern 里，加上去，不能盖掉
@@ -445,10 +458,17 @@ final class CandidateTypesetter {
         return NSAttributedString(string: s, attributes: look)
     }
 
+    /// 标记单独排时，它前面的间距加减多少，最多收到没有空格。不用字距：中文字体的字距会前后各分一半，只有一半算数。
+    /// 标记后面还有文字时为 nil，仍写在字距里
+    private func badgeGap(_ s: String) -> CGFloat? {
+        BadgeGlyph.markStart(string: s).map { _ in max(style.settings.badgeOffsetX, -CandidateStyle.space(style.commentFont)) }
+    }
+
     private func measure(_ s: String, role: UInt8, selected: Bool) -> Measured {
         let key = Key(role: role, selected: selected, text: s)
         if let hit = cache[key] { return hit }
-        let m = Self.bounds(attributed(s, role: Role(rawValue: role) ?? .candidate, selected: selected, color: .black, marker: .black))
+        var m = Self.bounds(attributed(s, role: Role(rawValue: role) ?? .candidate, selected: selected, color: .black, marker: .black))
+        if role == Role.comment.rawValue, let gap = badgeGap(s) { m.width += gap }
         if cache.count > 512 { cache.removeAll(keepingCapacity: true) }
         cache[key] = m
         return m
@@ -543,7 +563,8 @@ extension CandidateLayout {
             ctx.restoreGState()
         }
         if let picture = styled?.picture { ctx.draw(picture, in: CGRect(x: -margin, y: -margin, width: w, height: h)) }
-        for (i, t) in texts.enumerated() where styled?.replaced.contains(i) != true { draw(t, pick(t).0, in: ctx, scene: scene, margin: margin) }
+        let plain = texts.enumerated().filter { styled?.replaced.contains($0.offset) != true }.map(\.element)
+        for t in plain { draw(t, pick(t).0, in: ctx, scene: scene, margin: margin) }
         return ctx.makeImage()
     }
 
@@ -554,11 +575,20 @@ extension CandidateLayout {
         if t.clipped {
             ctx.clip(to: CGRect(x: viewport.minX, y: size.height - viewport.maxY, width: viewport.width, height: viewport.height).insetBy(dx: 0, dy: CGFloat(-margin)))
         }
+        if let scene, let blocks = blocks(t, string, grid: scene.textGrid) {
+            ctx.interpolationQuality = .none
+            ctx.draw(blocks.image, in: blocks.box.offsetBy(dx: t.origin.x.rounded(), dy: (size.height - t.origin.y + scene.lift(selected: t.selected, scale: scale)).rounded()))
+            return
+        }
         ctx.translateBy(x: t.origin.x, y: size.height - t.origin.y + (scene?.lift(selected: t.selected, scale: scale) ?? 0))
         ctx.scaleBy(x: scale, y: scale)
         // 中文字体没有斜体，一律把字形推斜，角度与 Windows 相同
         if t.slanted { ctx.concatenate(CGAffineTransform(a: 1, b: 0, c: tan(20 * .pi / 180), d: 1, tx: 0, ty: 0)) }
-        if t.hasAttachment {
+        write(string, attachment: t.hasAttachment, in: ctx)
+    }
+
+    func write(_ string: NSAttributedString, attachment: Bool, in ctx: CGContext) {
+        if attachment {
             let previous = NSGraphicsContext.current
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
             string.draw(with: .zero, options: [], context: nil)
@@ -586,8 +616,10 @@ extension CandidateLayout {
         // 两个翻页格靠右，外侧留 2，高至少 22，与文字行居中对齐
         let w = pager.cell * scale, h = max(22, pager.cell + 2) * scale
         let previous = CGRect(x: viewport.maxX + 2 * scale, y: viewport.midY - h / 2, width: w, height: h)
-        if previous.contains(q) { return page.number > 0 ? .previous : nil }
-        if previous.offsetBy(dx: w + pager.spacing * scale, dy: 0).contains(q) { return page.last ? nil : .next }
+        let next = previous.offsetBy(dx: w + pager.spacing * scale, dy: 0)
+        // 两格交叠时从正中间分开
+        if previous.contains(q), q.x < (previous.maxX + next.minX) / 2 { return page.number > 0 ? .previous : nil }
+        if next.contains(q) { return page.last ? nil : .next }
         return nil
     }
 

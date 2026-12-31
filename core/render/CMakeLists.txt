@@ -16,6 +16,13 @@ add_library(suzu_render_core STATIC
   src/glb_loader.cpp
   src/scene_theme.cpp
   src/scene_motion.cpp
+  src/scene_parts.cpp
+  src/scene_deform.cpp
+  src/scene_clearance.cpp
+  src/scene_parts_load.cpp
+  src/scene_states.cpp
+  src/scene_place.cpp
+  src/scene_sprite.cpp
   src/scene_tremor.cpp
   src/scene_pager.cpp
   src/scene_texture.cpp
@@ -35,6 +42,7 @@ add_library(suzu_render_core STATIC
   src/appearance/schema.cpp
   src/appearance/scene_editor.cpp
   src/appearance/scene_editor_ext.cpp
+  src/appearance/scene_editor_parts.cpp
 )
 
 target_include_directories(suzu_render_core PUBLIC
@@ -60,6 +68,7 @@ if(SUZU_RENDER_BUILD_TESTS)
     tests/render_core_tests.cpp
     tests/scene_tests.cpp
     tests/scene_motion_tests.cpp
+    tests/scene_parts_tests.cpp
     tests/scene_glow_tests.cpp
     tests/surroundings_tests.cpp
     tests/pixel_tests.cpp

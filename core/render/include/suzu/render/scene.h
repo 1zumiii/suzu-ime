@@ -109,6 +109,17 @@ enum class ShapeKind : uint8_t {
   kChamferRect = 1,
 };
 
+// 叠在形状表面的花样，不受光照，画在文字后面
+struct SceneSurfaceFx {
+  float line_spacing = 0.0f, line_width = 1.0f, line_strength = 0.0f, line_shift = 0.0f;  // 横线
+  Rgba line_color{0, 0, 0, 255};
+  float noise = 0.0f, noise_size = 1.0f;     // 雪花点：明暗幅度、每点多大
+  uint32_t noise_seed = 0;
+  float sweep = 0.0f, sweep_width = 0.3f, sweep_at = 0.5f, sweep_angle = 0.0f;  // 光带：宽和位置占形状的比例
+  Rgba sweep_color{255, 255, 255, 255};
+  bool Any() const noexcept { return (line_strength > 0.0f && line_spacing > 0.0f) || noise > 0.0f || sweep > 0.0f; }
+};
+
 struct SceneElement {
   ShapeKind shape = ShapeKind::kRoundedRect;
   RectF rect{};
@@ -125,6 +136,7 @@ struct SceneElement {
   SceneOutline outline{};
   SceneShadow shadow{};
   SceneGlass glass{};
+  SceneSurfaceFx fx{};
   float presence = 1.0f;   // [0, 1]：正在亮起或熄灭时小于 1，下面形状的描边按余下的比例透出来
 };
 
@@ -176,12 +188,45 @@ struct SceneModel {
   float x = 0.0f, y = 0.0f;          // 球心
   float radius = 0.0f;
   Vec3 rotation{};                   // 弧度，依次绕 x、y、z
+  Vec3 squash{1.0f, 1.0f, 1.0f};     // 转之前三个方向各自的倍数
+  float bend_x = 0.0f, bend_z = 0.0f;  // 底边不动，顶上往前、往右弯过去多少，弧度
+  float perspective = 0.0f;          // [0, 1]：近大远小
   float z = kModelFrontDepth;        // 小于 0 时在所有形状之后（被遮住）
   float shadow = 0.0f, lift = 0.0f;  // 同 SceneRing
   float gem = 0.0f;                  // [0, 1]：像宝石，各切面随朝向明暗分明、颜色更浓，转到合适角度时闪光
   bool lit = true;                   // 同 SurfaceMaterial
   float react = 0.0f;                // 每换选一次绕竖轴多转多少，弧度
   float bloom = 0.0f;                // 按打完光之后的亮度散出多少光，亮的切面多，暗的几乎没有
+  bool tight = false;                // 拉长过的模型不再近似球形，按顶点实际占的范围画
+  float bright = 1.0f, opacity = 1.0f;                                   // 底色与自发光的倍数、整体不透明度
+  LinearColor tint{1.0f, 1.0f, 1.0f}, glow{0.0f, 0.0f, 0.0f};            // 底色乘上 tint，再加上 glow 的自发光
+};
+
+// 贴图：几帧大小相同的小图，每格是调色板里的一种颜色，0 为透明。不受光照，按整格取色，不发虚
+struct SpriteArt {
+  int width = 0, height = 0;
+  std::vector<Rgba> palette;                 // 第 0 种不用
+  std::vector<std::vector<uint8_t>> frames;  // 按行存放
+};
+struct SceneSprite {
+  std::shared_ptr<const SpriteArt> art;
+  int frame = 0;
+  float x = 0.0f, y = 0.0f;                  // 中心
+  float half_w = 0.0f, half_h = 0.0f;        // 画多大
+  float unit = 1.0f;                         // 两头每格多大，像素
+  bool stretch_x = false, stretch_y = false, repeat = false;
+  std::array<int, 2> cut_x{}, cut_y{};       // 中段的起止，格
+  float angle = 0.0f;                        // 弧度
+  bool flip = false;                         // 左右翻过来
+  float opacity = 1.0f, bright = 1.0f, bloom = 0.0f;
+  LinearColor tint{1.0f, 1.0f, 1.0f}, glow{0.0f, 0.0f, 0.0f};
+  float z = kModelFrontDepth;                // 小于 0 时垫在候选框后面
+};
+
+// 整个画面按这么大的方格重新取色，文字除外
+struct ScenePixelate {
+  int cell = 0;      // 像素，小于 2 为不用
+  int levels = 8;    // 明暗分成几级
 };
 
 struct SceneLight {
@@ -226,6 +271,8 @@ struct Scene {
   std::vector<SceneGlow> glows;
   std::vector<SceneHalo> halos;        // 深度相同时由远及近，光环和模型也是
   std::vector<SceneRing> rings;
+  std::vector<SceneSprite> sprites;    // 深度相同时后面的盖住前面的
+  ScenePixelate pixelate{};
   LinearColor ambient{};
   float glare = 0.0f;  // 强光在镜头里的泛光
   SceneEnvironment environment{};
@@ -249,6 +296,8 @@ class SceneRenderer {
  public:
   // 输出 sRGB 预乘 PBGRA。尺寸非法时返回 false。
   bool Render(const Scene& scene, std::vector<uint8_t>& out_pbgra);
+  // 缩到 1/cell 画，不放大回来，w、h 为图的大小。每格只取一次色，没有文字
+  bool RenderSmall(const Scene& scene, int cell, int& w, int& h, std::vector<uint8_t>& out_pbgra);
   // 上一次 Render 是否重算了几何与自发光
   bool LastFrameRebaked() const noexcept { return rebaked_; }
 
@@ -302,6 +351,8 @@ class SceneRenderer {
   void Reflect(const Scene& s, Box area);
   void SaveBehindModels(const Scene& s);
   bool RepaintModels(const Scene& s);
+  bool RenderCoarse(const Scene& s, std::vector<uint8_t>& out);
+  void DrawSprites(const Scene& s, bool front, std::vector<uint8_t>& out);
   void DrawOutline(const Scene& s, int index, std::vector<uint8_t>& out);
   // 谁在前谁在后。models 从后到前；separate 标出可以单独重画的模型：在最前面，且不照亮别处
   struct Order {
@@ -384,6 +435,9 @@ class SceneRenderer {
   int samples_ = 3;                         // 网格每轴超采样数
   PixelPainter pixel_;
   PixelInk ink_;
+  std::unique_ptr<SceneRenderer> coarse_;   // 像素化时先在小画布上画
+  std::vector<uint8_t> coarse_out_;
+  bool hard_ = false;                       // 小画布上不抹边
 
  public:
   void SetInk(PixelInk ink) {

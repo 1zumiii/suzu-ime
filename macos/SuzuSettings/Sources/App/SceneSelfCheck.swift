@@ -95,6 +95,7 @@ enum SceneSelfCheck {
     }
 
     static func run(in parent: URL) throws {
+        try MainActor.assumeIsolated { try hovering() }
         let root = parent.appendingPathComponent("scenes-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -110,6 +111,8 @@ enum SceneSelfCheck {
         try blankAndMaterials(root)
         try nodes(root)
         try styles(root)
+        try partProps(root)
+        try partStates(root)
         try boards(root)
         try boardsAndTexture(root)
         try details(root)

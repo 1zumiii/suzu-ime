@@ -43,6 +43,11 @@ extension SceneSelfCheck {
         vm.select(.text)
         vm.addEffect(shadow)
         try check(vm.effectColor(shadow) == "#00000099" && vm.effectNumber(shadow, "y") == 1 && vm.effectNumber(shadow, "blur") == 2, "投影的初值")
+        vm.setEffect(shadow, "x", .number(-16))
+        vm.set(vm.param("offset_x")!, .number(-3))
+        try check(vm.effectNumber(shadow, "x") == -16 && vm.number(vm.param("offset_x")!) == -3, "往左、往上的偏移照实显示")
+        vm.setEffect(shadow, "x", .number(0))
+        vm.set(vm.param("offset_x")!, nil)
         vm.setTextFill("linear")
         try check(vm.textStops.count == 2 && vm.textStops[0].hex == "#202020" && look(.text, false)?.style.fill == 1, "渐变从原来的颜色起")
         vm.textStops = RampStop.adding(vm.textStops, at: 0.25)!.stops

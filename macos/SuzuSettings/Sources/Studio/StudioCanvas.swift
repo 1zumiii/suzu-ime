@@ -27,10 +27,12 @@ struct StudioCanvas: NSViewRepresentable {
     let selected: CanvasTarget
     let highlighted: Int
     let states: [Bool]
+    let hold: StateHold?
 
     func makeNSView(context: Context) -> StudioCanvasView {
         let v = StudioCanvasView(store: store, studio: studio, state: state)
         state.view = v
+        studio.playAction = { [weak v] in v?.play($0) }
         return v
     }
 
@@ -38,6 +40,7 @@ struct StudioCanvas: NSViewRepresentable {
         v.accent = context.environment.syzygyActive ? SyzygyTheme.accentNSColor : .controlAccentColor
         v.update(appearance: appearance, draft: draft, dark: dark, highlighted: highlighted,
                  decorations: .init(background: store.skinBackground, widget: store.skinWidget, frame: store.skinFrame))
+        v.hold(hold)
     }
 
     static func dismantleNSView(_ v: StudioCanvasView, coordinator: ()) { v.surface.clear() }
@@ -109,6 +112,22 @@ final class StudioCanvasView: NSView {
             redraw()
         }
         drawMarks()
+    }
+
+    private var held: StateHold?
+    /// 让正在编辑的部件停在某个状态，nil 即放开
+    func hold(_ next: StateHold?) {
+        guard next != held else { return }
+        held = next
+        let h = next ?? StateHold(part: .init(kind: .model, index: 0), state: -1)
+        surface.holdState(kind: h.part.kind == .model ? 0 : h.part.kind == .sprite ? 1 : 2, index: Int32(h.part.index), state: Int32(h.state))
+        redraw()
+    }
+
+    /// 试看部件的动作
+    func play(_ event: Int32) {
+        surface.playAction(event)
+        redraw()
     }
 
     /// 按当前缩放倍数出图

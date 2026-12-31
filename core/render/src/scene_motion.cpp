@@ -8,23 +8,11 @@
 
 #include "json_reader.h"
 #include "scene_internal.h"
+#include "suzu/render/scene_clearance.h"
 #include "suzu/render/pixel_rig.h"
 #include "suzu/render/scene_theme.h"
 
 namespace suzu::render {
-namespace {
-
-using json::Value;
-
-constexpr float kEps = 0.25f;
-constexpr float kPartTurn = 0.5f;  // 部件响应一次换选用时，秒
-
-bool SameRect(const RectF& a, const RectF& b) noexcept {
-  return std::fabs(a.left - b.left) <= kEps && std::fabs(a.top - b.top) <= kEps &&
-         std::fabs(a.right - b.right) <= kEps && std::fabs(a.bottom - b.bottom) <= kEps;
-}
-
-float Lerp(float a, float b, float t) noexcept { return a + (b - a) * t; }
 
 float Ease(SceneSelectFeel feel, float t) noexcept {
   t = std::clamp(t, 0.0f, 1.0f);
@@ -44,6 +32,20 @@ float Ease(SceneSelectFeel feel, float t) noexcept {
   }
   return t;
 }
+
+namespace {
+
+using json::Value;
+
+constexpr float kEps = 0.25f;
+constexpr float kPartTurn = 0.5f;  // 部件响应一次换选用时，秒
+
+bool SameRect(const RectF& a, const RectF& b) noexcept {
+  return std::fabs(a.left - b.left) <= kEps && std::fabs(a.top - b.top) <= kEps &&
+         std::fabs(a.right - b.right) <= kEps && std::fabs(a.bottom - b.bottom) <= kEps;
+}
+
+float Lerp(float a, float b, float t) noexcept { return a + (b - a) * t; }
 
 // 亮一下的包络：前 25% 快速冲峰，后 75% 柔顺回落
 float PulseEnvelope(float t) noexcept {
@@ -207,6 +209,11 @@ int FindSelectedElement(const Scene& sc, const RectF& expected) noexcept {
 }  // namespace
 
 void SceneMotionState::Reset() noexcept {
+  ResetSelect();
+  reactions.Reset();
+}
+
+void SceneMotionState::ResetSelect() noexcept {
   last_time_ = -1.0;
   content_hash_ = 0;
   has_rect_ = false;
@@ -224,7 +231,7 @@ bool SceneMotionState::Step(const DisplayList& list, const SceneTheme& theme, fl
   out = Output{};
   const SceneSelectTransition& sel = theme.transitions.select;
   if (!sel.Active()) {
-    Reset();
+    ResetSelect();
     return false;
   }
   const DrawCommand* hl = FindHighlight(list);
@@ -448,19 +455,19 @@ bool LoadSceneTransitions(const Value& root, SceneTransitions& out, std::string&
   return true;
 }
 
-bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, float dpi_scale,
+static bool BuildSelecting(const DisplayList& list, const SceneTheme& theme, float dpi_scale,
                           double elapsed_s, SceneMotionState& state, bool reduced_motion,
-                          SceneFrame& out, size_t max_pixels) {
+                          SceneFrame& out, size_t max_pixels, const SceneReactions* react) {
   const SceneSelectTransition& sel = theme.transitions.select;
   if (!sel.Active() || theme.pixel != nullptr) {
-    state.Reset();
-    return BuildScene(list, theme, dpi_scale, elapsed_s, out, max_pixels);
+    state.ResetSelect();
+    return BuildScene(list, theme, dpi_scale, elapsed_s, out, max_pixels, react);
   }
   SceneMotionState::Output m{};
   const bool moved = state.Step(list, theme, dpi_scale, elapsed_s, reduced_motion, m);
   const bool takes_text = sel.TakesText();
   if (!moved || !m.has_highlight) {
-    if (!BuildScene(list, theme, dpi_scale, elapsed_s, out, max_pixels)) return false;
+    if (!BuildScene(list, theme, dpi_scale, elapsed_s, out, max_pixels, react)) return false;
     out.settling = false;
     if (takes_text) {
       out.scene.text_slide.active = true;
@@ -484,7 +491,7 @@ bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, floa
       break;
     }
   }
-  if (!BuildScene(adjusted, theme, dpi_scale, elapsed_s, out, max_pixels)) return false;
+  if (!BuildScene(adjusted, theme, dpi_scale, elapsed_s, out, max_pixels, react)) return false;
   out.settling = m.settling;
   for (SceneModel& o : out.scene.models) o.rotation.y = std::fmod(o.rotation.y + o.react * m.turns, 6.2831853f);
 
@@ -578,6 +585,23 @@ bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, floa
         };
         ts.spots[static_cast<size_t>(ts.spot_count++)] = SceneTextSpot{r, tr.corner, tr.intensity};
       }
+    }
+  }
+  return true;
+}
+
+bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, float dpi_scale,
+                          double elapsed_s, SceneMotionState& state, bool reduced_motion,
+                          SceneFrame& out, size_t max_pixels) {
+  const float tail = theme.ReactTail();
+  const bool moving = tail > 0.0f && state.reactions.Step(list, elapsed_s, theme.transitions.speed, tail, reduced_motion, theme.HasStates() ? &theme : nullptr);
+  if (!BuildSelecting(list, theme, dpi_scale, elapsed_s, state, reduced_motion, out, max_pixels, tail > 0.0f ? &state.reactions : nullptr)) return false;
+  out.settling = out.settling || moving;
+  if (out.scene.pixel == nullptr) {  // 像素装置自己记着范围
+    if (state.clearance == nullptr) state.clearance = std::make_shared<SceneClearance>();
+    const RectF &r = state.clearance->Measure(list, theme, dpi_scale), &was = out.solid;
+    if (r.left < 0.0f || r.top < 0.0f || r.right > static_cast<float>(list.canvas_w) || r.bottom > static_cast<float>(list.canvas_h)) {
+      out.solid = was.Empty() ? r : RectF{std::min(r.left, was.left), std::min(r.top, was.top), std::max(r.right, was.right), std::max(r.bottom, was.bottom)};
     }
   }
   return true;

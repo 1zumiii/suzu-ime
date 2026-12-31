@@ -22,7 +22,7 @@ struct StudioStage: View {
             (dark ? Color(white: 0.14) : SyzygyTheme.lightPreviewWell)
             StudioCanvas(store: store, studio: studio, state: canvas, dark: dark, appearance: store.appearance,
                          draft: studio.draft, selected: studio.selected, highlighted: studio.previewHighlighted,
-                         states: [studio.itemActive, studio.pagerDisabled])
+                         states: [studio.itemActive, studio.pagerDisabled], hold: studio.stateHold)
                 .opacity(canvas.loading ? 0 : 1)
         }
         .overlay(alignment: .topLeading) {

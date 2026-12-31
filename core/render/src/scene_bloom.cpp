@@ -34,7 +34,8 @@ const std::array<float, 256>& DecodeTable() {
 }  // namespace
 
 bool SceneRenderer::StartBloom(const Scene& s) {
-  const bool any = std::any_of(s.models.begin(), s.models.end(), [](const SceneModel& m) { return m.bloom > 0.0f; }) ||
+  const bool any = std::any_of(s.sprites.begin(), s.sprites.end(), [](const SceneSprite& p) { return p.bloom > 0.0f; }) ||
+                   std::any_of(s.models.begin(), s.models.end(), [](const SceneModel& m) { return m.bloom > 0.0f; }) ||
                    std::any_of(s.rings.begin(), s.rings.end(), [](const SceneRing& r) { return r.bloom > 0.0f; }) ||
                    std::any_of(s.elements.begin(), s.elements.end(), [](const SceneElement& e) { return e.outline.bloom > 0.0f; });
   bright_w_ = any ? (s.width + kLow - 1) / kLow : 0;

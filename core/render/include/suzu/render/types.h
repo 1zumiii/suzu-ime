@@ -246,6 +246,7 @@ struct Appearance {
   bool preedit_below = false;       // 拼音行放在候选下面
   bool subpixel = false;            // 文字与格子不对齐到整像素，每格宽度按 dp 取整
   bool comment_verbatim = false;    // 注释原样作为一段文字，不拆出推理标识
+  float card_compact = 0.0f;        // [0, 1]：横排卡片右侧与序号等宽的留空去掉多少
   bool item_height_fixed = false;   // 格子高度恒为 item_height，文字更高也不撑开
   bool overflow_scroll = false;     // 横排放不下时不换行，由平台滚动显示
 };

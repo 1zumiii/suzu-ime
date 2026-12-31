@@ -21,6 +21,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
                                         const TextMeasurer& measurer,
                                         const RenderPipelineConfig* pipeline) {
   list_.Clear();
+  list_.page = snapshot.page_no, list_.vertical = ap.orientation != LayoutOrientation::kHorizontal;
   if (pipeline != nullptr) {
     list_.active_template = pipeline->render_template.kind;
     list_.materials = pipeline->materials;
@@ -168,7 +169,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     if (card_grid && ap.orientation == LayoutOrientation::kHorizontal) {
       const float lead = r.label_m.width + label_gap;
       const float trail = r.inner_w - lead - r.text_m.width;
-      r.total_w += std::max(0.0f, lead - trail);
+      r.total_w += std::max(0.0f, lead - trail) * (1.0f - ap.card_compact);
     }
     rows.push_back(std::move(r));
   }

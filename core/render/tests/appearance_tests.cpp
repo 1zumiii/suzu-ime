@@ -29,6 +29,43 @@ Value Json(const std::string& text) {
 }
 bool Has(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
 
+// 通用属性经编辑操作写出来的，引擎都要读得懂
+void TestPartProps() {
+  const std::string blank = R"({"version":1,"name":"t","materials":{"a":{"base":"#202020"}},"slots":{"panel":{"material":"a"}}})";
+  auto edit = [](const std::string& scene, const std::string& ops) {
+    Value args = Json(R"({"ops":)" + ops + "}");
+    Set(args, "scene", String(scene));
+    return Ask("scene.edit", args);
+  };
+  auto loads = [](const Value& r) {
+    suzu::render::SceneTheme theme;
+    std::string error;
+    const bool ok = suzu::render::LoadSceneTheme(StringOf(&r, "scene"), {}, theme, error);
+    if (!ok) std::cerr << error << "\n";
+    return ok;
+  };
+  Value r = edit(blank, R"([{"op":"part.add","kind":5},{"op":"part.put","part":[5,0],"path":["anchor"],"value":"item"},
+    {"op":"part.put","part":[5,0],"path":["on","select","move"],"index":1,"value":-6,"defaults":[0,0]},
+    {"op":"part.put","part":[5,0],"path":["route"],"value":{"along":"top","back":false}},
+    {"op":"part.put","part":[5,0],"path":["selected"],"value":{"scale":1.2}},
+    {"op":"part.put","part":[5,0],"path":["stretch","axis"],"value":"x"},
+    {"op":"scene.put","path":["pixelate"],"value":{"cell":2}},
+    {"op":"effect","slot":"panel","name":"scanlines","on":true},{"op":"effect","slot":"panel","name":"noise","on":true},{"op":"effect","slot":"panel","name":"sweep","on":true},
+    {"op":"slot.put","slot":"panel","path":["surface","lines","strength"],"value":0.5}])");
+  CHECK(r.Find("error") == nullptr && loads(r));
+  const std::string made = StringOf(&r, "scene");
+  CHECK(Has(made, "\"pixelate\"") && Has(Write(r), "-6") && StringOf(r.Find("view"), "needs") == kPartPropsSince);
+  CHECK(r.Find("view")->Find("parts")->array.size() == 1 && r.Find("view")->Find("layers")->array.size() == 2);
+  // 全部去掉后回到不限版本
+  r = edit(made, R"([{"op":"part.delete","part":[5,0]},{"op":"scene.put","path":["pixelate"],"value":null},{"op":"effect","slot":"panel","name":"scanlines","on":false},
+    {"op":"effect","slot":"panel","name":"noise","on":false},{"op":"effect","slot":"panel","name":"sweep","on":false}])");
+  CHECK(loads(r) && StringOf(r.Find("view"), "needs").empty() && !Has(StringOf(&r, "scene"), "surface"));
+  // 别的键不从这里改，灯光只换挂在哪
+  for (const char* bad : {R"([{"op":"scene.put","path":["materials"],"value":null}])", R"([{"op":"part.add","kind":1},{"op":"part.put","part":[1,0],"path":["route"],"value":{}}])"}) {
+    CHECK(edit(blank, bad).Find("error") != nullptr);
+  }
+}
+
 void TestFlat() {
   std::string out, error;
   CHECK(Validate("{}", out, error) && Has(out, "\"version\":2") && Has(out, "\"corner_radius\":6,") && !Has(out, "\"other_theme\""));
@@ -447,6 +484,7 @@ void TestCApi() {
 
 void RunAppearanceTests() {
   TestFlat();
+  TestPartProps();
   TestStyles();
   TestBlankScene();
   TestOutlineEdits();

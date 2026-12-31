@@ -444,7 +444,7 @@ private struct GalleryThemeCard: View {
                     if loading {
                         GallerySkeleton()
                     } else {
-                        GalleryMiniPreview(settings: item.settings, media: media, folder: item.folderURL)
+                        GalleryMiniPreview(settings: item.settings, media: media, folder: item.folderURL, playing: hovered)
                     }
                 }
                     .frame(height: GalleryMiniPreview.height)

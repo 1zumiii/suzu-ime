@@ -3,6 +3,7 @@
 #include <cmath>
 #include <memory>
 
+#include "scene_anchor.h"
 #include "scene_glow.h"
 #include "suzu/render/scene_theme.h"
 
@@ -72,9 +73,13 @@ void SceneTheme::Adjust(const SceneAdjust& a) {
     m.spin = Vec3{m.spin.x * a.speed, m.spin.y * a.speed, m.spin.z * a.speed};
     pace(m.motion.period_s);
     AdjustGlow(m.light, m.shadow, a);
+    pace(m.props.route.period_s);
   }
   for (SceneThemeRing& r : rings) r.speed *= a.speed, AdjustGlow(r.light, r.shadow, a);
   for (SceneThemeHalo& h : halos) pace(h.motion.period_s), pace(h.pulse.period_s);
+  for (SceneThemeSprite& m : sprites) for (ScenePartState& s : m.props.states) s.fps *= a.speed;
+  for (SceneThemeSprite& m : sprites) m.fps *= a.speed, pace(m.motion.period_s), pace(m.props.route.period_s);
+  for (SceneSlot* slot : {&panel, &header, &item, &selected, &base, &pager}) slot->fx.line_speed *= a.speed, slot->fx.noise_rate *= a.speed, pace(slot->fx.sweep_period);
   if (!a.recolor) return;
   auto recolor = [this](SceneSlot& slot, const Rgba& from, const Rgba& to) {
     Recolor(slot.material, from, to, user_colors ? slot.material.opacity : 1.0f, user_colors);
@@ -113,6 +118,7 @@ void SceneTheme::ApplyLayout(Appearance& ap) const noexcept {
   if (ap.line_gap >= 0.0f) least(ap.line_gap, layout.column_gap);
   else if (layout.column_gap > 0.0f) ap.line_gap = layout.column_gap;
   if (row) ap.pager_offset_x += layout.pager_shift;
+  least(ap.card_compact, layout.compact);
 }
 
 bool SceneTheme::Animated() const noexcept {
@@ -120,12 +126,34 @@ bool SceneTheme::Animated() const noexcept {
          (pixel == nullptr && transitions.select.tremor.Active() && transitions.speed > 0.0f) ||
          std::any_of(lights.begin(), lights.end(), [](const SceneThemeLight& l) { return Moving(l.motion) || Moving(l.pulse); }) ||
          std::any_of(models.begin(), models.end(), [](const SceneThemeModel& m) {
-           return m.spin.x != 0.0f || m.spin.y != 0.0f || m.spin.z != 0.0f || Moving(m.motion) || Moving(m.light.pulse);
+           return m.spin.x != 0.0f || m.spin.y != 0.0f || m.spin.z != 0.0f || Moving(m.motion) || Moving(m.light.pulse) || m.props.route.Moves() || m.props.StatesMove(1, 0.0f);
          }) ||
          std::any_of(rings.begin(), rings.end(), [](const SceneThemeRing& r) { return r.speed != 0.0f || Moving(r.light.pulse); }) ||
-         std::any_of(halos.begin(), halos.end(), [](const SceneThemeHalo& h) { return Moving(h.motion) || Moving(h.pulse); }) ||
+         std::any_of(halos.begin(), halos.end(), [](const SceneThemeHalo& h) { return Moving(h.motion) || Moving(h.pulse) || h.props.StatesMove(1, 0.0f); }) ||
+         std::any_of(sprites.begin(), sprites.end(), [](const SceneThemeSprite& m) { return (m.props.states.empty() ? m.fps > 0.0f && m.art->frames.size() > 1 : m.props.StatesMove(static_cast<int>(m.art->frames.size()), m.fps)) || Moving(m.motion) || m.props.route.Moves(); }) ||
+         (panel.enabled && panel.fx.Moves()) || (header.enabled && header.fx.Moves()) || (item.enabled && item.fx.Moves()) || (selected.enabled && selected.fx.Moves()) || (base.enabled && base.fx.Moves()) || (pager.enabled && pager.fx.Moves()) ||
          panel.outline_speed != 0.0f || header.outline_speed != 0.0f || item.outline_speed != 0.0f ||
          selected.outline_speed != 0.0f || base.outline_speed != 0.0f;
+}
+
+bool SceneTheme::HasStates() const noexcept {
+  const auto any = [](const auto& list) { return std::any_of(list.begin(), list.end(), [](const auto& m) { return !m.props.states.empty(); }); };
+  return any(models) || any(sprites) || any(halos);
+}
+
+void SceneTheme::NumberStates() noexcept {
+  int next = 0;
+  const auto add = [&](auto& list) { for (auto& m : list) m.props.machine = m.props.states.empty() ? -1 : next++; };
+  add(models), add(sprites), add(halos);
+}
+
+float SceneTheme::ReactTail() const noexcept {
+  float most = 0.0f;
+  const auto add = [&](const auto& list) {
+    for (const auto& m : list) most = std::max(most, m.props.Reacts() ? std::max(0.01f, m.props.Tail()) : 0.0f);
+  };
+  add(models), add(sprites), add(halos);
+  return most;
 }
 
 }  // namespace suzu::render

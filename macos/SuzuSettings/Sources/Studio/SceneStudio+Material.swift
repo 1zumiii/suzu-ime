@@ -247,6 +247,7 @@ extension SceneStudio {
         case rowGap = "row_gap"
         case columnGap = "column_gap"
         case pagerShift = "pager_shift"
+        case compact
     }
 
     func value(_ f: LayoutField) -> Double { scene?.layoutNumber(f.rawValue) ?? 0 }

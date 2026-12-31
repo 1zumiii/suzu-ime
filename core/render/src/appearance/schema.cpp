@@ -214,10 +214,11 @@ const std::vector<Key>& Keys() {
       for (const char* c : {"top_left", "top_right", "bottom_right", "bottom_left"}) newest(num(S, (std::string(p) + c).c_str(), -1, -1, 40));
     }
     newest(flag(S, "show_highlight", true));
+    // 两个翻页箭头看得见的边之间的距离，-1 为没设，仍按 pager_spacing
+    newest(num(S, "pager_gap", -1, -1, 40));
     // 字间距和斜体，两种状态共用
     for (const char* k : {"text", "label", "comment", "preedit", "ai_badge"}) {
-      newest(num(S, (std::string(k) + "_letter_spacing").c_str(), 0, -2, 20));
-      newest(flag(S, (std::string(k) + "_italic").c_str(), false));
+      newest(num(S, (std::string(k) + "_letter_spacing").c_str(), 0, -2, 20));      newest(flag(S, (std::string(k) + "_italic").c_str(), false));
     }
     // 文字的填充和模糊各状态自己设；描边、投影、内发光、内阴影的跟随关系与发光相同，没写颜色时整组跟随，写了颜色就整组用自己的
     for (const char* k : {"text", "highlight_text", "label", "highlight_label", "comment", "highlight_comment", "marker", "highlight_marker", "pager", "disabled_pager"}) {

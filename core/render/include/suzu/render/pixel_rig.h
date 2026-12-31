@@ -98,6 +98,7 @@ struct SceneLayout {
   float item_gap = 0.0f, item_height = 0.0f, item_padding = 0.0f;
   float row_gap = 0.0f, column_gap = 0.0f;  // 候选横排、竖排时的行距
   float pager_shift = 0.0f;
+  float compact = 0.0f;  // [0, 1]：横排卡片右侧为了让字居中多留的空去掉多少
 };
 
 struct PixelTube {

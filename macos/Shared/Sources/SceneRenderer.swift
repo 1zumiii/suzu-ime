@@ -18,6 +18,7 @@ final class SceneRenderer: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "izumiii.suzu.scene-renderer", qos: .userInteractive)
     private var canvas: OpaquePointer?   // 只在 queue 上访问
+    private var held: (kind: Int32, index: Int32, state: Int32)?   // 同上，见 hold
     private var ink: Ink?                // 同上。画布重建后要再交一次
 
     deinit { if let canvas { suzu_render_scene_canvas_destroy(canvas) } }
@@ -48,6 +49,7 @@ final class SceneRenderer: @unchecked Sendable {
             if ink != nil { giveInk() }
         }
         guard let canvas else { return nil }
+        if let held { suzu_render_scene_canvas_hold_state(canvas, held.kind, held.index, held.state) }
         suzu_render_scene_canvas_set_backdrop(canvas, backdrop ? 1 : 0)
         suzu_render_scene_canvas_set_reduced_motion(canvas, reducedMotion ? 1 : 0)
         var out = SuzuRenderSceneImage()
@@ -62,6 +64,21 @@ final class SceneRenderer: @unchecked Sendable {
                      settling: out.settling != 0,
                      solid: CGRect(x: CGFloat(out.solid.left), y: CGFloat(out.solid.top), width: CGFloat(out.solid.right - out.solid.left),
                                    height: CGFloat(out.solid.bottom - out.solid.top)))
+    }
+
+    /// 候选框收起后调用，下一次弹出时重新演“出现”
+    func restart() {
+        queue.async { [self] in if let canvas { suzu_render_scene_canvas_restart(canvas) } }
+    }
+
+    /// 编辑主题时让一个部件停在某个状态，state 为 -1 即放开。参数见 suzu_render_scene_canvas_hold_state
+    func hold(kind: Int32, index: Int32, state: Int32) {
+        queue.async { [self] in held = (kind, index, state) }
+    }
+
+    /// 试看部件的动作：0 出现，1 换选，2 翻页，3 打字
+    func play(_ event: Int32) {
+        queue.async { [self] in if let canvas { suzu_render_scene_canvas_play(canvas, event) } }
     }
 
     /// 释放几何缓存与像素缓冲

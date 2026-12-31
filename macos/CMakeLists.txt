@@ -51,6 +51,7 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/SceneThemes.swift
   Shared/Sources/SceneRenderer.swift
   Shared/Sources/CandidateLayout.swift
+  Shared/Sources/PixelText.swift
   Shared/Sources/TextStyles.swift
   Shared/Sources/CandidateSurface.swift
   Shared/Sources/CalmMotion.swift
@@ -127,6 +128,8 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/App/SceneSelfCheck+Styles.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Packages.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Rebuild.swift
+  SuzuSettings/Sources/App/SceneSelfCheck+Parts.swift
+  SuzuSettings/Sources/App/SceneSelfCheck+States.swift
   SuzuSettings/Sources/App/InspectorLayoutCheck.swift
   SuzuSettings/Sources/Bridge/SettingsBridge.swift
   SuzuSettings/Sources/Settings/SettingsStore.swift
@@ -165,11 +168,18 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/InspectorActions.swift
   SuzuSettings/Sources/Studio/MaterialRows.swift
   SuzuSettings/Sources/Studio/StudioInspector+Scene.swift
+  SuzuSettings/Sources/Studio/StudioInspector+Parts.swift
+  SuzuSettings/Sources/Studio/StudioInspector+States.swift
+  SuzuSettings/Sources/Studio/StateMachineView.swift
+  SuzuSettings/Sources/Studio/SceneStudio+States.swift
+  SuzuSettings/Sources/Studio/SceneStudio+Parts.swift
+  SuzuSettings/Sources/Studio/SpriteArt.swift
   SuzuSettings/Sources/Studio/StudioPanel.swift
   SuzuSettings/Sources/ThemeKit/ThemeWorkshop.swift
   SuzuSettings/Sources/ThemeKit/ThemePreview.swift
   SuzuSettings/Sources/ThemeKit/ThemeAnimation.swift
   SuzuSettings/Sources/ThemeKit/ThemeCommand.swift
+  SuzuSettings/Sources/ThemeKit/ThemeImport.swift
   SuzuSettings/Sources/ThemeKit/ThemeService.swift
   SuzuSettings/Sources/ThemeKit/ThemeGuide.swift
   SuzuSettings/Sources/ThemeKit/AIConnect.swift
@@ -294,6 +304,7 @@ add_custom_command(TARGET SuzuInput POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/scenes"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/scenes"
   COMMAND ${CMAKE_COMMAND} -E copy ${_scene_files} "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/scenes/"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${_shared_res}/Fonts" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/Resources/Fonts"
   COMMENT "复制图标、本地化资源与 3D 模型到应用包")
 
 add_library(suzu_remote_bridge STATIC SuzuSettings/Sources/Sync/RemoteBridge.cpp)

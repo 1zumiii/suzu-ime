@@ -78,7 +78,7 @@ final class PixelBoard {
 
 /// 把工作间里的主题画成图，和候选窗用同一套排版、文字和渲染。时间由调用方给，同样的输入每次画出来都一样
 struct ThemePreview {
-    enum View: String, CaseIterable { case sheet, still, `switch`, idle, detail }
+    enum View: String, CaseIterable { case sheet, still, `switch`, idle, states, detail }
 
     static let words = ["方寸", "绘境", "长一点的候选", "字"]
     /// 导出动画给人看时用的候选
@@ -94,6 +94,8 @@ struct ThemePreview {
     /// 有随换选转动的模型
     private let turns: Bool
     private let setter: CandidateTypesetter
+    /// 有状态机的部件和各状态的名字
+    private let machines: [(part: ScenePartID, name: String, states: [String])]
     private let pace: (Int) -> (hold: Int, rounds: Int)
 
     init(_ draft: ThemeWorkshop.Draft) throws {
@@ -103,6 +105,11 @@ struct ThemePreview {
         let bent = SceneSlot.allCases.filter { draft.scene.effects($0).contains("glass") && draft.scene.glassNumber($0, "bend") > 0 }
         bends = !bent.isEmpty
         turns = draft.scene.parts.contains { $0.kind == .model && draft.scene.number($0, "react", 0) != 0 }
+        machines = draft.scene.parts.compactMap { p in
+            let names = draft.scene.prop(p, ["states"])?.items.compactMap { $0["name"]?.string } ?? []
+            // 这里的候选框总是横排
+            return names.isEmpty || draft.scene.prop(p, ["when"])?.string == "vertical" ? nil : (p, draft.scene.prop(p, ["name"])?.string ?? p.kind.title, names)
+        }
         if bends {
             var flat = draft
             for s in bent { flat.scene.setGlass(s, "bend", 0) }
@@ -127,7 +134,7 @@ struct ThemePreview {
         func extent(_ scale: CGFloat) -> CGRect {
             let box = CGRect(origin: .zero, size: layout.size)
             let all = CGRect(x: -back.origin.x, y: -back.origin.y, width: CGFloat(back.image.width), height: CGFloat(back.image.height))
-            return box.insetBy(dx: -20 * scale, dy: -12 * scale).union(back.solid).union(all.intersection(box.insetBy(dx: -48 * scale, dy: -40 * scale)))
+            return box.insetBy(dx: -20 * scale, dy: -12 * scale).union(back.solid).union(all.intersection(box.insetBy(dx: -72 * scale, dy: -48 * scale)))
         }
     }
 
@@ -146,6 +153,14 @@ struct ThemePreview {
         private(set) var cost = 0.0, count = 0
         init(_ scene: SceneTheme) { self.scene = scene }
 
+        /// 停在一个状态上，之后画的都是它
+        func hold(_ p: ScenePartID, _ state: Int) {
+            renderer.hold(kind: p.kind == .model ? 0 : p.kind == .sprite ? 1 : 2, index: Int32(p.index), state: Int32(state))
+            let done = DispatchSemaphore(value: 0)
+            renderer.async { done.signal() }
+            done.wait()
+        }
+
         func show(_ next: CandidateLayout, at time: Double) throws -> Frame {
             let margin = Int(24 * next.scale)
             if layout?.list !== next.list {
@@ -154,6 +169,8 @@ struct ThemePreview {
                 text = ink == nil ? next.drawContent(scene: scene, margin: margin) : nil
                 layout = next
             }
+            // 先在很久以前画一次，让“出现”的动作演完
+            if count == 0 { _ = renderer.draw(next.list, scene: scene, scale: next.scale, elapsed: time - 60) }
             let begin = CACurrentMediaTime()
             guard let image = renderer.draw(next.list, scene: scene, scale: next.scale, elapsed: time) else { throw ThemeWorkshop.Failure("这一帧画不出来") }
             if count > 0 { cost += CACurrentMediaTime() - begin }     // 第一帧要准备画布，不算
@@ -206,6 +223,19 @@ struct ThemePreview {
                 let shots = try [0.0, 0.7, 1.5, 3.0].map { t in tile(try reel.show(l, at: Self.start + t), t == 0 ? "不操作时的动画：开始" : "不操作时的动画：\(t) 秒", main) }
                 rows += [Array(shots[0..<2]), Array(shots[2..<4])]
             } else { notes.append("不操作时没有动画") }
+        }
+        if view == .states {
+            if machines.isEmpty { notes.append("没有部件写了 states") }
+            let l = try layout(words, 0, scale: scale)
+            for m in machines {
+                var shots: [Tile] = []
+                for (i, name) in m.states.enumerated() {
+                    let reel = Reel(scene)
+                    reel.hold(m.part, i)
+                    shots.append(tile(try reel.show(l, at: Self.start), "\(m.name)：\(name)", main))
+                }
+                rows += stride(from: 0, to: shots.count, by: 2).map { Array(shots[$0..<min($0 + 2, shots.count)]) }
+            }
         }
         if view == .sheet {
             rows.append([tile(try still(["一", "二"], 1), "只有两个单字", main), tile(try still(["这是一个相当长的候选句子", "短"], 0), "长候选", main)])

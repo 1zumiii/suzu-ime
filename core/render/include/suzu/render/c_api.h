@@ -199,7 +199,8 @@ typedef struct SuzuRenderBuildConfig {
   float corners_pt[4];      // 底板四个角（左上、右上、右下、左下）单独的圆角，小于 0 的跟随 corner_radius_pt
   float hl_corners_pt[4];   // 选中底板的，小于 0 的跟随 hl_corner_radius_pt
   uint8_t show_highlight;   // 为 0 时不画选中底板，那条指令仍在，opacity 为 0
-  uint8_t reserved5[7];
+  uint8_t card_compact;     // 0 到 100：横排卡片右侧与序号等宽的留空去掉百分之几
+  uint8_t reserved5[6];
 } SuzuRenderBuildConfig;
 
 // v1 最小前向兼容结构体大小（截至 widget_y_pt）
@@ -315,6 +316,7 @@ typedef struct SuzuRenderSceneInfo {
   SuzuRenderRgba selected_color;
   const char* name_utf8;   // 显示名，与 scene 同寿命
   float frost;             // 大于 0 时底板想透出背后模糊过的画面，见 suzu_render_scene_canvas_set_backdrop
+  float text_grid;         // 大于 0 时平台先把每个字画成这么多格高，再按字号放大，用什么字体都一样
 } SuzuRenderSceneInfo;
 int suzu_render_scene_info(const SuzuRenderScene* scene, SuzuRenderSceneInfo* out_info);
 
@@ -347,6 +349,12 @@ void suzu_render_scene_canvas_destroy(SuzuRenderSceneCanvas* canvas);
 void suzu_render_scene_canvas_set_backdrop(SuzuRenderSceneCanvas* canvas, int ready);
 // 系统要求减少动态效果时设为 1，换选过渡直接到位。默认为 0
 void suzu_render_scene_canvas_set_reduced_motion(SuzuRenderSceneCanvas* canvas, int reduced);
+// 候选窗收起后调用：下一次弹出时部件重新演“出现”，也不从上次的选中处滑过来
+void suzu_render_scene_canvas_restart(SuzuRenderSceneCanvas* canvas);
+// 编辑主题时试看部件的动作：event 为 0 出现、1 换选、2 翻页、3 打字（只有状态机看），从下一次画起演
+void suzu_render_scene_canvas_play(SuzuRenderSceneCanvas* canvas, int event);
+// 编辑主题时让一个部件停在它的第 state 个状态，-1 为放开。part_kind 为 0 模型、1 贴图、2 光斑，part_index 是它在主题文件列表里的序号
+void suzu_render_scene_canvas_hold_state(SuzuRenderSceneCanvas* canvas, int part_kind, int part_index, int state);
 // 主题的 takes_text 不为 0 时，把整块文字交给场景，平台自己不再画。两张图都是预乘 BGRA，大小相同，四周比排版画布多 margin 像素。
 // dry 里所有候选都用没选中的颜色，wet 里都用选中的颜色，场景按液面逐像素取用。内容会复制，之后每一帧都用它；传空指针清除
 int suzu_render_scene_canvas_set_text(SuzuRenderSceneCanvas* canvas, const uint8_t* dry, const uint8_t* wet,

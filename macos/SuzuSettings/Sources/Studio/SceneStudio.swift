@@ -76,6 +76,9 @@ final class SceneStudio {
 
     /// 选了场景但文件缺失或内容有误，候选框按普通样式显示。由画布的结果得知
     var sceneFailed = false
+    @ObservationIgnored var playAction: ((Int32) -> Void)?     // 画布给的，见 StudioCanvasView.play
+
+    var heldState: StateHold?     // 见 stateHold
 
     /// 正按场景显示。此时描边和阴影由场景决定，对应的设置不显示
     var sceneActive: Bool { !sceneID.isEmpty && !sceneFailed }
@@ -526,7 +529,7 @@ final class SceneStudio {
         case .ringGlow: editParts(p, shared: false) { v > 0 ? $0.set($1, "glow", v) : $0.remove($1, "glow") }
         case .ringStart: editParts(p, shared: false) { $0.set($1, "start", v) }
         case .shadow: if model || p.kind == .ring { editParts(p, shared: false) { v > 0 ? $0.set($1, "shadow", ratio.clamped(to: 0...1)) : $0.remove($1, "shadow") } }
-        case .bloom: if model || p.kind == .ring { editParts(p, shared: false) { v > 0 ? $0.set($1, "bloom", ratio.clamped(to: 0...8)) : $0.remove($1, "bloom") } }
+        case .bloom: if model || p.kind == .ring || p.kind == .sprite { editParts(p, shared: false) { v > 0 ? $0.set($1, "bloom", ratio.clamped(to: 0...8)) : $0.remove($1, "bloom") } }
         case .ringDepth: if p.kind == .ring { editParts(p, shared: false) { v > 0 ? $0.set($1, "depth", ratio.clamped(to: 0...1)) : $0.remove($1, "depth") } }
         case .gem: if model { editParts(p, shared: false) { v > 0 ? $0.set($1, "gem", ratio.clamped(to: 0...1)) : $0.remove($1, "gem") } }
         case .react: if model { editParts(p, shared: false) { v != 0 ? $0.set($1, "react", v.clamped(to: -360...360)) : $0.remove($1, "react") } }

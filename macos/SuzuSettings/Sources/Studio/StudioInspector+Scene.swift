@@ -43,6 +43,7 @@ extension AppearanceForm {
                     layoutRow(String(localized: "横排最小行距"), .rowGap, 0...60)
                     layoutRow(String(localized: "竖排最小行距"), .columnGap, 0...60)
                     layoutRow(String(localized: "翻页箭头向外偏移"), .pagerShift, 0...40)
+                    Toggle("紧凑", isOn: Binding(get: { studio.value(.compact) > 0 }, set: { studio.set(.compact, $0 ? 1 : 0) }))
                 }
             }
             .disabled(!studio.editable)
@@ -93,15 +94,12 @@ extension AppearanceForm {
                 Toggle("显示", isOn: Binding(get: { studio.isShown(p) }, set: { studio.setShown(p, $0) }))
             }
             Section {
-                if p.kind != .model {
+                if p.kind != .model, p.kind != .sprite {
                     ColorRow(title: String(localized: "颜色"), hex: studio.partColor(p), opacity: false) { studio.setPartColor($0) }
                 }
                 partBasics(p.kind)
                 if p.kind != .light { partRow(String(localized: "Z 轴位置"), .depth, -200...200, unit: "pt") }
-                Picker("锚点", selection: Binding(get: { studio.followsSelected }, set: { studio.followsSelected = $0 })) {
-                    Text("候选框").tag(false)
-                    Text("选中项").tag(true)
-                }
+                anchorRows(p.kind)
                 LabeledContent("对齐") {
                     HStack(spacing: 6) {
                         Button("水平居中") { studio.centerPart(axis: 0) }
@@ -110,8 +108,8 @@ extension AppearanceForm {
                     .controlSize(.small)
                 }
             }
-            // 灯光和光晕只有“联动重合图层”，没有重合的就没有这一组
-            if p.kind == .model || p.kind == .ring || !studio.linkedParts.isEmpty {
+            // 灯光只有“联动重合图层”，没有重合的就没有这一组
+            if p.kind != .light || !studio.linkedParts.isEmpty {
                 Section { advanced { partDetails(p.kind) } }
             }
             addOnSection { partEffect($0, p.kind) }
@@ -136,6 +134,7 @@ extension AppearanceForm {
             scaleRows
             partRow(String(localized: "线宽"), .line, 0.25...12, step: 0.25, unit: "pt")
             partRow(String(localized: "旋转角度"), .tilt, -90...90, unit: "°")
+        case .sprite: spriteBasics
         case .halo:
             if studio.fixedSize { partRow(String(localized: "大小"), .diameter, 10...300, step: 2, unit: "pt") } else { scaleRows }
             partRow(String(localized: "不透明度"), .opacity, 0...100, unit: "%")
@@ -160,7 +159,9 @@ extension AppearanceForm {
                 Text("控制当前元素是否受场景光源影响。")
             }
             partRow(String(localized: "宝石质感"), .gem, 0...100, unit: "%")
+            modelShape
         }
+        if SceneStudio.reacts(kind) { whenRow }
         if kind == .ring {
             partRow(String(localized: "纵深"), .ringDepth, 0...100, unit: "%")
             partRow(String(localized: "前侧不透明度"), .front, 0...100, unit: "%")
@@ -205,9 +206,11 @@ extension AppearanceForm {
                 partRow(String(localized: "呼吸周期"), .partLightPulsePeriod, 0.5...20, step: 0.5, unit: "s")
                 advanced(in: id) { partRow(String(localized: "呼吸相位"), .partLightPulsePhase, -180...360, step: 5, unit: "°") }
             }
-        default: EmptyView()
+        default: partProp(id, kind)
         }
     }
+
+    var partOpacity: some View { partRow(String(localized: "不透明度"), .opacity, 0...100, unit: "%") }
 
     @ViewBuilder
     private var scaleRows: some View {

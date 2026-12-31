@@ -244,3 +244,26 @@ extension SceneSelfCheck {
         try check(vm.hasPlainEffect(.highlight, "outline"), "描边调到 0 仍留着")
     }
 }
+
+extension SceneSelfCheck {
+    /// 画廊卡片平时是静止的一帧，鼠标停上去才动、轮流换选，移开后回到原样
+    @MainActor static func hovering() throws {
+        func pump(_ seconds: Double, until done: () -> Bool = { false }) {
+            let end = Date(timeIntervalSinceNow: seconds)
+            while !done(), Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) }
+        }
+        guard !CalmMotion.holdsStill() else { return }
+        let card = CandidateThumbnail.ThumbnailView()
+        card.frame = NSRect(x: 0, y: 0, width: 300, height: 112)
+        card.update(CandidateThumbnail(settings: AppearanceSettings(), userDataDir: FileManager.default.temporaryDirectory))
+        card.play(true)
+        card.play(false)
+        pump(0.4)
+        try check(!card.isPlaying && card.highlighted == 0, "鼠标路过时不动")
+        card.play(true)
+        pump(4) { card.highlighted == 1 }
+        try check(card.isPlaying && card.highlighted == 1, "停在卡片上时轮流换选")
+        card.play(false)
+        try check(!card.isPlaying && card.highlighted == 0, "移开后回到静止")
+    }
+}

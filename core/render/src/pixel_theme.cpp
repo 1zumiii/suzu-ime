@@ -57,10 +57,10 @@ class Reader {
   }
 
   bool Layout(const Value& v, SceneLayout& l) {
-    return Keys(v, "layout", {"item_gap", "item_height", "item_padding", "row_gap", "column_gap", "pager_shift"}) &&
+    return Keys(v, "layout", {"item_gap", "item_height", "item_padding", "row_gap", "column_gap", "pager_shift", "compact"}) &&
            Num(v, "layout", "item_gap", 0, 40, l.item_gap) && Num(v, "layout", "item_height", 0, 80, l.item_height) &&
            Num(v, "layout", "item_padding", 0, 40, l.item_padding) && Num(v, "layout", "row_gap", 0, 60, l.row_gap) &&
-           Num(v, "layout", "column_gap", 0, 60, l.column_gap) && Num(v, "layout", "pager_shift", 0, 40, l.pager_shift);
+           Num(v, "layout", "column_gap", 0, 60, l.column_gap) && Num(v, "layout", "pager_shift", 0, 40, l.pager_shift) && Num(v, "layout", "compact", 0, 1, l.compact);
   }
 
  private:

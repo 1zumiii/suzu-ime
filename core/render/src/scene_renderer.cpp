@@ -9,6 +9,7 @@
 #include "scene_environment.h"
 #include "scene_glow.h"
 #include "scene_internal.h"
+#include "scene_surface.h"
 #include "scene_texture.h"
 
 namespace suzu::render {
@@ -281,21 +282,19 @@ void SceneRenderer::RasterModel(const Scene& s, int index) {
   if (model.mesh == nullptr || !(model.radius > 0.0f)) return;
   const Mesh& mesh = *model.mesh;
   const int samples = samples_;
-  const int x0 = std::max(0, static_cast<int>(std::floor(model.x - model.radius)));
-  const int y0 = std::max(0, static_cast<int>(std::floor(model.y - model.radius)));
-  const int x1 = std::min(s.width, static_cast<int>(std::ceil(model.x + model.radius)));
-  const int y1 = std::min(s.height, static_cast<int>(std::ceil(model.y + model.radius)));
-  if (x1 <= x0 || y1 <= y0) return;
-
-  auto cs = [](float a) { return Vec3{std::cos(a), std::sin(a), 0.0f}; };
-  const Vec3 rx = cs(model.rotation.x), ry = cs(model.rotation.y), rz = cs(model.rotation.z);
-  std::vector<Vec3> pos(mesh.positions.size()), nrm(mesh.normals.size());
-  for (size_t i = 0; i < pos.size(); ++i) {
-    const Vec3 v = Rotate(mesh.positions[i], rx, ry, rz);
-    pos[i] = Vec3{(model.x + v.x * model.radius - x0) * samples,
-                  (model.y - v.y * model.radius - y0) * samples, v.z};
+  std::vector<Vec3> pos, nrm;
+  PoseVertices(mesh, model, pos, nrm);
+  float ex = 1.0f, ey = 1.0f;  // 离中心最远到哪，按半径算
+  if (model.tight) {
+    ex = ey = 0.0f;
+    for (const Vec3& v : pos) ex = std::max(ex, std::fabs(v.x)), ey = std::max(ey, std::fabs(v.y));
   }
-  for (size_t i = 0; i < nrm.size(); ++i) nrm[i] = Rotate(mesh.normals[i], rx, ry, rz);
+  const int x0 = std::max(0, static_cast<int>(std::floor(model.x - model.radius * ex)));
+  const int y0 = std::max(0, static_cast<int>(std::floor(model.y - model.radius * ey)));
+  const int x1 = std::min(s.width, static_cast<int>(std::ceil(model.x + model.radius * ex)));
+  const int y1 = std::min(s.height, static_cast<int>(std::ceil(model.y + model.radius * ey)));
+  if (x1 <= x0 || y1 <= y0) return;
+  for (Vec3& v : pos) v = Vec3{(model.x + v.x * model.radius - x0) * samples, (model.y - v.y * model.radius - y0) * samples, v.z};
 
   struct Sample {
     float z = -1e9f, nx = 0.0f, ny = 0.0f;
@@ -303,6 +302,7 @@ void SceneRenderer::RasterModel(const Scene& s, int index) {
   };
   const int tw = (x1 - x0) * samples, th = (y1 - y0) * samples;
   std::vector<Sample> tile(static_cast<size_t>(tw) * th);
+  std::vector<char> hit(static_cast<size_t>(x1 - x0) * (y1 - y0), 0);  // 中间空着的框，大半像素什么也没有
   for (size_t pi = 0; pi < mesh.parts.size(); ++pi) {
     const Mesh::Part& part = mesh.parts[pi];
     for (uint32_t i = part.first_index; i + 2 < part.first_index + part.index_count; i += 3) {
@@ -352,20 +352,20 @@ void SceneRenderer::RasterModel(const Scene& s, int index) {
           const float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
           if (!(len > 1e-12f)) continue;
           const float inv = (n.z < 0.0f ? -1.0f : 1.0f) / len;  // 双面：法线总朝向观察者
+          hit[static_cast<size_t>(y / samples) * (x1 - x0) + static_cast<size_t>(x / samples)] = 1;
           t = Sample{z, n.x * inv, -n.y * inv, static_cast<int>(pi)};
         }
       }
     }
   }
 
-  const bool glows = std::any_of(mesh.parts.begin(), mesh.parts.end(),
-                                 [](const Mesh::Part& p) { return Luma(p.material.emission) > 0.0f; });
-  Emitter* light = glows ? &AddEmitter(std::max(2.0f, model.radius), x0, y0, x1, y1) : nullptr;
+  Emitter* light = Glows(model) ? &AddEmitter(std::max(2.0f, model.radius), x0, y0, x1, y1) : nullptr;
   const int top = model.z < 0.0f ? -1 : static_cast<int>(s.elements.size());
   ModelCover& covered = model_cover_[static_cast<size_t>(index)];
   covered = ModelCover{Box{x0, y0, x1, y1}, std::vector<float>(static_cast<size_t>(x1 - x0) * (y1 - y0), 0.0f)};
   for (int y = y0; y < y1; ++y) {
     for (int x = x0; x < x1; ++x) {
+      if (hit[static_cast<size_t>(y - y0) * (x1 - x0) + (x - x0)] == 0) continue;
       LinearColor base{}, glow{};
       float nx = 0.0f, ny = 0.0f, rough = 0.0f, metal = 0.0f, k = 0.0f;
       int hits = 0;
@@ -375,8 +375,10 @@ void SceneRenderer::RasterModel(const Scene& s, int index) {
                                  (x - x0) * samples + sx];
           if (t.part < 0) continue;
           const SurfaceMaterial& m = mesh.parts[static_cast<size_t>(t.part)].material;
-          AddScaled(base, model.gem > 0.0f ? Facet(m.base, model.gem, t.nx, t.ny) : m.base, m.opacity);
-          AddScaled(glow, m.emission, m.opacity);
+          const float lit = m.opacity * model.bright;
+          AddScaled(base, model.gem > 0.0f ? Facet(m.base, model.gem, t.nx, t.ny) : m.base, lit);
+          AddScaled(glow, m.emission, lit);
+          AddScaled(glow, model.glow, m.opacity);
           nx += t.nx * m.opacity;
           ny += t.ny * m.opacity;
           rough += m.roughness * m.opacity;
@@ -387,11 +389,11 @@ void SceneRenderer::RasterModel(const Scene& s, int index) {
       }
       if (k <= 0.0f) continue;
       const float inv = 1.0f / k;
-      const float cover = k / static_cast<float>(samples * samples);
+      const float cover = k * model.opacity / static_cast<float>(samples * samples);
       covered.k[static_cast<size_t>(y - y0) * (x1 - x0) + (x - x0)] = cover;
-      Cover(x, y, cover, LinearColor{base.r * inv, base.g * inv, base.b * inv}, nx * inv, ny * inv,
+      Cover(x, y, cover, LinearColor{base.r * inv * model.tint.r, base.g * inv * model.tint.g, base.b * inv * model.tint.b}, nx * inv, ny * inv,
             Finish{rough * inv, metal * inv, kGlaze + kGemMirror * model.gem, model.lit}, top, hits * 2 > samples * samples);
-      if (light != nullptr) AddScaled(light->At(x, y), glow, 1.0f / static_cast<float>(samples * samples));
+      if (light != nullptr) AddScaled(light->At(x, y), glow, model.opacity / static_cast<float>(samples * samples));
     }
   }
 }
@@ -653,12 +655,14 @@ void SceneRenderer::Resolve(const Scene& s, Box area) {
 
 bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
   if (s.width <= 0 || s.height <= 0 || s.width > kMaxSide || s.height > kMaxSide) return false;
+  if (s.pixelate.cell > 1) return RenderCoarse(s, out);
   float model_pixels = 0.0f;
   for (const SceneModel& m : s.models) {
     // 层层叠叠的模型同一处要涂很多遍，按面积算；球的面积正好对应 4
     model_pixels += std::max(4.0f, m.mesh ? m.mesh->surface / 3.1415927f : 0.0f) * m.radius * m.radius;
   }
   samples_ = model_pixels <= kFineModelPixels ? kModelSamples : model_pixels <= kFairModelPixels ? 2 : 1;
+  if (hard_) samples_ = 1;
   Order order = Sort(s);
   const bool same = valid_ && order == order_ && s.width == baked_.width && s.height == baked_.height &&
                     s.glare == baked_.glare && s.contact == baked_.contact && s.bloom_unit == baked_.bloom_unit &&
@@ -691,6 +695,7 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
   CastSoftShadows(s);
   const bool blooms = StartBloom(s);
   std::vector<float> bloom_row(blooms ? stride : 0);
+  const float dither = hard_ ? 0.0f : 0.5f;  // 之后还要分级，抖动会在交界处留下碎点
   NearLight near(s, soft_shadow_);
   for (int y = 0; y < s.height; ++y) {
     const size_t row = static_cast<size_t>(y) * stride;
@@ -756,7 +761,7 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
         const F4 d = Min(F4::Load(&drop[static_cast<size_t>(x)]), 1.0f);
         if (!AnyGt(d, 0.0f)) continue;
         int32_t a[4];
-        const F4 bias = F4::Load(&dither_row[(x + 12) & (kNoiseSide - 1)]) * 0.5f + 0.5f;
+        const F4 bias = F4::Load(&dither_row[(x + 12) & (kNoiseSide - 1)]) * dither + 0.5f;
         SelectGt(d, 0.9995f, 255.0f, SelectGt(d, 0.0f, d * 255.0f + bias, 0.0f)).StoreInt(a);
         for (int i = 0; i < std::min(4, s.width - x); ++i) {
           out[(static_cast<size_t>(y) * s.width + x + i) * 4 + 3] = static_cast<uint8_t>(a[i]);
@@ -801,7 +806,7 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
         for (int i = 0; i < std::min(4, s.width - x); ++i) AddBrightModel(x + i, y, LinearColor{lr[i], lg[i], lb[i]}, bloom_row[static_cast<size_t>(x + i)]);
       }
       const float* noise = &dither_row[(x + 12) & (kNoiseSide - 1)];
-      const F4 bias = F4::Load(noise) * 0.5f + 0.5f;
+      const F4 bias = F4::Load(noise) * dither + 0.5f;
       F4 shade = Min(F4::Load(&drop[static_cast<size_t>(x)]), 1.0f);
       if (s.see_through > 0.0f) shade = shade * Max(F4(1.0f) - alpha * (1.0f / std::max(0.05f, 1.0f - s.see_through)), 0.0f);
       const F4 cover = alpha + shade * (F4(1.0f) - alpha);
@@ -848,7 +853,10 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
 
   for (size_t i = 0; i < s.elements.size(); ++i) DrawShadow(s, static_cast<int>(i), out);
   for (size_t i = 0; i < s.elements.size(); ++i) DrawOutline(s, static_cast<int>(i), out);
+  DrawSurfaceFx(s, out);
   DrawOverlays(s, glow, out);
+  DrawSprites(s, false, out);
+  DrawSprites(s, true, out);
   if (blooms) AddBloom(s, out);
   if (s.pixel != nullptr) pixel_.Draw(*s.pixel, s.width, s.height, out);
   else if (s.text_slide.active && !ink_.dry.empty()) CompositeSlideText(s.text_slide, ink_, s.width, s.height, out);

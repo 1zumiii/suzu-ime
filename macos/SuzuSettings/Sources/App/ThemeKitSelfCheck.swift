@@ -56,6 +56,7 @@ enum ThemeKitSelfCheck {
         let shown = try call("show", theme).text
         try check(!own.failed && ["highlightLabelColorHex", "highlightLabelGlowStrength：0", "pagerGlowColorHex"].allSatisfy(shown.contains), "每种文字都能单独设")
         try check(!call("edit", ["theme": name, "ops": .array([SceneJSON.parse("{\"op\":\"effect\",\"slot\":\"panel\",\"name\":\"texture\",\"on\":true}")!])]).failed, "加效果")
+        try imports(data, call)
         // 先改文字颜色、再写底板颜色，底板要跟着换，改过的文字颜色留着
         let dark = SceneJSON.parse("{\"op\":\"material.color\",\"slot\":\"panel\",\"color\":\"#101418\"}")!
         _ = try call("set", ["theme": .string("自检"), "values": .fields(["textColorHex": .string("#C0D0E0")])])
@@ -128,6 +129,31 @@ enum ThemeKitSelfCheck {
     }
 
     /// 设置程序开着时，外面存进来的主题要自己出现，更新和删除也一样
+    /// 导入图片、模型，给状态换画面
+    private static func imports(_ data: URL, _ call: (String, KeyValuePairs<String, SceneJSON>) throws -> (text: String, failed: Bool, image: Data?)) throws {
+        func check(_ ok: Bool, _ what: String) throws { if !ok { throw Failure(errorDescription: "主题工具：\(what)") } }
+        let name = SceneJSON.string("导入"), png = data.appendingPathComponent("方块.png")
+        let ctx = CGContext(data: nil, width: 6, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 6, height: 4))
+        try NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!.write(to: png)
+        let file = SceneJSON.string(png.path)
+        _ = try call("new", ["theme": name])
+        let first = try call("import", ["theme": name, "file": file])
+        try check(!first.failed && first.text.contains("[5, 0]") && call("show", ["theme": name]).text.contains("方块"), "导入贴图：\(first.text)")
+        let table = SceneJSON.parse(#"[{"op":"part.put","part":[5,0],"path":["states"],"value":[{"name":"待机"},{"name":"跳跃"}]}]"#)!
+        try check(!call("edit", ["theme": name, "ops": table]).failed, "写状态")
+        try check(call("import", ["theme": name, "file": file, "part": .string("0")]).failed, "有状态机时要说明换哪个状态")
+        let given = try call("import", ["theme": name, "file": file, "part": .string("0"), "state": .string("跳跃")])
+        let draft = try ThemeWorkshop(userDataDir: data).open("导入"), p = ScenePartID(kind: .sprite, index: 0)
+        try check(!given.failed && draft.scene.prop(p, ["states", "1", "frames"])?.items.compactMap(\.double) == [1] && draft.scene.prop(p, ["states", "0", "frames"])?.items.compactMap(\.double) == [0], "给状态换画面：\(given.text)")
+        try check(call("import", ["theme": name, "file": file, "part": .string("0"), "state": .string("没有")]).failed, "没有的状态要拒绝")
+        try check(call("import", ["theme": name, "file": .string("/没有/这个.png")]).failed, "没有的文件要拒绝")
+        guard let glb = SceneFiles.find("crystal.glb", in: [SceneFiles.bundled].compactMap { $0 }) else { throw Failure(errorDescription: "没有自带的模型") }
+        let model = try call("import", ["theme": name, "file": .string(glb.path), "name": .string("晶体")])
+        try check(!model.failed && model.text.contains("[2, 0]"), "导入模型：\(model.text)")
+    }
+
     @MainActor private static func appears(_ data: URL, _ shop: ThemeWorkshop) throws {
         let library = ThemeLibraryStore(userDataDir: data)
         library.watchFolder()

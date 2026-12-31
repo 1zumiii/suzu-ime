@@ -1,12 +1,12 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 画布下面的面板：图层、资源库、动画
+/// 画布下面的面板：图层、资源库、动画、状态机
 struct StudioPanel: View {
     enum Tab: String, CaseIterable {
-        case structure, library, motion
+        case structure, library, motion, states
         var title: LocalizedStringKey {
-            switch self { case .structure: "图层"; case .library: "资源库"; case .motion: "动画" }
+            switch self { case .structure: "图层"; case .library: "资源库"; case .motion: "动画"; case .states: "状态机" }
         }
     }
 
@@ -45,6 +45,9 @@ struct StudioPanel: View {
                 if tab == .motion {
                     MotionView(store: store, studio: studio)
                 }
+                if tab == .states {
+                    StateMachineView(studio: studio)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -62,6 +65,10 @@ private struct AddMenu: View {
             Button("灯光") { studio.addPart(.light) }
             Button("光环") { studio.addPart(.ring) }
             Button("光晕") { studio.addPart(.halo) }
+            Menu("贴图") {
+                Button("像素星星") { studio.addPart(.sprite) }
+                Button("导入图片…") { AppearanceForm.pickSprite(studio, replacing: false) }
+            }
             Menu("3D 模型") {
                 Button("金色晶体") { studio.addModel(file: "crystal.glb", name: String(localized: "金色晶体")) }
                 Button("紫色宝石") { studio.addModel(file: "faceted_gem.glb", name: String(localized: "紫色宝石")) }
