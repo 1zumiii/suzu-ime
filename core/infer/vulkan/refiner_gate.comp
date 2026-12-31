@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "refiner.glsl"
+// 前馈层中间的门控并量化。一个工作组一行，一个调用一块
+
+layout(push_constant, scalar) uniform Push {
+    Floats src;           // [行][2 × kFfn]
+    Uints dst_q;
+    Floats dst_d;
+} p;
+
+void main() {
+    const uint lane = gl_LocalInvocationID.x, row = gl_WorkGroupID.x, at = row * 2 * kFfn + lane * 32;
+    float v[32];
+    float m = 0;
+    for (uint i = 0; i < 32; i++) {
+        v[i] = silu(p.src.v[at + i]) * p.src.v[at + kFfn + i];
+        m = max(m, abs(v[i]));
+    }
+    const uint block = row * 64 + lane;
+    p.dst_d.v[block] = block_scale(m);
+    const float id = m != 0 ? div(127.0, m) : 0.0;
+    for (uint i = 0; i < 8; i++) p.dst_q.v[block * 8 + i] = pack4(vec4(v[4 * i], v[4 * i + 1], v[4 * i + 2], v[4 * i + 3]), id);
+}

@@ -30,6 +30,11 @@ constexpr int kVocab = 8192;
 constexpr int kProjRows = 3072;
 constexpr int kGateUpRows = 4096;
 
+constexpr int kHist = 3;        // 折叠之后还要留的格数
+constexpr int kTail = 64;       // 还没折叠的格数上限
+constexpr int kPersist = kHist + kTail;
+constexpr int kBatch = 96;      // 一次最多算的行数
+
 constexpr size_t kAlign = 64;
 constexpr size_t align_up(size_t n) { return (n + kAlign - 1) & ~(kAlign - 1); }
 

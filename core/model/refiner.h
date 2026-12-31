@@ -39,9 +39,10 @@ public:
 
     // flag 变为 true 时尽快停下并让 score 返回 false；beats 在计算推进时累加，供卡死检测
     virtual void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) = 0;
+    virtual std::string gpu_note() const { return {}; }   // 见 infer::Session
 };
 
-// 读权重文件。失败返回空，err 写明原因
-std::unique_ptr<Refiner> load_refiner(const std::string & path, int n_threads, std::string * err);
+// 读权重文件。gpu：有显卡且实测更快时改用显卡（SUZU_VULKAN 构建），结果逐位相同。失败返回空，err 写明原因
+std::unique_ptr<Refiner> load_refiner(const std::string & path, int n_threads, bool gpu, std::string * err);
 
 }  // namespace suzu

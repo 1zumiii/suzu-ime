@@ -35,7 +35,7 @@ void refine_merge(const std::vector<size_t> & picked, const std::vector<double> 
 
 class RefineStage {
 public:
-    using Loader = std::function<std::unique_ptr<Refiner>(const std::string & path, int n_threads, std::string * err)>;
+    using Loader = std::function<std::unique_ptr<Refiner>(const std::string & path, int n_threads, bool gpu, std::string * err)>;
 
     RefineStage(std::unique_ptr<Refiner> r, const RefineOptions & opt) : r_(std::move(r)), track_(*r_), opt_(opt) {}
 
@@ -48,6 +48,7 @@ public:
                 std::vector<double> * scores);
     void forget() { track_.forget(); }
     void set_abort(const std::atomic<bool> * flag, std::atomic<uint64_t> * beats) { r_->set_abort(flag, beats); }
+    std::string gpu_note() const { return r_->gpu_note(); }
     const MemoTrack::Counts & counts() const { return track_.counts(); }
 
 private:

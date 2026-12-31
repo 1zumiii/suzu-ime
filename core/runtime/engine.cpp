@@ -1498,6 +1498,13 @@ void Engine::worker_main() {
                     if (!gpu_note_.empty()) log_event("hw accel: %s", gpu_note_.c_str());
                 }
             }
+            if (refine_) {
+                std::string note = refine_->gpu_note();
+                if (note != refine_gpu_note_) {
+                    refine_gpu_note_ = std::move(note);
+                    if (!refine_gpu_note_.empty()) log_event("hw accel: refiner %s", refine_gpu_note_.c_str());
+                }
+            }
             lk.lock();
             running_async_.reset();
             running_since_ms_ = 0;

@@ -16,6 +16,16 @@
 #include "model/refiner_ops.h"
 #include "model/refiner_ops_x86.h"
 #include "model/refiner_weights.h"
+#ifdef SUZU_VULKAN
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+
+#include "infer/vulkan/vulkan.h"
+#include "model/refiner_vulkan.h"
+#endif
 
 namespace suzu {
 namespace {
@@ -23,12 +33,8 @@ namespace {
 using Floats = std::vector<float>;
 using namespace refiner_detail;
 
-constexpr int kHist = 3;
-constexpr int kTail = 64;
 constexpr int kKeep = 32;
 constexpr int kChunk = 32;
-constexpr int kBatch = 96;
-constexpr int kPersist = kHist + kTail;
 constexpr int kSlots = kHist + kTail + kBatch;
 constexpr float kEps = 1e-6f;
 
@@ -47,52 +53,37 @@ struct RefinerSnapshot final : Refiner::Snapshot {
 template<class Ops>
 class RefinerImpl final : public Refiner {
 public:
-    explicit RefinerImpl(int n_threads)
+    // w 非空时与别的实例共用权重，不必 init
+    explicit RefinerImpl(int n_threads, std::shared_ptr<RefinerWeights> w = {})
         : k_(nn::best_kernels()),
           threads_(std::max(1, n_threads)),
-          pool_(threads_, 0) {}
+          pool_(threads_, 0),
+          w_(std::move(w)) {
+        if (w_) allocate();
+    }
+#ifdef SUZU_VULKAN
+    ~RefinerImpl() override {
+        gpu_cancel_ = true;
+        if (gpu_thread_.joinable()) gpu_thread_.join();
+        for (auto * g : {&gpu_, &gpu_ready_, &gpu_parked_, &gpu_dead_}) nn::release_in_background(std::move(*g), nullptr);
+    }
+#endif
 
     bool init(const std::string & path, std::string * err) {
-        if (!w_.template load<Ops>(path, k_, pool_, threads_, err)) return false;
-
-        const size_t b = kBatch;
-        x_.resize(b * kDim);
-        h_.resize(b * kDim);
-        pr_.resize(b * kProjRows);
-        att_.resize(b * kDim);
-        y_.resize(b * kDim);
-        gu_.resize(b * kGateUpRows);
-        mid_.resize(b * kFfn);
-        q_.resize(b * kFfn);
-        qd_.resize(b * (kFfn / nn::kBlock));
-        lb_.resize(b * (2 * kHeads));
-        qq_.resize(b * kDim);
-        tmp_k_.resize(b * kDim);
-        tmp_r_.resize(b * kDim);
-        tmp_decay_.resize(b * kHeads);
-
-        k_mem_.resize(static_cast<size_t>(kLayers) * kPersist * kDim);
-        r_mem_.resize(static_cast<size_t>(kLayers) * kPersist * kDim);
-        pre_mem_.resize(static_cast<size_t>(kLayers) * kPersist * 3 * kDim);
-        decay_mem_.resize(static_cast<size_t>(kLayers) * kPersist * kHeads);
-        hidden_.resize(static_cast<size_t>(kSlots) * kDim);
-        S_.assign(static_cast<size_t>(kLayers) * kHeads * kHead * kHead, 0.0f);
-        par_.resize(kSlots);
-        row_.resize(kSlots);
-        child_.reserve(kBatch);
-        edges_.reserve(kBatch * 2);
-        need_.reserve(kBatch);
-        ids_.reserve(kBatch);
+        w_ = std::make_shared<RefinerWeights>();
+        if (!w_->template load<Ops>(path, k_, pool_, threads_, err)) return false;
+        allocate();
         return true;
     }
 
-    int id(std::string_view ch) const override { return w_.vocab.lookup(ch); }
+    int id(std::string_view ch) const override { return w_->vocab.lookup(ch); }
 
     void clear() override {
         hist_ = 0;
         tail_ = 0;
         total_ = 0;
         zero_ = true;
+        lost_ = false;
         std::fill(S_.begin(), S_.end(), 0.0f);
     }
 
@@ -109,6 +100,10 @@ public:
     bool score(const std::vector<int> & ids, const std::vector<std::vector<int>> & words,
                std::vector<double> * scores) override {
         if (is_aborted()) return false;
+#ifdef SUZU_VULKAN
+        choose_device();
+#endif
+        if (lost_) return false;
         for (int tok : ids) {
             if (tok < 0 || tok >= kVocab) return false;
         }
@@ -142,6 +137,10 @@ public:
 
     std::unique_ptr<Snapshot> save() override {
         fold(tail_);
+#ifdef SUZU_VULKAN
+        if (gpu_ && !pull_memory(kHist)) lose_gpu();
+#endif
+        if (lost_) return nullptr;
         auto s = std::make_unique<RefinerSnapshot>();
         s->owner = this;
         s->S = S_;
@@ -183,6 +182,13 @@ public:
         }
         std::memcpy(&hidden_[static_cast<size_t>(kHist - 1) * kDim], s->hidden.data(),
                     static_cast<size_t>(kDim) * sizeof(float));
+        lost_ = false;
+#ifdef SUZU_VULKAN
+        if (gpu_ && !gpu_->upload(memory(), kHist)) {
+            lose_gpu();
+            return false;
+        }
+#endif
         return true;
     }
 
@@ -191,7 +197,84 @@ public:
         beats_ = beats;
     }
 
+#ifdef SUZU_VULKAN
+    enum class GpuTest { None, Force, Swap, Fail };   // 测试用，含义见 infer/native/engine.cpp 的 SUZU_GPU
+
+    std::string gpu_note() const override { return gpu_note_; }
+
+    // index 小于 0：先用 CPU，后台准备显卡，实测更快才切换；之后显卡变慢就回到 CPU，过会儿再试
+    bool start_gpu(int index, GpuTest test, std::string * err) {
+        gpu_test_ = test;
+        if (index >= 0) {
+            gpu_ = new_refiner_gpu(*w_, k_.lanes, index, err);
+            if (gpu_) gpu_note_ = "on: " + gpu_->device();
+            return gpu_ != nullptr;
+        }
+        if (test == GpuTest::None) {      // 趁还没有交出去，测好 CPU 上两种批大小各要多久，其余按直线估
+            cpu_small_ms_ = typical_ms(2, 15);
+            cpu_large_ms_ = typical_ms(kProbeLarge / kProbeSmall + 1, 5);
+            clear();
+        }
+        gpu_note_ = "preparing";
+        gpu_thread_ = std::thread([this] {
+            std::string why;
+            auto gpu = new_refiner_gpu(*w_, k_.lanes, -1, &why);
+            if (!gpu) {
+                gpu_ready_note_ = "off: " + why;
+            } else if (gpu_test_ != GpuTest::None) {
+                gpu_ready_note_ = "on: " + gpu->device();
+                gpu_ready_ = std::move(gpu);
+            } else {
+                const double g = probe_gpu(&gpu);
+                if (g <= 0 || cpu_small_ms_ <= 0) {
+                    gpu_ready_note_ = "off: decode failed, " + gpu->device();
+                } else if (g < cpu_small_ms_ * kGpuGain) {
+                    gpu_ready_note_ = gpu_text("on: ", *gpu, g, cpu_small_ms_);
+                    gpu_ready_ = std::move(gpu);
+                } else {
+                    gpu_ready_note_ = gpu_text("off: slower than cpu, ", *gpu, g, cpu_small_ms_);
+                    if (gpu->discrete()) gpu_parked_ = std::move(gpu);   // 独显可能只是正忙，过会儿再试；核显就是慢，不留
+                }
+            }
+            nn::release_in_background(std::move(gpu), nullptr);
+            gpu_done_.store(true, std::memory_order_release);
+        });
+        return true;
+    }
+#endif
+
 private:
+    void allocate() {
+        const size_t b = kBatch;
+        x_.resize(b * kDim);
+        h_.resize(b * kDim);
+        pr_.resize(b * kProjRows);
+        att_.resize(b * kDim);
+        y_.resize(b * kDim);
+        gu_.resize(b * kGateUpRows);
+        mid_.resize(b * kFfn);
+        q_.resize(b * kFfn);
+        qd_.resize(b * (kFfn / nn::kBlock));
+        lb_.resize(b * (2 * kHeads));
+        qq_.resize(b * kDim);
+        tmp_k_.resize(b * kDim);
+        tmp_r_.resize(b * kDim);
+        tmp_decay_.resize(b * kHeads);
+
+        k_mem_.resize(static_cast<size_t>(kLayers) * kPersist * kDim);
+        r_mem_.resize(static_cast<size_t>(kLayers) * kPersist * kDim);
+        pre_mem_.resize(static_cast<size_t>(kLayers) * kPersist * 3 * kDim);
+        decay_mem_.resize(static_cast<size_t>(kLayers) * kPersist * kHeads);
+        hidden_.resize(static_cast<size_t>(kSlots) * kDim);
+        S_.assign(static_cast<size_t>(kLayers) * kHeads * kHead * kHead, 0.0f);
+        par_.resize(kSlots);
+        row_.resize(kSlots);
+        child_.reserve(kBatch);
+        edges_.reserve(kBatch * 2);
+        need_.reserve(kBatch);
+        ids_.reserve(kBatch);
+    }
+
     struct Edge { int word, slot, token; };
     struct ChildEntry { uint64_t key; int slot; };
     enum class Step : uint8_t { kProj, kPre, kAtt, kOut, kGateUp, kDown, kHidden, kHeadMul, kLse };
@@ -247,7 +330,17 @@ private:
     }
 
     void fold(int n) {
-        if (n <= 0) return;
+        if (n <= 0 || lost_) return;
+#ifdef SUZU_VULKAN
+        if (gpu_) {
+            tick_beat();
+            if (!gpu_->fold(n, hist_, zero_, beats_)) return lose_gpu();
+            hist_ = std::min(kHist, hist_ + n);
+            tail_ -= n;
+            zero_ = false;
+            return;
+        }
+#endif
         struct FoldJob final : nn::Job {
             RefinerImpl & s;
             int n;
@@ -313,6 +406,7 @@ private:
         if (tail_ + c > kTail) {
             if (is_aborted()) return false;
             fold(tail_ - kKeep);
+            if (lost_) return false;
         }
         start_ = kHist + tail_;
         ctx_n_ = c;
@@ -349,13 +443,20 @@ private:
                 need_.push_back(e.slot);
             }
         }
-        const size_t need_logits = need_.size() * static_cast<size_t>(kVocab);
-        if (need_logits > logits_.size()) logits_.resize(need_logits);
         peaks_.resize(need_.size());
         lses_.resize(need_.size());
+#ifdef SUZU_VULKAN
+        if (gpu_) {
+            if (!step_gpu()) return false;
+            finish(c, out, gpu_->logits());
+            return true;
+        }
+#endif
+        const size_t need_logits = need_.size() * static_cast<size_t>(kVocab);
+        if (need_logits > logits_.size()) logits_.resize(need_logits);
 
         for (int i = 0; i < n_; ++i) {
-            const nn::Q8Block * emb_row = w_.emb_raw + static_cast<size_t>(ids_[i]) * (kDim / nn::kBlock);
+            const nn::Q8Block * emb_row = w_->emb_raw + static_cast<size_t>(ids_[i]) * (kDim / nn::kBlock);
             k_.embed(emb_row, kZero768, kDim, &x_[static_cast<size_t>(i) * kDim]);
         }
 
@@ -364,17 +465,184 @@ private:
             if (!job.go()) return false;
         }
 
+        finish(c, out, logits_.data());
+        return true;
+    }
+
+    void finish(int c, std::vector<double> * out, const float * logits) {
         tail_ += c;
         total_ += c;
         if (out) {
             for (const auto & e : edges_) {
                 const int r = row_[e.slot];
-                (*out)[e.word] += static_cast<double>(logits_[static_cast<size_t>(r) * kVocab + e.token])
+                (*out)[e.word] += static_cast<double>(logits[static_cast<size_t>(r) * kVocab + e.token])
                                 - static_cast<double>(peaks_[r]) - lses_[r];
             }
         }
+    }
+
+#ifdef SUZU_VULKAN
+    static constexpr int kProbeSmall = 8, kProbeLarge = 32, kWatch = 12;
+    static constexpr double kGpuGain = 0.9, kGpuReturn = 0.7, kGpuSlow = 1.0;   // 显卡与 CPU 用时之比：首次启用、停用后重新启用、停用
+    static constexpr double kRetryMinMs = 10'000, kRetryMaxMs = 60'000;
+
+    static double now_ms() {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
+    static std::string gpu_text(const char * state, const RefinerGpu & gpu, double g, double c) {
+        char ms[64];
+        std::snprintf(ms, sizeof ms, " (gpu %.2f ms, cpu %.2f ms)", g, c);
+        return state + gpu.device() + ms;
+    }
+
+    RefinerGpu::Memory memory() {
+        return {k_mem_.data(), r_mem_.data(), pre_mem_.data(), decay_mem_.data(), hidden_.data(), S_.data()};
+    }
+
+    bool pull_memory(int slots) {
+        if (!gpu_->download(memory(), slots)) return false;
+        if (zero_) std::fill(S_.begin(), S_.end(), 0.0f);   // 清空时显存里的累计没有动
         return true;
     }
+
+    // 24 字上文后接 8 个 len 字候选的耗时中位数，每次要算 8 × (len - 1) 行。失败返回负数。记忆会被改动
+    double typical_ms(int len, int runs) {
+        clear();
+        std::vector<int> ctx{kStart};
+        for (int i = 0; i < 24; ++i) ctx.push_back(4 + i);
+        std::vector<std::vector<int>> words(kProbeSmall);
+        for (int i = 0; i < kProbeSmall; ++i)
+            for (int j = 0; j < len; ++j) words[static_cast<size_t>(i)].push_back(40 + i * 16 + j);
+        if (!score(ctx, {}, nullptr)) return -1;
+        std::vector<double> ms, z;
+        for (int t = 0; t < runs / 2 + runs; ++t) {
+            if (gpu_cancel_) return -1;
+            const double t0 = now_ms();
+            if (!score({}, words, &z)) return -1;
+            if (t >= runs / 2) ms.push_back(now_ms() - t0);
+        }
+        std::nth_element(ms.begin(), ms.begin() + runs / 2, ms.end());
+        return ms[static_cast<size_t>(runs / 2)];
+    }
+
+    // 后台线程上测：另开一个实例，不碰正在用的记忆
+    double probe_gpu(std::unique_ptr<RefinerGpu> * gpu) {
+        RefinerImpl probe(1, w_);
+        probe.gpu_test_ = GpuTest::Force;
+        probe.gpu_ = std::move(*gpu);
+        const double ms = gpu_cancel_ ? -1 : probe.typical_ms(2, 15);
+        *gpu = std::move(probe.gpu_ ? probe.gpu_ : probe.gpu_dead_);
+        return ms;
+    }
+
+    // 停用着的显卡再测一次，够快就准备切回去
+    void retry_gpu() {
+        gpu_thread_ = std::thread([this] {
+            const double g = probe_gpu(&gpu_parked_);
+            if (g <= 0) {
+                gpu_ready_note_ = "off: " + gpu_parked_->device() + " failed";
+                nn::release_in_background(std::move(gpu_parked_), nullptr);
+            } else if (g < cpu_small_ms_ * kGpuReturn) {
+                gpu_ready_note_ = gpu_text("on: ", *gpu_parked_, g, cpu_small_ms_);
+                gpu_ready_ = std::move(gpu_parked_);
+            }
+            gpu_done_.store(true, std::memory_order_release);
+        });
+    }
+
+    // 每次打分之前：接手后台的结果，决定这次在哪边算
+    void choose_device() {
+        if (gpu_done_.load(std::memory_order_acquire)) {
+            gpu_done_ = false;
+            gpu_thread_.join();
+            if (!gpu_ready_note_.empty()) gpu_note_ = std::move(gpu_ready_note_);
+            gpu_ready_note_.clear();
+            if (gpu_ready_) enter_gpu(std::move(gpu_ready_));
+            else if (gpu_parked_) park_gpu(std::move(gpu_parked_));
+        }
+        if (gpu_test_ == GpuTest::Swap && (gpu_ || gpu_parked_) && ++swap_count_ % 3 == 0) {
+            if (!gpu_) return enter_gpu(std::move(gpu_parked_));
+            gpu_slow_ = true;
+        }
+        if (gpu_ && gpu_slow_) {
+            if (!pull_memory(kHist + tail_)) return lose_gpu();
+            if (now_ms() - gpu_since_ms_ > kRetryMaxMs) retry_wait_ms_ = kRetryMinMs;   // 稳定用过一阵，重新从短间隔试起
+            gpu_note_ = gpu_text("paused: busy, ", *gpu_, gpu_ms_ / kWatch, cpu_ms_ / kWatch);
+            park_gpu(std::move(gpu_));
+        }
+        if (gpu_parked_ && !gpu_thread_.joinable() && gpu_test_ == GpuTest::None && now_ms() >= retry_at_ms_) retry_gpu();
+    }
+
+    void enter_gpu(std::unique_ptr<RefinerGpu> gpu) {
+        if (lost_ || !gpu->upload(memory(), kHist + tail_)) {
+            gpu_note_ = "off: cannot copy memory";
+            gpu_dead_ = std::move(gpu);
+            return;
+        }
+        gpu_ = std::move(gpu);
+        gpu_since_ms_ = now_ms();
+        gpu_slow_ = false;
+        watched_ = 0;
+        gpu_ms_ = cpu_ms_ = 0;
+    }
+
+    void park_gpu(std::unique_ptr<RefinerGpu> gpu) {
+        gpu_parked_ = std::move(gpu);
+        retry_at_ms_ = now_ms() + retry_wait_ms_;
+        retry_wait_ms_ = std::min(retry_wait_ms_ * 2, kRetryMaxMs);
+    }
+
+    // 显卡出错：记忆在显存里，跟着丢了。上层收到失败后会清空重来，之后在 CPU 上算
+    void lose_gpu() {
+        gpu_note_ = "off: " + gpu_->device() + " failed";
+        gpu_dead_ = std::move(gpu_);             // 释放要几百毫秒，留到销毁时
+        lost_ = true;
+    }
+
+    bool step_gpu() {
+        tick_beat();
+        if (is_aborted()) return false;
+        if (n_ == 0 && need_.empty()) return true;
+        const RefinerGpu::Rows rows{start_, ctx_n_, n_, ids_.data(), par_.data(), need_.data(), static_cast<int>(need_.size()), zero_};
+        const double t0 = now_ms();
+        if ((gpu_test_ == GpuTest::Fail && ++fail_count_ == 3) || !gpu_->step(rows, beats_)) {
+            lose_gpu();
+            return false;
+        }
+        watch_gpu(now_ms() - t0);
+        for (size_t i = 0; i < need_.size(); ++i)
+            k_.normalizer(gpu_->logits() + i * kVocab, kVocab, &peaks_[i], &lses_[i]);
+        return true;
+    }
+
+    // 每 kWatch 次结一次账：显卡用时超过 CPU 的估计就停用。单次封顶，免得一次卡顿就切换
+    void watch_gpu(double ms) {
+        if (gpu_test_ != GpuTest::None || n_ == 0) return;
+        const double per = std::max(0.0, (cpu_large_ms_ - cpu_small_ms_) / (kProbeLarge - kProbeSmall));
+        const double cpu = std::max(cpu_small_ms_ * 0.5, cpu_small_ms_ + per * (n_ - kProbeSmall));
+        gpu_ms_ += std::min(ms, cpu * 4);
+        cpu_ms_ += cpu;
+        if (++watched_ < kWatch) return;
+        if (gpu_ms_ > cpu_ms_ * kGpuSlow) { gpu_slow_ = true; return; }
+        watched_ = 0;
+        gpu_ms_ = cpu_ms_ = 0;
+    }
+
+    std::unique_ptr<RefinerGpu> gpu_;            // 非空时在显卡上算，CPU 一侧的记忆不再更新
+    std::unique_ptr<RefinerGpu> gpu_dead_;       // 出过错的，不再用
+    std::unique_ptr<RefinerGpu> gpu_ready_;      // 后台线程准备好的，gpu_done_ 之后才能碰
+    std::unique_ptr<RefinerGpu> gpu_parked_;     // 太慢而停用的，重测时归后台线程
+    std::string gpu_ready_note_, gpu_note_;
+    GpuTest gpu_test_ = GpuTest::None;
+    int swap_count_ = 0, fail_count_ = 0, watched_ = 0;
+    double cpu_small_ms_ = 0, cpu_large_ms_ = 0;
+    bool gpu_slow_ = false;
+    double gpu_ms_ = 0, cpu_ms_ = 0;             // 最近 watched_ 次：显卡实际用时、CPU 的估计
+    double gpu_since_ms_ = 0, retry_at_ms_ = 0, retry_wait_ms_ = kRetryMinMs;
+    std::atomic<bool> gpu_done_{false}, gpu_cancel_{false};
+    std::thread gpu_thread_;
+#endif
 
     struct Run final : nn::Job {
         RefinerImpl & s;
@@ -392,7 +660,7 @@ private:
             const int per_64 = std::max(1, 64 / s.k_.lanes);
             if (s.n_ > 0) {
                 for (int l = 0; l < kLayers; ++l) {
-                    const LayerWeights & L = s.w_.layers[l];
+                    const LayerWeights & L = s.w_->layers[l];
                     add(Step::kProj, l, L.proj.groups, per_32);
                     add(Step::kPre, l, s.n_, 1);
                     add(Step::kAtt, l, kHeads, 1);
@@ -403,7 +671,7 @@ private:
                 add(Step::kHidden, 0, 1, 1);
             }
             if (!s.need_.empty()) {
-                add(Step::kHeadMul, 0, s.w_.head.groups, per_64);
+                add(Step::kHeadMul, 0, s.w_->head.groups, per_64);
                 add(Step::kLse, 0, static_cast<int>(s.need_.size()), 1);
             }
             start();
@@ -442,7 +710,7 @@ private:
             s.tick_beat();
             if (s.is_aborted()) return false;
             const PlanItem item = plan[phase];
-            const LayerWeights & L = s.w_.layers[item.layer];
+            const LayerWeights & L = s.w_->layers[item.layer];
             switch (item.step) {
                 case Step::kProj:
                     if (item.layer > 0) residual();
@@ -472,7 +740,7 @@ private:
                 case Step::kHeadMul:
                     for (size_t i = 0; i < s.need_.size(); ++i) {
                         Ops::rms_norm(&s.hidden_[static_cast<size_t>(s.need_[i]) * kDim],
-                                      s.w_.norm, kDim, kEps, &s.h_[i * kDim]);
+                                      s.w_->norm, kDim, kEps, &s.h_[i * kDim]);
                     }
                     quant(s.h_.data(), kDim, static_cast<int>(s.need_.size()));
                     break;
@@ -505,7 +773,7 @@ private:
 
         void run_chunk(uint32_t phase, uint32_t c) override {
             const PlanItem item = plan[phase];
-            const LayerWeights & L = s.w_.layers[item.layer];
+            const LayerWeights & L = s.w_->layers[item.layer];
             switch (item.step) {
                 case Step::kProj:
                     mul(L.proj, c, item.per, s.n_, s.pr_.data());
@@ -530,7 +798,7 @@ private:
                                 static_cast<size_t>(s.n_) * kDim * sizeof(float));
                     break;
                 case Step::kHeadMul:
-                    mul(s.w_.head, c, item.per, static_cast<int>(s.need_.size()), s.logits_.data());
+                    mul(s.w_->head, c, item.per, static_cast<int>(s.need_.size()), s.logits_.data());
                     break;
                 case Step::kLse:
                     s.k_.normalizer(&s.logits_[static_cast<size_t>(c) * kVocab], kVocab,
@@ -541,7 +809,7 @@ private:
     };
 
     void conv(int l, int i) {
-        const LayerWeights & L = w_.layers[l];
+        const LayerWeights & L = w_->layers[l];
         const int slot = start_ + i;
         float * dst[3] = {
             &qq_[static_cast<size_t>(i) * kDim],
@@ -579,7 +847,7 @@ private:
     }
 
     void attend(int l, int h) {
-        const LayerWeights & L = w_.layers[l];
+        const LayerWeights & L = w_->layers[l];
         const int hh = h * kHead;
         const float * S = &S_[(static_cast<size_t>(l) * kHeads + static_cast<size_t>(h)) * kHead * kHead];
         const float * k_layer = &k_mem_[static_cast<size_t>(l) * kPersist * kDim];
@@ -631,7 +899,7 @@ private:
     const nn::Kernels & k_;
     int threads_ = 1;
     nn::Pool pool_;
-    RefinerWeights w_;
+    std::shared_ptr<RefinerWeights> w_;
 
     int start_ = 0;
     int ctx_n_ = 0;
@@ -640,6 +908,7 @@ private:
     int tail_ = 0;
     long total_ = 0;
     bool zero_ = true;
+    bool lost_ = false;                          // 记忆丢了，clear() 或 load() 之前不能打分
 
     const std::atomic<bool> * abort_flag_ = nullptr;
     std::atomic<uint64_t> * beats_ = nullptr;
@@ -654,27 +923,34 @@ private:
     std::vector<double> lses_;
 };
 
+template<class Ops>
+std::unique_ptr<Refiner> make_refiner(const std::string & path, int n_threads, bool gpu, std::string * err) {
+    auto impl = std::make_unique<RefinerImpl<Ops>>(n_threads);
+    if (!impl->init(path, err)) return nullptr;
+#ifdef SUZU_VULKAN
+    using T = typename RefinerImpl<Ops>::GpuTest;
+    if (const char * test = std::getenv("SUZU_GPU")) {
+        const bool late = !std::strcmp(test, "late"), swap = !std::strcmp(test, "swap"), fail = !std::strcmp(test, "fail");
+        if (!impl->start_gpu(late || swap ? -1 : std::atoi(test), swap ? T::Swap : fail ? T::Fail : T::Force, err)) return nullptr;
+    } else if (gpu) {
+        impl->start_gpu(-1, T::None, nullptr);
+    }
+#else
+    (void)gpu;
+#endif
+    return impl;
+}
+
 }  // namespace
 
-std::unique_ptr<Refiner> load_refiner(const std::string & path, int n_threads, std::string * err) {
+std::unique_ptr<Refiner> load_refiner(const std::string & path, int n_threads, bool gpu, std::string * err) {
     try {
 #if SUZU_REFINER_HAS_NEON
-        if (refiner_ops::use_neon_aux(nn::best_kernels())) {
-            auto impl = std::make_unique<RefinerImpl<refiner_ops::NeonOps>>(n_threads);
-            if (!impl->init(path, err)) return nullptr;
-            return impl;
-        }
+        if (refiner_ops::use_neon_aux(nn::best_kernels())) return make_refiner<refiner_ops::NeonOps>(path, n_threads, gpu, err);
+#elif SUZU_REFINER_HAS_AVX2
+        if (refiner_ops::use_avx2_aux(nn::best_kernels())) return make_refiner<refiner_ops::Avx2Ops>(path, n_threads, gpu, err);
 #endif
-#if SUZU_REFINER_HAS_AVX2
-        if (refiner_ops::use_avx2_aux(nn::best_kernels())) {
-            auto impl = std::make_unique<RefinerImpl<refiner_ops::Avx2Ops>>(n_threads);
-            if (!impl->init(path, err)) return nullptr;
-            return impl;
-        }
-#endif
-        auto impl = std::make_unique<RefinerImpl<refiner_ops::ScalarOps>>(n_threads);
-        if (!impl->init(path, err)) return nullptr;
-        return impl;
+        return make_refiner<refiner_ops::ScalarOps>(path, n_threads, gpu, err);
     } catch (const std::bad_alloc &) {
         if (err) *err = "out of memory";
         return nullptr;

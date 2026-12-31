@@ -1,0 +1,127 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "refiner.glsl"
+// 注意力。一行要用到它前面各行的结果，所以一个工作组按顺序算完一条分支的一个头；分支之间互不相关。
+// 结果直接量化，供输出矩阵使用。
+
+layout(push_constant, scalar) uniform Push {
+    Uints info;
+    Floats pre;           // [格][kProj]，最后 768 个是门
+    Floats q;             // [行][768]
+    Floats k;             // [格][768]
+    coherent Floats r;    // [格][768]
+    coherent Floats decay;   // [格][12]
+    Floats lb;
+    Floats sum;           // [12][64][64]
+    Floats norm;
+    Uints dst_q;
+    Floats dst_d;
+    uint first;           // 从第几条分支开始
+} p;
+
+const uint kMaxSteps = 192;
+shared float s_k[64];
+shared float s_q[64];
+shared float s_o[64];
+shared vec2 s_dot[kMaxSteps];             // 沿路径各格：与 k、与 q 的点积
+shared float s_en, s_qk, s_inv;
+
+float dot_kk(uint which) {
+    precise vec4 s[4] = vec4[4](vec4(0), vec4(0), vec4(0), vec4(0));
+    for (uint i = 0; i < 64; i += 16)
+        for (uint j = 0; j < 4; j++) {
+            const uint at = i + j * 4;
+            const vec4 k = vec4(s_k[at], s_k[at + 1], s_k[at + 2], s_k[at + 3]);
+            const vec4 q = vec4(s_q[at], s_q[at + 1], s_q[at + 2], s_q[at + 3]);
+            const vec4 o = vec4(s_o[at], s_o[at + 1], s_o[at + 2], s_o[at + 3]);
+            if (which == 0) s[j] = fma(k, k, s[j]);
+            else if (which == 1) s[j] = fma(q, k, s[j]);
+            else s[j] = fma(o, o, s[j]);
+        }
+    return total16(s[0], s[1], s[2], s[3]);
+}
+
+void main() {
+    const uint lane = gl_LocalInvocationID.x, head = gl_WorkGroupID.x, hh = head * 64;
+    const uint branch = p.first + gl_WorkGroupID.y;
+    const uint end = p.info.v[kBranch + branch + 1];
+    const bool zero = p.info.v[kZero] != 0;
+    for (uint at = p.info.v[kBranch + branch]; at < end; at++) {
+        const uint row = p.info.v[kOrder + at], slot = kPersist + row;
+        const uint steps = p.info.v[kSteps + row], path = kPath + p.info.v[kPathBegin + row];
+        if (steps == kNone) {             // 一段文字的开头：前面什么都没有
+            p.r.v[slot * kWidth + hh + lane] = 0;
+            if (lane == 0) p.decay.v[slot * kHeads + head] = 1;
+            s_o[lane] = 0;
+        } else {
+            s_k[lane] = p.k.v[p.info.v[path] * kWidth + hh + lane];
+            s_q[lane] = p.q.v[row * kWidth + hh + lane];
+            barrier();
+            if (lane == 0) s_en = dot_kk(0);
+            if (lane == 1) s_qk = dot_kk(1);
+            for (uint m = lane; m < steps; m += 64) {
+                const uint key = p.info.v[path + m + 1] * kWidth + hh;
+                precise vec4 a[4] = vec4[4](vec4(0), vec4(0), vec4(0), vec4(0)), b[4] = a;
+                [[unroll]] for (uint i = 0; i < 64; i += 16)
+                    [[unroll]] for (uint j = 0; j < 4; j++) {
+                        const uint e = i + j * 4;
+                        const vec4 v = vec4(p.k.v[key + e], p.k.v[key + e + 1], p.k.v[key + e + 2], p.k.v[key + e + 3]);
+                        a[j] = fma(vec4(s_k[e], s_k[e + 1], s_k[e + 2], s_k[e + 3]), v, a[j]);
+                        b[j] = fma(vec4(s_q[e], s_q[e + 1], s_q[e + 2], s_q[e + 3]), v, b[j]);
+                    }
+                s_dot[m] = vec2(total16(a[0], a[1], a[2], a[3]), total16(b[0], b[1], b[2], b[3]));
+            }
+            barrier();
+            const float en = s_en;
+            precise float lam = sigmoid(p.lb.v[row * 24 + 12 + head]) * en;
+            precise float eta = en > 0.0 ? div(2.0 * sigmoid(p.lb.v[row * 24 + head]), en + lam + 1e-5) : 0.0;
+            precise float decay = 1.0 - min(0.9999, eta * lam);
+            precise float r = p.r.v[slot * kWidth + hh + lane] * eta;
+            precise float o = 0;
+            precise float scale = 1.0;
+            for (uint m = 0; m < steps; m++) {
+                const uint j = p.info.v[path + m];
+                const float prev = p.r.v[j * kWidth + hh + lane];
+                precise float ra = -eta * scale * s_dot[m].x, oa = decay * scale * s_dot[m].y;
+                r = fma(prev, ra, r);
+                o = fma(prev, oa, o);
+                scale = scale * p.decay.v[j * kHeads + head];
+            }
+            if (!zero) {
+                precise float ra = -eta * scale, oa = decay * scale;
+                const uint col = head * 4096 + lane;
+                for (uint d = 0; d < 64; d += 8) {
+                    float s[8];
+                    [[unroll]] for (uint i = 0; i < 8; i++) s[i] = p.sum.v[col + (d + i) * 64];
+                    [[unroll]] for (uint i = 0; i < 8; i++) {
+                        precise float rg = ra * s_k[d + i], og = oa * s_q[d + i];
+                        r = fma(s[i], rg, r);
+                        o = fma(s[i], og, o);
+                    }
+                }
+            }
+            o = fma(r, s_qk, o);
+            p.r.v[slot * kWidth + hh + lane] = r;
+            if (lane == 0) p.decay.v[slot * kHeads + head] = decay;
+            s_o[lane] = o;
+            barrier();
+            if (lane == 0) s_inv = rms_scale(dot_kk(2), 64.0);
+            barrier();
+            const float g = p.pre.v[slot * kProj + 3 * kWidth + hh + lane];
+            precise float y = ((o * s_inv) * p.norm.v[lane]) * silu(g);
+            s_o[lane] = y;
+        }
+        memoryBarrierBuffer();
+        barrier();
+        const uint half_at = lane & 32;
+        float m = 0;
+        for (uint i = 0; i < 32; i++) m = max(m, abs(s_o[half_at + i]));
+        const uint block = row * 24 + head * 2 + lane / 32;
+        if ((lane & 31) == 0) p.dst_d.v[block] = block_scale(m);
+        if ((lane & 31) < 8) {
+            const uint i = half_at + (lane & 7) * 4;
+            p.dst_q.v[block * 8 + (lane & 7)] = pack4(vec4(s_o[i], s_o[i + 1], s_o[i + 2], s_o[i + 3]), m != 0 ? div(127.0, m) : 0.0);
+        }
+        barrier();
+    }
+}

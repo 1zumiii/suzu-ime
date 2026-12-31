@@ -1,0 +1,75 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "refiner.glsl"
+// 注意力之前的逐元素运算，一个工作组一行
+
+layout(push_constant, scalar) uniform Push {
+    Uints info;
+    Floats pre;           // [格][kProj]
+    Floats conv;          // [3]{[4][768] 权重，[768] 偏置}
+    Floats gate_w;        // {[12][768]，[12]} 两组
+    Floats h;             // [行][768]
+    Floats q;             // [行][768]
+    Floats k;             // [格][768]
+    Floats r;             // [格][768]
+    Floats lb;            // [行][24]
+} p;
+
+shared float s_v[kWidth];
+shared float s_inv[kHeads];
+shared float s_part[384];
+
+void main() {
+    const uint lane = gl_LocalInvocationID.x, row = gl_WorkGroupID.x, slot = kPersist + row;
+    uint anc[4];
+    for (uint a = 0; a < 4; a++) anc[a] = p.info.v[kAnc + row * 4 + a];
+    for (uint z = 0; z < 3; z++) {
+        const uint cw = z * 5 * kWidth;
+        for (uint i = lane; i < kWidth; i += 64) {
+            precise float u = p.conv.v[cw + 4 * kWidth + i];
+            for (uint a = 0; a < 4; a++)
+                if (anc[a] != kNone) u = fma(p.conv.v[cw + (3 - a) * kWidth + i], p.pre.v[anc[a] * kProj + z * kWidth + i], u);
+            const float v = silu(u);
+            s_v[i] = v;
+            if (z == 2) p.r.v[slot * kWidth + i] = v;
+        }
+        barrier();
+        if (z == 2) break;
+        if (lane < kHeads) {
+            precise vec4 s[4] = vec4[4](vec4(0), vec4(0), vec4(0), vec4(0));
+            for (uint i = 0; i < 64; i += 16)
+                for (uint j = 0; j < 4; j++) {
+                    const uint at = lane * 64 + i + j * 4;
+                    const vec4 v = vec4(s_v[at], s_v[at + 1], s_v[at + 2], s_v[at + 3]);
+                    s[j] = fma(v, v, s[j]);
+                }
+            s_inv[lane] = rms_scale(total16(s[0], s[1], s[2], s[3]), 64.0);
+        }
+        barrier();
+        for (uint i = lane; i < kWidth; i += 64) {
+            const float v = s_v[i] * s_inv[i / 64];
+            if (z == 0) p.q.v[row * kWidth + i] = v;
+            else p.k.v[slot * kWidth + i] = v;
+        }
+        barrier();
+    }
+    // 24 个长 768 的点积，各拆成 16 路
+    for (uint i = lane; i < kWidth; i += 64) s_v[i] = p.h.v[row * kWidth + i];
+    barrier();
+    for (uint e = lane; e < 384; e += 64) {
+        const uint g = e / 16, w = (g / 12) * (12 * kWidth + 12) + (g % 12) * kWidth;
+        precise float s = 0;
+        for (uint i = e % 16; i < kWidth; i += 16) s = fma(s_v[i], p.gate_w.v[w + i], s);
+        s_part[e] = s;
+    }
+    barrier();
+    if (lane < 24) {
+        const uint e = lane * 16;
+        precise float v = total16(vec4(s_part[e], s_part[e + 1], s_part[e + 2], s_part[e + 3]),
+                                  vec4(s_part[e + 4], s_part[e + 5], s_part[e + 6], s_part[e + 7]),
+                                  vec4(s_part[e + 8], s_part[e + 9], s_part[e + 10], s_part[e + 11]),
+                                  vec4(s_part[e + 12], s_part[e + 13], s_part[e + 14], s_part[e + 15])) +
+                          p.gate_w.v[(lane / 12) * (12 * kWidth + 12) + 12 * kWidth + lane % 12];
+        p.lb.v[row * 24 + lane] = v;
+    }
+}

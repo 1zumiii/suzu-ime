@@ -13,7 +13,7 @@ int run_refine(Caller & c) {
     }
     auto log = std::make_shared<refine_test::FakeLog>();
     int loads = 0;
-    c.e.set_refiner_loader([&](const std::string & path, int, std::string * err) -> std::unique_ptr<suzu::Refiner> {
+    c.e.set_refiner_loader([&](const std::string & path, int, bool, std::string * err) -> std::unique_ptr<suzu::Refiner> {
         loads++;
         if (path == "missing") { *err = "no such file"; return nullptr; }
         return std::make_unique<refine_test::FakeRefiner>(log);

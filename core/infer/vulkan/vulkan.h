@@ -43,6 +43,6 @@ std::unique_ptr<VulkanDecoder> new_vulkan_decoder(const VulkanModel & model, int
 
 // 在后台释放：CPU 满载时驱动销毁设备要几秒，不能让推理线程等。
 // source 是解码器用的权重，留到释放完：显存里的权重按它的地址查重，提前放掉会让地址被别的模型用上
-void release_in_background(std::unique_ptr<VulkanDecoder> decoder, std::shared_ptr<const void> source);
+void release_in_background(std::shared_ptr<void> decoder, std::shared_ptr<const void> source);
 
 }  // namespace suzu::nn

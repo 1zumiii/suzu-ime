@@ -49,7 +49,7 @@ void Engine::start_refine_load_locked(const EngineConfig & cfg, uint64_t gen, in
     refine_thread_ = std::thread([this, cfg, gen, n_threads, loader = refiner_loader_] {
         const Clock::time_point t0 = Clock::now();
         std::string err;
-        std::unique_ptr<Refiner> r = loader ? loader(cfg.refiner_path, n_threads, &err) : nullptr;   // 在组合算完之后才算，用全部线程
+        std::unique_ptr<Refiner> r = loader ? loader(cfg.refiner_path, n_threads, cfg.hw_accel, &err) : nullptr;   // 在组合算完之后才算，用全部线程
         if (!r) {
             log_event("WARN: refiner unavailable: %s", err.c_str());
             return;

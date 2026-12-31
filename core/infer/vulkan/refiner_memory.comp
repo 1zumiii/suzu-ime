@@ -1,0 +1,51 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "refiner.glsl"
+// 记忆的两种更新。kStore：把这一批里属于上文的行存进记忆的格子，工作组为（行，层）；
+// kFold：把最早的一些格子并进 sum，工作组为（头，层）
+
+layout(constant_id = 0) const uint kMode = 0;
+const uint kFold = 1;
+
+layout(push_constant, scalar) uniform Push {
+    Uints info;
+    Floats pre;           // [层][格][kProj]
+    Floats k;             // [层][格][768]
+    Floats r;
+    Floats decay;         // [层][格][12]
+    Floats hidden;        // [格][768]
+    Floats sum;           // [层][12][64][64]
+} p;
+
+void main() {
+    const uint lane = gl_LocalInvocationID.x, layer = gl_WorkGroupID.y;
+    if (kMode == kFold) {
+        const uint head = gl_WorkGroupID.x, at = (layer * kHeads + head) * 4096 + lane;
+        const bool zero = p.info.v[kZero] != 0;
+        precise float col[64];
+        for (uint d = 0; d < 64; d++) col[d] = zero ? 0.0 : p.sum.v[at + d * 64];
+        const uint n = p.info.v[kFoldRows];
+        for (uint i = 0; i < n; i++) {
+            const uint parent = p.info.v[kFoldParent + i];
+            if (parent == kNone) continue;
+            const uint slot = layer * kSlots + p.info.v[kFoldSlot + i];
+            const uint kat = (layer * kSlots + parent) * kWidth + head * 64;
+            const float g = p.decay.v[slot * kHeads + head], r = p.r.v[slot * kWidth + head * 64 + lane];
+            for (uint d = 0; d < 64; d++) {
+                precise float s = col[d] * g;
+                col[d] = fma(r, p.k.v[kat + d], s);
+            }
+        }
+        for (uint d = 0; d < 64; d++) p.sum.v[at + d * 64] = col[d];
+        return;
+    }
+    const uint row = gl_WorkGroupID.x;
+    const uint from = layer * kSlots + kPersist + row, to = layer * kSlots + p.info.v[kCommit + row];
+    for (uint i = lane; i < 3 * kWidth; i += 64) p.pre.v[to * kProj + i] = p.pre.v[from * kProj + i];
+    for (uint i = lane; i < kWidth; i += 64) {
+        p.k.v[to * kWidth + i] = p.k.v[from * kWidth + i];
+        p.r.v[to * kWidth + i] = p.r.v[from * kWidth + i];
+        if (layer == 0) p.hidden.v[to * kWidth + i] = p.hidden.v[from * kWidth + i];
+    }
+    if (lane < kHeads) p.decay.v[to * kHeads + lane] = p.decay.v[from * kHeads + lane];
+}

@@ -470,7 +470,7 @@ private:
     std::unordered_map<std::string, double> lattice_word_cache_;
     uint64_t lattice_word_wgen_ = 0;
 
-    std::string gpu_note_;             // 上次写进日志的显卡使用情况，只在工作线程上用
+    std::string gpu_note_, refine_gpu_note_;   // 上次写进日志的显卡使用情况，只在工作线程上用
     std::shared_ptr<const StandIns> english_;   // 英文词的中文意思，随模型一起读好：双视角用（见 fused_model.h），词典索引就绪前 meanings 也用它
 
     // 词图神经束搜索的完整结果快照缓存（受 mu_ 保护；退格或重输同一编码时秒回）

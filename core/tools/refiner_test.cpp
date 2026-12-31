@@ -1,5 +1,5 @@
 // 精排推理引擎与 .suzuw v1.0 加载器单元测试（不依赖外部权重文件，现场合成测试包）。
-// 用法：suzu_refiner_test [临时目录]
+// 用法：suzu_refiner_test [临时目录] [权重文件]。有显卡时另外对照显卡与 CPU，默认用合成的权重
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "infer/infer.h"
 #include "infer/native/kernels.h"
 #include "infer/native/suzuw.h"
 #include "infer/sha256.h"
@@ -312,10 +313,10 @@ void test_suzuw_format(const fs::path & scratch) {
 
     // load_refiner 必须拒绝 Arch1 与不存在路径
     {
-        auto r = suzu::load_refiner(tmp.string(), 2, &err);
+        auto r = suzu::load_refiner(tmp.string(), 2, false, &err);
         check(r == nullptr && !err.empty(), "load_refiner rejects arch1");
         err.clear();
-        r = suzu::load_refiner((scratch / "missing.suzuw").string(), 2, &err);
+        r = suzu::load_refiner((scratch / "missing.suzuw").string(), 2, false, &err);
         check(r == nullptr && !err.empty(), "load_refiner rejects missing file");
     }
 
@@ -374,9 +375,9 @@ void test_refiner_engine(const fs::path & scratch) {
     write_bytes(wpath, bf.bytes);
 
     std::string err;
-    auto a = suzu::load_refiner(wpath.string(), 4, &err);
+    auto a = suzu::load_refiner(wpath.string(), 4, false, &err);
     check(a != nullptr, "load_refiner synth arch2 (first unpack): " + err);
-    auto b = suzu::load_refiner(wpath.string(), 4, &err);
+    auto b = suzu::load_refiner(wpath.string(), 4, false, &err);
     check(b != nullptr, "load_refiner synth arch2 (second/cache hit): " + err);
     if (!a || !b) return;
 
@@ -510,7 +511,7 @@ void test_refiner_engine(const fs::path & scratch) {
         const fs::path p = scratch / (prof == Suzuw::Profile::kPack4 ? "p4.suzuw" : "p16.suzuw");
         auto pbf = build_synth(Suzuw::Arch::kArch2, prof, true, 999);
         write_bytes(p, pbf.bytes);
-        auto r = suzu::load_refiner(p.string(), 2, &err);
+        auto r = suzu::load_refiner(p.string(), 2, false, &err);
         std::vector<double> out;
         check(r != nullptr && r->score({Refiner::kStart, 4, 5}, {{6, 7}}, &out) &&
                   out.size() == 1 && std::isfinite(out[0]),
@@ -571,6 +572,59 @@ void test_x86_ops() {
 }
 #endif
 
+void set_env(const char * value) {
+#if defined(_WIN32)
+    _putenv_s("SUZU_GPU", value ? value : "");
+#else
+    if (value) setenv("SUZU_GPU", value, 1); else unsetenv("SUZU_GPU");
+#endif
+}
+
+// 显卡与 CPU 做同样的一串操作，分数逐位相同。mode 见 SUZU_GPU；fail 时第三次计算出错，清空后改在 CPU 上算
+void test_gpu(const std::string & path, const char * mode) {
+    std::string err;
+    set_env(nullptr);
+    auto c = suzu::load_refiner(path, 4, false, &err);
+    set_env(mode);
+    auto g = suzu::load_refiner(path, 4, false, &err);
+    set_env(nullptr);
+    check(c && g, std::string("gpu ") + mode + ": load " + err);
+    if (!c || !g) return;
+    std::mt19937 rng(77);
+    const auto pick = [&](int n) { std::vector<int> v; for (int i = 0; i < n; ++i) v.push_back(4 + static_cast<int>(rng() % 8000)); return v; };
+    double worst = 0;
+    int compared = 0, failed = 0;
+    std::unique_ptr<Refiner::Snapshot> sc, sg;
+    std::vector<int> all{Refiner::kStart};
+    c->score(all, {}, nullptr);
+    if (!g->score(all, {}, nullptr)) ++failed;
+    for (int t = 0; t < 120; ++t) {
+        const int op = static_cast<int>(rng() % 10);
+        if (op == 0 && c->undoable() > 3) { c->rewind(3); g->rewind(3); }
+        if (op == 1) { c->maintain(); g->maintain(); }
+        if (op == 2) { sc = c->save(); sg = g->save(); }
+        if (op == 3 && sc && sg) { c->load(*sc); g->load(*sg); }
+        if (op == 4 && t > 60) { c->clear(); g->clear(); }
+        const auto ids = pick(c->size() == 0 ? 2 : static_cast<int>(rng() % (op == 5 ? 50 : 4)));
+        std::vector<std::vector<int>> words;
+        for (int i = 0; i < 8; ++i) words.push_back(pick(1 + static_cast<int>(rng() % 6)));
+        words[1].assign(words[0].begin(), words[0].begin() + 1);   // 有共同的开头
+        words[1].push_back(9);
+        std::vector<double> a, b;
+        c->score(ids, words, &a);
+        if (!g->score(ids, words, &b)) {
+            ++failed;
+            c->clear(); g->clear(); sc.reset(); sg.reset();
+            continue;
+        }
+        worst = std::max(worst, max_diff(a, b));
+        ++compared;
+    }
+    const bool fail = std::string(mode) == "fail";
+    check(worst == 0 && failed == (fail ? 1 : 0) && compared + failed >= 119,
+          std::string("gpu ") + mode + " matches cpu: max diff " + std::to_string(worst) + ", failed " + std::to_string(failed) + ", " + g->gpu_note());
+}
+
 }  // namespace
 
 int main(int argc, char ** argv) {
@@ -585,6 +639,10 @@ int main(int argc, char ** argv) {
 #endif
     test_suzuw_format(scratch);
     test_refiner_engine(scratch);
+    if (suzu::infer::gpu_available()) {
+        const std::string weights = argc > 2 ? argv[2] : (scratch / "synth_arch2.suzuw").string();
+        for (const char * mode : {"0", "swap", "fail"}) test_gpu(weights, mode);
+    }
 
     fs::remove_all(scratch, ec);
     if (g_fail) {
