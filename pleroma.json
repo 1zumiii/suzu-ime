@@ -120,6 +120,18 @@
       ]
     }
   ],
+  "refiners": [
+    {
+      "id": "ennoia",
+      "title": "Suzu-Pleroma-Ennoia",
+      "note": "精排模型（联系前文）",
+      "repo": "IzumiThe3rd/Suzu-Pleroma-Ennoia",
+      "revision": "f0afffd1267d8bb68254caa03dc7160d7481b43e",
+      "file": "suzu-pleroma-ennoia.suzuw",
+      "sha256": "57924c8cbf8baa70d088c0b39eccb05076084a50e0227e8b8fd44cd19421d589",
+      "size": 54539394
+    }
+  ],
   "presets": [
     {
       "id": "general",

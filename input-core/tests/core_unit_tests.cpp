@@ -1145,6 +1145,49 @@ void test_pleroma_asset_integrity() {
     CHECK(out.find(R"("fused":true)") == std::string::npos);
 }
 
+void test_pleroma_refiner() {
+    // 精排模型单列在 refiners：没下载不能开，改过名字的同一文件也认，正在用时不能删
+    g_case = "pleroma_refiner";
+    fs::path root = fresh_dir("pleroma 精排");
+    fs::path ud = root / "用户", share = root / "share", lib = ud / "pleroma";
+    fs::create_directories(lib);
+    fs::create_directories(share);
+    for (const char * f : {"a.gguf", "b.gguf", "s.vocab.txt"}) spit(lib / f, f);
+    std::string sha, out, errors;
+    spit(root / "r", "RRRR");
+    CHECK(models::sha256_file((root / "r").u8string(), &sha));
+    spit(share / "pleroma.json", R"({"schema": 1, "models": [
+    {"id": "a", "title": "A", "file": "a.gguf", "vocab": "s.vocab.txt"},
+    {"id": "b", "title": "B", "file": "b.gguf", "vocab": "s.vocab.txt"}],
+  "refiners": [{"id": "r", "title": "R", "repo": "x", "revision": "v", "file": "r.suzuw", "sha256": ")" + sha + R"(", "size": 4}]})");
+    const std::string cat = (share / "pleroma.json").u8string(), md = (root / "无").u8string();
+    const auto set = [&](const char * changes) { return pleroma::write_json(ud.u8string(), cat, md, changes, &errors); };
+    const auto refining = [&] {
+        CHECK_EQ(pleroma::read_json(ud.u8string(), cat, md, &out), SUZU_OK);
+        return out.find(R"("refine":true)") != std::string::npos;
+    };
+    CHECK_EQ(pleroma::library_json(ud.u8string(), cat, md, &out), SUZU_OK);
+    CHECK(out.find(R"("refiners":[{"id":"r")") != std::string::npos);
+    CHECK(out.find(R"("role":"refiner")") != std::string::npos);
+    CHECK_EQ(set(R"({"enabled": true, "id_a": "a", "id_b": "b", "weight_a": 0.4, "refine": true})"), SUZU_E_VALIDATION);
+    CHECK(errors.find("还没下载") != std::string::npos);
+
+    spit(lib / "旧名.suzuw", "RRRR");
+    CHECK_EQ(set(R"({"enabled": true, "id_a": "a", "id_b": "b", "weight_a": 0.4, "refine": true})"), SUZU_OK);
+    CHECK(refining());
+    CHECK(out.find("\"refiner\":\"" + (lib / "旧名.suzuw").generic_u8string() + "\"") != std::string::npos);
+    CHECK_EQ(set(R"({"weight_a": 0.5})"), SUZU_OK);   // 改别的设置不影响精排
+    CHECK(refining());
+    CHECK_EQ(pleroma::remove_json(ud.u8string(), cat, md, "r", &errors), SUZU_E_VALIDATION);
+    CHECK(fs::exists(lib / "旧名.suzuw"));
+
+    CHECK_EQ(set(R"({"refine": false})"), SUZU_OK);
+    CHECK(!refining());
+    CHECK(slurp(ud / "suzu_pleroma.yaml").find("refiner") == std::string::npos);
+    CHECK_EQ(pleroma::remove_json(ud.u8string(), cat, md, "r", &errors), SUZU_OK);
+    CHECK(!fs::exists(lib / "旧名.suzuw"));
+}
+
 void test_pleroma_load_check() {
     // 已启用的组合在加载前按保存时记下的大小与校验值核对文件：词表被同体积的坏文件替换后，
     // 读出的加载计划（Android 推理服务的启动参数）与输入法进程的加载检查都拒绝，换回正确的词表后恢复，保存的选择一直在
@@ -1901,6 +1944,7 @@ int run_all_tests(const fs::path & root, const std::string & only = std::string(
     test_pleroma();
     test_pleroma_assets();
     test_pleroma_asset_integrity();
+    test_pleroma_refiner();
     test_pleroma_load_check();
     test_ctxlink_host();
     test_lexicon_sources();

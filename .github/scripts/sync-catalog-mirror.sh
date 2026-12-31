@@ -71,6 +71,17 @@ while IFS=$'\t' read -r repo revision file sha size vocab_remote vocab_sha vocab
   ensure_blob "$base/$vocab_remote" "$vocab_sha" "$vocab_size" "$vocab_remote"
 done < "$work_dir/pleroma.tsv"
 
+# 精排模型：只有一个文件，没有词表
+jq -r '(.refiners // [])[] | [.repo, .revision, .file, (.sha256 | ascii_downcase), (.size | tostring)] | @tsv' \
+  pleroma.json > "$work_dir/refiners.tsv"
+while IFS=$'\t' read -r repo revision file sha size; do
+  [[ $repo == IzumiThe3rd/* && $revision =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid refiner entry: $file" >&2; exit 1; }
+  url="https://huggingface.co/$repo/resolve/$revision/$file"
+  # 名录可以先于权重公开。还下载不到时跳过，不影响其他文件，公开后下次同步补上
+  curl -fsIL --retry 3 -o /dev/null "$url" || { echo "::warning::$file is not available yet, skipped"; continue; }
+  ensure_blob "$url" "$sha" "$size" "$file"
+done < "$work_dir/refiners.tsv"
+
 # 万象语法模型（amzxyz/rime-wanxiang-data 的 LTS 发布，CC BY 4.0）：按 GitHub 给出的哈希存成 blob，
 # 并写 catalog/grammar.json，GitHub API 连不上时客户端从这里取大小和哈希
 grammar_name=wanxiang-lts-zh-hans.gram
