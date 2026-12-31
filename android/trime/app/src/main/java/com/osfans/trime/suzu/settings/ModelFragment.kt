@@ -229,7 +229,7 @@ class ModelFragment : PaddingPreferenceFragment() {
         }
     }
 
-    /** 在应用内推理与 Shizuku 守护进程之间切换，不需要重装。选当前这一项等于重启推理服务 */
+    /** 选推理服务的优先级。选当前这一项等于重启推理服务 */
     private fun chooseBackend() {
         val ctx = requireContext()
         val all = AiBackend.entries

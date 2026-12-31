@@ -1,6 +1,6 @@
 package com.osfans.trime.suzu.migration
 
-import com.osfans.trime.suzu.AiDaemonLauncher
+import com.osfans.trime.suzu.ShizukuAccess
 import com.osfans.trime.suzu.dict.ProgressDialog
 import android.content.Context
 import androidx.activity.ComponentActivity
@@ -53,12 +53,12 @@ internal class LegacyPackageMigration(
 
     fun show(replaceExisting: Boolean = false) {
         this.replaceExisting = replaceExisting
-        val availability = AiDaemonLauncher.availability()
-        if (availability == AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING) {
+        val availability = ShizukuAccess.availability()
+        if (availability == ShizukuAccess.Availability.SHIZUKU_NOT_RUNNING) {
             showHelp(R.string.legacy_migration_shizuku_stopped)
             return
         }
-        val needsPermission = availability == AiDaemonLauncher.Availability.NEEDS_PERMISSION
+        val needsPermission = availability == ShizukuAccess.Availability.NEEDS_PERMISSION
         val guide = zipImportButton()
         activity.settingsSheet(
             icon = "archive_outline",
@@ -80,14 +80,14 @@ internal class LegacyPackageMigration(
     }
 
     private fun start() {
-        when (AiDaemonLauncher.availability()) {
-            AiDaemonLauncher.Availability.READY -> migrate { LegacyRimeFiles.fromShizuku(activity, replaceExisting) }
-            AiDaemonLauncher.Availability.NEEDS_PERMISSION -> AiDaemonLauncher.requestPermission(
+        when (ShizukuAccess.availability()) {
+            ShizukuAccess.Availability.READY -> migrate { LegacyRimeFiles.fromShizuku(activity, replaceExisting) }
+            ShizukuAccess.Availability.NEEDS_PERMISSION -> ShizukuAccess.requestPermission(
                 onDenied = { if (!activity.isFinishing && !activity.isDestroyed) showHelp(R.string.legacy_migration_permission) },
             ) {
                 if (!activity.isFinishing && !activity.isDestroyed) show(replaceExisting)
             }
-            AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING -> showHelp(R.string.legacy_migration_shizuku_stopped)
+            ShizukuAccess.Availability.SHIZUKU_NOT_RUNNING -> showHelp(R.string.legacy_migration_shizuku_stopped)
         }
     }
 

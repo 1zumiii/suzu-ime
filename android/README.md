@@ -10,9 +10,7 @@
 
 安装改版 APK 后，按引导启用并选择输入法。后续步骤均可跳过：选择输入方案、下载 Suzu 模型、启动 AI 服务。之后可在“设置 → 模型与推理”和“设置 → 词库”中分别管理。
 
-AI 推理默认在应用内的独立进程中运行，随输入法自动启动，手机重启后无需手动操作。未启动服务时仍可正常输入，只是不使用 AI 重排。
-
-在“设置 → 模型与推理 → 推理方式”中可改用 Shizuku 守护进程。该方式在手机重启后须先启动 Shizuku，再通过工具栏的 AI 徽标启动 AI 服务。也可从电脑通过 adb 启动，技术说明见下文。
+AI 推理在应用内的独立进程中运行，随输入法自动启动，手机重启后无需手动操作。未启动服务时仍可正常输入，只是不使用 AI 重排。
 
 点按工具栏最左侧的“更多”按钮（三个点）打开菜单面板。网格里是键盘配色和方案开关，如键帽提示、简繁转换、字符宽度和中英标点。顶栏右侧从左到右是“重新加载配置”“外观与键盘”“功能状态”“词库”和“设置”入口。“重新加载配置”只读取本机配置，获取新版内置配置须更新 APK。部署期间键盘显示进度条并暂停操作。
 
@@ -53,22 +51,20 @@ adb push dicts.json /sdcard/Android/data/izumiii.suzu.ime/files/dicts.override.j
 ```text
 Trime（输入法进程）                              推理进程
   输入引擎与候选管线（与 macOS、Windows 同一份）    推理核心 core/（与 macOS、Windows 同一份）
-    └ libsuzu_jni.so 内的客户端      ──socket──▶   默认：应用内服务进程 :suzu_ai
-  工具栏 AI 徽标（状态与启停）                       可选：守护进程 suzud（由 Shizuku 或 adb 启动）
-                                                 127.0.0.1:17920，令牌认证
+    └ libsuzu_jni.so 内的客户端      ──socket──▶   应用内服务进程 :suzu_ai
+  工具栏 AI 徽标（状态与启停）                       127.0.0.1:17920，令牌认证
 ```
 
-联合推理（Syzygy）只能使用应用内服务。守护进程 `suzud` 由应用启动时只加载单模型。
+应用内服务与守护进程 `suzud` 使用同一份代码和协议。`suzud` 不随应用提供，只用于从电脑经 adb 调试。下文的“守护进程”指两者共用的工作进程。
 
 - 客户端（`core/client/`）编入 `libsuzu_jni.so`。方案里的 Lua 组件由 `gen_assets.py` 换成 `suzu_native_*` 占位组件，方案的 Lua 脚本不打包，农历仍读 `shared/lua/lunar.db`。每次调用都有总时限（含重连）：第一阶段打分 65 ms，第二阶段 90 ms，预解码 50 ms。无法连接时立即返回，候选保持原顺序，客户端按 0.5 秒到 10 秒指数退避重连。
 - 守护进程（`core/daemon/`）直接调用推理核心的调度层 Engine。每个连接一个线程，连接线程从不自己计算：打分交给工作线程并在时限内等待，其余请求立即应答。守护进程保证在时限内应答打分请求，超时就应答 `timeout`，结果进缓存，下一次按键直接用上。
 - 认证：每次启动生成随机令牌，写入 Trime 的应用专属目录（其他应用不可读）。守护进程仅监听 127.0.0.1。Trime 需要 `INTERNET` 权限，改版 APK 已加入。
 - 手动启停：点按工具栏的 `● AI` 徽标，切换方案开关 `ai_rerank`。关闭时守护进程立即卸载模型并拒绝推理，仅保留数 MB 的待命进程。开启时立即加载，不自动卸载。新装时默认开启，守护进程读不到 `ai_enabled.state` 时按开启处理。在“设置 → AI 与排序”中关闭 AI 重排后，工具栏不显示徽标，键盘弹出时也不自动启动 AI 服务。守护进程把最后一次手动选择记在用户目录的 `ai_enabled.state`，Trime 重启、重建会话、重新部署或守护进程重启后保持不变。原生管线在会话启动时读取守护进程状态来同步方案开关，不反向推送。启动后 3 秒内方案开关因会话重置产生的变化也不推送。长按徽标可查看详情。
 - 状态面板：守护进程每 5 秒写一次 `ai_status.json`（手动切换后的 15 秒内，每 0.3 秒写一次），徽标读取该文件。绿色为在线，黄色为加载或重启中，灰色为已关闭或待机，红色为离线。详情包含内存、打分延迟、跳过和错误次数、累计重启次数以及上次退出原因。`skipped` 只统计真正的跳过，上文不足 2 个字的请求单列为 `no_context`；`engine` 对象记录排队、计算、等待的分布与跳过原因，`client` 对象记录客户端看到的超时与连接失败。
-- 守护进程的启动：选用 Shizuku 方式且徽标为红色（离线）时，点按即可经 Shizuku 以 shell 身份启动守护进程，首次会弹出 Shizuku 的授权请求。启动前比对程序、模型和启动参数（记在 `/data/local/tmp/suzu_ai/args`），任何一项与安装包不同就先结束所有 `suzud` 进程，5 秒内不退出的强制结束，确认都退出后再启动新的。键盘弹出时若发现离线，每分钟最多自动尝试一次。手机重启后，须先启动 Shizuku。
-- 孤儿保护：Trime 被卸载后，其数据目录随之消失，无法再通过它关闭守护进程。守护进程检测到该目录连续 10 分钟不存在（可用 `--orphan-sec` 调整）时自行退出，监督进程收到退出码 77 后同样结束，不再重启。退出前删除 App 复制到 `/data/local/tmp/suzu_ai` 的程序、模型、词表、参数记录和日志（约 60 MB），同目录里的其他文件不动。重新安装 Trime 后，点按红色徽标即可再次启动。
+- 孤儿保护：Trime 被卸载后，其数据目录随之消失，无法再通过它关闭守护进程。守护进程检测到该目录连续 10 分钟不存在（可用 `--orphan-sec` 调整）时自行退出，监督进程收到退出码 77 后同样结束，不再重启。退出前删除 `/data/local/tmp/suzu_ai` 中的程序、模型、词表、参数记录和日志，同目录里的其他文件不动。
 - 熄屏联动：Trime 在亮屏或熄屏时设置 Rime 选项 `screen_off`，由原生管线转交给守护进程。默认不设单独的熄屏时限，仅保留该接口。
-- 推理方式在“设置 → 模型与推理 → 推理方式”中切换，默认为应用内推理。两种方式共用推理协议，切换无须重装。若旧守护进程仍在运行，需要 Shizuku 授权才能停止它。输入法核对工作进程的令牌、宿主类型和进程号后提示切换成功。输入法尚未启用时只保存选择。
+- “设置 → 模型与推理 → 推理方式”用于选择推理服务的优先级。3.6.0 及以前可经 Shizuku 启动守护进程，升级后自动改用应用内服务。旧守护进程仍在运行时，Shizuku 已授权则将其停止并删除模型副本，未授权则继续由它提供 AI 重排，手机重启后换用应用内服务。
 - 应用内服务在独立进程 `:suzu_ai` 中运行。输入法通过 `BIND_AUTO_CREATE` 绑定服务，Android 在工作进程退出后重建服务。进入原生服务 10 秒后，连续 3 次探测失败或该进程连续 3 次未回复打分请求时，看门狗会结束该进程。缺少模型时可在模型页重新下载，再点按 AI 徽标重试。高优先级档使用 `BIND_IMPORTANT` 并请求 `THREAD_PRIORITY_DISPLAY`。状态文件中 `host=app` 表示应用内服务，启动和退出记录见 `Android/data/<包名>/files/suzu_ai/service_events.txt`。
 
 ## 文件与代码入口
@@ -81,7 +77,7 @@ Trime（输入法进程）                              推理进程
 | `tests/daemon/test_daemon.py` | 端到端测试：认证、非法输入、时限、正确性、并发；加 `--chaos` 还会做 `kill -9`、`SIGSTOP` 与删除模型的恢复测试；`--host` 在电脑上跑 |
 | `tools/bench_daemon.py` | 真实打分延迟基准（每次更换新候选） |
 | `trime/` | 改版 Trime 的完整源码，2026-11-01 由上游 `ad5a14be` 硬分叉而来，不再跟随上游。原生部分只有 JNI 入口（`app/src/main/jni/suzu_jni/`），引擎源码在仓库的 `core/` 与 `input-core/`，不需要子模块 |
-| `trime/app/src/main/java/com/osfans/trime/suzu/` | 本项目新增的代码：AI 徽标、Shizuku 启动、应用内推理服务（`ai/`）、光标上文、选错修正、模块状态页。上游文件中的其他改动可用 `git diff 9338bb3 -- android/trime` 查看 |
+| `trime/app/src/main/java/com/osfans/trime/suzu/` | 本项目新增的代码：AI 徽标、应用内推理服务（`ai/`）、光标上文、选错修正、模块状态页。上游文件中的其他改动可用 `git diff 9338bb3 -- android/trime` 查看 |
 | `trime/app/src/main/java/com/osfans/trime/suzu/SuzuAppContext.kt` | 光标上文：没有未上屏编码时用 `getTextBeforeCursor` 读光标前最多 160 个字，经 JNI 写进客户端，由原生管线的上文接入层读取，读不到则退回上屏历史。密码框、数字框、电话框和无痕模式不读，文字只在内存里 |
 | `trime/app/src/main/java/com/osfans/trime/suzu/SuzuFix.kt`、`FixChoicesUi.kt` | 选错修正建议（试验）：每次整段选词，原生管线把所选词和同页候选登记到客户端（`fix_note`），上屏时由 `SuzuFix` 领取。停顿 1.5 秒后补上右侧已打的文字，给句中最近的几个词与各自的候选打整句分（经单独的连接请求守护进程），某个候选高出门控时在工具栏提示“A → B”，点了才核对并替换。门控：选了 AI 改过的首位为 5，其他为 8。光标换词：光标点到文字上时，在候选栏列出可替换的同音候选，点了只替换对应的一段。词库分不清光标处是词还是单字，要改的文字也可能本身有错，所以不判断边界：原生管线查出从光标处开始和跨过光标的 1 到 4 字各段的同音词，`SuzuFix` 逐段打整句分，统一按“比原文高多少”排序。替换结果相同的只留范围小的，比原文低 8 分以上的不列（暂定值），至少列 3 个，最多 8 个。最近整段选过的词还会列出选词时的同页候选。领取、定位、打分、出现、采纳、忽略等事件只记数字，写入用户目录的 `fix_stats.tsv`。密码框和无痕模式不查 |
 | `trime/app/src/main/java/com/osfans/trime/suzu/SuzuFeatures.kt`、`settings/SuzuFeatureFragment.kt` | “设置 → 输入功能”与“设置 → AI 与排序”：各功能的开关。开关写入共享核心的设置文件 `suzu_rank.yaml`，字段与桌面端相同，由原生管线直接读取。AI 重排以 `ai_status.json` 为准，条件不满足时开关为关且不可点。诊断记录的三个 `.enabled` 文件由“高级与诊断”页开关，切换后重新部署。密码框、数字框、电话框和无痕模式下不写诊断记录 |
@@ -143,7 +139,7 @@ adb push ./suzu-rime-backup.zip /sdcard/Download/
 
 整套产物（改版 APK、守护进程、推理服务）由 `trime/build_apk.sh` 一次完成。前提：JDK 17、Android NDK r28c（`28.2.13676358`，默认取 Android SDK 的 `ndk/` 目录）和 CMake 3.31.6。CMake 默认放在 `~/Dev/ime-deps`，可用环境变量 `IME_DEPS` 指定。工作目录默认是仓库旁边的 `rime-android-port/`，可用 `WORK` 指定。推理部分默认按通用指令集 `armv8.2-a+dotprod+fp16` 编译。只装支持 i8mm 的手机时，可用环境变量 `ARM_ARCH` 指定更高的指令集，如骁龙 8 Gen 2 用 `ARM_ARCH=armv8.6-a+dotprod+fp16+i8mm`。没有 i8mm 的芯片运行这种包会直接崩溃。
 
-单独编译守护进程的命令见 [core/README.md](../core/README.md) 的 Android 一节。交叉编译 `core/` 时只构建 `suzud` 与 `suzu_ai_service`。客户端随 Gradle 的 CMake 编进 `libsuzu_jni.so`，不需要预先解出 `libsuzu_jni.so`。
+单独编译守护进程的命令见 [core/README.md](../core/README.md) 的 Android 一节。交叉编译 `core/` 时只构建 `suzu_ai_service`。客户端随 Gradle 的 CMake 编进 `libsuzu_jni.so`，不需要预先解出 `libsuzu_jni.so`。
 
 没有 NDK 时，守护进程与客户端可以在 Linux 上做主机构建并测试（`tests/run_all.sh`、`tests/daemon/test_daemon.py --host`），协议与行为与手机上相同。
 

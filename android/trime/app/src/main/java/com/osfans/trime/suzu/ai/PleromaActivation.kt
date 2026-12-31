@@ -7,7 +7,6 @@ package com.osfans.trime.suzu.ai
 
 import android.os.Handler
 import android.os.Looper
-import com.osfans.trime.suzu.AiDaemonLauncher
 import com.osfans.trime.util.appContext
 
 /**
@@ -158,7 +157,7 @@ class PleromaActivation(
             PleromaActivation(
                 library = PleromaCore::library,
                 write = { c -> PleromaCore.setPair(c.a, c.b, c.weightA, enable = true) },
-                reload = { AiDaemonLauncher.reloadIfRunning(appContext) },
+                reload = { AiBackends.reloadIfRunning(appContext) },
                 download = PleromaDownloads::startCombination,
                 post = { block -> main.post(block) },
             )

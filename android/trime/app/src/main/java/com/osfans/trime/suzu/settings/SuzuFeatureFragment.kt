@@ -5,7 +5,6 @@
 
 package com.osfans.trime.suzu.settings
 
-import com.osfans.trime.suzu.AiDaemonLauncher
 import com.osfans.trime.suzu.SuzuFeatures
 import com.osfans.trime.R
 import androidx.navigation.fragment.findNavController
@@ -293,15 +292,13 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
         val working = master && st.working
         if (::aiSwitch.isInitialized) {
             aiSwitch.isChecked = master && online
-            aiSwitch.isEnabled = waiting == null && st.block != AiBlock.NoModel && st.block != AiBlock.ShizukuNotRunning
+            aiSwitch.isEnabled = waiting == null && st.block != AiBlock.NoModel
             aiSwitch.summary =
                 when {
                     waiting == true -> getString(if (online) R.string.suzu_ai_turning_on else R.string.suzu_ai_starting_service)
                     waiting == false -> getString(R.string.suzu_turning_off)
                     st.block == AiBlock.NoModel -> getString(R.string.suzu_ai_need_model_page)
-                    st.block == AiBlock.ShizukuNotRunning -> getString(R.string.suzu_ai_need_shizuku)
                     !master -> getString(R.string.suzu_ai_master_off)
-                    st.block == AiBlock.NeedsPermission -> getString(R.string.suzu_ai_will_request_permission)
                     st.block == AiBlock.DaemonOffline -> getString(R.string.suzu_ai_will_start)
                     !st.enabled -> getString(R.string.suzu_ai_paused)
                     st.loaded -> getString(R.string.suzu_on)
@@ -353,7 +350,7 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
 
     private fun toggleAi(on: Boolean) {
         val st = SuzuFeatures.aiState()
-        if (st.block == AiBlock.NoModel || st.block == AiBlock.ShizukuNotRunning) {
+        if (st.block == AiBlock.NoModel) {
             refresh()
             return
         }
@@ -372,16 +369,7 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
                 await(on)
             }
             AiBlock.DaemonOffline -> if (on) startDaemon() else refresh()
-            AiBlock.NeedsPermission -> if (on) {
-                // 用户拒绝授权：开关退回关闭，和实际状态一致
-                AiDaemonLauncher.requestPermission(onDenied = {
-                    SuzuFeatures.aiMaster = false
-                    if (isAdded) refresh()
-                }) { if (isAdded) startDaemon() }
-            } else {
-                refresh()
-            }
-            else -> refresh()
+            AiBlock.NoModel -> refresh()
         }
     }
 
@@ -389,21 +377,10 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
         SuzuFeatures.saveAiChoice(true)
         await(true, START_MS)
         val app = requireContext().applicationContext
-        val backend = AiBackends.current(app)
-        if (backend.isAppService) {
-            AiBackends.switchTo(app, backend) { msg ->
-                if (AppAiConnection.readyPid <= 0) {
-                    aiTarget = null
-                    context?.toast(msg)
-                }
-                if (isAdded) refresh()
-            }
-            return
-        }
-        AiDaemonLauncher.start(app) { r ->
-            if (r is AiDaemonLauncher.Result.Failed) {
+        AiBackends.switchTo(app, AiBackends.current(app)) { msg ->
+            if (AppAiConnection.readyPid <= 0) {
                 aiTarget = null
-                context?.toast(r.reason)
+                context?.toast(msg)
             }
             if (isAdded) refresh()
         }

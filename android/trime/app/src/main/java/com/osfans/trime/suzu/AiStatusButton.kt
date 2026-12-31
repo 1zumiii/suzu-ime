@@ -14,12 +14,12 @@ import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.widget.TextView
 import android.widget.Toast
 import com.osfans.trime.data.base.DataManager
-import com.osfans.trime.suzu.ai.AiBackend
 import com.osfans.trime.suzu.ai.AiBackends
 import com.osfans.trime.suzu.ai.AppAiConnection
 import org.json.JSONObject
@@ -51,11 +51,11 @@ internal fun fusedModelName(
 }
 
 /**
- * AI 重排守护进程（suzud）的状态指示和手动启停。读用户目录里的 ai_status.json。
+ * AI 推理服务的状态指示和手动启停。读用户目录里的 ai_status.json。
  * 颜色表示开关与健康，实心/空心表示模型在不在内存里：
  *   绿● 在线（点 = 关闭）；绿○ 开着但模型已卸载（点 = 立即加载）；黄◐ 加载中/启动中/重启中；
- *   灰○ 已关闭（点 = 开启）；红● 守护进程不在或已停止（点 = 经 Shizuku 启动）。
- * 点一下立刻有触感和动画；长按：看详情。从没部署过守护进程（文件不存在）时不显示。
+ *   灰○ 已关闭（点 = 开启）；红● 推理服务不在或已停止（点 = 重新启动）。
+ * 点一下立刻有触感和动画；长按：看详情。设置里关闭 AI 重排时不显示。
  * [onSetEnabled] 将徽标确认的目标值同步到当前输入方案。
  */
 class AiStatusButton(
@@ -70,7 +70,7 @@ class AiStatusButton(
     private var pendingUntil = 0L
     private var animationStartedAt: Long? = null
 
-    // 守护进程离线时，点一下 = 经 Shizuku 启动它；启动期间显示"启动中"
+    // 推理服务离线时，点一下 = 重新启动它；启动期间显示"启动中"
     private var offlineNow = false
     private var startingUntil = 0L
     private var appWaitingSince: Long? = null
@@ -98,12 +98,12 @@ class AiStatusButton(
             if (!isClickable) return@setOnClickListener
             performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
             if (offlineNow) {
-                AiDaemonLauncher.info("点按徽标：offline=true")
-                startDaemon(userInitiated = true)
+                info("点按徽标：offline=true")
+                startService()
                 return@setOnClickListener
             }
             val target = pendingTarget?.not() ?: enableOnClick
-            AiDaemonLauncher.info("点按徽标：target=$target pending=$pendingTarget")
+            info("点按徽标：target=$target pending=$pendingTarget")
             onSetEnabled(target)
             pendingTarget = target
             pendingUntil = SystemClock.uptimeMillis() + PENDING_MS
@@ -131,12 +131,12 @@ class AiStatusButton(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        AiDaemonLauncher.info("徽标挂载")
+        info("徽标挂载")
         handler.post(tick)
     }
 
     override fun onDetachedFromWindow() {
-        AiDaemonLauncher.info("徽标卸载")
+        info("徽标卸载")
         handler.removeCallbacks(tick)
         animate().cancel()
         animationStartedAt = null
@@ -159,56 +159,22 @@ class AiStatusButton(
         visibility = VISIBLE
     }
 
-    /**
-     * 启动推理服务。Shizuku 方案经 Shizuku 拉起守护进程；应用内方案绑定推理服务，绑着却离线就让它重建。
-     * userInitiated = 用户点的（可以弹授权/提示）；否则是静默的自动重试。
-     */
-    private fun startDaemon(userInitiated: Boolean) {
+    /** 用户点按离线的徽标：重新启动推理服务 */
+    private fun startService() {
         if (AiBackends.locked || AiBackends.switching) return
-        val backend = AiBackends.current(context)
-        if (backend.isAppService) {
-            appWaitingSince = null
-            beginStartup(userInitiated)
-            AiDaemonLauncher.info("点按启动应用内推理服务")
-            if (!AiBackends.legacyShell) {
-                // 点按徽标是重启服务：成功时徽标变绿即可，只在失败时提示原因
-                AiBackends.switchTo(context, backend) { msg ->
-                    if (AppAiConnection.readyPid <= 0) Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                }
-            } else {
-                AiBackends.attach(context)
-            }
+        appWaitingSince = null
+        startingUntil = SystemClock.uptimeMillis() + START_MS
+        show(YELLOW, context.getString(R.string.suzu_ai_starting))
+        pop()
+        scheduleTick()
+        info("点按启动推理服务")
+        if (AiBackends.legacyShell) {
+            AiBackends.attach(context)
             return
         }
-        when (AiDaemonLauncher.availability()) {
-            AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING ->
-                if (userInitiated) {
-                    AiDaemonLauncher.log("点按启动：Shizuku 未运行或尚未连上")
-                    Toast.makeText(context, R.string.suzu_shizuku_not_running, Toast.LENGTH_LONG).show()
-                }
-            AiDaemonLauncher.Availability.NEEDS_PERMISSION ->
-                if (userInitiated) {
-                    AiDaemonLauncher.log("点按启动：没有 Shizuku 授权，弹出授权请求")
-                    AiDaemonLauncher.requestPermission { startDaemon(true) }   // 弹出 Shizuku 的授权请求
-                }
-            AiDaemonLauncher.Availability.READY -> {
-                beginStartup(userInitiated)
-                AiDaemonLauncher.start(context) { r ->
-                    if (r is AiDaemonLauncher.Result.Failed) {
-                        startingUntil = 0
-                        if (userInitiated) Toast.makeText(context, r.reason, Toast.LENGTH_LONG).show()
-                    }
-                }
-            }
-        }
-    }
-
-    private fun beginStartup(userInitiated: Boolean) {
-        startingUntil = SystemClock.uptimeMillis() + START_MS
-        if (userInitiated) {
-            show(YELLOW, context.getString(R.string.suzu_ai_starting))
-            pop()
-            scheduleTick()
+        // 成功时徽标变绿即可，只在失败时提示原因
+        AiBackends.switchTo(context, AiBackends.current(context)) { msg ->
+            if (AppAiConnection.readyPid <= 0) Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -239,17 +205,7 @@ class AiStatusButton(
             return
         }
         val f = DataManager.userDataDir.resolve("ai_status.json")
-        val backend = AiBackends.current(context)
-        val appService = backend.isAppService && !AiBackends.legacyShell
-        // 从没部署过守护进程：Shizuku 方案只有 Shizuku 在运行时才显示（红色，点一下就能启动）；否则隐藏
-        if (!f.exists() && backend == AiBackend.SHIZUKU &&
-            AiDaemonLauncher.availability() == AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING
-        ) {
-            animationStartedAt = null
-            visibility = GONE
-            return
-        }
-        if (AiDaemonLauncher.takeFirstCheck(context)) startDaemon(userInitiated = false)
+        val appService = !AiBackends.legacyShell
         val j =
             try {
                 JSONObject(f.readText())
@@ -295,19 +251,11 @@ class AiStatusButton(
 
         if (!fresh) {
             val now = SystemClock.uptimeMillis()
-            // Shizuku 已授权时每分钟最多试一次。应用内方案由连接管理器恢复。
-            if (!backend.isAppService && now >= startingUntil &&
-                System.currentTimeMillis() - AiDaemonLauncher.lastAttemptMs > AUTO_RETRY_MS &&
-                AiDaemonLauncher.availability() == AiDaemonLauncher.Availability.READY
-            ) {
-                startDaemon(userInitiated = false)
-            }
-            if (backend.isAppService) {
-                AppAiConnection.problem?.let {
-                    appWaitingSince = null
-                    show(RED, it)
-                    return
-                }
+            // 恢复由连接管理器负责，这里只显示原因
+            AppAiConnection.problem?.let {
+                appWaitingSince = null
+                show(RED, it)
+                return
             }
             if (appService && AppAiConnection.isBound()) {
                 if (AppAiConnection.isPreparing) {
@@ -344,7 +292,7 @@ class AiStatusButton(
                 show(
                     RED,
                     context.getString(if (stopped) R.string.suzu_ai_stopped else R.string.suzu_ai_offline) + "\n" +
-                        context.getString(if (backend.isAppService) R.string.suzu_ai_tap_restart_app else R.string.suzu_ai_tap_start_shizuku),
+                        context.getString(R.string.suzu_ai_tap_restart_app),
                 )
             j.optString("role") == "supervisor" ->
                 show(YELLOW, context.getString(R.string.suzu_ai_restarting))
@@ -357,12 +305,13 @@ class AiStatusButton(
         }
     }
 
+    private fun info(msg: String) = Log.i("SuzuAi", msg)
+
     companion object {
         private const val POLL_MS = 5000L
         private const val FAST_MS = 400L
         private const val PENDING_MS = 15000L
         private const val START_MS = 20000L
-        private const val AUTO_RETRY_MS = 60000L
         private const val STALE_S = 15
         private val TRANSITION_FRAMES = arrayOf("○ AI", "◐ AI", "◑ AI")
         private val GREEN = Color.rgb(0x2E, 0xA0, 0x43)

@@ -6,6 +6,7 @@
 package com.osfans.trime.suzu
 
 import com.osfans.trime.suzu.dict.DictCatalog
+import com.osfans.trime.suzu.ai.AiBackends
 import com.osfans.trime.suzu.ai.PleromaCore
 import androidx.annotation.StringRes
 import android.content.Context
@@ -295,7 +296,7 @@ object SuzuAssets {
         // 换好模型后，清理未下完的临时下载目录，但保留 .suzu-models 中已完整缓存的其他模型
         userDir.resolve(MODEL_DOWNLOADS).listFiles()?.forEach { it.deleteRecursively() }
         // AI 服务正在跑时重启它，换上新模型
-        AiDaemonLauncher.reloadIfRunning(appContext)
+        AiBackends.reloadIfRunning(appContext)
     }
 
     /** 当前装的模型名（suzu.name 第一行），没有模型时为 null */
@@ -364,7 +365,7 @@ object SuzuAssets {
             userDir.resolve(MODEL_PATCH).delete()
             userDir.resolve(MODEL_DOWNLOADS).deleteRecursively()
             // AI 服务目录里也有一份模型副本：停掉 AI 服务并删掉它，不然手机里还留着约 50～100 MB
-            AiDaemonLauncher.stopAndRemoveCopies(appContext)
+            AiBackends.stopAndRemoveCopies(appContext)
         } else {
             userDir.resolve(GRAMMAR_INFO).delete()
             userDir.resolve(GRAMMAR_PART_DIGEST).delete()

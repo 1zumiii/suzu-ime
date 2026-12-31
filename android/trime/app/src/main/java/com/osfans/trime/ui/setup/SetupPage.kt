@@ -6,14 +6,11 @@
 package com.osfans.trime.ui.setup
 
 import android.content.Context
-import android.content.Intent
 import android.widget.Toast
 import androidx.core.content.edit
-import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
 import androidx.preference.PreferenceManager
 import com.osfans.trime.R
-import com.osfans.trime.suzu.AiDaemonLauncher
 import com.osfans.trime.suzu.SuzuAsset
 import com.osfans.trime.suzu.SuzuAssets
 import com.osfans.trime.suzu.SuzuModel
@@ -73,12 +70,7 @@ enum class SetupPage(val required: Boolean) {
         Model -> context.getString(R.string.suzu_setup_model_hint, model.sizeMb) + stateText(context, SuzuAsset.Model)
         Ai -> when {
             !inferenceReady() -> context.getString(R.string.suzu_setup_ai_needs_model)
-            AiBackends.current(context).isAppService -> context.getString(R.string.suzu_setup_ai_app)
-            else -> when (AiDaemonLauncher.availability()) {
-                AiDaemonLauncher.Availability.READY -> context.getString(R.string.suzu_setup_ai_ready)
-                AiDaemonLauncher.Availability.NEEDS_PERMISSION -> context.getString(R.string.suzu_setup_ai_permission)
-                AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING -> context.getString(R.string.suzu_setup_ai_shizuku)
-            }
+            else -> context.getString(R.string.suzu_setup_ai_app)
         }
     }
 
@@ -93,11 +85,7 @@ enum class SetupPage(val required: Boolean) {
         Select -> context.getText(R.string.setup__select_ime)
         Pinyin -> ""
         Model -> context.getText(if (SuzuAssets.state(asset!!) is SuzuAssets.State.Downloading) R.string.suzu_cancel_download else R.string.suzu_download)
-        Ai -> if (AiBackends.current(context).isAppService) context.getText(R.string.suzu_start_ai) else when (AiDaemonLauncher.availability()) {
-            AiDaemonLauncher.Availability.READY -> context.getText(R.string.suzu_start_ai)
-            AiDaemonLauncher.Availability.NEEDS_PERMISSION -> context.getText(R.string.suzu_grant_permission)
-            AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING -> context.getText(R.string.suzu_open_shizuku)
-        }
+        Ai -> context.getText(R.string.suzu_start_ai)
     }
 
     /** 正在下载时的百分比，其他时候为 null */
@@ -119,41 +107,18 @@ enum class SetupPage(val required: Boolean) {
                     SuzuAssets.start(model)
                 }
             }
-            Ai -> if (AiBackends.current(activity).isAppService) startAi(activity) else when (AiDaemonLauncher.availability()) {
-                AiDaemonLauncher.Availability.READY -> startAi(activity)
-                AiDaemonLauncher.Availability.NEEDS_PERMISSION -> AiDaemonLauncher.requestPermission { startAi(activity) }
-                AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING -> openShizuku(activity)
-            }
+            Ai -> startAi(activity)
         }
     }
 
     private fun startAi(activity: FragmentActivity) {
         // 用户在引导里主动选择了启动，把 AI 开关记为开启（没有这个文件时守护进程也默认开启，这里写明确的选择）
         DataManager.userDataDir.resolve("ai_enabled.state").writeText("1")
-        val backend = AiBackends.current(activity)
-        if (backend.isAppService) {
-            AiBackends.switchTo(activity, backend) { message ->
-                aiStarted = AppAiConnection.readyPid > 0
-                Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
-                (activity as? SetupActivity)?.refreshCurrentFragment()
-            }
-            return
-        }
-        AiDaemonLauncher.start(activity) { result ->
-            // 启动失败不能标成完成：说明原因，这一步保持未完成，用户可以重试或跳过
-            if (result is AiDaemonLauncher.Result.Failed) {
-                Toast.makeText(activity, activity.getString(R.string.suzu_setup_ai_failed, result.reason), Toast.LENGTH_LONG).show()
-            } else {
-                aiStarted = true
-            }
+        AiBackends.switchTo(activity, AiBackends.current(activity)) { message ->
+            aiStarted = AppAiConnection.readyPid > 0
+            Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
             (activity as? SetupActivity)?.refreshCurrentFragment()
         }
-    }
-
-    private fun openShizuku(activity: FragmentActivity) {
-        val intent = activity.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-            ?: Intent(Intent.ACTION_VIEW, "https://shizuku.rikka.app/download/".toUri())
-        activity.startActivity(intent)
     }
 
     fun isDone() = when (this) {

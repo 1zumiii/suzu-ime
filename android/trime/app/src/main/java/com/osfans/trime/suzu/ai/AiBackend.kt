@@ -12,8 +12,8 @@ import android.app.ActivityManager
 import android.content.Context
 import com.osfans.trime.TrimeApplication
 import com.osfans.trime.data.base.DataManager
-import com.osfans.trime.suzu.AiDaemonLauncher
 import com.osfans.trime.suzu.BoundedCalls
+import com.osfans.trime.suzu.ShizukuAccess
 import com.osfans.trime.suzu.SuzuAsset
 import com.osfans.trime.suzu.SuzuAssets
 import com.osfans.trime.suzu.SuzuFeatures
@@ -26,12 +26,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 
 /**
- * AI 重排的推理由谁来跑。两种方案说同一套线路协议（127.0.0.1:17920、用户目录里的 llm_token 与 ai_status.json），
- * 客户端（并在 libsuzu_jni.so 里）与管线不区分，所以切换不用重装，也不用重新部署。同一时间只让一种方案在跑：
- * 端口只有一个，切换时先停旧的再起新的。
- *
+ * AI 推理的方式。推理都在应用自己的服务进程 :suzu_ai 里，客户端（并在 libsuzu_jni.so 里）经 127.0.0.1:17920 与它通信，
+ * 用户目录里的 llm_token 与 ai_status.json 是令牌和状态。两种方式只差进程与线程的优先级。
+ * 旧版存下的其他选择按 [DEFAULT] 处理
  */
 enum class AiBackend(
     val id: String,
@@ -47,12 +47,7 @@ enum class AiBackend(
 
     /** 同上，加 BIND_IMPORTANT，推理线程优先级提到 THREAD_PRIORITY_DISPLAY。实测与默认差别在 1～2 ms 内 */
     APP_SERVICE_BOOSTED("app_boosted", R.string.suzu_backend_boosted, R.string.suzu_backend_boosted_summary),
-
-    /** 0.6.1 及以前的方式：Shizuku 以 shell 身份拉起守护进程（监督进程 + 工作进程），重启设备后要重新经 Shizuku 启动 */
-    SHIZUKU("shizuku", R.string.suzu_backend_shizuku, R.string.suzu_backend_shizuku_summary),
     ;
-
-    val isAppService get() = this != SHIZUKU
 
     val title: String get() = appContext.getString(titleRes)
     val summary: String get() = appContext.getString(summaryRes)
@@ -99,7 +94,7 @@ object AiBackends {
     val switching get() = transition.active
 
     /**
-     * 选了应用内推理，但端口仍被旧版 Shizuku 守护进程占着、又没法经 Shizuku 停掉它（多见于从 0.6.1 升级）。
+     * 端口仍被旧版（3.6.0 及以前）经 Shizuku 启动的守护进程占着、又没法经 Shizuku 停掉它。
      * 这时不启动应用内服务（免得两份模型同时占内存），AI 先由旧守护进程提供，协议相同照常可用。
      * 旧守护进程随手机重启消失，之后打开键盘时自动接上应用内推理。
      */
@@ -109,19 +104,15 @@ object AiBackends {
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun current(context: Context): AiBackend {
-        // 解锁前用户目录不可读，应用内推理读不到模型，不绑定（按 Shizuku 方案处理即什么都不做）
-        if (locked) return AiBackend.SHIZUKU
-        return AiBackend.fromId(prefs(context).getString(KEY, null))
-    }
+    /** 解锁前读不到偏好与模型，调用方先看 [locked] */
+    fun current(context: Context): AiBackend =
+        if (locked) AiBackend.DEFAULT else AiBackend.fromId(prefs(context).getString(KEY, null))
 
     fun onImeCreate(context: Context) {
         imeActive = true
         if (locked) return
         val app = context.applicationContext
-        // 还没选过（新装，或从 0.6.1 及以前升级）：一律用默认的应用内推理
-        if (!prefs(app).contains(KEY)) prefs(app).edit().putString(KEY, AiBackend.DEFAULT.id).apply()
-        if (current(app).isAppService && !switching) attach(app)
+        if (!switching) attach(app)
     }
 
     fun onInputVisibilityChanged(context: Context, visible: Boolean) {
@@ -135,7 +126,7 @@ object AiBackends {
     }
 
     private fun attachIfNeeded(context: Context) {
-        if (imeActive && SuzuFeatures.aiMaster && current(context).isAppService && AppAiConnection.problem == null) {
+        if (imeActive && SuzuFeatures.aiMaster && AppAiConnection.problem == null) {
             attach(context)
         }
     }
@@ -150,13 +141,12 @@ object AiBackends {
         transition.start(
             work = {
                 val shell = shellOwnsPort()
-                if (shell && AiDaemonLauncher.readyWithin()) {
-                    val stop = AiDaemonLauncher.stop()
+                if (shell && ShizukuAccess.readyWithin()) {
+                    val stop = ShizukuAccess.stopLegacyDaemon()
                     AiEvents.append(app, "attach: stop legacy shell -> $stop")
                 }
                 legacyShell = shell && shellOwnsPort()
-                val backend = current(app)
-                if (!legacyShell && imeActive && backend.isAppService) AppAiConnection.bind(app, backend)
+                if (!legacyShell && imeActive) AppAiConnection.bind(app, current(app))
                 AiEvents.append(app, "attach shell=$shell legacy=$legacyShell")
             },
             done = { it.onFailure { e -> AiEvents.append(app, "attach failed: ${e.javaClass.simpleName}") } },
@@ -171,6 +161,20 @@ object AiBackends {
         imeActive = false
         AppAiConnection.inputVisible = false
         AppAiConnection.unbind()
+    }
+
+    /** 模型或组合改变后重启正在跑的推理服务 */
+    fun reloadIfRunning(context: Context) {
+        scope.launch { if (AppAiConnection.isBound()) switchTo(context, current(context)) {} }
+    }
+
+    /** 删除模型后调用：停掉推理服务，删掉它复制到内部存储的模型与词表 */
+    fun stopAndRemoveCopies(context: Context) {
+        scope.launch {
+            AppAiConnection.unbind()
+            val dir = File(context.noBackupFilesDir, "suzu_ai")
+            SuzuAsset.Model.fileNames.forEach { File(dir, it).delete() }
+        }
     }
 
     /** 所有入口在主线程调用。新选择取消旧切换，已经发出的 shell 命令按提交顺序执行。 */
@@ -191,7 +195,7 @@ object AiBackends {
     }
 
     private suspend fun change(app: Context, target: AiBackend): String {
-        if (target.isAppService && !SuzuAssets.isInstalled(SuzuAsset.Model)) return app.getString(R.string.suzu_ai_need_model)
+        if (!SuzuAssets.isInstalled(SuzuAsset.Model)) return app.getString(R.string.suzu_ai_need_model)
         val old = current(app)
         AiEvents.append(app, "switch ${old.id} -> ${target.id}")
         AppAiConnection.unbind()
@@ -208,44 +212,29 @@ object AiBackends {
         }
         if (exited != true) return app.getString(R.string.suzu_ai_process_busy)
 
-        // 应用内推理在端口空闲时完全绕过 Shizuku，避免无关的 Binder 探测阻塞绑定。
-        val stopShell = if (target.isAppService) shellOwnsPort() else old == AiBackend.SHIZUKU
-        val shellReady = (stopShell || !target.isAppService) && AiDaemonLauncher.readyWithin()
-        if (shellReady && stopShell) {
-            val stop = AiDaemonLauncher.stop()
-            if (stop is AiDaemonLauncher.Result.Failed) return stop.reason
-        }
-        if (target.isAppService && withContext(Dispatchers.IO) { PortProbe.occupied() }) {
-            return app.getString(R.string.suzu_ai_port_busy)
-        }
+        // 端口空闲时完全绕过 Shizuku，避免无关的 Binder 探测阻塞绑定
+        if (shellOwnsPort() && ShizukuAccess.readyWithin()) ShizukuAccess.stopLegacyDaemon()
+        if (withContext(Dispatchers.IO) { PortProbe.occupied() }) return app.getString(R.string.suzu_ai_port_busy)
         prefs(app).edit().putString(KEY, target.id).apply()
         legacyShell = false
-        if (target.isAppService) {
-            if (!imeActive) return app.getString(R.string.suzu_ai_saved_wait_ime, target.title)
-            if (!AppAiConnection.bind(app, target)) return AppAiConnection.problem ?: app.getString(R.string.suzu_ai_bind_failed)
-        } else {
-            if (!shellReady) return app.getString(R.string.suzu_ai_saved_shizuku)
-            val start = AiDaemonLauncher.startShell(app)
-            if (start is AiDaemonLauncher.Result.Failed) return start.reason
-        }
+        if (!imeActive) return app.getString(R.string.suzu_ai_saved_wait_ime, target.title)
+        if (!AppAiConnection.bind(app, target)) return AppAiConnection.problem ?: app.getString(R.string.suzu_ai_bind_failed)
 
-        if (target.isAppService) AppAiConnection.switchingProbe = true
+        AppAiConnection.switchingProbe = true
         return try {
             withTimeoutOrNull(15_000) {
                 while (true) {
-                    if (target.isAppService) {
-                        if (!imeActive) return@withTimeoutOrNull app.getString(R.string.suzu_ai_saved_wait_ime, target.title)
-                        // 等待期间输入法可能已销毁又重新创建。
-                        if (!AppAiConnection.isBound() && AppAiConnection.problem == null) AppAiConnection.bind(app, target)
-                        AppAiConnection.problem?.let { return@withTimeoutOrNull it }
-                        if (AppAiConnection.readyPid > 0) break
-                    } else if (shellOwnsPort()) break
+                    if (!imeActive) return@withTimeoutOrNull app.getString(R.string.suzu_ai_saved_wait_ime, target.title)
+                    // 等待期间输入法可能已销毁又重新创建。
+                    if (!AppAiConnection.isBound() && AppAiConnection.problem == null) AppAiConnection.bind(app, target)
+                    AppAiConnection.problem?.let { return@withTimeoutOrNull it }
+                    if (AppAiConnection.readyPid > 0) break
                     delay(200)
                 }
                 if (old == target) app.getString(R.string.suzu_ai_restarted) else app.getString(R.string.suzu_ai_switched, target.title)
             } ?: app.getString(R.string.suzu_ai_saved_unconfirmed, target.title)
         } finally {
-            if (target.isAppService) AppAiConnection.switchingProbe = false
+            AppAiConnection.switchingProbe = false
         }
     }
 }

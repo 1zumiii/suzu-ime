@@ -6,7 +6,7 @@
 package com.osfans.trime.suzu.settings
 
 import com.osfans.trime.suzu.dict.PackInstaller
-import com.osfans.trime.suzu.AiDaemonLauncher
+import com.osfans.trime.suzu.ShizukuAccess
 import com.osfans.trime.suzu.SuzuAssets
 import com.osfans.trime.suzu.dict.DictPacks
 import com.osfans.trime.suzu.migration.SuzuMigration
@@ -246,10 +246,10 @@ class ModuleStatusActivity : Activity() {
                 out += Item.Row(if (over > 0) YELLOW else GREEN, s(R.string.suzu_ms_wait_over), s(R.string.suzu_ms_times, over))
             }
         }
-        val sz = when (AiDaemonLauncher.availability()) {
-            AiDaemonLauncher.Availability.READY -> GREEN to s(R.string.suzu_ms_authorized)
-            AiDaemonLauncher.Availability.NEEDS_PERMISSION -> YELLOW to s(R.string.suzu_ms_running_needs_auth)
-            AiDaemonLauncher.Availability.SHIZUKU_NOT_RUNNING -> GRAY to s(R.string.suzu_ms_not_running)
+        val sz = when (ShizukuAccess.availability()) {
+            ShizukuAccess.Availability.READY -> GREEN to s(R.string.suzu_ms_authorized)
+            ShizukuAccess.Availability.NEEDS_PERMISSION -> YELLOW to s(R.string.suzu_ms_running_needs_auth)
+            ShizukuAccess.Availability.SHIZUKU_NOT_RUNNING -> GRAY to s(R.string.suzu_ms_not_running)
         }
         out += Item.Row(sz.first, s(R.string.suzu_ms_shizuku), sz.second)
 

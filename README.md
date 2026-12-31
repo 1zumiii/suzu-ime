@@ -121,7 +121,7 @@ Android、macOS 与 Windows 共用同一套自研输入引擎与 AI 推理核心
 
 模型下载和 AI 服务均为可选项，不启用 AI 也可正常使用输入法。
 
-AI 推理默认在应用内运行，手机重启后无需手动启动。也可在“设置 → 模型与推理 → 推理方式”中改用 Shizuku 守护进程。词库可在“设置 → 词库”中管理。
+AI 推理在应用内运行，手机重启后无需手动启动。词库可在“设置 → 词库”中管理。
 
 更多信息见 [Android 使用与技术说明](android/README.md)。从旧包名升级请参考 [迁移步骤](android/README.md#从旧包名迁移)。
 
@@ -349,7 +349,7 @@ Android、macOS 和 Windows 共用 `core/` 中的推理、调度、业务层与�
 
 | 平台 | 输入法前端 | 运行方式 |
 |---|---|---|
-| Android | 改版同文输入法（Trime） | 默认在应用内的独立推理进程中运行，也可改用 Shizuku 或 adb 启动的守护进程 `suzud` |
+| Android | 改版同文输入法（Trime） | 在应用内的独立推理进程中运行 |
 | macOS | Suzu for macOS | 通过 `input-core` 在进程内运行 Suzu 的输入引擎和推理核心 |
 | Windows | Suzu for Windows | 独立服务进程 `SuzuServer.exe` 运行 `input-core`，TSF 前端经本地命名管道通信 |
 

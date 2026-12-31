@@ -105,14 +105,14 @@ class AppAiService : Service() {
     }
 
     /**
-     * 与 AiDaemonLauncher 的启动脚本相同的参数，只是路径换成本应用自己的目录。模型缺任一文件就返回 null。
+     * 推理服务的启动参数，模型先复制到本应用的内部存储。缺任一文件就返回 null。
      * pleroma 不为空时（组合推理，或模型库里的单个模型）用它给的模型代替 suzu.gguf，组合时再加上模型 B 与权重
      */
     private fun buildArgs(ctx: Context, rimeDir: String?, restarts: Int, lastExit: String, pleroma: PleromaCore.Load?): Array<String>? {
         if (rimeDir.isNullOrEmpty()) return null
         val src = File(rimeDir)
         val dst = File(ctx.noBackupFilesDir, "suzu_ai").also { it.mkdirs() }
-        // 模型复制到内部存储：/sdcard 是 FUSE，mmap 读模型比内部存储慢（Shizuku 方案同样复制到 /data/local/tmp）
+        // 模型复制到内部存储：/sdcard 是 FUSE，mmap 读模型比内部存储慢
         val fused = mutableListOf<String>()
         val model: File
         val vocab: File
@@ -132,8 +132,8 @@ class AppAiService : Service() {
                 // 精排复制不了就只用组合
                 if (pleroma.refiner.isNotEmpty()) copy(pleroma.refiner)?.let { fused += listOf("--refiner", it.path) }
             }
-            // 换下来的模型副本不留：每个 50～100 MB
-            lib.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
+            // 换下来的模型副本不留：每个 50～100 MB。旁边的 .r8-v2 是推理核心的权重缓存，由它自己清理
+            lib.listFiles()?.filter { it.isFile && it.name !in keep }?.forEach { it.delete() }
             AiEvents.append(ctx, "service: pleroma fused=${pleroma.fused} a=${model.name} b=${pleroma.model_b.substringAfterLast('/')} w=${pleroma.weight_a} refiner=${"--refiner" in fused}")
         } else {
             model = syncCopy(File(src, MODEL), File(dst, MODEL)) ?: return null

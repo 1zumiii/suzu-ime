@@ -11,7 +11,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <!-- Shizuku 的库要求 API 23，Trime 的 minSdk 是 21；Shizuku 本身只在 6.0 以上的系统上有意义，旧系统上这条功能不会生效 -->
     <uses-sdk tools:overrideLibrary="rikka.shizuku.provider,rikka.shizuku.api,rikka.shizuku.shared,rikka.shizuku.aidl" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- 与本机的 AI 重排守护进程（suzud）通信，下载模型、词库与更新 -->
+    <!-- 与本机的 AI 推理服务通信，下载模型、词库与更新 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- WebDAV 同步：自动同步等有网络时再做；Android 17 起连局域网里的服务器要用户授权 -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -46,7 +46,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
         android:hasFragileUserData="true"
         android:networkSecurityConfig="@xml/network_security_config"
         tools:targetApi="29">
-        <!-- Shizuku：让 Trime 能在手机上直接拉起 AI 重排守护进程（不依赖电脑），首次使用会弹出 Shizuku 的授权请求 -->
+        <!-- Shizuku（可选）：系统接口取不到时读宿主应用的深浅色，以及迁移旧包名的数据 -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"

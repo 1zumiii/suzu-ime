@@ -47,7 +47,7 @@ import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.ime.keyboard.InputFeedbackManager
 import com.osfans.trime.receiver.RimeIntentReceiver
-import com.osfans.trime.suzu.AiDaemonLauncher
+import com.osfans.trime.suzu.ShizukuAccess
 import com.osfans.trime.suzu.HostAppearance
 import com.osfans.trime.suzu.SuzuAppContext
 import com.osfans.trime.suzu.SuzuFeatures
@@ -185,7 +185,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
 
     override fun onCreate() {
         rime = RimeDaemon.createSession(javaClass.name)
-        AiBackends.onImeCreate(this)   // 选了应用内推理服务时绑定它；默认的 Shizuku 方案不受影响
+        AiBackends.onImeCreate(this)
         lifecycleScope.launch {
             runtimeOptionJobs.consumeEach { it.join() }
         }
@@ -206,7 +206,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
             },
             shizukuDark = HostAppearance::query,
             sdkInt = Build.VERSION.SDK_INT,
-            shizukuAvailable = { AiDaemonLauncher.readyWithin(500) },
+            shizukuAvailable = { ShizukuAccess.readyWithin(500) },
         )
         val hostActions = AndroidHostActions(this, prefs)
         val prefsPort = AppPrefsKeyboardPort(prefs)

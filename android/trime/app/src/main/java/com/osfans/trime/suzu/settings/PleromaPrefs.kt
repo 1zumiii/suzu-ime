@@ -14,8 +14,8 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
 import com.google.android.material.slider.Slider
 import com.osfans.trime.R
-import com.osfans.trime.suzu.AiDaemonLauncher
 import com.osfans.trime.suzu.ai.PleromaActivation
+import com.osfans.trime.suzu.ai.AiBackends
 import com.osfans.trime.suzu.ai.PleromaCore
 import com.osfans.trime.suzu.ai.PleromaDownloads
 import com.osfans.trime.ui.common.SheetAction
@@ -408,7 +408,7 @@ class PleromaPrefs(
             render()
             return false
         }
-        AiDaemonLauncher.reloadIfRunning(ctx.applicationContext)
+        AiBackends.reloadIfRunning(ctx.applicationContext)
         render()
         return true
     }
