@@ -614,7 +614,7 @@ void suzu_render_scene_canvas_set_reduced_motion(SuzuRenderSceneCanvas* canvas, 
 }
 
 void suzu_render_scene_canvas_restart(SuzuRenderSceneCanvas* canvas) {
-  if (canvas != nullptr) canvas->motion.Reset();
+  if (canvas != nullptr) canvas->motion.Suspend();
 }
 
 void suzu_render_scene_canvas_play(SuzuRenderSceneCanvas* canvas, int event) {

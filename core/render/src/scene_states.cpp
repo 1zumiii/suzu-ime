@@ -10,7 +10,9 @@ namespace suzu::render {
 namespace {
 
 constexpr int kSteps = 8;        // 一帧里最多连着换几次，写成死循环时不会卡住
+constexpr int kCatchUp = 1024;   // 补上收起的那段时间时，最多连着换几次
 constexpr double kPause = 0.5;   // 两帧隔这么久，当作停画过
+constexpr std::array<SceneCue, 3> kTouches{SceneCue::kType, SceneCue::kSelect, SceneCue::kPage};
 constexpr double kLongAgo = 1000.0;
 
 int Count(const ScenePartState& s, int frames) noexcept { return s.frames.empty() ? std::max(1, frames) : static_cast<int>(s.frames.size()); }
@@ -23,7 +25,22 @@ int Shown(const ScenePartState& s, int frames, float fps, double t) noexcept {
 }
 bool From(const SceneStateMove& r, int state) noexcept { return r.from < 0 || r.from == state; }
 
+// 在这个状态里发生这件事，会不会换到别的状态
+bool Leaves(const ScenePartProps& p, int state, SceneCue cue) noexcept {
+  const auto r = std::find_if(p.moves.begin(), p.moves.end(), [&](const SceneStateMove& a) { return a.cue == cue && From(a, state); });
+  return r != p.moves.end() && r->to != state;
+}
+
 }  // namespace
+
+// “过几秒”从什么时候算起。要去的状态会被打字等操作打断，而现在的状态不理会时，每次操作都重新计时：一直打字就不会睡着
+double SceneStates::Since(const Part& p, const Machine& m, const SceneStateMove& r) const noexcept {
+  double at = m.wait;
+  for (size_t i = 0; i < kTouches.size(); ++i) {
+    if (m.touched[i] > at && Leaves(*p.props, r.to, kTouches[i]) && !Leaves(*p.props, m.state, kTouches[i])) at = m.touched[i];
+  }
+  return at;
+}
 
 double SceneStates::Length(const Part& p, const ScenePartState& s) const noexcept {
   const int n = Count(s, p.frames);
@@ -64,16 +81,16 @@ void SceneStates::Settle(const Part& p, Machine& m) noexcept {
   }
 }
 
-bool SceneStates::Run(const Part& p, Machine& m, bool paused) noexcept {
+bool SceneStates::Run(const Part& p, Machine& m, bool paused, int steps) noexcept {
   bool any = false;
-  for (int i = 0; i < kSteps; ++i) {
+  for (int i = 0; i < steps; ++i) {
     const SceneStateMove* next = nullptr;
     double due = 0.0;
     for (const SceneStateMove& r : p.props->moves) {
       if (!From(r, m.state) || (r.cue != SceneCue::kEnd && r.cue != SceneCue::kAfter)) continue;
       if (r.from < 0 && r.to == m.state) continue;  // “任意状态”不会自己接自己
       if (r.cue == SceneCue::kAfter && paused) continue;
-      const double at = r.cue == SceneCue::kAfter ? m.wait + static_cast<double>(r.after) : m.since + Length(p, p.props->states[static_cast<size_t>(m.state)]);
+      const double at = r.cue == SceneCue::kAfter ? Since(p, m, r) + static_cast<double>(r.after) : m.since + Length(p, p.props->states[static_cast<size_t>(m.state)]);
       if (at <= now_ && (next == nullptr || at < due)) next = &r, due = at;
     }
     if (next == nullptr) break;
@@ -85,7 +102,8 @@ bool SceneStates::Run(const Part& p, Machine& m, bool paused) noexcept {
 
 bool SceneStates::Step(const SceneTheme& theme, const SceneBeat& b) {
   const bool fresh = b.fresh || theme_ != theme.serial || all_.empty();
-  const bool paused = b.now - now_ > kPause;
+  const bool paused = !b.resumed && b.now - now_ > kPause;
+  const double left = now_;
   now_ = b.now, speed_ = b.speed;
   if (fresh) all_.clear();
   theme_ = theme.serial;
@@ -98,7 +116,7 @@ bool SceneStates::Step(const SceneTheme& theme, const SceneBeat& b) {
     // 主题的部件表可能已经搬了地方，每一步重新指过去
     p.props = &m.props, p.frames = frames, p.fps = fps, p.each = m.anchor == SceneAnchor::kItem;
     p.held = hold.state >= 0 && hold.kind == kind && hold.source == m.source ? std::min(hold.state, static_cast<int>(m.props.states.size()) - 1) : -1;
-    const Machine start{0, b.now, b.now, m.props.states.front().pose};
+    const Machine start{0, b.now, b.now, m.props.states.front().pose, {-1e9, -1e9, -1e9}};
     const bool typed = b.typed || b.paged;
     if (p.each && (typed || p.cells.size() != b.count || p.cells.empty())) {
       // 换了一批候选：各格从头来过，已经选中的那格直接到位
@@ -107,12 +125,16 @@ bool SceneStates::Step(const SceneTheme& theme, const SceneBeat& b) {
     } else if (p.cells.empty()) {
       p.cells.assign(1, start);
     }
+    // 候选窗是上屏或取消才收起的，收起也算一次操作
+    if (b.resumed) for (Machine& c : p.cells) c.touched[0] = std::max(c.touched[0], left);
     for (Machine& c : p.cells) {
       if (b.still) c.wait = b.now;
-      else any = Run(p, c, paused) || any;
+      else any = Run(p, c, paused, b.resumed ? kCatchUp : kSteps) || any;
       if (paused) c.wait = b.now;
     }
     // 减少动态效果时停在起始状态，只有每个候选的选中与否照样换
+    const std::array<bool, 3> touched{b.typed, b.moved, b.paged};
+    for (Machine& c : p.cells) for (size_t i = 0; i < touched.size(); ++i) if (touched[i]) c.touched[i] = b.now;
     const auto all = [&](SceneCue cue) { if (!b.still) for (Machine& c : p.cells) any = Fire(p, c, cue, false) || any; };
     if (b.fresh || b.asked == 0) all(SceneCue::kAppear);
     if (b.typed || b.asked == 3) all(SceneCue::kType);

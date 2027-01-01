@@ -367,7 +367,7 @@ void suzu_render_scene_canvas_destroy(SuzuRenderSceneCanvas* canvas);
 void suzu_render_scene_canvas_set_backdrop(SuzuRenderSceneCanvas* canvas, int ready);
 // 系统要求减少动态效果时设为 1，换选过渡直接到位。默认为 0
 void suzu_render_scene_canvas_set_reduced_motion(SuzuRenderSceneCanvas* canvas, int reduced);
-// 候选窗收起后调用：下一次弹出时部件重新演“出现”，也不从上次的选中处滑过来
+// 候选窗收起后调用：下一次弹出时不从上次的选中处滑过来。30 秒内再弹出，部件接着上次的状态，更久才重新演“出现”
 void suzu_render_scene_canvas_restart(SuzuRenderSceneCanvas* canvas);
 // 编辑主题时试看部件的动作：event 为 0 出现、1 换选、2 翻页、3 打字（只有状态机看），从下一次画起演
 void suzu_render_scene_canvas_play(SuzuRenderSceneCanvas* canvas, int event);

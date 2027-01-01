@@ -66,7 +66,7 @@ final class SceneRenderer: @unchecked Sendable {
                                    height: CGFloat(out.solid.bottom - out.solid.top)))
     }
 
-    /// 候选框收起后调用，下一次弹出时重新演“出现”
+    /// 候选框收起后调用。很快又弹出时部件接着上次的状态，隔久了才重新演“出现”
     func restart() {
         queue.async { [self] in if let canvas { suzu_render_scene_canvas_restart(canvas) } }
     }

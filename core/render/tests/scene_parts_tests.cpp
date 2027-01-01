@@ -315,6 +315,36 @@ void TestStates() {
   motion.Reset(), draw(200.0);
   CHECK(state() == 0);
 
+  // 收起不久又弹出：状态接着走，收起的时间也算
+  const auto reopen = [&](double left, double back) {
+    motion.Reset(), draw(left), motion.Suspend(), motion.Suspend();
+    return draw(back, 0, "再见");
+  };
+  reopen(300.0, 300.3);
+  CHECK(state() == 0);
+  reopen(300.0, 310.0);      // 收起时睡着了，弹出就惊醒
+  CHECK(state() == 2);
+  CHECK(Near(f.scene.sprites[0].y, rest + 20.0f) || f.scene.sprites[0].frame == 3);
+  reopen(300.0, 300.0 + kSceneKeep + 1.0);
+  CHECK(state() == 0);       // 隔久了从头来过
+  draw(299.0);
+  CHECK(state() == 0);
+  // 一直在打字就不会睡着，停下来满 3 秒才睡。中间收起再弹出也一样
+  motion.Reset(), draw(400.0);
+  for (int i = 1; i <= 12; ++i) {
+    draw(400.0 + i, 0, i % 2 != 0 ? "再见" : "你好");
+    if (i % 3 == 0) motion.Suspend();
+    CHECK(state() == 0);
+  }
+  run(414.8);
+  CHECK(state() == 0);
+  run(415.2);
+  CHECK(state() == 1);
+  // 看了快 3 秒候选才上屏，接着打下一个词，不会刚睡就惊醒
+  motion.Reset(), draw(500.0), run(502.9), motion.Suspend(), draw(503.2, 0, "再见");
+  CHECK(state() == 0);
+  motion.Reset(), draw(200.0);
+
   // 编辑时停在某个状态，重置之后还停着，放开就接着走
   motion.reactions.Hold(1, 0, 1);
   CHECK(Near(draw(200.1).y, rest + 20.0f) && f.scene.sprites[0].frame == 2);

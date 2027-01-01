@@ -213,6 +213,14 @@ void SceneMotionState::Reset() noexcept {
   reactions.Reset();
 }
 
+void SceneMotionState::Suspend() noexcept {
+  const double left = last_time_ >= 0.0 ? last_time_ : left_;
+  const float turns = turns_to_;
+  ResetSelect();
+  turns_from_ = turns_ = turns_to_ = turns, left_ = left;
+  reactions.Suspend();
+}
+
 void SceneMotionState::ResetSelect() noexcept {
   last_time_ = -1.0;
   content_hash_ = 0;
@@ -224,6 +232,7 @@ void SceneMotionState::ResetSelect() noexcept {
   pulse_active_ = false;
   pulse_progress_ = 1.0f;
   turns_from_ = turns_ = turns_to_ = 0.0f, turns_progress_ = 1.0f;
+  left_ = -1.0;
 }
 
 bool SceneMotionState::Step(const DisplayList& list, const SceneTheme& theme, float dpi_scale,
@@ -243,6 +252,10 @@ bool SceneMotionState::Step(const DisplayList& list, const SceneTheme& theme, fl
     return false;
   }
 
+  if (left_ >= 0.0) {
+    if (elapsed_s < left_ || elapsed_s - left_ > kSceneKeep) turns_from_ = turns_ = turns_to_ = 0.0f;
+    left_ = -1.0;
+  }
   const uint64_t hash = ContentHash(list, dpi_scale);
   const double dt = last_time_ >= 0.0 ? (elapsed_s - last_time_) : 0.0;
   const bool typed = has_rect_ && hash != content_hash_;
@@ -603,7 +616,7 @@ bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, floa
                           double elapsed_s, SceneMotionState& state, bool reduced_motion,
                           SceneFrame& out, size_t max_pixels) {
   const float tail = theme.ReactTail();
-  const bool moving = tail > 0.0f && state.reactions.Step(list, elapsed_s, theme.transitions.speed, tail, reduced_motion, theme.HasStates() ? &theme : nullptr);
+  const bool moving = tail > 0.0f && state.reactions.Step(list, elapsed_s, theme.transitions.speed, tail, reduced_motion, theme.HasStates() ? &theme : nullptr, theme.serial);
   if (!BuildSelecting(list, theme, dpi_scale, elapsed_s, state, reduced_motion, out, max_pixels, tail > 0.0f ? &state.reactions : nullptr)) return false;
   out.settling = out.settling || moving;
   MeasureClearance(list, theme, dpi_scale, state, out);

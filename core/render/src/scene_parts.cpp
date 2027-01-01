@@ -120,15 +120,26 @@ void SceneReactions::Hold(int kind, int source, int state) {
   states_->hold = SceneStates::Hold{kind, source, state};
 }
 
-bool SceneReactions::Step(const DisplayList& list, double now, float speed, float tail, bool reduced, const SceneTheme* states) {
+void SceneReactions::Suspend() noexcept {
+  if (!ready_) return;
+  auto states = std::move(states_);
+  const double now = now_;
+  const uint64_t theme = theme_;
+  *this = SceneReactions{};
+  states_ = std::move(states), now_ = now, theme_ = theme, left_ = true;
+}
+
+bool SceneReactions::Step(const DisplayList& list, double now, float speed, float tail, bool reduced, const SceneTheme* states, uint64_t theme) {
   constexpr double kLong = 1e9;
   const int selected = SelectedCell(list);
   uint64_t content = 14695981039346656037ull;
   for (const char c : list.text_pool) content = (content ^ static_cast<uint8_t>(c)) * 1099511628211ull;
   const bool still = reduced || !(speed > 0.0f), fresh = !ready_ || now < now_;
-  speed_ = speed;
+  // 收起不久又弹出：当作接着打字，不重新演“出现”
+  const bool resumed = !ready_ && left_ && theme == theme_ && now >= now_ && now - now_ <= kSceneKeep;
+  speed_ = speed, left_ = false, theme_ = theme;
   SceneBeat beat;
-  beat.now = now, beat.speed = speed, beat.still = still, beat.fresh = fresh, beat.asked = asked_;
+  beat.now = now, beat.speed = speed, beat.still = still, beat.fresh = fresh && !resumed, beat.resumed = resumed, beat.asked = asked_;
   beat.selected = selected, beat.was = selected_, beat.count = list.cells.size();
   auto fire = [&](SceneEvent e, float way) {
     if (still) return;
@@ -140,7 +151,8 @@ bool SceneReactions::Step(const DisplayList& list, double now, float speed, floa
     // 换了一批候选：选中的程度直接到位，跟随的部件照样走过去
     cells_.assign(list.cells.size(), Cell{});
     if (selected >= 0) cells_[static_cast<size_t>(selected)] = Cell{-kLong, -kLong, true};
-    if (fresh) at_.fill(-kLong), fire(SceneEvent::kAppear, 1.0f);
+    if (resumed) at_.fill(-kLong), beat.typed = true;
+    else if (fresh) at_.fill(-kLong), fire(SceneEvent::kAppear, 1.0f);
     else if (list.page != page_) fire(SceneEvent::kPage, list.page > page_ ? 1.0f : -1.0f), beat.paged = true;
     else beat.typed = true;
   } else if (selected != selected_) {

@@ -93,12 +93,17 @@ class SceneStates;
 enum class SceneEvent : uint8_t { kAppear = 0, kSelect = 1, kPage = 2 };
 inline constexpr size_t kSceneEvents = 3;
 
+// 候选窗收起后，这么多秒内再弹出就接着上次的状态，收起的时间照算；更久才从头来过
+inline constexpr double kSceneKeep = 30.0;
+
 // 跨帧记住什么时候发生了什么，由画布持有
 class SceneReactions {
  public:
   void Reset() noexcept;
+  void Suspend() noexcept;  // 候选窗收起，见 kSceneKeep
   // reduced 为真时直接到位、不演动作。tail 是主题里最长的一次变化，返回是否还在变
-  bool Step(const DisplayList& list, double now, float speed, float tail, bool reduced, const SceneTheme* states = nullptr);
+  bool Step(const DisplayList& list, double now, float speed, float tail, bool reduced, const SceneTheme* states = nullptr,
+            uint64_t theme = 0);
   // 有状态机的主题才有
   const std::shared_ptr<SceneStates>& States() const noexcept { return states_; }
   void Hold(int kind, int source, int state);  // 见 SceneStates::Hold
@@ -117,7 +122,8 @@ class SceneReactions {
     double at = 0.0;
     RectF rect{};
   };
-  bool ready_ = false;
+  bool ready_ = false, left_ = false;  // left_ 为真时刚收起过，now_ 是收起前最后一帧
+  uint64_t theme_ = 0;
   double now_ = 0.0, changed_ = -1e9;
   float speed_ = 1.0f;
   int selected_ = -1, page_ = 0, asked_ = -1;
@@ -156,6 +162,7 @@ class SceneMotionState {
   std::shared_ptr<SceneClearance> clearance;
 
   void Reset() noexcept;
+  void Suspend() noexcept;      // 候选窗收起：部件的状态和朝向先留着，见 kSceneKeep
   void ResetSelect() noexcept;  // 只清掉选中框的过渡
   // 推进一步，计算当前帧的选中框位置/亮度、残辉列表、亮一下强度与是否仍在过渡中
   bool Step(const DisplayList& list, const SceneTheme& theme, float dpi_scale, double elapsed_s,
@@ -181,6 +188,7 @@ class SceneMotionState {
   std::array<Trail, kMaxTrails> trails_{};
   // 部件的响应：每换选一次目标加一，从当前所在处接着转
   float turns_from_ = 0.0f, turns_ = 0.0f, turns_to_ = 0.0f, turns_progress_ = 1.0f;
+  double left_ = -1.0;  // 上次收起前最后一帧的时刻，朝向还留着时才有
   // “亮一下”脉冲状态
   bool pulse_active_ = false;
   float pulse_progress_ = 1.0f;
