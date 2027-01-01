@@ -140,8 +140,8 @@ public sealed partial class DynamicSettingsViewModel
             bool? shown = f.Path switch
             {
                 ShuangpinRawPreeditPath => Mode == InputMode.Shuangpin,
-                ShuangpinState.CodeMixedPath => Mode == InputMode.Code,
                 ShuangpinState.CodeSchemePath => ShuangpinField == null,
+                _ when f.Path.StartsWith(ShuangpinState.CodePrefix, StringComparison.Ordinal) => Mode == InputMode.Code,
                 _ => null,
             };
             if (shown is not { } show || f.IsShown == show) continue;

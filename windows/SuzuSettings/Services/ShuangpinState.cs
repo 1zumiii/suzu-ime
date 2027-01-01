@@ -12,7 +12,8 @@ public static class ShuangpinState
     public const string SchemePath = "suzu_shuangpin/scheme";
     /// <summary>形码方案（五笔等），空为不用。选了它就不看双拼方案，双拼方案只管其中的临时拼音怎么打。</summary>
     public const string CodeSchemePath = "suzu_table/scheme";
-    public const string CodeMixedPath = "suzu_table/mixed_pinyin";
+    /// <summary>形码的各项设置都以它开头。</summary>
+    public const string CodePrefix = "suzu_table/";
 
     /// <summary>
     /// 两级下拉框的取值换算：第一级选全拼（0）或双拼（1），选双拼时恢复上次用过的方案 lastScheme（无效时用小鹤，即 1）。

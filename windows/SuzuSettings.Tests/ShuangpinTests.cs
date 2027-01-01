@@ -150,7 +150,8 @@ public sealed class ShuangpinTests : IDisposable
     private const string CodeFieldsJson =
         "{\"key\":\"suzu_table/scheme\",\"group\":\"输入方案\",\"type\":\"choice\",\"label\":\"形码方案\",\"help\":\"按字形编码打字。\",\"default\":\"\"," +
         "\"safe\":true,\"options\":[\"不用形码\",\"五笔 86\",\"仓颉五代\"],\"values\":[\"\",\"wubi86\",\"cangjie5\"]}," +
-        "{\"key\":\"suzu_table/mixed_pinyin\",\"group\":\"输入方案\",\"type\":\"bool\",\"label\":\"形码拼音混输\",\"help\":\"\",\"default\":false,\"safe\":true}";
+        "{\"key\":\"suzu_table/mixed_pinyin\",\"group\":\"输入方案\",\"type\":\"bool\",\"label\":\"形码拼音混输\",\"help\":\"\",\"default\":false,\"safe\":true}," +
+        "{\"key\":\"suzu_table/make_words\",\"group\":\"输入方案\",\"type\":\"bool\",\"label\":\"形码自动造词\",\"help\":\"\",\"default\":true,\"safe\":true}";
 
     [Fact]
     public async Task Full_pinyin_shuangpin_and_code_schemes_are_one_choice()
@@ -165,7 +166,7 @@ public sealed class ShuangpinTests : IDisposable
         Assert.Equal(new[] { "五笔 86", "仓颉五代" }, vm.ModeSchemes);
         Assert.Equal(0, vm.ModeSchemeIndex);
         Assert.Equal("按字形编码打字。", vm.ShuangpinField!.CurrentHelp);
-        Assert.Equal(new[] { "suzu_shuangpin/scheme", "suzu_table/mixed_pinyin" }, Cards());
+        Assert.Equal(new[] { "suzu_shuangpin/scheme", "suzu_table/mixed_pinyin", "suzu_table/make_words" }, Cards());
         Assert.Equal("正在切换方案…", vm.ShuangpinHint);
         vm.SetModeScheme(1);
         await vm.PendingSave;

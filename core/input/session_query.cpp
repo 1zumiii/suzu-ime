@@ -159,19 +159,48 @@ std::vector<Candidate> Session::coded_words(const std::string & code) const {
     std::vector<Candidate> out;
     const uint32_t end = static_cast<uint32_t>(code.size());
     const std::string own = code.substr(start());
-    const auto add = [&](std::string text, std::string comment, bool exact) {
-        Candidate c{std::move(text), end, {}, {}, exact ? Candidate::Kind::Table : Candidate::Kind::TableMore, 0, 0, std::move(comment)};
-        c.exact = exact;
+    using Kind = Candidate::Kind;
+    const auto add = [&](std::string text, std::string comment, Kind kind, WordKey word = {}) {
+        Candidate c{std::move(text), end, std::move(word), {}, kind, 0, 0, std::move(comment)};
+        c.exact = kind != Kind::TableMore;
         out.push_back(std::move(c));
     };
     if (core_.opt_.extras)                       // 自定义短语排在最前。英文、符号与编码相冲，不用
         for (auto & e : core_.opt_.extras(own, {}))
-            if (e.place == Extra::Place::Front && e.cand.word.code.empty()) add(std::move(e.cand.text), std::move(e.cand.comment), true);
-    const size_t phrases = out.size();
+            if (e.place == Extra::Place::Front && e.cand.word.code.empty()) add(std::move(e.cand.text), std::move(e.cand.comment), Kind::Table);
+    const auto fresh = [&](const std::string & text, size_t upto) {
+        return std::none_of(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(std::min(upto, out.size())), [&](const Candidate & c) { return c.text == text; });
+    };
+    // 自己的词：正好打完的，以及只差一码的（编码被码表里唯一的词占着时，差一码就能选到）
+    struct Own { WordKey key; double weight; int count; bool picked; };
+    std::vector<Own> full, near;
+    const auto collect = [&](const UserWords & from, bool picked) {
+        from.starting(own, [&](const WordKey & k, const UserWords::Record & r, double w) {
+            if (r.c > 0 && k.code.size() <= own.size() + 1) (k.code.size() == own.size() ? full : near).push_back({k, w, r.c, picked});
+        });
+    };
+    collect(core_.code_words_, true);
+    if (core_.code_make_ && !(core_.mixed_ && reads_pinyin(own))) collect(core_.code_made_, false);   // 混输时不压在拼音前面
+    for (auto * v : {&full, &near}) std::stable_sort(v->begin(), v->end(), [](const Own & a, const Own & b) { return a.picked != b.picked ? a.picked : a.weight > b.weight; });
+    // 调频：选过两次的提到前面。简码的次序是要背的，不动
+    const bool order = core_.code_order_ && own.size() * 2 > core_.table_->rules().max_code;
+    if (order) for (const auto & o : full) if (o.picked && o.count > 1) add(o.key.text, {}, core_.table_->has(o.key.code, o.key.text) ? Kind::Table : Kind::UserTable, o.key);
+    const size_t front = out.size();
+    bool more = false;
+    const auto rest_of_own = [&] {               // 码表里正好打完的之后、没打完的之前
+        for (const auto & o : full) if (fresh(o.key.text, out.size()) && !core_.table_->has(o.key.code, o.key.text)) add(o.key.text, {}, o.picked ? Kind::UserTable : Kind::Made, o.key);
+        more = true;
+    };
     for (auto & h : core_.table_->lookup(own)) {
-        if (std::any_of(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(phrases), [&](const Candidate & c) { return c.text == h.text; })) continue;
-        add(std::move(h.text), std::move(h.rest), h.rest.empty());
+        if (!h.rest.empty() && !more) rest_of_own();
+        if (!fresh(h.text, more ? out.size() : front)) continue;
+        WordKey key{own + h.rest, h.text};
+        const Kind kind = h.rest.empty() ? Kind::Table : Kind::TableMore;
+        add(std::move(h.text), std::move(h.rest), kind, std::move(key));
     }
+    if (!more) rest_of_own();
+    if (core_.table_->rules().completion)
+        for (const auto & o : near) if ((o.picked || o.count > 1) && fresh(o.key.text, out.size()) && !core_.table_->has(o.key.code, o.key.text)) add(o.key.text, o.key.code.substr(own.size()), Kind::TableMore, o.key);
     return out;
 }
 
@@ -406,7 +435,7 @@ std::vector<uint32_t> Session::cuts() const {
     using Kind = Candidate::Kind;
     if (hl_ < cands_.size()) {
         const Candidate & c = cands_[hl_];
-        if (c.kind == Kind::Table || c.kind == Kind::UserTable || c.kind == Kind::TableMore || c.kind == Kind::Symbol) return {c.end};
+        if (c.kind == Kind::Table || c.kind == Kind::UserTable || c.kind == Kind::TableMore || c.kind == Kind::Made || c.kind == Kind::Symbol) return {c.end};
     }
     if (hl_ < cands_.size())
         if (auto v = cuts_of(cands_[hl_]); !v.empty()) return v;

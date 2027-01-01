@@ -29,7 +29,7 @@ const char * const kHook = "__patch: suzu_settings:/patch?";
 
 // 跟设备走的字段：设置备份与设备同步不带
 // 码表方案：另一台设备上不一定有
-bool code_field(const Field & f) { return std::string_view(f.path) == session::kCodeScheme || std::string_view(f.path) == session::kCodeMixed; }
+bool code_field(const Field & f) { return std::string_view(f.path).substr(0, 11) == "suzu_table/"; }
 bool device_only(const Field & f) { return code_field(f) || std::string_view(f.path) == kHwAccelPath || std::string_view(f.path) == kT9Enabled; }
 
 // 随时可按的快捷键：必须带 Ctrl、Alt 或 Win，或者是 F1～F12，否则会吞掉正常打字的键

@@ -382,6 +382,10 @@ void UserWords::extend(const std::string & code, const std::function<void(const 
         if (it->second.c >= 0) f(it->first, weight(it->second));
 }
 
+void UserWords::starting(const std::string & head, const std::function<void(const WordKey &, const Record &, double)> & f) const {
+    for (auto it = words_.lower_bound({head, ""}); it != words_.end() && it->first.code.compare(0, head.size(), head) == 0; ++it) f(it->first, it->second, weight(it->second));
+}
+
 double UserWords::weight(const Record & r) const {
     const double now = static_cast<double>(std::max<uint64_t>(tick_, 1));
     const double p = probability(r.c / now, now, cooled(r.d, tick_, r.t));

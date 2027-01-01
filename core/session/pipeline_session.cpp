@@ -45,7 +45,8 @@ const char * type_of(Candidate::Kind k) {
     case Candidate::Kind::Completion:
     case Candidate::Kind::TableMore: return "completion";
     case Candidate::Kind::Table: return "table";
-    case Candidate::Kind::UserTable: return "user_table";
+    case Candidate::Kind::UserTable:
+    case Candidate::Kind::Made: return "user_table";
     case Candidate::Kind::Symbol: return "punct";
     default: return "tool";
     }
@@ -341,7 +342,8 @@ struct PipelineSession::Impl final : input::Extension {
         k.pinned = lead_table && !k.after_first;
         if (!c.word.code.empty() || c.kind == Kind::Table || c.kind == Kind::TableMore) k.base = logic::BaseScore{c.score, c.slip, c.own};
         if (!k.verbatim && !c.word.code.empty() && c.word.code[0] != '/') {
-            if (c.kind != Kind::Sentence) k.comment = "［" + c.word.code + "］";   // 错音错字提示按读音查表，查不到会去掉
+            const bool coded = c.kind == Kind::Table || c.kind == Kind::UserTable || c.kind == Kind::TableMore || c.kind == Kind::Made;   // 码表的：注释是还差哪几码
+            if (c.kind != Kind::Sentence && !coded) k.comment = "［" + c.word.code + "］";   // 错音错字提示按读音查表，查不到会去掉
         }
         const std::string & code = code_;
         uint32_t p = static_cast<uint32_t>(k.start);

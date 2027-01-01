@@ -218,7 +218,7 @@ if ($RimeConfigDir) {
   # 码表方案（五笔等）：整个目录照搬，新增方案不用改这里
   $tablesDir = Join-Path $shareDir "tables"
   New-Item -ItemType Directory -Path $tablesDir -Force | Out-Null
-  Copy-Item -Path (Join-Path $repoRoot "shared\tables\*.yaml") -Destination $tablesDir -Force
+  Copy-Item -Path (Join-Path $repoRoot "shared\tables\*") -Include *.yaml, *.txt -Destination $tablesDir -Force
   # 英文词的中文替身（中英混输打分用），放在英文词典旁边
   $enDicts = Join-Path $shareDir "en_dicts"
   if (Test-Path -LiteralPath $enDicts) {

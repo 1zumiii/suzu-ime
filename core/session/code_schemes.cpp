@@ -101,6 +101,27 @@ CodeRules read_rules(const FlatConfig & c) {
     return r;
 }
 
+// 词典头里的造词规则
+input::CodeEncoder read_encoder(config::Loader & loader, const std::string & dictionary) {
+    input::CodeEncoder e;
+    std::string ignored;
+    const auto flat = loader.flat(dictionary + ".dict", &ignored);
+    if (!flat) return e;
+    const auto c = FlatConfig::parse(*flat);
+    for (const auto & at : c.list_paths("encoder/rules")) {
+        size_t least = static_cast<size_t>(std::max(0, c.get_int(at + "/length_equal").value_or(0))), most = least;
+        if (const auto range = c.get_list(at + "/length_in_range"); range.size() == 2) {
+            least = static_cast<size_t>(std::max(0, std::atoi(range[0].c_str())));
+            most = static_cast<size_t>(std::max(0, std::atoi(range[1].c_str())));
+        }
+        if (auto r = input::CodeEncoder::parse(c.get_string(at + "/formula").value_or(""), least, most)) e.rules.push_back(std::move(*r));
+    }
+    for (const auto & p : c.get_list("encoder/exclude_patterns")) {
+        try { e.exclude.emplace_back(p); } catch (const std::regex_error &) {}
+    }
+    return e;
+}
+
 std::string name_of(const FlatConfig & c, const std::string & id) { return c.get_string("schema/name").value_or(id); }
 
 }  // namespace
@@ -135,7 +156,8 @@ CodeScheme load_code_scheme(const std::string & id, const std::string & user_dir
     if (!flat) return s;
     const auto c = FlatConfig::parse(*flat);
     s.name = name_of(c, id);
-    const auto files = dictionary_files(c.get_string("translator/dictionary").value_or(id), tables_dir(user_dir), tables_dir(shared_dir), seen);
+    const std::string dictionary = c.get_string("translator/dictionary").value_or(id);
+    const auto files = dictionary_files(dictionary, tables_dir(user_dir), tables_dir(shared_dir), seen);
     if (files.empty()) { *err = "找不到码表：" + id; return s; }
     CodeRules rules = read_rules(c);
     const auto cached = [&](const char * what, auto && fill) {
@@ -148,7 +170,22 @@ CodeScheme load_code_scheme(const std::string & id, const std::string & user_dir
     auto words = cached("codes", [](TextTable::Builder & b, std::string_view text, std::string_view code, int32_t w) { b.add(code, text, w); });
     if (!words) { *err = "码表是空的：" + id; return s; }
     auto codes = cached("code_hints", [](TextTable::Builder & b, std::string_view text, std::string_view code, int32_t) { b.add(text, code, -static_cast<int32_t>(code.size())); });
-    s.table = std::make_shared<const input::CodeTable>(std::move(rules), std::move(words), std::move(codes));
+    std::shared_ptr<const TextTable> parts;      // 拆字，可有可无
+    if (const std::string name = c.get_string("suzu/parts").value_or(""); plain_name(name)) {
+        for (const std::string & dir : {tables_dir(user_dir), tables_dir(shared_dir)}) {
+            const std::string path = dir.empty() ? dir : (fs::u8path(dir) / fs::u8path(name + ".txt")).u8string();
+            if (path.empty()) continue;
+            seen->push_back(config::stat_source(path));
+            if (seen->back().size < 0) continue;
+            parts = input::load_cached<TextTable>(input::cache_name(cache_dir, "code_parts", TextTable::format(), {path}), TextTable::open, [&]() -> std::shared_ptr<const TextTable> {
+                TextTable::Builder b;
+                each_row(path, false, [&](const auto & col) { if (col.size() > 1) b.add(col[0], col[1]); });
+                return b.size() ? b.build() : nullptr;
+            });
+            break;
+        }
+    }
+    s.table = std::make_shared<const input::CodeTable>(std::move(rules), std::move(words), std::move(codes), read_encoder(loader, dictionary), std::move(parts));
     return s;
 }
 

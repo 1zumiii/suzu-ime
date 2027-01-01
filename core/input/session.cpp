@@ -22,6 +22,10 @@ bool printable(int k) { return k > 0x20 && k < 0x7f; }
 bool navigation(int k) {
     return k == kSpace || k == kBackspace || k == kTab || k == kReturn || k == kEscape || k == kDelete || (k >= kHome && k <= kEnd);
 }
+bool table_kind(Candidate::Kind k) {
+    using Kind = Candidate::Kind;
+    return k == Kind::Table || k == Kind::UserTable || k == Kind::TableMore || k == Kind::Made;
+}
 // 组合中的小键盘按主键盘处理
 int plain_key(int k) {
     if (k >= kKeypad0 && k <= kKeypad9) return '0' + (k - kKeypad0);
@@ -226,7 +230,8 @@ Output Session::pick(size_t index) {
         return finish(c.text, {}, {});
     }
     if (ext_) ext_->picking(index, c);
-    if (core_.table_ && c.end < raw_.size() && !c.word.code.empty()) pinyin_ = true;   // 混输时选了前一段的拼音词，后面的也是拼音
+    const bool coded_pick = by_table_ && picked_.empty() && c.end == raw_.size() && table_kind(c.kind);
+    if (core_.table_ && !table_kind(c.kind) && c.end < raw_.size() && !c.word.code.empty()) pinyin_ = true;   // 混输时选了前一段的拼音词，后面的也是拼音
     raw_.resize(spelled());                      // 辅码用完了
     caret_ = std::min(caret_, static_cast<uint32_t>(raw_.size()));
     picked_.push_back({c, start()});
@@ -238,6 +243,8 @@ Output Session::pick(size_t index) {
     }
     Core::Into into;
     WordKey word = whole({}, &into);
+    if (coded_pick) into = Core::Into::Codes;
+    else if (by_table_) word = std::any_of(picked_.begin(), picked_.end(), [](const Picked & p) { return table_kind(p.cand.kind); }) ? WordKey() : std::move(word);   // 在中间改编码时分段选的：编码拼不成一个词
     std::vector<WordKey> parts;
     std::vector<Extension::Segment> segments;
     Typed typed;
@@ -394,7 +401,10 @@ Output Session::type_code(char c) {
         query();
         return begin(c, pick(hl_));
     }
-    if (fixed(raw_) && t.selects(raw_) && cands_.size() == 1 && cands_[0].kind == Candidate::Kind::Table) return pick(0);
+    // 自动造的词还没选过时不算数：不妨碍码表里唯一的字词上屏，自己也不自动上屏
+    using Kind = Candidate::Kind;
+    if (fixed(raw_) && t.selects(raw_) && (cands_[0].kind == Kind::Table || cands_[0].kind == Kind::UserTable) &&
+        std::all_of(cands_.begin() + 1, cands_.end(), [](const Candidate & x) { return x.kind == Kind::Made; })) return pick(0);
     if (by_table_ && cands_.empty() && r.clear == CodeRules::Clear::Auto) clear();
     return out(true);
 }
@@ -733,6 +743,14 @@ Output Session::select(uint64_t t, int index) {
 Output Session::forget(uint64_t t, int index) {
     const Candidate * c = at(t, index);
     if (!c || c->word.code.empty()) return out(false);
+    if (by_table_ && table_kind(c->kind)) {      // 码表自带的删不掉，只清掉它的使用次数
+        const WordKey k = c->word;
+        const bool own = core_.code_words_.forget(k);
+        if (!core_.table_->has(k.code, k.text)) core_.code_made_.ban(k);
+        else if (!own) return out(false);
+        query();
+        return out(true);
+    }
     if (!core_.forget_phrase(c->word) && !core_.words_.forget(c->word)) return out(false);
     query();
     return out(true);

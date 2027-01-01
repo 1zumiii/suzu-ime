@@ -116,7 +116,7 @@ std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::str
     a->tables = session::Tables::load(config, {user_dir, shared_dir, cache, &seen}, *a->words, files, *a->spelling);
     a->options = session::read_options(*config, a->tables, &base);
 
-    if (const std::string id = config->get_string(session::kCodeScheme).value_or(""); !id.empty()) {
+    if (const std::string id = config->get_string(session::kCodeScheme).value_or(""); !id.empty() && !logic::t9::active(*config)) {   // 九键上没有字母，打不了形码
         a->code = session::load_code_scheme(id, user_dir, shared_dir, cache, &seen, &code_problem);   // 读不了时照常用拼音
         a->mixed_pinyin = config->get_bool(session::kCodeMixed).value_or(false);
     }
@@ -194,6 +194,11 @@ Engine::Engine(std::shared_ptr<const Assets> assets, logic::SessionState & state
     std::string ignored;                         // 短语读不了时照常输入，只是记不住新的
     core_.use_phrases(assets_->config->get_bool("suzu_personal/phrases").value_or(true));
     core_.phrases().open(file(assets_->dict + ".phrases.tsv"), &ignored);
+    if (assets_->code.table) {                   // 各方案的编码不同，词各记各的
+        core_.use_codes(assets_->config->get_bool(session::kCodeWords).value_or(true), assets_->config->get_bool(session::kCodeOrder).value_or(false));
+        core_.code_words().open(file(assets_->code.id + ".code_words.tsv"), &ignored);
+        core_.code_made().open(file(assets_->code.id + ".code_made.tsv"), &ignored);
+    }
     core_.habits().open(file("spelling_habits.tsv"));
     for (const auto & [name, on] : assets_->old_kept) kept_[name] = on;
     std::ifstream in(fs::u8path(file("options.tsv")));

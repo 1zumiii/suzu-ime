@@ -74,7 +74,8 @@ struct Output {
 struct Candidate {
     // Table：短语、英文等文字表里的词，UserTable 为用过的，TableMore 为还没打完的；Symbol：符号表；Other：工具与后处理新造、对不上读音的
     //（选了 Emoji 时 word 是它跟着的那个词，屏幕上并没有这个词）
-    enum class Kind { Word, UserWord, Sentence, Completion, Table, UserTable, TableMore, Symbol, Other };
+    // Made：码表方案下自动造出来、还没选过的词。选过就是 UserTable
+    enum class Kind { Word, UserWord, Sentence, Completion, Table, UserTable, TableMore, Made, Symbol, Other };
     std::string text;
     uint32_t end = 0;                     // 消耗到原码的哪里
     WordKey word;                         // 学习用的词；code 为空：不学习。文字表的词在 code 前加“/”，与读音分开
@@ -164,6 +165,10 @@ public:
     // 换成码表方案；空为拼音。mixed：不按引导键，编码也能当拼音读
     void set_table(std::shared_ptr<const CodeTable> t, bool mixed = false) { table_ = std::move(t); mixed_ = mixed; }
     const CodeTable * table() const { return table_.get(); }
+    // 码表方案自己的词，只存在本机，与拼音的用户词分开。code_words：选过的（打开调频时，码表里的字词也记）；code_made：自动造的，还没选过
+    UserWords & code_words() { return code_words_; }
+    UserWords & code_made() { return code_made_; }
+    void use_codes(bool make, bool order) { code_make_ = make; code_order_ = order; }   // 造不造词、调不调频
     const WordIndex & lexicon() const { return *lex_; }
     const Options & options() const { return opt_; }
     // 换识别规则与辅码键（设置里开关了输入工具），下一次按键起生效
@@ -179,7 +184,7 @@ public:
 private:
     friend class Session;
     // 学到哪里：用户词；短语（夹着字母的整串）；不学，只用来与前后拼接（单独的一段字母）
-    enum class Into { Words, Phrases, Nowhere };
+    enum class Into { Words, Phrases, Nowhere, Codes };
     struct Commit {
         enum State { Waiting, Learned, Plain, Closed } state = Waiting;   // Plain：收下了，没有可学的；Closed：没收下或已撤回
         WordKey word;                    // text 为空表示不学习
@@ -189,9 +194,11 @@ private:
         Into into = Into::Words;
         uint64_t after = 0;              // 紧接着哪一次上屏；0 表示不接
         UserWords::Undo phrases, joined; // 与前面几段拼成的：新短语、词库里本来就有的词
+        UserWords::Undo made;            // 同上，码表方案造的词
     };
     uint64_t record(WordKey word, std::vector<WordKey> parts, Typed typed, Into into);
     void assemble(Commit & c);       // 与紧挨着的前几段拼成短语
+    void assemble_codes(Commit & c); // 同上，码表方案按取码规则造词
     bool in_lexicon(const WordKey & k) const;
     Dictionary dictionary() const { return {*lex_, words_, opt_.score, phrases_on_ ? &phrases_ : nullptr}; }
     bool undo(uint64_t commit_id);   // 已经撤回过或太久以前的返回 false
@@ -207,6 +214,8 @@ private:
     Options opt_;
     UserWords words_, phrases_;
     bool phrases_on_ = true;
+    UserWords code_words_, code_made_;
+    bool code_make_ = true, code_order_ = false;
     SpellingHabits habits_;
     std::map<uint64_t, Commit> commits_;     // 只留最近若干次
     uint64_t next_commit_, next_query_ = 0;

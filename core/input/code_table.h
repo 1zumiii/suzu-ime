@@ -24,11 +24,23 @@ struct CodeRules {
     bool completion = true;                   // 列出还没打完的字词
 };
 
+// 造词的取码规则，写法与含义同 Rime 词典头里的 encoder：大写字母是第几个字（Z 为末字），小写字母是它的第几码（z 为末码）
+struct CodeEncoder {
+    struct Rule {
+        size_t least = 0, most = 0;              // 用于几个字的词
+        std::vector<std::pair<int, int>> take;   // 第几个字的第几码，负数从末尾数
+    };
+    std::vector<Rule> rules;
+    std::vector<std::regex> exclude;             // 这样的编码不拿来造词
+    static std::optional<Rule> parse(const std::string & formula, size_t least, size_t most);   // 写错时为空
+    std::string encode(const std::vector<std::string> & codes) const;   // codes：各字的全码。没有合适的规则时为空
+};
+
 class CodeTable {
 public:
     // words：编码 → 字词；codes：字词 → 编码，短的在前
-    CodeTable(CodeRules rules, std::shared_ptr<const TextTable> words, std::shared_ptr<const TextTable> codes)
-        : rules_(std::move(rules)), words_(std::move(words)), codes_(std::move(codes)) {}
+    CodeTable(CodeRules rules, std::shared_ptr<const TextTable> words, std::shared_ptr<const TextTable> codes, CodeEncoder encoder = {}, std::shared_ptr<const TextTable> parts = nullptr)
+        : rules_(std::move(rules)), words_(std::move(words)), codes_(std::move(codes)), parts_(std::move(parts)), encoder_(std::move(encoder)) {}
 
     const CodeRules & rules() const { return rules_; }
     bool is_key(char c) const { return rules_.keys.find(c) != std::string::npos; }
@@ -45,11 +57,15 @@ public:
 
     struct Hit { std::string text, rest; };      // rest：还差哪几码，正好打完的为空
     std::vector<Hit> lookup(const std::string & code) const;   // 正好打完的在前；没打完的先看还差几码，再看词频。文字不重复
-    std::string hint(std::string_view text) const;             // 反查编码：最短与最长的各一个；表里没有时为空
+    std::string hint(std::string_view text) const;             // 反查编码：最短与最长的各一个，有拆字的接在后面；表里没有时为空
+    bool has(const std::string & code, std::string_view text) const;
+    bool knows(std::string_view text) const { return codes_ && !codes_->equal(text).empty(); }
+    std::string encode(std::string_view text) const;           // 按造词规则算出一个词的编码；有字不在表里、没有规则时为空
 
 private:
     CodeRules rules_;
-    std::shared_ptr<const TextTable> words_, codes_;
+    std::shared_ptr<const TextTable> words_, codes_, parts_;
+    CodeEncoder encoder_;
 };
 
 }  // namespace suzu::input

@@ -74,6 +74,8 @@ public:
     bool has_prefix(const std::string & code) const;
     struct Hit { std::string text; double weight; };   // weight 为对数，与系统词同一口径
     void lookup(const std::string & code, std::vector<Hit> * out) const;
+    // 编码以 head 开头的全部记录，已删除的也给（次数为负）。给码表的词用，那里的编码不分音节
+    void starting(const std::string & head, const std::function<void(const WordKey &, const Record &, double weight)> & f) const;
     // 夹着字母的词的读音（短语才有，字母段以“/”开头）；text 从 from 起有没有它们的哪个字母段
     const std::set<std::string> & lettered() const { return lettered_; }
     bool lettered_in(const std::string & text, size_t from) const;

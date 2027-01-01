@@ -9,7 +9,8 @@
 | 文件 | 内容 |
 |---|---|
 | `<标识>.schema.yaml` | 名称与上屏规则 |
-| `<词典>.dict.yaml` | 码表 |
+| `<词典>.dict.yaml` | 码表，以及造词的取码规则（`encoder`） |
+| `<拆字>.txt` | 可选。每行“字<Tab>字根”，用拼音反查时显示 |
 
 格式与 [Rime](https://rime.im) 相同，现成的 Rime 码表方案一般可以直接放进来。
 
@@ -28,8 +29,9 @@
 | `translator/dictionary` | 词典名 |
 | `translator/enable_completion` | 列出没打完的字词，默认开 |
 | `reverse_lookup/prefix` | 引导拼音的键（单个字符），候选后面显示编码。用当前的拼音词库，不看方案里写的词典 |
+| `suzu/parts` | 拆字文件的名字，不带 `.txt` |
 
-词典读 `columns`、`sort` 和 `import_tables`。
+词典读 `columns`、`sort`、`import_tables` 和 `encoder`。没有 `encoder` 的方案不会自动造词。
 
 ## 来源
 
@@ -37,3 +39,4 @@
 |---|---|---|
 | 五笔 86 | 极点五笔 [rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)，改动见文件开头 | MIT |
 | 五笔 86 的补字（`wubi86_rare.dict.yaml`） | [rime-wubi](https://github.com/rime/rime-wubi) | LGPL-3.0 |
+| 五笔 86 的拆字（`wubi86_parts.txt`） | 由 [cjkvi-ids](https://github.com/cjkvi/cjkvi-ids)（源自 CHISE）的汉字结构推出 | GPL-2.0-or-later |

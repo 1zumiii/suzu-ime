@@ -24,6 +24,14 @@ bool pinyin(const std::string & code) {
     for (size_t p = code.find(' '); p != std::string::npos; p = code.find(' ', p + 1)) if (code[p + 1] != '/') return true;
     return false;
 }
+bool ideographs(const std::string & s) {          // 都在 U+2E80 之后，没有西文、符号
+    for (size_t i = 0; i < s.size(); i++) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        if ((c & 0xC0) == 0x80) continue;
+        if (c < 0xE2 || (c == 0xE2 && static_cast<unsigned char>(s[i + 1]) < 0xBA)) return false;
+    }
+    return true;
+}
 }  // namespace
 
 
@@ -62,9 +70,11 @@ bool Core::receipt(uint64_t id, bool ok) {
     if (phrases_on_) phrases_.on(today());
     if (c.into == Into::Words) c.undo = words_.learn(c.word, c.parts);
     if (c.into == Into::Phrases && phrases_on_) c.phrases = phrases_.learn(c.word, {});
+    if (c.into == Into::Codes && table_ && (code_order_ || !table_->has(c.word.code, c.word.text))) c.undo = code_words_.learn(c.word, {});
     habits_.learn(c.typed, spelling_->pairs());
     c.state = Commit::Learned;
     assemble(c);
+    assemble_codes(c);
     return true;
 }
 
@@ -83,14 +93,14 @@ bool Core::in_lexicon(const WordKey & k) const {
 
 // 以每次上屏为一段，拼上紧挨着的前一段、前两段。见一次就记下：同样的编码再来时，十有八九还是它
 void Core::assemble(Commit & c) {
-    if (!phrases_on_) return;
+    if (!phrases_on_ || c.into == Into::Codes) return;
     constexpr int kParts = 3;                    // 四段以上很少再出现第二次
     constexpr size_t kSyllables = 8;
     WordKey k = c.word;
     uint64_t after = c.after;
     for (int n = 1; n < kParts; n++) {
         const auto it = commits_.find(after);
-        if (it == commits_.end() || it->second.state != Commit::Learned) break;
+        if (it == commits_.end() || it->second.state != Commit::Learned || it->second.into == Into::Codes) break;
         k = {it->second.word.code + " " + k.code, it->second.word.text + k.text};
         after = it->second.after;
         const size_t syllables = static_cast<size_t>(std::count(k.code.begin(), k.code.end(), ' ')) + 1;
@@ -106,6 +116,31 @@ void Core::assemble(Commit & c) {
         to.items.insert(to.items.end(), undo.items.begin(), undo.items.end());
     }
     phrases_.trim(kKeepPhrases);
+}
+
+// 逐字打“人工智能”，下次就能按四字词打。中间用拼音打的几段也算：记的是文字，编码由规则算
+void Core::assemble_codes(Commit & c) {
+    if (!table_ || !code_make_) return;
+    constexpr int kParts = 4;                    // 四字词逐字打正好四段
+    constexpr int kChars = 10;
+    std::string text = c.word.text;
+    uint64_t after = c.after;
+    for (int n = 1; n < kParts; n++) {
+        const auto it = commits_.find(after);
+        if (it == commits_.end() || it->second.state != Commit::Learned) break;
+        text = it->second.word.text + text;
+        after = it->second.after;
+        // 符号和字母码表里也有，不拿来造词
+        if (code_points(text) > kChars || !ideographs(text)) break;
+        if (table_->knows(text)) continue;
+        const WordKey k{table_->encode(text), text};
+        if (k.code.empty()) continue;
+        const auto * own = code_words_.find(k), * same = code_made_.find(k);
+        if (own || (same && same->c < 0)) continue;   // 选过的已经是词；删过的不因此回来
+        const auto undo = code_made_.learn(k, {});
+        c.made.items.insert(c.made.items.end(), undo.items.begin(), undo.items.end());
+    }
+    code_made_.trim(kKeepPhrases);
 }
 
 bool Core::phrase_shown(const WordKey & k, const UserWords::Record & r) const {
@@ -155,7 +190,8 @@ bool Core::undo(uint64_t id) {
     if (it->second.state == Commit::Learned) {
         phrases_.revert(it->second.phrases);
         words_.revert(it->second.joined);
-        words_.revert(it->second.undo);
+        (it->second.into == Into::Codes ? code_words_ : words_).revert(it->second.undo);
+        code_made_.revert(it->second.made);
         habits_.learn(it->second.typed, spelling_->pairs(), -1);
     }
     it->second.state = Commit::Closed;           // 回执还没到的，到了也不再学习

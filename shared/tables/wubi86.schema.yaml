@@ -22,3 +22,6 @@ translator:
 
 reverse_lookup:
   prefix: z
+
+suzu:
+  parts: wubi86_parts             # 拆字，打拼音时显示在编码后面

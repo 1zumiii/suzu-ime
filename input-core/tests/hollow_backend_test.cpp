@@ -696,7 +696,7 @@ void test_code_scheme(const fs::path & shared, const fs::path & user) {
     write_text(shared / "mini.schema.yaml", read_text(shared / "mini.schema.yaml") + "__patch:\n  - suzu_settings:/patch?\n");
     write_text(shared / "tables" / "duo.schema.yaml", "schema: {name: 两码}\nspeller: {max_code_length: 2, auto_select: true}\ntranslator: {dictionary: duo}\nreverse_lookup: {prefix: z}\n"
                "engine: {translators: [table_translator, reverse_lookup_translator]}\n");
-    write_text(shared / "tables" / "duo.dict.yaml", "---\nname: duo\n...\n你\tni\t9\n尼\tni\t3\n好\tha\t9\n");
+    write_text(shared / "tables" / "duo.dict.yaml", "---\nname: duo\nencoder:\n  rules:\n    - {length_equal: 2, formula: AaBb}\n...\n你\tni\t9\n尼\tni\t3\n好\tha\t9\n");
     fs::create_directories(user);
     char * j = nullptr;
     CHECK(suzu_settings_describe_all_json(user.u8string().c_str(), shared.u8string().c_str(), &j) == SUZU_OK);
@@ -719,9 +719,15 @@ void test_code_scheme(const fs::path & shared, const fs::path & user) {
         CHECK(b.view().schema == "两码" && b.key(' ').commit == "你" && b.type("ha").commit == "好");
         CHECK(b.type("znihao").has("你好") && b.key(' ').commit == "你好");
         CHECK(suzu_settings_write_json(user.u8string().c_str(), R"({"suzu_table/scheme":"../x"})", nullptr) == SUZU_E_VALIDATION);
+    for (const char * k : {"ni", "ni"}) { b.type(k); const Snap s = b.key('2'); CHECK(s.commit == "尼"); suzu_session_commit_result(b.s, s.commit_id, true); }   // 尼尼 → ni：第一个字的首码加第二个字的第二码
         use(b, R"({"suzu_table/scheme":""})");
         CHECK(b.until([&] { return pinyin(b); }) && b.view().schema == "小方案");
         b.cmd(SUZU_CMD_CLEAR_COMPOSITION);
+    }
+    {
+        CHECK(suzu_settings_write_json(user.u8string().c_str(), R"({"suzu_table/scheme":"duo"})", nullptr) == SUZU_OK);
+        Box b(shared, user);                      // 造的词重启后还在
+        CHECK(b.type("ni").has("尼尼") && b.view().cands.back() == "尼尼");
     }
     CHECK(suzu_settings_write_json(user.u8string().c_str(), R"({"suzu_table/scheme":"没有"})", nullptr) == SUZU_OK);
     Box b(shared, user);                          // 选的方案不见了：照常打拼音
