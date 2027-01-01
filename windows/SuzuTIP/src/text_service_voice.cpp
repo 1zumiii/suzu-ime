@@ -276,24 +276,22 @@ void TextService::VoiceApply(const std::string& commit, const std::string& parti
   snap.preedit = partial;
   snap.preedit_caret = INT32_MAX;  // 光标在末尾
   if (!commit.empty()) ipc_client_.NoteHostEdit(kHostEditOtherVoice);
-  auto make = [&] {
-    return new (std::nothrow) LambdaEditSession(
-        [self = ComRef<TextService>(this), ctx = ComRef<ITfContext>(voice_context_),
-         comp = ComRef<ITfComposition>(composition_), closed = composition_closed_, snap](TfEditCookie ec) {
-          TextService* const s = self.get();
-          // 排队期间停用了，或焦点切走时已放掉那段文字：只把定下来的补上（同 ApplySnapshot）
-          if (!s->active_ || (comp.get() != nullptr && closed && !*closed && s->composition_ != comp.get())) {
-            s->WriteDetachedCommit(ec, ctx.get(), snap, comp.get(), closed);
-            return;
-          }
-          RECT anchor{};
-          s->ApplySnapshotInEditSession(ec, ctx.get(), snap, anchor);
-          if (s->voice_shown_ && IsValidAnchorRect(anchor)) s->VoiceShow(anchor);
-        });
-  };
+  auto* const session = new (std::nothrow) LambdaEditSession(
+      [self = ComRef<TextService>(this), ctx = ComRef<ITfContext>(voice_context_),
+       comp = ComRef<ITfComposition>(composition_), closed = composition_closed_, snap](TfEditCookie ec) {
+        TextService* const s = self.get();
+        // 排队期间停用了，或焦点切走时已放掉那段文字：只把定下来的补上（同 ApplySnapshot）
+        if (!s->active_ || (comp.get() != nullptr && closed && !*closed && s->composition_ != comp.get())) {
+          s->WriteDetachedCommit(ec, ctx.get(), snap, comp.get(), closed);
+          return;
+        }
+        RECT anchor{};
+        s->ApplySnapshotInEditSession(ec, ctx.get(), snap, anchor);
+        if (s->voice_shown_ && IsValidAnchorRect(anchor)) s->VoiceShow(anchor);
+      });
   // 定时器里宿主不一定给同步锁，不给就排队，次序由 TSF 保证
   HRESULT done = E_FAIL;
-  if (auto* session = make()) {
+  if (session != nullptr) {
     const HRESULT hr = voice_context_->RequestEditSession(client_id_, session, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &done);
     if (FAILED(hr)) done = hr;
     session->Release();

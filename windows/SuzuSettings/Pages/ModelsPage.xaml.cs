@@ -7,8 +7,8 @@ using Microsoft.UI.Xaml.Navigation;
 using SuzuSettings.Views;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
-using Windows.System;
 using Windows.UI.Core;
+using VirtualKey = Windows.System.VirtualKey;
 
 namespace SuzuSettings.Pages;
 

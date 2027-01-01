@@ -77,7 +77,7 @@ std::wstring NormalizeDir(std::wstring dir) {
   return dir;
 }
 
-// 结束安装目录里的 SuzuServer.exe、SuzuSettings.exe。按完整路径判断，不会误伤同名的其他程序。
+// 结束安装目录里的 SuzuServer.exe、suzu-voice.exe、SuzuSettings.exe。按完整路径判断，不会误伤同名的其他程序。
 // 返回结束的进程数。覆盖安装时留着 SuzuMcp.exe，AI 应用的连接靠它保持；relay 为真（卸载）时一并结束。
 int KillSuzuProcesses(const std::wstring& install_dir, bool relay = false) {
   const std::wstring prefix = Lower(NormalizeDir(install_dir)) + L"\\";
@@ -87,7 +87,7 @@ int KillSuzuProcesses(const std::wstring& install_dir, bool relay = false) {
   PROCESSENTRY32W pe{sizeof(pe)};
   for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
     const std::wstring exe = Lower(pe.szExeFile);
-    if (exe != L"suzuserver.exe" && exe != L"suzusettings.exe" && !(relay && exe == L"suzumcp.exe")) continue;
+    if (exe != L"suzuserver.exe" && exe != L"suzu-voice.exe" && exe != L"suzusettings.exe" && !(relay && exe == L"suzumcp.exe")) continue;
     HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
     if (p == nullptr) continue;
     wchar_t path[MAX_PATH * 2];
