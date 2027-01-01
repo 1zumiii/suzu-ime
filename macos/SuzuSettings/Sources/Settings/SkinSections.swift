@@ -85,6 +85,8 @@ extension AppearanceForm {
             }
         }
         .disabled(locked)
+        AddEffectButton(studio: studio, title: "添加背景效果", tab: nil)
+            .disabled(locked)
     }
 
     var widgetSection: some View {
@@ -132,18 +134,10 @@ extension AppearanceForm {
                     get: { options.widgetFlipped },
                     set: { v in store.updateAppearance { $0.widgetFlipped = v } }
                 ))
-                sliderRow(
-                    title: String(localized: "X 轴偏移"),
-                    value: Binding(get: { store.appearance.widgetX },
-                                   set: { v in store.updateAppearance { $0.widgetX = v } }),
-                    range: AppearanceSettings.widgetXRange, step: 1, unit: "pt"
-                )
-                sliderRow(
-                    title: String(localized: "Y 轴偏移"),
-                    value: Binding(get: { store.appearance.widgetY },
-                                   set: { v in store.updateAppearance { $0.widgetY = v } }),
-                    range: AppearanceSettings.widgetYRange, step: 1, unit: "pt"
-                )
+                VectorRow(title: String(localized: "偏移"), axes: [
+                    VectorAxis(label: "X", tone: .x, value: { Binding(get: { store.appearance.widgetX }, set: { v in store.updateAppearance { $0.widgetX = v } }) }, range: AppearanceSettings.widgetXRange, step: 1, unit: "pt"),
+                    VectorAxis(label: "Y", tone: .y, value: { Binding(get: { store.appearance.widgetY }, set: { v in store.updateAppearance { $0.widgetY = v } }) }, range: AppearanceSettings.widgetYRange, step: 1, unit: "pt"),
+                ])
             }
         } footer: {
             Text("支持 PNG、GIF 和 APNG。")

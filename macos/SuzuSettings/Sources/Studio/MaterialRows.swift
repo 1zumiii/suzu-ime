@@ -42,17 +42,14 @@ extension AppearanceForm {
                         sliderRow(title: studio.chamfer ? String(localized: "切角大小") : String(localized: "圆角半径"),
                                   value: Binding(get: { studio.frameCorner }, set: { studio.frameCorner = $0 }), range: 0...studio.frameCornerMost, step: 0.5, unit: "pt")
                     }
-                    // 背景和选中底板另有几项不常用的，收在一起
-                    if selected != .panel, selected != .highlight {
-                        advanced {
-                            if studio.slot == .base { frameDetails }
-                            surface
-                        }
+                    // 物理材质细节直接归位在材质区内部，不与几何内边距混在一起
+                    fold(String(localized: "表面材质")) {
+                        if studio.slot == .base { frameDetails }
+                        surface
                     }
                 }
             }
-                .disabled(!studio.materialEditable)
-            if selected != .panel, selected != .highlight { materialEffects }
+            .disabled(!studio.materialEditable)
         }
     }
 
@@ -144,8 +141,10 @@ extension AppearanceForm {
                       range: 0...100, step: 1, unit: "%")
             shadowRow(String(localized: "模糊"), "blur", 0...40)
             shadowRow(String(localized: "扩展"), "spread", 0...20)
-            shadowRow(String(localized: "X 轴偏移"), "x", -40...40)
-            shadowRow(String(localized: "Y 轴偏移"), "y", -40...40)
+            VectorRow(title: String(localized: "偏移"), axes: [
+                VectorAxis(label: "X", tone: .x, value: { Binding(get: { studio.shadowNumber("x") }, set: { studio.setShadowNumber("x", $0) }) }, range: -40...40, step: 0.5, unit: "pt"),
+                VectorAxis(label: "Y", tone: .y, value: { Binding(get: { studio.shadowNumber("y") }, set: { studio.setShadowNumber("y", $0) }) }, range: -40...40, step: 0.5, unit: "pt"),
+            ])
         } else {
             materialRow(String(localized: "高度"), .elevation, 0...24, step: 0.5, unit: "pt")
         }
@@ -274,8 +273,10 @@ extension AppearanceForm {
             colorRow(String(localized: "阴影颜色"), hex: \.shadowColorHex)
             valueRow(String(localized: "扩展"), \.shadowSpread, range: AppearanceSettings.shadowSpreadRange)
             valueRow(String(localized: "模糊"), \.shadowRadius, range: AppearanceSettings.shadowRadiusRange)
-            valueRow(String(localized: "X 轴偏移"), \.shadowOffsetX, range: AppearanceSettings.shadowOffsetRange)
-            valueRow(String(localized: "Y 轴偏移"), \.shadowOffsetY, range: AppearanceSettings.shadowOffsetRange)
+            VectorRow(title: String(localized: "偏移"), axes: [
+                VectorAxis(label: "X", tone: .x, value: { Binding(get: { store.appearance.shadowOffsetX }, set: { v in store.updateAppearance { $0.shadowOffsetX = v } }) }, range: AppearanceSettings.shadowOffsetRange, step: 1, unit: "pt"),
+                VectorAxis(label: "Y", tone: .y, value: { Binding(get: { store.appearance.shadowOffsetY }, set: { v in store.updateAppearance { $0.shadowOffsetY = v } }) }, range: AppearanceSettings.shadowOffsetRange, step: 1, unit: "pt"),
+            ])
         }
     }
 
@@ -283,8 +284,10 @@ extension AppearanceForm {
         colorRow(String(localized: "阴影颜色"), hex: \.highlightShadowColorHex)
         valueRow(String(localized: "扩展"), \.highlightShadowSpread, range: AppearanceSettings.shadowSpreadRange)
         valueRow(String(localized: "模糊"), \.highlightShadowRadius, range: AppearanceSettings.shadowRadiusRange)
-        valueRow(String(localized: "X 轴偏移"), \.highlightShadowOffsetX, range: AppearanceSettings.shadowOffsetRange)
-        valueRow(String(localized: "Y 轴偏移"), \.highlightShadowOffsetY, range: AppearanceSettings.shadowOffsetRange)
+        VectorRow(title: String(localized: "偏移"), axes: [
+            VectorAxis(label: "X", tone: .x, value: { Binding(get: { store.appearance.highlightShadowOffsetX }, set: { v in store.updateAppearance { $0.highlightShadowOffsetX = v } }) }, range: AppearanceSettings.shadowOffsetRange, step: 1, unit: "pt"),
+            VectorAxis(label: "Y", tone: .y, value: { Binding(get: { store.appearance.highlightShadowOffsetY }, set: { v in store.updateAppearance { $0.highlightShadowOffsetY = v } }) }, range: AppearanceSettings.shadowOffsetRange, step: 1, unit: "pt"),
+        ])
     }
 }
 

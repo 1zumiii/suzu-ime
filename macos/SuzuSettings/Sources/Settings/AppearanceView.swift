@@ -16,53 +16,96 @@ enum PreviewBackdrop: String, CaseIterable, Identifiable {
     }
 }
 
-/// 方寸绘境：左上画布，左下图层、资源库和动画，右边是选中元素的设置。窗口窄时设置移到最下面
+/// 方寸绘境：顶部工作台工具条 + 左通高场景大纲 + 中间实时渲染视口与可折叠底部抽屉 + 右侧组件检视器
 struct AppearanceView: View {
     @ObservedObject var store: SettingsStore
     let gallery: ThemeLibraryStore
+    var onExit: () -> Void = {}
+    var onOpenGallery: () -> Void = {}
+    var onSaveTheme: () -> Void = {}
+
     @State private var canvas = CanvasState()
+    @AppStorage("studio.outlinerWidth") private var outlinerWidth = Self.defaultOutliner
     @AppStorage("studio.inspectorWidth") private var inspectorWidth = Self.defaultInspector
-    @AppStorage("studio.canvasShare") private var canvasShare = Self.defaultShare
+    @AppStorage("studio.drawerHeight") private var drawerHeight = Self.defaultDrawer
+    @AppStorage("studio.drawerOpen") private var drawerOpen = false
     @State private var dragStart: Double?
 
-    private static let defaultInspector = 320.0, inspectorRange = 290.0...560.0
-    private static let defaultShare = 0.54, minCanvas = 170.0, minPanel = 130.0, minStage = 340.0
+    private static let defaultOutliner = 224.0, outlinerRange = 190.0...300.0
+    private static let defaultInspector = 320.0, inspectorRange = 290.0...460.0
+    private static let defaultDrawer = 216.0, drawerRange = 150.0...380.0
+    private static let minStageWidth = 340.0, minStageHeight = 200.0
 
     var body: some View {
         let studio = store.studio
-        GeometryReader { geo in
-            let side = geo.size.width >= Self.inspectorRange.lowerBound + Self.minStage
-            let width = inspectorWidth.clamped(to: Self.inspectorRange.lowerBound...max(Self.inspectorRange.lowerBound,
-                                                min(Self.inspectorRange.upperBound, geo.size.width - Self.minStage)))
-            // 窄窗口里属性栏占下面四成
-            let left = side ? geo.size.height : geo.size.height * 0.6
-            let room = left - 1
-            let stage = (room * canvasShare).clamped(to: Self.minCanvas...max(Self.minCanvas, room - Self.minPanel))
-            let inspector = StudioInspector(store: store, studio: studio)
-            let layout = side ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
-            layout {
-                VStack(spacing: 0) {
+        VStack(spacing: 0) {
+            StudioTopBar(
+                store: store,
+                studio: studio,
+                gallery: gallery,
+                onExit: onExit,
+                onOpenGallery: onOpenGallery,
+                onSaveTheme: onSaveTheme
+            )
+            Divider()
+            GeometryReader { geo in
+                let showOutliner = geo.size.width >= Self.outlinerRange.lowerBound + Self.minStageWidth + Self.inspectorRange.lowerBound
+                let oWidth = showOutliner
+                    ? outlinerWidth.clamped(to: Self.outlinerRange.lowerBound...max(Self.outlinerRange.lowerBound,
+                        min(Self.outlinerRange.upperBound, geo.size.width - Self.minStageWidth - Self.inspectorRange.lowerBound)))
+                    : 0
+                let sideInspector = geo.size.width - oWidth >= Self.inspectorRange.lowerBound + Self.minStageWidth
+                let iWidth = sideInspector
+                    ? inspectorWidth.clamped(to: Self.inspectorRange.lowerBound...max(Self.inspectorRange.lowerBound,
+                        min(Self.inspectorRange.upperBound, geo.size.width - oWidth - Self.minStageWidth)))
+                    : geo.size.width
+                let drawerBarHeight: CGFloat = 31
+                let maxDrawer = max(Self.drawerRange.lowerBound, geo.size.height - Self.minStageHeight - drawerBarHeight)
+                let dHeight = drawerOpen ? drawerHeight.clamped(to: Self.drawerRange.lowerBound...min(Self.drawerRange.upperBound, maxDrawer)) : 0
+
+                let center = VStack(spacing: 0) {
                     StudioStage(store: store, studio: studio, canvas: canvas)
-                        .frame(height: stage)
-                    SplitHandle(vertical: false, label: "调整画布高度") { delta, ended in
-                        let start = dragStart ?? stage
-                        dragStart = ended ? nil : start
-                        canvasShare = ((start + delta) / room).clamped(to: 0.1...0.9)
-                    } reset: { canvasShare = Self.defaultShare }
-                    StudioPanel(store: store, studio: studio, gallery: gallery)
-                        .frame(maxHeight: .infinity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if drawerOpen {
+                        SplitHandle(vertical: false, label: "调整底部工作区高度") { delta, ended in
+                            let start = dragStart ?? dHeight
+                            dragStart = ended ? nil : start
+                            drawerHeight = (start - delta).clamped(to: Self.drawerRange)
+                        } reset: { drawerHeight = Self.defaultDrawer }
+                    } else {
+                        Divider().opacity(0.6)
+                    }
+                    StudioPanel(store: store, studio: studio, gallery: gallery, isOpen: $drawerOpen)
+                        .frame(height: drawerBarHeight + dHeight)
                 }
-                .frame(height: left)
-                if side {
-                    SplitHandle(vertical: true, label: "调整属性栏宽度") { delta, ended in
-                        let start = dragStart ?? width
-                        dragStart = ended ? nil : start
-                        inspectorWidth = (start - delta).clamped(to: Self.inspectorRange)
-                    } reset: { inspectorWidth = Self.defaultInspector }
-                    inspector.frame(width: width)
+
+                if sideInspector {
+                    HStack(spacing: 0) {
+                        if showOutliner {
+                            StudioOutliner(store: store, studio: studio)
+                                .frame(width: oWidth)
+                            SplitHandle(vertical: true, label: "调整场景大纲宽度") { delta, ended in
+                                let start = dragStart ?? oWidth
+                                dragStart = ended ? nil : start
+                                outlinerWidth = (start + delta).clamped(to: Self.outlinerRange)
+                            } reset: { outlinerWidth = Self.defaultOutliner }
+                        }
+                        center
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        SplitHandle(vertical: true, label: "调整属性栏宽度") { delta, ended in
+                            let start = dragStart ?? iWidth
+                            dragStart = ended ? nil : start
+                            inspectorWidth = (start - delta).clamped(to: Self.inspectorRange)
+                        } reset: { inspectorWidth = Self.defaultInspector }
+                        StudioInspector(store: store, studio: studio, showLayerPicker: !showOutliner)
+                            .frame(width: iWidth)
+                    }
                 } else {
-                    Divider()
-                    inspector
+                    VStack(spacing: 0) {
+                        center.frame(height: geo.size.height * 0.56)
+                        Divider()
+                        StudioInspector(store: store, studio: studio, showLayerPicker: true)
+                    }
                 }
             }
         }

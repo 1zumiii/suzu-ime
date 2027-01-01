@@ -1,35 +1,148 @@
 import AppKit
 import SwiftUI
 
-/// 绘境的属性栏：上面选元素，下面只显示选中元素的设置
+/// 绘境的组件式属性检视器：顶部实体标题 + 双态切换 + 自适应双页签，下面按组件堆叠
 struct StudioInspector: View {
+    @ObservedObject var store: SettingsStore
+    let studio: SceneStudio
+    var showLayerPicker = false
+    @State private var tab: InspectorTab = .primary
+    @State private var lastFoldKey = ""
+
+    private var currentItem: StructureItem? {
+        studio.structure.first { $0.target == studio.selected }
+    }
+
+    var body: some View {
+        let items = studio.structure
+        let tabs = studio.inspectorTabs
+        let activeTab: InspectorTab = tabs == nil ? .primary : tab
+        VStack(spacing: 0) {
+            // 顶部实体标题与操作
+            HStack(spacing: 8) {
+                Image(systemName: currentItem?.symbol ?? "macwindow")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(SyzygyTheme.accent)
+                    .frame(width: 26, height: 26)
+                    .background(SyzygyTheme.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(SyzygyTheme.accent.opacity(0.35), lineWidth: 1))
+
+                if showLayerPicker {
+                    Picker("当前图层", selection: Binding(get: { studio.selected }, set: { studio.select($0) })) {
+                        ForEach(items) { item in
+                            Label(item.name, systemImage: item.symbol).tag(item.target)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(currentItem?.name ?? String(localized: "候选框"))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .lineLimit(1)
+                        Text(studio.inspectorBreadcrumb)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if let item = currentItem, let shown = item.shown {
+                    Button { studio.setShown(item.target, !shown) } label: {
+                        Image(systemName: shown ? "eye" : "eye.slash")
+                            .font(.system(size: 12))
+                            .foregroundStyle(shown ? AnyShapeStyle(.secondary) : AnyShapeStyle(SyzygyTheme.accent))
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help(shown ? "隐藏当前元素" : "显示当前元素")
+                    .disabled(item.target.part != nil && !studio.editable)
+                }
+
+                InspectorResetButton(store: store, studio: studio)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+
+            // 仅双态元素展示状态切换条
+            if studio.hasStateSwitch {
+                StateRow(studio: studio)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+            }
+
+            // 自适应双页签（无空页）
+            if let tabs {
+                HStack(spacing: 2) {
+                    inspectorTabButton(tabs.first, count: tabs.firstCount, selected: activeTab == .primary) { tab = .primary }
+                    inspectorTabButton(tabs.second, count: tabs.secondCount, selected: activeTab == .secondary) { tab = .secondary }
+                }
+                .padding(2)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
+
+            Divider().opacity(0.6)
+
+            AppearanceForm(store: store, studio: studio, options: AppearanceOptions(store.appearance), selected: studio.selected, tab: activeTab)
+                .id("\(studio.selected)|\(activeTab.rawValue)")
+        }
+        .onChange(of: studio.selected, initial: true) { _, _ in
+            let fk = studio.foldKey
+            if fk != lastFoldKey {
+                lastFoldKey = fk
+                tab = .primary
+            }
+        }
+    }
+
+    private func inspectorTabButton(_ title: String, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 10).monospacedDigit())
+                        .padding(.horizontal, 5)
+                        .background(selected ? Color.white.opacity(0.22) : Color.primary.opacity(0.09), in: Capsule())
+                }
+            }
+            .foregroundStyle(selected ? Color.white : Color.secondary)
+            .frame(maxWidth: .infinity, minHeight: 24)
+            .background(selected ? AnyShapeStyle(SyzygyTheme.accent) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 仅保留顶部重置按钮，“+ 添加效果”已移至表单底部的分组虚线按钮
+private struct InspectorResetButton: View {
     @ObservedObject var store: SettingsStore
     let studio: SceneStudio
 
     var body: some View {
-        let items = studio.structure
-        VStack(spacing: 0) {
-            Picker("当前图层", selection: Binding(get: { studio.selected }, set: { studio.select($0) })) {
-                ForEach(items) { item in
-                    Label(item.name, systemImage: item.symbol).tag(item.target)
-                }
-            }
-            .labelsHidden()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .trailing) { InspectorActions(store: store, studio: studio) }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            Divider()
-            AppearanceForm(store: store, studio: studio, options: AppearanceOptions(store.appearance), selected: studio.selected)
-                .id(studio.selected)     // 换了元素就从头显示
+        let fresh = InspectorActions.reset(store.appearance, studio.selected, sceneOff: !studio.sceneActive)
+        Button {
+            store.updateAppearance { $0 = fresh }
+            studio.keptEffects = []
+        } label: {
+            Label("重置当前元素", systemImage: "arrow.counterclockwise")
+                .labelStyle(.iconOnly)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.borderless)
+        .disabled(fresh == store.appearance)
+        .help("重置当前元素")
     }
-}
-
-/// 状态切换单独成组，排在最上面
-private struct StateSection: View {
-    let studio: SceneStudio
-    var body: some View { Section { StateRow(studio: studio) } }
 }
 
 struct AppearanceForm: View {
@@ -37,6 +150,7 @@ struct AppearanceForm: View {
     let studio: SceneStudio
     let options: AppearanceOptions
     let selected: CanvasTarget
+    var tab: InspectorTab = .primary
     @State var selectedPiece: FramePiece?
     @State var task: SceneTask?
 
@@ -60,9 +174,9 @@ struct AppearanceForm: View {
             case .panel: panel
             case .base: border
             case .item: item
-            case .card: StateSection(studio: studio); plate(.item)
-            case .highlight: StateSection(studio: studio); highlight
-            case .text, .highlightText, .label, .comment, .marker, .pager: StateSection(studio: studio); textNode
+            case .card: plate(.item)
+            case .highlight: highlight
+            case .text, .highlightText, .label, .comment, .marker, .pager: textNode
             case .pages: pages
             case .pagerPlate: plate(.pager)
             case .scene: scene
@@ -160,33 +274,39 @@ struct AppearanceForm: View {
 
     @ViewBuilder
     private var panel: some View {
-        Section {
-            if studio.sceneActive {
-                Toggle("显示背景", isOn: Binding(get: { studio.hasBoard(.panel) }, set: { studio.setBoard(.panel, $0) })).disabled(!studio.editable)
-                Toggle("显示拼音串背景", isOn: Binding(get: { studio.hasBoard(.header) }, set: { studio.setBoard(.header, $0) })).disabled(!studio.editable)
-            } else {     // 有场景时归在“材质”里
-                colorRow(String(localized: "背景颜色"), hex: \.panelBackgroundHex)
+        if tab == .primary {
+            Section("几何与显示") {
+                if studio.sceneActive {
+                    Toggle("显示背景", isOn: Binding(get: { studio.hasBoard(.panel) }, set: { studio.setBoard(.panel, $0) })).disabled(!studio.editable)
+                    Toggle("显示拼音串背景", isOn: Binding(get: { studio.hasBoard(.header) }, set: { studio.setBoard(.header, $0) })).disabled(!studio.editable)
+                } else {     // 有场景时归在“材质”里
+                    colorRow(String(localized: "背景颜色"), hex: \.panelBackgroundHex)
+                }
+                valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...AppearanceSettings.mostCorner)
+                VectorRow(title: String(localized: "内边距"), axes: [
+                    VectorAxis(label: "横", tone: .x, value: { Binding(get: { store.appearance.panelPaddingX }, set: { v in store.updateAppearance { $0.panelPaddingX = v } }) }, range: 0...24, step: 1, unit: "pt"),
+                    VectorAxis(label: "纵", tone: .y, value: { Binding(get: { store.appearance.panelPaddingY }, set: { v in store.updateAppearance { $0.panelPaddingY = v } }) }, range: 0...20, step: 1, unit: "pt"),
+                ])
+                advanced(store.appearance.ownCorners(.panel).contains { $0 >= 0 } ? String(localized: "已修改")
+                         : changed([\.panelPaddingLeft, \.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom, \.panelMinWidth, \.panelMaxWidth])) {
+                    Text("单独圆角").font(.caption).foregroundStyle(.secondary)
+                    corners(.panel) { $0.cornerRadius }
+                    Text("单独内边距").font(.caption).foregroundStyle(.secondary)
+                    paddingSides([(.top, String(localized: "上内边距"), \.panelPaddingTop, { $0.panelPaddingY }),
+                                  (.right, String(localized: "右内边距"), \.panelPaddingRight, { $0.panelPaddingX }),
+                                  (.bottom, String(localized: "下内边距"), \.panelPaddingBottom, { $0.panelPaddingY }),
+                                  (.left, String(localized: "左内边距"), \.panelPaddingLeft, { $0.panelPaddingX })])
+                    ownRow(String(localized: "最小宽度"), \.panelMinWidth, AppearanceSettings.panelMinWidthRange, step: 10) { _ in 60 }
+                    ownRow(String(localized: "最大宽度"), \.panelMaxWidth, AppearanceSettings.panelMaxWidthRange, step: 10) { _ in AppearanceSettings.panelMaxWidthRange.upperBound }
+                }
             }
-            valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...AppearanceSettings.mostCorner)
-            valueRow(String(localized: "水平内边距"), \.panelPaddingX, range: 0...24)
-            valueRow(String(localized: "垂直内边距"), \.panelPaddingY, range: 0...20)
+            material
+        } else {
+            plainEffects(.panel)
+            materialEffects
+            emptyEffectHint(studio.sceneActive ? studio.boxEffects.filter { $0 != "gradient" && $0 != "outline" }.isEmpty : !SceneStudio.plainEffects(.panel).contains { studio.hasPlainEffect(.panel, $0) })
+            AddEffectButton(studio: studio, title: "添加背景效果", tab: .secondary)
         }
-        material
-        Section {
-            advanced(store.appearance.ownCorners(.panel).contains { $0 >= 0 } ? String(localized: "已修改")
-                     : changed([\.panelPaddingLeft, \.panelPaddingTop, \.panelPaddingRight, \.panelPaddingBottom, \.panelMinWidth, \.panelMaxWidth])) {
-                corners(.panel) { $0.cornerRadius }
-                paddingSides([(.top, String(localized: "上内边距"), \.panelPaddingTop, { $0.panelPaddingY }),
-                              (.right, String(localized: "右内边距"), \.panelPaddingRight, { $0.panelPaddingX }),
-                              (.bottom, String(localized: "下内边距"), \.panelPaddingBottom, { $0.panelPaddingY }),
-                              (.left, String(localized: "左内边距"), \.panelPaddingLeft, { $0.panelPaddingX })])
-                ownRow(String(localized: "最小宽度"), \.panelMinWidth, AppearanceSettings.panelMinWidthRange, step: 10) { _ in 60 }
-                ownRow(String(localized: "最大宽度"), \.panelMaxWidth, AppearanceSettings.panelMaxWidthRange, step: 10) { _ in AppearanceSettings.panelMaxWidthRange.upperBound }
-                surface.disabled(!studio.materialEditable)
-            }
-        }
-        plainEffects(.panel)
-        materialEffects
     }
 
     /// 四角各自的圆角：图标选角，单独设过的带小圆点
@@ -217,25 +337,40 @@ struct AppearanceForm: View {
 
     @ViewBuilder
     private var highlight: some View {
-        Section {
-            Toggle("显示底板", isOn: Binding(get: { studio.highlightShown }, set: { studio.highlightShown = $0 })).disabled(studio.sceneActive && !studio.editable)
-            if studio.highlightShown {
-                if !studio.hasMaterial { colorRow(String(localized: "背景颜色"), hex: \.highlightBackgroundHex) }
-                ownRow(String(localized: "高度"), \.highlightHeight, AppearanceSettings.highlightHeightRange) { max($0.itemHeight, studio.sceneActive ? studio.value(.itemHeight) : 0) }
-                ownRow(String(localized: "圆角半径"), \.highlightCornerRadius, 0...AppearanceSettings.mostCorner) { $0.cornerRadius }
-                if cards { note("所有候选卡片使用相同的圆角。") }
-            }
-        }
-        if studio.highlightShown {
-            material
-            Section {
-                advanced(store.appearance.ownCorners(.highlight).contains { $0 >= 0 } ? String(localized: "已修改") : "") {
-                    corners(.highlight) { $0.highlightCornerRadius ?? $0.cornerRadius }
-                    surface.disabled(!studio.materialEditable)
+        if tab == .primary {
+            Section("几何与显示") {
+                Toggle("显示底板", isOn: Binding(get: { studio.highlightShown }, set: { studio.highlightShown = $0 })).disabled(studio.sceneActive && !studio.editable)
+                if studio.highlightShown {
+                    if !studio.hasMaterial { colorRow(String(localized: "背景颜色"), hex: \.highlightBackgroundHex) }
+                    ownRow(String(localized: "高度"), \.highlightHeight, AppearanceSettings.highlightHeightRange) { max($0.itemHeight, studio.sceneActive ? studio.value(.itemHeight) : 0) }
+                    ownRow(String(localized: "圆角半径"), \.highlightCornerRadius, 0...AppearanceSettings.mostCorner) { $0.cornerRadius }
+                    if cards { note("所有候选卡片使用相同的圆角。") }
+                    advanced(store.appearance.ownCorners(.highlight).contains { $0 >= 0 } ? String(localized: "已修改") : "") {
+                        Text("单独圆角").font(.caption).foregroundStyle(.secondary)
+                        corners(.highlight) { $0.highlightCornerRadius ?? $0.cornerRadius }
+                    }
                 }
             }
+            if studio.highlightShown {
+                material
+            }
+        } else if studio.highlightShown {
             plainEffects(.highlight)
             materialEffects
+            emptyEffectHint(studio.sceneActive ? studio.boxEffects.filter { $0 != "gradient" }.isEmpty : !SceneStudio.plainEffects(.highlight).contains { studio.hasPlainEffect(.highlight, $0) })
+            AddEffectButton(studio: studio, title: "添加选中底板效果", tab: .secondary)
+        }
+    }
+
+    @ViewBuilder
+    func emptyEffectHint(_ empty: Bool, text: LocalizedStringKey = "尚未挂载效果组件，点下方按钮按需添加。") -> some View {
+        if empty {
+            Section {
+                Text(text)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 

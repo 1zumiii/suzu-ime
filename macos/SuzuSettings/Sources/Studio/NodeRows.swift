@@ -20,12 +20,13 @@ struct EffectGroup<Rows: View>: View {
     var note = ""
     var bare = false      // 没有参数，只有一行名字
     var keep = EffectKeeper()
+    var play: (() -> Void)? = nil
     let remove: () -> Void
     @ViewBuilder let rows: () -> Rows
 
     var body: some View {
         let open = studio.opensAll || !studio.openGroups.contains("-" + title)   // 加上就是要调，默认展开
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Button { studio.setOpen("-" + title, open) } label: {
                 HStack(spacing: 0) {
                     Image(systemName: "chevron.right")
@@ -43,6 +44,11 @@ struct EffectGroup<Rows: View>: View {
             .allowsHitTesting(!bare)
             .accessibilityLabel(title)
             .accessibilityValue(bare ? note : [open ? String(localized: "已展开") : String(localized: "已收起"), note].filter { !$0.isEmpty }.joined(separator: "，"))
+            if let play {
+                Button(action: play) { Label("试播 \(title)", systemImage: "play.fill").labelStyle(.iconOnly).font(.system(size: 10)).foregroundStyle(SyzygyTheme.accent).frame(width: 20, height: 22).contentShape(Rectangle()) }
+                    .buttonStyle(.borderless)
+                    .help("试播 \(title)")
+            }
             Button(action: remove) { Label("移除 \(title)", systemImage: "minus.circle").labelStyle(.iconOnly).frame(width: 22, height: 22).contentShape(Rectangle()) }
                 .buttonStyle(.borderless)
                 .help("移除 \(title)")
@@ -78,35 +84,66 @@ struct TextNodeRows: View {
     @ObservedObject var store: SettingsStore
     let studio: SceneStudio
     let form: AppearanceForm
+    let tab: InspectorTab
 
     private static let fine: Set<String> = ["letter_spacing", "offset_x", "offset_y"]
 
     var body: some View {
         if let node = studio.textNode {
-            let plain = NodeTable.text[node.id]?["normal"] ?? [:], here = NodeTable.text[node.id]?[node.state] ?? [:]
-            let type = NodeTable.modules.filter { $0.tier == .type }.flatMap(\.params)
-            // 选中时没有单独一份的，改的是两个状态共用的
-            let own = type.compactMap { here[$0] }, shared = type.filter { here[$0] == nil }.compactMap { plain[$0] }
-            Section {
-                ForEach(own.filter { !Self.fine.contains($0.id) }, id: \.key) { row($0) }
-                if own.contains(where: { $0.follow != nil && studio.own($0) != nil }) {
-                    Button("恢复跟随") { studio.set(own.filter { $0.follow != nil }.map { ($0, nil) }) }
+            if tab == .primary {
+                let plain = NodeTable.text[node.id]?["normal"] ?? [:], here = NodeTable.text[node.id]?[node.state] ?? [:]
+                let type = NodeTable.modules.filter { $0.tier == .type }.flatMap(\.params)
+                let own = type.compactMap { here[$0] }, shared = type.filter { here[$0] == nil }.compactMap { plain[$0] }
+                Section("排版与填充") {
+                    ForEach(own.filter { !Self.fine.contains($0.id) }, id: \.key) { row($0) }
+                    if own.contains(where: { $0.follow != nil && studio.own($0) != nil }) {
+                        Button("恢复跟随") { studio.set(own.filter { $0.follow != nil }.map { ($0, nil) }) }
+                    }
+                    fill
                 }
-                fill
-            }
-            let common = shared.filter { !Self.fine.contains($0.id) }
-            if !common.isEmpty { Section("所有状态共用") { ForEach(common, id: \.key) { row($0) } } }
-            let fine = (own + shared).filter { Self.fine.contains($0.id) }
-            if !fine.isEmpty {
-                Section {
-                    form.advanced(!shared.isEmpty ? String(localized: "所有状态共用") : fine.contains { studio.number($0) != 0 } ? String(localized: "已修改") : "") {
-                        ForEach(fine, id: \.key) { row($0) }
+                let common = shared.filter { !Self.fine.contains($0.id) }
+                if !common.isEmpty { Section("所有状态共用") { ForEach(common, id: \.key) { row($0) } } }
+                let fine = (own + shared).filter { Self.fine.contains($0.id) }
+                if !fine.isEmpty {
+                    let ox = fine.first { $0.id == "offset_x" }, oy = fine.first { $0.id == "offset_y" }
+                    let others = fine.filter { $0.id != "offset_x" && $0.id != "offset_y" }
+                    Section {
+                        form.advanced(!shared.isEmpty ? String(localized: "所有状态共用") : fine.contains { studio.number($0) != 0 } ? String(localized: "已修改") : "") {
+                            ForEach(others, id: \.key) { row($0) }
+                            if let ox, let oy {
+                                VectorRow(title: String(localized: "位置偏移"), axes: [
+                                    nodeAxis(ox, label: "X", tone: .x),
+                                    nodeAxis(oy, label: "Y", tone: .y),
+                                ])
+                            } else {
+                                if let ox { row(ox) }
+                                if let oy { row(oy) }
+                            }
+                        }
                     }
                 }
+            } else {
+                let extra = NodeTable.modules.filter { $0.tier == .extra && !studio.params($0).isEmpty && studio.effect($0) != .none }
+                if !extra.isEmpty {
+                    Section("文字效果") { ForEach(extra, id: \.id) { effect($0) } }
+                } else {
+                    form.emptyEffectHint(true, text: "尚未添加文字效果（如描边、外发光、投影等）。")
+                }
+                AddEffectButton(studio: studio, title: "添加文字效果", tab: .secondary)
             }
-            let extra = NodeTable.modules.filter { $0.tier == .extra && !studio.params($0).isEmpty && studio.effect($0) != .none }
-            if !extra.isEmpty { Section("效果") { ForEach(extra, id: \.id) { effect($0) } } }
         }
+    }
+
+    private func nodeAxis(_ p: NodeParam, label: String, tone: VectorAxis.Tone) -> VectorAxis {
+        let k = p.unit == "%" ? 100.0 : 1.0
+        return VectorAxis(
+            label: label,
+            tone: tone,
+            value: { Binding(get: { (studio.number(p) * k * 100).rounded() / 100 }, set: { studio.set(p, .number($0 / k)) }) },
+            range: p.range.lowerBound * k...p.range.upperBound * k,
+            step: p.step * k,
+            unit: p.unit
+        )
     }
 
     // MARK: 填充
@@ -166,8 +203,16 @@ struct TextNodeRows: View {
         case "blur": number(m, "blur", String(localized: "大小"))
         default:
             form.colorRows(String(localized: "颜色"), studio.effectColor(m)) { studio.setEffect(m, "color", .string($0)) }
-            number(m, "x", String(localized: "X 轴偏移"))
-            number(m, "y", String(localized: "Y 轴偏移"))
+            if let px = studio.params(m).first(where: { $0.id == "x" || $0.id == "\(m.id)_x" }),
+               let py = studio.params(m).first(where: { $0.id == "y" || $0.id == "\(m.id)_y" }) {
+                VectorRow(title: String(localized: "偏移"), axes: [
+                    VectorAxis(label: "X", tone: .x, value: { Binding(get: { studio.effectNumber(m, "x") }, set: { studio.setEffect(m, "x", .number($0)) }) }, range: px.range, step: px.step, unit: px.unit),
+                    VectorAxis(label: "Y", tone: .y, value: { Binding(get: { studio.effectNumber(m, "y") }, set: { studio.setEffect(m, "y", .number($0)) }) }, range: py.range, step: py.step, unit: py.unit),
+                ])
+            } else {
+                number(m, "x", String(localized: "X 轴偏移"))
+                number(m, "y", String(localized: "Y 轴偏移"))
+            }
             number(m, "blur", String(localized: "模糊"))
         }
     }
@@ -292,20 +337,24 @@ private struct NodeFont: View {
 extension AppearanceForm {
     /// 候选词整组：大小、间距和切换动画。底板与文字各有一行图层
     @ViewBuilder var item: some View {
-        Section {
-            valueRow(String(localized: "行高"), \.itemHeight, range: 18...38)
-            valueRow(String(localized: "候选间距"), \.itemSpacing, range: 0...12)
-            valueRow(String(localized: "条目水平内边距"), \.itemPaddingX, range: 4...24)
-            if studio.sceneActive, !studio.pours, studio.scene != nil { transitionStyle.disabled(!studio.editable) }
-        }
-        Section {
-            advanced(changed([\.itemPaddingLeft, \.itemPaddingRight])) {
-                paddingSides([(.left, String(localized: "左内边距"), \.itemPaddingLeft, { $0.itemPaddingX / 2 }),
-                              (.right, String(localized: "右内边距"), \.itemPaddingRight, { $0.itemPaddingX / 2 })])
-                if studio.sceneActive { transitionDetails.disabled(!studio.editable) }
+        if tab == .primary {
+            Section("布局与切换") {
+                valueRow(String(localized: "行高"), \.itemHeight, range: 18...38)
+                valueRow(String(localized: "候选间距"), \.itemSpacing, range: 0...12)
+                valueRow(String(localized: "条目水平内边距"), \.itemPaddingX, range: 4...24)
+                if studio.sceneActive, !studio.pours, studio.scene != nil { transitionStyle.disabled(!studio.editable) }
+                advanced(changed([\.itemPaddingLeft, \.itemPaddingRight])) {
+                    Text("单独左右内边距").font(.caption).foregroundStyle(.secondary)
+                    paddingSides([(.left, String(localized: "左内边距"), \.itemPaddingLeft, { $0.itemPaddingX / 2 }),
+                                  (.right, String(localized: "右内边距"), \.itemPaddingRight, { $0.itemPaddingX / 2 })])
+                    if studio.sceneActive { transitionDetails.disabled(!studio.editable) }
+                }
             }
+        } else {
+            addOnSection(title: "切换动效") { transitionEffect($0) }
+            emptyEffectHint(!studio.addOns.contains(where: studio.hasAddOn), text: "尚未添加切换动效（强调效果、震颤）。")
+            AddEffectButton(studio: studio, title: "添加切换动效", tab: .secondary)
         }
-        addOnSection { transitionEffect($0) }
     }
 
     var pages: some View {
@@ -315,34 +364,40 @@ extension AppearanceForm {
     }
 
     @ViewBuilder var textNode: some View {
-        if selected == .comment || selected == .marker {
+        if tab == .primary, selected == .comment || selected == .marker {
             Section {
                 Toggle("显示", isOn: Binding(get: { selected == .comment ? options.showCommentText : options.showModelBadge }, set: { studio.setShown(selected, $0) }))
             }
         }
-        TextNodeRows(store: store, studio: studio, form: self)
-        if selected == .marker { Section {} footer: { Text("◈ 表示 AI 模型参与，❖ 表示语法模型参与。") } }
+        TextNodeRows(store: store, studio: studio, form: self, tab: tab)
+        if tab == .primary, selected == .marker { Section {} footer: { Text("◈ 表示 AI 模型参与，❖ 表示语法模型参与。") } }
     }
 
     /// 平时的底板、翻页的底板、实体边框：可以没有
     @ViewBuilder func plate(_ s: SceneSlot) -> some View {
         let shown = studio.sceneActive && studio.hasBoard(s)
-        Section {
-            Toggle(isOn: Binding(get: { studio.hasBoard(s) }, set: { studio.setBoard(s, $0) })) {
-                Text(s == .base ? "启用实体边框" : "显示底板")
-                if s == .item { Text("布局会切换为独立卡片。") }
-            }
-            .disabled(!studio.editable)
-            if s == .base, shown {
-                if studio.hasBoard(.item) {
-                    Toggle("填充候选间隙", isOn: Binding(get: { studio.frameFills }, set: { studio.frameFills = $0 })).disabled(!studio.editable)
+        if tab == .primary {
+            Section {
+                Toggle(isOn: Binding(get: { studio.hasBoard(s) }, set: { studio.setBoard(s, $0) })) {
+                    Text(s == .base ? "启用实体边框" : "显示底板")
+                    if s == .item { Text("布局会切换为独立卡片。") }
                 }
-                sliderRow(title: String(localized: "边框宽度"), value: Binding(get: { studio.frameWidth }, set: { studio.frameWidth = $0 }), range: 0...24, step: 0.5, unit: "pt")
-                    .disabled(!studio.editable)
+                .disabled(!studio.editable)
+                if s == .base, shown {
+                    if studio.hasBoard(.item) {
+                        Toggle("填充候选间隙", isOn: Binding(get: { studio.frameFills }, set: { studio.frameFills = $0 })).disabled(!studio.editable)
+                    }
+                    sliderRow(title: String(localized: "边框宽度"), value: Binding(get: { studio.frameWidth }, set: { studio.frameWidth = $0 }), range: 0...24, step: 0.5, unit: "pt")
+                        .disabled(!studio.editable)
+                }
+                if studio.sceneID.isEmpty { Button("添加场景") { studio.newScene() }.disabled(!studio.canChange) }
             }
-            if studio.sceneID.isEmpty { Button("添加场景") { studio.newScene() }.disabled(!studio.canChange) }
+            if shown { material }
+        } else if shown {
+            materialEffects
+            emptyEffectHint(studio.boxEffects.filter { $0 != "gradient" }.isEmpty)
+            AddEffectButton(studio: studio, title: "添加底板效果", tab: .secondary)
         }
-        if shown { material }
     }
 
     // MARK: 边框
@@ -387,13 +442,17 @@ extension AppearanceForm {
     }
 
     @ViewBuilder var border: some View {
-        borderKindRow
-        switch studio.borderShown {
-        case .solid: plate(.base)
-        case .image: decorSwitch; frameSection
-        case .none: EmptyView()
-        case .line:
-            Section { if studio.sceneActive { sceneOutline } else { plainOutline(.panel) } }.disabled(studio.sceneActive && !studio.editable)
+        if tab == .primary {
+            borderKindRow
+            switch studio.borderShown {
+            case .solid: plate(.base)
+            case .image: decorSwitch; frameSection
+            case .none: EmptyView()
+            case .line:
+                Section { if studio.sceneActive { sceneOutline } else { plainOutline(.panel) } }.disabled(studio.sceneActive && !studio.editable)
+            }
+        } else if studio.borderShown == .solid {
+            plate(.base)
         }
     }
 }

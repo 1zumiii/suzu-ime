@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// 画布和浮在上面的工具：撤销重做、缩放、底色
+/// 中央实时渲染视口：覆盖层开关（辅助线 / 灯光标）、缩放与底色、场景实体画布快捷动作、底部引擎读数
 struct StudioStage: View {
     @ObservedObject var store: SettingsStore
     let studio: SceneStudio
     let canvas: CanvasState
     @AppStorage("studio.backdrop") private var backdrop = PreviewBackdrop.dark
+    @AppStorage("studio.showGuides") private var showGuides = true
+    @AppStorage("studio.pinLights") private var pinLights = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var dark: Bool {
@@ -16,25 +18,53 @@ struct StudioStage: View {
         }
     }
 
+    private var selectedLabel: String {
+        studio.structure.first { $0.target == studio.selected }?.name ?? String(localized: "候选框")
+    }
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         ZStack {
-            (dark ? Color(white: 0.14) : SyzygyTheme.lightPreviewWell)
-            StudioCanvas(store: store, studio: studio, state: canvas, dark: dark, appearance: store.appearance,
-                         draft: studio.draft, selected: studio.selected, highlighted: studio.previewHighlighted,
-                         states: [studio.itemActive, studio.pagerDisabled], hold: studio.stateHold)
-                .opacity(canvas.loading ? 0 : 1)
+            (dark ? Color(red: 0.068, green: 0.068, blue: 0.088) : SyzygyTheme.lightPreviewWell)
+            StudioCanvas(
+                store: store,
+                studio: studio,
+                state: canvas,
+                dark: dark,
+                showGuides: showGuides,
+                pinLights: pinLights,
+                appearance: store.appearance,
+                draft: studio.draft,
+                selected: studio.selected,
+                highlighted: studio.previewHighlighted,
+                states: [studio.itemActive, studio.pagerDisabled],
+                hold: studio.stateHold
+            )
+            .opacity(canvas.loading ? 0 : 1)
         }
         .overlay(alignment: .topLeading) {
-            HudPill(dark: dark) {
-                Button { studio.undo() } label: { Label("撤销", systemImage: "arrow.uturn.backward") }
-                    .disabled(!studio.canUndo)
-                    .help("撤销（⌘Z）")
-                Button { studio.redo() } label: { Label("重做", systemImage: "arrow.uturn.forward") }
-                    .disabled(!studio.canRedo)
-                    .help("重做（⇧⌘Z）")
+            HStack(spacing: 6) {
+                OverlayTogglePill(
+                    dark: dark,
+                    active: showGuides,
+                    title: String(localized: "辅助线"),
+                    symbol: "viewfinder"
+                ) { showGuides.toggle() }
+                if studio.sceneActive {
+                    OverlayTogglePill(
+                        dark: dark,
+                        active: pinLights,
+                        title: String(localized: "灯光标"),
+                        symbol: "sun.max"
+                    ) { pinLights.toggle() }
+                }
             }
             .padding(10)
+        }
+        .overlay(alignment: .top) {
+            if let part = studio.part, studio.editable {
+                partQuickBar(part)
+                    .padding(.top, 10)
+            }
         }
         .overlay(alignment: .topTrailing) {
             HudPill(dark: dark) {
@@ -49,8 +79,16 @@ struct StudioStage: View {
                 }
                 .fixedSize()
                 .help("画布缩放")
-                Button { canvas.fit() } label: { Label("适应窗口", systemImage: "arrow.up.left.and.down.right.magnifyingglass") }
-                    .help("适应窗口（⌘0）")
+
+                Divider().frame(height: 13).opacity(0.35)
+
+                Button { canvas.fit() } label: {
+                    Text("适应").font(.system(size: 11.5))
+                }
+                .help("适应窗口（⌘0）")
+
+                Divider().frame(height: 13).opacity(0.35)
+
                 Menu {
                     Picker("画布背景", selection: $backdrop) {
                         ForEach(PreviewBackdrop.allCases) { Text($0.title).tag($0) }
@@ -58,6 +96,7 @@ struct StudioStage: View {
                     .pickerStyle(.inline)
                 } label: {
                     Label("画布背景", systemImage: "circle.lefthalf.filled")
+                        .labelStyle(.iconOnly)
                 }
                 .fixedSize()
                 .help("画布背景（仅影响预览）")
@@ -65,34 +104,115 @@ struct StudioStage: View {
             .padding(10)
         }
         .overlay(alignment: .bottomLeading) {
-            Text("单击选中 · 再次单击选中下层 · 滚轮缩放 · 拖动空白处平移")
-                .font(.system(size: 10.5))
-                .foregroundStyle(dark ? Color.white.opacity(0.32) : Color.black.opacity(0.35))
-                .padding(.horizontal, 12)
+            telemetryBadge
+                .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .allowsHitTesting(false)
         }
         .overlay(alignment: .bottomTrailing) {
-            if studio.scene != nil {
-                Button { studio.previewNextCandidate() } label: {
-                    Label("预览切换动画", systemImage: "play.fill")
-                }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .padding(.horizontal, 10)
-                .frame(height: 26)
-                .background(dark ? Color.black.opacity(0.42) : Color.white.opacity(0.75), in: Capsule())
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10), lineWidth: 0.5))
-                .environment(\.colorScheme, dark ? .dark : .light)
-                .padding(10)
-            }
+            Text("单击选中 · 再次单击选下层 · 滚轮缩放 · 拖空白平移")
+                .font(.system(size: 10.5))
+                .foregroundStyle(dark ? Color.white.opacity(0.30) : Color.black.opacity(0.38))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .allowsHitTesting(false)
         }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08), lineWidth: 0.5))
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
+    }
+
+    /// 选中场景实体时在视口顶中浮出的高频画布操作条（不含重复属性字段）
+    private func partQuickBar(_ part: ScenePartID) -> some View {
+        let shown = studio.isShown(part)
+        return HStack(spacing: 2) {
+            quickButton("复制") { studio.duplicatePart() }
+            if part.kind != .light {
+                quickButton("上移") { studio.moveLayer(part, .forward) }
+                    .disabled(!studio.canMoveLayer(part, .forward))
+                quickButton("下移") { studio.moveLayer(part, .backward) }
+                    .disabled(!studio.canMoveLayer(part, .backward))
+            }
+            quickButton(shown ? "隐藏" : "显示") { studio.setShown(part, !shown) }
+            Divider().frame(height: 12).opacity(0.35).padding(.horizontal, 2)
+            Button { studio.deletePart() } label: {
+                Text("删除")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.red.opacity(0.9))
+                    .padding(.horizontal, 7)
+                    .frame(height: 22)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 28)
+        .background(dark ? Color.black.opacity(0.58) : Color.white.opacity(0.86), in: RoundedRectangle(cornerRadius: 8))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.12), lineWidth: 0.75))
+        .environment(\.colorScheme, dark ? .dark : .light)
+    }
+
+    private func quickButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5))
+                .padding(.horizontal, 7)
+                .frame(height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var telemetryBadge: some View {
+        let count = studio.scene?.parts.count ?? 0
+        return HStack(spacing: 6) {
+            Text(studio.sceneActive ? "场景渲染" : "普通渲染")
+                .fontWeight(.medium)
+                .foregroundStyle(dark ? Color.white.opacity(0.72) : Color.black.opacity(0.68))
+            if count > 0 {
+                Text("·").opacity(0.4)
+                Text("\(count) 实体").monospacedDigit()
+            }
+            Text("·").opacity(0.4)
+            Text("选定：\(selectedLabel)")
+                .lineLimit(1)
+        }
+        .font(.system(size: 10.5))
+        .foregroundStyle(dark ? Color.white.opacity(0.46) : Color.black.opacity(0.5))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(dark ? Color.black.opacity(0.36) : Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08), lineWidth: 0.5))
+    }
+}
+
+private struct OverlayTogglePill: View {
+    let dark: Bool
+    let active: Bool
+    let title: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol).font(.system(size: 10.5))
+                Text(title).font(.system(size: 11.5, weight: active ? .medium : .regular))
+            }
+            .foregroundStyle(active ? AnyShapeStyle(SyzygyTheme.accent) : AnyShapeStyle(.secondary))
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(
+                active
+                    ? SyzygyTheme.accent.opacity(dark ? 0.22 : 0.14)
+                    : (dark ? Color.black.opacity(0.44) : Color.white.opacity(0.78)),
+                in: RoundedRectangle(cornerRadius: 7)
+            )
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(active ? SyzygyTheme.accent.opacity(0.5) : (dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10)), lineWidth: 0.75)
+            )
+            .environment(\.colorScheme, dark ? .dark : .light)
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -102,16 +222,15 @@ private struct HudPill<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        HStack(spacing: 8) { content }
-            .labelStyle(.iconOnly)
+        HStack(spacing: 7) { content }
             .buttonStyle(.borderless)
             .menuStyle(.borderlessButton)
             .controlSize(.small)
             .padding(.horizontal, 9)
             .frame(height: 28)
-            .background(dark ? Color.black.opacity(0.42) : Color.white.opacity(0.75), in: Capsule())
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10), lineWidth: 0.5))
+            .background(dark ? Color.black.opacity(0.44) : Color.white.opacity(0.78), in: RoundedRectangle(cornerRadius: 7))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10), lineWidth: 0.75))
             .environment(\.colorScheme, dark ? .dark : .light)
     }
 }

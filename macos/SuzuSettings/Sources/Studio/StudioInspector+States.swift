@@ -28,7 +28,10 @@ extension AppearanceForm {
             }
             advanced(in: id) { poseDetails(path, kind) }
         }
-        Button("编辑状态机") { UserDefaults.standard.set(StudioPanel.Tab.states.rawValue, forKey: "studio.tab") }
+        Button("在底部工作区编辑状态机") {
+            UserDefaults.standard.set(StudioPanel.Tab.states.rawValue, forKey: "studio.tab")
+            UserDefaults.standard.set(true, forKey: "studio.drawerOpen")
+        }
     }
 
     @MainActor private static func pickStateArt(_ studio: SceneStudio, _ i: Int) {

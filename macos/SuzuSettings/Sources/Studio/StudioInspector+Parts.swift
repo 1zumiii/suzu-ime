@@ -56,14 +56,30 @@ extension AppearanceForm {
     /// 压扁拉长与弯曲，平时的形状和动作共用。贴图只有横竖两个方向
     @ViewBuilder private func shapeRows(_ path: [String], _ kind: ScenePartKind) -> some View {
         if kind.shaped {
-            itemRow(String(localized: "宽度缩放"), path + ["squash"], 0, [1, 1, 1], 0.05...3, step: 5, unit: "%")
-            itemRow(String(localized: "高度缩放"), path + ["squash"], 1, [1, 1, 1], 0.05...3, step: 5, unit: "%")
+            let axes: [VectorAxis] = [
+                itemAxis("宽", .x, path + ["squash"], 0, [1, 1, 1], 0.05...3, step: 5, unit: "%"),
+                itemAxis("高", .y, path + ["squash"], 1, [1, 1, 1], 0.05...3, step: 5, unit: "%"),
+            ] + (kind == .model ? [itemAxis("厚", .z, path + ["squash"], 2, [1, 1, 1], 0.05...3, step: 5, unit: "%")] : [])
+            VectorRow(title: String(localized: "轴向缩放"), axes: axes)
         }
         if kind == .model {
-            itemRow(String(localized: "厚度缩放"), path + ["squash"], 2, [1, 1, 1], 0.05...3, step: 5, unit: "%")
-            itemRow(String(localized: "前后弯曲"), path + ["bend"], 0, [0, 0], -180...180, step: 1, unit: "°")
-            itemRow(String(localized: "左右弯曲"), path + ["bend"], 1, [0, 0], -180...180, step: 1, unit: "°")
+            VectorRow(title: String(localized: "弯曲"), axes: [
+                itemAxis("前", .x, path + ["bend"], 0, [0, 0], -180...180, step: 1, unit: "°"),
+                itemAxis("侧", .y, path + ["bend"], 1, [0, 0], -180...180, step: 1, unit: "°"),
+            ])
         }
+    }
+
+    private func itemAxis(_ label: String, _ tone: VectorAxis.Tone, _ path: [String], _ index: Int, _ defaults: [Double], _ range: ClosedRange<Double>, step: Double, unit: String) -> VectorAxis {
+        let s = shown(range, unit)
+        return VectorAxis(
+            label: label,
+            tone: tone,
+            value: { Binding(get: { (studio.number(path, index: index, defaults) * s.k * 100).rounded() / 100 }, set: { studio.setNumber(path, index: index, ($0 * 100).rounded() / 100 / s.k, defaults) }) },
+            range: s.range,
+            step: step,
+            unit: unit
+        )
     }
 
     // MARK: 效果
@@ -85,7 +101,6 @@ extension AppearanceForm {
                 Text("快速").tag("snappy")
             }
             if id != "on_appear" { flagRow(String(localized: "反向切换时镜像"), path + ["directional"], false) }
-            Button("播放") { studio.playAction?(id == "on_appear" ? 0 : id == "on_select" ? 1 : 2) }
             advanced(in: id) {
                 propRow(String(localized: "延迟"), path + ["delay"], 0, 0...2, step: 0.01, unit: "s")
                 if studio.anchor == "item" { propRow(String(localized: "交错延迟"), path + ["stagger"], 0, 0...0.5, step: 0.01, unit: "s") }
@@ -99,14 +114,20 @@ extension AppearanceForm {
 
     /// 样子里常用的几项。动作和选中共用
     @ViewBuilder func poseRows(_ path: [String], _ kind: ScenePartKind) -> some View {
-        itemRow(String(localized: "X 轴位移"), path + ["move"], 0, [0, 0], -100...100, step: 0.5, unit: "pt")
-        itemRow(String(localized: "Y 轴位移"), path + ["move"], 1, [0, 0], -100...100, step: 0.5, unit: "pt")
+        VectorRow(title: String(localized: "位移"), axes: [
+            itemAxis("X", .x, path + ["move"], 0, [0, 0], -100...100, step: 0.5, unit: "pt"),
+            itemAxis("Y", .y, path + ["move"], 1, [0, 0], -100...100, step: 0.5, unit: "pt"),
+        ])
         propRow(String(localized: "缩放"), path + ["scale"], 1, 0...3, step: 5, unit: "%")
         if kind == .model {
-            itemRow(String(localized: "X 轴旋转"), path + ["turn"], 0, [0, 0, 0], -360...360, step: 1, unit: "°")
-            itemRow(String(localized: "Y 轴旋转"), path + ["turn"], 1, [0, 0, 0], -360...360, step: 1, unit: "°")
+            VectorRow(title: String(localized: "旋转"), axes: [
+                itemAxis("X", .x, path + ["turn"], 0, [0, 0, 0], -360...360, step: 1, unit: "°"),
+                itemAxis("Y", .y, path + ["turn"], 1, [0, 0, 0], -360...360, step: 1, unit: "°"),
+                itemAxis("Z", .z, path + ["turn"], 2, [0, 0, 0], -360...360, step: 1, unit: "°"),
+            ])
+        } else if kind.shaped {
+            itemRow(String(localized: "Z 轴旋转"), path + ["turn"], 2, [0, 0, 0], -360...360, step: 1, unit: "°")
         }
-        if kind.shaped { itemRow(String(localized: "Z 轴旋转"), path + ["turn"], 2, [0, 0, 0], -360...360, step: 1, unit: "°") }
         propRow(String(localized: "亮度"), path + ["bright"], 1, 0...4, step: 5, unit: "%")
     }
 

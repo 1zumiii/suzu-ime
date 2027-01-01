@@ -22,6 +22,8 @@ struct StudioCanvas: NSViewRepresentable {
     let studio: SceneStudio
     let state: CanvasState
     let dark: Bool
+    let showGuides: Bool
+    let pinLights: Bool
     // 列在这里的变了才会更新
     let appearance: AppearanceSettings
     let draft: Data?
@@ -39,6 +41,8 @@ struct StudioCanvas: NSViewRepresentable {
 
     func updateNSView(_ v: StudioCanvasView, context: Context) {
         v.accent = SyzygyTheme.accentNSColor
+        v.showGuides = showGuides
+        v.pinLights = pinLights
         v.update(appearance: appearance, draft: draft, dark: dark, highlighted: highlighted,
                  decorations: .init(background: store.skinBackground, widget: store.skinWidget, frame: store.skinFrame))
         v.hold(hold)
@@ -59,6 +63,8 @@ final class StudioCanvasView: NSView {
         get { marks.accent }
         set { if marks.accent != newValue { marks.accent = newValue; marks.needsDisplay = true } }
     }
+    var showGuides = true { didSet { if showGuides != oldValue { drawMarks() } } }
+    var pinLights = false { didSet { if pinLights != oldValue { drawMarks() } } }
     var surface: CandidateSurface { holder.surface }
 
     private var viewport = CanvasViewport()
@@ -238,11 +244,21 @@ final class StudioCanvasView: NSView {
                 marks.items.append(.init(rect: toStage(r.rect), kind: .light(AppearanceSettings.nsColor(hex: studio.partColor(r.part!.id), fallback: .white))))
             }
         }
+        guard showGuides else {
+            marks.needsDisplay = true
+            return
+        }
         // 只框正在调的那种状态
         func outline(_ target: CanvasTarget, _ state: Bool?, strong: Bool) {
             for r in shown where r.target == target && (r.state == nil || state == nil || r.state == state) {
                 let tilt = r.part.map { $0.id.kind == .ring ? $0.tilt : 0 } ?? 0
-                marks.items.append(.init(rect: toStage(r.rect), kind: .corners(strong: strong, pad: Self.markPad(target), tilt: tilt)))
+                if strong, let part = r.part, part.id.kind != .light {
+                    let stageRect = toStage(r.rect)
+                    let anchorCenter = toStage(CGRect(x: part.anchor.midX, y: part.anchor.midY, width: 0, height: 0)).origin
+                    marks.items.append(.init(rect: stageRect, kind: .gizmo(anchor: anchorCenter, tilt: tilt)))
+                } else {
+                    marks.items.append(.init(rect: toStage(r.rect), kind: .corners(strong: strong, pad: Self.markPad(target), tilt: tilt)))
+                }
             }
         }
         let now = studio.nodeState
@@ -282,7 +298,7 @@ final class StudioCanvasView: NSView {
     private var moved = false
     private static let againWithin = 1.5         // 隔这么久以内在同一处再点，才算往下选一层
 
-    private var lightsVisible: Bool { studio.selected == .scene || studio.selected.part != nil }
+    private var lightsVisible: Bool { pinLights || studio.selected == .scene || studio.selected.part != nil }
 
     private func toCanvas(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x - origin.x) / viewport.zoom, y: (p.y - origin.y) / viewport.zoom) }
 
@@ -464,8 +480,8 @@ final class StudioCanvasView: NSView {
     /// 最上面一层：画选中框和灯光标记，接收鼠标和快捷键
     private final class Marks: NSView {
         struct Item {
-            /// corners：只在外侧四角画取景框，不挡着看元素自己的描边和颜色。光环的四角跟着它倾斜
-            enum Kind { case corners(strong: Bool, pad: Double, tilt: Double), light(NSColor) }
+            /// corners：只在外侧四角画取景框；gizmo：选中场景实体时画引擎风格 XY 轴与锚点连线
+            enum Kind { case corners(strong: Bool, pad: Double, tilt: Double), gizmo(anchor: CGPoint, tilt: Double), light(NSColor) }
             var rect: CGRect
             var kind: Kind
         }
@@ -544,6 +560,46 @@ final class StudioCanvasView: NSView {
                                              width: bulb.size.width, height: bulb.size.height), from: .zero, operation: .sourceOver, fraction: 1,
                                   respectFlipped: true, hints: nil)
                     }
+                case .gizmo(let anchor, let tilt):
+                    let c = CGPoint(x: item.rect.midX, y: item.rect.midY)
+                    // 锚点虚线
+                    let tether = NSBezierPath()
+                    tether.move(to: anchor)
+                    tether.line(to: c)
+                    tether.setLineDash([3, 3], count: 2, phase: 0)
+                    stroke(tether, accent.withAlphaComponent(0.42), 1)
+                    let anchorDot = NSBezierPath(ovalIn: NSRect(x: anchor.x - 3, y: anchor.y - 3, width: 6, height: 6))
+                    stroke(anchorDot, accent.withAlphaComponent(0.75), 1.2)
+                    // 外围轻量虚线环
+                    let radius = max(18, min(max(item.rect.width, item.rect.height) * 0.52, 54))
+                    let ring = NSBezierPath(ovalIn: NSRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2))
+                    ring.setLineDash([3, 3], count: 2, phase: 0)
+                    stroke(ring, accent.withAlphaComponent(0.38), 1)
+                    // 红 X / 绿 Y 坐标轴
+                    let axisLen = min(max(radius + 10, 32), 48)
+                    let xCol = NSColor(srgbRed: 0.94, green: 0.42, blue: 0.42, alpha: 0.92)
+                    let yCol = NSColor(srgbRed: 0.34, green: 0.76, blue: 0.44, alpha: 0.92)
+                    let xAxis = NSBezierPath()
+                    xAxis.move(to: c); xAxis.line(to: NSPoint(x: c.x + axisLen, y: c.y))
+                    stroke(xAxis, xCol, 1.6)
+                    let xHead = NSBezierPath()
+                    xHead.move(to: NSPoint(x: c.x + axisLen + 4, y: c.y))
+                    xHead.line(to: NSPoint(x: c.x + axisLen - 3, y: c.y - 3.5))
+                    xHead.line(to: NSPoint(x: c.x + axisLen - 3, y: c.y + 3.5))
+                    xHead.close(); xCol.setFill(); xHead.fill()
+                    let yAxis = NSBezierPath()
+                    yAxis.move(to: c); yAxis.line(to: NSPoint(x: c.x, y: c.y - axisLen))
+                    stroke(yAxis, yCol, 1.6)
+                    let yHead = NSBezierPath()
+                    yHead.move(to: NSPoint(x: c.x, y: c.y - axisLen - 4))
+                    yHead.line(to: NSPoint(x: c.x - 3.5, y: c.y - axisLen + 3))
+                    yHead.line(to: NSPoint(x: c.x + 3.5, y: c.y - axisLen + 3))
+                    yHead.close(); yCol.setFill(); yHead.fill()
+                    // 中心轴点
+                    let pivot = NSBezierPath(roundedRect: NSRect(x: c.x - 3.5, y: c.y - 3.5, width: 7, height: 7), xRadius: 1.5, yRadius: 1.5)
+                    NSColor.black.withAlphaComponent(0.7).setFill(); pivot.fill()
+                    stroke(pivot, .white.withAlphaComponent(0.92), 1.1)
+                    _ = tilt
                 case .corners(let strong, let pad, let tilt):
                     let r = item.rect.insetBy(dx: -pad, dy: -pad)
                     let side = min(r.width, r.height)

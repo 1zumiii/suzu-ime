@@ -5,53 +5,59 @@ import SwiftUI
 extension AppearanceForm {
     @ViewBuilder
     var scene: some View {
-        Section {
-            if studio.sceneID.isEmpty {
-                Button("添加场景") { studio.newScene() }.disabled(!studio.canChange)
-            }
-            if studio.sceneFailed, !store.appearance.sceneTheme.isEmpty {
-                Label("场景文件缺失或无效，已按普通样式显示。", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.red)
+        if tab == .primary {
+            Section("环境与光照") {
+                if studio.sceneID.isEmpty {
+                    Button("添加场景") { studio.newScene() }.disabled(!studio.canChange)
+                }
+                if studio.sceneFailed, !store.appearance.sceneTheme.isEmpty {
+                    Label("场景文件缺失或无效，已按普通样式显示。", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                }
+                if studio.sceneActive {
+                    Picker("布局", selection: Binding(get: { studio.layoutTemplate }, set: { studio.layoutTemplate = $0 })) {
+                        Text("默认").tag("")
+                        Text("常规").tag("classic")
+                        Text("胶囊").tag("pill")
+                        Text("独立卡片").tag(SceneStudio.cardGrid)
+                        Text("极简").tag("minimal_inline")
+                    }
+                    .disabled(!studio.editable)
+                    scaleRow(String(localized: "灯光强度"), \.sceneLight)
+                    scaleRow(String(localized: "投影强度"), \.sceneShadow)
+                    if studio.sceneMoves { scaleRow(String(localized: "动画速度"), \.sceneSpeed) }
+                    if studio.recolored { Button("恢复场景原有配色") { studio.resetColors() } }
+                    Group {
+                        ColorRow(title: String(localized: "环境光颜色"), hex: studio.ambientColor, opacity: false) { studio.setAmbientColor($0) }
+                        sliderRow(title: String(localized: "环境光强度"), value: Binding(get: { studio.ambientIntensity }, set: { studio.ambientIntensity = $0 }),
+                                  range: 0...200, step: 5, unit: "%")
+                    }
+                    .disabled(!studio.editable)
+                }
             }
             if studio.sceneActive {
-                Picker("布局", selection: Binding(get: { studio.layoutTemplate }, set: { studio.layoutTemplate = $0 })) {
-                    Text("默认").tag("")
-                    Text("常规").tag("classic")
-                    Text("胶囊").tag("pill")
-                    Text("独立卡片").tag(SceneStudio.cardGrid)
-                    Text("极简").tag("minimal_inline")
-                }
-                .disabled(!studio.editable)
-                scaleRow(String(localized: "灯光强度"), \.sceneLight)
-                scaleRow(String(localized: "投影强度"), \.sceneShadow)
-                if studio.sceneMoves { scaleRow(String(localized: "动画速度"), \.sceneSpeed) }
-                if studio.recolored { Button("恢复场景原有配色") { studio.resetColors() } }
-                Group {
-                    ColorRow(title: String(localized: "环境光颜色"), hex: studio.ambientColor, opacity: false) { studio.setAmbientColor($0) }
-                    sliderRow(title: String(localized: "环境光强度"), value: Binding(get: { studio.ambientIntensity }, set: { studio.ambientIntensity = $0 }),
-                              range: 0...200, step: 5, unit: "%")
+                Section {
+                    advanced(SceneStudio.LayoutField.allCases.contains { studio.value($0) > 0 } ? String(localized: "已设置") : "") {
+                        note("布局下限：防止候选框缩小过度遮挡场景实体。")
+                        layoutRow(String(localized: "最小行高"), .itemHeight, 0...80)
+                        layoutRow(String(localized: "最小候选间距"), .itemGap, 0...40)
+                        layoutRow(String(localized: "最小条目内边距"), .itemPadding, 0...40)
+                        layoutRow(String(localized: "横排最小行距"), .rowGap, 0...60)
+                        layoutRow(String(localized: "竖排最小行距"), .columnGap, 0...60)
+                        layoutRow(String(localized: "翻页箭头向外偏移"), .pagerShift, 0...40)
+                        Toggle("紧凑", isOn: Binding(get: { studio.value(.compact) > 0 }, set: { studio.set(.compact, $0 ? 1 : 0) }))
+                    }
                 }
                 .disabled(!studio.editable)
             }
-        }
-        if studio.sceneActive {
-            Section {
-                advanced(SceneStudio.LayoutField.allCases.contains { studio.value($0) > 0 } ? String(localized: "已设置") : "") {
-                    layoutRow(String(localized: "最小行高"), .itemHeight, 0...80)
-                    layoutRow(String(localized: "最小候选间距"), .itemGap, 0...40)
-                    layoutRow(String(localized: "最小条目内边距"), .itemPadding, 0...40)
-                    layoutRow(String(localized: "横排最小行距"), .rowGap, 0...60)
-                    layoutRow(String(localized: "竖排最小行距"), .columnGap, 0...60)
-                    layoutRow(String(localized: "翻页箭头向外偏移"), .pagerShift, 0...40)
-                    Toggle("紧凑", isOn: Binding(get: { studio.value(.compact) > 0 }, set: { studio.set(.compact, $0 ? 1 : 0) }))
-                }
+            if studio.hasOtherScenes { otherScenes }
+            if !studio.sceneID.isEmpty {
+                Section { Button("移除场景") { studio.removeScene() }.disabled(!studio.canChange) }
             }
-            .disabled(!studio.editable)
-            addOnSection { surroundings($0) }
-        }
-        if studio.hasOtherScenes { otherScenes }
-        if !studio.sceneID.isEmpty {
-            Section { Button("移除场景") { studio.removeScene() }.disabled(!studio.canChange) }
+        } else if studio.sceneActive {
+            addOnSection(title: "后期与环境效果") { surroundings($0) }
+            emptyEffectHint(!studio.addOns.contains(where: studio.hasAddOn), text: "尚未启用后期效果（泛光、接触阴影、环境反射、像素化）。")
+            AddEffectButton(studio: studio, title: "添加后期效果", tab: .secondary)
         }
     }
 
@@ -89,44 +95,67 @@ extension AppearanceForm {
     @ViewBuilder
     var part: some View {
         if let p = studio.part {
-            Section {
-                NameField(title: "名称", value: studio.partName) { studio.partName = $0 }
-                Toggle("显示", isOn: Binding(get: { studio.isShown(p) }, set: { studio.setShown(p, $0) }))
-            }
-            Section {
-                if p.kind != .model, p.kind != .sprite {
-                    ColorRow(title: String(localized: "颜色"), hex: studio.partColor(p), opacity: false) { studio.setPartColor($0) }
+            if tab == .primary {
+                Section("实体") {
+                    NameField(title: "名称", value: studio.partName) { studio.partName = $0 }
+                    Toggle("显示", isOn: Binding(get: { studio.isShown(p) }, set: { studio.setShown(p, $0) }))
                 }
-                partBasics(p.kind)
-                if p.kind != .light { partRow(String(localized: "Z 轴位置"), .depth, -200...200, unit: "pt") }
-                anchorRows(p.kind)
-                LabeledContent("对齐") {
-                    HStack(spacing: 6) {
-                        Button("水平居中") { studio.centerPart(axis: 0) }
-                        Button("垂直居中") { studio.centerPart(axis: 1) }
+                Section("变换与外观") {
+                    anchorRows(p.kind)
+                    LabeledContent("对齐") {
+                        HStack(spacing: 6) {
+                            Button("水平居中") { studio.centerPart(axis: 0) }
+                            Button("垂直居中") { studio.centerPart(axis: 1) }
+                        }
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
+                    if p.kind != .model, p.kind != .sprite {
+                        ColorRow(title: String(localized: "颜色"), hex: studio.partColor(p), opacity: false) { studio.setPartColor($0) }
+                    }
+                    partBasics(p.kind)
+                    if p.kind != .light { partRow(String(localized: "Z 轴位置"), .depth, -200...200, unit: "pt") }
+                    advanced { partDetails(p.kind) }
                 }
+                addOnSection(title: "渲染与光影组件", filter: { !SceneStudio.isMotionAddOn($0.id) }) { partEffect($0, p.kind) }
+                AddEffectButton(studio: studio, title: "添加渲染或光影组件", tab: .primary)
+            } else {
+                let hasMotion = studio.addOns.contains { studio.hasAddOn($0) && SceneStudio.isMotionAddOn($0.id) }
+                addOnSection(
+                    title: "动态与触发组件",
+                    filter: { SceneStudio.isMotionAddOn($0.id) },
+                    play: { id in
+                        switch id {
+                        case "on_appear": return { studio.playAction?(0) }
+                        case "on_select": return { studio.playAction?(1) }
+                        case "on_page": return { studio.playAction?(2) }
+                        default: return nil
+                        }
+                    }
+                ) { partEffect($0, p.kind) }
+                emptyEffectHint(!hasMotion, text: "尚未添加动态组件（旋转、摆动、触发动作或状态机）。")
+                AddEffectButton(studio: studio, title: "添加动态或触发组件", tab: .secondary)
             }
-            Section { advanced { partDetails(p.kind) } }
-            addOnSection { partEffect($0, p.kind) }
         }
     }
 
-    /// 每种部件常用的几项
+    /// 每种部件常用的几项（多轴项采用紧凑 VectorRow）
     @ViewBuilder
     private func partBasics(_ kind: ScenePartKind) -> some View {
         switch kind {
         case .light:
             partRow(String(localized: "亮度"), .strength, 0...300, step: 5, unit: "%")
             partRow(String(localized: "Z 轴高度"), .height, 5...500, step: 5, unit: "pt")
-            partRow(String(localized: "光源宽度"), .lightWidth, 0...400, step: 10, unit: "pt")
-            partRow(String(localized: "光源高度"), .lightHeight, 0...400, step: 10, unit: "pt")
+            VectorRow(title: String(localized: "光源尺寸"), axes: [
+                partAxis("宽", .x, .lightWidth, 0...400, step: 10, unit: "pt"),
+                partAxis("高", .y, .lightHeight, 0...400, step: 10, unit: "pt"),
+            ])
         case .model:
             partRow(String(localized: "大小"), .size, 8...128, unit: "pt")
-            partRow(String(localized: "X 轴旋转"), .tilt, -90...90, unit: "°")
-            partRow(String(localized: "Y 轴旋转"), .yaw, -180...180, step: 5, unit: "°")
-            partRow(String(localized: "Z 轴旋转"), .roll, -180...180, step: 5, unit: "°")
+            VectorRow(title: String(localized: "旋转"), axes: [
+                partAxis("X", .x, .tilt, -90...90, step: 1, unit: "°"),
+                partAxis("Y", .y, .yaw, -180...180, step: 5, unit: "°"),
+                partAxis("Z", .z, .roll, -180...180, step: 5, unit: "°"),
+            ])
         case .ring:
             scaleRows
             partRow(String(localized: "线宽"), .line, 0.25...12, step: 0.25, unit: "pt")
@@ -140,6 +169,10 @@ extension AppearanceForm {
                 Text("关闭后，尺寸随候选框缩放。")
             }
         }
+    }
+
+    private func partAxis(_ label: String, _ tone: VectorAxis.Tone, _ f: SceneStudio.PartField, _ range: ClosedRange<Double>, step: Double = 1, unit: String) -> VectorAxis {
+        VectorAxis(label: label, tone: tone, value: { Binding(get: { studio.value(f) }, set: { studio.set(f, $0) }) }, range: range, step: step, unit: unit)
     }
 
     @ViewBuilder
@@ -184,14 +217,18 @@ extension AppearanceForm {
             advanced(in: id) { partRow(String(localized: "呼吸相位"), .pulsePhase, -180...360, step: 5, unit: "°") }
         case "sway":
             let light = kind == .light
-            partRow(String(localized: "X 轴振幅"), .motionX, light ? -100...100 : -300...300, step: light ? 5 : 1, unit: light ? "%" : "pt")
-            partRow(String(localized: "Y 轴振幅"), .motionY, -100...100, step: light ? 5 : 1, unit: light ? "%" : "pt")
-            if !light { partRow(String(localized: "Z 轴振幅"), .motionZ, -200...200, unit: "pt") }
+            let ampAxes: [VectorAxis] = [
+                partAxis("X", .x, .motionX, light ? -100...100 : -300...300, step: light ? 5 : 1, unit: light ? "%" : "pt"),
+                partAxis("Y", .y, .motionY, -100...100, step: light ? 5 : 1, unit: light ? "%" : "pt"),
+            ] + (light ? [] : [partAxis("Z", .z, .motionZ, -200...200, step: 1, unit: "pt")])
+            VectorRow(title: String(localized: "振幅"), axes: ampAxes)
             partRow(String(localized: "摆动周期"), .motionPeriod, 0.5...20, step: 0.5, unit: "s")
             advanced(in: id) {
-                partRow(String(localized: "X 轴相位"), .motionPhaseX, -180...360, step: 5, unit: "°")
-                partRow(String(localized: "Y 轴相位"), .motionPhaseY, -180...360, step: 5, unit: "°")
-                if !light { partRow(String(localized: "Z 轴相位"), .motionPhaseZ, -180...360, step: 5, unit: "°") }
+                let phaseAxes: [VectorAxis] = [
+                    partAxis("X", .x, .motionPhaseX, -180...360, step: 5, unit: "°"),
+                    partAxis("Y", .y, .motionPhaseY, -180...360, step: 5, unit: "°"),
+                ] + (light ? [] : [partAxis("Z", .z, .motionPhaseZ, -180...360, step: 5, unit: "°")])
+                VectorRow(title: String(localized: "相位"), axes: phaseAxes)
             }
         case "refract": clearRows
         case "light":
@@ -212,8 +249,10 @@ extension AppearanceForm {
 
     @ViewBuilder
     private var scaleRows: some View {
-        partRow(String(localized: "宽度"), .scaleX, 20...250, unit: "%")
-        partRow(String(localized: "高度"), .scaleY, 20...250, unit: "%")
+        VectorRow(title: String(localized: "尺寸比例"), axes: [
+            partAxis("宽", .x, .scaleX, 20...250, step: 1, unit: "%"),
+            partAxis("高", .y, .scaleY, 20...250, step: 1, unit: "%"),
+        ])
     }
 
     private func partRow(_ title: String, _ f: SceneStudio.PartField, _ range: ClosedRange<Double>, step: Double = 1, unit: String) -> some View {

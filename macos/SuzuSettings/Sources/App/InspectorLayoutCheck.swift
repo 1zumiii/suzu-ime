@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 属性栏的布局自检：把每个面板的折叠组全部展开，查有没有几个控件挤在同一行。约定见 StudioRows.swift
+/// 属性栏与工作台的布局自检：把每个面板的折叠组和双页签全部展开，查有没有控件挤在同一行或溢出边界
 @MainActor enum InspectorLayoutCheck {
     /// 一行最高多少。滑块行约 58，带说明的开关约 60，配色预设两排按钮约 66
     static let tallest: CGFloat = 80
@@ -34,10 +34,18 @@ import SwiftUI
         func look(_ t: CanvasTarget, _ name: String) throws {
             vm.select(t)
             turnOn(vm)
-            let (rows, image) = try measure(m.store, vm, t, draws: images != nil)
-            if let images, let png = image?.representation(using: .png, properties: [:]) { try png.write(to: images.appendingPathComponent(name + ".png")) }
-            guard !rows.isEmpty else { throw SceneSelfCheck.Failure(detail: "\(name) 没有量到设置项", line: #line) }
-            for r in rows where r.height > tallest || r.fields > 1 { crowded.append("\(name) 有一行高 \(Int(r.height))，数字框 \(r.fields) 个") }
+            let tabs: [InspectorTab] = vm.inspectorTabs != nil ? [.primary, .secondary] : [.primary]
+            for tab in tabs {
+                let tag = tabs.count > 1 ? "\(name)-\(tab == .primary ? "p1" : "p2")" : name
+                let (rows, image) = try measure(m.store, vm, t, tab: tab, draws: images != nil)
+                if let images, let png = image?.representation(using: .png, properties: [:]) {
+                    try png.write(to: images.appendingPathComponent(tag + ".png"))
+                }
+                guard !rows.isEmpty else { throw SceneSelfCheck.Failure(detail: "\(tag) 没有量到设置项", line: #line) }
+                for r in rows where r.height > tallest || r.fields > 3 || r.overlapped {
+                    crowded.append("\(tag) 有一行高 \(Int(r.height))，数字框 \(r.fields) 个\(r.overlapped ? "（重叠）" : "")")
+                }
+            }
         }
         for t in targets { try look(t, t.part.map { "part-\($0.kind)" } ?? "\(t)") }
         try panel(vm, images)
@@ -56,7 +64,58 @@ import SwiftUI
         try look(.base, "plain-base")
         vm.border = .none
         try look(.base, "plain-none")
+        if let images {
+            vm.newScene()
+            for kind in ScenePartKind.allCases where kind != .model { vm.addPart(kind) }
+            vm.addModel(file: "crystal.glb", name: "crystal")
+            try wholeWindow(m.store, root: root, images: images)
+        }
         try SceneSelfCheck.check(crowded.isEmpty, "控件挤在一起：" + crowded.joined(separator: "、"))
+    }
+
+    /// 整窗离屏预览：验证三栏工作台与底部抽屉展开后的真实视觉效果
+    private static func wholeWindow(_ store: SettingsStore, root: URL, images: URL) throws {
+        let gallery = ThemeLibraryStore(userDataDir: root)
+        let vm = store.studio
+        let prevOpen = UserDefaults.standard.bool(forKey: "studio.drawerOpen")
+        let prevTab = UserDefaults.standard.string(forKey: "studio.tab")
+        defer {
+            UserDefaults.standard.set(prevOpen, forKey: "studio.drawerOpen")
+            if let prevTab { UserDefaults.standard.set(prevTab, forKey: "studio.tab") }
+            vm.opensAll = true
+        }
+        vm.opensAll = false
+        if let model = vm.structure.map(\.target).first(where: { $0.part?.kind == .model }) { vm.select(model) }
+
+        for (drawerOpen, filename) in [(false, "studio-window.png"), (true, "studio-window-drawer.png")] {
+            vm.sceneFailed = false
+            if let sprite = vm.structure.map(\.target).first(where: { $0.part?.kind == .sprite }), drawerOpen {
+                vm.select(sprite)
+                vm.setStates(on: true)
+            } else if let model = vm.structure.map(\.target).first(where: { $0.part?.kind == .model }) {
+                vm.select(model)
+            }
+            UserDefaults.standard.set(drawerOpen, forKey: "studio.drawerOpen")
+            UserDefaults.standard.set(StudioPanel.Tab.states.rawValue, forKey: "studio.tab")
+            let size = NSSize(width: 1200, height: 760)
+            let rootView = AppearanceView(store: store, gallery: gallery)
+                .background(Color(nsColor: .windowBackgroundColor))
+            let host = NSHostingView(rootView: rootView)
+            let win = NSWindow(contentRect: NSRect(origin: NSPoint(x: -9000, y: -9000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            win.alphaValue = 0
+            win.appearance = NSAppearance(named: ProcessInfo.processInfo.environment["SUZU_LAYOUT_LIGHT"] == nil ? .darkAqua : .aqua)
+            win.contentView = host
+            win.setContentSize(size)
+            defer { win.close() }
+            let end = Date().addingTimeInterval(0.6)
+            while Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+            host.layoutSubtreeIfNeeded()
+            if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try rep.representation(using: .png, properties: [:])?.write(to: images.appendingPathComponent(filename))
+            }
+        }
     }
 
     /// 画布下面的状态机面板，最窄时也要放得下一条切换条件
@@ -69,7 +128,7 @@ import SwiftUI
         vm.addStateMove()
         vm.setMoveCue(2, "after")
         for width in [340.0, 560.0, 900.0] {
-            let host = NSHostingView(rootView: StateMachineView(studio: vm))
+            let host = NSHostingView(rootView: StateMachineView(studio: vm).background(Color(nsColor: .windowBackgroundColor)))
             let win = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: width, height: 320), styleMask: [.borderless], backing: .buffered, defer: false)
             win.isReleasedWhenClosed = false
             win.alphaValue = 0
@@ -79,7 +138,6 @@ import SwiftUI
             let end = Date().addingTimeInterval(0.3)
             while Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
             host.layoutSubtreeIfNeeded()
-            // 有控件伸到右边界外就是放不下
             var most: CGFloat = 0
             func walk(_ v: NSView) {
                 if v is NSControl { most = max(most, v.convert(v.bounds, to: nil).maxX) }
@@ -116,14 +174,14 @@ import SwiftUI
         vm.motionEnabled = true
     }
 
-    /// 表单的每一行都有一个与卡片同宽的焦点框，由它得到行高，再数里面有几个数字框
-    private static func measure(_ store: SettingsStore, _ vm: SceneStudio, _ t: CanvasTarget, draws: Bool) throws -> ([(height: CGFloat, fields: Int)], NSBitmapImageRep?) {
-        let size = NSSize(width: 300, height: 3400)
+    /// 表单的每一行都有一个与卡片同宽的焦点框，由它得到行高，再数里面有几个数字框及是否互相重叠
+    private static func measure(_ store: SettingsStore, _ vm: SceneStudio, _ t: CanvasTarget, tab: InspectorTab, draws: Bool) throws -> ([(height: CGFloat, fields: Int, overlapped: Bool)], NSBitmapImageRep?) {
+        let size = NSSize(width: 320, height: 3400)
         let win = NSWindow(contentRect: NSRect(origin: NSPoint(x: -9000, y: -9000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         win.isReleasedWhenClosed = false
         win.alphaValue = 0
         win.appearance = NSAppearance(named: ProcessInfo.processInfo.environment["SUZU_LAYOUT_LIGHT"] == nil ? .darkAqua : .aqua)
-        let host = NSHostingView(rootView: AppearanceForm(store: store, studio: vm, options: AppearanceOptions(store.appearance), selected: t))
+        let host = NSHostingView(rootView: AppearanceForm(store: store, studio: vm, options: AppearanceOptions(store.appearance), selected: t, tab: tab))
         win.contentView = host
         win.setContentSize(size)
         defer { win.close() }
@@ -138,7 +196,14 @@ import SwiftUI
             v.subviews.forEach(walk)
         }
         walk(host)
-        let rows = frames.map { f in (height: f.height, fields: fields.filter { f.contains(NSPoint(x: $0.midX, y: $0.midY)) }.count) }
+        let rows = frames.map { f in
+            let inside = fields.filter { f.contains(NSPoint(x: $0.midX, y: $0.midY)) }
+            var overlapped = false
+            for i in inside.indices {
+                for j in (i + 1)..<inside.count where inside[i].intersects(inside[j]) { overlapped = true }
+            }
+            return (height: f.height, fields: inside.count, overlapped: overlapped)
+        }
         guard draws else { return (rows, nil) }
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { throw SceneSelfCheck.Failure(detail: "画不出属性栏", line: #line) }
         host.cacheDisplay(in: host.bounds, to: rep)

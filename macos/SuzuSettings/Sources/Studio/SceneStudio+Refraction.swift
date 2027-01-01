@@ -85,9 +85,21 @@ private extension SceneJSON {
 extension AppearanceForm {
     @ViewBuilder var clearRows: some View {
         let own = studio.modelGlass
-        Picker("预设", selection: Binding(get: { studio.clearPreset }, set: { studio.clearPreset = $0 })) {
-            ForEach(SceneStudio.ClearPreset.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
-            if studio.clearPreset == nil { Text("自定义").tag(SceneStudio.ClearPreset?.none) }
+        let presets: [SceneStudio.ClearPreset] = [.gem, .glass, .ice, .water, .own]
+        HStack(spacing: 4) {
+            ForEach(presets, id: \.self) { p in
+                let on = studio.clearPreset == p
+                Button { studio.clearPreset = p } label: {
+                    Text(p == .own ? String(localized: "自带") : p.title)
+                        .font(.system(size: 11.5, weight: on ? .semibold : .regular))
+                        .frame(maxWidth: .infinity, minHeight: 24)
+                        .background(on ? AnyShapeStyle(SyzygyTheme.accent.opacity(0.22)) : AnyShapeStyle(Color.primary.opacity(0.05)), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? AnyShapeStyle(SyzygyTheme.accent.opacity(0.55)) : AnyShapeStyle(Color.primary.opacity(0.08)), lineWidth: 1))
+                        .foregroundStyle(on ? Color.primary : Color.secondary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
         propRow(String(localized: "透光度"), ["refract", "amount"], own.amount, 0...1, step: 1, unit: "%")
         propRow(String(localized: "折射率"), ["refract", "ior"], own.ior, 1...2.5, step: 0.01, unit: "")

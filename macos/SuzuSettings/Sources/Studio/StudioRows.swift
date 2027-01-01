@@ -65,13 +65,25 @@ extension AppearanceForm {
         FoldGroup(studio: studio, title: String(localized: "高级"), summary: summary, key: "高级|\(studio.foldKey)|\(effect)", rows: rows)
     }
 
-    /// 选中元素已经加上的效果
-    @ViewBuilder func addOnSection<Rows: View>(@ViewBuilder _ rows: @escaping (String) -> Rows) -> some View {
-        let on = studio.addOns.filter(studio.hasAddOn)
+    /// 选中元素已经加上的效果；filter 可用于拆分为属性/动态两页
+    @ViewBuilder func addOnSection<Rows: View>(
+        title: LocalizedStringKey = "效果",
+        filter: (AddOn) -> Bool = { _ in true },
+        play: ((String) -> (() -> Void)?)? = nil,
+        @ViewBuilder _ rows: @escaping (String) -> Rows
+    ) -> some View {
+        let on = studio.addOns.filter { studio.hasAddOn($0) && filter($0) }
         if !on.isEmpty {
-            Section("效果") {
+            Section(title) {
                 ForEach(on) { e in
-                    EffectGroup(studio: studio, title: SceneStudio.effectTitle(e.id), bare: e.bare, keep: EffectKeeper(id: e.id) { [id = e.id] in studio.addOns.first { $0.id == id }.map(studio.keepAddOn) }, remove: { studio.setAddOn(e, false) }) { rows(e.id) }
+                    EffectGroup(
+                        studio: studio,
+                        title: SceneStudio.effectTitle(e.id),
+                        bare: e.bare,
+                        keep: EffectKeeper(id: e.id) { [id = e.id] in studio.addOns.first { $0.id == id }.map(studio.keepAddOn) },
+                        play: play?(e.id),
+                        remove: { studio.setAddOn(e, false) }
+                    ) { rows(e.id) }
                 }
             }
             .disabled(!studio.addOnsEditable)

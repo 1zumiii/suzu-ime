@@ -185,6 +185,9 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/SurfacePreview.swift
   SuzuSettings/Sources/Studio/StudioCanvas.swift
   SuzuSettings/Sources/Studio/StudioView.swift
+  SuzuSettings/Sources/Studio/StudioTopBar.swift
+  SuzuSettings/Sources/Studio/StudioOutliner.swift
+  SuzuSettings/Sources/Studio/StudioVectorRows.swift
   SuzuSettings/Sources/Studio/ColorSwatch.swift
   SuzuSettings/Sources/Studio/StudioInspector.swift
   SuzuSettings/Sources/Studio/StudioRows.swift

@@ -74,7 +74,8 @@ struct SettingsRootView: View {
     @AppStorage("didDismissSetupGuide") private var didDismissSetupGuide = false
     /// 只有 "dark" 和 "light"，与推理模式无关。旧版写过 "system"，按深色处理
     @AppStorage("settingsThemeMode") private var settingsThemeMode: String = "dark"
-    @State private var selection: SettingsSection? = .appearance
+    @State private var selection: SettingsSection? = .gallery
+    @State private var previousSection: SettingsSection = .gallery
     @State private var showSaveToGallery = false
     @State private var showGuide = false
     @State private var didCheckGuide = false
@@ -96,134 +97,162 @@ struct SettingsRootView: View {
     private var isEffectiveDark: Bool { settingsThemeMode != "light" }
 
     var body: some View {
-        NavigationSplitView {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    sidebarGroup("输入体验", sections: [
-                        .appearance, .gallery, .inputFeatures, .shortcuts, .personalWords, .formulaWorkshop, .dicts
-                    ])
-                    sidebarGroup("本地 AI", sections: [
-                        .aiAndRanking, .models
-                    ])
-                    sidebarGroup("维护", sections: [
-                        .sync, .status, .about
-                    ])
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 10)
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    Divider()
-                    VStack(spacing: 8) {
-                        if let rel = store.availableUpdate {
-                            Button {
-                                selection = .about
-                                store.showUpdateSheet = true
-                            } label: {
-                                Label("更新到 v\(rel.version.description)", systemImage: "arrow.down.circle.fill")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.large)
-                        }
-                        HStack(spacing: 8) {
-                            Button {
-                                showGuide = true
-                            } label: {
-                                Label("使用引导", systemImage: "questionmark.circle")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.large)
-
-                            Button {
-                                let next = isEffectiveDark ? "light" : "dark"
-                                triggerThemeSwitch(to: next)
-                            } label: {
-                                Image(systemName: isEffectiveDark ? "sun.max.fill" : "moon.stars.fill")
-                                    .font(.system(size: 13.5, weight: .medium))
-                                    .foregroundStyle(
-                                        isEffectiveDark
-                                            ? Color(red: 0.98, green: 0.72, blue: 0.18)
-                                            : SyzygyTheme.accent
-                                    )
-                                    .contentTransition(.symbolEffect(.replace))
-                                    .frame(width: 18, height: 18)
-                            }
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.circle)
-                            .controlSize(.large)
-                            .help(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
-                            .accessibilityLabel(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
-                        }
-                    }
-                    .padding(12)
-                }
-            }
-            .background {
-                if !isEffectiveDark {
-                    LinearGradient(
-                        colors: [SyzygyTheme.sidebarTop, SyzygyTheme.sidebarBottom],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .ignoresSafeArea()
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 165, ideal: 184, max: 224)
-        } detail: {
-            let section = selection ?? .appearance
-            VStack(spacing: 0) {
-                pageHeader(section)
-                Divider()
-                Group {
-                    switch section {
-                    case .appearance:
-                        AppearanceView(store: store, gallery: gallery)
-                    case .gallery:
-                        GalleryView(store: store, library: gallery, online: onlineGallery)
-                    case .inputFeatures:
-                        InputFeaturesView(store: store)
-                    case .shortcuts:
-                        ShortcutsView(store: store)
-                    case .aiAndRanking:
-                        ParametersView(store: store)
-                    case .models:
-                        ModelSettingsView(store: models, pleroma: pleroma, voice: voice)
-                    case .personalWords:
-                        PersonalWordsView(store: store)
-                    case .formulaWorkshop:
-                        FormulaWorkshopView(store: store)
-                    case .dicts:
-                        DictsView(store: dicts)
-                    case .sync:
-                        SyncView(settings: store)
-                    case .status:
-                        StatusView(store: store, models: models, pleroma: pleroma)
-                    case .about:
-                        AboutView(store: store)
-                    }
-                }
-                .scrollContentBackground(.hidden)
+        let inStudio = selection == .appearance
+        Group {
+            if inStudio {
+                AppearanceView(
+                    store: store,
+                    gallery: gallery,
+                    onExit: { selection = previousSection },
+                    onOpenGallery: { selection = .gallery },
+                    onSaveTheme: { showSaveToGallery = true }
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                PleromaMacBackdrop()
-                    .anchorPreference(key: BackdropOrigin.self, value: .topLeading) { $0 }
-                    .ignoresSafeArea()
-            }
-            .overlay { AppToastHost(clearance: toastClearance) }
-            .onPreferenceChange(AppToastClearanceKey.self) { toastClearance = $0 }
-            .background(NoInitialFocus(trigger: section))
-            // 引导用了根视图的 sheet，更新弹窗挂在详情栏上，两个互不覆盖
-            .sheet(isPresented: $store.showUpdateSheet) {
-                if let release = store.updateSheetRelease {
-                    UpdateSheet(store: store, release: release)
+                .background {
+                    PleromaMacBackdrop()
+                        .anchorPreference(key: BackdropOrigin.self, value: .topLeading) { $0 }
+                        .ignoresSafeArea()
+                }
+                .overlay { AppToastHost(clearance: toastClearance) }
+                .onPreferenceChange(AppToastClearanceKey.self) { toastClearance = $0 }
+                .background(NoInitialFocus(trigger: SettingsSection.appearance))
+                .sheet(isPresented: $store.showUpdateSheet) {
+                    if let release = store.updateSheetRelease {
+                        UpdateSheet(store: store, release: release)
+                    }
+                }
+                .saveThemeSheet($showSaveToGallery, gallery, store)
+            } else {
+                NavigationSplitView {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            sidebarGroup("输入体验", sections: [
+                                .appearance, .gallery, .inputFeatures, .shortcuts, .personalWords, .formulaWorkshop, .dicts
+                            ])
+                            sidebarGroup("本地 AI", sections: [
+                                .aiAndRanking, .models
+                            ])
+                            sidebarGroup("维护", sections: [
+                                .sync, .status, .about
+                            ])
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 10)
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        VStack(spacing: 0) {
+                            Divider()
+                            VStack(spacing: 8) {
+                                if let rel = store.availableUpdate {
+                                    Button {
+                                        selection = .about
+                                        store.showUpdateSheet = true
+                                    } label: {
+                                        Label("更新到 v\(rel.version.description)", systemImage: "arrow.down.circle.fill")
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.large)
+                                }
+                                HStack(spacing: 8) {
+                                    Button {
+                                        showGuide = true
+                                    } label: {
+                                        Label("使用引导", systemImage: "questionmark.circle")
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.large)
+
+                                    Button {
+                                        let next = isEffectiveDark ? "light" : "dark"
+                                        triggerThemeSwitch(to: next)
+                                    } label: {
+                                        Image(systemName: isEffectiveDark ? "sun.max.fill" : "moon.stars.fill")
+                                            .font(.system(size: 13.5, weight: .medium))
+                                            .foregroundStyle(
+                                                isEffectiveDark
+                                                    ? Color(red: 0.98, green: 0.72, blue: 0.18)
+                                                    : SyzygyTheme.accent
+                                            )
+                                            .contentTransition(.symbolEffect(.replace))
+                                            .frame(width: 18, height: 18)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.circle)
+                                    .controlSize(.large)
+                                    .help(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
+                                    .accessibilityLabel(isEffectiveDark ? "切换到浅色外观" : "切换到深色外观")
+                                }
+                            }
+                            .padding(12)
+                        }
+                    }
+                    .background {
+                        if !isEffectiveDark {
+                            LinearGradient(
+                                colors: [SyzygyTheme.sidebarTop, SyzygyTheme.sidebarBottom],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .ignoresSafeArea()
+                        }
+                    }
+                    .navigationSplitViewColumnWidth(min: 165, ideal: 184, max: 224)
+                } detail: {
+                    let section = selection ?? .gallery
+                    VStack(spacing: 0) {
+                        pageHeader(section)
+                        Divider()
+                        Group {
+                            switch section {
+                            case .appearance:
+                                EmptyView()
+                            case .gallery:
+                                GalleryView(store: store, library: gallery, online: onlineGallery)
+                            case .inputFeatures:
+                                InputFeaturesView(store: store)
+                            case .shortcuts:
+                                ShortcutsView(store: store)
+                            case .aiAndRanking:
+                                ParametersView(store: store)
+                            case .models:
+                                ModelSettingsView(store: models, pleroma: pleroma, voice: voice)
+                            case .personalWords:
+                                PersonalWordsView(store: store)
+                            case .formulaWorkshop:
+                                FormulaWorkshopView(store: store)
+                            case .dicts:
+                                DictsView(store: dicts)
+                            case .sync:
+                                SyncView(settings: store)
+                            case .status:
+                                StatusView(store: store, models: models, pleroma: pleroma)
+                            case .about:
+                                AboutView(store: store)
+                            }
+                        }
+                        .scrollContentBackground(.hidden)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background {
+                        PleromaMacBackdrop()
+                            .anchorPreference(key: BackdropOrigin.self, value: .topLeading) { $0 }
+                            .ignoresSafeArea()
+                    }
+                    .overlay { AppToastHost(clearance: toastClearance) }
+                    .onPreferenceChange(AppToastClearanceKey.self) { toastClearance = $0 }
+                    .background(NoInitialFocus(trigger: section))
+                    // 引导用了根视图的 sheet，更新弹窗挂在详情栏上，两个互不覆盖
+                    .sheet(isPresented: $store.showUpdateSheet) {
+                        if let release = store.updateSheetRelease {
+                            UpdateSheet(store: store, release: release)
+                        }
+                    }
+                    .saveThemeSheet($showSaveToGallery, gallery, store)
                 }
             }
-            .saveThemeSheet($showSaveToGallery, gallery, store)
         }
         .frame(minWidth: 720, minHeight: 520)
         .overlayPreferenceValue(BackdropOrigin.self) { anchor in
@@ -237,7 +266,12 @@ struct SettingsRootView: View {
             }
         }
         .tint(SyzygyTheme.accent)
-        .onChange(of: selection) { SettingsScrollbars.shared.pageChanged() }
+        .onChange(of: selection) { old, next in
+            if let old, old != .appearance, next == .appearance {
+                previousSection = old
+            }
+            SettingsScrollbars.shared.pageChanged()
+        }
         .onAppear {
             pleroma.refresh()
             SyzygyTheme.applyAppAppearance(mode: isEffectiveDark ? "dark" : "light")
@@ -434,6 +468,13 @@ struct SettingsRootView: View {
                     .disabled(models.isBusy)
                 }
             } else if section == .gallery {
+                Button {
+                    selection = .appearance
+                } label: {
+                    Label("打开方寸绘境", systemImage: "paintbrush")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
                 GalleryOnlineHeaderControls(online: onlineGallery)
             } else if section == .appearance {
                 AIConnectButton()
