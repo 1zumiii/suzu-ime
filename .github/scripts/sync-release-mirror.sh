@@ -91,3 +91,30 @@ jq -n --arg version "$version" --argjson files "$files" --slurpfile release "$wo
 s3 put-object --key latest.json --body "$work_dir/latest.json" \
   --content-type 'application/json; charset=utf-8' --cache-control 'no-store' > /dev/null
 echo "Published the manifest for $version after verifying all four packages."
+
+# 镜像只留当前版和它的上一版，更早的安装包删掉，旧版去 GitHub 发布页下载。
+# 只认根目录下四种安装包的完整文件名，并且 GitHub 上要有同名的包才删。比当前版新的（刚撤回的）不动
+s3 list-objects-v2 --delimiter / --prefix suzu- --output json | jq -r '.Contents[]?.Key' > "$work_dir/keys.txt"
+package='^suzu-(macos-(v[0-9]+\.[0-9]+\.[0-9]+)\.pkg|windows-(v[0-9]+\.[0-9]+\.[0-9]+)-x64\.exe|android-(v[0-9]+\.[0-9]+\.[0-9]+)-arm64(-i8mm)?\.apk)$'
+while IFS= read -r key; do
+  [[ $key =~ $package ]] && printf '%s\t%s\n' "${BASH_REMATCH[2]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}" "$key"
+done < "$work_dir/keys.txt" > "$work_dir/packages.tsv" || true
+# 从旧到新排到当前版为止，去掉最后两个，剩下的就是要删的
+{ cut -f 1 "$work_dir/packages.tsv"; echo "$version"; } | sort -uV | sed "/^${version//./\\.}\$/q" > "$work_dir/versions.txt"
+count=$(wc -l < "$work_dir/versions.txt")
+removed=0
+if (( count > 2 )); then
+  head -n "$((count - 2))" "$work_dir/versions.txt" > "$work_dir/old.txt"
+  while IFS= read -r old; do
+    gh api "repos/$repo/releases/tags/Suzu-ime-$old" --jq '.assets[] | select(.state == "uploaded") | .name' < /dev/null > "$work_dir/assets.txt" \
+      || { echo "::warning::No GitHub release for $old, its mirrored packages are kept"; continue; }
+    while IFS=$'\t' read -r v key; do
+      [[ $v == "$old" ]] || continue
+      grep -Fxq -- "$key" "$work_dir/assets.txt" || { echo "::warning::$key is not on GitHub, kept"; continue; }
+      s3 delete-object --key "$key" < /dev/null > /dev/null
+      removed=$((removed + 1))
+      echo "Removed $key"
+    done < "$work_dir/packages.tsv"
+  done < "$work_dir/old.txt"
+fi
+echo "Removed $removed outdated package(s)."

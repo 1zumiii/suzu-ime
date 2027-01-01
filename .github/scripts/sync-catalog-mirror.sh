@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把词库目录、模型目录、Pleroma 名录及其引用的文件同步到 Cloudflare R2 镜像（download.suzu-ime.com）。
+# 把词库目录、模型目录、Pleroma 名录及其引用的文件，以及语音识别模型同步到 Cloudflare R2 镜像（download.suzu-ime.com）。
 # 文件按 SHA-256 存成 blob/<哈希>：客户端从 GitHub 或 Hugging Face 下载失败时按目录里的哈希改从镜像下载，下完照样核对哈希。
 # 目录最后才上传到 catalog/，所以镜像上的目录引用的文件一定都已到位。
 # 目录不缓存：EdgeOne 有节点不按 max-age 过期，旧目录会留好几天。
@@ -81,6 +81,11 @@ while IFS=$'\t' read -r repo revision file sha size; do
   curl -fsIL --retry 3 -o /dev/null "$url" || { echo "::warning::$file is not available yet, skipped"; continue; }
   ensure_blob "$url" "$sha" "$size" "$file"
 done < "$work_dir/refiners.tsv"
+
+# 语音输入的识别模型（TinyASR，固定 revision 的压缩包），与各端 VoiceFiles、VoiceModels 里写的哈希一致，换模型时一起改
+voice_base=https://huggingface.co/TelegramMessenger/TinyASR/resolve/e536ec4abc61625b162a37275b9bdb6b23c1cc5d/models
+ensure_blob "$voice_base/zh.tzf.gz" 533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59 37248428 zh.tzf.gz
+ensure_blob "$voice_base/silero_vad.onnx.gz" 4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13 1936861 silero_vad.onnx.gz
 
 # 万象语法模型（amzxyz/rime-wanxiang-data 的 LTS 发布，CC BY 4.0）：按 GitHub 给出的哈希存成 blob，
 # 并写 catalog/grammar.json，GitHub API 连不上时客户端从这里取大小和哈希
