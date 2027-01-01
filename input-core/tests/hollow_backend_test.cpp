@@ -702,7 +702,8 @@ void test_code_scheme(const fs::path & shared, const fs::path & user) {
     CHECK(suzu_settings_describe_all_json(user.u8string().c_str(), shared.u8string().c_str(), &j) == SUZU_OK);
     const std::string d = j ? j : "";
     suzu_string_free(j);
-    CHECK(d.find(R"("options":["不使用","两码"],"values":["","duo"])") != std::string::npos && d.find("suzu_table/mixed_pinyin") != std::string::npos);
+    CHECK(d.find(R"("options":["不用形码","两码"],"values":["","duo"])") != std::string::npos && d.find("suzu_table/mixed_pinyin") != std::string::npos);
+    CHECK(d.find(R"("label":"输入方式")") != std::string::npos);   // 全拼、双拼、形码在同一张卡片里选
 
     const auto use = [&](Box & b, const char * json) {
         CHECK(suzu_settings_write_json(user.u8string().c_str(), json, nullptr) == SUZU_OK);

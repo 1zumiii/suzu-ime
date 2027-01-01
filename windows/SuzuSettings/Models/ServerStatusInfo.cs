@@ -12,7 +12,9 @@ public sealed record ServerStatusInfo(
     string LogsDir,
     // 输入法当前生效的双拼方案（suzu_shuangpin/scheme，0 是全拼），由服务端读核心正在用的配置；
     // 核心还没就绪或服务端不提供时为 -1
-    int ActiveShuangpin = -1)
+    int ActiveShuangpin = -1,
+    // 当前生效的形码方案，空为没有；不知道时为 null
+    string? ActiveCodeScheme = null)
 {
     public string AiLabel => AiState switch
     {

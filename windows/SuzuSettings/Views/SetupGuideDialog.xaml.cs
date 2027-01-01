@@ -73,6 +73,8 @@ public sealed partial class SetupGuideDialog : ContentDialog
 
     private void OnShuangpinChecked(object sender, RoutedEventArgs e) => ViewModel.SetPinyinMode(true);
 
+    private void OnCodeChecked(object sender, RoutedEventArgs e) => ViewModel.SetCodeMode();
+
     private async void OnOpenLanguageSettings(object sender, RoutedEventArgs e)
     {
         LanguageSettingsError.Visibility = Visibility.Collapsed;

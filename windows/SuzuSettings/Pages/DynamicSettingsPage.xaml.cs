@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.System;
 using Windows.UI.Core;
+using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
 
 namespace SuzuSettings.Pages;
@@ -48,8 +49,8 @@ public sealed partial class DynamicSettingsPage : Page
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(DynamicSettingsViewModel.IsShuangpin)
-            or nameof(DynamicSettingsViewModel.ShuangpinSchemes)
+        if (e.PropertyName is nameof(DynamicSettingsViewModel.Mode)
+            or nameof(DynamicSettingsViewModel.ModeSchemeIndex)
             or nameof(DynamicSettingsViewModel.ShuangpinHint))
         {
             DispatcherQueue.TryEnqueue(SyncShuangpinUi);
@@ -76,21 +77,22 @@ public sealed partial class DynamicSettingsPage : Page
         _syncingShuangpin = true;
         try
         {
-            bool isShuangpin = vm.IsShuangpin;
             if (_pinyinModeBox != null)
             {
                 _pinyinModeBox.IsEnabled = vm.ShuangpinField?.IsAvailable ?? true;
-                _pinyinModeBox.SelectedIndex = isShuangpin ? 1 : 0;
+                if (vm.CodeField != null && _pinyinModeBox.Items.Count == (int)InputMode.Code)
+                    _pinyinModeBox.Items.Add(new ComboBoxItem { Content = "形码" });
+                _pinyinModeBox.SelectedIndex = (int)vm.Mode;
             }
             if (_shuangpinSchemeBox != null)
             {
-                IReadOnlyList<string> schemes = vm.ShuangpinSchemes;
-                if (_shuangpinSchemeBox.Items.Count != schemes.Count)
+                IReadOnlyList<string> schemes = vm.ModeSchemes;
+                if (!_shuangpinSchemeBox.Items.Cast<string>().SequenceEqual(schemes))
                     _shuangpinSchemeBox.ItemsSource = schemes;
-                _shuangpinSchemeBox.Visibility = isShuangpin ? Visibility.Visible : Visibility.Collapsed;
+                _shuangpinSchemeBox.Visibility = schemes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
                 _shuangpinSchemeBox.IsEnabled = vm.ShuangpinField?.IsAvailable ?? true;
-                int idx = vm.ShuangpinField != null ? vm.ShuangpinField.SelectedIndex - 1 : -1;
-                if (isShuangpin && idx >= 0 && idx < schemes.Count)
+                int idx = vm.ModeSchemeIndex;
+                if (idx >= 0 && idx < schemes.Count)
                     _shuangpinSchemeBox.SelectedIndex = idx;
             }
             if (_shuangpinHint != null)
@@ -108,14 +110,14 @@ public sealed partial class DynamicSettingsPage : Page
     private void PinyinMode_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingShuangpin || ViewModel is not { } vm || sender is not ComboBox cb) return;
-        vm.SetPinyinMode(cb.SelectedIndex == 1);
+        if (cb.SelectedIndex >= 0) vm.SetMode((InputMode)cb.SelectedIndex);
         SyncShuangpinUi();
     }
 
     private void ShuangpinScheme_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingShuangpin || ViewModel is not { } vm || sender is not ComboBox cb) return;
-        if (cb.SelectedIndex >= 0) vm.SetShuangpinScheme(cb.SelectedIndex);
+        if (cb.SelectedIndex >= 0) vm.SetModeScheme(cb.SelectedIndex);
     }
 
     private void ResetDefaults_Click(object sender, RoutedEventArgs e)

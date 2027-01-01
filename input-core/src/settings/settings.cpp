@@ -585,7 +585,7 @@ std::string describe_json(const DeviceAvailability & av, const Profile & p) {
         if (!first) o += ",";
         first = false;
         o += "{\"key\":" + json::quote(f.path) + ",\"group\":" + json::quote(f.group) +
-             ",\"type\":" + json::quote(type_name(f.type)) + ",\"label\":" + json::quote(f.label) +
+             ",\"type\":" + json::quote(type_name(f.type)) + ",\"label\":" + json::quote(f.path == kShuangpinScheme && !av.code_schemes.empty() ? "输入方式" : f.label) +
              ",\"help\":" + json::quote(help) + ",\"default\":" + fmt_json(f, default_val(f, p));
         if (!available) o += ",\"available\":false";
         if (f.experimental) o += ",\"experimental\":true";
@@ -607,7 +607,7 @@ std::string describe_json(const DeviceAvailability & av, const Profile & p) {
             o += "]";
         };
         if (f.type == Type::Name) {
-            std::string names = json::quote("不使用"), values = json::quote("");
+            std::string names = json::quote("不用形码"), values = json::quote("");
             for (const auto & [id, name] : av.code_schemes) { names += "," + json::quote(name); values += "," + json::quote(id); }
             o += ",\"options\":[" + names + "],\"values\":[" + values + "]";
         }

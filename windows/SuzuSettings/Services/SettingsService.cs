@@ -47,7 +47,9 @@ public sealed class SettingsService : ISettingsService
                 UserDir: root.TryGetProperty("user_dir", out var vu) ? vu.GetString() ?? "" : "",
                 ModelsDir: root.TryGetProperty("models_dir", out var vm) ? vm.GetString() ?? "" : "",
                 LogsDir: root.TryGetProperty("logs_dir", out var vl) ? vl.GetString() ?? "" : "",
-                ActiveShuangpin: root.TryGetProperty("active_shuangpin", out var vsp) && vsp.TryGetInt32(out int sp) ? sp : -1);
+                ActiveShuangpin: root.TryGetProperty("active_shuangpin", out var vsp) && vsp.TryGetInt32(out int sp) ? sp : -1,
+                ActiveCodeScheme: root.TryGetProperty("diagnostics", out var vd) && vd.ValueKind == JsonValueKind.Object &&
+                    vd.TryGetProperty("code_scheme", out var vc) ? vc.GetString() : null);
             return (ControlStatus.Ok, info);
         }
         catch

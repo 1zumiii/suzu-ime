@@ -42,8 +42,8 @@ public sealed class ShuangpinTests : IDisposable
     private readonly RecordingFeedback _feedback = new();
 
     /// <summary>服务端报告的状态：当前生效的方案（-1 不知道）与配置状态（0 正常、2 配置有误）。</summary>
-    private void ServerReports(int scheme, int deploy = 0) =>
-        _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { DeployState = deploy, ActiveShuangpin = scheme });
+    private void ServerReports(int scheme, int deploy = 0, string code = "") =>
+        _service.Status = (ControlStatus.Ok, FakeSettingsService.Info("writer") with { DeployState = deploy, ActiveShuangpin = scheme, ActiveCodeScheme = code });
 
     private async Task<DynamicSettingsViewModel> LoadAsync(int value, string fieldJson = FieldJson)
     {
@@ -145,6 +145,51 @@ public sealed class ShuangpinTests : IDisposable
         vm.Detach();
         ServerReports(0);
         await input.ShuangpinWatch;
+    }
+
+    private const string CodeFieldsJson =
+        "{\"key\":\"suzu_table/scheme\",\"group\":\"输入方案\",\"type\":\"choice\",\"label\":\"形码方案\",\"help\":\"按字形编码打字。\",\"default\":\"\"," +
+        "\"safe\":true,\"options\":[\"不用形码\",\"五笔 86\",\"仓颉五代\"],\"values\":[\"\",\"wubi86\",\"cangjie5\"]}," +
+        "{\"key\":\"suzu_table/mixed_pinyin\",\"group\":\"输入方案\",\"type\":\"bool\",\"label\":\"形码拼音混输\",\"help\":\"\",\"default\":false,\"safe\":true}";
+
+    [Fact]
+    public async Task Full_pinyin_shuangpin_and_code_schemes_are_one_choice()
+    {
+        ServerReports(2);
+        var vm = await LoadAsync(2, FieldJson[..^1] + "," + RawFieldJson + "," + CodeFieldsJson + "]");
+        string[] Cards() => vm.DisplayFields.Select(f => f.Path).ToArray();
+        Assert.Equal(InputMode.Shuangpin, vm.Mode);
+        Assert.Equal(new[] { "suzu_shuangpin/scheme", "suzu_shuangpin/raw_preedit" }, Cards());
+
+        vm.SetMode(InputMode.Code);
+        Assert.Equal(new[] { "五笔 86", "仓颉五代" }, vm.ModeSchemes);
+        Assert.Equal(0, vm.ModeSchemeIndex);
+        Assert.Equal("按字形编码打字。", vm.ShuangpinField!.CurrentHelp);
+        Assert.Equal(new[] { "suzu_shuangpin/scheme", "suzu_table/mixed_pinyin" }, Cards());
+        Assert.Equal("正在切换方案…", vm.ShuangpinHint);
+        vm.SetModeScheme(1);
+        await vm.PendingSave;
+        Assert.Equal("cangjie5", _service.SavedChanges!["suzu_table/scheme"]);
+        Assert.Equal(2, vm.ShuangpinField.SelectedIndex);   // 临时拼音仍按原来的双拼打
+        ServerReports(2, code: "cangjie5");
+        await vm.ShuangpinWatch;
+        Assert.Equal("", vm.ShuangpinHint);
+
+        var guide = new SetupGuideViewModel(null, () => true, () => true, input: vm);
+        Assert.True(guide is { HasCode: true, UseCode: true, UseShuangpin: false, UseFullPinyin: false, CodeIndex: 1, SchemeIndex: -1 });
+        Assert.Equal("仓颉五代", guide.SchemeRailStatus);
+        guide.SetPinyinMode(false);
+        Assert.True(guide is { UseFullPinyin: true, UseCode: false });
+        Assert.Equal(new[] { "suzu_shuangpin/scheme" }, Cards());
+        guide.SetCodeMode();
+        Assert.Equal(1, vm.ModeSchemeIndex);                 // 恢复上次的形码方案
+        guide.SetPinyinMode(true);
+        Assert.Equal(2, vm.ShuangpinField.SelectedIndex);    // 恢复上次的双拼方案
+        Assert.Equal(0, vm.CodeField!.SelectedIndex);
+        guide.Detach();
+        await vm.PendingSave;
+        ServerReports(2);
+        await vm.ShuangpinWatch;
     }
 
     [Fact]

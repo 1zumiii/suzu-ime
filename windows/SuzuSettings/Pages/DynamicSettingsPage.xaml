@@ -351,7 +351,7 @@
             </StackPanel>
         </DataTemplate>
 
-        <!-- 双拼两级下拉框（suzu_shuangpin/scheme）：第一级全拼/双拼，第二级双拼方案，还没换上时有提示 -->
+        <!-- 输入方式，两级下拉框：第一级全拼、双拼、形码（装有形码方案时才有），第二级具体方案，还没换上时有提示 -->
         <DataTemplate x:Key="ShuangpinFieldTemplate" x:DataType="vm:ChoiceFieldViewModel">
             <StackPanel Spacing="8">
                 <TextBlock
@@ -379,7 +379,7 @@
                                     MinWidth="128"
                                     Loaded="ShuangpinRow_Loaded"
                                     SelectionChanged="ShuangpinScheme_Changed"
-                                    AutomationProperties.Name="双拼方案" />
+                                    AutomationProperties.Name="方案" />
                                 <ComboBox
                                     x:Name="PinyinModeBox"
                                     MinWidth="96"

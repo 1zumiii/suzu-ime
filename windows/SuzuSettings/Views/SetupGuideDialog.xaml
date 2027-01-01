@@ -260,7 +260,7 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- 第 2 步：输入方案。全拼、双拼二选一，选了双拼再选具体方案 -->
+                    <!-- 第 2 步：输入方案。全拼、双拼、形码选一种，后两种再选具体方案 -->
                     <StackPanel Spacing="12" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSchemeStep), Mode=OneWay}">
                         <Border Style="{StaticResource SettingsCardStyle}" Padding="0"
                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasScheme), Mode=OneWay}">
@@ -296,6 +296,28 @@
                                               SelectedIndex="{x:Bind ViewModel.SchemeIndex, Mode=TwoWay}"
                                               Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.UseShuangpin), Mode=OneWay}" />
                                 </Grid>
+                                <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasCode), Mode=OneWay}">
+                                    <Border Style="{StaticResource RowDividerStyle}" />
+                                    <Grid Padding="16,14" ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <RadioButton GroupName="GuidePinyinMode" Padding="12,0,0,0" MinHeight="0"
+                                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+                                                     AutomationProperties.Name="形码"
+                                                     IsChecked="{x:Bind ViewModel.UseCode, Mode=OneWay}" Checked="OnCodeChecked">
+                                            <StackPanel>
+                                                <TextBlock Text="形码" Style="{StaticResource CardTitleStyle}" />
+                                                <TextBlock Text="{x:Bind ViewModel.CodeDetail, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <ComboBox Grid.Column="1" MinWidth="150" VerticalAlignment="Center" AutomationProperties.Name="形码方案"
+                                                  ItemsSource="{x:Bind ViewModel.CodeChoices, Mode=OneWay}"
+                                                  SelectedIndex="{x:Bind ViewModel.CodeIndex, Mode=TwoWay}"
+                                                  Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.UseCode), Mode=OneWay}" />
+                                    </Grid>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                         <TextBlock Text="{x:Bind ViewModel.SchemeError, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"

@@ -162,6 +162,23 @@ public sealed partial class SetupGuideViewModel : ObservableObject
     private bool _useShuangpin;
 
     [ObservableProperty]
+    private bool _useCode;
+
+    /// <summary>装有形码方案（五笔等）时才列出这一项。</summary>
+    [ObservableProperty]
+    private bool _hasCode;
+
+    [ObservableProperty]
+    private string _codeDetail = "";
+
+    [ObservableProperty]
+    private IReadOnlyList<string> _codeChoices = Array.Empty<string>();
+
+    /// <summary><see cref="CodeChoices"/> 里的下标；没选形码时为 -1。</summary>
+    [ObservableProperty]
+    private int _codeIndex = -1;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SchemeStepName))]
     private string _schemeRailStatus = "可选";
 
@@ -189,7 +206,17 @@ public sealed partial class SetupGuideViewModel : ObservableObject
     public void SetPinyinMode(bool shuangpin) => Input?.SetPinyinMode(shuangpin);
 
     // 换选项列表时下拉框会短暂给出 -1，SetShuangpinScheme 不理会
-    partial void OnSchemeIndexChanged(int value) => Input?.SetShuangpinScheme(value);
+    partial void OnSchemeIndexChanged(int value)
+    {
+        if (Input?.Mode == InputMode.Shuangpin) Input.SetModeScheme(value);
+    }
+
+    partial void OnCodeIndexChanged(int value)
+    {
+        if (Input?.Mode == InputMode.Code) Input.SetModeScheme(value);
+    }
+
+    public void SetCodeMode() => Input?.SetMode(InputMode.Code);
 
     private void OnInputChanged(object? sender, PropertyChangedEventArgs e) => RefreshScheme();
 
@@ -201,15 +228,21 @@ public sealed partial class SetupGuideViewModel : ObservableObject
             SchemeError = Input?.LoadError ?? "";
             return;
         }
-        int current = Math.Max(0, f.SelectedIndex);
+        InputMode mode = Input.Mode;
+        int current = mode == InputMode.Shuangpin ? Math.Max(0, f.SelectedIndex) : 0;
         string Help(int i) => f.Meta.OptionHelp is { } h && i < h.Count ? h[i] : "";
         FullPinyinDetail = Help(0);
         ShuangpinDetail = current > 0 ? Help(current) : "每个音节只按两个键，支持小鹤、自然码、微软等方案。";
         if (!SchemeChoices.SequenceEqual(Input.ShuangpinSchemes)) SchemeChoices = Input.ShuangpinSchemes;
         SchemeIndex = current - 1;
-        UseFullPinyin = current == 0;
-        UseShuangpin = current > 0;
-        SchemeRailStatus = f.Options[current];
+        HasCode = Input.CodeField != null;
+        CodeDetail = Input.CodeField?.Help ?? "";
+        if (!CodeChoices.SequenceEqual(Input.CodeSchemes)) CodeChoices = Input.CodeSchemes;
+        CodeIndex = mode == InputMode.Code ? Input.ModeSchemeIndex : -1;
+        UseFullPinyin = mode == InputMode.FullPinyin;
+        UseShuangpin = mode == InputMode.Shuangpin;
+        UseCode = mode == InputMode.Code;
+        SchemeRailStatus = UseCode ? CodeChoices[CodeIndex] : f.Options[current];
         SchemeError = Input.SaveError;
         HasScheme = true;
     }

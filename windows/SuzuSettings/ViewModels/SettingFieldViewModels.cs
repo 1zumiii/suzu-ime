@@ -337,10 +337,17 @@ public sealed partial class ChoiceFieldViewModel : SettingFieldViewModel
     {
         get
         {
+            if (HelpOverride != null) return HelpOverride;
             int i = SelectedIndex >= 0 ? SelectedIndex : _lastIndex;
             return Meta.OptionHelp is { } h && i < h.Count ? h[i] : Meta.Help;
         }
     }
+
+    /// <summary>卡片上还有别的选择盖过本字段时（选了形码），改用的说明。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurrentHelp))]
+    [NotifyPropertyChangedFor(nameof(HasCurrentHelp))]
+    private string? _helpOverride;
 
     public bool HasCurrentHelp => CurrentHelp.Length > 0;
 
