@@ -141,7 +141,7 @@ extension SceneStudio {
     }
 
     static func symbol(_ k: ScenePartKind) -> String {
-        switch k { case .light: "lightbulb"; case .model: "cube"; case .ring: "circle.dashed"; case .halo: "sun.haze"; case .sprite: "photo" }
+        switch k { case .light: "lightbulb"; case .model: "cube"; case .ring: "circle.dashed"; case .halo: "sun.haze"; case .sprite: "photo"; case .particles: "sparkles" }
     }
 
     func setShown(_ target: CanvasTarget, _ shown: Bool) {

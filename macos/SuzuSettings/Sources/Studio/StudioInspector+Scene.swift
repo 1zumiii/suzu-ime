@@ -94,7 +94,9 @@ extension AppearanceForm {
 
     @ViewBuilder
     var part: some View {
-        if let p = studio.part {
+        if studio.part?.kind == .particles {
+            particleCards
+        } else if let p = studio.part {
             if tab == .primary {
                 StudioCard(studio: studio, title: String(localized: "变换"), icon: .transform) {
                     anchorRows(p.kind)
@@ -149,6 +151,7 @@ extension AppearanceForm {
             partRow(String(localized: "线宽"), .line, 0.25...12, step: 0.25, unit: "pt")
             partRow(String(localized: "旋转角度"), .tilt, -90...90, unit: "°")
         case .sprite: spriteBasics
+        case .particles: EmptyView()     // 见 particleCards
         case .halo:
             if studio.fixedSize { partRow(String(localized: "大小"), .diameter, 10...300, step: 2, unit: "pt") } else { scaleRows }
             partRow(String(localized: "不透明度"), .opacity, 0...100, unit: "%")
@@ -160,7 +163,7 @@ extension AppearanceForm {
     }
 
     /// 横向、纵向的位置，和候选框表面的前后距离
-    private var placeRow: some View {
+    var placeRow: some View {
         VectorRow(title: String(localized: "位置"), axes: [placeAxis(0), placeAxis(1), partAxis("Z", .z, .depth, -200...200, unit: "pt")])
     }
 
@@ -209,7 +212,7 @@ extension AppearanceForm {
     }
 
     @ViewBuilder
-    private func partEffect(_ id: String, _ kind: ScenePartKind) -> some View {
+    func partEffect(_ id: String, _ kind: ScenePartKind) -> some View {
         switch id {
         case "turn": partRow(String(localized: "旋转速度"), .turn, -180...180, unit: "°/s")
         case "react": partRow(String(localized: "每次转动"), .react, -360...360, step: 5, unit: "°")

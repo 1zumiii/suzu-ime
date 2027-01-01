@@ -311,6 +311,7 @@ struct StudioOutliner: View {
         case .ring: return Color(red: 0.94, green: 0.75, blue: 0.44)
         case .halo: return Color(red: 0.78, green: 0.65, blue: 0.98)
         case .sprite: return Color(red: 0.35, green: 0.82, blue: 0.91)
+        case .particles: return Color(red: 0.98, green: 0.62, blue: 0.72)
         }
     }
 
@@ -322,6 +323,7 @@ struct StudioOutliner: View {
         case .ring: return String(localized: "光环")
         case .halo: return String(localized: "光晕")
         case .sprite: return String(localized: "贴图")
+        case .particles: return String(localized: "粒子")
         }
     }
 
@@ -350,6 +352,9 @@ struct StudioAddEntityMenu: View {
                 Button { studio.addPart(.light) } label: { Label("灯光", systemImage: "lightbulb") }
                 Button { studio.addPart(.ring) } label: { Label("光环", systemImage: "circle.dashed") }
                 Button { studio.addPart(.halo) } label: { Label("光晕", systemImage: "sun.haze") }
+                Menu {
+                    ForEach(ParticlePreset.allCases) { p in Button(p.title) { studio.addParticles(p) } }
+                } label: { Label("粒子", systemImage: "sparkles") }
             }
             Section("3D 模型与贴图") {
                 Menu {

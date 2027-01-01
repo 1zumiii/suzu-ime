@@ -55,6 +55,36 @@ extension SceneSelfCheck {
         try sound("高动态范围")
         vm.usesHDR = false
         try check(!vm.usesHDR && vm.scene?.minAppVersion == "3.7.0", "移除高动态范围")
+        for p in ParticlePreset.allCases {
+            vm.addParticles(p)
+            try check(vm.part?.kind == .particles && vm.partName == p.title && vm.scene?.minAppVersion == "4.1.1", "添加粒子 \(p.title)")
+            try sound("粒子 \(p.title)")
+        }
+        let seed = vm.number(["seed"], 1)
+        vm.reseedParticles()
+        try check(vm.number(["seed"], 1) != seed, "换一种随机")
+        vm.setNumber(["burst", "type"], 20)
+        vm.setSpan("life", 0, 9, [0.6, 1.2])
+        try check(vm.number(["life"], index: 0, [0, 0]) == 9 && vm.number(["life"], index: 1, [0, 0]) == 9, "寿命的一头推着另一头走")
+        vm.particleRamp = false
+        try check(vm.particleStops.count == 1 && vm.prop(["stops"]) == nil, "只用一种颜色")
+        vm.particleRamp = true
+        try sound("粒子的颜色")
+        vm.particleShape = "picture"
+        try sound("用贴图")
+        vm.importParticlePicture(image)
+        try check(vm.prop(["rows"])?.items.compactMap(\.string) == ["a.b", "aa."] && vm.prop(["colors"]) == nil, "换成自己的图")
+        try sound("自己的图")
+        vm.usePreset(.snow)
+        try check(vm.partName == "飘雪" && vm.prop(["rows"]) == nil && vm.particleShape == "dot", "套用预设")
+        vm.partName = "落雪"
+        vm.usePreset(.sparks)
+        try check(vm.partName == "落雪", "自己起的名字留着")
+        vm.addParticles(.petals)
+        vm.addParticles(.petals)
+        try check(vm.scene?.parts.filter { $0.kind == .particles }.count == ScenePartKind.particles.limit, "粒子的数量上限")
+        while let p = vm.scene?.parts.first(where: { $0.kind == .particles }) { vm.select(.part(p)); vm.deletePart() }
+        try check(vm.scene?.minAppVersion == "3.7.0", "删掉粒子")
         m.save()
     }
 

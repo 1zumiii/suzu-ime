@@ -185,6 +185,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/SceneStudio+Refraction.swift
   SuzuSettings/Sources/Studio/SceneStudio+Surroundings.swift
   SuzuSettings/Sources/Studio/SceneStudio+DynamicRange.swift
+  SuzuSettings/Sources/Studio/SceneStudio+Particles.swift
   SuzuSettings/Sources/Studio/CanvasModel.swift
   SuzuSettings/Sources/Studio/SurfacePreview.swift
   SuzuSettings/Sources/Studio/StudioCanvas.swift
@@ -206,6 +207,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/StudioInspector+Scene.swift
   SuzuSettings/Sources/Studio/StudioInspector+Parts.swift
   SuzuSettings/Sources/Studio/StudioInspector+States.swift
+  SuzuSettings/Sources/Studio/StudioInspector+Particles.swift
   SuzuSettings/Sources/Studio/StateMachineView.swift
   SuzuSettings/Sources/Studio/SceneStudio+States.swift
   SuzuSettings/Sources/Studio/SceneStudio+Parts.swift

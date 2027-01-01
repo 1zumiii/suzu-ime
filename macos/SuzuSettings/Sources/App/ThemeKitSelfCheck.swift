@@ -106,6 +106,12 @@ enum ThemeKitSelfCheck {
         let motion = SceneJSON.parse(#"[{"op":"part.add_model","file":"crystal.glb","name":"test"},{"op":"part.set","part":[2,0],"key":"spin","value":[0,90,0]}]"#)!
         try check(!call("edit", ["theme": copy, "ops": motion]).failed, "添加旋转模型")
         try check(call("preview", ["theme": copy, "view": .string("idle"), "timesMs": marks]).image != nil, "自定义待机时间点")
+        for step in [#"{"op":"part.add","kind":6,"preset":"snow"}"#, #"{"op":"part.put","part":[6,0],"path":["burst","type"],"value":20}"#, #"{"op":"part.preset","part":[6,0],"preset":"sparks"}"#] {
+            try check(!call("edit", ["theme": copy, "ops": .array([SceneJSON.parse(step)!])]).failed, "粒子 \(step)")
+        }
+        try check(call("edit", ["theme": copy, "ops": .array([SceneJSON.parse(#"{"op":"part.put","part":[6,0],"path":["rate"],"value":999}"#)!])]).failed, "粒子数量超出范围")
+        try check(call("preview", ["theme": copy, "view": .string("switch"), "timesMs": marks]).image != nil, "粒子的换选画面")
+        try check(!call("edit", ["theme": copy, "ops": .array([SceneJSON.parse(#"{"op":"part.delete","part":[6,0]}"#)!])]).failed, "删除粒子")
         try check(!call("edit", ["theme": name, "ops": .array([SceneJSON.parse("{\"op\":\"effect\",\"slot\":\"panel\",\"name\":\"texture\",\"on\":false}")!])]).failed, "移除效果")
         try check(call("set", ["theme": name, "values": .fields(["sceneTheme": .string("x")])]).failed, "不能改场景编号")
 

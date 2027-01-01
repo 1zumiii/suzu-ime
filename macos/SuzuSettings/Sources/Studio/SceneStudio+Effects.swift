@@ -28,6 +28,7 @@ extension SceneStudio {
                     AddOn(id: "hdr", keeps: false, on: { self.usesHDR }, set: { self.usesHDR = $0 })]
         case .part:
             guard let kind = part?.kind else { return [] }
+            if kind == .particles { return [amount("bloom", .bloom, 100)] }
             let solid = kind == .model || kind == .ring
             var out: [AddOn] = solid ? [amount("turn", .turn, 30)] : []
             if kind == .model { out += [AddOn(id: "refract", keeps: false, on: { self.clearPart }, set: { self.clearPart = $0 }), amount("react", .react, 90)] }

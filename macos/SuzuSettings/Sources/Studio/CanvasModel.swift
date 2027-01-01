@@ -122,7 +122,8 @@ enum CanvasHit {
                                                                       width: half.width * 2, height: half.height * 2), part: p)
             }
         }
-        var all = add { $0.behind && $0.id.kind != .light }
+        // 粒子的范围常常就是整个候选框，垫在最下面，点底板和文字时不挡着
+        var all = add { $0.id.kind == .particles } + add { $0.behind && $0.id.kind != .light && $0.id.kind != .particles }
         all += native.filter { $0.target == .panel }
         if background { all.append(CanvasRegion(target: .background, rect: CGRect(origin: .zero, size: box))) }
         all += native.filter { $0.target == .card }

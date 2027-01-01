@@ -92,7 +92,7 @@ extension SceneStudio {
 
     /// 属性栏里能加上的通用效果，加上时给一套看得出来的初值
     var partPropAddOns: [AddOn] {
-        guard let kind = part?.kind else { return [] }
+        guard let kind = part?.kind, kind != .particles else { return [] }
         func group(_ id: String, _ path: [String], _ start: KeyValuePairs<String, SceneJSON>) -> AddOn {
             AddOn(id: id, keeps: false, on: { self.prop(path) != nil }, set: { self.setProp(path, $0 ? .fields(start) : nil) })
         }

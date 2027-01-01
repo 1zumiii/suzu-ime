@@ -2,10 +2,10 @@ import Foundation
 
 /// 场景里的部件种类，数值与 suzu::render::ScenePartKind 相同
 enum ScenePartKind: Int32, CaseIterable, Sendable {
-    case light = 1, model, ring, halo, sprite
+    case light = 1, model, ring, halo, sprite, particles
 
     var key: String {
-        switch self { case .light: "lights"; case .model: "models"; case .ring: "rings"; case .halo: "halos"; case .sprite: "sprites" }
+        switch self { case .light: "lights"; case .model: "models"; case .ring: "rings"; case .halo: "halos"; case .sprite: "sprites"; case .particles: "particles" }
     }
     var title: String {
         switch self {
@@ -14,16 +14,17 @@ enum ScenePartKind: Int32, CaseIterable, Sendable {
         case .ring: String(localized: "光环")
         case .halo: String(localized: "光晕")
         case .sprite: String(localized: "贴图")
+        case .particles: String(localized: "粒子")
         }
     }
-    /// 停在某个状态时传给引擎的种类，见 suzu_render_scene_canvas_hold_state
-    var holdKind: Int32 { switch self { case .model: 0; case .sprite: 1; case .halo: 2; case .ring: 3; case .light: 4 } }
+    /// 停在某个状态时传给引擎的种类，见 suzu_render_scene_canvas_hold_state。粒子没有状态
+    var holdKind: Int32 { switch self { case .model: 0; case .sprite: 1; case .halo: 2; case .ring: 3; case .light: 4; case .particles: -1 } }
     /// 能不能每个候选各挂一个
-    var perCandidate: Bool { self != .light }
+    var perCandidate: Bool { self != .light && self != .particles }
     /// 有没有自己的形状，能压扁、转动
-    var shaped: Bool { self != .light && self != .halo }
+    var shaped: Bool { self != .light && self != .halo && self != .particles }
     /// 每种最多几个，与引擎 scene_theme.cpp 相同
-    var limit: Int { self == .light ? 4 : self == .sprite ? 12 : 8 }
+    var limit: Int { self == .light ? 4 : self == .sprite ? 12 : self == .particles ? 6 : 8 }
 }
 
 /// 场景里的一个部件：种类和它在主题文件对应列表里的序号

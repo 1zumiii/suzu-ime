@@ -20,7 +20,7 @@ extension AppearanceForm {
             centerButton("align.horizontal.center", String(localized: "水平居中"), axis: 0)
             centerButton("align.vertical.center", String(localized: "垂直居中"), axis: 1)
         }
-        if studio.anchor == "selected" {
+        if studio.anchor == "selected", kind != .particles {
             propRow(String(localized: "跟随时长"), ["follow"], 0, 0...2, step: 0.01, unit: "s")
         }
     }

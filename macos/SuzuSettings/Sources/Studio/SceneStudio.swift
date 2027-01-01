@@ -530,7 +530,7 @@ final class SceneStudio {
         case .ringGlow: editParts(p, shared: false) { v > 0 ? $0.set($1, "glow", v) : $0.remove($1, "glow") }
         case .ringStart: editParts(p, shared: false) { $0.set($1, "start", v) }
         case .shadow: if model || p.kind == .ring { editParts(p, shared: false) { v > 0 ? $0.set($1, "shadow", ratio.clamped(to: 0...1)) : $0.remove($1, "shadow") } }
-        case .bloom: if model || p.kind == .ring || p.kind == .sprite { editParts(p, shared: false) { v > 0 ? $0.set($1, "bloom", ratio.clamped(to: 0...8)) : $0.remove($1, "bloom") } }
+        case .bloom: if model || p.kind == .ring || p.kind == .sprite || p.kind == .particles { editParts(p, shared: false) { v > 0 ? $0.set($1, "bloom", ratio.clamped(to: 0...8)) : $0.remove($1, "bloom") } }
         case .ringDepth: if p.kind == .ring { editParts(p, shared: false) { v > 0 ? $0.set($1, "depth", ratio.clamped(to: 0...1)) : $0.remove($1, "depth") } }
         case .gem: if model { editParts(p, shared: false) { v > 0 ? $0.set($1, "gem", ratio.clamped(to: 0...1)) : $0.remove($1, "gem") } }
         case .react: if model { editParts(p, shared: false) { v != 0 ? $0.set($1, "react", v.clamped(to: -360...360)) : $0.remove($1, "react") } }
@@ -681,6 +681,8 @@ final class SceneStudio {
         }
         noteLight(ambient)
     }
+
+    func addParticles(_ preset: ParticlePreset) { add(.particles) { $0.addParticles(preset, name: preset.title) } }
 
     /// 新增一个模型。file 是场景目录或应用包里的 .glb 文件名
     func addModel(file: String, name: String, clear: Bool = false) {
