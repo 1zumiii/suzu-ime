@@ -123,7 +123,7 @@ struct InputFeaturesView: View {
             if let error = store.featureErrorText ?? store.errorText {
                 Section { Text(error).foregroundStyle(.red) }
             }
-            CandidateWindowSection(userDataDir: store.userDataDir)
+            CandidateWindowSection(store: store)
             ForEach(store.safeGroupedFields.filter { $0.group != SettingField.toolsGroup }, id: \.group) { section in
                 let pairs = section.items.filter(\.isFuzzyPair)
                 Section(section.group) {
@@ -155,10 +155,12 @@ struct InputFeaturesView: View {
     }
 }
 
-/// 候选窗在这台 Mac 上显示多大。拖动时正在用的输入法跟着变
+/// 候选窗在这台 Mac 上显示多大、要不要跟着系统停下动画。都不属于外观，换主题时不变。拖动大小时正在用的输入法跟着变
 private struct CandidateWindowSection: View {
-    let userDataDir: URL
+    @ObservedObject var store: SettingsStore
     @State private var percent = 100.0
+    @State private var followsSystem = false
+    private var userDataDir: URL { store.userDataDir }
 
     var body: some View {
         let title = String(localized: "候选窗大小")
@@ -181,12 +183,35 @@ private struct CandidateWindowSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                LabeledContent("根据系统状态减少动画") {
+                    Toggle("根据系统状态减少动画", isOn: Binding(get: { followsSystem }, set: setFollowsSystem))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                }
+                Text("系统启用低电量模式或“减弱动态效果”时，候选框将停止播放动画。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 2)
         }
         .onAppear(perform: load)
         .onReceive(DistributedNotificationCenter.default().publisher(for: MacInputPrefs.changedNotification)) { _ in load() }
     }
 
-    private func load() { percent = (MacInputPrefs.load(from: userDataDir).windowScale * 100).rounded() }
+    private func load() {
+        percent = (MacInputPrefs.load(from: userDataDir).windowScale * 100).rounded()
+        followsSystem = CalmMotion.followsSystem(in: userDataDir)
+    }
+
+    private func setFollowsSystem(_ on: Bool) {
+        do { try CalmMotion.setFollowsSystem(on, in: userDataDir) } catch {
+            store.notice(String(localized: "保存失败：\(error.localizedDescription)"), .error)
+        }
+        followsSystem = CalmMotion.followsSystem(in: userDataDir)
+    }
 
     private func set(_ next: Double) {
         guard next != percent else { return }

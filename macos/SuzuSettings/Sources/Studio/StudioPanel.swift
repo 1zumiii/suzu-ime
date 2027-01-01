@@ -415,36 +415,8 @@ private struct LibraryView: View {
 private struct MotionView: View {
     @ObservedObject var store: SettingsStore
     let studio: SceneStudio
-    @State private var followsSystem = false
 
-    var body: some View {
-        VStack(spacing: 0) {
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            Divider()
-            followToggle
-        }
-    }
-
-    /// 不属于外观，换主题时不变
-    private var followToggle: some View {
-        Toggle(isOn: Binding(get: { followsSystem }, set: { on in
-            do { try CalmMotion.setFollowsSystem(on, in: store.userDataDir) } catch {
-                store.notice(String(localized: "保存失败：\(error.localizedDescription)"), .error)
-            }
-            followsSystem = CalmMotion.followsSystem(in: store.userDataDir)
-        })) {
-            Text("根据系统状态减少动画")
-            Text("系统启用低电量模式或“减弱动态效果”时，候选框将停止播放动画，画布预览不受影响。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .onAppear { followsSystem = CalmMotion.followsSystem(in: store.userDataDir) }
-    }
+    var body: some View { content.frame(maxWidth: .infinity, maxHeight: .infinity) }
 
     @ViewBuilder
     private var content: some View {
