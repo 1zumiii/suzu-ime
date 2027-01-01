@@ -104,7 +104,7 @@ extension SceneStudio {
         func bucket(_ id: String) -> (order: Int, title: String) {
             if isText { return (0, String(localized: "文字效果")) }
             switch id {
-            case "refract", "soft_shadow", "bloom", "ring_glow", "light", "glow", "reflect", "glass", "shadow", "contact", "environment":
+            case "refract", "soft_shadow", "bloom", "ring_glow", "light", "glow", "reflect", "glass", "shadow", "contact", "environment", "hdr":
                 return (1, String(localized: "渲染与光影"))
             case "texture", "outline", "scanlines", "noise", "sweep", "lift", "gradient", "sheen", "pixelate", "stretch", "tint":
                 return (2, String(localized: "表面与造型"))

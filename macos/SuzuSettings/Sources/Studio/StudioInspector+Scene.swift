@@ -56,7 +56,7 @@ extension AppearanceForm {
             }
         } else if studio.sceneActive {
             addOnSection { surroundings($0) }
-            emptyEffectHint(!studio.addOns.contains(where: studio.hasAddOn), text: "尚未启用后期效果（泛光、接触阴影、环境反射、像素化）。")
+            emptyEffectHint(!studio.addOns.contains(where: studio.hasAddOn), text: "尚未启用后期效果（泛光、接触阴影、环境反射、像素化、高动态范围）。")
             AddEffectButton(studio: studio, title: "添加后期效果", tab: .secondary)
         }
     }

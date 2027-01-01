@@ -69,6 +69,7 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/BadgeGlyph.swift
   Shared/Sources/SceneThemes.swift
   Shared/Sources/SceneRenderer.swift
+  Shared/Sources/SceneHeadroom.swift
   Shared/Sources/CandidateLayout.swift
   Shared/Sources/PixelText.swift
   Shared/Sources/TextStyles.swift
@@ -181,6 +182,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/SceneStudio+Motion.swift
   SuzuSettings/Sources/Studio/SceneStudio+Refraction.swift
   SuzuSettings/Sources/Studio/SceneStudio+Surroundings.swift
+  SuzuSettings/Sources/Studio/SceneStudio+DynamicRange.swift
   SuzuSettings/Sources/Studio/CanvasModel.swift
   SuzuSettings/Sources/Studio/SurfacePreview.swift
   SuzuSettings/Sources/Studio/StudioCanvas.swift

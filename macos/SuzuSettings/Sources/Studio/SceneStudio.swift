@@ -76,6 +76,7 @@ final class SceneStudio {
 
     /// 选了场景但文件缺失或内容有误，候选框按普通样式显示。由画布的结果得知
     var sceneFailed = false
+    var showsHDR = false      // 画布所在的屏幕正以扩展范围显示
     @ObservationIgnored var playAction: ((Int32) -> Void)?     // 画布给的，见 StudioCanvasView.play
 
     var heldState: StateHold?     // 见 stateHold

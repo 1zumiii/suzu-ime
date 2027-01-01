@@ -49,6 +49,12 @@ extension SceneSelfCheck {
         vm.pixelated = false
         try check(!vm.boxEffects.contains("noise") && !vm.pixelated, "移除花样与像素化")
         try sound("移除之后")
+        vm.usesHDR = true
+        vm.hdrStrength = 80
+        try check(vm.hdrStrength == 80 && vm.scene?.minAppVersion == "4.1.1", "高动态范围")
+        try sound("高动态范围")
+        vm.usesHDR = false
+        try check(!vm.usesHDR && vm.scene?.minAppVersion == "3.7.0", "移除高动态范围")
         m.save()
     }
 

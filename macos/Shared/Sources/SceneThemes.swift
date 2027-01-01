@@ -74,6 +74,7 @@ final class SceneTheme: @unchecked Sendable {
     let frosted: Bool         // 底板想透出背后模糊过的画面
     let darkPanel: Bool
     let textGrid: CGFloat     // 每个字画成几格高，0 为照原样
+    let hdr: CGFloat          // 高光能用掉屏幕多少余量，0 为不用
 
     private init(_ handle: OpaquePointer) {
         self.handle = handle
@@ -89,6 +90,7 @@ final class SceneTheme: @unchecked Sendable {
         pixel = info.pixel != 0
         frosted = info.frost > 0
         textGrid = CGFloat(info.text_grid)
+        hdr = CGFloat(info.hdr)
         darkPanel = Int(info.panel_color.r) * 3 + Int(info.panel_color.g) * 6 + Int(info.panel_color.b) < 1280
     }
 

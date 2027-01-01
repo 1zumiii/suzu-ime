@@ -268,6 +268,7 @@ extension SceneStudio {
         case "noise": String(localized: "噪点")
         case "sweep": String(localized: "扫光")
         case "pixelate": String(localized: "像素化")
+        case "hdr": String(localized: "高动态范围")
         case "selected_look": String(localized: "选中样式")
         case "on_appear": String(localized: "出现动画")
         case "on_select": String(localized: "切换动画")

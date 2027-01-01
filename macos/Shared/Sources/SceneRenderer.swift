@@ -7,6 +7,8 @@ final class SceneRenderer: @unchecked Sendable {
         let origin: CGPoint      // 候选框左上角在图里的位置（像素，y 向下）
         let clipped: Bool
         var settling = false     // 换选过渡仍在进行，到位后自动停掉定时器
+        var peak: CGFloat = 0    // 光最亮到白色的几倍
+        var extended = false     // 扩展范围的图，亮处超过白色
         var solid = CGRect.zero  // 不该压住光标的范围（像素，y 向下，原点同候选框），与候选框一样大时为空
     }
 
@@ -42,8 +44,8 @@ final class SceneRenderer: @unchecked Sendable {
         }
     }
 
-    /// 只能在 async 的工作里调用
-    func draw(_ list: RenderList, scene: SceneTheme, scale: CGFloat, elapsed: Double, backdrop: Bool = false, reducedMotion: Bool = false) -> Image? {
+    /// 只能在 async 的工作里调用。headroom 为屏幕现在最亮到白色的几倍，截图、缩略图和导出用 1
+    func draw(_ list: RenderList, scene: SceneTheme, scale: CGFloat, elapsed: Double, backdrop: Bool = false, reducedMotion: Bool = false, headroom: CGFloat = 1) -> Image? {
         if canvas == nil {
             canvas = suzu_render_scene_canvas_create()
             if ink != nil { giveInk() }
@@ -52,18 +54,30 @@ final class SceneRenderer: @unchecked Sendable {
         if let held { suzu_render_scene_canvas_hold_state(canvas, held.kind, held.index, held.state) }
         suzu_render_scene_canvas_set_backdrop(canvas, backdrop ? 1 : 0)
         suzu_render_scene_canvas_set_reduced_motion(canvas, reducedMotion ? 1 : 0)
+        suzu_render_scene_canvas_set_headroom(canvas, Float(headroom))
         var out = SuzuRenderSceneImage()
         out.struct_size = UInt32(MemoryLayout<SuzuRenderSceneImage>.size)
         guard suzu_render_scene_draw(canvas, list.handle, scene.handle, Float(scale), elapsed, Self.maxPixels, &out) != 0,
-              let pixels = out.pbgra, let data = CFDataCreate(nil, pixels, out.pbgra_size), let provider = CGDataProvider(data: data),
-              let image = CGImage(width: Int(out.width), height: Int(out.height), bitsPerComponent: 8, bitsPerPixel: 32,
-                                  bytesPerRow: Int(out.width) * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
-                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+              let image = Self.picture(out) else { return nil }
         return Image(image: image, origin: CGPoint(x: Int(out.origin_x), y: Int(out.origin_y)), clipped: out.clipped != 0,
-                     settling: out.settling != 0,
+                     settling: out.settling != 0, peak: CGFloat(out.peak), extended: out.extended_rgba != nil,
                      solid: CGRect(x: CGFloat(out.solid.left), y: CGFloat(out.solid.top), width: CGFloat(out.solid.right - out.solid.left),
                                    height: CGFloat(out.solid.bottom - out.solid.top)))
+    }
+
+    private static func picture(_ out: SuzuRenderSceneImage) -> CGImage? {
+        func make(_ bytes: UnsafePointer<UInt8>, _ size: Int, depth: Int, _ space: CFString, _ info: UInt32) -> CGImage? {
+            guard let data = CFDataCreate(nil, bytes, size), let provider = CGDataProvider(data: data) else { return nil }
+            return CGImage(width: Int(out.width), height: Int(out.height), bitsPerComponent: depth, bitsPerPixel: depth * 4,
+                           bytesPerRow: Int(out.width) * depth / 2, space: CGColorSpace(name: space)!, bitmapInfo: CGBitmapInfo(rawValue: info),
+                           provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        }
+        if let wide = out.extended_rgba {
+            return make(UnsafeRawPointer(wide).assumingMemoryBound(to: UInt8.self), out.extended_size, depth: 16, CGColorSpace.extendedSRGB,
+                        CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue | CGBitmapInfo.floatComponents.rawValue)
+        }
+        guard let pixels = out.pbgra else { return nil }
+        return make(pixels, out.pbgra_size, depth: 8, CGColorSpace.sRGB, CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
     }
 
     /// 候选框收起后调用。很快又弹出时部件接着上次的状态，隔久了才重新演“出现”

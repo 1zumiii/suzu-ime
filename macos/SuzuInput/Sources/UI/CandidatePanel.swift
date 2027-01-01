@@ -83,6 +83,7 @@ final class CandidatePanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
         contentView = surface
         surface.blursBehind = true
+        surface.allowsExtended = true
         surface.zoom = MacInputPrefs.load().windowScale
         surface.onPresent = { [weak self] in self?.place($0) }
         surface.onAction = { [weak self] in self?.onAction?($0) }

@@ -24,7 +24,8 @@ extension SceneStudio {
                                  AddOn(id: "tremble", on: { self.tremorEnabled }, set: { self.tremorEnabled = $0 })]
         case .scene:
             return [AddOn(id: "bloom", on: { self.glare > 0 }, set: { self.glare = $0 ? 30 : 0 }), surrounding("contact", .contact, 50), surrounding("environment", .reflection, 100),
-                    AddOn(id: "pixelate", keeps: false, on: { self.pixelated }, set: { self.pixelated = $0 })]
+                    AddOn(id: "pixelate", keeps: false, on: { self.pixelated }, set: { self.pixelated = $0 }),
+                    AddOn(id: "hdr", keeps: false, on: { self.usesHDR }, set: { self.usesHDR = $0 })]
         case .part:
             guard let kind = part?.kind else { return [] }
             let solid = kind == .model || kind == .ring

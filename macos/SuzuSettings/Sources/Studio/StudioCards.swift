@@ -237,7 +237,7 @@ struct StudioIcon {
         switch id {
         case "glow", "ring_glow", "inner_glow", "bloom": Self(symbol: "sparkle", tint: warm)
         case "light": Self(symbol: "lightbulb", tint: warm)
-        case "sheen", "reflect", "sweep", "emphasis": Self(symbol: "sun.max", tint: warm)
+        case "sheen", "reflect", "sweep", "emphasis", "hdr": Self(symbol: "sun.max", tint: warm)
         case "environment": Self(symbol: "globe", tint: warm)
         case "shadow", "soft_shadow", "contact", "inner_shadow": Self(symbol: "square.filled.on.square", tint: cool)
         case "refract", "glass": Self(symbol: "drop", tint: cool)

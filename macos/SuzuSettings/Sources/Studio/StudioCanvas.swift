@@ -89,6 +89,8 @@ final class StudioCanvasView: NSView {
         for v in [grid, holder, marks] { addSubview(v) }
         marks.owner = self
         surface.onPresent = { [weak self] in self?.present($0) }
+        surface.allowsExtended = true
+        surface.onExtendedChange = { [weak self] on in DispatchQueue.main.async { self?.studio.showsHDR = on } }
         surface.onSceneChange = { [weak self] r in
             let failed = r.failed && r.theme == nil
             // 正在更新视图时不能改被观察的状态

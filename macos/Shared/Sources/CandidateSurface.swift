@@ -43,6 +43,12 @@ final class CandidateSurface: NSView {
     var isAnimating: Bool { timer != nil }
     /// 场景想要时，在底板后面垫一层系统的背景模糊。只有直接浮在别的窗口上的候选窗用得上
     var blursBehind = false
+    /// 高光可以比白色更亮，候选窗和画布用。缩略图保持普通范围
+    var allowsExtended = false
+    /// 屏幕正在以扩展范围显示这一帧
+    private(set) var showsExtended = false { didSet { if showsExtended != oldValue { onExtendedChange?(showsExtended) } } }
+    var onExtendedChange: ((Bool) -> Void)?
+    private lazy var headroom = SceneHeadroom(view: self, layer: sceneLayer)
     /// 设置里的预览会缩放显示，放大时平滑过渡
     var smoothScaling = false {
         didSet { for l in [sceneLayer, content] { l.magnificationFilter = smoothScaling ? .linear : .nearest } }
@@ -166,6 +172,7 @@ final class CandidateSurface: NSView {
             applyChrome()
             if page != nil || message != nil { refresh() }
             if result.theme == nil { renderer.trim() }
+            if result.theme?.hdr ?? 0 <= 0, allowsExtended { headroom.ask(false); showsExtended = false }
         }
         onSceneChange?(result)
     }
@@ -227,6 +234,7 @@ final class CandidateSurface: NSView {
         typesetter?.forget()
         renderer.restart()
         withoutActions { content.contents = nil; sceneLayer.contents = nil }
+        if allowsExtended { headroom.ask(false); showsExtended = false }
         elements = []
         updateTimer()
     }
@@ -304,11 +312,13 @@ final class CandidateSurface: NSView {
         let reduced = holdsStill || !animates     // 只画一帧的缩略图直接画动作做完的样子
         let elapsed = reduced ? 0 : CACurrentMediaTime() - epoch     // 静止时每次都画同一刻，打字时不会跳
         let margin = Int(Self.sceneMargin * job.layout.scale), backdrop = blursBehind
+        if allowsExtended, headroom.onChange == nil { headroom.onChange = { [weak self] in self?.redrawScene() } }
+        let room = allowsExtended ? headroom.step(job.scene, still: reduced) : 1
         renderer.async { [renderer, weak self] in
             let ink = job.drawsContent ? job.layout.ink(scene: job.scene, margin: margin) : nil
             if job.drawsContent { renderer.setInk(ink) }
             let begin = CACurrentMediaTime()
-            let image = renderer.draw(job.layout.list, scene: job.scene, scale: job.layout.scale, elapsed: elapsed, backdrop: backdrop, reducedMotion: reduced)
+            let image = renderer.draw(job.layout.list, scene: job.scene, scale: job.layout.scale, elapsed: elapsed, backdrop: backdrop, reducedMotion: reduced, headroom: room)
             let cost = CACurrentMediaTime() - begin
             let content = job.drawsContent && ink == nil ? job.layout.drawContent(scene: job.scene, margin: margin) : nil
             DispatchQueue.main.async {
@@ -330,6 +340,10 @@ final class CandidateSurface: NSView {
         if !animates { renderer.trim() }
         if job.generation == generation {
             sceneSettling = image?.settling ?? false
+            if allowsExtended {
+                headroom.saw(image?.peak ?? 0, job.scene)
+                showsExtended = image?.extended == true && headroom.granted
+            }
             updateTimer()
             if !job.drawsContent {
                 if let image { withoutActions { sceneLayer.contents = image.image } }
@@ -346,7 +360,7 @@ final class CandidateSurface: NSView {
     }
 
     private func updateTimer() {
-        let wanted = animates && !holdsStill && (scene?.animated == true || sceneSettling) && page != nil && window != nil
+        let wanted = animates && !holdsStill && (scene?.animated == true || sceneSettling || allowsExtended && headroom.moving) && page != nil && window != nil
         let interval: TimeInterval = sceneSettling ? (1.0 / 60) : (1.0 / 30)
         if !wanted {
             timer?.invalidate()
@@ -361,6 +375,12 @@ final class CandidateSurface: NSView {
             timer = t
             timerInterval = interval
         }
+    }
+
+    /// 屏幕的余量变了。会动的画面下一帧自然用上
+    private func redrawScene() {
+        guard timer == nil, page != nil, sceneLayer.contents != nil, scene?.hdr ?? 0 > 0 else { return }
+        tick()
     }
 
     private func tick() {
@@ -631,7 +651,9 @@ final class CandidateSurface: NSView {
         let s = layoutResult.scale, frame = sceneLayer.frame, box = body.frame
         let x = Int(((p.x + box.minX - frame.minX) * s).rounded(.down)), y = Int(((p.y + frame.maxY - box.maxY) * s).rounded(.down))
         guard x >= 0, y >= 0, x < image.width, y < image.height, let data = image.dataProvider?.data else { return false }
-        return CFDataGetBytePtr(data)[y * image.bytesPerRow + x * 4 + 3] > 24
+        let bytes = CFDataGetBytePtr(data)! + y * image.bytesPerRow + x * image.bitsPerPixel / 8
+        // 扩展范围的图是半精度：高字节为 0x2E 时约 0.094
+        return image.bitsPerComponent == 16 ? bytes[7] >= 0x2E : bytes[3] > 24
     }
 
     private func withoutActions(_ work: () -> Void) {
