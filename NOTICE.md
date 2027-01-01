@@ -18,7 +18,7 @@
 
 ## 语音输入
 
-Android 端的语音识别使用 [TinyASR](https://github.com/dkaraush/tinyasr)（Apache-2.0），构建时取固定提交并打上 `core/voice/tinyasr/suzu.patch`。中文识别模型来自 [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR)（Apache-2.0），语音检测使用 [Silero VAD](https://github.com/snakers4/silero-vad)（MIT），两者都在第一次使用时下载，不随安装包分发。
+语音识别使用 [TinyASR](https://github.com/dkaraush/tinyasr)（Apache-2.0），构建时取固定提交并打上 `core/voice/tinyasr/suzu.patch`。中文识别模型来自 [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR)（Apache-2.0），语音检测使用 [Silero VAD](https://github.com/snakers4/silero-vad)（MIT），两者都在第一次使用时下载，不随安装包分发。
 
 ## 设备同步
 

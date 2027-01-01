@@ -17,6 +17,7 @@ class CandidateUi {
   void Attach(ITfThreadMgr* thread_mgr, bool sandboxed);
   void Update(const protocol::SnapshotResponse&, const RECT&, bool has_anchor = true);
   void ShowModeToast(bool ascii_mode, const RECT&, bool has_anchor = true);
+  void ShowVoice(const RECT&);
   void Reposition(const RECT&);
   void Hide();
   void Destroy();  // 同时与线程管理器脱钩

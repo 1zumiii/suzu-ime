@@ -12,6 +12,8 @@ class CandidateWindow {
   CandidateWindow& operator=(const CandidateWindow&) = delete;
   void Update(const protocol::SnapshotResponse&, const RECT&, bool has_anchor = true);
   void ShowModeToast(bool ascii_mode, const RECT&, bool has_anchor = true);
+  // 听写提示，一直显示到 Hide。画面由服务端按帧更新
+  void ShowVoice(const RECT&);
   void Reposition(const RECT&);
   void Hide();
   void Destroy();

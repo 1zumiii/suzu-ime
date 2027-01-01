@@ -54,6 +54,17 @@ cmake -G Ninja -S input-core -B tmp/build-core-real-x64 -DCMAKE_BUILD_TYPE=Relea
 cmake --build tmp/build-core-real-x64
 ```
 
+语音输入的识别进程 `suzu-voice.exe` 需要 Rust（rustup，MSVC 工具链）。先在 Git Bash 里编出识别引擎，再带上它构建核心。没有这一步也能打包，只是设置里不显示语音输入。
+
+```bash
+core/voice/tinyasr/build.sh tmp x86_64-pc-windows-msvc
+```
+
+```bat
+cmake -S input-core -B tmp/build-core-real-x64 -DSUZU_TINYASR_LIB=%CD:\=/%/tmp/tinyasr/target/x86_64-pc-windows-msvc/release/tinyasr.lib
+cmake --build tmp/build-core-real-x64 --target suzu_voice_service
+```
+
 下面的命令不打方案和词库，用于 CI 和集成测试。发布包另加一个参数：
 
 - `-RimeSuzuRepo <rime-suzu 仓库>`：脚本从该仓库导出 `android/trime/rime-suzu.ref` 固定的提交（与安卓相同），核对其中有 Suzu 核心所需的配置项，并把来源写入 `share/rime_config.source`。

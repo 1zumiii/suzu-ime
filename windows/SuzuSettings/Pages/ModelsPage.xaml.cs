@@ -1,10 +1,14 @@
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using SuzuSettings.Views;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
+using Windows.System;
+using Windows.UI.Core;
 
 namespace SuzuSettings.Pages;
 
@@ -107,6 +111,31 @@ public sealed partial class ModelsPage : Page
         }
         if (result == ContentDialogResult.Primary) await vm.DownloadLibraryModelAsync(model);
         else if (result == ContentDialogResult.Secondary) vm.OpenLibraryFolderCommand.Execute(null);
+    }
+
+    // 语音输入的快捷键要分左右，XAML 只报不分左右的修饰键，由扫描码和扩展键标志分辨
+    private static int SidedKey(KeyRoutedEventArgs e) => (int)e.Key switch
+    {
+        0x10 => e.KeyStatus.ScanCode == 0x36 ? 0xA1 : 0xA0,
+        0x11 => e.KeyStatus.IsExtendedKey ? 0xA3 : 0xA2,
+        0x12 => e.KeyStatus.IsExtendedKey ? 0xA5 : 0xA4,
+        int vk => vk,
+    };
+
+    private void VoiceKey_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        static bool Down(VirtualKey k) =>
+            InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(CoreVirtualKeyStates.Down);
+        e.Handled = ViewModel?.Voice?.HandleKey(SidedKey(e), Down(VirtualKey.Control), Down(VirtualKey.Menu), Down(VirtualKey.Shift),
+            Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows)) == true;
+    }
+
+    private void VoiceKey_PreviewKeyUp(object sender, KeyRoutedEventArgs e) =>
+        e.Handled = ViewModel?.Voice?.HandleKeyUp(SidedKey(e)) == true;
+
+    private void VoiceKey_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel?.Voice is { } voice) voice.IsRecording = false;
     }
 
     private async void OnManageClick(object sender, RoutedEventArgs e)

@@ -122,6 +122,9 @@ if(SUZU_TINYASR_LIB)
   add_executable(suzu_voice_service EXCLUDE_FROM_ALL voice/voice_service.cpp)
   set_target_properties(suzu_voice_service PROPERTIES OUTPUT_NAME "suzu-voice")
   target_link_libraries(suzu_voice_service PRIVATE suzu_voice)
+  if(MSVC)   # 进程代码页设为 UTF-8，中文用户目录才打得开
+    target_sources(suzu_voice_service PRIVATE ../input-core/cmake/utf8_codepage.manifest)
+  endif()
   if(ANDROID)
     # 语音服务在独立进程 :suzu_voice 里加载的 JNI 库
     add_library(suzu_voice_jni SHARED voice/jni_voice.cpp)

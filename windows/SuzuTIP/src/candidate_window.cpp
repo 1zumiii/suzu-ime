@@ -106,6 +106,8 @@ void CandidateWindow::ShowModeToast(bool ascii, const RECT& anchor, bool has_anc
   Present({}, has_anchor ? anchor : ResolveFallbackToastAnchor(), true, ascii ? 2 : 1);
 }
 
+void CandidateWindow::ShowVoice(const RECT& anchor) { Present({}, anchor, true, 3); }
+
 void CandidateWindow::Present(const protocol::SnapshotResponse& snapshot, RECT anchor,
                               bool has_anchor, UINT toast) {
   if (!EnsureCreated()) return;
@@ -124,7 +126,7 @@ void CandidateWindow::Present(const protocol::SnapshotResponse& snapshot, RECT a
   GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &mi);
   render::Request options{DpiForAnchor(anchor), toast, UINT(mi.rcWork.right - mi.rcWork.left)};
   if (pending_show_) SetTimer(hwnd_, kPendingTimerId, kPendingTimeoutMs, nullptr);
-  if (toast_mode_) SetTimer(hwnd_, kToastTimerId, kToastTimeoutMs, nullptr);
+  if (toast_mode_ && toast != 3) SetTimer(hwnd_, kToastTimerId, kToastTimeoutMs, nullptr);
   if (!Submit(snapshot, options)) {
     // 服务端不在时不要让每次按键都再试一次连接。
     if (retry_after_ <= GetTickCount64()) retry_after_ = GetTickCount64() + 500;
@@ -260,7 +262,7 @@ bool CandidateWindow::ReadFrame(uint32_t request) {
 
 bool CandidateWindow::Fallback(const protocol::SnapshotResponse& snapshot, render::Request options) {
   std::wstring line;
-  if (options.toast) line = options.toast == 2 ? L"英" : L"中";
+  if (options.toast) line = options.toast == 3 ? L"千语" : options.toast == 2 ? L"英" : L"中";
   else transport::Utf8ToWide(snapshot.preedit, line);
   for (size_t i = 0; i < snapshot.candidates.size(); ++i) {
     std::wstring text, label;

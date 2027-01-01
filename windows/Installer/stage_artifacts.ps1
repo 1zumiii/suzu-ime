@@ -95,6 +95,10 @@ if ($CoreDir) {
   $srcDll = Join-Path $CoreDir "rime_llm.dll"
   if (-not (Test-Path $srcDll)) { throw "Missing core DLL: $srcDll" }
   Copy-Item -Path $srcDll -Destination (Join-Path $StageDir "rime_llm.dll") -Force
+  # 语音输入的识别进程。构建核心时给了 SUZU_TINYASR_LIB 才有，没有时设置里不显示语音输入
+  $voice = Get-ChildItem $CoreDir -Recurse -Filter "suzu-voice.exe" -File | Select-Object -First 1
+  if ($voice) { Copy-Item -LiteralPath $voice.FullName -Destination (Join-Path $StageDir "suzu-voice.exe") -Force }
+  else { Write-Warning "suzu-voice.exe not found in $CoreDir; this build has no voice input." }
 }
 
 # Stage x64 VC++ CRT redistributable DLLs next to rime_llm.dll so the

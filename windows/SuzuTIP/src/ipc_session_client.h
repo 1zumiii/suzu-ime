@@ -55,6 +55,9 @@ class IpcSessionClient {
   // 服务认晚到时间和补排命令。
   bool CanCatchUp() const noexcept { return (server_caps_ & protocol::kCapCatchUp) != 0; }
 
+  // 语音输入（kCapVoice）。服务不支持或没连上时返回 false。
+  bool Voice(protocol::VoiceAction action, protocol::VoiceResponse& out);
+
   // 最近一次快照里的两个英文状态开关。旧服务不带，一直为 false。
   bool english_focus_hint() const noexcept { return english_focus_hint_; }
   bool english_idle_revert() const noexcept { return english_idle_revert_; }

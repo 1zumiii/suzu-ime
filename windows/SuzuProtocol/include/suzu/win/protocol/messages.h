@@ -39,6 +39,8 @@ inline constexpr uint64_t kCapPageCommit = 1ull << 5;
 // ProcessKey 请求可在 host_edit 之后再带 late_ms；并可发补排命令（SUZU_CMD_REFRESH，arg 为 0）：
 // 核心有等着补排的候选时重算并返回，否则快照的 handled 为 false。同样只在双方都声明时使用。
 inline constexpr uint64_t kCapCatchUp = 1ull << 6;
+// 语音输入：可发 kVoiceRequest。录音和识别都在服务里，TIP 只认按键、取文字。
+inline constexpr uint64_t kCapVoice = 1ull << 7;
 
 // 只由服务处理、不进核心的 Command。快照的 english_idle_revert 或 english_focus_hint 为真时才发，旧服务不会收到。
 // 停在英文时按了键，arg 是已过去的毫秒数。回复里的 ascii_mode 是现在的状态，闲置够久时已切回中文。
@@ -153,6 +155,28 @@ struct CursorSwapRequest {
 // 光标换词结果：多行文本，每行“起点 TAB 终点 TAB 分差 TAB 替换成的词”（见 suzu_core.h），没有可列的为空串。
 struct CursorSwapResponse {
   std::string lines;
+};
+
+enum class VoiceAction : uint32_t {
+  kConfig = 0,  // 只问设置：开没开、用哪个键
+  kStart = 1,
+  kPoll = 2,    // 听写期间定时取结果，顺便让服务知道前端还在
+  kFinish = 3,  // 松手了，识别完剩下的
+  kCancel = 4,  // 不要了
+};
+
+struct VoiceRequest {
+  VoiceAction action = VoiceAction::kConfig;
+};
+
+struct VoiceResponse {
+  // kConfig：vk 为 0 表示没打开。mods 是 RegisterHotKey 的 MOD_* 组合
+  uint32_t vk = 0;
+  uint32_t mods = 0;
+  uint32_t active = 0;      // 听写还没结束
+  std::string commit;       // 已经定下来、要上屏的文字
+  std::string partial;      // 还会变的文字
+  std::string notice;       // 没能听写的原因
 };
 
 struct CandidateItem {
@@ -282,6 +306,11 @@ ErrorCode EncodeCursorSwapResponse(const CursorSwapResponse& msg,
                                    std::vector<uint8_t>& out_payload);
 ErrorCode DecodeCursorSwapResponse(const std::vector<uint8_t>& payload,
                                    CursorSwapResponse& out_msg);
+
+void EncodeVoiceRequest(const VoiceRequest& msg, std::vector<uint8_t>& out_payload);
+ErrorCode DecodeVoiceRequest(const std::vector<uint8_t>& payload, VoiceRequest& out_msg);
+ErrorCode EncodeVoiceResponse(const VoiceResponse& msg, std::vector<uint8_t>& out_payload);
+ErrorCode DecodeVoiceResponse(const std::vector<uint8_t>& payload, VoiceResponse& out_msg);
 
 ErrorCode EncodeSnapshotResponse(const SnapshotResponse& msg,
                                  std::vector<uint8_t>& out_payload);

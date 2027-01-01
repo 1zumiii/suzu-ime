@@ -404,6 +404,7 @@ public sealed partial class ModelsViewModel
                 NotifyEnnoia();
             }
         }
+        if (full) Voice?.Refresh(ResolveUserDir(), _library?.Models.FirstOrDefault(m => m.Id == "pg200"), _library?.Dir ?? "");
         PleromaSelection? sel = await _pleroma.ReadAsync();
         if (sel != null) ApplySelection(sel, full);
     }

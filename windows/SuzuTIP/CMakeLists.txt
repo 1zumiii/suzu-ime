@@ -42,6 +42,8 @@ add_library(SuzuTipCore SHARED
   src/key_translator.cpp
   src/range_replace.cpp
   src/text_service.cpp
+  src/text_service_voice.cpp
+  src/voice_hold.cpp
   src/suzu_tip_core.def
 )
 add_dependencies(SuzuTipCore suzu_tip_build_info)
@@ -83,6 +85,7 @@ add_executable(suzu_win_tip_unit_tests
   src/ipc_session_client.cpp
   src/key_flow.cpp
   src/key_translator.cpp
+  src/voice_hold.cpp
 )
 target_compile_features(suzu_win_tip_unit_tests PRIVATE cxx_std_17)
 target_include_directories(suzu_win_tip_unit_tests

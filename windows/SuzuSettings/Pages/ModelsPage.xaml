@@ -416,6 +416,68 @@
                 </Grid>
             </ContentControl>
 
+            <!-- ================= 语音输入（安装包带了语音进程才显示） ================= -->
+            <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasVoice), Mode=OneWay}">
+                <TextBlock Text="语音输入" Style="{StaticResource SectionTitleStyle}" Margin="0,20,0,6" AutomationProperties.HeadingLevel="Level2" />
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Glyph="&#xE720;" FontSize="18" VerticalAlignment="Center"
+                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="千言万语" Style="{StaticResource CardTitleStyle}" />
+                                <TextBlock Text="{x:Bind ViewModel.Voice.Detail, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
+                            </StackPanel>
+                            <ToggleSwitch Grid.Column="2" IsOn="{x:Bind ViewModel.Voice.Enabled, Mode=TwoWay}"
+                                          OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
+                                          AutomationProperties.Name="千言万语" />
+                        </Grid>
+                        <Grid ColumnSpacing="12" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Voice.IsDownloading), Mode=OneWay}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ProgressBar Maximum="100" VerticalAlignment="Center" Value="{x:Bind ViewModel.Voice.Percent, Mode=OneWay}"
+                                         AutomationProperties.Name="正在下载语音模型" />
+                            <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.Voice.PercentText, Mode=OneWay}" FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Grid>
+                        <TextBlock Text="{x:Bind ViewModel.Voice.Error, Mode=OneWay}" Style="{StaticResource CaptionErrorStyle}"
+                                   Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Voice.HasError), Mode=OneWay}" />
+                        <Button Content="{x:Bind ViewModel.Voice.DownloadText, Mode=OneWay}" Command="{x:Bind ViewModel.Voice.DownloadCommand}"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Voice.ShowDownload), Mode=OneWay}" />
+                        <StackPanel Spacing="10" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Voice.Enabled), Mode=OneWay}">
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            <Grid>
+                                <TextBlock Text="快捷键" FontSize="13" VerticalAlignment="Center" />
+                                <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
+                                    <Button Style="{StaticResource SubtleButtonStyle}" Padding="7,5" Click="{x:Bind ViewModel.Voice.ResetKey}"
+                                            ToolTipService.ToolTip="恢复默认" AutomationProperties.Name="恢复默认"
+                                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Voice.CanResetKey), Mode=OneWay}">
+                                        <FontIcon Glyph="&#xE7A7;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </Button>
+                                    <Button MinWidth="84" Padding="12,4" CornerRadius="6" BorderThickness="1" FontFamily="Consolas" FontSize="12"
+                                            Content="{x:Bind ViewModel.Voice.KeyText, Mode=OneWay}"
+                                            Background="{x:Bind ui:UiConverters.KeyButtonBackground(ViewModel.Voice.IsRecording), Mode=OneWay}"
+                                            Foreground="{x:Bind ui:UiConverters.KeyButtonForeground(ViewModel.Voice.IsRecording), Mode=OneWay}"
+                                            BorderBrush="{x:Bind ui:UiConverters.KeyButtonBorder(ViewModel.Voice.IsRecording), Mode=OneWay}"
+                                            Click="{x:Bind ViewModel.Voice.ToggleRecording}"
+                                            PreviewKeyDown="VoiceKey_PreviewKeyDown" PreviewKeyUp="VoiceKey_PreviewKeyUp" LostFocus="VoiceKey_LostFocus"
+                                            ToolTipService.ToolTip="点击修改快捷键，录制时按 Esc 取消" AutomationProperties.Name="快捷键" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Text="{x:Bind ViewModel.Voice.KeyHint, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}"
+                                       Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Voice.HasKeyHint), Mode=OneWay}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
             <!-- ================= 语法模型（不再提供下载，装了才显示） ================= -->
             <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.GrammarInstalled), Mode=OneWay}">
                 <TextBlock Text="语法模型" Style="{StaticResource SectionTitleStyle}" Margin="0,20,0,6" AutomationProperties.HeadingLevel="Level2" />
@@ -611,6 +673,35 @@
                         </DataTemplate>
                     </ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
+                <Border Style="{StaticResource SettingsCardStyle}" Padding="14,10"
+                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Voice.HasFiles), Mode=OneWay, FallbackValue=Collapsed}">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="千言万语" Style="{StaticResource CardTitleStyle}" />
+                            <TextBlock Text="语音识别与断句" Style="{StaticResource CardDescriptionStyle}" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="正在使用" IsEnabled="False" VerticalAlignment="Center"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Voice.Enabled), Mode=OneWay}" />
+                        <Button Grid.Column="1" Content="删除" VerticalAlignment="Center"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Voice.CanRemove), Mode=OneWay}">
+                            <Button.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <MenuFlyoutItem Text="删除语音模型？再次使用时需要重新下载。" IsEnabled="False" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem Text="删除" Command="{x:Bind ViewModel.Voice.RemoveCommand}">
+                                        <MenuFlyoutItem.Icon>
+                                            <FontIcon Glyph="&#xE74D;" />
+                                        </MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                    </Grid>
+                </Border>
                 <Grid ColumnSpacing="8" Margin="0,4,0,0"
                       Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsLibraryDownloading), Mode=OneWay}">
                     <Grid.ColumnDefinitions>

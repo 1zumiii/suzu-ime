@@ -169,6 +169,11 @@ public sealed partial class ModelsViewModel : PageViewModelBase
         _launcher = launcher;
     }
 
+    /// <summary>语音输入。没有时页面不显示这一节。</summary>
+    public VoiceViewModel? Voice { get; init; }
+
+    public bool HasVoice => Voice is { Available: true };
+
     /// <summary>
     /// 模型卡片。每次刷新换一个新列表，不在原列表上 Clear 再重建：
     /// 切页后旧页面的 ItemsRepeater 还挂在原列表上，原地清空偶尔会让 XAML 抛 E_FAIL，接着整个设置程序崩溃。

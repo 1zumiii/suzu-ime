@@ -491,6 +491,50 @@ ErrorCode DecodeCursorSwapResponse(const std::vector<uint8_t>& payload,
   return ErrorCode::kOk;
 }
 
+void EncodeVoiceRequest(const VoiceRequest& msg, std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter(out_payload).WriteU32(static_cast<uint32_t>(msg.action));
+}
+
+ErrorCode DecodeVoiceRequest(const std::vector<uint8_t>& payload, VoiceRequest& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  uint32_t action = 0;
+  if (!reader.ReadU32(action) || reader.Remaining() != 0 ||
+      action > static_cast<uint32_t>(VoiceAction::kCancel)) {
+    return ErrorCode::kMalformedPayload;
+  }
+  out_msg.action = static_cast<VoiceAction>(action);
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeVoiceResponse(const VoiceResponse& msg, std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU32(msg.vk);
+  writer.WriteU32(msg.mods);
+  writer.WriteU32(msg.active);
+  for (const std::string* text : {&msg.commit, &msg.partial, &msg.notice}) {
+    const ErrorCode err = writer.WriteString(*text);
+    if (err != ErrorCode::kOk) {
+      out_payload.clear();
+      return err;
+    }
+  }
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeVoiceResponse(const std::vector<uint8_t>& payload, VoiceResponse& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  VoiceResponse msg;
+  if (!reader.ReadU32(msg.vk) || !reader.ReadU32(msg.mods) || !reader.ReadU32(msg.active) ||
+      !reader.ReadString(msg.commit) || !reader.ReadString(msg.partial) ||
+      !reader.ReadString(msg.notice) || reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  out_msg = std::move(msg);
+  return ErrorCode::kOk;
+}
+
 ErrorCode EncodeSnapshotResponse(const SnapshotResponse& msg,
                                  std::vector<uint8_t>& out_payload) {
   if (msg.candidates.size() > 256u) {

@@ -518,7 +518,7 @@ bool CandidateRenderer::Draw(render::Surface& surface, uint32_t request,
   dpi_ = options.dpi;
   work_width_ = options.work_width;
   published_ = visible_ = false;
-  if (options.toast) ShowModeToast(options.toast == 2);
+  if (options.toast) ShowToast(options.toast);
   else Update(snapshot);
   return published_;
 }
@@ -601,7 +601,7 @@ void CandidateRenderer::Update(const protocol::SnapshotResponse& snapshot) {
   UpdateAnimationTimer();
 }
 
-void CandidateRenderer::ShowModeToast(bool ascii_mode) {
+void CandidateRenderer::ShowToast(uint32_t kind) {
   if (!EnsureCreated()) return;
   ReloadAppearanceIfNeeded();
   RefreshDarkMode();
@@ -610,9 +610,10 @@ void CandidateRenderer::ShowModeToast(bool ascii_mode) {
   ReleaseTextCache();
   if (scene_canvas_ != nullptr) scene_canvas_->motion.Reset();
   toast_mode_ = true;
-  toast_chinese_ = !ascii_mode;
+  toast_chinese_ = kind == 1;
+  toast_voice_ = kind == 3;
   const float s = scale_;
-  const std::wstring label = ascii_mode ? L"英" : L"中";
+  const std::wstring label = toast_voice_ ? L"千语" : toast_chinese_ ? L"中" : L"英";
   suzu::render::TextMetrics tm{};
   toast_layout_ = BuildDWriteLayout(label, suzu::render::TextRole::kPreedit,
                                     format_->GetFontSize(), format_font_weight_, tm);
@@ -623,7 +624,7 @@ void CandidateRenderer::ShowModeToast(bool ascii_mode) {
   const float pad_x = 12.0f * s;
   const float pad_y = 6.0f * s;
   has_rows_ = false;
-  const float box_w = std::max(tm.width + pad_x * 2.0f, 36.0f * s);
+  const float box_w = std::max(tm.width + pad_x * 2.0f + (toast_voice_ ? (render::kVoiceIcon + render::kVoiceWave) * s : 0.0f), 36.0f * s);
   const float box_h = std::max(tm.height + pad_y * 2.0f, 32.0f * s);
   width_ = static_cast<int>(std::ceil(box_w));
   height_ = static_cast<int>(std::ceil(box_h));
@@ -635,6 +636,7 @@ void CandidateRenderer::ShowModeToast(bool ascii_mode) {
     toast_x_ = (width_ - (toast_layout_->GetMaxWidth() + ink.right - ink.left)) * 0.5f;
     toast_y_ = (height_ - (toast_layout_->GetMaxHeight() + ink.bottom - ink.top)) * 0.5f;
   }
+  if (toast_voice_) toast_x_ = pad_x + render::kVoiceIcon * s;
   if (scene_ != nullptr) {
     toast_list_ = {};
     toast_list_.canvas_w = toast_list_.panel_w = width_;
@@ -1244,6 +1246,7 @@ void CandidateRenderer::Render() {
           rt_->DrawTextLayout(D2D1::Point2F(std::round(toast_x_), std::round(toast_y_ - lift)),
                               toast_layout_, brush,
                               D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+          if (toast_voice_) DrawVoice(brush, lift);
         }
       } else {
         // 消费 suzu::render::DisplayList 指令流

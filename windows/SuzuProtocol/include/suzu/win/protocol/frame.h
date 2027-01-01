@@ -39,6 +39,9 @@ enum class MessageType : uint16_t {
   kCursorSwapResponse = 0x010D,
   // 上屏结果（kCapPageCommit），回复 kAckResponse
   kCommitResultRequest = 0x010E,
+  // 语音输入（kCapVoice）
+  kVoiceRequest = 0x010F,
+  kVoiceResponse = 0x0110,
 
   // Control management messages (protocol v1.2+)
   kControlRequest = 0x0201,
@@ -70,6 +73,8 @@ constexpr bool IsKnownMessageType(uint16_t raw_type) noexcept {
     case MessageType::kCursorSwapRequest:
     case MessageType::kCursorSwapResponse:
     case MessageType::kCommitResultRequest:
+    case MessageType::kVoiceRequest:
+    case MessageType::kVoiceResponse:
     case MessageType::kRenderRequest:
     case MessageType::kRenderResponse:
     case MessageType::kControlRequest:

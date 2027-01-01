@@ -316,6 +316,23 @@ void TestInputSessionMessagesRoundTrip() {
     CursorSwapResponse empty;
     EXPECT(EncodeCursorSwapResponse(empty, buf) == ErrorCode::kOk);
     EXPECT(DecodeCursorSwapResponse(buf, rout) == ErrorCode::kOk && rout.lines.empty());
+    VoiceRequest ask, asked;
+    ask.action = VoiceAction::kFinish;
+    EncodeVoiceRequest(ask, buf);
+    EXPECT(DecodeVoiceRequest(buf, asked) == ErrorCode::kOk && asked.action == VoiceAction::kFinish);
+    buf[0] = 9;
+    EXPECT(DecodeVoiceRequest(buf, asked) == ErrorCode::kMalformedPayload);
+    VoiceResponse said, heard;
+    said.vk = 0xA3;
+    said.active = 1;
+    said.commit = "今天";
+    said.partial = "天气";
+    EXPECT(EncodeVoiceResponse(said, buf) == ErrorCode::kOk);
+    EXPECT(DecodeVoiceResponse(buf, heard) == ErrorCode::kOk && heard.vk == 0xA3 && heard.active == 1 &&
+           heard.commit == "今天" && heard.partial == "天气" && heard.notice.empty());
+    buf.pop_back();
+    EXPECT(DecodeVoiceResponse(buf, heard) == ErrorCode::kMalformedPayload);
+    EXPECT(IsKnownMessageType(static_cast<uint16_t>(MessageType::kVoiceResponse)));
     EXPECT(IsKnownMessageType(static_cast<uint16_t>(MessageType::kCursorSwapRequest)));
     EXPECT(IsKnownMessageType(static_cast<uint16_t>(MessageType::kCursorSwapResponse)));
   }

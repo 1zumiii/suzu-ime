@@ -62,7 +62,7 @@ static void HandleRender(transport::PipeConnection& conn, const std::wstring& us
     memcpy(&options, payload.data() + payload.size() - sizeof(options), sizeof(options));
     payload.resize(payload.size() - sizeof(options));
     protocol::SnapshotResponse snapshot;
-    if (options.dpi < 48 || options.dpi > 768 || options.toast > 2 ||
+    if (options.dpi < 48 || options.dpi > 768 || options.toast > 3 ||
         protocol::DecodeSnapshotResponse(payload, snapshot) != protocol::ErrorCode::kOk ||
         snapshot.candidates.size() > 64) return;
     if (!frame.view && !frame.Create(info.mapping)) return;

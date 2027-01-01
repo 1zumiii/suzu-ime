@@ -51,7 +51,7 @@ class CandidateRenderer {
   }
   bool Visible() const { return visible_; }
   bool MayAnimate() const {
-    return appearance_.decorations_enabled || LiveBackdrop() || settling_;
+    return appearance_.decorations_enabled || LiveBackdrop() || settling_ || (toast_mode_ && toast_voice_);
   }
   ~CandidateRenderer();
 
@@ -109,7 +109,9 @@ class CandidateRenderer {
   };
 
   void Update(const protocol::SnapshotResponse& snapshot);
-  void ShowModeToast(bool ascii_mode);
+  void ShowToast(uint32_t kind);  // 见 render::Request::toast
+  // 听写提示里的图标和声波，名字由提示自己写。实现在 candidate_renderer_voice.cpp
+  void DrawVoice(ID2D1SolidColorBrush* brush, float lift);
   void Destroy();
   bool EnsureCreated();
   bool EnsureTextFormat(UINT dpi);
@@ -325,6 +327,7 @@ class CandidateRenderer {
   // 深色模式，在 Update/ShowModeToast 时读一次注册表，Render 直接用。
   bool dark_ = false;
   bool toast_mode_ = false;
+  bool toast_voice_ = false;
 };
 
 }  // namespace suzu::win::tip

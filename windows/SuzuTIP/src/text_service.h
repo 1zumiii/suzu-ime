@@ -20,11 +20,15 @@
 #include "ipc_session_client.h"
 #include "key_flow.h"
 #include "key_lag.h"
+#include "voice_hold.h"
 
 namespace suzu::win::tip {
 
 // 光标前读多少个 UTF-16 单元。核心清洗后最多留 129 字、模型窗口 96 字，160 与 macOS 一致，留出空白和标点
 constexpr LONG kContextReadChars = 160;
+
+// 当前输入焦点所在的顶层窗口的屏幕矩形，取不到时用前台窗口。
+bool HostWindowRect(RECT& out) noexcept;
 
 class TextService final : public ITfTextInputProcessorEx,
                           public ITfKeyEventSink,
@@ -107,6 +111,9 @@ class TextService final : public ITfTextInputProcessorEx,
   // 焦点停稳了：停在英文就在光标旁提示。
   void OnHintTimer();
 
+  // 语音输入的定时器：等按够时间、查松没松手、取文字。
+  void OnVoiceTimer();
+
   // Helpers invoked by internal edit sessions (never call IPC inside).
   void RepositionInEditSession(TfEditCookie ec,
                                ITfContext* context,
@@ -164,6 +171,25 @@ class TextService final : public ITfTextInputProcessorEx,
   void StartHintTimer() noexcept;
   void StopHintTimer() noexcept;
   void StopEnglishTimer() noexcept;
+
+  // ---- 语音输入（见 text_service_voice.cpp）----
+  enum class VoiceState { kIdle, kListening, kFinishing };
+  // 问一次服务：开没开、用哪个键。
+  void LoadVoiceConfig();
+  // 两个按下回调的开头调用。返回 true 时到此为止，eaten 已经填好。
+  bool VoiceKeyDown(ITfContext* context, WPARAM wparam, LPARAM lparam, BOOL* eaten);
+  // 两个松开回调的开头调用。返回 true 表示吞掉。
+  bool VoiceKeyUp(WPARAM wparam, LPARAM lparam);
+  void VoiceBegin(ITfContext* context);
+  void VoiceReleased();
+  // 取一次结果，写进文档
+  void VoicePoll();
+  void VoiceApply(const std::string& commit, const std::string& partial);
+  void VoiceShow(RECT anchor);
+  // 结束听写。keep：已经显示的文字留下，否则清掉。
+  void VoiceStop(bool keep);
+  void StartVoiceTimer() noexcept;
+  void StopVoiceTimer() noexcept;
 
   // ---- 光标换词（见 cursor_swap.h）----
   enum class SwapState { kIdle, kDebounce, kRunning, kShown };
@@ -282,6 +308,19 @@ class TextService final : public ITfTextInputProcessorEx,
   UINT_PTR refresh_timer_ = 0;
   UINT_PTR english_timer_ = 0;
   UINT_PTR hint_timer_ = 0;
+  VoiceHold voice_hold_;
+  VoiceState voice_state_ = VoiceState::kIdle;
+  ITfContext* voice_context_ = nullptr;
+  std::string voice_partial_;        // 显示在光标处、还会变的文字
+  bool voice_lost_ = false;          // 应用自己结束了那段文字
+  bool voice_shown_ = false;
+  LONG voice_left_ = 0;              // 小条的左边不动
+  uint32_t voice_eaten_vk_ = 0;      // 已经吞掉按下的键，重复和松开都吞掉
+  LONG voice_eaten_time_ = 0;
+  UINT_PTR voice_timer_ = 0;
+  uint32_t voice_ticks_ = 0;
+  ULONGLONG voice_down_ms_ = 0, voice_began_ms_ = 0;
+  ULONGLONG voice_notice_until_ = 0;
   ULONGLONG english_key_ms_ = 0;  // 本次焦点里最近一次英文按键，0 为还没有
   ULONGLONG refresh_until_ms_ = 0;
   // 同一条按键消息 TSF 可能多次调用 OnTestKeyDown：按消息去重

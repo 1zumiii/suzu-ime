@@ -1,6 +1,7 @@
 #!/bin/bash
 # 编出语音识别引擎 TinyASR 的静态库 libtinyasr.a（Apache-2.0，https://github.com/dkaraush/tinyasr）
 # 用法：core/voice/tinyasr/build.sh <工作目录> [Rust 目标，默认 aarch64-linux-android]，最后一行输出静态库的路径
+# Windows 在 Git Bash 里运行，目标是 x86_64-pc-windows-msvc，产物叫 tinyasr.lib
 # 源码取固定提交，再打上同目录的 suzu.patch：多个识别结果与 Suzu 用的 C 接口。需要 Rust（rustup）
 set -euo pipefail
 
@@ -21,4 +22,7 @@ if [[ "$(cat "$SRC/.suzu-stamp" 2>/dev/null || true)" != "$STAMP" ]]; then
 fi
 rustup target list --installed | grep -qx "$TARGET" || rustup target add "$TARGET" >&2
 ( cd "$SRC" && cargo build --release --lib --features c-api --target "$TARGET" >&2 )
-echo "$SRC/target/$TARGET/release/libtinyasr.a"
+case "$TARGET" in
+  *-windows-msvc) echo "$SRC/target/$TARGET/release/tinyasr.lib" ;;
+  *) echo "$SRC/target/$TARGET/release/libtinyasr.a" ;;
+esac

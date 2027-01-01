@@ -17,7 +17,7 @@
 | `logic/` | 业务层：重排、统一排序、个人词对、最近使用、输入记录、上文接入层 | 调用方线程 |
 | `pipeline/` | 候选管线运行器：惰性拉取、翻页续跑、过滤器与翻译器的顺序 | 调用方线程 |
 | `addons/` | 方案工具的原生实现（原雾凇等方案的 `lua_*` 组件：农历、计算器、错音提示、置顶候选等） | 调用方线程 |
-| `voice/` | 语音输入：断句与识别（`recognizer`，引擎 TinyASR 由 `voice/tinyasr/build.sh` 另外编出）、识别后按拼音纠错（`corrector`），目前只有 Android 用 | 一个工作线程 |
+| `voice/` | 语音输入：断句与识别（`recognizer`，引擎 TinyASR 由 `voice/tinyasr/build.sh` 另外编出）、识别后按拼音纠错（`corrector`），桌面端放在单独的进程 `suzu-voice` 里（`voice_service.cpp`） | 一个工作线程 |
 | `ipc/` | 守护进程与客户端的帧读写和协议说明 | |
 | `daemon/` | 守护进程：参数（`options`）、工作进程（`server`）、监督进程（`supervisor`）、状态文件（`status`） | 每连接一个线程 |
 | `client/` | 守护进程客户端 `suzu_client`：连接（`connection`）、各 RPC（`client_core`）、推理后端（`daemon_backend`）、JNI 入口 | 调用方线程 |

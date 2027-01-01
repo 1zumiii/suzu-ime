@@ -364,7 +364,8 @@ bool IsCurrentProcessAppContainer() noexcept {
   return ok && is_ac != 0;
 }
 
-// 当前输入焦点所在的顶层窗口的屏幕矩形，取不到时用前台窗口。
+}  // namespace
+
 bool HostWindowRect(RECT& out) noexcept {
   GUITHREADINFO gti{};
   gti.cbSize = sizeof(gti);
@@ -378,8 +379,6 @@ bool HostWindowRect(RECT& out) noexcept {
   return hwnd != nullptr && GetWindowRect(hwnd, &out) != FALSE;
 }
 
-}  // namespace
-
 TextService::TextService() = default;
 
 TextService::~TextService() {
@@ -388,7 +387,7 @@ TextService::~TextService() {
 
 bool TextService::CanSwitch() const noexcept {
   return composition_ == nullptr && !key_flow_.composing() && swap_state_ == SwapState::kIdle &&
-         !candidate_window_.Showing() && LiveEditSessions()->load() == 0;
+         voice_state_ == VoiceState::kIdle && !voice_hold_.down() && !candidate_window_.Showing() && LiveEditSessions()->load() == 0;
 }
 
 STDMETHODIMP TextService::QueryInterface(REFIID riid, void** ppv) {
@@ -483,6 +482,8 @@ STDMETHODIMP TextService::Deactivate() {
   active_ = false;
   try {
     UnadviseSinks();
+    VoiceStop(/*keep=*/true);
+    StopVoiceTimer();
     // 切走输入法（如 Win+Space）时在组合所在的文档里结束它，不留预编辑残字。
     EndCompositionIfAny();
     key_flow_.Reset();
@@ -605,6 +606,7 @@ STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
   SUZU_DIAG("thread-focus foreground=%d shift_held=%d", foreground ? 1 : 0, (GetKeyState(VK_SHIFT) & 0x8000) ? 1 : 0);
   try {
     if (!foreground) {
+      VoiceStop(/*keep=*/true);
       EndCompositionIfAny();
       ResetInputState();
       ipc_client_.AdvanceFocusGeneration();
@@ -640,6 +642,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
       SUZU_DIAG_GATE("secure");
       return S_OK;
     }
+    if (VoiceKeyDown(context, wparam, lparam, eaten)) return S_OK;
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
     // 光标换词候选显示着：数字键选词；别的键让候选消失，键本身照常处理。
     // 还在查（候选没出来）时按了键，也作废这次请求，免得打字中途冒出换词候选。
@@ -726,6 +729,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
       SUZU_DIAG_GATE("secure");
       return S_OK;
     }
+    if (VoiceKeyDown(context, wparam, lparam, eaten)) return S_OK;
     const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, false);
     if (swap_state_ != SwapState::kIdle && !KeyFlow::IsModifierKey(ks.vk)) {
       const int d = SwapDigitIndex(ks);
@@ -985,6 +989,7 @@ bool TextService::HandleKeyUp(ITfContext* context, WPARAM wparam,
     SUZU_DIAG_GATE("secure");
     return false;
   }
+  if (VoiceKeyUp(wparam, lparam)) return true;
   const KeyStateInput ks = BuildKeyStateForEvent(wparam, lparam, true);
   if (ks.vk == VK_CAPITAL) {
     return key_flow_.OnCapsUp(GetTickCount64());
@@ -1175,6 +1180,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
                                      ITfDocumentMgr* /*dim_prev_focus*/) {
   SUZU_DIAG("doc-focus has_dim=%d shift_held=%d", dim_focus ? 1 : 0, (GetKeyState(VK_SHIFT) & 0x8000) ? 1 : 0);
   try {
+    VoiceStop(/*keep=*/true);
     // 先在原来的文档里结束组合，再切换：组合绑定在它所在的上下文上。
     EndCompositionIfAny();
     ResetInputState();
@@ -1210,6 +1216,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
     protocol::SnapshotResponse snap;
     if (ipc_client_.Activate(CurrentHostAppId(), secure, snap)) {
       key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
+      LoadVoiceConfig();
       if (!secure && read_ok) {
         ipc_client_.SetHostContext(kContextSourceTsf, false, before);
       }
@@ -1250,6 +1257,7 @@ STDMETHODIMP TextService::OnCompositionTerminated(
     if (composition_ != nullptr && composition_ == composition) {
       if (composition_closed_) *composition_closed_ = true;
       DropCompositionRef();
+      voice_lost_ = voice_state_ != VoiceState::kIdle;
     }
     key_flow_.OnCompositionTerminated();
     candidate_window_.Hide();

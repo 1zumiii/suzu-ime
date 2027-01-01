@@ -14,7 +14,9 @@ inline constexpr wchar_t kSuffix[] = L".Render1";
 constexpr auto kDraw = static_cast<uint16_t>(protocol::MessageType::kRenderRequest);
 constexpr auto kReady = static_cast<uint16_t>(protocol::MessageType::kRenderResponse);
 constexpr size_t kPixels = 2048 * 1024;
-struct Request { uint32_t dpi, toast, work_width; };  // 0 candidates, 1 Chinese, 2 English
+struct Request { uint32_t dpi, toast, work_width; };  // 0 candidates, 1 Chinese, 2 English, 3 voice (kCapVoice)
+// 听写提示里图标和声波占的宽度，各含与名字的间隔（96 DPI 下的像素）
+inline constexpr float kVoiceIcon = 26.0f, kVoiceWave = 117.0f;
 struct Reply { GUID mapping; uint32_t visible, poll; };
 static_assert(sizeof(Request) == 12 && sizeof(Reply) == 24);
 struct Layout {

@@ -133,8 +133,15 @@ public partial class App : Application
         appearance.SaveToGallery = gallery.SaveCurrentToGalleryFromEditorAsync;
         appearance.DefaultGallerySaveName = () => gallery.DefaultSaveName;
         s_gallery = gallery;
+        var inputPrefs = new InputPrefs();   // 整份写回，所有页面共用一个
+        string installDir = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)) ?? "";
+        var voice = new VoiceViewModel(inputPrefs, downloader, File.Exists(Path.Combine(installDir, "suzu-voice.exe")));
         var models = new ModelsViewModel(service, shell, shell, pickers, shell, downloader,
-            new PleromaService(Program.CustomControlPipe), launcher);
+            new PleromaService(Program.CustomControlPipe), launcher)
+        {
+            Voice = voice,
+        };
+        voice.LanguageInstalled = () => models.RefreshPleromaAsync(full: true);
         appearance.OpenGallery = () => (((App)Current)._window as MainWindow)?.SelectPage("gallery");
 
         shell.RegisterSections(new[]
@@ -156,7 +163,7 @@ public partial class App : Application
                 new DynamicSettingsViewModel(service, shell, shell, shell, safeOnly: true, excludeGroups: ShortcutsGroups, snapshots: snapshots,
                     excludePath: PersonalWordsViewModel.SwitchPath)
                 {
-                    English = new InputPrefs(),
+                    English = inputPrefs,
                 }),
             new NavSection(
                 "shortcuts",

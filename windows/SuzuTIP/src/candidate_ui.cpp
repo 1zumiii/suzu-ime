@@ -221,6 +221,15 @@ void CandidateUi::ShowModeToast(bool ascii_mode, const RECT& anchor, bool has_an
   window_.ShowModeToast(ascii_mode, anchor, has_anchor);
 }
 
+void CandidateUi::ShowVoice(const RECT& anchor) {
+  End();
+  const bool show = Begin({}, /*toast=*/true);  // 同上，只问一次
+  End();
+  if (!show) return;
+  FollowHost();
+  window_.ShowVoice(anchor);
+}
+
 void CandidateUi::Reposition(const RECT& anchor) {
   anchor_ = anchor;
   has_anchor_ = true;

@@ -6,6 +6,7 @@ add_library(suzu_renderer STATIC
   src/candidate_renderer.cpp
   src/candidate_renderer_appearance.cpp
   src/candidate_renderer_pixel.cpp
+  src/candidate_renderer_voice.cpp
   src/candidate_window_helpers.cpp
   src/scene_library.cpp
   src/skin_geometry.cpp
@@ -39,6 +40,9 @@ add_executable(SuzuServer WIN32
   src/tray_icon.cpp
   src/tray_wiring.cpp
   src/update_check.cpp
+  src/voice_host.cpp
+  src/voice_process.cpp
+  src/voice_recorder.cpp
   src/main.cpp
   src/SuzuServer.rc
   # 进程代码页设为 UTF-8：核心用窄字符路径，英文系统上的中文用户目录否则打不开
@@ -72,6 +76,7 @@ target_link_libraries(SuzuServer
     runtimeobject
     oleaut32
     wtsapi32
+    winmm
 )
 
 if(MSVC)

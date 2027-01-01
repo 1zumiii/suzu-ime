@@ -341,7 +341,7 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
   hello.protocol_major = kProtocolMajorV1;
   hello.min_minor = kProtocolMinorV1;
   hello.max_minor = kProtocolMinorV1;
-  hello.capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit | kCapCatchUp;
+  hello.capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit | kCapCatchUp | kCapVoice;
   hello.client_name = ClientName();
 
   std::vector<uint8_t> payload;
@@ -563,6 +563,19 @@ void IpcSessionClient::NoteEnglishPrefs(const SnapshotResponse& snap) noexcept {
   english_focus_hint_ = snap.english_focus_hint;
   english_idle_revert_ = snap.english_idle_revert;
   ctrl_switch_ = snap.ctrl_switch;
+}
+
+bool IpcSessionClient::Voice(VoiceAction action, VoiceResponse& out) {
+  out = {};
+  if (!IsConnected() || (server_caps_ & kCapVoice) == 0) return false;
+  std::vector<uint8_t> payload;
+  Frame reply;
+  EncodeVoiceRequest(VoiceRequest{action}, payload);
+  // 开始时可能要拉起识别进程，比一个键的时限放宽一些
+  const uint32_t timeout_ms = action == VoiceAction::kStart ? 1500 : 500;
+  return Exchange(MessageType::kVoiceRequest, payload, MessageType::kVoiceResponse, timeout_ms, reply) ==
+             ExchangeResult::kOk &&
+         DecodeVoiceResponse(reply.payload, out) == ErrorCode::kOk;
 }
 
 bool IpcSessionClient::NoteEnglishKey(uint32_t ms_ago, SnapshotResponse& out_snap) {

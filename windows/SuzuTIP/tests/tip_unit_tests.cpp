@@ -25,6 +25,7 @@
 #include "key_lag.h"
 #include "key_translator.h"
 #include "preedit_caret.h"
+#include "voice_hold.h"
 
 namespace {
 
@@ -745,6 +746,41 @@ void TestClientDetectsDeadServerWithoutKey() {
 }
 
 // 光标换词：结果解析与码位换算。
+void TestVoiceHold() {
+  using Down = VoiceHold::Down;
+  const auto key = [](uint32_t vk, bool ctrl = false, bool shift = false) {
+    KeyStateInput ks;
+    ks.vk = vk;
+    ks.ctrl = ctrl;
+    ks.shift = shift;
+    return ks;
+  };
+  VoiceHold hold;
+  EXPECT(!hold.enabled() && hold.OnKeyDown(key(VK_RCONTROL, true), false) == Down::kPass);
+  // 单独的修饰键，分左右
+  hold.Configure(VK_RCONTROL, 0);
+  EXPECT(hold.lone());
+  EXPECT(hold.OnKeyDown(key(VK_RCONTROL, true), true) == Down::kPass && !hold.down());  // 按下时焦点在别处
+  EXPECT(hold.OnKeyDown(key(VK_LCONTROL, true), false) == Down::kInterrupt && !hold.down());
+  EXPECT(hold.OnKeyDown(key(VK_RCONTROL, true, true), false) == Down::kPass && !hold.down());
+  EXPECT(hold.OnKeyDown(key(VK_RCONTROL, true), false) == Down::kArm && hold.down());
+  EXPECT(hold.OnKeyDown(key(VK_RCONTROL, true), false) == Down::kPass);  // 同一次按下的第二个回调
+  EXPECT(hold.OnKeyDown(key(VoiceHold::kBlankVk, true), false) == Down::kPass);
+  EXPECT(hold.OnKeyDown(key('C', true), false) == Down::kInterrupt);
+  hold.Release();
+  // F 键和组合键
+  hold.Configure(VK_F8, 0);
+  EXPECT(!hold.lone() && hold.OnKeyDown(key(VK_F8, true), false) == Down::kInterrupt);
+  EXPECT(hold.OnKeyDown(key(VK_F8), false) == Down::kBegin);
+  EXPECT(hold.OnKeyDown(key(VK_F8), true) == Down::kSwallow);
+  hold.Configure('D', MOD_CONTROL);
+  EXPECT(!hold.down() && hold.OnKeyDown(key('D'), false) == Down::kInterrupt);
+  EXPECT(hold.OnKeyDown(key(VK_LCONTROL, true), false) == Down::kPass);
+  EXPECT(hold.OnKeyDown(key('D', true), false) == Down::kBegin);
+  EXPECT(hold.OnKeyDown(key(VK_LCONTROL, true), true) == Down::kPass);
+  EXPECT(hold.OnKeyDown(key('D'), true) == Down::kSwallow);  // 先松开了 Ctrl，字母仍不会打出来
+}
+
 void TestCursorSwapHelpers() {
   // 解析：坏行丢弃，无法打分的分差为 "-"。
   const auto opts = suzu::win::tip::ParseSwapLines(
@@ -1054,6 +1090,7 @@ int main() {
   TestKeyFlowRefusedChord();
   TestKeyFlowChord();
   TestToastAnchor();
+  TestVoiceHold();
   TestCursorSwapHelpers();
   TestPreeditCaretIsUtf16();
   TestKeyFlowCompositionTerminated();

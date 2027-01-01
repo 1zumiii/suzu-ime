@@ -252,10 +252,11 @@ double CandidateRenderer::AnimationElapsed() const noexcept {
 void CandidateRenderer::UpdateAnimationTimer() {
   if (hwnd_ == nullptr) return;
   UINT ms = 0;
-  if (visible_ && (settling_ || LiveBackdrop())) {
+  const bool voice = toast_mode_ && toast_voice_;
+  if (visible_ && (settling_ || voice || LiveBackdrop())) {
     // 会动的场景约 32 fps，换选时约 60 fps，隐藏即停。系统定时器按 15.6 ms 取整，取两格或一格；
     // 已在走就不重设：每帧画完再重新计时会多等一格，掉到 20 fps
-    const UINT every = settling_ ? 15 : 30;
+    const UINT every = settling_ || voice ? 15 : 30;
     if (anim_ms_ == every) return;
     SetTimer(hwnd_, kAnimTimerId, every, nullptr);
     anim_timer_ = true;
@@ -293,7 +294,7 @@ bool CandidateRenderer::HandleSkinMessage(HWND hwnd, UINT msg, WPARAM wparam, LP
   if (msg == WM_TIMER && wparam == kAnimTimerId) {
     if (visible_) {
       const double elapsed = AnimationElapsed();
-      const bool live_backdrop = LiveBackdrop() || settling_;
+      const bool live_backdrop = LiveBackdrop() || settling_ || (toast_mode_ && toast_voice_);
       const int cur_scroll =
           skin_.ScrollPixelOffset(appearance_, static_cast<float>(width_),
                                   static_cast<float>(height_), elapsed, scale_);

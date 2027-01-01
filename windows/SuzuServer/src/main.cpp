@@ -42,6 +42,7 @@
 #include "device_sync.h"
 #include "offline_auto.h"
 #include "update_check.h"
+#include "voice_host.h"
 
 namespace {
 
@@ -135,6 +136,8 @@ struct QueuedControl {
   ~QueuedControl() { g_inflight_controls.fetch_sub(1); }
 };
 
+VoiceHost* g_voice_host = nullptr;
+
 // 没声明 kCapPageCommit 的旧 TIP 会拒绝快照里多出的字段
 ErrorCode EncodeSnapshotFor(uint64_t client_caps, SnapshotResponse& snap,
                             std::vector<uint8_t>& out_payload) {
@@ -177,6 +180,11 @@ void HandleConnection(PipeConnection& conn,
   uint64_t client_caps = kCapNone;  // 握手协商出的能力
   std::string client_name;
   std::unordered_set<uint64_t> owned_sessions;
+
+  struct VoiceGuard {
+    const void* owner;
+    ~VoiceGuard() { if (g_voice_host != nullptr) g_voice_host->Leave(owner); }
+  } voice_guard{&conn};
 
   struct SessionCleanupGuard {
     CoreQueue& queue;
@@ -711,6 +719,24 @@ void HandleConnection(PipeConnection& conn,
       continue;
     }
 
+    if (mtype == MessageType::kVoiceRequest && g_voice_host != nullptr) {
+      VoiceRequest req;
+      if (DecodeVoiceRequest(frame.payload, req) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload, "invalid voice payload");
+        continue;
+      }
+      std::vector<uint8_t> out_payload;
+      if (EncodeVoiceResponse(g_voice_host->Handle(&conn, req), out_payload) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kInternalError, "voice encode failed");
+        continue;
+      }
+      if (conn.SendFrame(static_cast<uint16_t>(MessageType::kVoiceResponse), req_id, out_payload, 2000) !=
+          TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
     SendError(conn, req_id, ErrorCode::kUnknownMessageType,
               "unknown message type");
   }
@@ -897,7 +923,7 @@ int RunServerMain(int argc, wchar_t** argv) {
   policy.protocol_major = kProtocolMajorV1;
   policy.min_minor = kProtocolMinorV0;
   policy.max_minor = kProtocolMinorV2;
-  policy.input_capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit | kCapCatchUp;
+  policy.input_capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit | kCapCatchUp | kCapVoice;
   policy.control_capabilities =
       kCapPing | kCapControlStatus | kCapControlManage;
 
@@ -931,6 +957,10 @@ int RunServerMain(int argc, wchar_t** argv) {
     dispatcher.SetDeviceSync(device_sync.get());
     device_sync->StartIfPaired();
   }
+
+  VoiceHost voice_host(GetServerExeDir(), shared_dir, dirs.root, core_user_dir, dirs.models,
+                       dirs.state + L"\\input_prefs.json");
+  g_voice_host = &voice_host;
 
   PipeServer input_server(256);
   PipeServer control_server(16);
@@ -990,6 +1020,7 @@ int RunServerMain(int argc, wchar_t** argv) {
           WaitForSingleObject(stop_watcher_quit, 2000) != WAIT_TIMEOUT) {
         return;
       }
+      g_voice_host->Tick();
       if (core_bridge.EnglishIdleDue(GetTickCount64())) {
         (void)core_queue.Enqueue([&core_bridge]() { core_bridge.RevertEnglishIfIdle(); }, "english.idle");
       }
