@@ -69,7 +69,7 @@ extension AppearanceForm {
         if studio.hasMaterial {
             Toggle(isOn: Binding(get: { studio.materialLit }, set: { studio.materialLit = $0 })) {
                 Text("光照响应")
-                Text("控制当前元素是否受场景光源影响。")
+                Text("关闭后不受场景灯光影响。")
             }
             materialRow(String(localized: "光滑度"), .smooth, 0...100, unit: "%")
             materialRow(String(localized: "厚度"), .thickness, 0...20, step: 0.5, unit: "pt")

@@ -20,7 +20,7 @@ struct StudioInspector: View {
         VStack(spacing: 0) {
             // 顶部实体标题与操作
             HStack(spacing: 8) {
-                Image(systemName: currentItem?.symbol ?? "macwindow")
+                Image(systemName: currentItem?.symbol ?? "cursorarrow")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(SyzygyTheme.accent)
                     .frame(width: 26, height: 26)
@@ -29,6 +29,7 @@ struct StudioInspector: View {
 
                 if showLayerPicker {
                     Picker("当前图层", selection: Binding(get: { studio.selected }, set: { studio.select($0) })) {
+                        if currentItem == nil { Text("未选中").tag(studio.selected) }
                         ForEach(items) { item in
                             Label(item.name, systemImage: item.symbol).tag(item.target)
                         }
@@ -43,7 +44,7 @@ struct StudioInspector: View {
                                     .textFieldStyle(.plain)
                                     .help("点按可改名")
                             } else {
-                                Text(currentItem?.name ?? String(localized: "候选框")).lineLimit(1)
+                                Text(currentItem?.name ?? String(localized: "未选中")).lineLimit(1)
                             }
                         }
                         .font(.system(size: 13.5, weight: .semibold))
@@ -178,6 +179,7 @@ struct AppearanceForm: View {
                 }
             }
             switch selected {
+            case .nothing: EmptyView()
             case .overall: overall
             case .panel: panel
             case .base: border
@@ -226,7 +228,7 @@ struct AppearanceForm: View {
             valueRow(String(localized: "圆角半径"), \.cornerRadius, range: 0...AppearanceSettings.mostCorner)
             // 场景指定了版式时以场景的为准
             if sceneOff || studio.layoutTemplate.isEmpty {
-                Picker("版式", selection: Binding(
+                Picker("布局", selection: Binding(
                     get: { store.appearance.renderTemplate ?? CandidateTemplate.classic.rawValue },
                     set: { v in store.updateAppearance { $0.renderTemplate = v == CandidateTemplate.classic.rawValue ? nil : v } }
                 )) {
@@ -283,7 +285,7 @@ struct AppearanceForm: View {
     @ViewBuilder
     private var panel: some View {
         if tab == .primary {
-            StudioCard(studio: studio, title: String(localized: "几何与显示"), icon: .layout) {
+            StudioCard(studio: studio, title: String(localized: "形状与显示"), icon: .layout) {
                 if studio.sceneActive {
                     Toggle("显示背景", isOn: Binding(get: { studio.hasBoard(.panel) }, set: { studio.setBoard(.panel, $0) })).disabled(!studio.editable)
                     Toggle("显示拼音串背景", isOn: Binding(get: { studio.hasBoard(.header) }, set: { studio.setBoard(.header, $0) })).disabled(!studio.editable)
@@ -346,7 +348,7 @@ struct AppearanceForm: View {
     @ViewBuilder
     private var highlight: some View {
         if tab == .primary {
-            StudioCard(studio: studio, title: String(localized: "几何与显示"), icon: .layout) {
+            StudioCard(studio: studio, title: String(localized: "形状与显示"), icon: .layout) {
                 Toggle("显示底板", isOn: Binding(get: { studio.highlightShown }, set: { studio.highlightShown = $0 })).disabled(studio.sceneActive && !studio.editable)
                 if studio.highlightShown {
                     if !studio.hasMaterial { colorRow(String(localized: "背景颜色"), hex: \.highlightBackgroundHex) }
@@ -371,7 +373,7 @@ struct AppearanceForm: View {
     }
 
     @ViewBuilder
-    func emptyEffectHint(_ empty: Bool, text: LocalizedStringKey = "尚未挂载效果组件，点下方按钮按需添加。") -> some View {
+    func emptyEffectHint(_ empty: Bool, text: LocalizedStringKey = "还没有添加效果。") -> some View {
         if empty {
             Section {
                 Text(text)

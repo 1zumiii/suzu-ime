@@ -7,6 +7,7 @@ enum CanvasTarget: Hashable, Sendable {
     case pages, pagerPlate, pager
     case scene, part(ScenePartID)
     case decor, background, widget, frame
+    case nothing      // 点了画布的空白处
 
     var part: ScenePartID? { if case .part(let p) = self { p } else { nil } }
     var isLight: Bool { part?.kind == .light }

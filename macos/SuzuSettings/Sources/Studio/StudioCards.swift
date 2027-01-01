@@ -201,7 +201,7 @@ struct StudioCard<Rows: View>: View {
             .allowsHitTesting(!bare)
             .accessibilityLabel(title)
             .accessibilityValue(bare ? note : [open ? String(localized: "已展开") : String(localized: "已收起"), note].filter { !$0.isEmpty }.joined(separator: "，"))
-            if let play { action("play.fill", String(localized: "试播 \(title)"), tint: SyzygyTheme.accent, play) }
+            if let play { action("play.fill", String(localized: "预览 \(title)"), tint: SyzygyTheme.accent, play) }
             if let remove { action("minus", String(localized: "移除 \(title)"), tint: .secondary, remove) }
         }
     }

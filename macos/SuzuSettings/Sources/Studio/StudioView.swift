@@ -19,7 +19,7 @@ struct StudioStage: View {
     }
 
     private var selectedLabel: String {
-        studio.structure.first { $0.target == studio.selected }?.name ?? String(localized: "候选框")
+        studio.structure.first { $0.target == studio.selected }?.name ?? String(localized: "未选中")
     }
 
     var body: some View {
@@ -53,7 +53,7 @@ struct StudioStage: View {
                     OverlayTogglePill(
                         dark: dark,
                         active: pinLights,
-                        title: String(localized: "灯光标"),
+                        title: String(localized: "灯光标记"),
                         symbol: "sun.max"
                     ) { pinLights.toggle() }
                 }
@@ -110,7 +110,7 @@ struct StudioStage: View {
                 .allowsHitTesting(false)
         }
         .overlay(alignment: .bottomTrailing) {
-            Text("单击选中 · 再次单击选下层 · 滚轮缩放 · 拖空白平移")
+            Text("单击选中 · 再次单击选下层 · 滚轮缩放 · 拖动空白处平移")
                 .font(.system(size: 10.5))
                 .foregroundStyle(dark ? Color.white.opacity(0.30) : Color.black.opacity(0.38))
                 .padding(.horizontal, 12)
@@ -163,15 +163,15 @@ struct StudioStage: View {
     private var telemetryBadge: some View {
         let count = studio.scene?.parts.count ?? 0
         return HStack(spacing: 6) {
-            Text(studio.sceneActive ? "场景渲染" : "普通渲染")
+            Text(studio.sceneActive ? "场景模式" : "普通模式")
                 .fontWeight(.medium)
                 .foregroundStyle(dark ? Color.white.opacity(0.72) : Color.black.opacity(0.68))
             if count > 0 {
                 Text("·").opacity(0.4)
-                Text("\(count) 实体").monospacedDigit()
+                Text("\(count) 个部件").monospacedDigit()
             }
             Text("·").opacity(0.4)
-            Text("选定：\(selectedLabel)")
+            Text(studio.selected == .nothing ? "未选中" : "已选中：\(selectedLabel)")
                 .lineLimit(1)
         }
         .font(.system(size: 10.5))

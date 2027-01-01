@@ -14,7 +14,7 @@ extension SceneStudio {
             let on = addOns.filter(hasAddOn)
             let renderCount = on.filter { !Self.isMotionAddOn($0.id) }.count
             let motionCount = on.filter { Self.isMotionAddOn($0.id) }.count
-            return (String(localized: "属性"), renderCount, String(localized: "动态"), motionCount)
+            return (String(localized: "属性"), renderCount, String(localized: "动画"), motionCount)
         case .panel:
             return (String(localized: "基础"), 0, String(localized: "效果"), activeSurfaceEffectCount)
         case .highlight:
@@ -39,7 +39,7 @@ extension SceneStudio {
         case .item:
             guard sceneActive, !pours, scene != nil else { return nil }
             let count = addOns.filter(hasAddOn).count
-            return (String(localized: "布局"), 0, String(localized: "动效"), count)
+            return (String(localized: "布局"), 0, String(localized: "动画"), count)
         default:
             return nil
         }
@@ -67,23 +67,24 @@ extension SceneStudio {
     /// 右侧检视器顶部面包屑副标题
     var inspectorBreadcrumb: String {
         switch selected {
-        case .overall: return String(localized: "候选框实体 › 全局")
-        case .panel: return String(localized: "候选框实体 › 背景")
-        case .base, .frame: return String(localized: "候选框实体 › 边框")
-        case .item: return String(localized: "候选词 › 整组布局")
+        case .overall: return String(localized: "候选框 › 整体")
+        case .panel: return String(localized: "候选框 › 背景")
+        case .base, .frame: return String(localized: "候选框 › 边框")
+        case .item: return String(localized: "候选词 › 整体")
         case .card, .highlight: return String(localized: "候选词 › 底板")
         case .text, .highlightText: return String(localized: "候选词 › 文字")
         case .label: return String(localized: "候选词 › 序号")
         case .comment: return String(localized: "候选词 › 注释")
         case .marker: return String(localized: "候选词 › AI 标记")
-        case .pages: return String(localized: "翻页 › 整组")
+        case .pages: return String(localized: "翻页 › 整体")
         case .pagerPlate: return String(localized: "翻页 › 底板")
         case .pager: return String(localized: "翻页 › 箭头")
         case .scene: return String(localized: "环境与后期 › 场景")
-        case .part(let p): return String(localized: "场景实体 › \(p.kind.title)")
+        case .part(let p): return String(localized: "场景部件 › \(p.kind.title)")
         case .decor: return String(localized: "装饰图片 › 总开关")
         case .background: return String(localized: "装饰图片 › 背景图片")
         case .widget: return String(localized: "装饰图片 › 挂件")
+        case .nothing: return String(localized: "点击画布或大纲中的元素进行编辑")
         }
     }
 
@@ -105,13 +106,13 @@ extension SceneStudio {
             if isText { return (0, String(localized: "文字效果")) }
             switch id {
             case "refract", "soft_shadow", "bloom", "ring_glow", "light", "glow", "reflect", "glass", "shadow", "contact", "environment", "hdr":
-                return (1, String(localized: "渲染与光影"))
+                return (1, String(localized: "光影"))
             case "texture", "outline", "scanlines", "noise", "sweep", "lift", "gradient", "sheen", "pixelate", "stretch", "tint":
-                return (2, String(localized: "表面与造型"))
+                return (2, String(localized: "表面与形状"))
             case "turn", "breathe", "sway", "route", "trail", "scroll":
-                return (3, String(localized: "持续运动"))
+                return (3, String(localized: "持续动画"))
             case "on_appear", "on_select", "on_page", "react", "selected_look", "emphasis", "tremble":
-                return (4, String(localized: "交互响应"))
+                return (4, String(localized: "触发动画"))
             case "states":
                 return (5, String(localized: "状态机"))
             default:

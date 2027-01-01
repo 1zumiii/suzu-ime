@@ -15,7 +15,7 @@ final class CanvasState {
 }
 
 /// 绘境画布：中间是与候选窗同一套绘制画出的候选框，点哪个元素就选中哪个，挂件和场景部件可以直接拖。
-/// 同一处再点一次选中下面一层；点空白处选中“候选窗”。灯光没有形状，选中场景或它的部件时显示标记。
+/// 同一处再点一次选中下面一层；点空白处或按 Esc 取消选中。灯光没有形状，选中场景或它的部件时显示标记。
 /// 鼠标滚轮和捏合缩放；拖动空白处或双指滑动平移
 struct StudioCanvas: NSViewRepresentable {
     let store: SettingsStore
@@ -309,7 +309,7 @@ final class StudioCanvasView: NSView {
         var out = CanvasHit.at(shown, q, slop: 3 / viewport.zoom, lights: lightsVisible)
         // 点到部件时，再往下一层是整个场景；候选框以外的投影也算场景
         if out.contains(where: { $0.part != nil }) || (out.isEmpty && exact && studio.sceneActive && surface.scenePainted(at: q)) { out.append(.scene) }
-        return out.isEmpty ? [.overall] : out
+        return out.isEmpty ? [.nothing] : out
     }
 
     private func canDrag(_ t: CanvasTarget) -> Bool {
@@ -431,7 +431,7 @@ final class StudioCanvasView: NSView {
 
     fileprivate func setHover(_ p: CGPoint?) {
         let next = p.map { hits(at: $0, exact: false)[0] }
-        (next == nil || next == .overall ? NSCursor.arrow : next.map(canDrag) == true ? .openHand : .pointingHand).set()
+        (next == nil || next == .nothing ? NSCursor.arrow : next.map(canDrag) == true ? .openHand : .pointingHand).set()
         let state = next.flatMap { t in p.flatMap { CanvasHit.state(shown, toCanvas($0), of: t, slop: 3 / viewport.zoom) } }
         guard next != hover?.target || state != hover?.state else { return }
         hover = next.map { ($0, state) }
@@ -515,6 +515,7 @@ final class StudioCanvasView: NSView {
 
         override func keyDown(with e: NSEvent) {
             if e.keyCode == 51 || e.keyCode == 117, owner?.delete() == true { return }
+            if e.keyCode == 53, let owner, owner.studio.selected != .nothing { return owner.studio.select(.nothing) }   // Esc
             super.keyDown(with: e)
         }
 

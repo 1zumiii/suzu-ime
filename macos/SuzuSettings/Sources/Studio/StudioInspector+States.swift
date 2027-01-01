@@ -28,7 +28,7 @@ extension AppearanceForm {
             }
             advanced(in: id) { poseDetails(path, kind) }
         }
-        Button("在底部工作区编辑状态机") {
+        Button("在底部面板编辑状态机") {
             UserDefaults.standard.set(StudioPanel.Tab.states.rawValue, forKey: "studio.tab")
             UserDefaults.standard.set(true, forKey: "studio.drawerOpen")
         }

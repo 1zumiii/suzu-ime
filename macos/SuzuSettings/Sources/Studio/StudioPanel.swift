@@ -8,7 +8,7 @@ struct StudioPanel: View {
             switch self {
             case .states: "状态机"
             case .motion: "动画总览"
-            case .library: "资产库"
+            case .library: "主题库"
             }
         }
         var symbol: String {
@@ -81,7 +81,7 @@ struct StudioPanel: View {
                     HStack(spacing: 4) {
                         Image(systemName: isOpen ? "chevron.down" : "chevron.up")
                             .font(.system(size: 9.5, weight: .semibold))
-                        Text(isOpen ? "收起底部工作区" : "展开底部工作区")
+                        Text(isOpen ? "收起面板" : "展开面板")
                             .font(.system(size: 11))
                     }
                     .foregroundStyle(.secondary)
@@ -243,7 +243,7 @@ private struct MotionView: View {
         let tracks = studio.tracks, moves = studio.sceneMoves
         if tracks.isEmpty, !moves {
             ContentUnavailableView {
-                Label("当前外观无动画", systemImage: "play.circle")
+                Label("当前外观没有动画", systemImage: "play.circle")
             } description: {
                 Text("可切换到带动画的主题，或添加光环、3D 模型。")
             }

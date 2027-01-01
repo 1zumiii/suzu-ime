@@ -151,7 +151,7 @@ struct StudioTopBar: View {
                     HStack(spacing: 4) {
                         Image(systemName: studio.playing ? "pause.fill" : "play.fill")
                             .font(.system(size: 10))
-                        Text(studio.playing ? "实时" : "暂停")
+                        Text(studio.playing ? "播放中" : "已暂停")
                             .font(.system(size: 11.5, weight: .medium))
                     }
                     .padding(.horizontal, 8)
@@ -183,19 +183,19 @@ struct StudioTopBar: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("动画播放倍速")
+                .help("播放速度")
 
                 Divider().frame(height: 14).padding(.horizontal, 2)
             }
 
-            Text("试看")
+            Text("预览")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
             if studio.sceneActive {
                 trigger("弹出", help: "播放一次弹出动画") { studio.playAction?(0) }
                 trigger("打字", help: "播放一次打字动画") { studio.playAction?(3) }
             }
-            trigger("换选", help: "高亮换到下一个候选，播放一次切换动画") {
+            trigger("切换", help: "高亮换到下一个候选，播放一次切换动画") {
                 studio.previewNextCandidate()
                 studio.playAction?(1)
             }

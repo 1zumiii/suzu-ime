@@ -83,7 +83,7 @@ struct TextNodeRows: View {
                 if !extra.isEmpty {
                     ForEach(extra, id: \.id) { effect($0) }
                 } else {
-                    form.emptyEffectHint(true, text: "尚未添加文字效果（如描边、外发光、投影等）。")
+                    form.emptyEffectHint(true, text: "还没有文字效果，可添加描边、外发光、投影等。")
                 }
                 AddEffectButton(studio: studio, title: "添加文字效果", tab: .secondary)
             }
@@ -296,7 +296,7 @@ extension AppearanceForm {
             StudioCard(studio: studio, title: String(localized: "布局与切换"), icon: .layout) {
                 valueRow(String(localized: "行高"), \.itemHeight, range: 18...38)
                 valueRow(String(localized: "候选间距"), \.itemSpacing, range: 0...12)
-                valueRow(String(localized: "条目水平内边距"), \.itemPaddingX, range: 4...24)
+                valueRow(String(localized: "候选左右内边距"), \.itemPaddingX, range: 4...24)
                 if studio.sceneActive, !studio.pours, studio.scene != nil { transitionStyle.disabled(!studio.editable) }
                 advanced(changed([\.itemPaddingLeft, \.itemPaddingRight])) {
                     Text("单独左右内边距").font(.caption).foregroundStyle(.secondary)
@@ -307,8 +307,8 @@ extension AppearanceForm {
             }
         } else {
             addOnSection { transitionEffect($0) }
-            emptyEffectHint(!studio.addOns.contains(where: studio.hasAddOn), text: "尚未添加切换动效（强调效果、震颤）。")
-            AddEffectButton(studio: studio, title: "添加切换动效", tab: .secondary)
+            emptyEffectHint(!studio.addOns.contains(where: studio.hasAddOn), text: "还没有切换动画，可添加强调效果或震颤。")
+            AddEffectButton(studio: studio, title: "添加切换动画", tab: .secondary)
         }
     }
 

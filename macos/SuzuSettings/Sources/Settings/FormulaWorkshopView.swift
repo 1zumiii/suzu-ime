@@ -184,7 +184,7 @@ struct WorkshopRule: Identifiable, Equatable {
             }
             let chars = Array(src).map(String.init)
             if chars.count != 2 {
-                return (src, "—", nil, "二字词重组仅支持输入 2 个字的原词试看")
+                return (src, "—", nil, "二字词重组只支持 2 个字的原词")
             }
             var outSurface = ""
             for t in tokens {
@@ -212,7 +212,7 @@ struct WorkshopRule: Identifiable, Equatable {
             let chars = Array(src).map(String.init)
             let usesB = tokens.contains(where: { $0.kind == .var2 })
             if usesB && chars.count < 2 {
-                return (src, "—", nil, "当前公式含 B，请输入 2 个字的词试看")
+                return (src, "—", nil, "当前公式含 B，请输入 2 个字的词")
             }
             if chars.count > 2 {
                 return (src, "—", nil, "词集条目仅支持 1 至 2 个字")

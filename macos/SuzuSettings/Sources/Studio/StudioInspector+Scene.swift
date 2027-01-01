@@ -38,10 +38,10 @@ extension AppearanceForm {
             if studio.sceneActive {
                 Section {
                     advanced(SceneStudio.LayoutField.allCases.contains { studio.value($0) > 0 } ? String(localized: "已设置") : "") {
-                        note("布局下限：防止候选框缩小过度遮挡场景实体。")
+                        note("限制候选框的最小尺寸，避免缩得太小时与场景部件重叠。")
                         layoutRow(String(localized: "最小行高"), .itemHeight, 0...80)
                         layoutRow(String(localized: "最小候选间距"), .itemGap, 0...40)
-                        layoutRow(String(localized: "最小条目内边距"), .itemPadding, 0...40)
+                        layoutRow(String(localized: "最小候选内边距"), .itemPadding, 0...40)
                         layoutRow(String(localized: "横排最小行距"), .rowGap, 0...60)
                         layoutRow(String(localized: "竖排最小行距"), .columnGap, 0...60)
                         layoutRow(String(localized: "翻页箭头向外偏移"), .pagerShift, 0...40)
@@ -56,7 +56,7 @@ extension AppearanceForm {
             }
         } else if studio.sceneActive {
             addOnSection { surroundings($0) }
-            emptyEffectHint(!studio.addOns.contains(where: studio.hasAddOn), text: "尚未启用后期效果（泛光、接触阴影、环境反射、像素化、高动态范围）。")
+            emptyEffectHint(!studio.addOns.contains(where: studio.hasAddOn), text: "还没有后期效果，可添加泛光、接触阴影、环境反射、像素化或高动态范围。")
             AddEffectButton(studio: studio, title: "添加后期效果", tab: .secondary)
         }
     }
@@ -106,7 +106,7 @@ extension AppearanceForm {
                     advanced { partDetails(p.kind) }
                 }
                 addOnSection(filter: { !SceneStudio.isMotionAddOn($0.id) }) { partEffect($0, p.kind) }
-                AddEffectButton(studio: studio, title: "添加渲染或光影组件", tab: .primary)
+                AddEffectButton(studio: studio, title: "添加光影效果", tab: .primary)
             } else {
                 let hasMotion = studio.addOns.contains { studio.hasAddOn($0) && SceneStudio.isMotionAddOn($0.id) }
                 addOnSection(
@@ -120,8 +120,8 @@ extension AppearanceForm {
                         }
                     }
                 ) { partEffect($0, p.kind) }
-                emptyEffectHint(!hasMotion, text: "尚未添加动态组件（旋转、摆动、触发动作或状态机）。")
-                AddEffectButton(studio: studio, title: "添加动态或触发组件", tab: .secondary)
+                emptyEffectHint(!hasMotion, text: "还没有动画，可添加旋转、摆动、触发动画或状态机。")
+                AddEffectButton(studio: studio, title: "添加动画", tab: .secondary)
             }
         }
     }
@@ -184,14 +184,14 @@ extension AppearanceForm {
     private func partDetails(_ kind: ScenePartKind) -> some View {
         if !studio.linkedParts.isEmpty {
             Toggle(isOn: Binding(get: { studio.linked }, set: { studio.linked = $0 })) {
-                Text("联动重合图层")
+                Text("重合的图层一起调整")
                 Text(studio.linkSummary)
             }
         }
         if kind == .model {
             Toggle(isOn: Binding(get: { studio.partLit }, set: { studio.partLit = $0 })) {
                 Text("光照响应")
-                Text("控制当前元素是否受场景光源影响。")
+                Text("关闭后不受场景灯光影响。")
             }
             if !studio.clearPart { partRow(String(localized: "宝石质感"), .gem, 0...100, unit: "%") }     // 透光后明暗来自折射
             modelShape

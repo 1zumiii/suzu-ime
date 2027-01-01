@@ -82,8 +82,10 @@ struct SettingsRootView: View {
     @State private var didCheckGuide = false
     @State private var showSpotlight = false
     @State private var wipe: DotWipe?
+    @State private var brush: BrushSweep?
     @State private var toastClearance: CGFloat = 0
     @State private var wipeTask: Task<Void, Never>?
+    @State private var wipeChange: (() -> Void)?     // 盖满之后要做的事，还没做
     @StateObject private var onlineGallery = OnlineGallery()
 
     /// 布局自检画图用：停在指定页面，不联网，也不弹引导
@@ -109,8 +111,8 @@ struct SettingsRootView: View {
                 AppearanceView(
                     store: store,
                     gallery: gallery,
-                    onExit: { selection = previousSection },
-                    onOpenGallery: { selection = .gallery },
+                    onExit: { go(to: previousSection) },
+                    onOpenGallery: { go(to: .gallery) },
                     onSaveTheme: { showSaveToGallery = true }
                 )
                 .ignoresSafeArea(.container, edges: .top)   // 顶栏和红绿灯同一行
@@ -264,6 +266,9 @@ struct SettingsRootView: View {
                 .accessibilityHidden(true)
             }
         }
+        .overlay {
+            if let brush { WindowBrush(sweep: brush).allowsHitTesting(false).accessibilityHidden(true) }
+        }
         .tint(SyzygyTheme.accent)
         .onChange(of: selection) { old, next in
             if let old, old != .appearance, next == .appearance {
@@ -309,7 +314,7 @@ struct SettingsRootView: View {
                 showSpotlight = true
             }
         }
-        .onDisappear { finishThemeSwitch() }
+        .onDisappear { finishWipe() }
         .onReceive(NotificationCenter.default.publisher(for: SettingsAppDelegate.showGuide)) { _ in
             guard !showGuide else { return }
             showSpotlight = false
@@ -348,35 +353,59 @@ struct SettingsRootView: View {
     }
 
     private func triggerThemeSwitch(to mode: String) {
-        finishThemeSwitch()
+        finishWipe()
         settingsThemeMode = mode
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            SyzygyTheme.applyAppAppearance(mode: mode)
+        let dark = mode == "dark"
+        runWipe(cover: DotWipe.seconds, settle: 0.18, leave: DotWipe.seconds) {
+            wipe = DotWipe(dark: dark, revealing: $0)
+        } change: { SyzygyTheme.applyAppAppearance(mode: mode) }
+    }
+
+    /// 进出绘境时整页重建，要停顿一下，让刷子刷过去遮着换
+    private func go(to section: SettingsSection) {
+        guard section != selection, wipeChange == nil else { return }
+        guard section == .appearance || selection == .appearance else {
+            selection = section
             return
         }
+        finishWipe()
+        var sweep = BrushSweep(dark: isEffectiveDark, back: section != .appearance)
+        runWipe(cover: sweep.covering, settle: 0.1, leave: sweep.leaving) {
+            sweep.leaves = $0
+            brush = sweep
+        } change: { selection = section }
+    }
 
-        wipe = DotWipe(dark: mode == "dark")
+    /// 先盖满窗口，做完 change 再散开。show 的参数是要不要散开
+    private func runWipe(cover: Double, settle: Double, leave: Double, show: @escaping (Bool) -> Void, change: @escaping () -> Void) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return change() }
+        wipeChange = change
+        show(false)
         wipeTask = Task { @MainActor in
             do {
-                try await Task.sleep(for: DotWipe.sweep)
-                SyzygyTheme.applyAppAppearance(mode: mode)
-                try await Task.sleep(for: .milliseconds(180))
-                wipe = DotWipe(dark: mode == "dark", revealing: true)
-                try await Task.sleep(for: DotWipe.sweep)
-                wipe = nil
+                try await Task.sleep(for: .seconds(cover + 0.03))
+                wipeChange = nil
+                change()
+                try await Task.sleep(for: .milliseconds(20))    // 新页面在这中间搭好，搭得慢就多等
+                try await Task.sleep(for: .seconds(settle))
+                show(true)
+                try await Task.sleep(for: .seconds(leave + 0.03))
+                (wipe, brush) = (nil, nil)
                 wipeTask = nil
             } catch {
-                // 新的切换或窗口关闭已接管外观。
+                // 新的切换或窗口关闭已接管
             }
         }
     }
 
-    private func finishThemeSwitch() {
+    private func finishWipe() {
         guard let wipeTask else { return }
         wipeTask.cancel()
         self.wipeTask = nil
-        wipe = nil
-        SyzygyTheme.applyAppAppearance(mode: settingsThemeMode)
+        (wipe, brush) = (nil, nil)
+        let change = wipeChange
+        wipeChange = nil
+        change?()
     }
 
     private func sidebarGroup(_ title: String, sections: [SettingsSection]) -> some View {
@@ -396,7 +425,7 @@ struct SettingsRootView: View {
         let isSelected = (selection ?? .appearance) == section
         let accent = SyzygyTheme.accent
         return Button {
-            selection = section
+            go(to: section)
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: section.symbol)
@@ -477,7 +506,7 @@ struct SettingsRootView: View {
                 }
             } else if section == .gallery {
                 Button {
-                    selection = .appearance
+                    go(to: .appearance)
                 } label: {
                     Label("打开方寸绘境", systemImage: "paintbrush")
                 }

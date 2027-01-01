@@ -80,7 +80,7 @@ extension AppearanceForm {
                 itemAxis("宽", .x, path + ["squash"], 0, [1, 1, 1], 0.05...3, step: 5, unit: "%"),
                 itemAxis("高", .y, path + ["squash"], 1, [1, 1, 1], 0.05...3, step: 5, unit: "%"),
             ] + (kind == .model ? [itemAxis("厚", .z, path + ["squash"], 2, [1, 1, 1], 0.05...3, step: 5, unit: "%")] : [])
-            VectorRow(title: String(localized: "轴向缩放"), axes: axes)
+            VectorRow(title: String(localized: "各方向缩放"), axes: axes)
         }
         if kind == .model {
             VectorRow(title: String(localized: "弯曲"), axes: [
@@ -123,7 +123,7 @@ extension AppearanceForm {
             if id != "on_appear" { flagRow(String(localized: "反向切换时镜像"), path + ["directional"], false) }
             advanced(in: id) {
                 propRow(String(localized: "延迟"), path + ["delay"], 0, 0...2, step: 0.01, unit: "s")
-                if studio.anchor == "item" { propRow(String(localized: "交错延迟"), path + ["stagger"], 0, 0...0.5, step: 0.01, unit: "s") }
+                if studio.anchor == "item" { propRow(String(localized: "依次延迟"), path + ["stagger"], 0, 0...0.5, step: 0.01, unit: "s") }
                 poseDetails(path, kind)
             }
         case "states": stateRows(id, kind)

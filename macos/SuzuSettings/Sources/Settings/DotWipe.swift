@@ -74,7 +74,6 @@ struct BackdropOrigin: PreferenceKey {
 
 struct DotWipe {
     static let seconds = 0.43
-    static let sweep = Duration.seconds(seconds)
     static let step: CGFloat = 18
     static let offset: CGFloat = 10
     private static let levels = 14

@@ -40,7 +40,7 @@ struct StudioOutliner: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
-                TextField("筛选实体或图层…", text: $query)
+                TextField("搜索图层…", text: $query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 11.5))
                 if !query.isEmpty {
@@ -73,7 +73,7 @@ struct StudioOutliner: View {
                     if let sceneGroup {
                         let visibleSceneItems = cleanQuery.isEmpty ? sceneGroup.items : sceneGroup.items.filter { !$0.isDivider && matches($0) }
                         if !visibleSceneItems.isEmpty || cleanQuery.isEmpty {
-                            sectionHeader(String(localized: "场景实体"), trailing: String(localized: "Z 序"))
+                            sectionHeader(String(localized: "场景部件"), trailing: String(localized: "前后顺序"))
                             if visibleSceneItems.isEmpty {
                                 Text("点击右上角「+ 添加」加入灯光、光环、贴图或 3D 模型。")
                                     .font(.caption)
@@ -108,7 +108,7 @@ struct StudioOutliner: View {
                     // 3. 候选框实体（可折叠树）
                     let anyUIMatch = uiGroups.contains { matches($0.head) || $0.items.contains(where: matches) }
                     if anyUIMatch {
-                        sectionHeader(String(localized: "候选框实体"), trailing: nil)
+                        sectionHeader(String(localized: "候选框元素"), trailing: nil)
                         ForEach(uiGroups) { group in
                             let headMatch = matches(group.head)
                             let kids = cleanQuery.isEmpty ? group.items : group.items.filter(matches)
@@ -120,7 +120,7 @@ struct StudioOutliner: View {
                                 .id(group.head.target)
                                 if isExpanded {
                                     ForEach(kids) { kid in
-                                        rowView(kid, indent: 18, badge: uiBadge(kid.target), tint: nil)
+                                        rowView(kid, indent: 34, badge: uiBadge(kid.target), tint: nil)
                                             .id(kid.target)
                                     }
                                 }
@@ -144,13 +144,13 @@ struct StudioOutliner: View {
 
             Divider().opacity(0.6)
             HStack {
-                Text(studio.sceneActive ? "拖动实体越过分界线改前后" : "普通模式 · 添加实体自动建场景")
+                Text(studio.sceneActive ? "上下拖动可调整前后" : "添加部件后自动创建场景")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if entityCount > 0 {
-                    Text("\(entityCount) 实体")
+                    Text("\(entityCount) 个部件")
                         .font(.system(size: 10.5).monospacedDigit())
                         .foregroundStyle(.tertiary)
                 }
@@ -185,13 +185,13 @@ struct StudioOutliner: View {
     private func zPlaneDivider(_ name: String) -> some View {
         HStack(spacing: 6) {
             Rectangle().fill(SyzygyTheme.accent.opacity(0.4)).frame(height: 1)
-            Text("\(name)平面 · Z = 0")
+            Text("\(name)")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(SyzygyTheme.accent.opacity(0.85))
                 .fixedSize()
             Rectangle().fill(SyzygyTheme.accent.opacity(0.4)).frame(height: 1)
         }
-        .help("列表上方的实体显示在候选框前方，下方的实体显示在候选框后方。")
+        .help("这条线上面的显示在候选框前面，下面的显示在候选框后面。")
     }
 
     private func groupHeadRow(_ item: StructureItem, expanded: Bool, hasKids: Bool, toggle: @escaping () -> Void) -> some View {
@@ -327,7 +327,6 @@ struct StudioOutliner: View {
 
     private func uiBadge(_ target: CanvasTarget) -> String? {
         switch target {
-        case .card, .highlight, .text, .highlightText: return String(localized: "双态")
         case .base, .frame:
             switch studio.borderInUse {
             case .line: return String(localized: "线条")
@@ -383,7 +382,7 @@ struct StudioAddEntityMenu: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .disabled(store.skinBusy || store.themeBusy)
-        .help("向场景添加新实体或装饰")
+        .help("添加部件或装饰")
     }
 
     private func decorate(_ target: CanvasTarget, _ use: @escaping (URL) -> Void) {

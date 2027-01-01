@@ -745,7 +745,7 @@ final class SceneStudio {
     private func canAdd(_ kind: ScenePartKind) -> Bool {
         if startable { return true }   // 从当前的候选框起一份空白场景
         guard editable, let scene else {
-            if canChange { store.notice(String(localized: "无法打开当前场景。请在资源库中切换主题后再添加图层。"), .error) }
+            if canChange { store.notice(String(localized: "无法打开当前场景。请在主题库中切换主题后再添加部件。"), .error) }
             return false
         }
         if scene.parts.filter({ $0.kind == kind }).count < kind.limit { return true }

@@ -67,7 +67,7 @@ struct AppearanceView: View {
                     StudioStage(store: store, studio: studio, canvas: canvas)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     if drawerOpen {
-                        SplitHandle(vertical: false, label: "调整底部工作区高度") { delta, ended in
+                        SplitHandle(vertical: false, label: "调整底部面板高度") { delta, ended in
                             let start = dragStart ?? dHeight
                             dragStart = ended ? nil : start
                             drawerHeight = (start - delta).clamped(to: Self.drawerRange)
