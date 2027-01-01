@@ -176,7 +176,7 @@ struct SettingsRootView: View {
                                         triggerThemeSwitch(to: next)
                                     } label: {
                                         Image(systemName: isEffectiveDark ? "sun.max.fill" : "moon.stars.fill")
-                                            .font(.system(size: 13.5, weight: .medium))
+                                            .font(.system(size: 14.5, weight: .medium))
                                             .foregroundStyle(
                                                 isEffectiveDark
                                                     ? Color(red: 0.98, green: 0.72, blue: 0.18)
@@ -196,7 +196,7 @@ struct SettingsRootView: View {
                         }
                     }
                     .background { StudioLook.bar.ignoresSafeArea() }
-                    .navigationSplitViewColumnWidth(min: 165, ideal: 184, max: 224)
+                    .navigationSplitViewColumnWidth(min: 176, ideal: 196, max: 236)
                 } detail: {
                     let section = selection ?? .gallery
                     VStack(spacing: 0) {
@@ -249,6 +249,7 @@ struct SettingsRootView: View {
                         }
                     }
                     .saveThemeSheet($showSaveToGallery, gallery, store)
+                    .font(.pageBody)
                 }
             }
         }
@@ -331,6 +332,7 @@ struct SettingsRootView: View {
                 selection = spotlight.section
                 showSpotlight = false
             }
+            .font(.pageBody)
         }
         .sheet(isPresented: $showGuide, onDismiss: {
             didDismissSetupGuide = true
@@ -341,6 +343,7 @@ struct SettingsRootView: View {
                 selection = .models
                 showGuide = false
             }
+            .font(.pageBody)
         }
     }
 
@@ -379,7 +382,7 @@ struct SettingsRootView: View {
     private func sidebarGroup(_ title: String, sections: [SettingsSection]) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.caption.weight(.semibold))
+                .font(.pageCaption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 3)
@@ -397,11 +400,11 @@ struct SettingsRootView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: section.symbol)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: 14.5, weight: .medium))
                     .foregroundStyle(isSelected ? AnyShapeStyle(accent) : AnyShapeStyle(.secondary))
                     .frame(width: 18, alignment: .center)
                 Text(section.title)
-                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .font(.system(size: 14, weight: isSelected ? .medium : .regular))
                     .foregroundStyle(.primary)
                 Spacer(minLength: 4)
                 if let hint = updateHint(section) {
@@ -443,15 +446,15 @@ struct SettingsRootView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(section.title)
-                        .font(.title2.weight(.semibold))
+                        .font(.pageTitle2.weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
                     if section == .personalWords {
-                        Text(verbatim: "Mneme").font(.title3).foregroundStyle(.secondary)
+                        Text(verbatim: "Mneme").font(.pageTitle3).foregroundStyle(.secondary)
                     }
                 }
                 if !section.subtitle.isEmpty {
                     Text(section.subtitle)
-                        .font(.subheadline)
+                        .font(.pageSubheadline)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -461,7 +464,7 @@ struct SettingsRootView: View {
             } else if section == .models {
                 HStack(spacing: 8) {
                     Text("启用 AI 排序")
-                        .font(.system(size: 13))
+                        .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                     Toggle("", isOn: Binding(
                         get: { pleroma.enabled || models.activeTitle != nil },
@@ -495,7 +498,7 @@ struct SettingsRootView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 26)
                         .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
@@ -510,7 +513,7 @@ struct SettingsRootView: View {
                 .accessibilityLabel("主题操作")
             }
         }
-        .padding(.horizontal, 24)
+        .settingsColumn()
         .padding(.vertical, section == .appearance ? 12 : 16)
     }
 

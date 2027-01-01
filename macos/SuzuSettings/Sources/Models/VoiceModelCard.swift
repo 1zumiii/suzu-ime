@@ -8,9 +8,9 @@ struct VoiceModelCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("千言万语").font(.body.weight(.medium))
+                    Text("千言万语").font(.pageBody.weight(.medium))
                     Text(detail)
-                        .font(.callout)
+                        .font(.pageCallout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -41,19 +41,19 @@ struct VoiceModelCard: View {
         case .ready:
             EmptyView()
         case .missing:
-            Button("下载（\(store.downloadSize)）") { store.download() }.controlSize(.small)
+            Button("下载（\(store.downloadSize)）") { store.download() }
         case .downloading(let done):
             HStack(spacing: 10) {
                 ProgressView(value: done).accessibilityLabel("正在下载语音模型")
                 Text(done.formatted(.percent.precision(.fractionLength(0))))
-                    .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                    .font(.pageCallout).monospacedDigit().foregroundStyle(.secondary)
             }
         case .failed(let reason):
             HStack(spacing: 10) {
                 Label("语音模型没下载成：\(reason)", systemImage: "exclamationmark.triangle")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.pageCallout).foregroundStyle(.secondary)
                 Spacer(minLength: 12)
-                Button("重试") { store.download() }.controlSize(.small)
+                Button("重试") { store.download() }
             }
         }
     }
@@ -67,8 +67,8 @@ struct VoiceManagerRow: View {
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("千言万语").font(.body.weight(.medium))
-                Text("语音识别与断句").font(.callout).foregroundStyle(.secondary)
+                Text("千言万语").font(.pageBody.weight(.medium))
+                Text("语音识别与断句").font(.pageCallout).foregroundStyle(.secondary)
             }
             Spacer(minLength: 12)
             if store.enabled {

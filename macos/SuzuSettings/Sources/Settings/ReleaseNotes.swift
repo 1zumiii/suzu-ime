@@ -237,7 +237,7 @@ struct ReleaseNotesView: View {
         switch block {
         case .heading(let level, let text):
             Text(ReleaseNotes.inline(text))
-                .font(level <= 1 ? .title2.weight(.semibold) : level == 2 ? .title3.weight(.semibold) : .headline)
+                .font(level <= 1 ? .pageTitle2.weight(.semibold) : level == 2 ? .pageTitle3.weight(.semibold) : .pageHeadline)
                 .padding(.top, 6)
         case .paragraph(let text):
             Text(ReleaseNotes.inline(text))
@@ -271,7 +271,7 @@ struct ReleaseNotesView: View {
                     .frame(width: 3)
                 VStack(alignment: .leading, spacing: 6) {
                     Label(kind.title, systemImage: kind.symbol)
-                        .font(.callout.weight(.semibold))
+                        .font(.pageCallout.weight(.semibold))
                         .foregroundStyle(kind.tint)
                     ReleaseNotesView(blocks: inner)
                 }
@@ -282,7 +282,7 @@ struct ReleaseNotesView: View {
             .fixedSize(horizontal: false, vertical: true)
         case .code(let text):
             Text(text)
-                .font(.callout.monospaced())
+                .font(.pageCallout.monospaced())
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
@@ -346,9 +346,9 @@ struct UpdateSheet: View {
                 .frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Suzu \(release.version.description) 可用")
-                    .font(.title2.weight(.semibold))
+                    .font(.pageTitle2.weight(.semibold))
                 Text(subtitle)
-                    .font(.callout)
+                    .font(.pageCallout)
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -383,13 +383,13 @@ struct UpdateSheet: View {
                     Text(total > 0
                          ? "\(Self.byteFormatter.string(fromByteCount: received)) / \(Self.byteFormatter.string(fromByteCount: total))"
                          : Self.byteFormatter.string(fromByteCount: received))
-                        .font(.caption.monospacedDigit())
+                        .font(.pageCaption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
                 if total > 0 { ProgressView(value: Double(received), total: Double(total)) } else { ProgressView() }
             case .readyToInstall:
                 Text("已打开安装器，请按提示完成更新。")
-                    .font(.callout)
+                    .font(.pageCallout)
                     .foregroundStyle(.secondary)
             case .failed(let message):
                 Text(message).foregroundStyle(.orange)
@@ -397,13 +397,13 @@ struct UpdateSheet: View {
                 EmptyView()
             }
             if let note = store.updatePreviewNote {
-                Text(note).font(.caption).foregroundStyle(.secondary)
+                Text(note).font(.pageCaption).foregroundStyle(.secondary)
             }
             HStack(spacing: 10) {
                 Link(destination: release.htmlURL) {
                     Label("在 GitHub 查看完整更新说明", systemImage: "arrow.up.right.square")
                 }
-                .font(.callout)
+                .font(.pageCallout)
                 Spacer()
                 switch store.updatePhase {
                 case .downloading:

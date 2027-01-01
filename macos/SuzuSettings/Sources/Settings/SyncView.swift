@@ -274,7 +274,7 @@ struct SyncView: View {
                     Toggle(isOn: Binding(get: { store.nearbyOn }, set: { store.setNearby($0) })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("发现附近的设备")
-                            Text("通过蓝牙连接，不需要网络。关闭后本机不会被发现").font(.caption).foregroundStyle(.secondary)
+                            Text("通过蓝牙连接，不需要网络。关闭后本机不会被发现").font(.pageCaption).foregroundStyle(.secondary)
                         }
                     }
                     if store.nearbyOn {
@@ -371,7 +371,7 @@ struct SyncView: View {
                         Text(p.name.isEmpty ? p.id : p.name)
                         roleBadge(host: p.host)
                     }
-                    Text(status(p)).font(.caption).foregroundStyle(.secondary)
+                    Text(status(p)).font(.pageCaption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if store.busy.contains(p.id) {
@@ -394,7 +394,7 @@ struct SyncView: View {
                     Toggle(isOn: Binding(get: { p.cold }, set: { store.setCold(p, $0) })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("同步小黑屋")
-                            Text("包括删词、隐藏与置顶").font(.caption).foregroundStyle(.secondary)
+                            Text("包括删词、隐藏与置顶").font(.pageCaption).foregroundStyle(.secondary)
                         }
                     }
                     .padding(.vertical, 10)
@@ -409,7 +409,7 @@ struct SyncView: View {
                     Toggle(isOn: Binding(get: { p.mapping }, set: { store.setMapping(p, $0) })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("同步候选映射")
-                            Text("删除的映射也会同步").font(.caption).foregroundStyle(.secondary)
+                            Text("删除的映射也会同步").font(.pageCaption).foregroundStyle(.secondary)
                         }
                     }
                     .padding(.vertical, 10)
@@ -419,7 +419,7 @@ struct SyncView: View {
                         Toggle(isOn: Binding(get: { p.config }, set: { store.setConfig(p, $0) })) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("同步配置到对方")
-                                Text("本机是主机，本机的配置会整份覆盖 \(p.name)").font(.caption).foregroundStyle(.secondary)
+                                Text("本机是主机，本机的配置会整份覆盖 \(p.name)").font(.pageCaption).foregroundStyle(.secondary)
                             }
                         }
                         .padding(.vertical, 10)
@@ -435,7 +435,7 @@ struct SyncView: View {
                     Text("同步选项")
                     Spacer()
                     Text(peerOptionsSummary(p))
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(.secondary)
                 }
                 .contentShape(Rectangle())
@@ -485,7 +485,7 @@ struct SyncView: View {
 
     private func roleBadge(host: Bool) -> some View {
         Text(host ? "主机" : "连接方")
-            .font(.caption.weight(.medium))
+            .font(.pageCaption.weight(.medium))
             .foregroundStyle(host ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             .padding(.horizontal, 8)
             .padding(.vertical, 2)

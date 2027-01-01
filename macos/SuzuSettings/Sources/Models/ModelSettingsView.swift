@@ -39,7 +39,7 @@ struct ModelSettingsView: View {
                         // 平时不显示加载状态（在“高级与诊断”里看），加载失败才提示
                         if let error = pleroma.error ?? (pleroma.loadFailed ? pleroma.statusText : nil) {
                             Label(error, systemImage: "exclamationmark.triangle")
-                                .font(.caption)
+                                .font(.pageCaption)
                                 .foregroundStyle(Color(nsColor: .systemRed))
                         }
                     }
@@ -72,11 +72,11 @@ struct ModelSettingsView: View {
                 if store.grammarInstalled {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("语法模型")
-                            .font(.caption.weight(.medium))
+                            .font(.pageCaption.weight(.medium))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
                         GrammarModelRow(store: store)
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, 16)
                             .padding(.vertical, 10)
                             .settingsCard()
                     }
@@ -85,11 +85,11 @@ struct ModelSettingsView: View {
                 if VoiceStore.available {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("语音输入")
-                            .font(.caption.weight(.medium))
+                            .font(.pageCaption.weight(.medium))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
                         VoiceModelCard(store: voice)
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, 16)
                             .padding(.vertical, 10)
                             .settingsCard()
                     }
@@ -98,7 +98,7 @@ struct ModelSettingsView: View {
                 // 底部存储入口
                 VStack(alignment: .leading, spacing: 8) {
                     Text("存储")
-                        .font(.caption.weight(.medium))
+                        .font(.pageCaption.weight(.medium))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
                     Button {
@@ -106,26 +106,26 @@ struct ModelSettingsView: View {
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "list.bullet.rectangle")
-                                .font(.system(size: 13))
+                                .font(.system(size: 14))
                                 .foregroundStyle(HenosisPalette.purple)
                                 .frame(width: 24, height: 24)
                                 .background(HenosisPalette.purple.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
                             Text("管理已下载的模型")
-                                .font(.system(size: 13))
+                                .font(.system(size: 14))
                                 .foregroundStyle(.primary)
                             if !installedSummary.isEmpty {
                                 Text("· \(installedSummary)")
-                                    .font(.caption)
+                                    .font(.pageCaption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
                             Spacer()
                             Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
+                                .font(.pageCaption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 13)
                         .settingsCard()
                         .contentShape(RoundedRectangle(cornerRadius: 12))
                     }
@@ -291,9 +291,9 @@ private struct SingleLibraryRow: View {
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(model.title).font(.body.weight(.medium))
+                Text(model.title).font(.pageBody.weight(.medium))
                 Text(model.note.isEmpty ? String(localized: "已下载") : "\(model.note) · \(String(localized: "已下载"))")
-                    .font(.callout)
+                    .font(.pageCallout)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 12)
@@ -328,7 +328,7 @@ struct ModelManagerSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("模型管理")
-                    .font(.title2.weight(.semibold))
+                    .font(.pageTitle2.weight(.semibold))
                     .foregroundStyle(.primary)
             }
             .padding([.horizontal, .top], 24)
@@ -471,7 +471,7 @@ struct ModelSummaryRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(.tint)
                 .frame(width: 28, height: 28)
                 .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
@@ -509,10 +509,10 @@ struct ModelRowLayout<Trailing: View>: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(title).font(.body.weight(.medium))
+                        Text(title).font(.pageBody.weight(.medium))
                         if let badge {
                             Text(badge)
-                                .font(.caption.weight(.medium))
+                                .font(.pageCaption.weight(.medium))
                                 .foregroundStyle(.tint)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1)
@@ -520,7 +520,7 @@ struct ModelRowLayout<Trailing: View>: View {
                         }
                     }
                     Text(detail)
-                        .font(.callout)
+                        .font(.pageCallout)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
@@ -625,17 +625,16 @@ struct ModelProgressView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(title).font(.callout)
+                Text(title).font(.pageCallout)
                 Spacer()
                 if store.isDownloading && !store.cancelling {
                     Text(store.progress.formatted(.percent.precision(.fractionLength(0))))
-                        .font(.callout)
+                        .font(.pageCallout)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
                 if store.canCancel {
                     Button(stopsDownload ? "停止" : "取消") { store.cancel() }
-                        .controlSize(.small)
                 }
             }
             if store.isDownloading && !store.cancelling {

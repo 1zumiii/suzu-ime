@@ -31,7 +31,7 @@ struct OfflineSetupSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.title2.weight(.semibold)).padding([.horizontal, .top], 24)
+            Text(title).font(.pageTitle2.weight(.semibold)).padding([.horizontal, .top], 24)
             Form {
                 if mode == .join {
                     Section {
@@ -53,7 +53,7 @@ struct OfflineSetupSheet: View {
             .disabled(working)
             if mode != .edit {
                 Text("本机已有的词频、最近用词、小黑屋和候选映射会加密上传，并与其他设备合并，包括从蓝牙收到的内容。")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 24)
@@ -100,7 +100,7 @@ struct OfflineSetupSheet: View {
                 Text(note).foregroundStyle(.secondary)
             }
         }
-        .font(.callout)
+        .font(.pageCallout)
         .lineLimit(2)
         .minimumScaleFactor(0.85)
         .frame(height: 34)
@@ -125,7 +125,7 @@ struct OfflineSetupSheet: View {
                 Toggle(isOn: $draft.allowsHTTP) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("允许不加密的连接")
-                        Text("同一网络里的人可能看到 WebDAV 密码，词库内容仍是加密的").font(.caption).foregroundStyle(.secondary)
+                        Text("同一网络里的人可能看到 WebDAV 密码，词库内容仍是加密的").font(.pageCaption).foregroundStyle(.secondary)
                     }
                 }
             }

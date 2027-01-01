@@ -11,10 +11,10 @@ struct InferenceDepthBar: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("推理模式")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.primary)
                 Text("根据输入需求选择不同的模型协作方式。")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 12)
@@ -22,7 +22,7 @@ struct InferenceDepthBar: View {
                 showsGuide.toggle()
             } label: {
                 Image(systemName: "questionmark")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 28, height: 28)
                     .background(Circle().fill(Color.primary.opacity(0.07)))
@@ -89,7 +89,7 @@ struct InferenceModeSwitch: View {
             HStack(spacing: 5) {
                 TierGlyph(tier: target, color: fg, size: 14)
                 Text(title)
-                    .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                    .font(.system(size: 13.5, weight: selected ? .semibold : .regular))
             }
             .foregroundStyle(fg)
             .padding(.horizontal, 12)
@@ -167,7 +167,7 @@ struct InferenceModeGuide: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("如何选择模式？")
-                .font(.title3.weight(.semibold))
+                .font(.pageTitle3.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             HStack(alignment: .top, spacing: 16) {
                 // M1 Pro 实测，100 ms 一键，8 个候选。原初按 PG200，汇流按实际打字时约四成按键会精排取平均。内存含映射的模型文件
@@ -178,7 +178,7 @@ struct InferenceModeGuide: View {
                 column(.henosis, String(localized: "汇流"), "Henosis", String(localized: "更注重语义连贯与前文记忆，适合连续输入。"), ms: 5, mb: 270)
             }
             Text("以 M1 Pro 为例，仅供参考。")
-                .font(.caption)
+                .font(.pageCaption)
                 .foregroundStyle(.tertiary)
         }
         .padding(20)
@@ -197,15 +197,15 @@ struct InferenceModeGuide: View {
         VStack(alignment: .leading, spacing: 6) {
             TierGlyph(tier: tier, color: color(tier), size: tier == .syzygy ? 34 : 26)
                 .frame(height: 34)
-            Text(name).font(.title2.weight(.bold))
-            Text(verbatim: latin).font(.callout).foregroundStyle(.secondary)
+            Text(name).font(.pageTitle2.weight(.bold))
+            Text(verbatim: latin).font(.pageCallout).foregroundStyle(.secondary)
             Text(detail)
-                .font(.callout)
+                .font(.pageCallout)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 40, alignment: .top)
             Text("延迟 \(ms) ms · 内存 \(mb) MB")
-                .font(.caption)
+                .font(.pageCaption)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }

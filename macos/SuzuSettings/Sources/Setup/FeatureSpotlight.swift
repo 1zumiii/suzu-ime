@@ -48,7 +48,7 @@ struct FeatureSpotlightView: View {
                 spotlight.hero
                 VStack(alignment: .leading, spacing: 6) {
                     Text("新功能")
-                        .font(.callout.weight(.semibold))
+                        .font(.pageCallout.weight(.semibold))
                         .foregroundStyle(SyzygyTheme.accent)
                     Text(spotlight.title)
                         .font(.system(size: 26, weight: .semibold))
@@ -60,7 +60,7 @@ struct FeatureSpotlightView: View {
             Divider()
             VStack(alignment: .leading, spacing: 16) {
                 Text(spotlight.message)
-                    .font(.body)
+                    .font(.pageBody)
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(spotlight.points) { point in
@@ -72,7 +72,7 @@ struct FeatureSpotlightView: View {
                             Text(point.text)
                                 .foregroundStyle(.secondary)
                         }
-                        .font(.callout)
+                        .font(.pageCallout)
                     }
                 }
                 HStack(spacing: 10) {
@@ -88,7 +88,7 @@ struct FeatureSpotlightView: View {
             }
             .padding(24)
         }
-        .frame(width: 500)
+        .frame(width: 530)
         .tint(SyzygyTheme.accent)
     }
 }

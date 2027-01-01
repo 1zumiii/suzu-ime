@@ -60,7 +60,7 @@ struct LearnedWordsView: View {
                 card { overview }
                 highlightsRow
                 if let error = settings.featureErrorText ?? store.error {
-                    Text(error).font(.caption).foregroundStyle(Color(nsColor: .systemRed))
+                    Text(error).font(.pageCaption).foregroundStyle(Color(nsColor: .systemRed))
                 }
             }
             .settingsColumn()
@@ -95,7 +95,7 @@ struct LearnedWordsView: View {
                     .monospacedDigit()
                     .foregroundStyle(.primary)
                 Text("已学习词汇")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
@@ -118,9 +118,9 @@ struct LearnedWordsView: View {
         Button { opening = Opening(range: .all) } label: {
             HStack(spacing: 5) {
                 Text("查看与管理词汇")
-                    .font(.callout.weight(.medium))
+                    .font(.pageCallout.weight(.medium))
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
@@ -205,10 +205,10 @@ struct LearnedWordsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 5) {
                     Image(systemName: icon)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.tint.opacity(0.85))
                     Text(title)
-                        .font(.caption.weight(.medium))
+                        .font(.pageCaption.weight(.medium))
                         .foregroundStyle(.secondary)
                 }
                 Text(value)
@@ -216,7 +216,7 @@ struct LearnedWordsView: View {
                     .monospacedDigit()
                     .foregroundStyle(.primary)
                 Text(detail)
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(.secondary.opacity(0.85))
                     .lineLimit(1)
             }
@@ -236,15 +236,15 @@ struct LearnedWordsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 5) {
                     Image(systemName: "sparkles")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.tint.opacity(0.85))
                     Text("单日峰值")
-                        .font(.caption.weight(.medium))
+                        .font(.pageCaption.weight(.medium))
                         .foregroundStyle(.secondary)
                     Spacer()
                     if openable {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(hoveringPeak ? .secondary : .tertiary)
                     }
                 }
@@ -253,7 +253,7 @@ struct LearnedWordsView: View {
                     .monospacedDigit()
                     .foregroundStyle(.primary)
                 Text(peak.map { LearnedDate.title($0.day) } ?? "暂无学习记录")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(.secondary.opacity(0.85))
                     .lineLimit(1)
             }
@@ -285,7 +285,7 @@ struct LearnedWordsView: View {
                 .monospacedDigit()
                 .foregroundStyle(.primary.opacity(0.9))
             Text(title)
-                .font(.caption)
+                .font(.pageCaption)
                 .foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
@@ -295,9 +295,9 @@ struct LearnedWordsView: View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(field.label)
-                    .font(.body.weight(.medium))
+                    .font(.pageBody.weight(.medium))
                 Text(field.helpText)
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(.secondary)   // 不固定高度：窗口按最窄时量最小高度，会折成一字一行，把整页撑出窗口
             }
             Spacer(minLength: 0)
@@ -309,7 +309,7 @@ struct LearnedWordsView: View {
             .toggleStyle(.switch)
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(.vertical, 15)
     }
 
     private func card(@ViewBuilder _ content: () -> some View) -> some View {

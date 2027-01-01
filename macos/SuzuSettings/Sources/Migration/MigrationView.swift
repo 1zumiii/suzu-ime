@@ -25,7 +25,7 @@ struct MigrationSections: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("用户词频")
                                 Text(userDBSubtitle)
-                                    .font(.caption)
+                                    .font(.pageCaption)
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -37,7 +37,7 @@ struct MigrationSections: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("个人习惯与自定义短语")
                                 Text(habitsSubtitle)
-                                    .font(.caption)
+                                    .font(.pageCaption)
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -49,7 +49,7 @@ struct MigrationSections: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("AI 模型")
                                 Text(modelSubtitle)
-                                    .font(.caption)
+                                    .font(.pageCaption)
                                     .foregroundStyle(.secondary)
                             }
                         }

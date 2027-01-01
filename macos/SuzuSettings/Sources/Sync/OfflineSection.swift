@@ -74,7 +74,7 @@ struct OfflineSection: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text("通过自己的网盘同步")
-                Text("设备不在一处时也能同步，内容加密后上传").font(.caption).foregroundStyle(.secondary)
+                Text("设备不在一处时也能同步，内容加密后上传").font(.pageCaption).foregroundStyle(.secondary)
             }
             Spacer()
             Button("加入…") { sheet = .join }.help("另一台设备已经开启时用")
@@ -87,10 +87,10 @@ struct OfflineSection: View {
     @ViewBuilder
     private func joined(_ s: OfflineState) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol(s)).foregroundStyle(color(s)).font(.title3).frame(width: 22)
+            Image(systemName: symbol(s)).foregroundStyle(color(s)).font(.pageTitle3).frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(store.working.map(progress) ?? (incomplete(s) ? String(localized: "需要重新填写设置") : OfflineText.title(s)))
-                Text(store.working != nil ? OfflineText.lastCheck(s) : incomplete(s) ? String(localized: "本机没有存 WebDAV 的地址或密码") : OfflineText.detail(s, auto: store.auto)).font(.caption).foregroundStyle(.secondary)
+                Text(store.working != nil ? OfflineText.lastCheck(s) : incomplete(s) ? String(localized: "本机没有存 WebDAV 的地址或密码") : OfflineText.detail(s, auto: store.auto)).font(.pageCaption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
@@ -112,7 +112,7 @@ struct OfflineSection: View {
             Toggle(isOn: Binding(get: { store.auto }, set: { store.setAuto($0) })) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("自动同步")
-                    Text("离开电脑时上传，回来时下载").font(.caption).foregroundStyle(.secondary)
+                    Text("离开电脑时上传，回来时下载").font(.pageCaption).foregroundStyle(.secondary)
                 }
             }
             DisclosureGroup(isExpanded: $showsParts) {
@@ -121,7 +121,7 @@ struct OfflineSection: View {
                         Toggle(part.title, isOn: Binding(get: { s.on.contains(part) }, set: { store.set(part, $0) }))
                     }
                     .disabled(store.working != nil)
-                    Text("关闭后，已经同步到其他设备的内容会保留").font(.caption).foregroundStyle(.secondary)
+                    Text("关闭后，已经同步到其他设备的内容会保留").font(.pageCaption).foregroundStyle(.secondary)
                 }
             } label: {
                 label(String(localized: "同步选项"), OfflinePart.allCases.filter(s.on.contains).map(\.title).joined(separator: "、"), $showsParts)
@@ -145,7 +145,7 @@ struct OfflineSection: View {
         HStack {
             Text(title)
             Spacer()
-            Text(summary.isEmpty ? String(localized: "未开启同步项") : summary).font(.caption).foregroundStyle(.secondary)
+            Text(summary.isEmpty ? String(localized: "未开启同步项") : summary).font(.pageCaption).foregroundStyle(.secondary)
         }
         .contentShape(Rectangle())
         .onTapGesture { withAnimation(.easeInOut(duration: 0.18)) { open.wrappedValue.toggle() } }
@@ -156,7 +156,7 @@ struct OfflineSection: View {
             Image(systemName: d.platform == "android" ? "iphone" : "laptopcomputer").foregroundStyle(.tint).frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(d.isSelf ? String(localized: "\(OfflineText.name(d))（本机）") : OfflineText.name(d))
-                Text(d.trouble.isEmpty ? OfflineText.uploaded(d) : OfflineText.trouble(d)).font(.caption).foregroundStyle(.secondary)
+                Text(d.trouble.isEmpty ? OfflineText.uploaded(d) : OfflineText.trouble(d)).font(.pageCaption).foregroundStyle(.secondary)
             }
             Spacer()
             if !d.isSelf {
@@ -285,11 +285,11 @@ struct OfflineCodeSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("同步码").font(.title2.weight(.semibold))
-            Text("请像密码一样保管，可以存进密码管理器").font(.callout).foregroundStyle(.secondary).padding(.top, 6)
+            Text("同步码").font(.pageTitle2.weight(.semibold))
+            Text("请像密码一样保管，可以存进密码管理器").font(.pageCallout).foregroundStyle(.secondary).padding(.top, 6)
             HStack {
                 Text(verbatim: code ?? Array(repeating: "•••••", count: 5).joined(separator: "-"))
-                    .font(.system(.title3, design: .monospaced))
+                    .font(.system(size: 16, design: .monospaced))
                     .privacySensitive()
                 Spacer()
                 Button(code == nil ? "显示" : "隐藏") {

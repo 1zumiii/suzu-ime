@@ -11,17 +11,17 @@ struct OnlineStatusLine: View {
         case .idle, .loading:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("正在读取在线画廊…").font(.caption).foregroundStyle(.secondary)
+                Text("正在读取在线画廊…").font(.pageCaption).foregroundStyle(.secondary)
             }
         case .failed(let message):
             HStack(spacing: 8) {
                 Label(String(localized: "无法连接在线画廊：\(message)"), systemImage: "icloud.slash")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(.orange)
                     .lineLimit(2)
                 Button("重试") { Task { await online.load() } }
                     .buttonStyle(.link)
-                    .font(.caption)
+                    .font(.pageCaption)
             }
         case .loaded:
             EmptyView()
@@ -69,7 +69,7 @@ private struct GallerySourcePopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("下载源").font(.headline)
+            Text("下载源").font(.pageHeadline)
             Picker("", selection: $useCustom) {
                 Text("官方源").tag(false)
                 Text("自定义").tag(true)
@@ -81,12 +81,12 @@ private struct GallerySourcePopover: View {
                     .studioInput()
                     .frame(width: 320)
                 Text("只有带官方签名的主题才显示官方标识。")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text(OnlineGallery.defaultCatalogURL.absoluteString)
-                    .font(.caption.monospaced())
+                    .font(.pageCaption.monospaced())
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -96,7 +96,6 @@ private struct GallerySourcePopover: View {
                 Spacer()
                 Button("应用") { online.setSource(useCustom ? customURL : nil) }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                     .disabled(useCustom && customURL == nil)
             }
         }
@@ -113,13 +112,13 @@ private struct GallerySourcePopover: View {
         switch online.phase {
         case .loaded:
             Label(String(localized: "已连接，\(online.themes.count) 个主题"), systemImage: "checkmark.circle")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.pageCaption).foregroundStyle(.secondary)
         case .loading:
             Label("正在连接…", systemImage: "arrow.triangle.2.circlepath")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.pageCaption).foregroundStyle(.secondary)
         case .failed(let message):
             Label(String(localized: "无法连接：\(message)"), systemImage: "exclamationmark.triangle")
-                .font(.caption).foregroundStyle(.orange)
+                .font(.pageCaption).foregroundStyle(.orange)
                 .fixedSize(horizontal: false, vertical: true)
         case .idle:
             EmptyView()
@@ -166,14 +165,14 @@ struct OnlineThemeCard: View {
 
             HStack(alignment: .center, spacing: 6) {
                 Text(theme.name)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.pageSubheadline.weight(.semibold))
                     .lineLimit(1)
                 HStack(spacing: 3) {
                     Image(systemName: official ? "checkmark.seal.fill" : "person.circle")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(official ? accent : Color.secondary)
                     Text(theme.author)
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(official ? Color.primary.opacity(0.82) : Color.secondary)
                         .lineLimit(1)
                 }
@@ -183,7 +182,7 @@ struct OnlineThemeCard: View {
                 .help(official ? "官方主题" : "未验证作者身份")
                 Spacer(minLength: 4)
                 Text("在线")
-                    .font(.caption2)
+                    .font(.pageCaption)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -195,7 +194,7 @@ struct OnlineThemeCard: View {
                 actionButton
                 Spacer(minLength: 0)
                 Text("v\(theme.version) · \(ByteCountFormatter.string(fromByteCount: Int64(theme.package.size), countStyle: .file))")
-                    .font(.caption2.monospacedDigit())
+                    .font(.pageCaption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             .frame(height: 24)   // 与本地卡片的按钮行（更多菜单 24 pt）等高
@@ -218,7 +217,7 @@ struct OnlineThemeCard: View {
         if downloading {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
-                Text("正在下载…").font(.caption).foregroundStyle(.secondary)
+                Text("正在下载…").font(.pageCaption).foregroundStyle(.secondary)
             }
         } else {
             switch status {
@@ -233,19 +232,17 @@ struct OnlineThemeCard: View {
                     .help("本地版本 \(from)")
                 Button("应用旧版") { onApply(localId) }
                     .buttonStyle(.bordered)
-                    .controlSize(.small)
                     .disabled(busy)
             case .installed(let localId):
                 Button("应用") { onApply(localId) }
                     .buttonStyle(.bordered)
-                    .controlSize(.small)
                     .disabled(busy)
                 Label("已下载", systemImage: "checkmark")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(.secondary)
             case .needsAppUpdate(let version):
                 Text("需要 Suzu \(version) 或更新版本")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(.secondary)
             }
         }
@@ -263,9 +260,9 @@ struct GalleryKindBadge: View {
         let isDark = colorScheme == .dark
         HStack(spacing: 3) {
             Image(systemName: kind == .scene ? "bolt.fill" : "sparkles")
-                .font(.system(size: 8.5, weight: .semibold))
+                .font(.system(size: 9.5, weight: .semibold))
             Text(kind == .scene ? "实时渲染" : "动态")
-                .font(.caption2)
+                .font(.pageCaption)
         }
         .foregroundStyle(isDark ? Color.white.opacity(0.78) : Color.primary.opacity(0.82))
         .padding(.horizontal, 6)

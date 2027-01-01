@@ -57,7 +57,7 @@ struct DictsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("小黑屋")
                         Text("找回用快捷键删除的词。")
-                            .font(.caption)
+                            .font(.pageCaption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -116,7 +116,6 @@ struct DictsView: View {
                 Label("导入词库…", systemImage: "plus")
             }
         }
-        .controlSize(.small)
         .disabled(store.busy || store.sharedDataDir == nil)
     }
 
@@ -166,7 +165,7 @@ private struct DictIcon: View {
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 14))
+            .font(.system(size: 15))
             .foregroundStyle(.secondary)
             .frame(width: 30, height: 30)
             .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
@@ -181,7 +180,7 @@ private struct RowText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-            Text(detail).font(.caption).foregroundStyle(.secondary)
+            Text(detail).font(.pageCaption).foregroundStyle(.secondary)
         }
     }
 }
@@ -314,7 +313,7 @@ private struct RenameSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("重命名词库").font(.headline)
+            Text("重命名词库").font(.pageHeadline)
             TextField("词库名称", text: $name)
                 .studioInput()
                 .onSubmit(apply)
@@ -346,7 +345,7 @@ private struct DictDetailsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(dict.name).font(.title3.weight(.semibold))
+            Text(dict.name).font(.pageTitle3.weight(.semibold))
                 .padding(.horizontal, 20)
                 .padding(.top, 18)
             Form {
@@ -380,7 +379,7 @@ private struct DictDetailsSheet: View {
             }
             .padding(16)
         }
-        .frame(width: 440, height: 420)
+        .frame(width: 470, height: 450)
     }
 }
 
@@ -399,8 +398,8 @@ private struct DictImportSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("导入词库").font(.title3.weight(.semibold))
-                Text(store.previewFileName).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text("导入词库").font(.pageTitle3.weight(.semibold))
+                Text(store.previewFileName).font(.pageCallout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             .padding(.horizontal, 20)
             .padding(.top, 18)
@@ -457,7 +456,7 @@ private struct DictImportSheet: View {
             }
             .padding(16)
         }
-        .frame(width: 500, height: counts.low_confidence > 0 ? 580 : 440)
+        .frame(width: 530, height: counts.low_confidence > 0 ? 620 : 470)
         .background(NoInitialFocus(trigger: preview.token))
         .onAppear { name = preview.name }
     }
@@ -465,7 +464,7 @@ private struct DictImportSheet: View {
     private func option(_ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-            Text(detail).font(.caption).foregroundStyle(.secondary)
+            Text(detail).font(.pageCaption).foregroundStyle(.secondary)
         }
         .padding(.vertical, 2)
     }
@@ -482,9 +481,9 @@ private struct ReadingReviewSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("校对读音").font(.title3.weight(.semibold))
+                    Text("校对读音").font(.pageTitle3.weight(.semibold))
                     Text("\(dict.name) · 待读音确认 \(store.reviewMatched.formatted()) 条")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.pageCallout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 TextField("搜索词或拼音", text: $query)
@@ -517,7 +516,7 @@ private struct ReadingReviewSheet: View {
             }
             Divider()
             HStack {
-                Text("音节用空格分隔，按回车确认。").font(.caption).foregroundStyle(.secondary)
+                Text("音节用空格分隔，按回车确认。").font(.pageCaption).foregroundStyle(.secondary)
                 Spacer()
                 Button("全部使用推断读音") { store.acceptAllPending(dict) }
                     .disabled(store.reviewMatched == 0)
@@ -527,7 +526,7 @@ private struct ReadingReviewSheet: View {
             }
             .padding(16)
         }
-        .frame(width: 560, height: 520)
+        .frame(width: 600, height: 540)
     }
 }
 
@@ -544,7 +543,7 @@ private struct ReadingRow: View {
                 .studioInput()
                 .onSubmit(apply)
             Text(DictStore.sourceLabel(entry.source))
-                .font(.caption)
+                .font(.pageCaption)
                 .foregroundStyle(.secondary)
                 .frame(width: 64, alignment: .trailing)
         }

@@ -197,7 +197,7 @@ struct ShortcutsView: View {
             if let notice = recorder.hintText ?? store.shortcutErrorText ?? store.featureErrorText {
                 Section {
                     Label(notice, systemImage: "exclamationmark.triangle")
-                        .font(.callout)
+                        .font(.pageCallout)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -265,20 +265,11 @@ private struct ShortcutRow: View {
     let item: ShortcutItem
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            LabeledContent(item.label) {
-                HStack(spacing: 4) {
-                    ForEach(item.keys, id: \.self) { KeyCap(text: $0) }
-                }
-            }
-            if !item.help.isEmpty {
-                Text(item.help)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        SettingsRow(title: item.label, help: item.help) {
+            HStack(spacing: 4) {
+                ForEach(item.keys, id: \.self) { KeyCap(text: $0) }
             }
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -301,7 +292,7 @@ private struct ToolRow: View {
                 }
                 if !field.help.isEmpty {
                     Text(field.help)
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -332,7 +323,7 @@ private struct ToolStatusPill: View {
                     .fill(isOn ? SyzygyTheme.accent : Color.secondary.opacity(0.45))
                     .frame(width: 6, height: 6)
                 Text(isOn ? String(localized: "已启用") : String(localized: "已关闭"))
-                    .font(.caption.weight(.medium))
+                    .font(.pageCaption.weight(.medium))
             }
             .foregroundStyle(isOn ? SyzygyTheme.accent : .secondary)
             .padding(.horizontal, 10)
@@ -372,58 +363,49 @@ private struct EditableShortcutRow: View {
     let onClear: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            LabeledContent(label) {
-                HStack(spacing: 6) {
-                    if isRecording {
-                        Button(action: onToggleRecord) {
-                            Text("按下快捷键…")
-                                .font(.system(.callout, design: .monospaced))
-                                .frame(minWidth: 88)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .help(String(localized: "按 Esc 取消"))
-                    } else {
-                        Button(action: onToggleRecord) {
-                            Text(currentRimeKey.isEmpty ? String(localized: "未设置") : RimeShortcutFormatter.displayString(for: currentRimeKey))
-                                .font(.system(.callout, design: .monospaced))
-                                .frame(minWidth: 52)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .help(String(localized: "点击修改快捷键"))
+        SettingsRow(title: label, help: help) {
+            HStack(spacing: 6) {
+                if isRecording {
+                    Button(action: onToggleRecord) {
+                        Text("按下快捷键…")
+                            .font(.system(size: 13, design: .monospaced))
+                            .frame(minWidth: 88)
                     }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .help(String(localized: "按 Esc 取消"))
+                } else {
+                    Button(action: onToggleRecord) {
+                        Text(currentRimeKey.isEmpty ? String(localized: "未设置") : RimeShortcutFormatter.displayString(for: currentRimeKey))
+                            .font(.system(size: 13, design: .monospaced))
+                            .frame(minWidth: 52)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(String(localized: "点击修改快捷键"))
+                }
 
-                    if let onClear {
-                        Button(action: onClear) {
-                            Image(systemName: "xmark")
-                                .font(.caption)
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .help(String(localized: "清空快捷键"))
+                if let onClear {
+                    Button(action: onClear) {
+                        Image(systemName: "xmark")
+                            .font(.pageCaption)
                     }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help(String(localized: "清空快捷键"))
+                }
 
-                    if currentRimeKey != defaultRimeKey, !defaultRimeKey.isEmpty {
-                        Button(action: onReset) {
-                            Image(systemName: "arrow.uturn.backward")
-                                .font(.caption)
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .help(String(localized: "恢复默认"))
+                if currentRimeKey != defaultRimeKey, !defaultRimeKey.isEmpty {
+                    Button(action: onReset) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.pageCaption)
                     }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help(String(localized: "恢复默认"))
                 }
             }
-            if !help.isEmpty {
-                Text(help)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -433,7 +415,7 @@ private struct KeyCap: View {
 
     var body: some View {
         Text(text)
-            .font(.system(.callout, design: .monospaced))
+            .font(.system(size: 13, design: .monospaced))
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
             .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))

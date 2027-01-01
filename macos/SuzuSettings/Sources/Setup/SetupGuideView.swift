@@ -114,7 +114,7 @@ struct SetupGuideView: View {
                     .padding(.vertical, 14)
             }
         }
-        .frame(width: 760, height: 520)
+        .frame(width: 800, height: 560)
         .tint(SyzygyTheme.accent)
         .onAppear {
             refreshInputSource()
@@ -150,7 +150,7 @@ struct SetupGuideView: View {
                 .frame(width: 52, height: 52)
                 .accessibilityHidden(true)
             Text("欢迎使用 Suzu")
-                .font(.title3.weight(.semibold))
+                .font(.pageTitle3.weight(.semibold))
                 .padding(.top, 12)
 
             VStack(alignment: .leading, spacing: 4) {
@@ -182,11 +182,11 @@ struct SetupGuideView: View {
                         .strokeBorder(done || current ? Color.clear : Color.secondary.opacity(0.6), lineWidth: 1.5)
                     if done {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(.white)
                     } else {
                         Text("\(item.rawValue + 1)")
-                            .font(.caption.weight(.semibold))
+                            .font(.pageCaption.weight(.semibold))
                             .foregroundStyle(current ? Color.white : Color.secondary)
                     }
                 }
@@ -196,7 +196,7 @@ struct SetupGuideView: View {
                         .fontWeight(current ? .semibold : .regular)
                         .foregroundStyle(.primary)
                     Text(stepStatus(item))
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -239,13 +239,13 @@ struct SetupGuideView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("第 \(step.rawValue + 1) 步，共 \(SetupStep.allCases.count) 步")
-                .font(.callout.weight(.medium))
+                .font(.pageCallout.weight(.medium))
                 .foregroundStyle(SyzygyTheme.accent)
             Text(step.title)
-                .font(.largeTitle.weight(.semibold))
+                .font(.pageLargeTitle.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             Text(step.summary)
-                .font(.title3)
+                .font(.pageTitle3)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -331,7 +331,7 @@ struct SetupGuideView: View {
                     Button("打开辅助功能设置") { AccessibilityStatus.openSettings() }
                         .buttonStyle(.link)
                 }
-                .font(.callout)
+                .font(.pageCallout)
                 .foregroundStyle(.secondary)
             }
         }
@@ -351,9 +351,9 @@ struct SetupGuideView: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("推理模式").font(.body.weight(.medium))
+                            Text("推理模式").font(.pageBody.weight(.medium))
                             Text(modeHint)
-                                .font(.callout)
+                                .font(.pageCallout)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 12)
@@ -389,7 +389,7 @@ struct SetupGuideView: View {
                 Button("前往“模型与推理”页", action: showModels)
                     .buttonStyle(.link)
             }
-            .font(.callout)
+            .font(.pageCallout)
         }
     }
 
@@ -498,7 +498,7 @@ private struct StatusLine<Action: View>: View {
                 .background(SyzygyTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline)
+                Text(title).font(.pageHeadline)
                 switch state {
                 case .done(let text):
                     Label(text, systemImage: "checkmark.circle.fill")
@@ -508,7 +508,7 @@ private struct StatusLine<Action: View>: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .font(.callout)
+            .font(.pageCallout)
             Spacer(minLength: 12)
             action()
         }
@@ -524,7 +524,7 @@ private struct NumberedSteps: View {
             ForEach(Array(items.enumerated()), id: \.offset) { index, text in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("\(index + 1)")
-                        .font(.caption.weight(.semibold))
+                        .font(.pageCaption.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .frame(width: 18, height: 18)
@@ -590,14 +590,14 @@ private struct SetupPinyinCard: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 16))
+                    .font(.system(size: 17))
                     .foregroundStyle(selected ? SyzygyTheme.accent : Color.secondary)
                     .frame(width: 18)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.body.weight(.medium))
+                    Text(title).font(.pageBody.weight(.medium))
                     Text(detail)
-                        .font(.callout)
+                        .font(.pageCallout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -635,7 +635,7 @@ private struct SetupPresetRow: View {
                     presetMenu
                     if let preset {
                         Text(detail(preset))
-                            .font(.callout)
+                            .font(.pageCallout)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                             .fixedSize(horizontal: false, vertical: true)
@@ -673,10 +673,10 @@ private struct SetupPresetRow: View {
         } label: {
             HStack(spacing: 5) {
                 Text(preset?.name ?? String(localized: "组合"))
-                    .font(.body.weight(.semibold))
+                    .font(.pageBody.weight(.semibold))
                     .foregroundStyle(.primary)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
             .contentShape(Rectangle())

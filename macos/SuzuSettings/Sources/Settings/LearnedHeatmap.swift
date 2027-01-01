@@ -151,11 +151,11 @@ struct LearnedHeatmap: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 8) {
             Text(mode == .bars ? "近 30 天学习趋势" : "学习日历")
-                .font(.caption.weight(.medium))
+                .font(.pageCaption.weight(.medium))
                 .foregroundStyle(.secondary)
             if let day = hoveredDay {
                 Text("·")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(.quaternary)
                 HStack(spacing: 4) {
                     Text(LearnedDate.title(day))
@@ -164,7 +164,7 @@ struct LearnedHeatmap: View {
                         .foregroundStyle(hoveredCount > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                         .monospacedDigit()
                 }
-                .font(.caption.weight(.medium))
+                .font(.pageCaption.weight(.medium))
                 .transition(.opacity)
             }
             Spacer()
@@ -188,7 +188,7 @@ struct LearnedHeatmap: View {
             withAnimation(.easeInOut(duration: 0.18)) { mode = target }
         } label: {
             Image(systemName: icon)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 .frame(width: 24, height: 20)
                 .background(active ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 5))
@@ -231,7 +231,7 @@ struct LearnedHeatmap: View {
             // 峰值小标注
             if bars.contains(where: { $0.count > 0 }) {
                 let peakText = Text(peak, format: .number)
-                    .font(.system(size: 9, weight: .medium).monospacedDigit())
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
                     .foregroundStyle(.tertiary)
                 context.draw(peakText, at: CGPoint(x: size.width, y: topPad - 5), anchor: .trailing)
             }
@@ -279,7 +279,7 @@ struct LearnedHeatmap: View {
                     let anchor: UnitPoint = i == 0 ? .leading : (i == bars.count - 1 ? .trailing : .center)
                     let anchorX: CGFloat = i == 0 ? x : (i == bars.count - 1 ? x + barW : x + barW / 2)
                     let text = Text(label)
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(bar.isToday ? .secondary : .tertiary)
                     context.draw(text, at: CGPoint(x: anchorX, y: size.height - 5), anchor: anchor)
                 }
@@ -337,7 +337,7 @@ struct LearnedHeatmap: View {
             for tick in grid.ticks {
                 let x = labelW + CGFloat(tick.column) * (cell + gap)
                 let label = Text(String(localized: "\(tick.month)月"))
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                 context.draw(label, at: CGPoint(x: x, y: topH / 2 - 2), anchor: .leading)
             }
@@ -346,7 +346,7 @@ struct LearnedHeatmap: View {
             let weekdays: [(Int, String)] = [(0, "一"), (2, "三"), (4, "五"), (6, "日")]
             for (row, name) in weekdays {
                 let y = topH + CGFloat(row) * (cell + gap) + cell / 2
-                let label = Text(name).font(.system(size: 9)).foregroundStyle(.tertiary)
+                let label = Text(name).font(.system(size: 10)).foregroundStyle(.tertiary)
                 context.draw(label, at: CGPoint(x: 0, y: y), anchor: .leading)
             }
 
@@ -441,7 +441,7 @@ struct LearnedHeatmap: View {
                 Text("多")
             }
         }
-        .font(.caption)
+        .font(.pageCaption)
         .foregroundStyle(.tertiary)
     }
 

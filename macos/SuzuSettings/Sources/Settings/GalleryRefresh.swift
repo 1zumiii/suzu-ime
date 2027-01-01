@@ -46,14 +46,14 @@ struct GalleryRefresh: ViewModifier {
                 .transition(.opacity)
         } else if let error = online.refreshError {
             Text(error)
-                .font(.caption)
+                .font(.pageCaption)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(.regularMaterial, in: Capsule())
                 .padding(.top, 8)
         } else if enabled, armed, pull > 3 {
             Image(systemName: "arrow.down")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .opacity(min(1, pull / Self.threshold))
                 .padding(.top, 4 + pull / 2)

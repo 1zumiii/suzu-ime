@@ -24,15 +24,15 @@ struct AIConnectSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("MCP").font(.title2.weight(.semibold))
+            Text("MCP").font(.pageTitle2.weight(.semibold))
             Text("让 AI 助手通过 MCP 设计主题。")
-                .font(.callout)
+                .font(.pageCallout)
                 .foregroundStyle(.secondary)
                 .padding(.top, 6)
             Toggle(isOn: Binding(get: { enabled }, set: { on in act { try allow(on); return "" } })) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("启用 MCP 服务").font(.body.weight(.medium))
-                    Text("关闭后，已添加的应用保持不变。").font(.callout).foregroundStyle(.secondary)
+                    Text("启用 MCP 服务").font(.pageBody.weight(.medium))
+                    Text("关闭后，已添加的应用保持不变。").font(.pageCallout).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -52,7 +52,7 @@ struct AIConnectSheet: View {
             HStack(alignment: .firstTextBaseline) {
                 if let note, !note.text.isEmpty {
                     Label(note.text, systemImage: note.failed ? "exclamationmark.triangle" : "checkmark.circle")
-                        .font(.callout)
+                        .font(.pageCallout)
                         .foregroundStyle(note.failed ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -70,10 +70,10 @@ struct AIConnectSheet: View {
     private func row(_ client: AIConnect.Client, _ icon: NSImage) -> some View {
         HStack(spacing: 12) {
             Image(nsImage: icon).resizable().frame(width: 32, height: 32)
-            Text(client.title).font(.body.weight(.medium))
+            Text(client.title).font(.pageBody.weight(.medium))
             Spacer()
             if states[client] == .added {
-                Text("已添加").font(.callout).foregroundStyle(.secondary)
+                Text("已添加").font(.pageCallout).foregroundStyle(.secondary)
                 Button("移除") { set(client, false) }
             } else {
                 Button(states[client] == .outdated ? "更新" : "添加") { add(client) }
@@ -87,7 +87,7 @@ struct AIConnectSheet: View {
     private var others: some View {
         HStack(spacing: 12) {
             Image(systemName: "ellipsis.circle").font(.system(size: 20)).foregroundStyle(.secondary).frame(width: 32, height: 32)
-            Text("其他应用").font(.body.weight(.medium))
+            Text("其他应用").font(.pageBody.weight(.medium))
             Spacer()
             Menu("更多") {
                 if apps.contains(where: { $0.client == .vscode }) {

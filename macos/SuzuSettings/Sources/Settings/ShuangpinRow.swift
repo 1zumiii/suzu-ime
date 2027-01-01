@@ -101,7 +101,7 @@ struct ShuangpinRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            LabeledContent(field.label) {
+            SettingsRow(title: field.label, help: help) {
                 HStack(spacing: 8) {
                     InputSchemePicker(store: store)
                         .buttonStyle(.borderless)
@@ -119,23 +119,16 @@ struct ShuangpinRow: View {
                     .fixedSize()
                 }
             }
-            if !help.isEmpty {
-                Text(help)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             if pending {
                 // 提示放在右侧，对齐上方的下拉框
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
                     Label(String(localized: "正在切换方案…"), systemImage: "arrow.triangle.2.circlepath")
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(.secondary)
                 }
             }
         }
-        .padding(.vertical, 2)
         // 由输入法进程换上：不一致时隔一会儿重读一次，一致后停止
         .task(id: current) {
             while !Task.isCancelled {

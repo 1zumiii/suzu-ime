@@ -11,9 +11,9 @@ struct PairSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text("确认配对码").font(.title2.weight(.semibold))
+            Text("确认配对码").font(.pageTitle2.weight(.semibold))
             Text("两台设备上的数字一致时，再点确认")
-                .font(.callout)
+                .font(.pageCallout)
                 .foregroundStyle(.secondary)
                 .padding(.top, 6)
             digits.padding(.top, 22)
@@ -51,13 +51,13 @@ struct PairSheet: View {
             HStack(alignment: .top, spacing: 8) {
                 device(String(localized: "本机"), icon: "laptopcomputer", host: host)
                 Image(systemName: host ? "arrow.right" : "arrow.left")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.tint)
                     .frame(height: 30)
                 device(peerName, icon: peerIcon, host: !host)
             }
             Text(host ? "同步配置时，本机的会覆盖对方的" : "同步配置时，对方的会覆盖本机的")
-                .font(.caption)
+                .font(.pageCaption)
                 .foregroundStyle(.secondary)
         }
         .padding(.vertical, 14)
@@ -73,10 +73,10 @@ struct PairSheet: View {
                 .foregroundStyle(host ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 .frame(height: 30)
             Text(name)
-                .font(.callout.weight(.medium))
+                .font(.pageCallout.weight(.medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Text(host ? "主机" : "连接方").font(.caption).foregroundStyle(.secondary)
+            Text(host ? "主机" : "连接方").font(.pageCaption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
     }

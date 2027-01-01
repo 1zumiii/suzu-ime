@@ -69,14 +69,14 @@ struct ContinuumInferenceCard: View {
                     HStack(spacing: 6) {
                         TierGlyph(tier: tier, color: HenosisPalette.badgeColor(tier: tier, scheme: scheme), size: 16)
                         Text(badgeText)
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(HenosisPalette.badgeColor(tier: tier, scheme: scheme))
                     }
 
                     titleHeader
 
                     Text(descriptionText)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
                         .lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true)
@@ -171,7 +171,7 @@ struct ContinuumInferenceCard: View {
                             .font(.system(size: 24, weight: .bold))
                             .foregroundStyle(.primary)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.secondary)
                     }
                     .contentShape(Rectangle())
@@ -184,7 +184,7 @@ struct ContinuumInferenceCard: View {
 
                 if isHenosis {
                     Text("前文记忆")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(scheme == .dark ? HenosisPalette.gold : Color(red: 0.68, green: 0.45, blue: 0.10))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -208,7 +208,7 @@ struct ContinuumInferenceCard: View {
         return VStack(alignment: .leading, spacing: 10) {
             if let error = store.catalogError {
                 Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(Color(nsColor: .systemRed))
             }
             LazyVGrid(columns: columns, spacing: 10) {
@@ -245,12 +245,12 @@ struct ContinuumInferenceCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(shortCatalogTitle(model.title))
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     if model.id == store.recommendedModel?.id {
                         Text("推荐")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(HenosisPalette.purple)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
@@ -259,18 +259,18 @@ struct ContinuumInferenceCard: View {
                     Spacer(minLength: 0)
                     if selected {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12))
+                            .font(.system(size: 13))
                             .foregroundStyle(HenosisPalette.purple)
                     } else if !available {
                         Image(systemName: "arrow.down.circle")
-                            .font(.system(size: 12))
+                            .font(.system(size: 13))
                             .foregroundStyle(.secondary)
                     }
                 }
                 Text(isDownloading
                      ? String(localized: "下载中…")
                      : "\(model.sizeText) · \(available ? String(localized: "已下载") : String(localized: "未下载"))")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -292,18 +292,18 @@ struct ContinuumInferenceCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(model.shortTitle)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     if selected {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12))
+                            .font(.system(size: 13))
                             .foregroundStyle(HenosisPalette.purple)
                     }
                 }
                 Text("\(ByteCountFormatter.string(fromByteCount: model.size, countStyle: .file)) · \(String(localized: "已下载"))")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -338,18 +338,18 @@ struct ContinuumInferenceCard: View {
             VStack(spacing: 7) {
                 HStack {
                     Text("\(pleroma.shortTitle(of: idA)) · \(pctA)%")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(.primary.opacity(0.82))
                         .monospacedDigit()
                     Spacer()
                     if isHenosis {
                         Text("✦ 汇入 Ennoia 精排")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(scheme == .dark ? HenosisPalette.gold.opacity(0.92) : Color(red: 0.70, green: 0.46, blue: 0.10))
                         Spacer()
                     }
                     Text("\(pctB)% · \(pleroma.shortTitle(of: idB))")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(.primary.opacity(0.82))
                         .monospacedDigit()
                 }
@@ -429,7 +429,7 @@ struct ContinuumInferenceCard: View {
     private func weightSlot(_ weight: Double) -> some View {
         HStack(spacing: 8) {
             Text("\(PleromaCombination.percent(weight)):\(PleromaCombination.percent(1 - weight))")
-                .font(.callout)
+                .font(.pageCallout)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
                 .fixedSize()
@@ -439,7 +439,7 @@ struct ContinuumInferenceCard: View {
                 Button {
                     chooseCombination(pleroma.tuned(pair))
                 } label: {
-                    Image(systemName: "arrow.counterclockwise").font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "arrow.counterclockwise").font(.system(size: 12, weight: .semibold))
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -461,18 +461,18 @@ struct ContinuumInferenceCard: View {
         HStack(spacing: 8) {
             HStack(spacing: 5) {
                 icon()
-                Text(title).font(.callout).foregroundStyle(.secondary).fixedSize()
+                Text(title).font(.pageCallout).foregroundStyle(.secondary).fixedSize()
             }
             ModelMenuButton(items: items, onSelect: onSelect) {
                 HStack(spacing: 4) {
                     Text(items.first { $0.id == selectedId }?.code ?? pleroma.shortTitle(of: selectedId))
-                        .font(.callout.weight(.medium))
+                        .font(.pageCallout.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 9)
@@ -507,7 +507,7 @@ struct ContinuumInferenceCard: View {
                     .fill(HenosisPalette.gold.opacity(ennoiaReady ? 1 : 0.4))
                     .frame(width: 6, height: 6)
                 Text(ennoiaReady ? "Ennoia 已就绪" : "Ennoia 按需加载")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(goldText)
                     .fixedSize()
             }
@@ -522,7 +522,7 @@ struct ContinuumInferenceCard: View {
             Spacer(minLength: 8)
 
             Text("模型文件 \(ennoiaSize)")
-                .font(.system(size: 11.5))
+                .font(.system(size: 12.5))
                 .monospacedDigit()
                 .foregroundStyle(.tertiary)
                 .fixedSize()
@@ -551,24 +551,23 @@ struct ContinuumInferenceCard: View {
                 TierGlyph(tier: tier, color: maskAccent, size: 28)
                 if let downloading {
                     Text("正在下载模型")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                     HenosisFlowBar(progress: downloading, height: 6)
                         .frame(width: 300)
                     HStack(spacing: 12) {
                         Text("\(Int((downloading * 100).rounded()))%")
-                            .font(.callout)
+                            .font(.pageCallout)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                         Button("停止") { store.cancel() }
-                            .controlSize(.small)
                             .disabled(!store.canCancel)
                     }
                 } else {
                     Text(maskTitle)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                     Button(action: downloadMissing) {
                         Text("下载（\(downloadSize)）")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Color(red: 0.06, green: 0.08, blue: 0.14))
                             .padding(.horizontal, 20)
                             .padding(.vertical, 8)
@@ -604,7 +603,7 @@ struct ContinuumInferenceCard: View {
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
-        .font(.callout)
+        .font(.pageCallout)
         .foregroundStyle(.secondary)
         .fixedSize()
         .disabled(store.isBusy)

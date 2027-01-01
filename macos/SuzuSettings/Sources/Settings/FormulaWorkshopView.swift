@@ -562,7 +562,7 @@ struct FormulaWorkshopView: View {
 
                     if let err = errorText {
                         Label(err, systemImage: "exclamationmark.triangle.fill")
-                            .font(.callout)
+                            .font(.pageCallout)
                             .foregroundStyle(.red)
                     }
 
@@ -570,9 +570,9 @@ struct FormulaWorkshopView: View {
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("我的规则")
-                                .font(.title3.weight(.semibold))
+                                .font(.pageTitle3.weight(.semibold))
                             Text("已启用 \(enabledCount) / \(rules.count) 条规则")
-                                .font(.caption)
+                                .font(.pageCaption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -583,7 +583,7 @@ struct FormulaWorkshopView: View {
                                 .disabled(rules.isEmpty)
                         } label: {
                             Image(systemName: "ellipsis")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.primary)
                                 .frame(width: 34, height: 28)
                                 .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
@@ -608,7 +608,7 @@ struct FormulaWorkshopView: View {
                     if rules.isEmpty {
                         VStack(spacing: 10) {
                             Text("还没有构词规则")
-                                .font(.callout)
+                                .font(.pageCallout)
                                 .foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity)
@@ -636,10 +636,10 @@ struct FormulaWorkshopView: View {
             HStack {
                 HStack(spacing: 6) {
                     Image(systemName: "sparkle")
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(.secondary)
                     Text("让表达不止一种可能。")
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -649,7 +649,7 @@ struct FormulaWorkshopView: View {
                     HStack(spacing: 4) {
                         Text("试用规则")
                         Image(systemName: "arrow.up.right")
-                            .font(.caption2)
+                            .font(.pageCaption)
                     }
                 }
                 .buttonStyle(.bordered)
@@ -715,13 +715,13 @@ struct FormulaWorkshopView: View {
         HStack(spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("SUZU · WORDS")
-                    .font(.caption2.weight(.semibold))
+                    .font(.pageCaption.weight(.semibold))
                     .tracking(2.2)
                     .foregroundStyle(WorkshopPalette.brandPurple.opacity(0.85))
                 Text("一个公式，无数种表达。")
                     .font(.system(size: 20, weight: .bold))
                 Text("创造独属于你的表达方式。")
-                    .font(.callout)
+                    .font(.pageCallout)
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -732,7 +732,7 @@ struct FormulaWorkshopView: View {
                 Text("B").foregroundStyle(WorkshopPalette.brandPurple).fontWeight(.bold)
                 Text("B").foregroundStyle(WorkshopPalette.brandPurple).fontWeight(.bold)
             }
-            .font(.system(size: 16))
+            .font(.system(size: 17))
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
             .background(StudioLook.card, in: RoundedRectangle(cornerRadius: 10))
@@ -753,7 +753,7 @@ struct FormulaWorkshopView: View {
         let pv = rule.previewResult(sampleWord: "")
         return HStack(spacing: 14) {
             Image(systemName: rule.mode.symbol)
-                .font(.system(size: 16, weight: .medium))
+                .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(WorkshopPalette.brandPurple)
                 .frame(width: 40, height: 40)
                 .background(WorkshopPalette.softPurpleBg, in: RoundedRectangle(cornerRadius: 10))
@@ -762,9 +762,9 @@ struct FormulaWorkshopView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
                     Text(rule.displayTitle)
-                        .font(.body.weight(.semibold))
+                        .font(.pageBody.weight(.semibold))
                     Text(rule.mode.rawValue)
-                        .font(.caption2.weight(.medium))
+                        .font(.pageCaption.weight(.medium))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
@@ -772,7 +772,7 @@ struct FormulaWorkshopView: View {
                 }
 
                 Text(rule.formulaDisplayString)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(WorkshopPalette.brandPurple)
 
                 HStack(spacing: 6) {
@@ -786,13 +786,13 @@ struct FormulaWorkshopView: View {
                             .foregroundStyle(.tertiary)
                         HStack(spacing: 3) {
                             Image(systemName: "sparkle")
-                                .font(.system(size: 9))
+                                .font(.system(size: 10))
                             Text("AI 按原词理解")
                         }
                         .foregroundStyle(.secondary)
                     }
                 }
-                .font(.caption)
+                .font(.pageCaption)
             }
             .opacity(rule.enabled ? 1.0 : 0.48)
 
@@ -824,7 +824,7 @@ struct FormulaWorkshopView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
@@ -947,11 +947,11 @@ private struct RuleTypePickerSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("新建规则")
-                    .font(.headline)
+                    .font(.pageHeadline)
                 Spacer()
                 Button(action: onCancel) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
                 }
@@ -1001,27 +1001,27 @@ private struct RuleTypePickerSheet: View {
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: mode.symbol)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(WorkshopPalette.brandPurple)
                     .frame(width: 42, height: 42)
                     .background(WorkshopPalette.softPurpleBg, in: RoundedRectangle(cornerRadius: 10))
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(mode.rawValue)
-                        .font(.body.weight(.semibold))
+                        .font(.pageBody.weight(.semibold))
                         .foregroundStyle(.primary)
                     Text(description)
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(.secondary)
                     Text(example)
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(WorkshopPalette.brandPurple)
                 }
 
                 Spacer()
 
                 Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
+                    .font(.pageCaption.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
             .padding(14)
@@ -1045,11 +1045,11 @@ private struct DraggableTokenBlock: View {
     var body: some View {
         HStack(spacing: 5) {
             Text(token.shortFormulaText)
-                .font(.system(size: 13.5, weight: .semibold))
+                .font(.system(size: 14.5, weight: .semibold))
                 .foregroundStyle(foregroundColor)
             Button(action: onRemove) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(foregroundColor.opacity(0.65))
             }
             .buttonStyle(.plain)
@@ -1170,10 +1170,10 @@ private struct RuleEditorSheet: View {
             // 标题栏 + 右上角普通灰色类型文字
             HStack {
                 Text(isNew ? "新建规则" : "编辑规则")
-                    .font(.headline)
+                    .font(.pageHeadline)
                 Spacer()
                 Text(draft.mode.rawValue)
-                    .font(.subheadline)
+                    .font(.pageSubheadline)
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 20)
@@ -1185,7 +1185,7 @@ private struct RuleEditorSheet: View {
                 // 规则名称：标签与输入框同行
                 HStack(spacing: 12) {
                     Text("规则名称")
-                        .font(.subheadline.weight(.medium))
+                        .font(.pageSubheadline.weight(.medium))
                     TextField("选填，便于识别", text: $draft.name)
                         .studioInput()
                 }
@@ -1256,7 +1256,7 @@ private struct RuleEditorSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("构词公式")
-                    .font(.subheadline.weight(.medium))
+                    .font(.pageSubheadline.weight(.medium))
                 Spacer()
                 HStack(spacing: 5) {
                     presetChip("AA又BB", active: draft.formulaDisplayString == "AA又BB") {
@@ -1294,7 +1294,7 @@ private struct RuleEditorSheet: View {
                 HStack(spacing: 6) {
                     if draft.tokens.isEmpty {
                         Text("用下方按钮拼装公式")
-                            .font(.callout)
+                            .font(.pageCallout)
                             .foregroundStyle(.tertiary)
                     } else {
                         ForEach(draft.tokens) { tok in
@@ -1333,7 +1333,7 @@ private struct RuleEditorSheet: View {
                     draft.tokens.append(.init(kind: .var1))
                 } label: {
                     Text("+ A")
-                        .font(.callout.weight(.semibold))
+                        .font(.pageCallout.weight(.semibold))
                         .foregroundStyle(WorkshopPalette.brandPurple)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
@@ -1346,7 +1346,7 @@ private struct RuleEditorSheet: View {
                     draft.tokens.append(.init(kind: .var2))
                 } label: {
                     Text("+ B")
-                        .font(.callout.weight(.semibold))
+                        .font(.pageCallout.weight(.semibold))
                         .foregroundStyle(WorkshopPalette.softBlueText)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
@@ -1392,7 +1392,7 @@ private struct RuleEditorSheet: View {
             }
 
             Text("A、B 是原词的第一、第二个字，可拖动排序。")
-                .font(.caption)
+                .font(.pageCaption)
                 .foregroundStyle(.secondary)
         }
     }
@@ -1405,7 +1405,7 @@ private struct RuleEditorSheet: View {
             Text(label)
         }
             .buttonStyle(.plain)
-            .font(.caption.weight(active ? .medium : .regular))
+            .font(.pageCaption.weight(active ? .medium : .regular))
             .foregroundStyle(active ? WorkshopPalette.brandPurple : .secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
@@ -1419,10 +1419,10 @@ private struct RuleEditorSheet: View {
     private var wordSetBulkSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("应用词集")
-                .font(.subheadline.weight(.medium))
+                .font(.pageSubheadline.weight(.medium))
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $wordSetBulkText)
-                    .font(.body)
+                    .font(.pageBody)
                     .scrollContentBackground(.hidden)
                     .padding(6)
                     .onChange(of: wordSetBulkText) { _, text in
@@ -1430,7 +1430,7 @@ private struct RuleEditorSheet: View {
                     }
                 if wordSetBulkText.isEmpty {
                     Text("用空格或换行分隔，多音字可在词后附拼音")
-                        .font(.body)
+                        .font(.pageBody)
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 10)
@@ -1472,14 +1472,14 @@ private struct RuleEditorSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Text("输出文字")
-                    .font(.subheadline.weight(.medium))
+                    .font(.pageSubheadline.weight(.medium))
                 TextField("输入想要的文字", text: $draft.aliasSurface)
                     .studioInput()
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 12) {
                     Text("对应拼音")
-                        .font(.subheadline.weight(.medium))
+                        .font(.pageSubheadline.weight(.medium))
                     TextField("音节用空格分隔", text: $draft.aliasSpelling)
                         .studioInput()
                 }
@@ -1494,15 +1494,15 @@ private struct RuleEditorSheet: View {
             HStack(spacing: 10) {
                 HStack(spacing: 5) {
                     Image(systemName: "eye")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                     Text("预览")
-                        .font(.subheadline.weight(.medium))
+                        .font(.pageSubheadline.weight(.medium))
                 }
                 .foregroundStyle(WorkshopPalette.brandPurple.opacity(0.88))
 
                 if draft.mode == .alias {
                     Text(pv.source)
-                        .font(.subheadline)
+                        .font(.pageSubheadline)
                         .foregroundStyle(.secondary)
                 } else {
                     TextField(draft.mode == .inverse ? "输入二字词" : "输入试打词", text: $sampleWord)
@@ -1511,16 +1511,16 @@ private struct RuleEditorSheet: View {
                 }
 
                 Text("→")
-                    .font(.subheadline)
+                    .font(.pageSubheadline)
                     .foregroundStyle(WorkshopPalette.brandPurple.opacity(0.5))
 
                 if let hint = pv.hint {
                     Text(hint)
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(.orange)
                 } else {
                     Text(pv.surface)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.pageSubheadline.weight(.semibold))
                         .foregroundStyle(WorkshopPalette.brandPurple)
                 }
 
@@ -1535,10 +1535,10 @@ private struct RuleEditorSheet: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Toggle("保留原词语义", isOn: $draft.restoreContext)
                         .toggleStyle(.checkbox)
-                        .font(.subheadline.weight(.medium))
+                        .font(.pageSubheadline.weight(.medium))
                         .onChange(of: draft.restoreContext) { dismissFocus() }
                     Text(semanticCaption(for: pv))
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(.secondary)
                         .padding(.leading, 20)
                 }
@@ -1550,7 +1550,7 @@ private struct RuleEditorSheet: View {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(v.errors) { e in
                             Label(e.message, systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption)
+                                .font(.pageCaption)
                                 .foregroundStyle(.red)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -1559,7 +1559,7 @@ private struct RuleEditorSheet: View {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(v.warnings) { w in
                             Label(w.message, systemImage: "info.circle.fill")
-                                .font(.caption)
+                                .font(.pageCaption)
                                 .foregroundStyle(.orange)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -1602,11 +1602,11 @@ private struct TryRulesSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text("试用规则")
-                    .font(.headline)
+                    .font(.pageHeadline)
                 Spacer()
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -1614,19 +1614,19 @@ private struct TryRulesSheet: View {
 
             TextField("切换到 Suzu 后试打…", text: $inputText)
                 .studioInput()
-                .font(.title3)
+                .font(.pageTitle3)
 
             if !rules.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("当前已启用规则")
-                        .font(.caption.weight(.medium))
+                        .font(.pageCaption.weight(.medium))
                         .foregroundStyle(.secondary)
                     ForEach(rules) { r in
                         HStack {
-                            Text(r.displayTitle).font(.callout.weight(.medium))
+                            Text(r.displayTitle).font(.pageCallout.weight(.medium))
                             Spacer()
                             Text(r.formulaDisplayString)
-                                .font(.callout.weight(.semibold))
+                                .font(.pageCallout.weight(.semibold))
                                 .foregroundStyle(WorkshopPalette.brandPurple)
                         }
                     }

@@ -171,7 +171,7 @@ struct NumericField: View {
                 .studioField(focused: focused)
             } else {
                 input
-                    .font(.callout.monospacedDigit())
+                    .font(.pageCallout.monospacedDigit())
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .frame(width: 60)

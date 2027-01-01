@@ -76,7 +76,7 @@ struct AppToastHost: View {
                 HStack(spacing: 9) {
                     icon(item.style)
                     Text(item.text)
-                        .font(.callout.weight(.medium))
+                        .font(.pageCallout.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
@@ -84,7 +84,7 @@ struct AppToastHost: View {
                     if let action = item.action {
                         Button(action.title) { toast.perform(item) }
                             .buttonStyle(.link)
-                            .font(.callout.weight(.semibold))
+                            .font(.pageCallout.weight(.semibold))
                             .padding(.leading, 5)
                     }
                 }
@@ -109,9 +109,9 @@ struct AppToastHost: View {
         switch style {
         case .info: EmptyView()
         case .success:
-            Image(systemName: "checkmark.circle.fill").font(.body).foregroundStyle(.green)
+            Image(systemName: "checkmark.circle.fill").font(.pageBody).foregroundStyle(.green)
         case .error:
-            Image(systemName: "exclamationmark.triangle.fill").font(.body).foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle.fill").font(.pageBody).foregroundStyle(.orange)
         case .progress:
             ProgressView().controlSize(.small)
         }

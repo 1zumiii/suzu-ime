@@ -176,7 +176,7 @@ struct DeletedWordsSheet: View {
             // 顶部栏：左侧淡色圆角图标 + 标题/条数，右侧带放大镜搜索框 + 刷新按钮
             HStack(spacing: 12) {
                 Image(systemName: "trash")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(tint)
                     .frame(width: 36, height: 36)
                     .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
@@ -184,9 +184,9 @@ struct DeletedWordsSheet: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("已删除的词")
-                        .font(.headline)
+                        .font(.pageHeadline)
                     Text(subtitleText)
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(.secondary)
                 }
 
@@ -194,7 +194,7 @@ struct DeletedWordsSheet: View {
 
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12))
+                        .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                     TextField("搜索词条或拼音", text: $query)
                         .textFieldStyle(.plain)
@@ -219,7 +219,7 @@ struct DeletedWordsSheet: View {
                             store.load(query: "", append: false)
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 12))
+                                .font(.system(size: 13))
                                 .foregroundStyle(.tertiary)
                         }
                         .buttonStyle(.plain)
@@ -242,7 +242,7 @@ struct DeletedWordsSheet: View {
                     store.load(query: query, append: false)
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(tint)
                         .frame(width: 30, height: 30)
                         .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
@@ -259,7 +259,7 @@ struct DeletedWordsSheet: View {
                         : "部分用户词库为只读，其中的词无法恢复。",
                     systemImage: "exclamationmark.triangle.fill"
                 )
-                .font(.caption)
+                .font(.pageCaption)
                 .foregroundStyle(Color(nsColor: .systemOrange))
             }
 
@@ -276,7 +276,7 @@ struct DeletedWordsSheet: View {
                         .foregroundStyle(tint)
                         .frame(width: 64, alignment: .center)
                 }
-                .font(.caption.weight(.medium))
+                .font(.pageCaption.weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
@@ -314,7 +314,7 @@ struct DeletedWordsSheet: View {
                                             store.restore(entry)
                                         } label: {
                                             Text("恢复")
-                                                .font(.caption.weight(.medium))
+                                                .font(.pageCaption.weight(.medium))
                                                 .foregroundStyle(disabled ? Color.secondary : tint)
                                                 .padding(.horizontal, 12)
                                                 .padding(.vertical, 4)
@@ -362,12 +362,12 @@ struct DeletedWordsSheet: View {
 
             if let status = store.statusMessage {
                 Label(status, systemImage: "checkmark.circle.fill")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(Color(nsColor: .systemGreen))
             }
             if let error = store.error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
+                    .font(.pageCaption)
                     .foregroundStyle(Color(nsColor: .systemRed))
             }
 
@@ -378,7 +378,7 @@ struct DeletedWordsSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 620, height: 480)
+        .frame(width: 660, height: 510)
         .background(NoInitialFocus(trigger: true))
         .onAppear {
             store.load(query: "", append: false)

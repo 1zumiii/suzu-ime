@@ -30,9 +30,9 @@ struct LearnedWordsSheet: View {
             // 顶部标题 + 胶囊搜索框
             HStack(alignment: .center, spacing: 10) {
                 Text("已学习词汇")
-                    .font(.title3.weight(.semibold))
+                    .font(.pageTitle3.weight(.semibold))
                 Text(filter.sameWords(LearnedFilter()) ? "\(store.allTotal) 条" : "\(store.total) / \(store.allTotal) 条")
-                    .font(.caption.weight(.medium))
+                    .font(.pageCaption.weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)
@@ -52,10 +52,10 @@ struct LearnedWordsSheet: View {
 
             HStack {
                 if let error = store.error {
-                    Text(error).font(.caption).foregroundStyle(Color(nsColor: .systemRed))
+                    Text(error).font(.pageCaption).foregroundStyle(Color(nsColor: .systemRed))
                 } else {
                     Text(isMultiSelect ? "按住 Shift 可连续多选" : "悬停单条可删除，或点击多选批量管理")
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(.tertiary)
                 }
                 Spacer()
@@ -65,7 +65,7 @@ struct LearnedWordsSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 680, height: 540)
+        .frame(width: 740, height: 560)
         .background(NoInitialFocus(trigger: true))
         .task(id: filter) {
             if !filter.query.isEmpty { try? await Task.sleep(for: .milliseconds(180)) }
@@ -94,16 +94,16 @@ struct LearnedWordsSheet: View {
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
             TextField("搜索词汇或拼音", text: $filter.query)
                 .textFieldStyle(.plain)
-                .font(.callout)
+                .font(.pageCallout)
                 .focused($searchFocused)
             if !filter.query.isEmpty {
                 Button { filter.query = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
+                        .font(.system(size: 13))
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
@@ -126,14 +126,14 @@ struct LearnedWordsSheet: View {
         HStack(spacing: 8) {
             if isMultiSelect {
                 Text("已选 \(store.selectedCount) 条")
-                    .font(.callout.weight(.medium))
+                    .font(.pageCallout.weight(.medium))
                     .monospacedDigit()
                 Button("取消选择") {
                     store.selection = LearnedSelection()
                     selecting = false
                 }
                 .buttonStyle(.plain)
-                .font(.callout)
+                .font(.pageCallout)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
@@ -145,7 +145,7 @@ struct LearnedWordsSheet: View {
                     if store.selectedEverything { clearing = true } else { deleting = true }
                 } label: {
                     Label("删除所选…", systemImage: "trash")
-                        .font(.callout.weight(.medium))
+                        .font(.pageCallout.weight(.medium))
                         .foregroundStyle(store.selectedCount > 0 ? Color(nsColor: .systemRed) : .secondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -174,11 +174,11 @@ struct LearnedWordsSheet: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "calendar")
-                                .font(.system(size: 11, weight: .medium))
+                                .font(.system(size: 12, weight: .medium))
                             Text(filter.range.title)
-                                .font(.callout)
+                                .font(.pageCallout)
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 9, weight: .semibold))
+                                .font(.system(size: 10, weight: .semibold))
                                 .opacity(0.7)
                         }
                         .foregroundStyle(isDateFiltered ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.85)))
@@ -192,7 +192,7 @@ struct LearnedWordsSheet: View {
                     if isDateFiltered {
                         Button { filter.range = .all } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .bold))
+                                .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.tint)
                                 .padding(.trailing, 8)
                                 .padding(.vertical, 5)
@@ -222,11 +222,11 @@ struct LearnedWordsSheet: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "arrow.up.arrow.down")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 11, weight: .medium))
                         Text(filter.sort == .recent ? "最近学习" : "学习次数")
-                            .font(.callout)
+                            .font(.pageCallout)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                             .opacity(0.7)
                     }
                     .foregroundStyle(.primary.opacity(0.85))
@@ -246,7 +246,7 @@ struct LearnedWordsSheet: View {
                     withAnimation(.easeInOut(duration: 0.14)) { selecting = true }
                 } label: {
                     Text("多选")
-                        .font(.callout)
+                        .font(.pageCallout)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -261,7 +261,7 @@ struct LearnedWordsSheet: View {
                         .disabled(!store.canClear)
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 26)
                         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
@@ -303,10 +303,10 @@ struct LearnedWordsSheet: View {
                 Text("词汇").frame(width: 176, alignment: .leading)
                 Text("拼音").frame(maxWidth: .infinity, alignment: .leading)
                 Text("学习次数").frame(width: 60, alignment: .trailing)
-                Text("最近学习").frame(width: 72, alignment: .trailing)
+                Text("最近学习").frame(width: 108, alignment: .trailing)
                 Color.clear.frame(width: 26, height: 1)
             }
-            .font(.caption.weight(.medium))
+            .font(.pageCaption.weight(.medium))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
@@ -322,7 +322,7 @@ struct LearnedWordsSheet: View {
                         Text(emptyNote)
                     }
                 }
-                .font(.callout)
+                .font(.pageCallout)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -366,20 +366,20 @@ struct LearnedWordsSheet: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("\(word.count)")
-                .font(.callout.monospacedDigit())
+                .font(.pageCallout.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 60, alignment: .trailing)
             Text(LearnedDate.title(word.day))
-                .font(.callout)
+                .font(.pageCallout)
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
-                .frame(width: 72, alignment: .trailing)
+                .frame(width: 108, alignment: .trailing)
 
             Group {
                 if hovered && !isMultiSelect {
                     Button { store.remove(word) } label: {
                         Image(systemName: "trash")
-                            .font(.system(size: 12.5))
+                            .font(.system(size: 13.5))
                             .foregroundStyle(trashHovered ? Color(nsColor: .systemRed) : .secondary)
                             .frame(width: 26, height: 24)
                             .background(

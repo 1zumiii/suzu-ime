@@ -76,7 +76,7 @@ struct ParametersView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 Text("排序参数已锁定")
-                    .font(.title3.weight(.semibold))
+                    .font(.pageTitle3.weight(.semibold))
                 Text("默认值已按当前模型调好，一般不需要修改。")
                     .foregroundStyle(.secondary)
                 Button {
@@ -166,36 +166,22 @@ private struct CandidateWindowSection: View {
         let title = String(localized: "候选窗大小")
         let range = (MacInputPrefs.windowScaleRange.lowerBound * 100).rounded()...(MacInputPrefs.windowScaleRange.upperBound * 100).rounded()
         Section("候选窗") {
-            VStack(alignment: .leading, spacing: 3) {
-                LabeledContent(title) {
-                    HStack(spacing: 8) {
-                        Slider(value: Binding(get: { percent }, set: { set(($0 / 5).rounded() * 5) }), in: range)
-                            .labelsHidden()
-                            .frame(width: 180)
-                            .accessibilityLabel(title)
-                        NumericField(title: title, value: percent, range: range, step: 1, defaultValue: 100) { set($0) }
-                        Text(verbatim: "%").foregroundStyle(.secondary)
-                    }
-                }
-                Text("只调整这台 Mac 上的显示大小，对所有主题生效，不会改动主题。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 2)
-            VStack(alignment: .leading, spacing: 3) {
-                LabeledContent("根据系统状态减少动画") {
-                    Toggle("根据系统状态减少动画", isOn: Binding(get: { followsSystem }, set: setFollowsSystem))
+            SettingsRow(title: title, help: String(localized: "只调整这台 Mac 上的显示大小，对所有主题生效，不会改动主题。")) {
+                HStack(spacing: 8) {
+                    Slider(value: Binding(get: { percent }, set: { set(($0 / 5).rounded() * 5) }), in: range)
                         .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.mini)
+                        .frame(width: 180)
+                        .accessibilityLabel(title)
+                    NumericField(title: title, value: percent, range: range, step: 1, defaultValue: 100) { set($0) }
+                    Text(verbatim: "%").foregroundStyle(.secondary)
                 }
-                Text("系统启用低电量模式或“减弱动态效果”时，候选框将停止播放动画。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.vertical, 2)
+            SettingsRow(title: String(localized: "根据系统状态减少动画"), help: String(localized: "系统启用低电量模式或“减弱动态效果”时，候选框将停止播放动画。")) {
+                Toggle("根据系统状态减少动画", isOn: Binding(get: { followsSystem }, set: setFollowsSystem))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+            }
         }
         .onAppear(perform: load)
         .onReceive(DistributedNotificationCenter.default().publisher(for: MacInputPrefs.changedNotification)) { _ in load() }
@@ -259,19 +245,12 @@ private struct EnglishPrefsSection: View {
     }
 
     private func prefRow(title: String, help: String, binding: Binding<Bool>) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            LabeledContent(title) {
-                Toggle("", isOn: binding)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-            }
-            Text(help)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        SettingsRow(title: title, help: help) {
+            Toggle("", isOn: binding)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -285,18 +264,9 @@ struct FieldRowView: View {
 
     var body: some View {
         let help = isUnavailable ? String(localized: "此功能在Mac端目前存在性能问题，暂时禁用") : currentHelp
-        VStack(alignment: .leading, spacing: 3) {
-            LabeledContent(field.label) {
-                controlView
-            }
-            if !help.isEmpty {
-                Text(help)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        SettingsRow(title: field.label, help: help) {
+            controlView
         }
-        .padding(.vertical, 2)
     }
 
     /// 下拉框按当前选项显示说明，其他字段用字段说明

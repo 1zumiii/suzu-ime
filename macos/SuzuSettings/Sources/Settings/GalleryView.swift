@@ -182,10 +182,10 @@ struct GalleryView: View {
                             .font(.system(size: 30, weight: .medium))
                             .foregroundStyle(accent)
                         Text("松开以导入主题包")
-                            .font(.headline)
+                            .font(.pageHeadline)
                             .foregroundStyle(.primary)
                         Text("支持多个 .zip 文件")
-                            .font(.caption)
+                            .font(.pageCaption)
                             .foregroundStyle(.secondary)
                     }
                     .padding(24)
@@ -234,10 +234,10 @@ struct GalleryView: View {
                     HStack(spacing: 4) {
                         Text(item.title)
                         Text("\(library.count(for: item) + onlineOnly(for: item).count)")
-                            .font(.caption2.monospacedDigit())
+                            .font(.pageCaption.monospacedDigit())
                             .foregroundStyle(selected ? accent : Color.secondary)
                     }
-                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .font(.pageSubheadline.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected ? accent : Color.primary)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
@@ -255,7 +255,6 @@ struct GalleryView: View {
                 Label("另存为我的主题", systemImage: "square.and.arrow.down")
             }
             .buttonStyle(.bordered)
-            .controlSize(.small)
             .disabled(library.busy || store.skinBusy || store.themeBusy)
 
             Button {
@@ -264,7 +263,6 @@ struct GalleryView: View {
                 Label("导入主题包", systemImage: "plus")
             }
             .buttonStyle(.bordered)
-            .controlSize(.small)
             .disabled(library.busy || store.skinBusy || store.themeBusy)
         }
     }
@@ -276,9 +274,9 @@ struct GalleryView: View {
                 .foregroundStyle(.secondary)
             VStack(spacing: 4) {
                 Text(emptyTitle)
-                    .font(.headline)
+                    .font(.pageHeadline)
                 Text(emptySubtitle)
-                    .font(.subheadline)
+                    .font(.pageSubheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
@@ -449,7 +447,7 @@ private struct GalleryThemeCard: View {
                 }
                 if isActive {
                     Text("当前使用")
-                        .font(.caption2.weight(.semibold))
+                        .font(.pageCaption.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
@@ -460,15 +458,15 @@ private struct GalleryThemeCard: View {
 
             HStack(alignment: .center, spacing: 6) {
                 Text(item.meta.name)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.pageSubheadline.weight(.semibold))
                     .lineLimit(1)
                 if isVerified || !author.isEmpty {
                     HStack(spacing: 3) {
                         Image(systemName: isVerified ? "checkmark.seal.fill" : "person.circle")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 11.5))
                             .foregroundStyle(isVerified ? accent : Color.secondary)
                         Text(author)
-                            .font(.caption)
+                            .font(.pageCaption)
                             .foregroundStyle(isVerified ? Color.primary.opacity(0.82) : Color.secondary)
                             .lineLimit(1)
                     }
@@ -480,7 +478,7 @@ private struct GalleryThemeCard: View {
                 Spacer(minLength: 4)
                 Button(action: onToggleFavorite) {
                     Image(systemName: item.meta.favorite ? "star.fill" : "star")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(item.meta.favorite ? Color.yellow : Color.secondary.opacity(hovered ? 0.9 : 0.45))
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
@@ -490,7 +488,7 @@ private struct GalleryThemeCard: View {
                 .help(item.meta.favorite ? "取消收藏" : "收藏")
                 .accessibilityLabel(item.meta.favorite ? "取消收藏" : "收藏")
                 Text(item.meta.source.title)
-                    .font(.caption2)
+                    .font(.pageCaption)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -504,7 +502,6 @@ private struct GalleryThemeCard: View {
                 if let updateVersion {
                     Button("更新", action: onUpdate)
                         .buttonStyle(.bordered)
-                        .controlSize(.small)
                         .disabled(busy)
                         .help("在线画廊有新版本 \(updateVersion)")
                 }
@@ -530,7 +527,7 @@ private struct GalleryThemeCard: View {
                     Button("删除", role: .destructive, action: onDelete)
                 } label: {
                     Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 14))
+                        .font(.system(size: 15))
                         .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
@@ -622,9 +619,9 @@ private struct SaveThemeSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("保存为我的主题")
-                .font(.headline)
+                .font(.pageHeadline)
             Text("之后的改动会自动存进这个主题。")
-                .font(.subheadline)
+                .font(.pageSubheadline)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 8) {
                 TextField("主题名称", text: $name)
@@ -661,7 +658,7 @@ private struct RenameThemeSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("重命名主题")
-                .font(.headline)
+                .font(.pageHeadline)
             TextField("新名称", text: $name)
                 .studioInput()
             HStack {

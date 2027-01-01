@@ -164,6 +164,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/SettingsBackup.swift
   SuzuSettings/Sources/Settings/SettingsRootView.swift
   SuzuSettings/Sources/Settings/DotWipe.swift
+  SuzuSettings/Sources/Settings/PageFont.swift
   SuzuSettings/Sources/Settings/SlimScroller.swift
   SuzuSettings/Sources/Settings/ReleaseNotes.swift
   SuzuSettings/Sources/Settings/ReleaseNotesImages.swift
@@ -588,6 +589,7 @@ if(SUZU_MAC_FRONTEND_TESTS)
     SuzuInput/Sources/App/SyncHandle.swift
     SuzuInput/Sources/App/OfflineHost.swift
     SuzuSettings/Sources/Settings/AppToast.swift
+    SuzuSettings/Sources/Settings/PageFont.swift
     Shared/Sources/UserDictControlIPC.swift
     Shared/Sources/OfflineAuto.swift
     ${SUZU_OFFLINE_SOURCES})

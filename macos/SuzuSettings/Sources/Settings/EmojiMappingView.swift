@@ -19,9 +19,9 @@ struct EmojiMappingView: View {
                     HStack(alignment: .center) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text("我的映射")
-                                .font(.headline)
+                                .font(.pageHeadline)
                             Text("\(store.emojiEntries.count) 项")
-                                .font(.subheadline)
+                                .font(.pageSubheadline)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -38,11 +38,11 @@ struct EmojiMappingView: View {
                         // 表头
                         HStack(spacing: 12) {
                             Text("拼音或词语")
-                                .font(.caption.weight(.medium))
+                                .font(.pageCaption.weight(.medium))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 172, alignment: .leading)
                             Text("自定义候选")
-                                .font(.caption.weight(.medium))
+                                .font(.pageCaption.weight(.medium))
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Color.clear.frame(width: 52, height: 1)
@@ -55,7 +55,7 @@ struct EmojiMappingView: View {
 
                         if store.emojiEntries.isEmpty {
                             Text("还没有自定义映射")
-                                .font(.callout)
+                                .font(.pageCallout)
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 28)
@@ -81,7 +81,7 @@ struct EmojiMappingView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12))
 
                     Text("纯字母按拼音匹配，其他内容按候选词匹配。")
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(.secondary)
                         .padding(.leading, 2)
                 }
@@ -101,25 +101,25 @@ struct EmojiMappingView: View {
                 if let err = store.emojiErrorText {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.caption)
+                            .font(.pageCaption)
                         Text(err)
-                            .font(.caption)
+                            .font(.pageCaption)
                     }
                     .foregroundStyle(.red)
                 } else if editingId != nil {
                     HStack(spacing: 6) {
                         Image(systemName: "pencil.circle")
-                            .font(.caption)
+                            .font(.pageCaption)
                         Text("编辑中，按回车保存")
-                            .font(.caption)
+                            .font(.pageCaption)
                     }
                     .foregroundStyle(.secondary)
                 } else {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.circle")
-                            .font(.caption)
+                            .font(.pageCaption)
                         Text("所有修改均已保存")
-                            .font(.caption)
+                            .font(.pageCaption)
                     }
                     .foregroundStyle(.secondary)
                 }
@@ -133,7 +133,7 @@ struct EmojiMappingView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 26, height: 26)
                         .contentShape(Rectangle())
@@ -155,7 +155,7 @@ struct EmojiMappingView: View {
     private func displayRow(_ entry: SettingsBridge.EmojiEntry) -> some View {
         HStack(spacing: 12) {
             Text(entry.key)
-                .font(.body.weight(.medium))
+                .font(.pageBody.weight(.medium))
                 .frame(width: 172, alignment: .leading)
                 .lineLimit(1)
 
@@ -163,7 +163,7 @@ struct EmojiMappingView: View {
                 Text("→")
                     .foregroundStyle(.tertiary)
                 Text(entry.candidates)
-                    .font(.body)
+                    .font(.pageBody)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -173,7 +173,7 @@ struct EmojiMappingView: View {
                     beginEdit(entry)
                 } label: {
                     Image(systemName: "pencil")
-                        .font(.system(size: 13))
+                        .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
@@ -186,7 +186,7 @@ struct EmojiMappingView: View {
                     deleteEntry(entry.id)
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 13))
+                        .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
@@ -225,7 +225,7 @@ struct EmojiMappingView: View {
                     commitEdit()
                 } label: {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(canCommit ? SyzygyTheme.accent : Color.secondary.opacity(0.4))
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
@@ -239,7 +239,7 @@ struct EmojiMappingView: View {
                     cancelEdit()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())

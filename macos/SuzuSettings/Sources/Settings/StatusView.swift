@@ -16,7 +16,7 @@ struct StatusView: View {
                 Section("运行环境") {
                     LabeledContent("用户数据目录") {
                         Text(store.statusInfo.userDataDir.path)
-                            .font(.caption.monospaced())
+                            .font(.pageCaption.monospaced())
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     }
@@ -176,7 +176,7 @@ private struct NetworkRoutesSection: View {
                     Text("资源与更新线路")
                     if snap.config.resourceRoute == .auto, snap.lastProbedAt != nil {
                         Text("当前使用：\(snap.effectiveResourceEndpoint.displayName)")
-                            .font(.caption)
+                            .font(.pageCaption)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -195,7 +195,7 @@ private struct NetworkRoutesSection: View {
                     Text("模型下载线路")
                     if snap.config.modelRoute == .auto, snap.lastProbedAt != nil {
                         Text("当前使用：\(snap.effectiveModelEndpoint.displayName)")
-                            .font(.caption)
+                            .font(.pageCaption)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -215,8 +215,7 @@ private struct NetworkRoutesSection: View {
                 } else {
                     Button("重新探测") { monitor.probeNow() }
                         .buttonStyle(.borderless)
-                        .controlSize(.small)
-                        .font(.subheadline)
+                        .font(.pageSubheadline)
                 }
             }
         } footer: {
@@ -236,7 +235,7 @@ private struct NetworkRoutesSection: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(endpoint.displayName)
                     Text(endpoint.host)
-                        .font(.caption.monospaced())
+                        .font(.pageCaption.monospaced())
                         .foregroundStyle(.secondary)
                 }
             }
@@ -248,18 +247,18 @@ private struct NetworkRoutesSection: View {
         switch status {
         case .unknown:
             Text("未探测")
-                .font(.callout)
+                .font(.pageCallout)
                 .foregroundStyle(.secondary)
         case .probing:
             ProgressView()
                 .controlSize(.small)
         case .reachable(let ms):
             Text("\(ms) ms")
-                .font(.callout.monospacedDigit())
+                .font(.pageCallout.monospacedDigit())
                 .foregroundStyle(ms < 400 ? .green : .orange)
         case .unreachable:
             Text("不可用")
-                .font(.callout)
+                .font(.pageCallout)
                 .foregroundStyle(.orange)
         }
     }

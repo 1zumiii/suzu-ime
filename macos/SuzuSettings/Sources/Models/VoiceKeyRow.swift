@@ -9,14 +9,14 @@ struct VoiceKeyRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Text("快捷键").font(.callout)
+                Text("快捷键").font(.pageCallout)
                 Spacer(minLength: 12)
                 if store.key != .standard {
                     Button {
                         recorder.stop()
                         store.setKey(.standard)
                     } label: {
-                        Image(systemName: "arrow.uturn.backward").font(.caption)
+                        Image(systemName: "arrow.uturn.backward").font(.pageCaption)
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
@@ -26,14 +26,14 @@ struct VoiceKeyRow: View {
                     recorder.toggle { store.setKey($0) }
                 } label: {
                     Text(recorder.isRecording ? String(localized: "按下快捷键…") : store.key.label)
-                        .font(.system(.callout, design: .monospaced))
+                        .font(.system(size: 13, design: .monospaced))
                         .frame(minWidth: 88)
                 }
                 .controlSize(.small)
                 .help(recorder.isRecording ? String(localized: "按 Esc 取消") : String(localized: "点击修改快捷键"))
             }
             if let hint = recorder.hint ?? (recorder.isRecording ? String(localized: "可以用单独的修饰键、F 键，或带 ⌃、⌥ 的组合键。") : nil) {
-                Text(hint).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(hint).font(.pageCaption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .onDisappear { recorder.stop() }

@@ -27,13 +27,13 @@ struct AboutView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text("Suzu 输入法")
-                                .font(.title3.weight(.semibold))
+                                .font(.pageTitle3.weight(.semibold))
                             Text("v\(AppUpdater.currentVersion.description)")
-                                .font(.callout.monospacedDigit())
+                                .font(.pageCallout.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                         Text("开源的本地 AI 拼音输入法。")
-                            .font(.subheadline)
+                            .font(.pageSubheadline)
                             .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -71,7 +71,7 @@ struct AboutView: View {
                     Text(detail)
                         .foregroundStyle(.secondary)
                     Image(systemName: "arrow.up.right")
-                        .font(.caption.weight(.semibold))
+                        .font(.pageCaption.weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -106,14 +106,13 @@ private struct UpdateSection: View {
                         EmptyView()
                     } else {
                         Button("检查更新") { store.checkForUpdates() }
-                            .controlSize(.small)
                     }
                 }
             }
 
             if CommandLine.arguments.contains(UpdateHandoff.restartedFlag) {
                 Label("更新已完成。如果已打开的应用（例如微信）无法用 Suzu 打字，请重新打开该应用。", systemImage: "info.circle")
-                    .font(.callout)
+                    .font(.pageCallout)
                     .foregroundStyle(.secondary)
             }
 
@@ -138,27 +137,26 @@ private struct UpdateSection: View {
 
         case .checking:
             Text("正在检查 GitHub Release…")
-                .font(.callout)
+                .font(.pageCallout)
                 .foregroundStyle(.secondary)
 
         case .upToDate:
             Text("当前已是最新版本。")
-                .font(.callout)
+                .font(.pageCallout)
                 .foregroundStyle(.secondary)
 
         case .available(let release):
             HStack(spacing: 8) {
                 Text("发现新版本 v\(release.version.description)")
-                    .font(.callout.weight(.semibold))
+                    .font(.pageCallout.weight(.semibold))
                 if release.assetSize > 0 {
                     Text(Self.byteFormatter.string(fromByteCount: release.assetSize))
-                        .font(.caption)
+                        .font(.pageCaption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("查看更新") { store.showUpdateSheet = true }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
             }
             .padding(.vertical, 2)
 
@@ -166,19 +164,18 @@ private struct UpdateSection: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("正在下载 v\(release.version.description)…")
-                        .font(.callout)
+                        .font(.pageCallout)
                     Spacer()
                     if total > 0 {
                         Text("\(Self.byteFormatter.string(fromByteCount: received)) / \(Self.byteFormatter.string(fromByteCount: total))")
-                            .font(.caption.monospacedDigit())
+                            .font(.pageCaption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     } else {
                         Text(Self.byteFormatter.string(fromByteCount: received))
-                            .font(.caption.monospacedDigit())
+                            .font(.pageCaption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                     Button("取消") { store.cancelUpdateDownload() }
-                        .controlSize(.small)
                 }
                 if total > 0 {
                     ProgressView(value: Double(received), total: Double(total))
@@ -191,21 +188,19 @@ private struct UpdateSection: View {
         case .readyToInstall(let release, let fileURL):
             HStack {
                 Text("已打开 v\(release.version.description) 安装器，请按提示完成更新。")
-                    .font(.callout)
+                    .font(.pageCallout)
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("重新打开安装器") { NSWorkspace.shared.open(fileURL) }
-                    .controlSize(.small)
             }
 
         case .failed(let message):
             HStack {
                 Text(message)
-                    .font(.callout)
+                    .font(.pageCallout)
                     .foregroundStyle(.orange)
                 Spacer()
                 Button("打开发布页") { NSWorkspace.shared.open(AppUpdater.releasesPageURL) }
-                    .controlSize(.small)
             }
         }
     }
