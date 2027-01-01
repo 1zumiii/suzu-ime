@@ -12,6 +12,8 @@ import androidx.preference.PreferenceManager
 import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.osfans.trime.R
+import com.osfans.trime.data.prefs.AppPrefs
+import com.osfans.trime.data.prefs.AppPrefs.Keyboard.KeyRootsStyle
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -92,6 +94,8 @@ internal class ShuangpinPrefs(
     private val codeSwitches: List<RankSettings.Info> = emptyList(),
     private val read: (RankSettings.Info) -> Double = { it.meta.def },
     private val write: (RankSettings.Info, Double) -> Unit = { _, _ -> },
+    /** 标识为它的形码方案带不带键帽字根 */
+    private val hasKeyRoots: (String) -> Boolean = { false },
 ) {
     private val picker = PinyinPicker(context, info.options, t9 != null, code?.options.orEmpty())
 
@@ -113,6 +117,10 @@ internal class ShuangpinPrefs(
             }
         }
     }
+    // 方案带了键帽字根才显示。只管键盘怎么画，不用重新部署
+    private val keyRoots = AppPrefs.defaultInstance().keyboard.keyRoots
+    private val rootsPref = item(context.getString(R.string.suzu_key_roots)) { pickKeyRoots() }
+
     // 只对双拼有用：选了双拼方案（且没开九键）才显示。换的是编码显示规则，切换后直接重新部署
     private val rawPref = rawInfo?.let { info ->
         SwitchPreferenceCompat(context).apply {
@@ -135,6 +143,7 @@ internal class ShuangpinPrefs(
         group.addPreference(mode)
         group.addPreference(scheme)
         rawPref?.let(group::addPreference)
+        group.addPreference(rootsPref)
         codePrefs.forEach { group.addPreference(it.second) }
         render()
     }
@@ -164,10 +173,25 @@ internal class ShuangpinPrefs(
             isVisible = now == PinyinPicker.Mode.DoublePinyin
             isChecked = raw()
         }
+        rootsPref.isVisible = coded && code?.values?.getOrNull(codeValue())?.let(hasKeyRoots) == true
+        rootsPref.summary = context.getString(keyRoots.getValue().stringRes) + "\n" + context.getString(R.string.suzu_key_roots_summary)
         for ((field, pref) in codePrefs) {
             pref.isVisible = coded
             pref.isChecked = read(field) != 0.0
         }
+    }
+
+    private fun pickKeyRoots() {
+        val styles = KeyRootsStyle.entries
+        MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.suzu_key_roots)
+            .setSingleChoiceItems(styles.map { context.getString(it.stringRes) }.toTypedArray(), keyRoots.getValue().ordinal) { d, which ->
+                keyRoots.setValue(styles[which])
+                render()
+                d.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun setCode(v: Int) {

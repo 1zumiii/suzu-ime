@@ -12,6 +12,9 @@ sealed interface RenderUpdate {
     data class Visual(val showHints: Boolean, val showSymbols: Boolean) : RenderUpdate
     data class Page(val pageId: String) : RenderUpdate
     data class Keys(val state: KeyState) : RenderUpdate
+
+    /** 键帽上标的字根变了 */
+    data object Roots : RenderUpdate
     data class PanelChanged(val panel: Panel) : RenderUpdate
     data class Preedit(val text: String, val cursor: Int) : RenderUpdate
     data class Candidates(

@@ -97,6 +97,7 @@ class AndroidKeyboardRenderer(
                 effects.record(Effect.KEYS_REDRAW, "state=${update.state}")
                 view.repaintKeys()
             }
+            RenderUpdate.Roots -> view.repaintKeys()
             is RenderUpdate.PanelChanged -> view.showPanel(update.panel)
             is RenderUpdate.Visual -> {
                 effects.record(Effect.VISUAL_APPLY, "hints=${update.showHints},symbols=${update.showSymbols}")

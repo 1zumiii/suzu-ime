@@ -25,3 +25,4 @@ reverse_lookup:
 
 suzu:
   parts: wubi86_parts             # 拆字，打拼音时显示在编码后面
+  keys: wubi86_keys               # 键帽字根，安卓键盘可以标在按键上

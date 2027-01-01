@@ -220,6 +220,45 @@ void adjusted_order() {
     CHECK(top(press(s, "w").last) == "人");                               // 简码的次序不动
 }
 
+// 键帽字根：随包的与码表对得上；坏行忽略；没带数据的方案为空
+void key_roots() {
+    Fixture f("keys");
+    const fs::path user = fs::u8path(f.env.user_dir), dir = user / "tables";
+    const auto table = load("wubi86", user).table;
+    const auto keys = session::load_code_keys("wubi86", f.env.user_dir, g_shared);
+    CHECK(table && keys.size() == 25);
+    if (!table) return;
+    for (const auto & k : keys) {
+        CHECK(k.main.size() == 1 && !k.more.empty());
+        bool named = false;                                               // 键名字的编码是这个键连按四下
+        for (const auto & h : table->lookup(std::string(4, k.key))) named = named || h.text == k.main[0];
+        CHECK(named);
+        for (const auto & r : k.more) {                                   // 单独成字的，编码从这个键开始
+            const std::string codes = " " + table->hint(r);
+            if (codes.size() > 1 && codes.find(std::string(" ") + k.key) == std::string::npos) { std::fprintf(stderr, "%c %s%s\n", k.key, r.c_str(), codes.c_str()); CHECK(false); }
+        }
+    }
+
+    fs::create_directories(dir);
+    const auto put = [&](const char * name, const char * text) { std::ofstream(dir / name, std::ios::binary) << text; };
+    put("cj.schema.yaml", "schema: {name: 键帽}\nspeller: {alphabet: \"abcdef;\"}\ntranslator: {dictionary: cj}\nsuzu: {keys: cj_keys}\n");
+    put("cj.dict.yaml", "---\nname: cj\n...\n日\ta\n");
+    CHECK(session::load_code_keys("cj", f.env.user_dir, g_shared).empty());   // 写了名字，没有文件
+    put("cj_keys.txt", "# 注释\na\t日\t曰  日 𠂇\r\nz\t重\nbb\t月\n\nb\nc\t \t \n月\tb\nd\t\t木\na\t晚\n;\t心 手\n");
+    const auto some = session::load_code_keys("cj", f.env.user_dir, g_shared);
+    using Roots = std::vector<std::string>;
+    CHECK(some.size() == 3);
+    if (some.size() == 3) {
+        CHECK(some[0].key == 'a' && some[0].main == Roots{"日"} && some[0].more == (Roots{"曰", "𠂇"}));
+        CHECK(some[1].key == 'd' && some[1].main.empty() && some[1].more == Roots{"木"});
+        CHECK(some[2].key == ';' && some[2].main == (Roots{"心", "手"}) && some[2].more.empty());
+    }
+    put("plain.schema.yaml", "schema: {name: 没带}\ntranslator: {dictionary: cj}\n");
+    CHECK(load("plain", user).table && session::load_code_keys("plain", f.env.user_dir, g_shared).empty());
+    put("lost.schema.yaml", "schema: {name: 缺码表}\nsuzu: {keys: cj_keys}\n");
+    CHECK(session::load_code_keys("lost", f.env.user_dir, g_shared).empty() && session::load_code_keys("../x", f.env.user_dir, g_shared).empty());
+}
+
 // 规则与五笔不同的方案：编码含符号、不限码长、按正则自动上屏、反引号引导拼音。只写两个文件
 void others() {
     Fixture f("others");
@@ -267,6 +306,7 @@ int main(int argc, char ** argv) {
     made_words();
     adjusted_order();
     others();
+    key_roots();
     if (!g_failed) std::puts("码表方案测试通过");
     return g_failed ? 1 : 0;
 }

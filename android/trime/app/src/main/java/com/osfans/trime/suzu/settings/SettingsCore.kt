@@ -6,6 +6,7 @@
 package com.osfans.trime.suzu.settings
 
 import com.osfans.trime.data.base.DataManager
+import com.osfans.trime.ime.keyboard.KeyRoots
 
 /**
  * 排序与输入设置的核心入口（input-core/src/settings，Android 方案写 suzu_rank.yaml）。
@@ -20,6 +21,10 @@ internal object SettingsCore : RankSettings.Backend {
     override fun describe(): RankSettings.Reply =
         call { nativeDescribe(DataManager.userDataDir.absolutePath, DataManager.sharedDataDir.absolutePath) }
 
+    /** 形码方案 [scheme] 带的键帽字根，没带时为空。要读文件，不在绘制时调用 */
+    fun keyRoots(scheme: String): Map<Char, KeyRoots> =
+        KeyRoots.parse(call { nativeCodeKeys(DataManager.userDataDir.absolutePath, DataManager.sharedDataDir.absolutePath, scheme) }.body)
+
     override fun read(dir: String): RankSettings.Reply = call { nativeRead(dir) }
 
     override fun write(dir: String, changes: String): RankSettings.Reply = call { nativeWrite(dir, changes) }
@@ -33,6 +38,8 @@ internal object SettingsCore : RankSettings.Backend {
     }
 
     @JvmStatic private external fun nativeDescribe(user: String, shared: String): Array<String>
+
+    @JvmStatic private external fun nativeCodeKeys(user: String, shared: String, scheme: String): Array<String>
 
     @JvmStatic private external fun nativeRead(user: String): Array<String>
 

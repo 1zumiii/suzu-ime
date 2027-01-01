@@ -433,6 +433,11 @@
     <string name="suzu_sp_scheme">双拼方案</string>
     <string name="suzu_sp_code">形码</string>
     <string name="suzu_sp_code_scheme">形码方案</string>
+    <string name="suzu_key_roots">键帽字根</string>
+    <string name="suzu_key_roots_letter">仅字母</string>
+    <string name="suzu_key_roots_main">字母与代表字根</string>
+    <string name="suzu_key_roots_all">完整字根</string>
+    <string name="suzu_key_roots_summary">在按键上标出它管的字根，边打边记。</string>
     <string name="suzu_fuzzy_retry">更改未生效，点按重试</string>
     <string name="suzu_ranking">排序参数</string>
     <string name="suzu_cat_long_sentence">整句输入</string>

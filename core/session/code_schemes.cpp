@@ -192,4 +192,41 @@ CodeScheme load_code_scheme(const std::string & id, const std::string & user_dir
     return s;
 }
 
+std::vector<CodeKey> load_code_keys(const std::string & id, const std::string & user_dir, const std::string & shared_dir) {
+    std::vector<CodeKey> out;
+    if (!plain_name(id)) return out;
+    config::Loader loader = loader_of(user_dir, shared_dir);
+    std::string err;
+    const auto flat = loader.flat(id + ".schema", &err);
+    if (!flat) return out;
+    const auto c = FlatConfig::parse(*flat);
+    const std::string name = c.get_string("suzu/keys").value_or("");
+    if (!plain_name(name) || dictionary_files(c.get_string("translator/dictionary").value_or(id), tables_dir(user_dir), tables_dir(shared_dir)).empty()) return out;
+    const std::string keys = read_rules(c).keys;
+    for (const std::string & dir : {tables_dir(user_dir), tables_dir(shared_dir)}) {
+        const std::string path = dir.empty() ? dir : (fs::u8path(dir) / fs::u8path(name + ".txt")).u8string();
+        std::error_code ec;
+        if (path.empty() || !fs::is_regular_file(fs::u8path(path), ec)) continue;
+        each_row(path, false, [&](const auto & col) {
+            if (col.size() < 2 || col[0].size() != 1 || keys.find(col[0][0]) == std::string::npos) return;
+            CodeKey k;
+            k.key = col[0][0];
+            if (std::any_of(out.begin(), out.end(), [&](const CodeKey & o) { return o.key == k.key; })) return;
+            const auto has = [&](const std::string & r) {
+                return std::find(k.main.begin(), k.main.end(), r) != k.main.end() || std::find(k.more.begin(), k.more.end(), r) != k.more.end();
+            };
+            for (size_t i = 1; i < std::min<size_t>(col.size(), 3); i++) {
+                for (size_t p = 0; p < col[i].size();) {
+                    const size_t e = std::min(col[i].find(' ', p), col[i].size());
+                    if (std::string r(col[i].substr(p, e - p)); !r.empty() && !has(r)) (i == 1 ? k.main : k.more).push_back(std::move(r));
+                    p = e + 1;
+                }
+            }
+            if (!k.main.empty() || !k.more.empty()) out.push_back(std::move(k));
+        });
+        break;
+    }
+    return out;
+}
+
 }  // namespace suzu::session

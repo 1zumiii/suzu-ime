@@ -117,6 +117,7 @@ class AppPrefs(
             const val TOOLBAR_KEYS = "toolbar_keys"
             const val HIDE_KEY_SYMBOL = "hide_key_symbol"
             const val HIDE_KEY_HINT = "hide_key_hint"
+            const val KEY_ROOTS = "key_roots"
             const val COLOR_MODE = "color_mode"
             const val FOLLOW_EDITOR_COLORS = "follow_editor_colors"
             /** 旧的“按键背景”开关，已并入按键不透明度，只用来读旧设置和旧备份 */
@@ -315,6 +316,15 @@ class AppPrefs(
 
         val hideKeySymbol = switch(R.string.hide_key_symbol, HIDE_KEY_SYMBOL, false)
         val hideKeyHint = switch(R.string.hide_key_hint, HIDE_KEY_HINT, false)
+
+        /** 形码键帽上标不标字根。在“输入方式”里按方案显示，键盘设置页不列 */
+        enum class KeyRootsStyle(override val stringRes: Int) : PreferenceDelegateEnum {
+            LETTER(R.string.suzu_key_roots_letter),
+            MAIN(R.string.suzu_key_roots_main),
+            ALL(R.string.suzu_key_roots_all),
+        }
+
+        val keyRoots = enum(KEY_ROOTS, KeyRootsStyle.LETTER).apply { register() }
 
         fun toggleKeyHints() {
             val hideSymbol = !hideKeySymbol.getValue()

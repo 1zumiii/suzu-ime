@@ -430,6 +430,11 @@
     <string name="suzu_sp_scheme">雙拼方案</string>
     <string name="suzu_sp_code">形碼</string>
     <string name="suzu_sp_code_scheme">形碼方案</string>
+    <string name="suzu_key_roots">鍵帽字根</string>
+    <string name="suzu_key_roots_letter">僅字母</string>
+    <string name="suzu_key_roots_main">字母與代表字根</string>
+    <string name="suzu_key_roots_all">完整字根</string>
+    <string name="suzu_key_roots_summary">在按鍵上標出它管的字根，邊打邊記。</string>
     <string name="suzu_fuzzy_retry">變更未生效，點按重試</string>
     <string name="suzu_ranking">排序參數</string>
     <string name="suzu_cat_long_sentence">整句輸入</string>

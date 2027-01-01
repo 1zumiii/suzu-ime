@@ -8,6 +8,7 @@ package com.osfans.trime.ime.keyboard
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import com.osfans.trime.data.prefs.AppPrefs.Keyboard.KeyRootsStyle
 import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.ImageCaps
 
@@ -31,7 +32,8 @@ interface KeyHost {
 
     fun onKeyDown(spec: KeySpec)
 
-    fun showPreview(viewId: Int, content: String, bounds: Rect)
+    /** [roots] 不为空时列在 [content] 下面 */
+    fun showPreview(viewId: Int, content: String, bounds: Rect, roots: List<String> = emptyList())
 
     fun dismissPreview(viewId: Int)
 }
@@ -47,6 +49,7 @@ class KeyMetrics(
     val cornerTypeface: Typeface,
     val hideCorner: Boolean,
     val hideHint: Boolean,
+    val rootsStyle: KeyRootsStyle = KeyRootsStyle.LETTER,
 )
 
 class KeyLook(val background: Drawable?, val text: Int, val corner: Int)

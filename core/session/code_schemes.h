@@ -2,6 +2,7 @@
 //   <标识>.schema.yaml  规则（speller、translator、反查的引导键）
 //   <词典>.dict.yaml    码表，列的次序由 columns 指定；encoder 是造词的取码规则
 //   <拆字>.txt          可选，方案里写 suzu/parts: <拆字>。每行“字<Tab>字根”，用拼音反查时显示
+//   <键帽字根>.txt      可选，方案里写 suzu/keys: <键帽字根>。每行“键<Tab>代表字根<Tab>其余字根”，字根之间用空格
 // 放进去就能选用，不必改代码。用户目录的同名文件优先。
 #pragma once
 #include <memory>
@@ -32,5 +33,13 @@ struct CodeScheme {
 // 读不了时 table 为空，err 说明原因。seen 收到找过的文件
 CodeScheme load_code_scheme(const std::string & id, const std::string & user_dir, const std::string & shared_dir, const std::string & cache_dir,
                             std::vector<config::Source> * seen, std::string * err);
+
+// 一个键上标的字根，次序同数据
+struct CodeKey {
+    char key = 0;
+    std::vector<std::string> main, more;      // 代表字根、其余字根
+};
+// 键帽字根。方案没带或用不了时为空；写错的行、不是编码的键忽略
+std::vector<CodeKey> load_code_keys(const std::string & id, const std::string & user_dir, const std::string & shared_dir);
 
 }  // namespace suzu::session

@@ -4,6 +4,7 @@
 
 package com.osfans.trime.suzu.kbd
 
+import com.osfans.trime.ime.keyboard.KeyRoots
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -87,6 +88,9 @@ interface EngineGateway {
 
     /** 已部署的方案是否带九键标记 suzu_t9/compiled（设置页开九键后重新部署才有） */
     suspend fun t9Compiled(): Boolean = false
+
+    /** 已部署的形码方案带的键帽字根。没用形码（含开着九键时）、方案没带时为空 */
+    suspend fun keyRoots(): Map<Char, KeyRoots> = emptyMap()
 
     /** 用 [input] 替换整段输入码（九键拼音栏选音节）。默认实现：清空后按顺序模拟按键 */
     suspend fun replaceInput(input: String): EngineResult {

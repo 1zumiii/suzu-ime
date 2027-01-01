@@ -16,6 +16,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
 import com.mikepenz.iconics.IconicsDrawable
 import com.mikepenz.iconics.utils.sizePx
+import com.osfans.trime.data.prefs.AppPrefs.Keyboard.KeyRootsStyle
 import com.osfans.trime.util.sp
 import splitties.dimensions.dp
 
@@ -25,6 +26,8 @@ class KeyCapView(
     context: Context,
     private val spec: KeySpec,
     private val host: KeyHost,
+    /** 这一页的键可以标形码字根 */
+    private val showsRoots: Boolean = false,
 ) : GestureFrame(context) {
     private var keyPressed = false
     private var holdingVoice = false
@@ -40,6 +43,8 @@ class KeyCapView(
     private val location = intArrayOf(0, 0)
     private val bounds = Rect()
     private val t9Label = T9Label()
+    private val rootsLabel by lazy { KeyRootsLabel() }
+    private val rootPaint by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER } }
 
     init {
         setWillNotDraw(false)
@@ -72,7 +77,8 @@ class KeyCapView(
         onPress = {
             setKeyPressed(true)
             host.onKeyDown(spec)
-            showPreview(spec.previewText(host.state()))
+            val roots = keyRoots(host.state())?.all.orEmpty()
+            showPreview(spec.previewText(host.state()), if (roots.isEmpty()) roots else KeyRootsLabel.visible(roots, rootPaint))
         }
         onRelease = { behavior, fromLongPress ->
             if (fromLongPress) {
@@ -134,12 +140,21 @@ class KeyCapView(
         }
     }
 
-    private fun showPreview(text: String) {
+    /** 这个键现在要标的字根，不标时为 null。编码以外的字母键也给空的一份，字母与旁边的键对齐 */
+    private fun keyRoots(state: KeyState): KeyRoots? {
+        val style = host.metrics.rootsStyle
+        if (!showsRoots || style == KeyRootsStyle.LETTER || state.asciiMode) return null
+        val key = (spec.command as? KeyCommand.Char)?.char ?: return null
+        val table = KeyRoots.current
+        return table[key] ?: KeyRoots.NONE.takeIf { table.isNotEmpty() && style == KeyRootsStyle.MAIN && key in 'a'..'z' }
+    }
+
+    private fun showPreview(text: String, roots: List<String> = emptyList()) {
         if (text.isEmpty()) return
         getLocationInWindow(location)
         bounds.set(location[0], location[1], location[0] + width, location[1] + height)
         val content = if (text.isIconFont) text else String(Character.toChars(text.codePointAt(0)))
-        host.showPreview(id, content, bounds)
+        host.showPreview(id, content, bounds, roots)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -167,6 +182,10 @@ class KeyCapView(
             drawT9Text(canvas, label, corner, look)
             return
         }
+        keyRoots(state)?.let {
+            drawRoots(canvas, label, corner, it, look)
+            return
+        }
         if (label.isNotEmpty()) drawLabel(canvas, label, look.text)
         if (corner.isNotEmpty()) drawCorner(canvas, corner, look.corner, isTop = true)
         val hint = spec.hint.orEmpty()
@@ -188,6 +207,24 @@ class KeyCapView(
             maxWidth = (width - paddingLeft - paddingRight) * T9Label.WIDTH_SHARE,
             maxHeight = (height - paddingTop - paddingBottom) * T9Label.HEIGHT_SHARE,
             gap = dp(T9Label.GAP_DP), text = textPaint, corner = cornerPaint,
+        )
+    }
+
+    private fun drawRoots(canvas: Canvas, label: String, corner: String, roots: KeyRoots, look: KeyLook) {
+        val metrics = host.metrics
+        textPaint.color = look.text
+        textPaint.typeface = metrics.keyTypeface
+        textPaint.textSize = sp(metrics.textSp)
+        for (paint in arrayOf(cornerPaint, rootPaint)) {
+            paint.color = look.corner
+            paint.typeface = metrics.cornerTypeface
+        }
+        cornerPaint.textSize = sp(metrics.cornerSp)
+        rootPaint.textSize = sp(if (metrics.rootsStyle == KeyRootsStyle.ALL) ROOT_ALL_SP else ROOT_MAX_SP)
+        rootsLabel.draw(
+            canvas, paddingLeft.toFloat(), paddingTop.toFloat(), width - paddingLeft - paddingRight, height - paddingTop - paddingBottom,
+            label, corner, metrics.rootsStyle, roots, metrics, pad = dp(ROOT_PAD_DP), minRoot = dp(ROOT_MIN_DP),
+            text = textPaint, cornerPaint = cornerPaint, root = rootPaint,
         )
     }
 
@@ -263,5 +300,11 @@ class KeyCapView(
         const val VOICE_BRIEF_MS = 300L
 
         const val VOICE_ICON_GAP_DP = 4f
+
+        /** 字根的字号范围，只排字根时可以大些；与键帽边缘、字母的间距 */
+        const val ROOT_MAX_SP = 11f
+        const val ROOT_ALL_SP = 15f
+        const val ROOT_MIN_DP = 7f
+        const val ROOT_PAD_DP = 2f
     }
 }

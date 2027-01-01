@@ -16,6 +16,7 @@
 #include "session/code_schemes.h"
 #include "settings/pleroma.h"
 #include "settings/settings.h"
+#include "util/json_lite.h"
 
 namespace dicts = suzu::input::dicts;
 namespace pleroma = suzu::input::pleroma;
@@ -151,6 +152,23 @@ SETTINGS_JNI(jobjectArray, nativeDescribe)(JNIEnv* env, jclass, jstring user, js
     settings::DeviceAvailability av;
     av.code_schemes = suzu::session::list_code_schemes(utf8(env, user), utf8(env, shared));
     *out = settings::describe_json(av, settings::kAndroid);
+    return SUZU_OK;
+  });
+}
+
+// 形码方案的键帽字根：[{"key":"a","main":[代表字根],"more":[其余字根]}]
+SETTINGS_JNI(jobjectArray, nativeCodeKeys)(JNIEnv* env, jclass, jstring user, jstring shared, jstring scheme) {
+  return guarded(env, [&](std::string* out) {
+    const auto list = [](const std::vector<std::string>& roots) {
+      std::string s;
+      for (const auto& r : roots) s += (s.empty() ? "" : ",") + suzu::input::json::quote(r);
+      return "[" + s + "]";
+    };
+    for (const auto& k : suzu::session::load_code_keys(utf8(env, scheme), utf8(env, user), utf8(env, shared))) {
+      *out += (out->empty() ? "{\"key\":" : ",{\"key\":") + suzu::input::json::quote(std::string(1, k.key)) + ",\"main\":" + list(k.main) +
+              ",\"more\":" + list(k.more) + "}";
+    }
+    *out = "[" + *out + "]";
     return SUZU_OK;
   });
 }

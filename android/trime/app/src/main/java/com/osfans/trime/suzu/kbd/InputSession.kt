@@ -10,6 +10,7 @@ import android.view.inputmethod.EditorInfo
 import com.osfans.trime.data.theme.KeyboardStyle
 import com.osfans.trime.ime.composition.PreeditCaret
 import com.osfans.trime.ime.keyboard.KeyCommand
+import com.osfans.trime.ime.keyboard.KeyRoots
 import com.osfans.trime.ime.keyboard.Nav
 import com.osfans.trime.ime.keyboard.Pages
 import com.osfans.trime.ime.keyboard.T9
@@ -596,8 +597,9 @@ class InputSession(
         applySnapshot(engine.snapshot.value)
     }
 
-    /** 从已部署的方案读九键标记；变了返回 true（页面布局随之重建） */
+    /** 从已部署的方案读键帽字根和九键标记；九键变了返回 true（页面布局随之重建） */
     private suspend fun syncT9(): Boolean {
+        if (KeyRoots.update(runCatching { engine.keyRoots() }.getOrDefault(KeyRoots.current))) renderer.apply(RenderUpdate.Roots)
         val on = runCatching { engine.t9Compiled() }.getOrDefault(Pages.t9Enabled)
         return Pages.setT9Enabled(on)
     }

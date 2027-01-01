@@ -175,6 +175,7 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
                         .onSuccess { SettingsDeploy.fuzzy.request() }
                         .onFailure { ctx.toast(ctx.getString(R.string.suzu_save_failed, it.message)) }
                 },
+                hasKeyRoots = { SettingsCore.keyRoots(it).isNotEmpty() },
             ).also { it.addTo(category) }
         }
         addCategory(R.string.suzu_input_aids) {

@@ -29,7 +29,7 @@ class KeyPageView(
         val gapY = if (page.id == Pages.T9) minOf(halfGap, gapX * 3 / 2) else halfGap
         layoutPage(page, w, h).forEachIndexed { index, rect ->
             addView(
-                KeyCapView(context, rect.spec, host).apply {
+                KeyCapView(context, rect.spec, host, showsRoots = page.id == Pages.DEFAULT).apply {
                     id = index
                     translationX = rect.x.toFloat()
                     translationY = rect.y.toFloat()

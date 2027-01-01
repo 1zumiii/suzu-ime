@@ -31,7 +31,7 @@
 - 内置输入方案、英文词库与 Emoji 词表来自雾凇拼音 [rime-ice](https://github.com/iDvel/rime-ice)（GPL-3.0），经改动后随安装包分发。
 - `core/addons/` 的方案工具主要移植自雾凇拼音的 Lua 脚本（GPL-3.0），文件开头注明了出处。
 - 部件拆字的方案、词典与辅码过滤来自 [rime-radical-pinyin](https://github.com/mirtlecn/rime-radical-pinyin)（GPL-3.0）。
-- `shared/tables/` 的五笔 86 码表来自极点五笔 [rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)（MIT），去掉了表情、英文词等条目；其中缺的规范汉字取自 [rime-wubi](https://github.com/rime/rime-wubi)（LGPL-3.0），单独放在 `wubi86_rare.dict.yaml`。拆字 `wubi86_parts.txt` 由 [cjkvi-ids](https://github.com/cjkvi/cjkvi-ids)（源自 [CHISE](https://www.chise.org/)，GPL-2.0-or-later）的汉字结构数据推出。
+- `shared/tables/` 的五笔 86 码表来自极点五笔 [rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)（MIT），去掉了表情、英文词等条目；其中缺的规范汉字取自 [rime-wubi](https://github.com/rime/rime-wubi)（LGPL-3.0），单独放在 `wubi86_rare.dict.yaml`。拆字 `wubi86_parts.txt` 由 [cjkvi-ids](https://github.com/cjkvi/cjkvi-ids)（源自 [CHISE](https://www.chise.org/)，GPL-2.0-or-later）的汉字结构数据推出。键帽字根 `wubi86_keys.txt` 由本项目整理，并与码表和拆字核对。
 - `shared/opencc/` 的简繁转换词表来自 [OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）。
 
 ## 词库与语法模型

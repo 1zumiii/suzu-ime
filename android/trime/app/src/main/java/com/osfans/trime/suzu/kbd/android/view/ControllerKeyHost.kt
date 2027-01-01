@@ -69,8 +69,8 @@ class ControllerKeyHost(
         InputFeedbackManager.keyPressSpeak(code)
     }
 
-    override fun showPreview(viewId: Int, content: String, bounds: Rect) {
-        preview.show(viewId, content, bounds)
+    override fun showPreview(viewId: Int, content: String, bounds: Rect, roots: List<String>) {
+        preview.show(viewId, content, bounds, roots)
     }
 
     override fun dismissPreview(viewId: Int) {
@@ -90,6 +90,7 @@ class ControllerKeyHost(
             cornerTypeface = theme.fonts.symbol,
             hideCorner = !showSymbols,
             hideHint = !showHints,
+            rootsStyle = prefs.keyboard.keyRoots.getValue(),
         )
     }
 

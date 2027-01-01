@@ -8,6 +8,7 @@ import com.osfans.trime.core.RimeApi
 import com.osfans.trime.core.RimeConfig
 import com.osfans.trime.core.RimeMessage
 import com.osfans.trime.daemon.RimeSession
+import com.osfans.trime.ime.keyboard.KeyRoots
 import com.osfans.trime.ime.keyboard.Pages
 import com.osfans.trime.ime.keyboard.T9
 import com.osfans.trime.suzu.SuzuAppContext
@@ -17,6 +18,8 @@ import com.osfans.trime.suzu.kbd.EngineResult
 import com.osfans.trime.suzu.kbd.EngineSnapshot
 import com.osfans.trime.suzu.kbd.OutOfBand
 import com.osfans.trime.suzu.kbd.SchemaSwitch
+import com.osfans.trime.suzu.settings.SettingsCore
+import com.osfans.trime.suzu.settings.ShuangpinPrefs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -134,10 +137,17 @@ class RimeEngineGateway(
         )
     }
 
-    override suspend fun t9Compiled(): Boolean = rime.runOnReady {
-        val schema = currentSchema().schemaId.ifEmpty { "suzu" }
-        RimeConfig.openSchema(schema).use { it.getList("suzu_t9/compiled", RimeConfig::getString) }.contains("t9")
+    override suspend fun t9Compiled(): Boolean = rime.runOnReady { openSchema().use { it.hasT9() } }
+
+    override suspend fun keyRoots(): Map<Char, KeyRoots> = rime.runOnReady {
+        // 九键优先于形码，与核心一致
+        val scheme = openSchema().use { if (it.hasT9()) null else it.getString(ShuangpinPrefs.KEY_CODE) }
+        if (scheme.isNullOrEmpty()) emptyMap() else SettingsCore.keyRoots(scheme)
     }
+
+    private suspend fun RimeApi.openSchema() = RimeConfig.openSchema(currentSchema().schemaId.ifEmpty { "suzu" })
+
+    private fun RimeConfig.hasT9() = getList("suzu_t9/compiled", RimeConfig::getString).contains("t9")
 
     override suspend fun refresh() {
         val status = rime.runOnReady { statusCached }

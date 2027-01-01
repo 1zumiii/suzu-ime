@@ -800,6 +800,9 @@ class SuzuInputView(
         if (keyHost.metrics.verticalGapPx != targetGapPx) {
             onLayoutPreferenceChanged(PREF_KEY_VERTICAL_GAP)
         }
+        if (keyHost.metrics.rootsStyle != prefs.keyboard.keyRoots.getValue()) {
+            onLayoutPreferenceChanged(AppPrefs.Keyboard.KEY_ROOTS)
+        }
         val targetBarVis = if (prefs.keyboard.hideInputBar.getValue()) View.GONE else View.VISIBLE
         if (barAnimator.visibility != targetBarVis) {
             barAnimator.visibility = targetBarVis
@@ -825,6 +828,10 @@ class SuzuInputView(
                 currentPageView = null
                 pageCache.clear()
                 showPage(activeId)
+            }
+            AppPrefs.Keyboard.KEY_ROOTS -> {
+                keyHost.refreshMetrics()
+                currentPageView?.repaint()
             }
             PREF_HIDE_INPUT_BAR -> {
                 barAnimator.visibility = if (prefs.keyboard.hideInputBar.getValue()) View.GONE else View.VISIBLE

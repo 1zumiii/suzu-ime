@@ -434,6 +434,11 @@
     <string name="suzu_sp_scheme">Shuangpin scheme</string>
     <string name="suzu_sp_code">Shape-based</string>
     <string name="suzu_sp_code_scheme">Shape-based scheme</string>
+    <string name="suzu_key_roots">Key roots</string>
+    <string name="suzu_key_roots_letter">Letters only</string>
+    <string name="suzu_key_roots_main">Letters and main roots</string>
+    <string name="suzu_key_roots_all">All roots</string>
+    <string name="suzu_key_roots_summary">Shows on each key which roots it types, so you can learn as you go.</string>
     <string name="suzu_fuzzy_retry">Could not apply changes. Tap to retry.</string>
     <string name="suzu_ranking">Ranking parameters</string>
     <string name="suzu_cat_long_sentence">Sentence input</string>

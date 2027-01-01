@@ -37,12 +37,13 @@ class KeyPreview(
     private val popupKeyHeight by lazy { context.dp(style.popupKeyHeight) }
     private val popupRadius by lazy { context.dp(style.roundCorner) }
 
-    fun show(viewId: Int, content: String, bounds: Rect) {
+    fun show(viewId: Int, content: String, bounds: Rect, roots: List<String> = emptyList()) {
         if (!popupOnKeyPress()) return
         showingEntryUi[viewId]?.apply {
             dismissJobs.remove(viewId)?.cancel()
             lastShowTime = System.currentTimeMillis()
             setText(content)
+            placePopup(this, bounds, setRoots(roots))
             return
         }
         val popup = (
@@ -52,7 +53,7 @@ class KeyPreview(
             lastShowTime = System.currentTimeMillis()
             setText(content)
         }
-        placePopup(popup, bounds)
+        placePopup(popup, bounds, popup.setRoots(roots))
         showingEntryUi[viewId] = popup
     }
 
@@ -87,17 +88,22 @@ class KeyPreview(
         showingEntryUi.values.forEach { it.refreshColors() }
     }
 
-    private fun placePopup(ui: PopupEntryUi, bounds: Rect) {
+    /** [extra] 是字根要的宽度和多出的高度：气泡向上长，左右不出屏幕 */
+    private fun placePopup(ui: PopupEntryUi, bounds: Rect, extra: Pair<Int, Int>?) {
         val v = ui.root
-        if (v.parent == root) return
+        val width = maxOf(popupWidth, extra?.first ?: 0)
+        val height = popupHeight + (extra?.second ?: 0)
+        val center = (bounds.left + bounds.right - width) / 2
+        val params = root.lParams(width, height) {
+            topMargin = bounds.bottom - height - popupBottomMargin
+            leftMargin = if (extra == null) center else center.coerceIn(0, maxOf(0, root.width - width))
+        }
+        if (v.parent == root) {
+            v.layoutParams = params
+            return
+        }
         (v.parent as? ViewGroup)?.removeView(v)
-        root.add(
-            v,
-            root.lParams(popupWidth, popupHeight) {
-                topMargin = bounds.bottom - popupHeight - popupBottomMargin
-                leftMargin = (bounds.left + bounds.right - popupWidth) / 2
-            },
-        )
+        root.add(v, params)
     }
 
     private fun dismissEntry(viewId: Int, popup: PopupEntryUi) {
