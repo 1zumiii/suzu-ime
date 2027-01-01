@@ -90,6 +90,7 @@ struct ScenePartProps;
 struct SceneTheme;
 struct SceneBeat;
 class SceneStates;
+class SceneSparks;
 enum class SceneEvent : uint8_t { kAppear = 0, kSelect = 1, kPage = 2 };
 inline constexpr size_t kSceneEvents = 3;
 
@@ -107,6 +108,9 @@ class SceneReactions {
   // 有状态机的主题才有
   const std::shared_ptr<SceneStates>& States() const noexcept { return states_; }
   void Hold(int kind, int source, int state);  // 见 SceneStates::Hold
+  // 这一步发生的事记给粒子，在 Step 之后调用，主题里有粒子时才用。返回喷出来的是否还没消失完
+  bool Scatter(const DisplayList& list, const SceneTheme& theme, float dpi_scale);
+  const SceneSparks* Sparks() const noexcept { return sparks_.get(); }
   float Level(int cell, float ease) const noexcept;                         // 这一格选中的程度 [0, 1]
   ScenePose Acting(const ScenePartProps& p, int cell) const noexcept;       // 各动作叠起来的样子
   RectF Followed(float seconds, SceneSelectFeel feel) const noexcept;       // 跟过去的选中框
@@ -134,6 +138,9 @@ class SceneReactions {
   std::vector<Cell> cells_;
   std::vector<Stop> stops_;
   std::shared_ptr<SceneStates> states_;
+  std::shared_ptr<SceneSparks> sparks_;
+  unsigned cues_ = 0;  // 这一步发生了什么，各位对应 ParticleCue
+  bool fresh_ = false, still_ = false;
 };
 
 // 跨帧保存换选过渡进度（滑动、原地亮起与残辉、亮一下），由画布持有

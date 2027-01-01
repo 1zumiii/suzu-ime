@@ -288,6 +288,25 @@ struct SceneEnvironment {
   float soft = 0.0f;       // [0, 1]：在材质的粗糙度之外，再把映出的光抹开多少
 };
 
+// 一批粒子，长度为像素
+enum class ParticleShape : uint8_t { kDot, kSquare, kSpark, kStar, kPetal, kPicture };
+struct SceneParticle {
+  float x = 0.0f, y = 0.0f;
+  float half_w = 1.0f, half_h = 1.0f, angle = 0.0f;  // 火花条的头在 angle 的方向
+  float opacity = 1.0f;
+  Rgba color{};
+  int frame = 0;
+};
+struct SceneParticles {
+  ParticleShape shape = ParticleShape::kDot;
+  std::shared_ptr<const SpriteArt> art;
+  bool tint = false;                  // 贴图乘上粒子的颜色
+  float soft = 0.0f, hollow = 0.0f;   // 边缘虚化；挖空，像气泡
+  float bloom = 0.0f;
+  float z = 0.0f;
+  std::vector<SceneParticle> all;
+};
+
 struct Scene {
   int width = 0, height = 0;
   std::vector<SceneElement> elements;  // 自下而上
@@ -298,6 +317,7 @@ struct Scene {
   std::vector<SceneHalo> halos;        // 深度相同时由远及近，光环和模型也是
   std::vector<SceneRing> rings;
   std::vector<SceneSprite> sprites;    // 深度相同时后面的盖住前面的
+  std::vector<SceneParticles> particles;  // 同上，与贴图深度相同时在贴图前面
   ScenePixelate pixelate{};
   LinearColor ambient{};
   float glare = 0.0f;  // 强光在镜头里的泛光
@@ -390,6 +410,10 @@ class SceneRenderer {
   bool RenderCoarse(const Scene& s, std::vector<uint8_t>& out);
   template <class P>
   void DrawSprites(const Scene& s, bool front, std::vector<P>& out);
+  template <class P>
+  void DrawSprite(const Scene& s, const SceneSprite& p, bool front, std::vector<P>& out);
+  template <class P>
+  void DrawParticles(const Scene& s, const SceneParticles& g, bool front, std::vector<P>& out);
   template <class P>
   void DrawOutline(const Scene& s, int index, std::vector<P>& out);
   // 谁在前谁在后。models 从后到前；separate 标出可以单独重画的模型：在最前面，且不照亮别处

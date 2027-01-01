@@ -333,6 +333,71 @@ bool LoadSceneSprites(const Value& root, SceneTheme& theme, std::string& error) 
   return true;
 }
 
+bool LoadSceneParticles(const Value& root, SceneTheme& theme, std::string& error) {
+  const Value* all = root.Find("particles");
+  if (all == nullptr) return true;
+  if (!all->Is(Value::Kind::kArray) || all->array.size() > kMaxParticleParts) return error = "particles: expected at most 6 entries", false;
+  for (size_t i = 0; i < all->array.size(); ++i) {
+    const Node n{&all->array[i], "particles[" + std::to_string(i) + "]", error};
+    SceneThemeParticles m{};
+    bool hidden = false;
+    int shape = 0, from = 0, side = 5;
+    float seed = 1.0f, direction = -90.0f, spread = 360.0f;
+    std::array<float, 2> spin{};
+    if (!n.Keys({"name", "hidden", "anchor", "when", "z", "seed", "shape", "palette", "rows", "frames", "fps", "from", "side", "outward", "position", "offset", "span", "rate", "burst", "life", "speed",
+                 "direction", "spread", "gravity", "drag", "sway", "size", "scale", "colors", "stops", "vary", "opacity", "fade", "twinkle", "spin", "tumble", "trail", "soft", "hollow", "bloom", "clear_text"})) return false;
+    if (const Value* name = n.v->Find("name"); name != nullptr && !name->Is(Value::Kind::kString)) return n.Bad("name", "expected string");
+    if (!n.Flag("hidden", hidden) || !n.Pick("when", {"always", "horizontal", "vertical"}, m.when) || !n.Num("z", -kMaxDepth, kMaxDepth, m.z) || !n.Num("seed", 0, 1000000, seed) ||
+        !LoadSceneAnchor(*n.v, n.at, true, m.anchor, error) || !n.Pick("shape", {"dot", "square", "spark", "star", "petal", "picture"}, shape) || !n.Num("fps", 0, 30, m.fps) ||
+        !n.Pick("from", {"point", "span", "edge"}, from) || !n.Pick("side", {"none", "top", "bottom", "left", "right", "around"}, side) || !n.Flag("outward", m.outward) ||
+        !n.List("position", -1, 2, {&m.u, &m.v}) || !n.List("offset", -200, 200, {&m.offset_x, &m.offset_y}) || !n.List("span", 0, 2, {&m.span_u, &m.span_v}) || !n.Num("rate", 0, kMaxParticleRate, m.rate) ||
+        !n.List("life", 0.05f, 12, {&m.life[0], &m.life[1]}) || !n.List("speed", 0, 800, {&m.speed[0], &m.speed[1]}) || !n.Num("direction", -360, 360, direction) || !n.Num("spread", 0, 360, spread) ||
+        !n.Num("gravity", -1000, 1000, m.gravity) || !n.Num("drag", 0, 12, m.drag) || !n.List("size", 0.5f, 40, {&m.size[0], &m.size[1]}) || !n.List("scale", 0, 4, {&m.scale[0], &m.scale[1]}) ||
+        !n.Flag("vary", m.vary) || !n.Num("opacity", 0, 1, m.opacity) || !n.List("fade", 0, 1, {&m.fade[0], &m.fade[1]}) || !n.Num("twinkle", 0, 1, m.twinkle) ||
+        !n.List("spin", -1440, 1440, {&spin[0], &spin[1]}) || !n.Num("tumble", 0, 4, m.tumble) || !n.Num("trail", 0, 0.3f, m.trail) || !n.Num("soft", 0, 1, m.soft) || !n.Num("hollow", 0, 1, m.hollow) ||
+        !n.Num("bloom", 0, 8, m.bloom) || !n.Num("clear_text", 0, 1, m.clear_text)) return false;
+    if (m.anchor == SceneAnchor::kItem) return n.Bad("anchor", "particles cannot use 'item'");
+    if (side == 0) return n.Bad("side", "expected 'top', 'bottom', 'left', 'right' or 'around'");
+    if (const Node b = n.Child("burst")) {
+      if (!b.Keys({"appear", "select", "page", "type", "over"}) || !b.Num("over", 0, 3, m.over)) return false;
+      size_t at = 0;
+      for (const char* key : {"appear", "select", "page", "type"}) if (!b.Num(key, 0, kMaxParticleBurst, m.burst[at++])) return false;
+    }
+    if (const Node w = n.Child("sway")) {
+      if (!w.Keys({"amplitude", "period"}) || !w.Num("amplitude", 0, 60, m.sway) || !w.Num("period", 0.2f, 20, m.sway_period)) return false;
+    }
+    const Value *colors = n.v->Find("colors"), *stops = n.v->Find("stops");
+    if (colors != nullptr) {
+      if (!colors->Is(Value::Kind::kArray) || colors->array.empty() || colors->array.size() > m.colors.color.size()) return n.Bad("colors", "expected 1 to 4 colors");
+      for (const Value& c : colors->array) {
+        const size_t at = static_cast<size_t>(m.colors.count++);
+        if (!n.Hex(c, "colors", m.colors.color[at])) return false;
+        m.colors.at[at] = colors->array.size() > 1 ? static_cast<float>(at) / static_cast<float>(colors->array.size() - 1) : 0.0f;
+      }
+    }
+    if (stops != nullptr) {
+      if (colors == nullptr || !stops->Is(Value::Kind::kArray) || stops->array.size() != colors->array.size()) return n.Bad("stops", "expected one number for each color");
+      for (size_t at = 0; at < stops->array.size(); ++at) {
+        if (!n.Range(stops->array[at], "stops", at > 0 ? m.colors.at[at - 1] : 0.0f, 1, m.colors.at[at])) return false;
+      }
+    }
+    m.shape = static_cast<ParticleShape>(shape), m.from = static_cast<ParticleFrom>(from), m.side = static_cast<SceneRoute::Along>(side);
+    if (m.shape == ParticleShape::kPicture) {
+      auto art = std::make_shared<SpriteArt>();
+      if (!Art(n, *art)) return false;
+      m.art = std::move(art);
+    } else if (m.colors.count == 0) {
+      m.colors.count = 1, m.colors.color[0] = Rgba{255, 255, 255, 255};
+    }
+    for (auto* range : {&m.life, &m.speed, &m.size}) if ((*range)[0] > (*range)[1]) std::swap((*range)[0], (*range)[1]);
+    m.seed = static_cast<int>(seed), m.direction = direction * kDeg, m.spread = spread * kDeg, m.spin = {spin[0] * kDeg, spin[1] * kDeg};
+    m.source = static_cast<int>(i);
+    m.Measure();
+    if (!hidden) theme.particles.push_back(std::move(m));
+  }
+  return true;
+}
+
 bool LoadScenePixelate(const Value& root, SceneTheme& theme, std::string& error) {
   const Node n{root.Find("pixelate"), "pixelate", error};
   if (!n) return true;

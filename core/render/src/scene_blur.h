@@ -59,7 +59,10 @@ class LowRow {
   LinearColor At(int x) const noexcept {
     const float fx = std::clamp((x + 0.5f) / kLow - 0.5f, 0.0f, static_cast<float>(w_ - 1));
     const int x0 = static_cast<int>(fx);
-    const float u = fx - x0;
+    return Between(x0, fx - x0);
+  }
+  // 第 x0 列往右 u 处
+  LinearColor Between(int x0, float u) const noexcept {
     const LinearColor &a = row_[static_cast<size_t>(x0)], &b = row_[static_cast<size_t>(x0) + 1];
     return LinearColor{a.r + (b.r - a.r) * u, a.g + (b.g - a.g) * u, a.b + (b.b - a.b) * u};
   }

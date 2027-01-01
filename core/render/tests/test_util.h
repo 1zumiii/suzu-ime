@@ -26,6 +26,7 @@ void RunSceneGlowTests();
 void RunSurroundingsTests();
 void RunRefractionTests();
 void RunDynamicRangeTests();
+void RunParticleTests();
 void RunPixelTests();
 void RunStrokeTests();
 void RunTextStyleTests();

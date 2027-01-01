@@ -47,7 +47,7 @@ class ThemeReader {
   bool Read(const Value& root, SceneTheme& t) {
     float version = 0.0f;
     if (!Keys(root, "theme", {"version", "name", "template", "colors", "materials", "slots", "lights", "models", "rings", "halos",
-                             "ambient", "glare", "frost", "text", "pixel", "layout", "transitions", "environment", "contact", "sprites", "pixelate", "hdr"}) || !Num(root, "theme", "frost", 0, 0.9f, t.frost) ||
+                             "ambient", "glare", "frost", "text", "pixel", "layout", "transitions", "environment", "contact", "sprites", "particles", "pixelate", "hdr"}) || !Num(root, "theme", "frost", 0, 0.9f, t.frost) ||
         !Num(root, "theme", "version", 1, 1, version, true) || !Str(root, "theme", "name", t.name, true) ||
         !Template(root, t) || !Choice(root, "theme", "colors", "theme", "user", t.user_colors) ||
         !Num(root, "theme", "glare", 0, 1, t.glare) || !Num(root, "theme", "contact", 0, 1, t.contact) || !Pixel(root, t) || !LoadSceneTransitions(root, t.transitions, error_) || ((t.pixel == nullptr || root.Find("materials") != nullptr) && !Materials(root, t.user_colors)) || !Slots(root, t)) {
@@ -60,7 +60,7 @@ class ThemeReader {
     if (const Value* a = root.Find("ambient")) {
       if (!Keys(*a, "ambient", {"color", "intensity"}) || !Light(*a, "ambient", t.ambient)) return false;
     }
-    return Lights(root, t) && Environment(root, t) && Models(root, t) && Reacts(t) && Rings(root, t) && Halos(root, t) && LoadSceneSprites(root, t, error_) && LoadScenePixelate(root, t, error_) && LoadSceneHdr(root, t, error_) && Text(root, t);
+    return Lights(root, t) && Environment(root, t) && Models(root, t) && Reacts(t) && Rings(root, t) && Halos(root, t) && LoadSceneSprites(root, t, error_) && LoadSceneParticles(root, t, error_) && LoadScenePixelate(root, t, error_) && LoadSceneHdr(root, t, error_) && Text(root, t);
   }
 
  private:
@@ -717,6 +717,16 @@ std::vector<ScenePart> CollectSceneParts(const DisplayList& list, const SceneThe
     SpriteHalf(m, p->anchor, s, p->half_w, p->half_h);
     place(p, m.z, 0.0f);
   }
+  for (const SceneThemeParticles& m : theme.particles) {
+    ScenePart* p = add(ScenePartKind::kParticles, m);
+    if (p == nullptr) continue;
+    const bool edge = m.from == ParticleFrom::kEdge, span = m.from == ParticleFrom::kSpan;
+    if (edge) p->x = (p->anchor.left + p->anchor.right) * 0.5f, p->y = (p->anchor.top + p->anchor.bottom) * 0.5f;
+    p->x += m.offset_x * s, p->y += m.offset_y * s;
+    p->half_w = edge ? p->anchor.Width() * 0.5f : std::max(8.0f * s, span ? p->anchor.Width() * m.span_u * 0.5f : 0.0f);
+    p->half_h = edge ? p->anchor.Height() * 0.5f : std::max(8.0f * s, span ? p->anchor.Height() * m.span_v * 0.5f : 0.0f);
+    place(p, m.z, 0.0f);
+  }
   std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   for (const auto& kv : sorted) out.push_back(kv.second);
   for (const SceneThemeLight& l : theme.lights) add(ScenePartKind::kLight, l);
@@ -821,7 +831,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   placer.Lights(theme, sc, widest);
   placer.Models(theme, sc);
   placer.Sprites(theme, sc);
-
+  placer.Particles(theme, sc);
   placer.Rings(theme, sc);
   placer.Halos(theme, sc);
 
@@ -835,6 +845,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     include(e.rect.left - m, e.rect.top - m, e.rect.right + m, e.rect.bottom + m);
   }
   placer.Reach(theme, include);
+  placer.ParticleReach(theme, include);
   std::shared_ptr<PixelFrame> pixel = theme.pixel != nullptr ? BuildPixelFrame(list, theme.pixel, s, elapsed_s) : nullptr;
   if (pixel != nullptr) {
     const float c = static_cast<float>(pixel->cell);
@@ -877,6 +888,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     h.y += oy;
   }
   for (SceneSprite& p : sc.sprites) p.x += ox, p.y += oy;
+  for (SceneParticles& g : sc.particles) for (SceneParticle& p : g.all) p.x += ox, p.y += oy;
   sc.pixelate = ScenePixelate{cell, theme.pixel_levels};
   return true;
 }

@@ -13,6 +13,7 @@ public enum ScenePartKind
     Ring,
     Halo,
     Sprite,
+    Particles,
 }
 
 /// <summary>场景里的一个部件：种类和它在主题文件对应列表里的序号。</summary>
@@ -37,6 +38,7 @@ public sealed partial class SceneDocument
         (ScenePartKind.Ring, "rings", "光环"),
         (ScenePartKind.Halo, "halos", "光晕"),
         (ScenePartKind.Sprite, "sprites", "贴图"),
+        (ScenePartKind.Particles, "particles", "粒子"),
     };
 
     private readonly JsonObject _identity;
@@ -164,7 +166,7 @@ public sealed partial class SceneDocument
     public static string KindName(ScenePartKind kind) => Lists.First(l => l.Kind == kind).Name;
 
     /// <summary>每种最多几个，与引擎 scene_theme.cpp 相同。</summary>
-    public static int Limit(ScenePartKind kind) => kind switch { ScenePartKind.Light => 4, ScenePartKind.Sprite => 12, _ => 8 };
+    public static int Limit(ScenePartKind kind) => kind switch { ScenePartKind.Light => 4, ScenePartKind.Sprite => 12, ScenePartKind.Particles => 6, _ => 8 };
 
     /// <summary>新增一个灯光、光环、光晕或贴图，给一套在任何场景里都看得出来的默认值。</summary>
     public ScenePartId Add(ScenePartKind kind) => Apply("part.add", ("kind", (int)kind));

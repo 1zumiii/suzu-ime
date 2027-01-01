@@ -609,8 +609,10 @@ bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, floa
                           double elapsed_s, SceneMotionState& state, bool reduced_motion,
                           SceneFrame& out, size_t max_pixels) {
   const float tail = theme.ReactTail();
-  const bool moving = tail > 0.0f && state.reactions.Step(list, elapsed_s, theme.transitions.speed, tail, reduced_motion, theme.HasStates() ? &theme : nullptr, theme.serial);
-  if (!BuildSelecting(list, theme, dpi_scale, elapsed_s, state, reduced_motion, out, max_pixels, tail > 0.0f ? &state.reactions : nullptr)) return false;
+  const bool sparks = !theme.particles.empty(), reacts = tail > 0.0f || sparks;
+  bool moving = reacts && state.reactions.Step(list, elapsed_s, theme.transitions.speed, tail, reduced_motion, theme.HasStates() ? &theme : nullptr, theme.serial);
+  if (sparks) moving = state.reactions.Scatter(list, theme, dpi_scale) || moving;
+  if (!BuildSelecting(list, theme, dpi_scale, elapsed_s, state, reduced_motion, out, max_pixels, reacts ? &state.reactions : nullptr)) return false;
   out.settling = out.settling || moving;
   MeasureClearance(list, theme, dpi_scale, state, out);
   return true;

@@ -16,6 +16,8 @@ constexpr std::initializer_list<std::string_view> kProps{"anchor", "when", "sele
 constexpr std::initializer_list<std::string_view> kShared{"anchor", "when", "selected", "ease", "follow", "on", "states", "next"};  // 灯光、光环、光斑没有路线和伸缩
 constexpr std::initializer_list<std::string_view> kModelOwn{"squash", "bend", "perspective", "refract"};
 constexpr std::initializer_list<std::string_view> kSpriteOwn{"unit", "fps", "palette", "rows", "frames"};
+constexpr std::initializer_list<std::string_view> kParticleOwn{"anchor", "when", "seed", "shape", "palette", "rows", "frames", "fps", "from", "side", "outward", "position", "offset", "span", "rate", "burst", "life", "speed", "direction", "spread", "gravity",
+                                                              "drag", "sway", "size", "scale", "colors", "stops", "vary", "opacity", "fade", "twinkle", "spin", "tumble", "trail", "soft", "hollow", "bloom", "clear_text"};
 
 bool OneOf(std::string_view key, std::initializer_list<std::string_view> all) { return std::find(all.begin(), all.end(), key) != all.end(); }
 
@@ -60,7 +62,7 @@ Value FxStart(std::string_view key) {
 }  // namespace
 
 bool PutPart(int kind, Value& part, const Value& op) {
-  return kind == 5 ? Put(part, op, kProps, kSpriteOwn) : kind == 2 ? Put(part, op, kProps, kModelOwn) : Put(part, op, kShared);
+  return kind == 6 ? Put(part, op, kParticleOwn) : kind == 5 ? Put(part, op, kProps, kSpriteOwn) : kind == 2 ? Put(part, op, kProps, kModelOwn) : Put(part, op, kShared);
 }
 bool PutSlot(Value& slot, const Value& op) { return Put(slot, op, {"surface"}); }
 bool PutScene(Value& root, const Value& op) { return Put(root, op, {"pixelate", "hdr"}); }
@@ -105,7 +107,8 @@ bool NeedsLightProps(const Value& root) {
 }
 
 bool NeedsRefraction(const Value& root) {
-  if (root.Find("hdr") != nullptr) return true;
+  const Value* particles = root.Find("particles");
+  if (root.Find("hdr") != nullptr || (particles != nullptr && !particles->array.empty())) return true;
   const Value *models = root.Find("models"), *slots = FindObject(&root, "slots");
   if (models != nullptr && std::any_of(models->array.begin(), models->array.end(), [](const Value& m) { return m.Find("refract") != nullptr; })) return true;
   return slots != nullptr && std::any_of(slots->object.begin(), slots->object.end(), [](const auto& s) {

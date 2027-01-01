@@ -21,7 +21,7 @@ inline constexpr const char* kRecentSceneSince = "3.3.0";
 inline constexpr const char* kSurroundingsSince = "3.4.0";
 // 从这一版起认识贴图、像素化、表面花样，以及部件的挂载、动作、路线与伸缩
 inline constexpr const char* kPartPropsSince = "3.7.0";
-// 从这一版起，灯光和光环也有动作、跟随与状态，光环能挂到每个候选上；模型能透光折射，玻璃边缘有色散，场景能用高动态范围
+// 从这一版起，灯光和光环也有动作、跟随与状态，光环能挂到每个候选上；模型能透光折射，玻璃边缘有色散，场景能用高动态范围，能放粒子
 inline constexpr const char* kLightPropsSince = "4.1.1";
 
 Value LayoutView(const Value& root);
@@ -68,6 +68,8 @@ bool PutPart(int kind, Value& part, const Value& op);
 bool PutSlot(Value& slot, const Value& op);
 bool PutScene(Value& root, const Value& op);
 Value NewSprite();
+// particle_presets.cpp：换成一组现成的参数（sparks、stardust、bubbles、snow、petals），名字、前后、种子不变。没有这一组时返回 false
+bool UseParticlePreset(Value& part, std::string_view id);
 bool HasSurfaceFx(const Value* slot, std::string_view name);
 void ListSurfaceFx(const Value* slot, Value& out);
 bool SetSurfaceFx(Value& slot, std::string_view name, bool on);

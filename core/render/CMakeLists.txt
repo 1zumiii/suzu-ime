@@ -23,6 +23,7 @@ add_library(suzu_render_core STATIC
   src/scene_states.cpp
   src/scene_place.cpp
   src/scene_sprite.cpp
+  src/scene_particles.cpp
   src/scene_tremor.cpp
   src/scene_pager.cpp
   src/scene_texture.cpp
@@ -48,6 +49,7 @@ add_library(suzu_render_core STATIC
   src/appearance/scene_editor.cpp
   src/appearance/scene_editor_ext.cpp
   src/appearance/scene_editor_parts.cpp
+  src/appearance/particle_presets.cpp
 )
 
 target_include_directories(suzu_render_core PUBLIC
@@ -78,6 +80,7 @@ if(SUZU_RENDER_BUILD_TESTS)
     tests/surroundings_tests.cpp
     tests/refraction_tests.cpp
     tests/dynamic_range_tests.cpp
+    tests/particle_tests.cpp
     tests/pixel_tests.cpp
     tests/stroke_tests.cpp
     tests/text_style_tests.cpp

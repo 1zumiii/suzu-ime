@@ -48,51 +48,62 @@ uint8_t Quantized(float v, float levels) noexcept { return static_cast<uint8_t>(
 
 }  // namespace
 
+// 贴图和粒子按深度穿插。在后面的由近及远垫进去
 template <class P>
 void SceneRenderer::DrawSprites(const Scene& s, bool front, std::vector<P>& out) {
-  // 在后面的由近及远垫进去
-  const int n = static_cast<int>(s.sprites.size());
-  for (int i = 0; i < n; ++i) {
-    const SceneSprite& p = s.sprites[static_cast<size_t>(front ? i : n - 1 - i)];
-    if ((p.z >= 0.0f) != front || p.art == nullptr) continue;
-    const SpriteArt& art = *p.art;
-    const std::vector<uint8_t>& frame = art.frames[static_cast<size_t>(p.frame) % art.frames.size()];
-    std::vector<Rgba> colors(art.palette.size());
-    std::vector<LinearColor> light(art.palette.size());
-    const std::vector<float>& encode = EncodeTable();
-    for (size_t c = 1; c < colors.size(); ++c) {
-      const LinearColor l = ToLinear(art.palette[c]);
-      light[c] = LinearColor{l.r * p.tint.r * p.bright + p.glow.r, l.g * p.tint.g * p.bright + p.glow.g, l.b * p.tint.b * p.bright + p.glow.b};
-      const auto code = [&](float v) { return static_cast<uint8_t>(encode[static_cast<size_t>(Sat(v) * 4096.0f + 0.5f)] * 255.0f + 0.5f); };
-      colors[c] = Rgba{code(light[c].r), code(light[c].g), code(light[c].b), 255};
-    }
-    const SpriteAxis ax(p.half_w, p.unit, art.width, p.stretch_x, p.repeat, p.cut_x), ay(p.half_h, p.unit, art.height, p.stretch_y, p.repeat, p.cut_y);
-    const float cs = std::cos(p.angle), sn = std::sin(p.angle);
-    const float rx = std::fabs(cs) * p.half_w + std::fabs(sn) * p.half_h, ry = std::fabs(sn) * p.half_w + std::fabs(cs) * p.half_h;
-    // 不转的时候对齐到整像素，格子大小才一致
-    const float ox = p.angle == 0.0f ? std::round(p.x - p.half_w) + p.half_w : p.x, oy = p.angle == 0.0f ? std::round(p.y - p.half_h) + p.half_h : p.y;
-    const int x0 = std::max(0, static_cast<int>(std::floor(ox - rx))), x1 = std::min(s.width, static_cast<int>(std::ceil(ox + rx)));
-    const int y0 = std::max(0, static_cast<int>(std::floor(oy - ry))), y1 = std::min(s.height, static_cast<int>(std::ceil(oy + ry)));
-    for (int y = y0; y < y1; ++y) {
-      for (int x = x0; x < x1; ++x) {
-        const float dx = static_cast<float>(x) + 0.5f - ox, dy = static_cast<float>(y) + 0.5f - oy;
-        const float lx = dx * cs + dy * sn, ly = dy * cs - dx * sn;
-        const int cx = ax.At(p.flip ? -lx : lx), cy = ay.At(ly);
-        if (cx < 0 || cy < 0) continue;
-        const uint8_t c = frame[static_cast<size_t>(cy) * static_cast<size_t>(art.width) + static_cast<size_t>(cx)];
-        if (c == 0) continue;
-        P* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * kSpan<P>];
-        if constexpr (std::is_same_v<P, float>) {
-          // 比白色还亮的才算光，其余照原色
-          const float lit = Sat((std::max({light[c].r, light[c].g, light[c].b}) - 1.0f) * 4.0f);
-          if (front) LayOver(o, light[c], p.opacity, lit);
-          else LayUnder(o, light[c], p.opacity, lit);
-        } else {
-          if (front) BlendOver(o, colors[c], p.opacity, 0.5f);
-          else BlendUnder(o, colors[c], p.opacity, 0.5f);
-        }
-        if (p.bloom > 0.0f && bright_w_ > 0) AddBrightModel(x, y, light[c], p.bloom * p.opacity);
+  const size_t n = s.sprites.size(), m = s.particles.size();
+  for (size_t i = 0, j = 0; i + j < n + m;) {
+    const SceneSprite* p = i < n ? &s.sprites[front ? i : n - 1 - i] : nullptr;
+    const SceneParticles* g = j < m ? &s.particles[front ? j : m - 1 - j] : nullptr;
+    const bool sprite = g == nullptr || (p != nullptr && (front ? p->z <= g->z : p->z > g->z));
+    if (sprite) ++i;
+    else ++j;
+    if (((sprite ? p->z : g->z) >= 0.0f) != front) continue;
+    if (sprite) DrawSprite(s, *p, front, out);
+    else DrawParticles(s, *g, front, out);
+  }
+}
+
+template <class P>
+void SceneRenderer::DrawSprite(const Scene& s, const SceneSprite& p, bool front, std::vector<P>& out) {
+  if (p.art == nullptr) return;
+  const SpriteArt& art = *p.art;
+  const std::vector<uint8_t>& frame = art.frames[static_cast<size_t>(p.frame) % art.frames.size()];
+  std::vector<Rgba> colors(art.palette.size());
+  std::vector<LinearColor> light(art.palette.size());
+  const std::vector<float>& encode = EncodeTable();
+  for (size_t c = 1; c < colors.size(); ++c) {
+    const LinearColor l = ToLinear(art.palette[c]);
+    light[c] = LinearColor{l.r * p.tint.r * p.bright + p.glow.r, l.g * p.tint.g * p.bright + p.glow.g, l.b * p.tint.b * p.bright + p.glow.b};
+    const auto code = [&](float v) { return static_cast<uint8_t>(encode[static_cast<size_t>(Sat(v) * 4096.0f + 0.5f)] * 255.0f + 0.5f); };
+    colors[c] = Rgba{code(light[c].r), code(light[c].g), code(light[c].b), 255};
+  }
+  const SpriteAxis ax(p.half_w, p.unit, art.width, p.stretch_x, p.repeat, p.cut_x), ay(p.half_h, p.unit, art.height, p.stretch_y, p.repeat, p.cut_y);
+  const float cs = std::cos(p.angle), sn = std::sin(p.angle);
+  const float rx = std::fabs(cs) * p.half_w + std::fabs(sn) * p.half_h, ry = std::fabs(sn) * p.half_w + std::fabs(cs) * p.half_h;
+  // 不转的时候对齐到整像素，格子大小才一致
+  const float ox = p.angle == 0.0f ? std::round(p.x - p.half_w) + p.half_w : p.x, oy = p.angle == 0.0f ? std::round(p.y - p.half_h) + p.half_h : p.y;
+  const int x0 = std::max(0, static_cast<int>(std::floor(ox - rx))), x1 = std::min(s.width, static_cast<int>(std::ceil(ox + rx)));
+  const int y0 = std::max(0, static_cast<int>(std::floor(oy - ry))), y1 = std::min(s.height, static_cast<int>(std::ceil(oy + ry)));
+  for (int y = y0; y < y1; ++y) {
+    for (int x = x0; x < x1; ++x) {
+      const float dx = static_cast<float>(x) + 0.5f - ox, dy = static_cast<float>(y) + 0.5f - oy;
+      const float lx = dx * cs + dy * sn, ly = dy * cs - dx * sn;
+      const int cx = ax.At(p.flip ? -lx : lx), cy = ay.At(ly);
+      if (cx < 0 || cy < 0) continue;
+      const uint8_t c = frame[static_cast<size_t>(cy) * static_cast<size_t>(art.width) + static_cast<size_t>(cx)];
+      if (c == 0) continue;
+      P* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * kSpan<P>];
+      if constexpr (std::is_same_v<P, float>) {
+        // 比白色还亮的才算光，其余照原色
+        const float lit = Sat((std::max({light[c].r, light[c].g, light[c].b}) - 1.0f) * 4.0f);
+        if (front) LayOver(o, light[c], p.opacity, lit);
+        else LayUnder(o, light[c], p.opacity, lit);
+      } else {
+        if (front) BlendOver(o, colors[c], p.opacity, 0.5f);
+        else BlendUnder(o, colors[c], p.opacity, 0.5f);
       }
+      if (p.bloom > 0.0f && bright_w_ > 0) AddBrightModel(x, y, light[c], p.bloom * p.opacity);
     }
   }
 }
@@ -213,6 +224,9 @@ bool SceneRenderer::RenderSmall(const Scene& s, int cell, int& w, int& h, std::v
     const float unit = std::max(1.0f, std::round(p.unit * k)), fit = unit / std::max(1e-3f, p.unit);
     p.half_w = p.stretch_x ? std::round(p.half_w * k) : p.half_w * fit, p.half_h = p.stretch_y ? std::round(p.half_h * k) : p.half_h * fit;
     p.unit = unit;
+  }
+  for (SceneParticles& g : c.particles) {
+    for (SceneParticle& p : g.all) p.x *= k, p.y *= k, p.half_w = std::max(0.5f, p.half_w * k), p.half_h = std::max(0.5f, p.half_h * k);
   }
   if (coarse_ == nullptr) coarse_ = std::make_unique<SceneRenderer>(), coarse_->hard_ = true;
   if (!coarse_->Render(c, out)) return false;

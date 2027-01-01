@@ -16,7 +16,7 @@ void SceneClearance::Prepare(const SceneTheme& theme) {
   if (theme_ == theme.serial && theme_ != 0) return;
   theme_ = theme.serial, key_.clear();
   still_ = theme;
-  still_.lights.clear(), still_.halos.clear();
+  still_.lights.clear(), still_.halos.clear(), still_.particles.clear();
   still_.glare = 0.0f, still_.contact = 0.0f, still_.environment = SceneEnvironment{};
   moves_ = {false, false};
   const auto settle = [&](auto& part) {

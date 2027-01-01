@@ -12,6 +12,7 @@
 
 #include "suzu/render/display_list.h"
 #include "suzu/render/scene.h"
+#include "suzu/render/scene_particles.h"
 #include "suzu/render/scene_parts.h"
 
 namespace suzu::render {
@@ -156,6 +157,7 @@ struct SceneTheme {
   std::vector<SceneThemeRing> rings;
   std::vector<SceneThemeHalo> halos;
   std::vector<SceneThemeSprite> sprites;
+  std::vector<SceneThemeParticles> particles;
   float pixel_cell = 0.0f;  // 像素化的格子，dp，0 为不用
   float pixel_text = 0.0f;  // 每个字画成几格高，0 为文字照原样。格子随字号放大缩小
   int pixel_levels = 8;
@@ -228,7 +230,7 @@ struct CanvasMargins {
 bool FitMargins(int width, int height, size_t max_pixels, CanvasMargins& m) noexcept;
 
 // 编辑器点选和拖动用：场景里的一个部件。数值经 C ABI 传给设置页，只增不改。
-enum class ScenePartKind : uint8_t { kLight = 1, kModel = 2, kRing = 3, kHalo = 4, kSprite = 5 };
+enum class ScenePartKind : uint8_t { kLight = 1, kModel = 2, kRing = 3, kHalo = 4, kSprite = 5, kParticles = 6 };
 
 struct ScenePart {
   ScenePartKind kind = ScenePartKind::kLight;

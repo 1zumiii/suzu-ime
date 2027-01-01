@@ -34,6 +34,7 @@ const std::array<float, 256>& DecodeTable() {
 
 bool SceneRenderer::StartBloom(const Scene& s) {
   const bool any = std::any_of(s.sprites.begin(), s.sprites.end(), [](const SceneSprite& p) { return p.bloom > 0.0f; }) ||
+                   std::any_of(s.particles.begin(), s.particles.end(), [](const SceneParticles& p) { return p.bloom > 0.0f; }) ||
                    std::any_of(s.models.begin(), s.models.end(), [](const SceneModel& m) { return m.bloom > 0.0f; }) ||
                    std::any_of(s.rings.begin(), s.rings.end(), [](const SceneRing& r) { return r.bloom > 0.0f; }) ||
                    std::any_of(s.elements.begin(), s.elements.end(), [](const SceneElement& e) { return e.outline.bloom > 0.0f; });
@@ -104,14 +105,22 @@ void SceneRenderer::AddBloom(const Scene& s, std::vector<P>& out) {
 
   const std::vector<float>& encode = EncodeTable();
   const std::array<float, 256>& decode = DecodeTable();
-  const auto lift = [&](uint8_t v, float behind, float light, float bias) {
-    const float was = std::min(255.0f, v + behind);
-    const float to = encode[static_cast<size_t>(std::min(1.0f, decode[static_cast<size_t>(was)] + light) * 4096.0f)] * 255.0f;
-    return static_cast<uint8_t>(std::min(255.0f, v + std::max(0.0f, to - std::floor(was)) + bias));
+  const auto lift = [from = decode.data(), to = encode.data()](uint8_t* o, const LinearColor& light, float behind, float bias) {
+    const float v[4] = {static_cast<float>(o[0]), static_cast<float>(o[1]), static_cast<float>(o[2]), 0.0f};
+    int32_t was[4], at[4];
+    Min(F4::Load(v) + behind, 255.0f).StoreInt(was);
+    const float old[4] = {from[was[0]], from[was[1]], from[was[2]], 0.0f}, more[4] = {light.b, light.g, light.r, 0.0f};
+    (Min(F4::Load(old) + F4::Load(more), 1.0f) * 4096.0f).StoreInt(at);
+    const float next[4] = {to[at[0]], to[at[1]], to[at[2]], 0.0f};
+    Min(F4::Load(v) + Max(F4::Load(next) * 255.0f - F4::FromInt(was), 0.0f) + bias, 255.0f).StoreInt(at);
+    for (int i = 0; i < 3; ++i) o[i] = static_cast<uint8_t>(at[i]);
   };
   LowRow row(sum, w, h);
   std::vector<char> lit(static_cast<size_t>(w));
   std::vector<float> source(static_cast<size_t>(s.width));
+  // 一格里每个像素在左右两格之间的位置，除了最边上都一样
+  std::array<float, kLow> part{};
+  for (int i = 0; i < kLow; ++i) part[static_cast<size_t>(i)] = (kLow + i + 0.5f) / kLow - 0.5f - static_cast<float>(i < kLow / 2 ? 0 : 1);
   for (int y = 0; y < s.height; ++y) {
     const int near0 = std::max(0, y / kLow - 1), near1 = std::min(h - 1, y / kLow + 1);
     std::fill(lit.begin(), lit.end(), char{0});
@@ -130,7 +139,8 @@ void SceneRenderer::AddBloom(const Scene& s, std::vector<P>& out) {
       if (!lit[static_cast<size_t>(cell)]) continue;
       for (int x = cell * kLow; x < std::min(s.width, (cell + 1) * kLow); ++x) {
         P* o = &out[(static_cast<size_t>(y) * s.width + x) * kSpan<P>];
-        LinearColor c = row.At(x);
+        const int i = x - cell * kLow;
+        LinearColor c = cell > 0 && cell + 1 < w ? row.Between(i < kLow / 2 ? cell - 1 : cell, part[static_cast<size_t>(i)]) : row.At(x);
         const float keep = 1.0f - (1.0f - kOnSource) * source[static_cast<size_t>(x)];
         c = LinearColor{c.r * keep, c.g * keep, c.b * keep};
         if constexpr (std::is_same_v<P, float>) {
@@ -140,9 +150,7 @@ void SceneRenderer::AddBloom(const Scene& s, std::vector<P>& out) {
           continue;
         } else {
           const float behind = (255 - o[3]) * kWindowBehind, bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
-          o[0] = lift(o[0], behind, c.b, bias);
-          o[1] = lift(o[1], behind, c.g, bias);
-          o[2] = lift(o[2], behind, c.r, bias);
+          lift(o, c, behind, bias);
         }
       }
     }

@@ -46,6 +46,7 @@
 | `models[]`（最多 8 个） | `file`、`anchor`、`position`（`[u, v]`）、`offset`（`[x, y]`，再平移的固定距离，不随面板大小变）、`size`（直径）、`rotation`、`spin`（度/秒）、`layer`（`front` 或 `back`）、`z`、`motion` |
 | `rings[]`（最多 8 个） | 椭圆环，上半圈在后，下半圈在前。`anchor`、`position`、`size`（均为锚点矩形的比例）、`tilt`、`width`、`color`（必填）、`opacity`（`[后, 前]`）、`count`（等分段数）、`start`、`arc`（每段的角度）、`trail`（渐隐拖尾）、`ticks`（大于 0 时改画此长度的刻度）、`glow`、`speed`、`z` |
 | `sprites[]`（最多 12 个） | 像素贴图，每格对应一个字符。`palette`（1–48 种颜色，键是一个字符）、`rows`（每行一个字符串，空格和 `.` 为透明）或 `frames`（1–64 帧，每帧写法同 `rows`，大小相同），最大 128×64 格；`fps`（帧率，0–30）、`unit`（像素格尺寸，0.25–20，默认 2）、`opacity`、`bloom`、`anchor`、`position`、`offset`、`z`（默认 5）、`motion`。需要 3.7.0 及以上版本 |
+| `particles[]`（最多 6 个） | 粒子，见“粒子”。需要 4.1.1 及以上版本 |
 | `halos[]`（最多 8 个） | 柔光斑，默认在形状之后。`anchor`、`position`、`offset`、`size`（锚点矩形的比例）或 `diameter`（固定大小）、`color`（必填）、`opacity`、`z`、`motion`、`pulse` |
 | `transitions.select` | 换选动效。`style`（`jump` 直接跳、`slide` 滑过去、`glow` 原地亮起，旧的留残辉）、`feel`（`smooth`、`bounce`、`snappy`）、`duration`（滑动用时）、`rise`、`fade`（亮起和暗下的用时），均为 0.01–2 秒；`snap_after`（动到一半卡住超过这么多秒就直接到位，0–5）；`pulse`（刚选中时亮一下：`duration`、`outline_bloom`、`glow` 0–8、`scale` 0–0.25）；`tremor`（选中的文字颤动：`amount` 0–4 pt、`flicker` 0–1、`rate` 每秒 0.5–20 下）。需要 3.3.0 及以上版本 |
 | `ambient` | `color`、`intensity` |
@@ -82,7 +83,7 @@
 
 会动的主题每秒重画约 32 次。灯光、描边、环、光斑，以及候选框前面不发光模型的运动开销较小；发光模型或候选框后面的模型运动时需要重画整个场景。
 
-`lights`、`models`、`rings`、`halos`、`sprites` 的每一项还可以写 `name`（设置页里显示的名称）和 `hidden`（为 `true` 时不画，仍会检查内容，也计入数量上限）。
+`lights`、`models`、`rings`、`halos`、`sprites`、`particles` 的每一项还可以写 `name`（设置页里显示的名称）和 `hidden`（为 `true` 时不画，仍会检查内容，也计入数量上限）。
 
 ## 部件的通用属性
 
@@ -104,6 +105,43 @@
 模型的静态形状也支持以下属性：`squash`、`bend` 同上，`perspective`（0–1，近大远小，默认 0）。旋转模型时，适当提高 `perspective` 可增强立体感。
 
 使用 `stretch` 时，模型中段的截面应保持一致。将圆角、螺丝等细节放在两端。
+
+### 粒子
+
+`particles` 的每一项从一个点、一段线或矩形的边上放出许多小东西，可以一直冒，也可以在弹出、打字、换选、翻页时喷一批。位置只由出生的时刻和 `seed` 决定，同一时刻总是同一幅画面。同时最多 400 个，超出时先出生的先消失。离出生处横向最远 160 dp、纵向最远 110 dp，快到边上时淡出。候选框变宽变窄时，已经飞出去的留在原处。打开“减弱动态效果”或动画速度为 0 时不画。
+
+```json
+"particles": [
+  {"name": "火花", "anchor": "selected", "shape": "spark", "from": "edge", "outward": true, "direction": 0, "spread": 110,
+   "burst": {"type": 16, "select": 14}, "life": [0.35, 0.85], "speed": [50, 190], "gravity": 200, "drag": 3.4,
+   "size": [1.8, 3.2], "colors": ["#FFEDB0", "#FFB836", "#B23A12"], "fade": [0, 0.35], "bloom": 1.5}
+]
+```
+
+| 键 | 内容 |
+|---|---|
+| `anchor`、`when`、`z` | 同其他部件，`anchor` 不能用 `item`。`z` 默认 5，小于 0 时画在候选框后面 |
+| `from` | 从哪里出生：`point`（默认）、`span`（一段线，两个方向都有长度时是一片）、`edge`（矩形的边上） |
+| `position`、`offset` | 点或线的中心，写法同贴图。`edge` 只看 `offset` |
+| `span` | `span` 的宽和高，矩形的几倍，0–2，默认 `[1, 0]` |
+| `side`、`outward` | 只用于 `edge`。`side`：`around`（默认）、`top`、`bottom`、`left`、`right`。`outward` 为 `true` 时，方向从那条边的外侧量起 |
+| `rate` | 一直冒时每秒几个，0–120，默认 0 |
+| `burst` | 一次喷几个，0–120：`appear`（弹出）、`type`（打字）、`select`（换选）、`page`（翻页）。`over` 为喷完一批用多久，0–3 秒，默认 0。连续触发时叠加 |
+| `life`、`speed`、`size` | 寿命（0.05–12 秒）、初速（0–800 dp/秒）、直径（0.5–40 dp）。都写成 `[最小, 最大]`，每个粒子在中间随机取 |
+| `direction`、`spread` | 方向（度，0 向右，90 向下，默认 −90 向上）和张角（0–360，默认 360） |
+| `gravity`、`drag` | 重力（−1000–1000 dp/秒²，向下为正）和阻力（0–12，越大越快停下） |
+| `sway` | 左右摆动：`amplitude`（0–60 dp）、`period`（0.2–20 秒，默认 2） |
+| `shape` | `dot` 圆点（默认）、`square` 方块、`spark` 火花条、`star` 四角星、`petal` 花瓣、`picture` 贴图 |
+| `palette`、`rows`、`frames`、`fps` | 只用于 `picture`，写法同 `sprites`。有多帧时，`fps` 为 0 则每个粒子随机取一帧 |
+| `colors`、`stops`、`vary` | 1–4 种颜色，从出生到消失依次变化，`stops` 为各自的位置。`vary` 为 `true` 时每个粒子随机取一种。用于 `picture` 时乘在图的颜色上，省略则照原色 |
+| `opacity`、`fade`、`twinkle` | 不透明度（0–1）、`[淡入, 淡出]` 各占寿命的几成（默认 `[0.1, 0.4]`）、闪烁的幅度（0–1） |
+| `scale` | `[出生, 消失]` 时大小的倍数，0–4，默认 `[1, 1]` |
+| `spin`、`tumble` | 自转（`[最小, 最大]`，度/秒，−1440–1440）和翻转（每秒几圈，0–4） |
+| `trail` | 火花条的长度等于飞这么多秒的路，0–0.3，默认 0.04 |
+| `soft`、`hollow` | 边缘虚化和镂空（像气泡，只留边和一点高光），0–1。不用于 `picture` |
+| `bloom` | 泛光，0–8。打开 `hdr` 时会比白色更亮 |
+| `clear_text` | 经过文字时淡掉几成，0–1，默认 0.8 |
+| `seed` | 随机种子，0–1000000，默认 1。换一个就是另一种样子 |
 
 ### 状态机
 

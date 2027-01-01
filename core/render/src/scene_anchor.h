@@ -42,6 +42,8 @@ class PartPlacer {
   void Sprites(const SceneTheme& theme, Scene& out) const;
   void Rings(const SceneTheme& theme, Scene& out) const;
   void Halos(const SceneTheme& theme, Scene& out) const;
+  void Particles(const SceneTheme& theme, Scene& out) const;
+  void ParticleReach(const SceneTheme& theme, const std::function<void(float, float, float, float)>& include) const;  // 见 scene_particles.cpp
   // 所有部件可能占到的范围，不随时间变
   void Reach(const SceneTheme& theme, const std::function<void(float, float, float, float)>& include) const;
 

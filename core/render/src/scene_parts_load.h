@@ -17,6 +17,7 @@ bool LoadModelShape(const json::Value& part, const std::string& at, SceneThemeMo
 bool LoadModelRefract(const json::Value& part, const std::string& at, SceneRefract& out, std::string& error);
 bool LoadSurfaceFx(const json::Value& slot, const std::string& at, SceneThemeSurfaceFx& out, std::string& error);
 bool LoadSceneSprites(const json::Value& root, SceneTheme& theme, std::string& error);
+bool LoadSceneParticles(const json::Value& root, SceneTheme& theme, std::string& error);
 bool LoadScenePixelate(const json::Value& root, SceneTheme& theme, std::string& error);
 bool LoadSceneHdr(const json::Value& root, SceneTheme& theme, std::string& error);
 

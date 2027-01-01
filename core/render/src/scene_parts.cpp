@@ -6,6 +6,7 @@
 #include "mesh_tracer.h"
 #include "scene_internal.h"
 #include "suzu/render/display_list.h"
+#include "suzu/render/scene_particles.h"
 #include "suzu/render/scene_states.h"
 
 namespace suzu::render {
@@ -112,10 +113,12 @@ void SceneReactions::Hold(int kind, int source, int state) {
 void SceneReactions::Suspend() noexcept {
   if (!ready_) return;
   auto states = std::move(states_);
+  auto sparks = std::move(sparks_);
   const double now = now_;
   const uint64_t theme = theme_;
   *this = SceneReactions{};
-  states_ = std::move(states), now_ = now, theme_ = theme, left_ = true;
+  if (sparks != nullptr) sparks->Rest();
+  states_ = std::move(states), sparks_ = std::move(sparks), now_ = now, theme_ = theme, left_ = true;
 }
 
 bool SceneReactions::Step(const DisplayList& list, double now, float speed, float tail, bool reduced, const SceneTheme* states, uint64_t theme) {
@@ -149,6 +152,8 @@ bool SceneReactions::Step(const DisplayList& list, double now, float speed, floa
     if (selected >= 0) cells_[static_cast<size_t>(selected)].selected = true, cells_[static_cast<size_t>(selected)].on = still ? -kLong : now;
     fire(SceneEvent::kSelect, selected > selected_ ? 1.0f : -1.0f), beat.moved = true;
   }
+  cues_ = (beat.fresh ? 1u : 0u) | (beat.moved ? 2u : 0u) | (beat.paged ? 4u : 0u) | (beat.typed ? 8u : 0u) | (asked_ >= 0 ? 1u << asked_ : 0u);
+  fresh_ = fresh, still_ = still;
   if (asked_ >= 0 && asked_ < static_cast<int>(kSceneEvents)) fire(static_cast<SceneEvent>(asked_), 1.0f);
   asked_ = -1;
   if (states != nullptr) {

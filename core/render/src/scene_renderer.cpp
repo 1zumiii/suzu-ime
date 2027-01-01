@@ -710,6 +710,10 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
         // 没有表面的地方只有投影：黑色加透明度
         const F4 d = Min(F4::Load(&drop[static_cast<size_t>(x)]), 1.0f);
         if (s.linear) {
+          if (!AnyGt(d, 0.0f)) {
+            std::fill_n(&canvas_[(static_cast<size_t>(y) * s.width + x) * 8], static_cast<size_t>(std::min(4, s.width - x)) * 8, 0.0f);
+            continue;
+          }
           LayRow(&canvas_[(static_cast<size_t>(y) * s.width + x) * 8], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, d, 0.0f, exact, std::min(4, s.width - x));
           continue;
         }

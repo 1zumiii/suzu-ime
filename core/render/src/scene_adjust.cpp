@@ -81,6 +81,7 @@ void SceneTheme::Adjust(const SceneAdjust& a) {
   for (SceneThemeRing& r : rings) r.speed *= a.speed, AdjustGlow(r.light, r.shadow, a);
   for (SceneThemeHalo& h : halos) pace(h.motion.period_s), pace(h.pulse.period_s);
   for (SceneThemeSprite& m : sprites) for (ScenePartState& s : m.props.states) s.fps *= a.speed;
+  for (SceneThemeParticles& m : particles) m.pace *= a.speed;
   for (SceneThemeSprite& m : sprites) m.fps *= a.speed, pace(m.motion.period_s), pace(m.props.route.period_s);
   for (SceneSlot* slot : {&panel, &header, &item, &selected, &base, &pager}) slot->fx.line_speed *= a.speed, slot->fx.noise_rate *= a.speed, pace(slot->fx.sweep_period);
   if (!a.recolor) return;
@@ -126,6 +127,7 @@ void SceneTheme::ApplyLayout(Appearance& ap) const noexcept {
 
 bool SceneTheme::Animated() const noexcept {
   return (pixel != nullptr && pixel->speed > 0.0f) ||
+         std::any_of(particles.begin(), particles.end(), [](const SceneThemeParticles& m) { return m.rate > 0.0f && m.pace > 0.0f; }) ||
          (pixel == nullptr && transitions.select.tremor.Active() && transitions.speed > 0.0f) ||
          std::any_of(lights.begin(), lights.end(), [](const SceneThemeLight& l) { return Moving(l.motion) || Moving(l.pulse) || l.props.StatesMove(1, 0.0f); }) ||
          std::any_of(models.begin(), models.end(), [](const SceneThemeModel& m) {
