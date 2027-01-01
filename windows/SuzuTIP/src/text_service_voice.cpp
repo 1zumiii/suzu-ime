@@ -139,6 +139,7 @@ bool TextService::VoiceKeyUp(WPARAM wparam, LPARAM lparam) {
 void TextService::VoiceBegin(ITfContext* context) {
   if (context == nullptr || IsKeyboardDisabled(context) || IsSecureFocus(context)) return;
   if (voice_state_ != VoiceState::kIdle && context != voice_context_) VoiceStop(/*keep=*/true);
+  RestoreServerSession(context, /*may_edit=*/true);  // 服务重启过而还没打过字
   VoiceResponse reply;
   if (!ipc_client_.Voice(VoiceAction::kStart, reply)) return;
   if (swap_state_ != SwapState::kIdle) CancelSwap();
@@ -250,7 +251,7 @@ void TextService::VoicePoll() {
   if (reply.active != 0) return;
   ITfContext* const context = voice_context_;
   if (context != nullptr) context->AddRef();
-  VoiceStop(/*keep=*/true);
+  VoiceStop(/*keep=*/true, /*release=*/voice_state_ == VoiceState::kListening);  // 松手后又按下的留给下一段
   if (!reply.notice.empty() && context != nullptr) {
     protocol::SnapshotResponse notice;
     protocol::CandidateItem item;
@@ -299,10 +300,10 @@ void TextService::VoiceApply(const std::string& commit, const std::string& parti
   if (!commit.empty()) ScheduleContextFlush();
 }
 
-void TextService::VoiceStop(bool keep) {
+void TextService::VoiceStop(bool keep, bool release) {
   const bool was = voice_state_ != VoiceState::kIdle;
   voice_state_ = VoiceState::kIdle;
-  voice_hold_.Release();
+  if (release) voice_hold_.Release();
   if (!was) return;
   VoiceResponse ignored;
   ipc_client_.Voice(VoiceAction::kCancel, ignored);

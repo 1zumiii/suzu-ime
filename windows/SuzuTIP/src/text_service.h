@@ -186,8 +186,8 @@ class TextService final : public ITfTextInputProcessorEx,
   void VoicePoll();
   void VoiceApply(const std::string& commit, const std::string& partial);
   void VoiceShow(RECT anchor);
-  // 结束听写。keep：已经显示的文字留下，否则清掉。
-  void VoiceStop(bool keep);
+  // 结束听写。keep：已经显示的文字留下，否则清掉。release：按着的快捷键也作废。
+  void VoiceStop(bool keep, bool release = true);
   void StartVoiceTimer() noexcept;
   void StopVoiceTimer() noexcept;
 

@@ -1568,6 +1568,7 @@ void TextService::RestoreServerSession(ITfContext* context, bool may_edit) {
   if (!ipc_client_.TakeRebuilt(snap, has_snap)) {
     return;
   }
+  LoadVoiceConfig();
   if (has_snap) {
     key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
     // 新会话没有输入串：我们仍显示的旧组合已经对不上了。
