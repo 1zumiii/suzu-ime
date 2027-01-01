@@ -336,6 +336,23 @@ void TestStates() {
   CHECK(BuildSceneWithMotion(Lay(session, 3, 0), t, 2.0f, 1.1, tried, false, f) && tried.reactions.States()->At(t.sprites[0].props, 0) == 3);
 }
 
+// 光斑也吃染色和加上的光，没写时颜色原样
+void TestHaloPose() {
+  SceneTheme t;
+  std::string error;
+  CHECK(Load(R"("halos":[{"diameter":10,"color":"#FFFFFF","opacity":0.4},
+    {"diameter":10,"color":"#8090A0","opacity":0.4,"states":[{"name":"a","tint":"#FF0000"}]},
+    {"diameter":10,"color":"#FFFFFF","opacity":0.4,"states":[{"name":"a","glow":{"color":"#FFFFFF","intensity":1}}]},
+    {"diameter":10,"color":"#8090A0","opacity":0.4,"states":[{"name":"a","bright":1}]}])", t, error));
+  RenderSession session;
+  SceneFrame f;
+  CHECK(BuildScene(Lay(session, 3, 0), t, 2.0f, 0.0, f) && f.scene.halos.size() == 4);
+  const auto& h = f.scene.halos;
+  CHECK(h[1].color.r == 0x80 && h[1].color.g == 0 && h[1].color.b == 0 && h[1].opacity == h[0].opacity);
+  CHECK(h[2].color.r == 255 && h[2].color.g == 255 && h[2].opacity > h[0].opacity * 1.9f);
+  CHECK(h[3].color.r == 0x80 && h[3].color.g == 0x90 && h[3].color.b == 0xA0 && h[3].opacity == h[0].opacity);
+}
+
 // 挂在每个候选上时各走各的
 void TestStatesEach() {
   SceneTheme t;
@@ -456,6 +473,7 @@ int RunScenePartsTests() {
   TestDeform();
   TestPixels();
   TestStates();
+  TestHaloPose();
   TestStatesEach();
   TestBadStates();
   TestBadInput();

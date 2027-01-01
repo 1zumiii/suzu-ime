@@ -12,6 +12,21 @@ namespace {
 
 constexpr double kTurn = 6.283185307179586;
 
+// 光斑没有底色和自发光之分：染色乘在颜色上，加上的光超出颜色能表示的部分算进浓淡
+void PaintHalo(SceneHalo& h, const ScenePose& pose) noexcept {
+  const LinearColor &t = pose.tint, &g = pose.glow;
+  if (t.r == 1.0f && t.g == 1.0f && t.b == 1.0f && !(g.r > 0.0f || g.g > 0.0f || g.b > 0.0f)) return;
+  const LinearColor c = ToLinear(h.color);
+  const float r = std::max(0.0f, c.r * t.r + g.r), gr = std::max(0.0f, c.g * t.g + g.g), b = std::max(0.0f, c.b * t.b + g.b);
+  const float most = std::max({1.0f, r, gr, b});
+  const auto encode = [most](float v) {
+    v /= most;
+    return static_cast<uint8_t>(std::lround(255.0f * (v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f)));
+  };
+  h.color = Rgba{encode(r), encode(gr), encode(b), h.color.a};
+  h.opacity = std::min(1.0f, h.opacity * most);
+}
+
 // 拉长后的网格按大小缓存：渲染器靠指针判断模型变没变，不能每帧换新的
 std::shared_ptr<const Mesh> Stretched(const std::shared_ptr<const Mesh>& mesh, const SceneStretch& how, float half_w, float half_h) {
   struct Entry {
@@ -230,6 +245,7 @@ void PartPlacer::Halos(const SceneTheme& theme, Scene& out) const {
       h.color = t.color;
       h.z = t.z + Swing(t.motion, t_);
       h.opacity = std::min(1.0f, t.opacity * Brightness(t.pulse, t_) * at.pose.opacity * at.pose.bright);
+      PaintHalo(h, at.pose);
       h.moving = Moving(t.motion) || Moving(t.pulse) || t.props.Reacts();
       h.selected = t.anchor == SceneAnchor::kSelected;
       if (h.rx > 0.0f && h.ry > 0.0f) out.halos.push_back(h);

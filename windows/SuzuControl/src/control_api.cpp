@@ -347,6 +347,7 @@ namespace {
 thread_local suzu::win::tip::CandidateRenderer* g_tl_preview_renderer = nullptr;
 thread_local std::vector<SuzuControlPreviewRegion> g_tl_preview_regions;
 thread_local int32_t g_tl_preview_highlighted = 0;  // 画布上示例选中的是第几个
+thread_local bool g_tl_preview_comment = false;  // 示例带不带文字注释
 thread_local std::vector<SuzuControlScenePart> g_tl_preview_parts;
 thread_local int32_t g_tl_preview_play = -1;             // 下一张预览当作发生了这件事
 thread_local suzu::render::SceneStates::Hold g_tl_preview_hold{};
@@ -381,6 +382,8 @@ int32_t suzu_win_control_preview_scene_parts(SuzuControlScenePart* out_parts, in
 }
 
 void suzu_win_control_set_preview_highlighted(int32_t index) { g_tl_preview_highlighted = std::max(0, index); }
+
+void suzu_win_control_set_preview_comment(int32_t on) { g_tl_preview_comment = on != 0; }
 
 void suzu_win_control_preview_play(int32_t event) { g_tl_preview_play = event; }
 
@@ -510,6 +513,10 @@ extern "C++" suzu::win::protocol::SnapshotResponse PreviewSnapshot(int32_t page_
     item.text = kWords[i];
     // 选中和未选中的标识颜色不同，候选够多时各给一个
     if (i == 0 || (i == 2 && count > 3)) item.comment = "\xE2\x97\x87";  // ◇
+    // 选中的和旁边一个各带一条，两种状态都看得到
+    if (g_tl_preview_comment && (i == snap.highlighted || i == (snap.highlighted + 1) % count)) {
+      item.comment += std::string(item.comment.empty() ? "" : " ") + "ni hao";
+    }
     snap.candidates.push_back(std::move(item));
   }
   return snap;

@@ -133,8 +133,19 @@ public sealed partial class AppearanceViewModel
     public double GlassTint
     {
         get => Glass("tint", 100);
-        set => SetGlass(GlassTint, value, "tint", 100);
+        set
+        {
+            // 白色染上去看不出来，还没选颜色时先给一个
+            bool plain = value > 0 && GlassColor.Equals("#FFFFFF", StringComparison.OrdinalIgnoreCase);
+            SetShape(double.IsNaN(value) || value == GlassTint || !HasGlass, (s, slot) =>
+            {
+                if (plain) s.SetGlassColor(slot, GlassStain);
+                s.SetGlassNumber(slot, "tint", Math.Round(value / 100, 4));
+            });
+        }
     }
+
+    private const string GlassStain = "#9CC8FF";
 
     public string GlassColor => HasGlass ? _scene!.GlassColor(MaterialSlot) : "#FFFFFF";
 

@@ -183,6 +183,10 @@ SUZU_WIN_CONTROL_API int32_t suzu_win_control_preview_scene_parts(
 // selection animation.
 SUZU_WIN_CONTROL_API void suzu_win_control_set_preview_highlighted(int32_t index);
 
+// Whether the sample candidates of the next previews on this thread carry a text comment (default 0), for
+// editing the comment style.
+SUZU_WIN_CONTROL_API void suzu_win_control_set_preview_comment(int32_t on);
+
 // The next preview on this thread acts as if this just happened, for trying out a theme's motion:
 // 0 the window appeared, 1 the selection moved, 2 the page turned, 3 a key was typed.
 SUZU_WIN_CONTROL_API void suzu_win_control_preview_play(int32_t event);

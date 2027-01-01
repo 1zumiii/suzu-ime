@@ -383,7 +383,7 @@ public sealed partial class AppearanceViewModel
     {
         f.Effect = effect;
         f.Group = EffectTitle(effect);
-        return When(f, () => EffectOf(effect) is EffectState.Own or EffectState.Inherited);
+        return When(KeepAtZero(f, effect), () => EffectOf(effect) is EffectState.Own or EffectState.Inherited);
     }
 
     /// <summary>颜色跟随同状态的候选文字。候选文字自己、箭头和默认状态的标记没有这一项。</summary>

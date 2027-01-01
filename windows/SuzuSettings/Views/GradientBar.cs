@@ -11,7 +11,7 @@ using Windows.System;
 
 namespace SuzuSettings.Views;
 
-/// <summary>渐变条带：点空白处加色标，点色标选中，拖动挪位置；下面改选中那个的颜色或移除它。</summary>
+/// <summary>渐变条带：点空白处加色标，点色标选中，拖动挪位置；下面改选中那个的颜色或移除它。打开时一个都不选。</summary>
 public sealed class GradientBar : UserControl
 {
     private const double Thumb = 16, Strip = 20, Tall = 30;
@@ -20,9 +20,10 @@ public sealed class GradientBar : UserControl
     private readonly Canvas _thumbs = new() { IsHitTestVisible = false };
     private readonly Grid _area = new() { Height = Tall, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly ColorSwatchButton _color = new() { Opaque = true };
+    private readonly TextBlock _hint = new() { Text = "点选色标后可修改颜色", FontSize = 12.5, Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly Button _add = Small("\uE710", "添加色标"), _remove = Small("\uE74D", "移除色标");
     private IReadOnlyList<ColorStop> _stops = Array.Empty<ColorStop>();
-    private int _selected;
+    private int _selected = -1;
     private bool _dragging;
 
     public GradientBar()
@@ -47,6 +48,7 @@ public sealed class GradientBar : UserControl
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(_hint);
         row.Children.Add(_color);
         Grid.SetColumn(_add, 1);
         row.Children.Add(_add);
@@ -77,8 +79,8 @@ public sealed class GradientBar : UserControl
         set
         {
             if (value.SequenceEqual(_stops)) return;
+            if (value.Count != _stops.Count) _selected = -1;   // 撤销、换预设等在别处改的
             _stops = value;
-            _selected = Math.Clamp(_selected, 0, Math.Max(0, value.Count - 1));
             Refresh();
         }
     }
@@ -101,14 +103,14 @@ public sealed class GradientBar : UserControl
     {
         if (selected < 0) return;
         _selected = selected;
-        Stops = next;
+        _stops = next;
         Refresh();
         Changed?.Invoke(this, next);
     }
 
     private void RemoveSelected()
     {
-        if (_stops.Count > 1) Push(ColorRamp.Remove(_stops, _selected), Math.Max(0, _selected - 1));
+        if (_selected >= 0 && _stops.Count > 1) Push(ColorRamp.Remove(_stops, _selected), Math.Max(0, _selected - 1));
     }
 
     // 两头各让出半个游标，最边上的也点得到
@@ -139,7 +141,7 @@ public sealed class GradientBar : UserControl
 
     private void OnMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (!_dragging || _stops.Count < 2) return;   // 只有一个颜色时位置没有意义
+        if (!_dragging || _selected < 0 || _stops.Count < 2) return;   // 只有一个颜色时位置没有意义
         e.Handled = true;
         IReadOnlyList<ColorStop> next = ColorRamp.Move(_stops, _selected, AtOf(e.GetCurrentPoint(_area).Position.X));
         if (!next.SequenceEqual(_stops)) Push(next, _selected);
@@ -150,6 +152,10 @@ public sealed class GradientBar : UserControl
         if (e.OriginalSource != this || _stops.Count == 0) return;
         switch (e.Key)
         {
+            case VirtualKey.Left or VirtualKey.Right when _selected < 0:
+                _selected = e.Key == VirtualKey.Left ? _stops.Count - 1 : 0;
+                Refresh();
+                break;
             case VirtualKey.Delete or VirtualKey.Back:
                 RemoveSelected();
                 break;
@@ -187,8 +193,12 @@ public sealed class GradientBar : UserControl
             Canvas.SetZIndex(thumb, on ? 1 : 0);
             _thumbs.Children.Add(thumb);
         }
-        _color.Hex = _stops[_selected].Hex;
+        bool picked = _selected >= 0;
+        _color.Visibility = picked ? Visibility.Visible : Visibility.Collapsed;
+        _hint.Visibility = picked ? Visibility.Collapsed : Visibility.Visible;
+        _hint.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
+        if (picked) _color.Hex = _stops[_selected].Hex;
         _add.IsEnabled = _stops.Count < ColorRamp.Most;
-        _remove.IsEnabled = _stops.Count > 1;
+        _remove.IsEnabled = picked && _stops.Count > 1;
     }
 }

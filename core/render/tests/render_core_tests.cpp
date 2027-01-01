@@ -776,6 +776,15 @@ void TestElementStyles() {
     CHECK(highlight(h).rect.top + highlight(h).rect.bottom == highlight(base).rect.top + highlight(base).rect.bottom);
     CHECK(text(h, TextRole::kLabel, true).rect.left - highlight(h).rect.left == 16 && h.cells[0].Height() == base.cells[0].Height());
 
+    // 比行高时每一行都撑高，拼音行不变；底板藏起来时不撑
+    Appearance tall = ap;
+    tall.hl_height = 44;
+    const DisplayList up = build(tall);
+    CHECK(highlight(up).rect.Height() == 44 && up.cells[0].Height() == 44 && up.cells[1].Height() == 44);
+    CHECK(text(up, TextRole::kPreedit).rect.top == text(base, TextRole::kPreedit).rect.top);
+    tall.show_highlight = false;
+    CHECK(build(tall).panel_h == base.panel_h);
+
     // 拼音行与候选的间距只推开候选
     Appearance gap = ap;
     gap.preedit_gap = 16;

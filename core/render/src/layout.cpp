@@ -76,7 +76,10 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
   const float badge_gap = ap.ai_badge_gap >= 0.0f ? snap(ap.ai_badge_gap * s) : std::round(12.0f * s);
   const float cell_pad_l = ap.item_padding_left >= 0.0f ? snap(ap.item_padding_left * s) : snap(std::max(0.0f, ap.item_padding_x) * 0.5f * s);
   const float cell_pad_r = ap.item_padding_right >= 0.0f ? snap(ap.item_padding_right * s) : snap(std::max(0.0f, ap.item_padding_x) * 0.5f * s);
-  const float min_cell_h = (ap.item_height > 0.0f) ? snap(ap.item_height * s) : 0.0f;
+  const float line_h = (ap.item_height > 0.0f) ? snap(ap.item_height * s) : 0.0f;
+  // 选中底板比行高时，每一行都跟着撑高，换选时不跳
+  const bool hl_grows = line_h > 0.0f && ap.show_highlight && !ap.item_height_fixed && ap.hl_height > ap.item_height;
+  const float min_cell_h = hl_grows ? snap(ap.hl_height * s) : line_h;
   const float preedit_pad_x = ap.preedit_padding_x >= 0.0f ? snap(ap.preedit_padding_x * s) : cell_pad_l;
   const float hl_pad_y = (ap.item_height > 0.0f) ? 0.0f : std::round(3.0f * s);
 
@@ -190,7 +193,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
   }
   const float preedit_row_h = !has_preedit               ? 0.0f
                               : ap.preedit_height > 0.0f ? snap(ap.preedit_height * s)
-                                                         : std::max({preedit_m.height, ai_badge_m.height, min_cell_h});
+                                                         : std::max({preedit_m.height, ai_badge_m.height, line_h});
 
   // 翻页器（横排显示在最后一行末尾，竖排可选贴在最后一行右侧或单独底行）
   const bool has_pager = ap.show_pager && !rows.empty() && (snapshot.page_no > 0 || !snapshot.is_last_page);

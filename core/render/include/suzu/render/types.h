@@ -189,7 +189,7 @@ struct Appearance {
   float hl_corner_radius = -1.0f;   // 选中项的圆角，跟随时同候选框
   Corners hl_corners = EvenCorners(-1.0f);  // 选中项单独设的角，小于 0 的跟随 hl_corner_radius
   bool show_highlight = true;       // 不画选中项的底板，文字照旧
-  float hl_height = 0.0f;           // 选中项画多高，在格子里居中，不大于 0 时与格子同高
+  float hl_height = 0.0f;           // 选中项画多高，在格子里居中，不大于 0 时与格子同高；比行高时行跟着撑高
   ShadowMode shadow_mode = ShadowMode::kSystem;
   ShadowStyle shadow{};
   bool highlight_shadow = false;

@@ -46,7 +46,7 @@ public sealed class ElementField
 
     /// <summary>滑块是 double，开关是 bool，其余是 string（字体空串为跟随）。</summary>
     public Func<object> Get { get; init; } = () => "";
-    public Action<object> Set { get; init; } = _ => { };
+    public Action<object> Set { get; set; } = _ => { };
 
     /// <summary>为 null 的没有默认值可回。</summary>
     public Action? Reset { get; init; }
@@ -250,7 +250,7 @@ public sealed partial class AppearanceViewModel
                     Switch("显示底板", () => HasHighlightBoard, v => HasHighlightBoard = v, () => SceneInactive || SceneEditable),
                     When(plain, () => !HasMaterial && HasHighlightBoard),
                     When(clear!, () => !HasMaterial && HasHighlightBoard),
-                    When(Number("高度", "highlight_height", 8, 60, 1, "px", () => ItemHeight, maximumNow: RowHeight), () => HasHighlightBoard),
+                    When(Number("高度", "highlight_height", 8, 60, 1, "px", RowHeight), () => HasHighlightBoard),
                     Number("圆角半径", "highlight_corner_radius", 0, 40, 1, "px", () => CornerRadius, note: () => EveryCandidateHasCard ? "所有候选卡片使用相同的圆角。" : ""),
                     Corner("左上", "highlight_corner_top_left", HighlightCorner),
                     Corner("右上", "highlight_corner_top_right", HighlightCorner),
@@ -266,8 +266,9 @@ public sealed partial class AppearanceViewModel
 
     private ElementField Corner(string title, string key, Func<double> follow) => Number(title, key, 0, 40, 1, "px", follow, FourCorners, advanced: true);
 
-    /// <summary>选中底板再高也不超过一行：行高不够放下文字时，行会被文字撑高。</summary>
-    private double RowHeight() => Math.Max(ItemHeight, Math.Ceiling(Math.Max(FontSize, IsSet("highlight_font_size") ? N("highlight_font_size") : 0) * 96 / 72 * 1.32));
+    /// <summary>没单独设底板高度时一行有多高：行高、场景要求的最小行高和文字里最大的一个。</summary>
+    private double RowHeight() => Math.Max(Math.Max(ItemHeight, SceneActive ? _scene?.LayoutNumber("item_height") ?? 0 : 0),
+        Math.Ceiling(Math.Max(FontSize, IsSet("highlight_font_size") ? N("highlight_font_size") : 0) * 1.32));
 
     private double ItemPaddingLeft() => N("item_padding_left") is >= 0 and double own ? own : ItemPaddingX / 2;
 

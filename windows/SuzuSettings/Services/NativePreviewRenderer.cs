@@ -24,7 +24,7 @@ public sealed record NativePreviewFrame(
 
 /// <summary>
 /// 要画什么。Draft 是正在编辑、还没写进文件的场景，Highlighted 是示例里选中第几个。
-/// Play 是这一张当作发生了哪件事（见 AppearanceViewModel.PlayAction，-1 为没有），Hold 是让哪个部件停在哪个状态。
+/// Comment 是示例带文字注释，调注释样式时才有。Play 是这一张当作发生了哪件事（见 AppearanceViewModel.PlayAction，-1 为没有），Hold 是让哪个部件停在哪个状态。
 /// </summary>
 public sealed record NativePreviewRequest(
     string AppearanceJson,
@@ -35,7 +35,8 @@ public sealed record NativePreviewRequest(
     (string Id, string Text) Draft,
     int Highlighted = 0,
     int Play = -1,
-    StateHold? Hold = null);
+    StateHold? Hold = null,
+    bool Comment = false);
 
 /// <summary>
 /// 调用同目录 SuzuControl.dll 中的 suzu_win_control_render_preview，
@@ -125,11 +126,12 @@ public static class NativePreviewRenderer
         return new(r[0], r[1], r[2], r[3]);
     }
 
-    private static readonly Lazy<(PlayFn? Play, HoldFn? Hold, PagerGapFn? PagerGap, ReachFn? Reach)> Extras = new(() =>
+    private static readonly Lazy<(PlayFn? Play, HoldFn? Hold, PagerGapFn? PagerGap, ReachFn? Reach, HighlightedFn? Comment)> Extras = new(() =>
     {
         nint dll = NativeApi.Value.Library;
         return dll == 0 ? default : (Export<PlayFn>(dll, "suzu_win_control_preview_play"), Export<HoldFn>(dll, "suzu_win_control_preview_hold_state"),
-            Export<PagerGapFn>(dll, "suzu_win_control_preview_pager_gap"), Export<ReachFn>(dll, "suzu_win_control_preview_reach"));
+            Export<PagerGapFn>(dll, "suzu_win_control_preview_pager_gap"), Export<ReachFn>(dll, "suzu_win_control_preview_reach"),
+            Export<HighlightedFn>(dll, "suzu_win_control_set_preview_comment"));
     });
 
     /// <summary>让一个部件停在某个状态，null 放开。一直有效，画完画布的图要放开，免得影响同一线程上的卡片。</summary>
@@ -172,6 +174,7 @@ public static class NativePreviewRenderer
             {
                 ApplyDraft(request.Draft);
                 NativeApi.Value.Highlighted?.Invoke(request.Highlighted);
+                Extras.Value.Comment?.Invoke(request.Comment ? 1 : 0);
                 Hold(request.Hold);
                 // 动作不算进“同一张图”，否则每次播放都要重新找合适的精细度
                 frame = Fit.Find(request with { Play = -1, Hold = null }, request.Dpi, dpi =>

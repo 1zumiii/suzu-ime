@@ -467,7 +467,7 @@ public sealed class SceneMaterialTests : IDisposable
     }
 
     [Fact]
-    public async Task Corners_text_styles_and_height_limit()
+    public async Task Corners_text_styles_and_highlight_height()
     {
         AppearanceViewModel vm = await LoadAsync();
         vm.Select(new(CanvasElement.Panel));
@@ -480,9 +480,13 @@ public sealed class SceneMaterialTests : IDisposable
 
         vm.Select(new(CanvasElement.Highlight));
         vm.ItemHeight = 34;
-        Assert.Equal(34, Field(vm, "", "高度").MaximumNow!());
+        ElementField height = Field(vm, "", "高度");
+        Assert.Equal(34.0, height.Get());                            // 没设时与行同高
         vm.ItemHeight = 18;                                          // 字号 16，行被文字撑高
-        Assert.Equal(29, Field(vm, "", "高度").MaximumNow!());
+        Assert.Equal(22.0, height.Get());
+        height.Set(50.0);                                            // 不受行高限制，行会跟着撑高
+        Assert.Equal((50.0, 60.0), ((double)height.Get(), height.MaximumNow?.Invoke() ?? height.Maximum));
+        height.Reset!();
 
         vm.Select(new(CanvasElement.Text));
         ElementField Of(string title) => vm.ElementFields.Single(f => f.Label == title && f.Effect.Length == 0);

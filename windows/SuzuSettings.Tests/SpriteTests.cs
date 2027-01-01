@@ -73,6 +73,56 @@ public sealed class SpriteTests : IDisposable
         Assert.Equal(42, ((JsonArray)Sprite(vm)["rows"]!).Count);
     }
 
+    /// <summary>重新打开的主题里，效果的滑块拖到 0 也留着，能接着拖到另一个方向；移除才消失。</summary>
+    [Fact]
+    public async Task Effect_sliders_survive_zero_until_removed()
+    {
+        AppearanceViewModel first = await LoadAsync();
+        first.AddPart(ScenePartKind.Ring);
+        first.AddEffect("turn");
+        first.Select(new(CanvasElement.Text));
+        first.AddEffect("blur");
+        string id = first.SceneDraft.Id, scene = first.SceneDraft.Text;
+        File.WriteAllText(Path.Combine(_dir, "scenes", id + ".json"), scene);
+        _service.Appearance = first.ToSettings();
+        var vm = new AppearanceViewModel(_service, _feedback, new CountingBusy()) { SaveDelay = TimeSpan.FromHours(1) };
+        await vm.ActivateAsync(CancellationToken.None);
+
+        vm.Select(new(CanvasElement.ScenePart, new(ScenePartKind.Ring, 0)));
+        ElementField turn = vm.ElementFields.First(f => f.Effect == "turn" && f.Kind == ElementFieldKind.Slider);
+        Assert.Equal(EffectState.Own, vm.EffectOf("turn"));
+        turn.Set(0.0);
+        Assert.True(turn.Available!());
+        turn.Set(-40.0);
+        Assert.Equal(-40.0, turn.Get());
+        turn.Set(0.0);
+        vm.RemoveEffect("turn");
+        Assert.False(turn.Available!());
+
+        vm.Select(new(CanvasElement.Text));
+        ElementField blur = vm.ElementFields.First(f => f.Effect == "blur");
+        blur.Set(0.0);
+        Assert.True(blur.Available!());
+        vm.RemoveEffect("blur");
+        Assert.False(blur.Available!());
+    }
+
+    [Fact]
+    public async Task Glass_stain_gets_a_color_when_none_was_picked()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.AddPart(ScenePartKind.Ring);
+        vm.Select(new(CanvasElement.Panel));
+        vm.AddEffect("glass");
+        Assert.Equal("#FFFFFF", vm.GlassColor);
+        vm.GlassTint = 40;
+        Assert.Equal(40, vm.GlassTint);
+        Assert.NotEqual("#FFFFFF", vm.GlassColor);
+        vm.SetGlassColor("#FF8800");
+        vm.GlassTint = 60;
+        Assert.Equal("#FF8800", vm.GlassColor);
+    }
+
     [Fact]
     public async Task Common_properties_follow_the_anchor_and_write_only_what_changed()
     {
@@ -94,8 +144,11 @@ public sealed class SpriteTests : IDisposable
         Assert.Equal(before, vm.SceneDraft.Text);
 
         vm.AddEffect("stretch");
-        Field(vm, "stretch", "中段左边界").Set(90.0);   // 不越过右边界
-        Assert.Equal(60.0, Field(vm, "stretch", "中段左边界").Get());
+        Field(vm, "stretch", "中段左边界").Set(90.0);   // 推着右边界走
+        Assert.Equal(90.0, Field(vm, "stretch", "中段左边界").Get());
+        Assert.Equal(90.0, Field(vm, "stretch", "中段右边界").Get());
+        Field(vm, "stretch", "中段右边界").Set(20.0);
+        Assert.Equal("[0.2,0.2]", Sprite(vm)["stretch"]!["cut_x"]!.ToJsonString());
         vm.AddEffect("route");
         Field(vm, "route", "周期（0 为静止）").Set(0.2);
         Assert.Equal(0.5, Sprite(vm)["route"]!["period"]!.GetValue<double>());

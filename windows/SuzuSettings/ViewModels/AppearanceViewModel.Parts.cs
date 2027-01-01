@@ -287,7 +287,7 @@ public sealed partial class AppearanceViewModel
         yield return Fine(When(CutRow("中段下边界", "cut_y", 1), Tall));
     }
 
-    /// <summary>中段的一头，不越过另一头。</summary>
+    /// <summary>中段的一头，拖过另一头时推着它一起走。</summary>
     private ElementField CutRow(string title, string key, int index)
     {
         string[] path = { "stretch", key };
@@ -295,8 +295,9 @@ public sealed partial class AppearanceViewModel
         return Ratio(title, 0, 1, 1, "%", () => PropItem(path, index, middle), v =>
         {
             double other = PropItem(path, 1 - index, middle);
-            SetPropItem(path, index, index == 0 ? Math.Min(v, other) : Math.Max(v, other), middle);
-            OnPropertyChanged(nameof(ElementFields));   // 被另一头挡住时，滑块要弹回来
+            if (index == 0 ? v <= other : v >= other) SetPropItem(path, index, v, middle);
+            else SetProp(path, new JsonArray(v, v));
+            OnPropertyChanged(nameof(ElementFields));   // 另一头的滑块也要跟着动
         });
     }
 

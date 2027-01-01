@@ -308,6 +308,8 @@ public sealed class PreviewCanvas : UserControl
                 or nameof(AppearanceViewModel.MaterialIndex) or nameof(AppearanceViewModel.NodeState):
                 DrawMarks();
                 return;
+            case nameof(AppearanceViewModel.SelectedElement) when EditsComment != _withComment:
+                break;   // 示例要加上或去掉文字注释
             // 只影响属性栏和结构列表；部件真的改了会另外通知 SceneDraft
             case nameof(AppearanceViewModel.SelectedElement) or nameof(AppearanceViewModel.Structure) or nameof(AppearanceViewModel.ElementNames)
                 or nameof(AppearanceViewModel.StructureGroups) or nameof(AppearanceViewModel.GroupItems) or nameof(AppearanceViewModel.GroupIsEmpty) or nameof(AppearanceViewModel.CanReorderItems)
@@ -366,6 +368,9 @@ public sealed class PreviewCanvas : UserControl
 
     private uint _askedDpi;
 
+    private bool _withComment;
+    private bool EditsComment => ViewModel?.SelectedElement == CanvasElement.Comment;
+
     private uint WantedDpi => (uint)Math.Max(96, Math.Round(96.0 * (XamlRoot?.RasterizationScale ?? 1.0) * _view.RenderScale));
 
     private void Render()
@@ -378,7 +383,7 @@ public sealed class PreviewCanvas : UserControl
         }
         uint dpi = _askedDpi = WantedDpi;
         string json = JsonSerializer.Serialize(AppearanceFormat.ToFlat(vm.ToSettings()));
-        var request = new NativePreviewRequest(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, vm.SceneDraft, _highlighted, _play, vm.StateHold);
+        var request = new NativePreviewRequest(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, vm.SceneDraft, _highlighted, _play, vm.StateHold, _withComment = EditsComment);
         _play = -1;
         byte[]? spare = _spare;
         _spare = null;

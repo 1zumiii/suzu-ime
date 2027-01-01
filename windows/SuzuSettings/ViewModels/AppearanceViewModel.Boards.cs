@@ -133,7 +133,7 @@ public sealed partial class AppearanceViewModel
         get
         {
             double Own(string key) => IsSet(key) ? N(key) : PanelPaddingY;
-            double height = ItemHeight + Own("panel_padding_top") + Own("panel_padding_bottom") + (FrameSide(0) + FrameSide(2)) * FrameOutside;
+            double height = Math.Max(ItemHeight, N("highlight_height")) + Own("panel_padding_top") + Own("panel_padding_bottom") + (FrameSide(0) + FrameSide(2)) * FrameOutside;
             return Enumerable.Range(0, 4).All(i => FrameSide(i) == 0) ? 0 : Math.Min(40, Math.Round(height) / 2);
         }
     }
@@ -295,6 +295,19 @@ public sealed partial class AppearanceViewModel
     private static ElementField Align(Func<string> get, Action<string> set) =>
         Pick("描边方式", get, set, ("内侧", "inside"), ("居中", "center"), ("外侧", "outside"));
 
+    /// <summary>滑块拖到 0 不算移除：这次打开期间一直留着，可以接着往回拖或拖到另一个方向。</summary>
+    private ElementField KeepAtZero(ElementField f, string effect)
+    {
+        if (f.Kind != ElementFieldKind.Slider) return f;
+        Action<object> set = f.Set;
+        f.Set = v =>
+        {
+            if (EffectOf(effect) == EffectState.Own) _keptEffects.Add(KeptName(effect));
+            set(v);
+        };
+        return f;
+    }
+
     /// <summary>一种效果的几项，加上以后才显示。</summary>
     private IEnumerable<ElementField> EffectGroup(string effect, params ElementField[] fields)
     {
@@ -302,7 +315,7 @@ public sealed partial class AppearanceViewModel
         {
             f.Group = EffectTitle(effect);
             f.Effect = effect;
-            yield return When(f, () => EffectOf(effect) == EffectState.Own);
+            yield return When(KeepAtZero(f, effect), () => EffectOf(effect) == EffectState.Own);
         }
     }
 
