@@ -159,11 +159,11 @@
       "schema_label": "白霜",
       "source": "白霜拼音（rime-frost），派生自雾凇拼音",
       "license": "GPL-3.0",
-      "url": "https://github.com/1zumiii/rime-suzu/releases/download/dict-packs/frost-23b6894fc9ff.zip",
-      "sha256": "c3c1792ba2d798c018523ddc888573fb8ef036f452d7225d22b3d0326f60dd78",
-      "size": 22111625,
+      "url": "https://github.com/1zumiii/rime-suzu/releases/download/dict-packs/frost-8458c692b85c.zip",
+      "sha256": "36bf46c1cca6cb34d1dd32c9e65ff16d6f536a61ae6aecab0b80ed653ece60ec",
+      "size": 22118389,
       "repo": "https://github.com/gaboolic/rime-frost.git",
-      "commit": "23b6894fc9ff0f3800be4cbc7ca7f60c9b38217e",
+      "commit": "8458c692b85ceb466de7d87a6cda93c25ff28182",
       "main_dict": "rime_frost.dict.yaml"
     }
   ],
