@@ -69,6 +69,7 @@ struct SettingsRootView: View {
     @StateObject private var models: ModelStore
     @StateObject private var dicts: DictStore
     @StateObject private var pleroma: PleromaStore
+    @StateObject private var voice: VoiceStore
     @StateObject private var gallery: ThemeLibraryStore
     @AppStorage("didDismissSetupGuide") private var didDismissSetupGuide = false
     /// 只有 "dark" 和 "light"，与推理模式无关。旧版写过 "system"，按深色处理
@@ -87,6 +88,7 @@ struct SettingsRootView: View {
         self.store = store
         _models = StateObject(wrappedValue: ModelStore(userDataDir: store.userDataDir))
         _dicts = StateObject(wrappedValue: DictStore(userDataDir: store.userDataDir))
+        _voice = StateObject(wrappedValue: VoiceStore(userDataDir: store.userDataDir))
         _pleroma = StateObject(wrappedValue: PleromaStore(userDataDir: store.userDataDir))
         _gallery = StateObject(wrappedValue: ThemeLibraryStore(userDataDir: store.userDataDir).attached(to: store))
     }
@@ -188,7 +190,7 @@ struct SettingsRootView: View {
                     case .aiAndRanking:
                         ParametersView(store: store)
                     case .models:
-                        ModelSettingsView(store: models, pleroma: pleroma)
+                        ModelSettingsView(store: models, pleroma: pleroma, voice: voice)
                     case .personalWords:
                         PersonalWordsView(store: store)
                     case .formulaWorkshop:

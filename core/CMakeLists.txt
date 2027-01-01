@@ -115,6 +115,10 @@ set(SUZU_TINYASR_LIB "" CACHE FILEPATH "libtinyasr.a")
 if(SUZU_TINYASR_LIB)
   add_library(suzu_voice STATIC voice/recognizer.cpp)
   target_link_libraries(suzu_voice PUBLIC suzu_voice_correct "${SUZU_TINYASR_LIB}")
+  # 桌面端的语音进程，用法见 voice/voice_service.cpp
+  add_executable(suzu_voice_service EXCLUDE_FROM_ALL voice/voice_service.cpp)
+  set_target_properties(suzu_voice_service PROPERTIES OUTPUT_NAME "suzu-voice")
+  target_link_libraries(suzu_voice_service PRIVATE suzu_voice)
   if(ANDROID)
     # 语音服务在独立进程 :suzu_voice 里加载的 JNI 库
     add_library(suzu_voice_jni SHARED voice/jni_voice.cpp)

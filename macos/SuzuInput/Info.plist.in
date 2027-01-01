@@ -30,6 +30,8 @@
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Suzu 用蓝牙连接你的其他设备，在它们之间同步词频和配置。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>按住语音输入的快捷键时，Suzu 用麦克风听你说话。识别在这台 Mac 上完成，录音不会上传。</string>
 	<key>NSAppSleepDisabled</key>
 	<true/>
 	<key>NSPrincipalClass</key>

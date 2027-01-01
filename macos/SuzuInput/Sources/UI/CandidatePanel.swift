@@ -46,6 +46,12 @@ enum PanelPlacement {
     }
 }
 
+/// 画在提示上的动态内容，例如听写的声波。坐标和颜色取自提示本身
+@MainActor
+protocol NoticeAccessory: NSView {
+    func fit(_ box: CGRect, color: NSColor, scale: CGFloat)
+}
+
 /// 候选窗。内容由 CandidateSurface 画，这里只管窗口的位置、层级和点击
 @MainActor
 final class CandidatePanel: NSPanel {
@@ -55,6 +61,7 @@ final class CandidatePanel: NSPanel {
     private let clicks = PanelClickWindow()  // 只有候选框本体接收点击，挂件、阴影与场景光影处不挡下面的应用
     private var placement: (anchor: NSRect, hostLevel: Int, screen: NSScreen)?
     private var onAction: ((Action) -> Void)?
+    private(set) var accessory: (any NoticeAccessory)?
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -111,7 +118,7 @@ final class CandidatePanel: NSPanel {
         category: "performance"
     )
 
-    func show(page: CandidatePage?, message: String?, anchor: NSRect, hostLevel: Int,
+    func show(page: CandidatePage?, message: String?, anchor: NSRect, hostLevel: Int, accessory next: (any NoticeAccessory)? = nil,
               onAction: @escaping (Action) -> Void) {
         let renderInterval = Self.signposter.beginInterval("panel_render")
         defer { Self.signposter.endInterval("panel_render", renderInterval) }
@@ -126,6 +133,7 @@ final class CandidatePanel: NSPanel {
             surface.reloadScene()
         }
         placement = (anchor, hostLevel, screen)
+        setAccessory(next)
         self.onAction = onAction
         surface.show(page: page, message: message, maxWidth: PanelPlacement.usable(screen.visibleFrame).width,
                      scale: screen.backingScaleFactor)
@@ -144,8 +152,22 @@ final class CandidatePanel: NSPanel {
         let shadow = !frame.usesScene && !frame.flat && surface.settings.shadowMode == PanelShadowMode.system.rawValue
         if hasShadow != shadow { hasShadow = shadow }
         if !isVisible { orderFrontRegardless() }
+        if let accessory, let look = surface.noticeLook {
+            accessory.fit(look.box, color: look.color, scale: look.scale)
+            accessory.isHidden = false
+        }
         if surface.page == nil { clicks.orderOut(nil) } else { clicks.cover(box, level: nextLevel) }
         if shadow, reshaped || frame.canvas != CGRect(origin: .zero, size: frame.box) { invalidateShadow() }
+    }
+
+    /// 新的一帧换上之前先藏着，免得露在旧画面上
+    private func setAccessory(_ next: (any NoticeAccessory)?) {
+        guard accessory !== next else { return }
+        accessory?.removeFromSuperview()
+        accessory = next
+        guard let next else { return }
+        next.isHidden = true
+        surface.addSubview(next)
     }
 
     /// 停用前端时调用，之后不再使用
@@ -158,6 +180,7 @@ final class CandidatePanel: NSPanel {
     func hide() {
         orderOut(nil)
         clicks.orderOut(nil)
+        setAccessory(nil)
         placement = nil
         onAction = nil
         // A panel outlives the host session. Drop its candidate strings too.

@@ -79,6 +79,10 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
         if event.type == .keyDown { typed = true; noteEnglishActivity() }
         host = client
         guard !updatePrivacy(), let session else { return false }
+        if VoiceInput.shared.handle(event, in: self) {
+            keys.markModifiersUsed()
+            return true
+        }
         // 光标换词的候选正列着：数字键替换，Esc 收起，其他键收起后照常处理
         if let offer = swapper.offer, event.type == .keyDown {
             if let i = CursorSwapper.digitIndex(event), i < offer.options.count {
@@ -152,6 +156,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
 
     fileprivate func finish(commit: Bool) {
         guard SuzuApp.active === self else { return }
+        VoiceInput.shared.leave(self, commit: commit)
         let wasApplying = applying
         applying = true
         defer { applying = wasApplying }
@@ -294,6 +299,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
         }
         secure = nowSecure
         if nowSecure {
+            VoiceInput.shared.leave(self, commit: false)
             if eventIsSecure { stopReader() } else { reader?.invalidate() }
             SuzuApp.panel.hide()
             anchor = PanelAnchor()
@@ -349,6 +355,30 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
             OfflineAutoSync.shared.edited()
         }
         if updatePanel, SuzuApp.active === self { self.updatePanel(for: client) }
+    }
+
+    /// 听写中还会变的文字，放在光标处的未上屏区
+    func showVoice(_ text: String) { applyVoice(commit: nil, pending: text) }
+
+    func commitVoice(_ text: String) { applyVoice(commit: text, pending: "") }
+
+    private func applyVoice(commit: String?, pending: String) {
+        guard let host else { return }
+        let wasApplying = applying
+        applying = true
+        defer { applying = wasApplying }
+        reader?.setComposing(!pending.isEmpty)
+        caretObserver?.noteInput()
+        caretObserver?.setPaused(!pending.isEmpty || !SuzuApp.cursorSwapEnabled)
+        let base = commit == nil ? nil : reader?.freezeCommitBase()
+        let end = pending.utf16.count
+        inline.apply(commit: commit, composition: InlineComposition(text: pending, caret: end, selectedStart: 0, selectedEnd: 0),
+                     insert: host.insertText(_:replacementRange:), mark: host.setMarkedText(_:selectionRange:replacementRange:)) { [weak self] style, range in
+            self?.markStyle(style, range) as? [NSAttributedString.Key: Any]
+        }
+        guard let commit else { return }
+        reader?.appendCommit(commit, since: base)
+        noteHostEdit(SUZU_HOST_EDIT_OTHER)   // 这些字不是核心上屏的
     }
 
     func run(_ command: SuzuCommand, _ arg: Int32 = 0, page: Snapshot? = nil) {
@@ -424,6 +454,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
     }
 
     private func updatePanel(for client: IMKTextInput) {
+        guard !VoiceInput.shared.usesPanel(of: self) else { return }
         let page = candidates
         let notice = statusUntil > ProcessInfo.processInfo.systemUptime ? statusMessage : nil
         guard !secure, page != nil || notice != nil else {

@@ -444,7 +444,7 @@ private struct KeyCap: View {
 
 // MARK: - Rime 按键串转换与展示
 
-private enum RimeShortcutFormatter {
+enum RimeShortcutFormatter {
     private static let nonPrintingNames: [UInt16: String] = [
         UInt16(kVK_Delete): "BackSpace",
         UInt16(kVK_Tab): "Tab",
@@ -481,6 +481,10 @@ private enum RimeShortcutFormatter {
         "apostrophe": "'", "plus": "+", "underscore": "_",
         "Shift": "⇧ Shift", "Control": "⌃ Control", "Alt": "⌥ Option",
     ]
+
+    static func isFunctionKey(_ code: UInt16) -> Bool {
+        nonPrintingNames[code].map { $0.hasPrefix("F") } ?? false
+    }
 
     static func rimeString(from event: NSEvent) -> String? {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)

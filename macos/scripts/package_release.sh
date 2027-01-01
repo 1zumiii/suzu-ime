@@ -83,8 +83,18 @@ fi
 codesign "${SIGN_FLAGS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettingsLauncher.app"
 codesign "${SIGN_FLAGS[@]}" "$STAGED_APP/Contents/Helpers/SuzuUpdater.app"
 codesign "${SIGN_FLAGS[@]}" --identifier izumiii.suzu.input-source "$STAGED_APP/Contents/Helpers/suzu-input-source"
+# 语音输入是正式版的功能，没有它多半是打包的机器缺 Rust
+if [[ ! -x "$STAGED_APP/Contents/Helpers/suzu-voice" ]]; then
+  echo "错误：应用包里没有语音进程 suzu-voice，请装好 Rust（rustup）重新构建" >&2
+  exit 1
+fi
+codesign "${SIGN_FLAGS[@]}" --identifier izumiii.suzu.voice "$STAGED_APP/Contents/Helpers/suzu-voice"
 
-codesign "${SIGN_FLAGS[@]}" "$STAGED_APP"
+APP_FLAGS=("${SIGN_FLAGS[@]}")
+if [[ "$MODE" == "release" ]]; then
+  APP_FLAGS=(--force --options runtime --timestamp --entitlements "$REPO_ROOT/macos/Shared/Resources/SuzuInput.entitlements" --sign "$SIGN_ID")
+fi
+codesign "${APP_FLAGS[@]}" "$STAGED_APP"
 
 echo "[3/5] 校验签名完整性与 Team ID 一致性 ..."
 codesign --verify --deep --strict --verbose=2 "$STAGED_APP"
@@ -93,7 +103,7 @@ team_of() {
   codesign -dv "$1" 2>&1 | awk -F= '/^TeamIdentifier=/{print $2}'
 }
 APP_TEAM="$(team_of "$STAGED_APP")"
-for bin in "${DYLIBS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app" "$STAGED_APP/Contents/Helpers/SuzuSettingsLauncher.app" "$STAGED_APP/Contents/Helpers/SuzuUpdater.app" "$STAGED_APP/Contents/Helpers/suzu-input-source"; do
+for bin in "${DYLIBS[@]}" "$STAGED_APP/Contents/Helpers/SuzuSettings.app" "$STAGED_APP/Contents/Helpers/SuzuSettingsLauncher.app" "$STAGED_APP/Contents/Helpers/SuzuUpdater.app" "$STAGED_APP/Contents/Helpers/suzu-input-source" "$STAGED_APP/Contents/Helpers/suzu-voice"; do
   BIN_TEAM="$(team_of "$bin")"
   if [[ "$BIN_TEAM" != "$APP_TEAM" ]]; then
     echo "错误：TeamIdentifier 不一致：$bin ($BIN_TEAM) != Suzu.app ($APP_TEAM)" >&2

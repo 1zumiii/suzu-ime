@@ -16,6 +16,7 @@ struct ModelSettingsView: View {
 
     @ObservedObject var store: ModelStore
     @ObservedObject var pleroma: PleromaStore
+    @ObservedObject var voice: VoiceStore
     @State private var showsManager = false
     @State private var pendingDownload: PendingDownload?
     /// 切到了交织或汇流，但组合的模型还没下载、没有启用：页面先停在这一档，由卡片上的蒙版提示下载
@@ -82,6 +83,19 @@ struct ModelSettingsView: View {
                     }
                 }
 
+                if VoiceStore.available {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("语音输入")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                        VoiceModelCard(store: voice)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(surfaceCard)
+                    }
+                }
+
                 // 底部存储入口
                 VStack(alignment: .leading, spacing: 8) {
                     Text("存储")
@@ -133,10 +147,10 @@ struct ModelSettingsView: View {
         }
         .onChange(of: store.cached) { _, _ in pleroma.refresh() }
         .onChange(of: store.isBusy) { _, busy in
-            if !busy { pleroma.refresh() }
+            if !busy { pleroma.refresh(); voice.refresh() }
         }
         .sheet(isPresented: $showsManager) {
-            ModelManagerSheet(store: store, pleroma: pleroma) { showsManager = false }
+            ModelManagerSheet(store: store, pleroma: pleroma, voice: voice) { showsManager = false }
         }
         .alert("下载并使用模型？", isPresented: Binding(
             get: { pendingDownload != nil },
@@ -320,6 +334,7 @@ struct SelectedMark: View {
 struct ModelManagerSheet: View {
     @ObservedObject var store: ModelStore
     @ObservedObject var pleroma: PleromaStore
+    @ObservedObject var voice: VoiceStore
     let done: () -> Void
 
     var body: some View {
@@ -345,6 +360,9 @@ struct ModelManagerSheet: View {
                     if let refiner = pleroma.refiner {
                         ManagerLibraryRow(store: store, pleroma: pleroma, model: refiner)
                     }
+                }
+                if voice.hasFiles {
+                    Section("语音模型") { VoiceManagerRow(store: voice) }
                 }
                 ModelStatusMessage(store: store)
                 if let error = pleroma.error {

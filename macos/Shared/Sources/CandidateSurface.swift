@@ -172,6 +172,15 @@ final class CandidateSurface: NSView {
 
     private var scene: SceneTheme? { sceneResult.theme }
 
+    /// 正显示的提示：框的位置（本视图里、没有放大的坐标，随场景抬高）、字的颜色和出图倍数。显示候选时为 nil
+    var noticeLook: (box: CGRect, color: NSColor, scale: CGFloat)? {
+        guard let layoutResult, layoutResult.isNotice, let text = layoutResult.texts.first, text.string.length > 0,
+              let color = text.string.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor else { return nil }
+        let lift = (sceneLayer.isHidden ? nil : scene)?.lift(selected: text.selected, scale: layoutResult.scale) ?? 0
+        let origin = CGPoint(x: -presentedCanvas.minX, y: -presentedCanvas.minY + lift / layoutResult.scale)
+        return (CGRect(origin: origin, size: layoutResult.pointSize), color, layoutResult.scale)
+    }
+
     private func applyChrome() {
         withoutActions {
             border.fillColor = AppearanceSettings.nsColor(hex: settings.borderColorHex, fallback: .lightGray).cgColor

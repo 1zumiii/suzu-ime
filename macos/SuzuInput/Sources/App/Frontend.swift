@@ -86,6 +86,7 @@ enum Frontend {
         GlyphScanner.startIfNeeded(userDataDir: support)
         UpdateNotifier.shared.start(userDataDir: support)
         OfflineAutoSync.shared.start(userDataDir: support)
+        VoiceInput.shared.start(userDataDir: support)
         UserDictControlServer.shared.start(userDataDir: support, handler: answer)
         CoreSwap.start(info: info, rollback: rollback)
         RunningBundle.cleanup(in: support)
@@ -144,6 +145,7 @@ enum Frontend {
         AccessibilityStatusReporter.shared.stop()
         UpdateNotifier.shared.stop()
         OfflineAutoSync.shared.stop()
+        VoiceInput.shared.stop()
         UserDictControlServer.shared.stop()
         Task {
             let released = await CoreSwap.releaseCurrentCore()

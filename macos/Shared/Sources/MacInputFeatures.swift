@@ -16,6 +16,9 @@ struct MacInputPrefs: Codable, Equatable, Sendable {
     var englishIdleRevert: Bool = false
     /// 候选窗显示成主题原本大小的多少倍
     var windowScale: Double = 1
+    /// 语音输入，用户打开时才下载模型
+    var voiceInput: Bool = false
+    var voiceKey = VoiceKey.standard
 
     static let windowScaleRange: ClosedRange<Double> = 0.7...1.5
 
@@ -32,6 +35,8 @@ struct MacInputPrefs: Codable, Equatable, Sendable {
         englishIdleRevert = (try? c.decodeIfPresent(Bool.self, forKey: .englishIdleRevert)) ?? false
         let scale = (try? c.decodeIfPresent(Double.self, forKey: .windowScale)) ?? 1
         windowScale = scale.isFinite ? scale.clamped(to: Self.windowScaleRange) : 1
+        voiceInput = (try? c.decodeIfPresent(Bool.self, forKey: .voiceInput)) ?? false
+        voiceKey = (try? c.decodeIfPresent(VoiceKey.self, forKey: .voiceKey)) ?? .standard
     }
 
     static func load(from dir: URL = AppearanceSettings.defaultUserDataDir) -> MacInputPrefs {

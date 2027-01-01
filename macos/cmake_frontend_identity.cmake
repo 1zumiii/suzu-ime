@@ -41,8 +41,8 @@ foreach(_lang C CXX OBJC Swift)
 endforeach()
 
 file(GLOB _shell_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Shell/*.[hm]")
-# 外壳变了要重启进程，所以不计编译器版本
-suzu_digest(SUZU_SHELL_HASH "${_swift_target}|${CMAKE_BUILD_TYPE}" ${_shell_files})
+# 外壳变了要重启进程，所以不计编译器版本。权限的用途说明等 Info.plist 内容也要重启才生效
+suzu_digest(SUZU_SHELL_HASH "${_swift_target}|${CMAKE_BUILD_TYPE}" ${_shell_files} "${CMAKE_CURRENT_SOURCE_DIR}/SuzuInput/Info.plist.in")
 
 file(GLOB_RECURSE _native_files CONFIGURE_DEPENDS
   "${_core_include}/*.h" "${_render_include}/*.h" "${_render_include}/../src/*" "${CMAKE_CURRENT_SOURCE_DIR}/Shared/Sources/*.h")

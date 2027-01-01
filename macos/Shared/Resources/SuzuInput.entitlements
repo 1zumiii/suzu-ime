@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- 输入法主程序用。语音输入要用麦克风，其余程序仍用 Suzu.entitlements -->
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+</dict>
+</plist>

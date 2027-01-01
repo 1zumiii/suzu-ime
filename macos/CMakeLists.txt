@@ -16,6 +16,25 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# 语音输入的识别引擎用 Rust 编译，没有 Rust 时不带语音输入，其余照常
+find_program(SUZU_RUSTUP rustup HINTS "$ENV{HOME}/.cargo/bin" /opt/homebrew/bin)
+option(SUZU_MAC_VOICE "带上语音输入" ON)
+if(SUZU_MAC_VOICE AND SUZU_RUSTUP)
+  set(_asr_work "${CMAKE_CURRENT_BINARY_DIR}/voice")
+  set(_asr_dir "${CMAKE_CURRENT_SOURCE_DIR}/../core/voice/tinyasr")
+  set(SUZU_TINYASR_LIB "${_asr_work}/libtinyasr.a" CACHE FILEPATH "libtinyasr.a" FORCE)
+  file(MAKE_DIRECTORY "${_asr_work}/src")
+  add_custom_command(OUTPUT "${SUZU_TINYASR_LIB}"
+    COMMAND ${CMAKE_COMMAND} -E env "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}" "${_asr_dir}/build.sh" "${_asr_work}/src" aarch64-apple-darwin
+    COMMAND ${CMAKE_COMMAND} -E copy "${_asr_work}/src/tinyasr/target/aarch64-apple-darwin/release/libtinyasr.a" "${SUZU_TINYASR_LIB}"
+    DEPENDS "${_asr_dir}/build.sh" "${_asr_dir}/suzu.patch"
+    COMMENT "编译语音识别引擎 TinyASR" VERBATIM)
+  add_custom_target(suzu_tinyasr DEPENDS "${SUZU_TINYASR_LIB}")
+else()
+  message(WARNING "没有 Rust（rustup），这次构建不带语音输入")
+  set(SUZU_TINYASR_LIB "" CACHE FILEPATH "libtinyasr.a" FORCE)
+endif()
+
 set(SUZU_INPUT_CORE_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(../input-core input-core)
 add_subdirectory(../core/render suzu_render_core)
@@ -60,6 +79,7 @@ set(SUZU_SHARED_SOURCES
   Shared/Sources/ReleaseMirror.swift
   Shared/Sources/NetworkRoutes.swift
   Shared/Sources/MacInputFeatures.swift
+  Shared/Sources/VoiceFiles.swift
   Shared/Sources/UserDictControlIPC.swift
   Shared/Sources/OfflineAuto.swift
   Shared/Sources/DefaultTheme.swift)
@@ -102,6 +122,12 @@ set(SUZU_FRONTEND_SOURCES
   SuzuInput/Sources/Input/SuzuInputController+Refused.swift
   SuzuInput/Sources/Input/CaretTracker.swift
   SuzuInput/Sources/Input/CursorSwap.swift
+  SuzuInput/Sources/Input/SuzuInputController+Voice.swift
+  SuzuInput/Sources/Voice/VoiceTrigger.swift
+  SuzuInput/Sources/Voice/VoiceRecorder.swift
+  SuzuInput/Sources/Voice/VoiceProcess.swift
+  SuzuInput/Sources/Voice/VoiceBar.swift
+  SuzuInput/Sources/Voice/VoiceInput.swift
   SuzuInput/Sources/UI/CandidatePanel.swift
   SuzuInput/Sources/UI/MenuBarIcon.swift
   SuzuInput/Sources/UI/PanelClickArea.swift)
@@ -216,6 +242,9 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Dicts/DictsView.swift
   SuzuSettings/Sources/Dicts/DeletedWordsSheet.swift
   SuzuSettings/Sources/Settings/ShortcutsView.swift
+  SuzuSettings/Sources/Models/VoiceStore.swift
+  SuzuSettings/Sources/Models/VoiceModelCard.swift
+  SuzuSettings/Sources/Models/VoiceKeyRow.swift
   SuzuSettings/Sources/Settings/StatusView.swift
   SuzuSettings/Sources/Settings/AboutView.swift
   SuzuSettings/Sources/Settings/PairSheet.swift
@@ -276,7 +305,8 @@ add_dependencies(SuzuInput suzu_input_core)
 # 只导出入口函数：渲染核心的 C++ 弱符号不导出，两版才不会合并成一份
 target_link_options(SuzuFrontend PRIVATE "SHELL:-Xlinker -exported_symbol -Xlinker _suzu_frontend_api")
 target_link_libraries(SuzuFrontend PRIVATE suzu_render_core "-framework InputMethodKit" "-framework AppKit"
-  "-framework Carbon" "-framework ApplicationServices" "-framework CoreText" "-framework CoreBluetooth" "-framework UserNotifications")
+  "-framework Carbon" "-framework ApplicationServices" "-framework CoreText" "-framework CoreBluetooth" "-framework UserNotifications"
+  "-framework AVFoundation" "-framework AudioToolbox")
 
 # macOS 26 起，图标要用 Icon Composer 格式（Suzu.icon）编译成 Assets.car，
 # 否则系统会把旧式图标缩小一号、垫上浅色底板。AppIcon.icns 留作没有 Assets.car 时的备用。
@@ -427,6 +457,14 @@ add_custom_target(SuzuHelpers ALL
   DEPENDS SuzuInput SuzuSettings SuzuSettingsLauncher SuzuUpdater suzu-input-source
   COMMENT "复制 SuzuSettings.app、设置启动器、更新程序和 suzu-input-source 到 Suzu.app/Contents/Helpers")
 
+if(TARGET suzu_tinyasr)
+  add_dependencies(suzu_voice_service suzu_tinyasr)
+  add_custom_target(SuzuVoiceHelper ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:suzu_voice_service>" "${_helpers}/suzu-voice"
+    DEPENDS SuzuHelpers suzu_voice_service
+    COMMENT "复制语音进程到 Suzu.app/Contents/Helpers")
+endif()
+
 # 组装内置 Suzu 简体方案（固定版本的 rime-suzu + 白霜词库，方案组件换成原生占位组件）到 Contents/SharedSupport
 set(_shared_out "$<TARGET_BUNDLE_CONTENT_DIR:SuzuInput>/SharedSupport")
 if(SUZU_MAC_SHARED_DATA_DIR AND EXISTS "${SUZU_MAC_SHARED_DATA_DIR}/rime_ice.schema.yaml")
@@ -494,6 +532,11 @@ if(SUZU_MAC_FRONTEND_TESTS)
   SuzuInput/Sources/Input/InlineDiag.swift
     SuzuInput/Sources/Input/HostTextEstimate.swift
     SuzuInput/Sources/Input/CaretTracker.swift
+    SuzuInput/Sources/Voice/VoiceTrigger.swift
+    SuzuInput/Sources/Voice/VoiceRecorder.swift
+    SuzuInput/Sources/Voice/VoiceProcess.swift
+    SuzuInput/Sources/Voice/VoiceBar.swift
+    Tests/VoiceChecks.swift
     SuzuInput/Sources/UI/CandidatePanel.swift
     SuzuInput/Sources/UI/PanelClickArea.swift
     SuzuInput/Sources/UI/MenuBarIcon.swift

@@ -75,6 +75,7 @@ sign_target "$STAGE_APP/Contents/Helpers/SuzuSettings.app"
 sign_target "$STAGE_APP/Contents/Helpers/SuzuSettingsLauncher.app"
 sign_target "$STAGE_APP/Contents/Helpers/SuzuUpdater.app"
 sign_target "$STAGE_APP/Contents/Helpers/suzu-input-source"
+sign_target "$STAGE_APP/Contents/Helpers/suzu-voice"
 sign_target "$STAGE_APP"
 
 codesign --verify --deep --strict "$STAGE_APP"
