@@ -93,7 +93,7 @@ struct StudioPanel: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 31)
-            .background(Color.primary.opacity(0.03))
+            .background(StudioLook.bar)
 
             if isOpen {
                 Divider().opacity(0.6)
@@ -115,6 +115,7 @@ struct StudioPanel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .top)
+        .background(StudioLook.panel)
         .onAppear { if isOpen, tab == .library { libraryMounted = true } }
         .onChange(of: rawTab) { if isOpen, tab == .library { libraryMounted = true } }
         .onChange(of: isOpen) { _, open in if open, tab == .library { libraryMounted = true } }

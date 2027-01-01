@@ -115,7 +115,7 @@ struct RampRows: View {
                     set(next)
                 }
                 AppearanceSlider(title: String(localized: "色标位置"), binding: { Binding(get: { (stops[i].at * 100).rounded() }, set: { move(i, $0 / 100) }) },
-                                 range: 0...100, step: 1, unit: "%", compact: false)
+                                 range: 0...100, step: 1, unit: "%")
                     .id(i)
             } else {
                 Text("点选色标后可修改颜色和位置").font(.callout).foregroundStyle(.secondary)

@@ -6,7 +6,7 @@ extension AppearanceForm {
     @ViewBuilder
     var scene: some View {
         if tab == .primary {
-            Section("环境与光照") {
+            StudioCard(studio: studio, title: String(localized: "环境与光照"), icon: .scene) {
                 if studio.sceneID.isEmpty {
                     Button("添加场景") { studio.newScene() }.disabled(!studio.canChange)
                 }
@@ -55,7 +55,7 @@ extension AppearanceForm {
                 Section { Button("移除场景") { studio.removeScene() }.disabled(!studio.canChange) }
             }
         } else if studio.sceneActive {
-            addOnSection(title: "后期与环境效果") { surroundings($0) }
+            addOnSection { surroundings($0) }
             emptyEffectHint(!studio.addOns.contains(where: studio.hasAddOn), text: "尚未启用后期效果（泛光、接触阴影、环境反射、像素化）。")
             AddEffectButton(studio: studio, title: "添加后期效果", tab: .secondary)
         }
@@ -96,32 +96,20 @@ extension AppearanceForm {
     var part: some View {
         if let p = studio.part {
             if tab == .primary {
-                Section("实体") {
-                    NameField(title: "名称", value: studio.partName) { studio.partName = $0 }
-                    Toggle("显示", isOn: Binding(get: { studio.isShown(p) }, set: { studio.setShown(p, $0) }))
-                }
-                Section("变换与外观") {
+                StudioCard(studio: studio, title: String(localized: "变换"), icon: .transform) {
                     anchorRows(p.kind)
-                    LabeledContent("对齐") {
-                        HStack(spacing: 6) {
-                            Button("水平居中") { studio.centerPart(axis: 0) }
-                            Button("垂直居中") { studio.centerPart(axis: 1) }
-                        }
-                        .controlSize(.small)
-                    }
+                    if p.kind != .light { placeRow }
                     if p.kind != .model, p.kind != .sprite {
                         ColorRow(title: String(localized: "颜色"), hex: studio.partColor(p), opacity: false) { studio.setPartColor($0) }
                     }
                     partBasics(p.kind)
-                    if p.kind != .light { partRow(String(localized: "Z 轴位置"), .depth, -200...200, unit: "pt") }
                     advanced { partDetails(p.kind) }
                 }
-                addOnSection(title: "渲染与光影组件", filter: { !SceneStudio.isMotionAddOn($0.id) }) { partEffect($0, p.kind) }
+                addOnSection(filter: { !SceneStudio.isMotionAddOn($0.id) }) { partEffect($0, p.kind) }
                 AddEffectButton(studio: studio, title: "添加渲染或光影组件", tab: .primary)
             } else {
                 let hasMotion = studio.addOns.contains { studio.hasAddOn($0) && SceneStudio.isMotionAddOn($0.id) }
                 addOnSection(
-                    title: "动态与触发组件",
                     filter: { SceneStudio.isMotionAddOn($0.id) },
                     play: { id in
                         switch id {
@@ -150,12 +138,12 @@ extension AppearanceForm {
                 partAxis("高", .y, .lightHeight, 0...400, step: 10, unit: "pt"),
             ])
         case .model:
-            partRow(String(localized: "大小"), .size, 8...128, unit: "pt")
             VectorRow(title: String(localized: "旋转"), axes: [
                 partAxis("X", .x, .tilt, -90...90, step: 1, unit: "°"),
                 partAxis("Y", .y, .yaw, -180...180, step: 5, unit: "°"),
                 partAxis("Z", .z, .roll, -180...180, step: 5, unit: "°"),
             ])
+            partRow(String(localized: "大小"), .size, 8...128, unit: "pt")
         case .ring:
             scaleRows
             partRow(String(localized: "线宽"), .line, 0.25...12, step: 0.25, unit: "pt")
@@ -169,6 +157,23 @@ extension AppearanceForm {
                 Text("关闭后，尺寸随候选框缩放。")
             }
         }
+    }
+
+    /// 横向、纵向的位置，和候选框表面的前后距离
+    private var placeRow: some View {
+        VectorRow(title: String(localized: "位置"), axes: [placeAxis(0), placeAxis(1), partAxis("Z", .z, .depth, -200...200, unit: "pt")])
+    }
+
+    private func placeAxis(_ axis: Int) -> VectorAxis {
+        let unit = studio.placeUnit(axis), ring = studio.part?.kind == .ring
+        return VectorAxis(
+            label: axis == 0 ? "X" : "Y",
+            tone: axis == 0 ? .x : .y,
+            value: { Binding(get: { studio.place(axis, unit) }, set: { studio.setPlace(axis, unit, $0) }) },
+            range: unit == .distance ? -500...500 : ring ? -100...200 : 1...99,
+            step: unit == .distance ? 1 : 0.5,
+            unit: unit == .distance ? "pt" : "%"
+        )
     }
 
     private func partAxis(_ label: String, _ tone: VectorAxis.Tone, _ f: SceneStudio.PartField, _ range: ClosedRange<Double>, step: Double = 1, unit: String) -> VectorAxis {

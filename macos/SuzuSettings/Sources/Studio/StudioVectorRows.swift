@@ -146,13 +146,11 @@ struct VectorRow: View {
     let axes: [VectorAxis]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.callout)
-                .foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+            Text(title).studioLabel()
             HStack(spacing: 5) {
                 ForEach(axes.indices, id: \.self) { i in
-                    VectorCell(axis: axes[i])
+                    VectorCell(axis: axes[i], showsUnit: axes.count < 3 || axes[i].unit.count < 2)     // 三格并排时放不下 pt
                 }
             }
         }
@@ -161,9 +159,9 @@ struct VectorRow: View {
 
 private struct VectorCell: View {
     let axis: VectorAxis
-    @Environment(\.colorScheme) private var colorScheme
+    let showsUnit: Bool
     @Environment(\.keepEffect) private var keepEffect
-    @State private var dragStart: Double?
+    @State private var drag: (axis: VectorAxis, from: Double)?     // 拖动时一直用按下时的那份，单位中途变了也不跳
     @State private var text = ""
     @FocusState private var focused: Bool
 
@@ -179,28 +177,27 @@ private struct VectorCell: View {
     var body: some View {
         let source = axis.value()
         let v = source.wrappedValue
-        let fill: Color = colorScheme == .dark ? Color.primary.opacity(0.065) : Color.white.opacity(0.84)
-        let border: Color = colorScheme == .dark ? Color.primary.opacity(0.10) : Color.black.opacity(0.12)
 
         HStack(spacing: 0) {
             Text(axis.label)
                 .font(.system(size: 10.5, weight: .bold))
                 .foregroundStyle(accentColor)
-                .frame(width: 20, height: 24)
+                .frame(width: 17, height: 24)
                 .background(Color.primary.opacity(0.04))
                 .overlay(alignment: .bottom) {
                     Rectangle().fill(accentColor.opacity(axis.tone == .neutral ? 0.25 : 0.65)).frame(height: 1.5)
                 }
                 .overlay(alignment: .trailing) {
-                    Rectangle().fill(border).frame(width: 1)
+                    StudioLook.line.frame(width: 1)
                 }
                 .contentShape(Rectangle())
                 .help("左右拖动微调 \(axis.label)")
                 .gesture(
                     DragGesture(minimumDistance: 2)
                         .onChanged { d in
-                            let base = dragStart ?? v
-                            if dragStart == nil { dragStart = base }
+                            let (axis, base) = drag ?? (axis, v)
+                            if drag == nil { drag = (axis, base) }
+                            let source = axis.value()
                             let span = axis.range.upperBound - axis.range.lowerBound
                             let delta = Double(d.translation.width) * max(axis.step, span / 220)
                             let raw = (base + delta).clamped(to: axis.range)
@@ -210,7 +207,7 @@ private struct VectorCell: View {
                                 source.wrappedValue = snapped
                             }
                         }
-                        .onEnded { _ in dragStart = nil }
+                        .onEnded { _ in drag = nil }
                 )
 
             TextField(axis.label, text: $text)
@@ -224,7 +221,7 @@ private struct VectorCell: View {
                 .onChange(of: focused) { _, isFocused in if !isFocused { commit(source) } }
                 .onChange(of: v, initial: true) { _, next in text = NumericField.format(next, step: axis.step) }
 
-            if !axis.unit.isEmpty {
+            if showsUnit, !axis.unit.isEmpty {
                 Text(axis.unit)
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
@@ -232,12 +229,8 @@ private struct VectorCell: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 24)
-        .background(fill, in: RoundedRectangle(cornerRadius: 5))
-        .overlay(
-            RoundedRectangle(cornerRadius: 5)
-                .stroke(focused ? AnyShapeStyle(SyzygyTheme.accent.opacity(0.7)) : AnyShapeStyle(border), lineWidth: 1)
-        )
         .clipShape(RoundedRectangle(cornerRadius: 5))
+        .studioField(focused: focused)
     }
 
     private func commit(_ source: Binding<Double>) {
@@ -297,10 +290,10 @@ struct AddEffectButton: View {
                     )
                     .contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
                 .menuIndicator(.hidden)
-                .listRowInsets(EdgeInsets(top: 2, leading: 2, bottom: 2, trailing: 2))
-                .listRowBackground(Color.clear)
+                .containerValue(\.studioBare, true)
             }
         }
     }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 圆形取色按钮，点开系统调色板。系统的 ColorPicker 是胶囊形
+/// 小方块取色按钮，点开系统调色板。系统的 ColorPicker 是胶囊形
 struct HexColorPicker: NSViewRepresentable {
     let title: String
     let hex: String
@@ -20,7 +20,7 @@ struct HexColorPicker: NSViewRepresentable {
         view.refresh()
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ColorSwatch, context: Context) -> CGSize? { CGSize(width: 18, height: 18) }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ColorSwatch, context: Context) -> CGSize? { CGSize(width: 15, height: 15) }
 }
 
 final class ColorSwatch: NSControl {
@@ -49,12 +49,12 @@ final class ColorSwatch: NSControl {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5)), color = color
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4), color = color
         NSGraphicsContext.saveGraphicsState()
         if !isEnabled { NSGraphicsContext.current?.cgContext.setAlpha(0.4) }
         if color.alphaComponent < 1 {     // 半透明时垫棋盘格
             NSGraphicsContext.saveGraphicsState()
-            circle.addClip()
+            shape.addClip()
             NSColor.white.setFill()
             bounds.fill()
             NSColor(white: 0.75, alpha: 1).setFill()
@@ -63,10 +63,10 @@ final class ColorSwatch: NSControl {
             NSGraphicsContext.restoreGraphicsState()
         }
         color.setFill()
-        circle.fill()
+        shape.fill()
         NSColor.labelColor.withAlphaComponent(0.25).setStroke()
-        circle.lineWidth = 1
-        circle.stroke()
+        shape.lineWidth = 1
+        shape.stroke()
         NSGraphicsContext.restoreGraphicsState()
     }
 
@@ -74,7 +74,7 @@ final class ColorSwatch: NSControl {
 
     override var acceptsFirstResponder: Bool { isEnabled }
     override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds).fill() }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { open() }
     override func keyDown(with event: NSEvent) { if event.charactersIgnoringModifiers == " " { open() } else { super.keyDown(with: event) } }

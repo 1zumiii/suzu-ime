@@ -109,10 +109,11 @@ struct SettingsRootView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background {
-                    PleromaMacBackdrop()
+                    StudioLook.panel
                         .anchorPreference(key: BackdropOrigin.self, value: .topLeading) { $0 }
                         .ignoresSafeArea()
                 }
+                .background(StudioTitlebar())
                 .overlay { AppToastHost(clearance: toastClearance) }
                 .onPreferenceChange(AppToastClearanceKey.self) { toastClearance = $0 }
                 .background(NoInitialFocus(trigger: SettingsSection.appearance))

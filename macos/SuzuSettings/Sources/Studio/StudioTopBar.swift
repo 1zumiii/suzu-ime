@@ -138,7 +138,7 @@ struct StudioTopBar: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 42)
-        .background(Color.primary.opacity(0.025))
+        .background(StudioLook.bar)
     }
 
     private var transportBar: some View {

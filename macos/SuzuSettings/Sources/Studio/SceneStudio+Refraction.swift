@@ -93,8 +93,8 @@ extension AppearanceForm {
                     Text(p == .own ? String(localized: "自带") : p.title)
                         .font(.system(size: 11.5, weight: on ? .semibold : .regular))
                         .frame(maxWidth: .infinity, minHeight: 24)
-                        .background(on ? AnyShapeStyle(SyzygyTheme.accent.opacity(0.22)) : AnyShapeStyle(Color.primary.opacity(0.05)), in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? AnyShapeStyle(SyzygyTheme.accent.opacity(0.55)) : AnyShapeStyle(Color.primary.opacity(0.08)), lineWidth: 1))
+                        .background(on ? AnyShapeStyle(SyzygyTheme.accent.opacity(0.22)) : AnyShapeStyle(StudioLook.field), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? AnyShapeStyle(SyzygyTheme.accent.opacity(0.55)) : AnyShapeStyle(StudioLook.line), lineWidth: 1))
                         .foregroundStyle(on ? Color.primary : Color.secondary)
                         .contentShape(Rectangle())
                 }

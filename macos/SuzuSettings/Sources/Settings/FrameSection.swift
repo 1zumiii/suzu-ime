@@ -7,7 +7,7 @@ extension AppearanceForm {
         Section {
             VStack(spacing: 12) {
                 HStack {
-                    Text("类型")
+                    Text("类型").studioLabel()
                     Spacer()
                     Picker("类型", selection: Binding(
                         get: { SkinFrameMode(rawValue: options.frameMode) ?? .whole },
@@ -206,7 +206,7 @@ extension AppearanceForm {
                   value: Binding(get: { (store.appearance.part(piece).scale * factor).rounded() },
                                  set: { v in store.updatePart(piece) { $0.scale = v / factor } }),
                   range: part.pixelated ? 1...8 : 50...400, step: part.pixelated ? 1 : 5,
-                  unit: part.pixelated ? "×" : "%", compact: true)
+                  unit: part.pixelated ? "×" : "%")
             .id("scale-\(piece.rawValue)-\(part.pixelated)")
         offsetRow(piece, String(localized: "X 轴偏移"), \.x)
         offsetRow(piece, String(localized: "Y 轴偏移"), \.y)
@@ -229,7 +229,7 @@ extension AppearanceForm {
         sliderRow(title: title,
                   value: Binding(get: { store.appearance.part(piece)[keyPath: key] },
                                  set: { v in store.updatePart(piece) { $0[keyPath: key] = v } }),
-                  range: FramePart.offsetRange, step: 0.5, unit: "pt", compact: true)
+                  range: FramePart.offsetRange, step: 0.5, unit: "pt")
             .id("\(piece.rawValue)-\(title)")
     }
 

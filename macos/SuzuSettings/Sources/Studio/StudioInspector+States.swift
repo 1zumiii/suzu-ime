@@ -53,8 +53,15 @@ private struct CommitField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField(title, text: $draft)
-            .focused($focused)
+        LabeledContent(title) {
+            TextField(title, text: $draft)
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .padding(.horizontal, 7)
+                .frame(height: StudioLook.row)
+                .studioField(focused: focused)
+        }
             .onAppear { draft = text }
             .onChange(of: text) { draft = text }
             .onSubmit(finish)

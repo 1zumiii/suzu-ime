@@ -37,9 +37,16 @@ struct StudioInspector: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(currentItem?.name ?? String(localized: "候选框"))
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .lineLimit(1)
+                        Group {
+                            if studio.part != nil, studio.editable {     // 部件的名字点一下就能改
+                                NameField(title: "名称", value: studio.partName) { studio.partName = $0 }
+                                    .textFieldStyle(.plain)
+                                    .help("点按可改名")
+                            } else {
+                                Text(currentItem?.name ?? String(localized: "候选框")).lineLimit(1)
+                            }
+                        }
+                        .font(.system(size: 13.5, weight: .semibold))
                         Text(studio.inspectorBreadcrumb)
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
@@ -82,8 +89,8 @@ struct StudioInspector: View {
                     inspectorTabButton(tabs.second, count: tabs.secondCount, selected: activeTab == .secondary) { tab = .secondary }
                 }
                 .padding(2)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                .background(StudioLook.field, in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(StudioLook.line, lineWidth: 1))
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
             }
@@ -93,6 +100,7 @@ struct StudioInspector: View {
             AppearanceForm(store: store, studio: studio, options: AppearanceOptions(store.appearance), selected: studio.selected, tab: activeTab)
                 .id("\(studio.selected)|\(activeTab.rawValue)")
         }
+        .background(StudioLook.panel)
         .onChange(of: studio.selected, initial: true) { _, _ in
             let fk = studio.foldKey
             if fk != lastFoldKey {
@@ -275,7 +283,7 @@ struct AppearanceForm: View {
     @ViewBuilder
     private var panel: some View {
         if tab == .primary {
-            Section("几何与显示") {
+            StudioCard(studio: studio, title: String(localized: "几何与显示"), icon: .layout) {
                 if studio.sceneActive {
                     Toggle("显示背景", isOn: Binding(get: { studio.hasBoard(.panel) }, set: { studio.setBoard(.panel, $0) })).disabled(!studio.editable)
                     Toggle("显示拼音串背景", isOn: Binding(get: { studio.hasBoard(.header) }, set: { studio.setBoard(.header, $0) })).disabled(!studio.editable)
@@ -338,7 +346,7 @@ struct AppearanceForm: View {
     @ViewBuilder
     private var highlight: some View {
         if tab == .primary {
-            Section("几何与显示") {
+            StudioCard(studio: studio, title: String(localized: "几何与显示"), icon: .layout) {
                 Toggle("显示底板", isOn: Binding(get: { studio.highlightShown }, set: { studio.highlightShown = $0 })).disabled(studio.sceneActive && !studio.editable)
                 if studio.highlightShown {
                     if !studio.hasMaterial { colorRow(String(localized: "背景颜色"), hex: \.highlightBackgroundHex) }
@@ -404,10 +412,9 @@ struct AppearanceForm: View {
         value: @autoclosure @escaping () -> Binding<Double>,
         range: ClosedRange<Double>,
         step: Double,
-        unit: String,
-        compact: Bool = false
+        unit: String
     ) -> some View {
-        AppearanceSlider(title: title, binding: value, range: range, step: step, unit: unit, compact: compact)
+        AppearanceSlider(title: title, binding: value, range: range, step: step, unit: unit)
     }
 
     func colorRow(_ title: String, hex keyPath: WritableKeyPath<AppearanceSettings, String>) -> some View {
@@ -442,14 +449,13 @@ private struct CenteredSlider: View {
     }
 }
 
-/// 滑块加数字框。标题和数字在上，滑块在下，属性栏再窄也放得下；compact 时排成一行
+/// 标题、滑块、数字框排成一行
 struct AppearanceSlider: View {
     let title: String
     let binding: () -> Binding<Double>
     let range: ClosedRange<Double>
     let step: Double
     let unit: String
-    let compact: Bool
     /// 场景文件里的值可能超出滑块原本的范围：先容得下它，拖回来之后也不缩，免得滑块在手里跳
     @State private var reach: ClosedRange<Double>?
     @Environment(\.keepEffect) private var keepEffect
@@ -465,33 +471,15 @@ struct AppearanceSlider: View {
             if snapped != value.wrappedValue { value.wrappedValue = snapped }
         }), range: full)
         .labelsHidden()
-        .controlSize(.small)
+        .controlSize(.mini)
         .accessibilityLabel(title)
         .accessibilityAdjustableAction { direction in
             value.wrappedValue = (value.wrappedValue + (direction == .increment ? step : -step)).clamped(to: full)
         }
-        let field = HStack(spacing: 5) {
-            NumericField(title: title, value: v, range: full, step: step) { value.wrappedValue = $0 }
-            Text(unit).foregroundStyle(.secondary).frame(minWidth: 16, alignment: .leading)
-        }
-        Group {
-            if compact {
-                HStack(spacing: 8) {
-                    Text(title).frame(width: 56, alignment: .leading)
-                    slider.frame(minWidth: 60)
-                    field
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(title)
-                            .font(.callout)
-                        Spacer(minLength: 8)
-                        field
-                    }
-                    slider
-                }
-            }
+        HStack(spacing: 8) {
+            Text(title).studioLabel()
+            slider.frame(minWidth: 48)
+            NumericField(title: title, value: v, range: full, step: step, unit: unit) { value.wrappedValue = $0 }
         }
         .onChange(of: v, initial: true) { old, new in
             let next = min(known.lowerBound, old, new)...max(known.upperBound, old, new)
@@ -519,14 +507,20 @@ struct ColorRow: View {
     let set: (String) -> Void
 
     var body: some View {
-        LabeledContent(title) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(spacing: 8) {
+            Text(title).studioLabel()
+            HStack(spacing: 6) {
                 Text(hex.uppercased())
-                    .font(.caption.monospaced())
+                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
                 HexColorPicker(title: title, hex: hex, opacity: opacity, set: set)
-                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.5 }     // 色块没有文字，按中心对齐标签
             }
+            .padding(.leading, 8)
+            .padding(.trailing, 5)
+            .frame(height: StudioLook.row)
+            .studioField()
         }
     }
 }

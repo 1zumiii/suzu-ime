@@ -7,7 +7,7 @@ extension AppearanceForm {
     @ViewBuilder var material: some View {
         if studio.materialShown {
             // 背景关着时，这里调的是拼音行的底板
-            Section(selected == .panel && studio.sceneActive && !studio.hasBoard(.panel) ? SceneStudio.title(studio.slot) : String(localized: "材质")) {
+            StudioCard(studio: studio, title: selected == .panel && studio.sceneActive && !studio.hasBoard(.panel) ? SceneStudio.title(studio.slot) : String(localized: "材质"), icon: .material) {
                 let slots = studio.backSlots
                 if selected == .panel, slots.count > 1 {
                     Picker("材质区域", selection: Binding(get: { studio.slot }, set: { studio.slot = $0 })) {
@@ -57,10 +57,8 @@ extension AppearanceForm {
         // 背景的描边归在“边框”里，渐变归在“填充”里
         let effects = studio.boxEffects.filter { $0 != "gradient" && !(selected == .panel && $0 == "outline") }
         if studio.hasMaterial, !effects.isEmpty {
-            Section("效果") {
-                ForEach(effects, id: \.self) { id in
-                    EffectGroup(studio: studio, title: SceneStudio.effectTitle(id), remove: { studio.setBoxEffect(id, false) }) { boxEffect(id) }
-                }
+            ForEach(effects, id: \.self) { id in
+                StudioCard(studio: studio, title: SceneStudio.effectTitle(id), icon: .effect(id), remove: { studio.setBoxEffect(id, false) }) { boxEffect(id) }
             }
             .disabled(!studio.materialEditable)
         }
@@ -191,10 +189,8 @@ extension AppearanceForm {
     @ViewBuilder func plainEffects(_ owner: StrokeOwner) -> some View {
         let effects = SceneStudio.plainEffects(owner).filter { studio.hasPlainEffect(owner, $0) }
         if sceneOff, !effects.isEmpty {
-            Section("效果") {
-                ForEach(effects, id: \.self) { id in
-                    EffectGroup(studio: studio, title: SceneStudio.effectTitle(id), bare: id == "sheen", keep: EffectKeeper(id: owner.rawValue + id) { studio.keepPlainEffect(owner, id) }, remove: { studio.setPlainEffect(owner, id, false) }) { plainEffect(owner, id) }
-                }
+            ForEach(effects, id: \.self) { id in
+                StudioCard(studio: studio, title: SceneStudio.effectTitle(id), icon: .effect(id), bare: id == "sheen", keep: EffectKeeper(id: owner.rawValue + id) { studio.keepPlainEffect(owner, id) }, remove: { studio.setPlainEffect(owner, id, false) }) { plainEffect(owner, id) }
             }
         }
     }

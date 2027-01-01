@@ -305,6 +305,15 @@ enum SceneSelfCheck {
         m.save()
         try equal("金色晶体 副本", vm.partName)
         try equal([14, -12], [m.saved().number(vm.part!, "offset", 0, index: 0), m.saved().number(vm.part!, "offset", 0, index: 1)])
+        // 按距离放的改 offset，落在候选框里的改 position
+        vm.setPlace(0, vm.placeUnit(0), 20)
+        m.save()
+        try equal([20, -12], [m.saved().number(vm.part!, "offset", 0, index: 0), vm.place(1, vm.placeUnit(1))])
+        vm.movePart(vm.part!, to: CGPoint(x: 75, y: 30), in: CGSize(width: 300, height: 60))
+        try check(vm.placeUnit(0) == .ratio && vm.place(0, .ratio) == 25, "拖进候选框后按比例")
+        vm.setPlace(0, .ratio, 40)
+        m.save()
+        try equal([0.4, 0.5], [m.saved().number(vm.part!, "position", 0, index: 0), m.saved().number(vm.part!, "position", 0, index: 1)])
 
         // 删掉前面的，后面的序号前移；撤销后原样回来，也不会选错部件
         vm.select(.part(gem))

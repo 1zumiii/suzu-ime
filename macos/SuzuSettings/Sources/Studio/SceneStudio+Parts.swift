@@ -33,6 +33,30 @@ extension SceneStudio {
         edit { $0.setProp(p, path, v) }
     }
 
+    /// 位置的两种记法：落在锚点范围里的按比例，贴着边、按固定距离离开的按距离。光环只有比例，灯光不在这里
+    enum PlaceUnit { case ratio, distance }
+    /// axis 为 0 是横向、1 是纵向
+    func placeUnit(_ axis: Int) -> PlaceUnit {
+        guard let p = part, let s = scene, p.kind != .ring else { return .ratio }
+        let at = s.number(p, "position", 0.5, index: axis)
+        return s.number(p, "offset", 0, index: axis) == 0 && at > 0 && at < 1 ? .ratio : .distance
+    }
+    /// 比例是 0～100，距离往右往下为正
+    func place(_ axis: Int, _ unit: PlaceUnit) -> Double {
+        guard let p = part, let s = scene else { return 0 }
+        return unit == .ratio ? (s.number(p, "position", 0.5, index: axis) * 1000).rounded() / 10 : s.number(p, "offset", 0, index: axis)
+    }
+    /// 联动的部件移动同样多
+    func setPlace(_ axis: Int, _ unit: PlaceUnit, _ v: Double) {
+        guard let p = part, editable, v.isFinite, v != place(axis, unit) else { return }
+        let key = unit == .ratio ? "position" : "offset", fallback = unit == .ratio ? 0.5 : 0
+        let by = unit == .ratio ? v / 100 - (scene?.number(p, key, fallback, index: axis) ?? 0) : v - place(axis, unit)
+        editParts(p) { s, q in
+            let next = s.number(q, key, fallback, index: axis) + by
+            s.set(q, key, index: axis, (next * 1000).rounded() / 1000, defaults: [fallback, fallback])
+        }
+    }
+
     func number(_ path: [String], _ fallback: Double) -> Double { prop(path)?.double ?? fallback }
     func setNumber(_ path: [String], _ v: Double) { if v.isFinite { setProp(path, .number(v)) } }
 

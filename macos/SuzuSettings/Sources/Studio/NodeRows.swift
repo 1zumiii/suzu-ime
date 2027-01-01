@@ -13,50 +13,6 @@ extension EnvironmentValues {
     @Entry var keepEffect = EffectKeeper()
 }
 
-/// 一种已经加上的效果：标题、来源，右边是移除
-struct EffectGroup<Rows: View>: View {
-    let studio: SceneStudio
-    let title: String
-    var note = ""
-    var bare = false      // 没有参数，只有一行名字
-    var keep = EffectKeeper()
-    var play: (() -> Void)? = nil
-    let remove: () -> Void
-    @ViewBuilder let rows: () -> Rows
-
-    var body: some View {
-        let open = studio.opensAll || !studio.openGroups.contains("-" + title)   // 加上就是要调，默认展开
-        HStack(spacing: 4) {
-            Button { studio.setOpen("-" + title, open) } label: {
-                HStack(spacing: 0) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                        .frame(width: 16, alignment: .leading)
-                        .opacity(bare ? 0 : 1)
-                    Text(title)
-                    Spacer(minLength: 8)
-                    Text(note).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .allowsHitTesting(!bare)
-            .accessibilityLabel(title)
-            .accessibilityValue(bare ? note : [open ? String(localized: "已展开") : String(localized: "已收起"), note].filter { !$0.isEmpty }.joined(separator: "，"))
-            if let play {
-                Button(action: play) { Label("试播 \(title)", systemImage: "play.fill").labelStyle(.iconOnly).font(.system(size: 10)).foregroundStyle(SyzygyTheme.accent).frame(width: 20, height: 22).contentShape(Rectangle()) }
-                    .buttonStyle(.borderless)
-                    .help("试播 \(title)")
-            }
-            Button(action: remove) { Label("移除 \(title)", systemImage: "minus.circle").labelStyle(.iconOnly).frame(width: 22, height: 22).contentShape(Rectangle()) }
-                .buttonStyle(.borderless)
-                .help("移除 \(title)")
-        }
-        if open, !bare { Group { rows() }.padding(.leading, 16).environment(\.keepEffect, keep) }
-    }
-}
-
 /// 组里的元素看哪个状态。切换时画布和图层一起换
 struct StateRow: View {
     let studio: SceneStudio
@@ -94,7 +50,7 @@ struct TextNodeRows: View {
                 let plain = NodeTable.text[node.id]?["normal"] ?? [:], here = NodeTable.text[node.id]?[node.state] ?? [:]
                 let type = NodeTable.modules.filter { $0.tier == .type }.flatMap(\.params)
                 let own = type.compactMap { here[$0] }, shared = type.filter { here[$0] == nil }.compactMap { plain[$0] }
-                Section("排版与填充") {
+                StudioCard(studio: studio, title: String(localized: "排版与填充"), icon: .text) {
                     ForEach(own.filter { !Self.fine.contains($0.id) }, id: \.key) { row($0) }
                     if own.contains(where: { $0.follow != nil && studio.own($0) != nil }) {
                         Button("恢复跟随") { studio.set(own.filter { $0.follow != nil }.map { ($0, nil) }) }
@@ -102,7 +58,7 @@ struct TextNodeRows: View {
                     fill
                 }
                 let common = shared.filter { !Self.fine.contains($0.id) }
-                if !common.isEmpty { Section("所有状态共用") { ForEach(common, id: \.key) { row($0) } } }
+                if !common.isEmpty { StudioCard(studio: studio, title: String(localized: "所有状态共用"), icon: .text) { ForEach(common, id: \.key) { row($0) } } }
                 let fine = (own + shared).filter { Self.fine.contains($0.id) }
                 if !fine.isEmpty {
                     let ox = fine.first { $0.id == "offset_x" }, oy = fine.first { $0.id == "offset_y" }
@@ -125,7 +81,7 @@ struct TextNodeRows: View {
             } else {
                 let extra = NodeTable.modules.filter { $0.tier == .extra && !studio.params($0).isEmpty && studio.effect($0) != .none }
                 if !extra.isEmpty {
-                    Section("文字效果") { ForEach(extra, id: \.id) { effect($0) } }
+                    ForEach(extra, id: \.id) { effect($0) }
                 } else {
                     form.emptyEffectHint(true, text: "尚未添加文字效果（如描边、外发光、投影等）。")
                 }
@@ -179,17 +135,16 @@ struct TextNodeRows: View {
         switch studio.effect(m) {
         case .none: EmptyView()
         case .off:
-            LabeledContent(title) {
-                Button("恢复跟随") { studio.followEffect(m) }.controlSize(.small)
-                Text("已关闭").foregroundStyle(.secondary)
+            StudioCard(studio: studio, title: title, icon: .effect(m.id), note: String(localized: "已关闭")) {
+                Button("恢复跟随") { studio.followEffect(m) }
             }
         case .own:
-            EffectGroup(studio: studio, title: title, remove: { studio.removeEffect(m) }) {
+            StudioCard(studio: studio, title: title, icon: .effect(m.id), remove: { studio.removeEffect(m) }) {
                 effectRows(m)
                 if studio.inherits(m) { Button("恢复跟随") { studio.followEffect(m) } }
             }
         case .inherited:
-            EffectGroup(studio: studio, title: title, note: studio.followName(m), remove: { studio.removeEffect(m) }) { effectRows(m) }
+            StudioCard(studio: studio, title: title, icon: .effect(m.id), note: studio.followName(m), remove: { studio.removeEffect(m) }) { effectRows(m) }
         }
     }
 
@@ -280,7 +235,7 @@ struct TextNodeRows: View {
     private func slider(_ p: NodeParam, _ title: String, get: @escaping () -> Double, set: @escaping (Double) -> Void) -> some View {
         let k = p.unit == "%" ? 100.0 : 1.0
         return AppearanceSlider(title: title, binding: { Binding(get: { (get() * k * 100).rounded() / 100 }, set: { set($0 / k) }) },
-                                range: p.range.lowerBound * k...p.range.upperBound * k, step: p.step * k, unit: p.unit, compact: false)
+                                range: p.range.lowerBound * k...p.range.upperBound * k, step: p.step * k, unit: p.unit)
     }
 
     private static func title(_ id: String) -> String {
@@ -338,7 +293,7 @@ extension AppearanceForm {
     /// 候选词整组：大小、间距和切换动画。底板与文字各有一行图层
     @ViewBuilder var item: some View {
         if tab == .primary {
-            Section("布局与切换") {
+            StudioCard(studio: studio, title: String(localized: "布局与切换"), icon: .layout) {
                 valueRow(String(localized: "行高"), \.itemHeight, range: 18...38)
                 valueRow(String(localized: "候选间距"), \.itemSpacing, range: 0...12)
                 valueRow(String(localized: "条目水平内边距"), \.itemPaddingX, range: 4...24)
@@ -351,7 +306,7 @@ extension AppearanceForm {
                 }
             }
         } else {
-            addOnSection(title: "切换动效") { transitionEffect($0) }
+            addOnSection { transitionEffect($0) }
             emptyEffectHint(!studio.addOns.contains(where: studio.hasAddOn), text: "尚未添加切换动效（强调效果、震颤）。")
             AddEffectButton(studio: studio, title: "添加切换动效", tab: .secondary)
         }

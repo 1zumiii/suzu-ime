@@ -32,7 +32,7 @@ struct AppearanceView: View {
     @State private var dragStart: Double?
 
     private static let defaultOutliner = 224.0, outlinerRange = 190.0...300.0
-    private static let defaultInspector = 320.0, inspectorRange = 290.0...460.0
+    private static let defaultInspector = 328.0, inspectorRange = 290.0...460.0
     private static let defaultDrawer = 216.0, drawerRange = 150.0...380.0
     private static let minStageWidth = 340.0, minStageHeight = 200.0
 

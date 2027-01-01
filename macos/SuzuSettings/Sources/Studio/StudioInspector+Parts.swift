@@ -7,16 +7,36 @@ extension AppearanceForm {
     // MARK: 挂在哪
 
     @ViewBuilder func anchorRows(_ kind: ScenePartKind) -> some View {
-        Picker("锚点", selection: Binding(get: { studio.anchor }, set: { studio.anchor = $0 })) {
-            Text("候选框").tag("panel")
-            Text("选中项").tag("selected")
-            if kind.perCandidate { Text("每个候选").tag("item") }
-            Text("拼音行").tag("header")
-            Text("翻页箭头").tag("pager")
+        LabeledContent("锚点") {
+            Picker("锚点", selection: Binding(get: { studio.anchor }, set: { studio.anchor = $0 })) {
+                Text("候选框").tag("panel")
+                Text("选中项").tag("selected")
+                if kind.perCandidate { Text("每个候选").tag("item") }
+                Text("拼音行").tag("header")
+                Text("翻页箭头").tag("pager")
+            }
+            .labelsHidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            centerButton("align.horizontal.center", String(localized: "水平居中"), axis: 0)
+            centerButton("align.vertical.center", String(localized: "垂直居中"), axis: 1)
         }
         if studio.anchor == "selected" {
             propRow(String(localized: "跟随时长"), ["follow"], 0, 0...2, step: 0.01, unit: "s")
         }
+    }
+
+    private func centerButton(_ symbol: String, _ title: String, axis: Int) -> some View {
+        Button { studio.centerPart(axis: axis) } label: {
+            Label(title, systemImage: symbol)
+                .labelStyle(.iconOnly)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .frame(width: 26, height: StudioLook.row)
+                .studioField()
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(title)
     }
 
     @ViewBuilder var whenRow: some View {

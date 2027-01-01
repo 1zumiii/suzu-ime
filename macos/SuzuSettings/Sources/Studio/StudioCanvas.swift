@@ -5,7 +5,7 @@ import SwiftUI
 @Observable
 final class CanvasState {
     /// 工具栏上显示的倍数。适应窗口时倍数随画布变，不显示数字
-    fileprivate(set) var label = String(localized: "适应")
+    fileprivate(set) var label = "100%"
     /// 还没有画出第一帧
     fileprivate(set) var loading = true
     @ObservationIgnored fileprivate weak var view: StudioCanvasView?
@@ -277,7 +277,7 @@ final class StudioCanvasView: NSView {
     }
 
     private func publish() {
-        let label = viewport.isFit ? String(localized: "适应") : "\(Int((viewport.zoom * 100).rounded()))%"
+        let label = "\(Int((viewport.zoom * 100).rounded()))%"
         DispatchQueue.main.async { [state] in if state.label != label { state.label = label } }
     }
 
@@ -547,6 +547,12 @@ final class StudioCanvasView: NSView {
 
         override func draw(_ dirty: NSRect) {
             func stroke(_ path: NSBezierPath, _ color: NSColor, _ width: CGFloat) { color.setStroke(); path.lineWidth = width; path.stroke() }
+            // 主题可能和主题色撞色：线提亮，外面垫一圈深色，什么底色上都分得出来
+            let bright = accent.blended(withFraction: 0.55, of: .white) ?? .white
+            func outlined(_ path: NSBezierPath, _ color: NSColor, _ width: CGFloat) {
+                stroke(path, .black.withAlphaComponent(0.62 * color.alphaComponent), width + 2)
+                stroke(path, color, width)
+            }
             for item in items {
                 switch item.kind {
                 case .light(let color):
@@ -566,22 +572,22 @@ final class StudioCanvasView: NSView {
                     let tether = NSBezierPath()
                     tether.move(to: anchor)
                     tether.line(to: c)
-                    tether.setLineDash([3, 3], count: 2, phase: 0)
-                    stroke(tether, accent.withAlphaComponent(0.42), 1)
+                    tether.setLineDash([5, 4], count: 2, phase: 0)
+                    outlined(tether, bright.withAlphaComponent(0.8), 1.3)
                     let anchorDot = NSBezierPath(ovalIn: NSRect(x: anchor.x - 3, y: anchor.y - 3, width: 6, height: 6))
-                    stroke(anchorDot, accent.withAlphaComponent(0.75), 1.2)
-                    // 外围轻量虚线环
+                    outlined(anchorDot, bright.withAlphaComponent(0.95), 1.5)
+                    // 外围虚线环
                     let radius = max(18, min(max(item.rect.width, item.rect.height) * 0.52, 54))
                     let ring = NSBezierPath(ovalIn: NSRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2))
-                    ring.setLineDash([3, 3], count: 2, phase: 0)
-                    stroke(ring, accent.withAlphaComponent(0.38), 1)
+                    ring.setLineDash([5, 4], count: 2, phase: 0)
+                    outlined(ring, bright.withAlphaComponent(0.9), 1.5)
                     // 红 X / 绿 Y 坐标轴
                     let axisLen = min(max(radius + 10, 32), 48)
                     let xCol = NSColor(srgbRed: 0.94, green: 0.42, blue: 0.42, alpha: 0.92)
                     let yCol = NSColor(srgbRed: 0.34, green: 0.76, blue: 0.44, alpha: 0.92)
                     let xAxis = NSBezierPath()
                     xAxis.move(to: c); xAxis.line(to: NSPoint(x: c.x + axisLen, y: c.y))
-                    stroke(xAxis, xCol, 1.6)
+                    outlined(xAxis, xCol, 2)
                     let xHead = NSBezierPath()
                     xHead.move(to: NSPoint(x: c.x + axisLen + 4, y: c.y))
                     xHead.line(to: NSPoint(x: c.x + axisLen - 3, y: c.y - 3.5))
@@ -589,7 +595,7 @@ final class StudioCanvasView: NSView {
                     xHead.close(); xCol.setFill(); xHead.fill()
                     let yAxis = NSBezierPath()
                     yAxis.move(to: c); yAxis.line(to: NSPoint(x: c.x, y: c.y - axisLen))
-                    stroke(yAxis, yCol, 1.6)
+                    outlined(yAxis, yCol, 2)
                     let yHead = NSBezierPath()
                     yHead.move(to: NSPoint(x: c.x, y: c.y - axisLen - 4))
                     yHead.line(to: NSPoint(x: c.x - 3.5, y: c.y - axisLen + 3))
@@ -603,7 +609,7 @@ final class StudioCanvasView: NSView {
                 case .corners(let strong, let pad, let tilt):
                     let r = item.rect.insetBy(dx: -pad, dy: -pad)
                     let side = min(r.width, r.height)
-                    let arm = min(max(side * 0.22, 6), 11, side * 0.36)   // 元素很小时也留出缺口，不连成一圈
+                    let arm = min(max(side * 0.26, 8), 15, side * 0.36)   // 元素很小时也留出缺口，不连成一圈
                     let path = NSBezierPath()
                     path.lineCapStyle = .round
                     path.lineJoinStyle = .round
@@ -620,7 +626,7 @@ final class StudioCanvasView: NSView {
                         turn.translate(x: -r.midX, y: -r.midY)
                         path.transform(using: turn)
                     }
-                    stroke(path, accent.withAlphaComponent(strong ? 0.88 : 0.52), strong ? 1.5 : 1.15)
+                    outlined(path, bright.withAlphaComponent(strong ? 1 : 0.78), strong ? 2.2 : 1.6)
                 }
             }
         }

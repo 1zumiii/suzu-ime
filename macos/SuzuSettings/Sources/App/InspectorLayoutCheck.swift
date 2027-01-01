@@ -3,8 +3,8 @@ import SwiftUI
 
 /// 属性栏与工作台的布局自检：把每个面板的折叠组和双页签全部展开，查有没有控件挤在同一行或溢出边界
 @MainActor enum InspectorLayoutCheck {
-    /// 一行最高多少。滑块行约 58，带说明的开关约 60，配色预设两排按钮约 66
-    static let tallest: CGFloat = 80
+    /// 一行最高多少。滑块、选单行 24，带说明的开关约 30，配色预设两排按钮约 50
+    static let tallest: CGFloat = 60
 
     static func main(_ path: String, images: String?) -> Int32 {
         let root = URL(fileURLWithPath: path).appendingPathComponent(UUID().uuidString)
@@ -25,6 +25,8 @@ import SwiftUI
         for kind in ScenePartKind.allCases where kind != .model { vm.addPart(kind) }
         vm.addModel(file: "crystal.glb", name: "crystal")
         vm.opensAll = true
+        StudioFormStyle.marksRows = true
+        defer { StudioFormStyle.marksRows = false }
         var targets: [CanvasTarget] = [.overall, .panel, .base, .item, .highlight, .text, .highlightText, .label, .comment, .marker, .pages, .pager, .frame, .scene]
         targets += vm.structure.map(\.target).filter { $0.part != nil }
         for kind in ScenePartKind.allCases {
@@ -174,7 +176,7 @@ import SwiftUI
         vm.motionEnabled = true
     }
 
-    /// 表单的每一行都有一个与卡片同宽的焦点框，由它得到行高，再数里面有几个数字框及是否互相重叠
+    /// 表单给每一行垫了一个 StudioRowMark，由它得到行高，再数里面有几个数字框及是否互相重叠
     private static func measure(_ store: SettingsStore, _ vm: SceneStudio, _ t: CanvasTarget, tab: InspectorTab, draws: Bool) throws -> ([(height: CGFloat, fields: Int, overlapped: Bool)], NSBitmapImageRep?) {
         let size = NSSize(width: 320, height: 3400)
         let win = NSWindow(contentRect: NSRect(origin: NSPoint(x: -9000, y: -9000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -191,7 +193,7 @@ import SwiftUI
         var frames: [NSRect] = [], fields: [NSRect] = []
         func walk(_ v: NSView) {
             let f = v.convert(v.bounds, to: nil)
-            if String(describing: type(of: v)).contains("FocusRing"), f.width >= size.width - 42 { frames.append(f) }
+            if v is StudioRowMark.Mark { frames.append(f) }
             if let t = v as? NSTextField, t.isEditable { fields.append(f) }
             v.subviews.forEach(walk)
         }

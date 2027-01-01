@@ -54,8 +54,7 @@ struct StudioOutliner: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 25)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+            .studioField()
             .padding(.horizontal, 8)
             .padding(.vertical, 7)
 
@@ -158,7 +157,7 @@ struct StudioOutliner: View {
             .padding(.horizontal, 10)
             .frame(height: 28)
         }
-        .background(Color.primary.opacity(0.018))
+        .background(StudioLook.panel)
     }
 
     private func sectionHeader(_ title: String, trailing: String?) -> some View {
@@ -367,7 +366,9 @@ struct StudioAddEntityMenu: View {
                 .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(SyzygyTheme.accent.opacity(0.42), lineWidth: 1))
                 .foregroundStyle(SyzygyTheme.accent)
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .fixedSize()
         .disabled(store.skinBusy || store.themeBusy)
         .help("向场景添加新实体或装饰")

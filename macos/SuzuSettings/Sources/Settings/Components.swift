@@ -140,15 +140,12 @@ struct SettingsForm<Content: View>: View {
     }
 }
 
-/// 绘境右侧的检查器，沿用系统分组表单。
+/// 绘境右侧的检查器，每组设置一张卡片。
 struct InspectorForm<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        Form {
-            content.listRowBackground(SyzygyTheme.cardSurface)
-        }
-        .formStyle(.grouped)
+        Form { content }.formStyle(StudioFormStyle())
     }
 }
 
@@ -177,6 +174,7 @@ struct NumericField: View {
     let range: ClosedRange<Double>
     let step: Double
     var defaultValue: Double?
+    var unit: String?      // 给了就把单位写在框里，用绘境的样式
     let commit: (Double) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -187,23 +185,36 @@ struct NumericField: View {
     var body: some View {
         let fill: Color = colorScheme == .dark ? Color.primary.opacity(0.065) : Color.white.opacity(0.82)
         let border: Color = colorScheme == .dark ? Color.primary.opacity(0.09) : Color.black.opacity(0.11)
-        TextField(title, text: $text, prompt: Text(placeholder))
+        let input = TextField(title, text: $text, prompt: Text(placeholder))
             .labelsHidden()
             .textFieldStyle(.plain)
-            .font(.callout.monospacedDigit())
             .foregroundStyle(Color.primary)
             .multilineTextAlignment(.trailing)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .frame(width: 60)
-            .background(fill, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(
-                        focused ? AnyShapeStyle(.tint.opacity(0.65)) : AnyShapeStyle(border),
-                        lineWidth: 1
+        Group {
+            if let unit {
+                HStack(spacing: 2) {
+                    input.font(.system(size: 11.5).monospacedDigit())
+                    if !unit.isEmpty { Text(unit).font(.system(size: 10)).foregroundStyle(.tertiary).fixedSize() }
+                }
+                .padding(.horizontal, 6)
+                .frame(width: 62, height: 24)
+                .studioField(focused: focused)
+            } else {
+                input
+                    .font(.callout.monospacedDigit())
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .frame(width: 60)
+                    .background(fill, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(
+                                focused ? AnyShapeStyle(.tint.opacity(0.65)) : AnyShapeStyle(border),
+                                lineWidth: 1
+                            )
                     )
-            )
+            }
+        }
             .focused($focused)
             .onSubmit(apply)
             .onChange(of: focused) { _, isFocused in
