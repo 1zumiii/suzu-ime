@@ -8,11 +8,12 @@ package com.osfans.trime.ime.bar.ui
 import com.osfans.trime.ime.keyboard.KeyCommand
 import android.content.Context
 import androidx.annotation.DrawableRes
-import androidx.core.view.children
+import androidx.annotation.Keep
 import com.google.android.flexbox.AlignItems
 import com.google.android.flexbox.FlexDirection
 import com.google.android.flexbox.FlexboxLayout
 import com.google.android.flexbox.JustifyContent
+import com.osfans.trime.data.prefs.PreferenceDelegate
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.data.theme.model.ToolBar
@@ -57,12 +58,27 @@ class ButtonsBarUi(
         }
     }
 
+    /** 第一个以外的按键，隐藏的也在里面 */
+    private val configured: List<Pair<ToolBar.Button, ToolButton>>
+    val buttons: List<ToolButton> get() = configured.map { it.second }
+
+    // 监听器是弱引用，要留着这个字段
+    @Keep
+    private val onKeysChange = PreferenceDelegate.OnChangeListener<String> { _, _ -> arrange() }
+
     init {
         val buttons = theme.toolBar.buttons
         firstButton = buttons.firstOrNull()?.let { toolButton(it) }
+        configured = buttons.drop(1).map { it to toolButton(it) }
+        arrange()
+        ToolbarKeys.pref.registerOnChangeListener(onKeysChange)
+    }
 
-        buttons.drop(1).forEach { config ->
-            val button = toolButton(config)
+    /** 按设置里的顺序摆放，隐藏的不放。布局从右往左排，所以倒着加 */
+    private fun arrange() {
+        root.removeAllViews()
+        ToolbarKeys.load().filter { it.visible }.asReversed().forEach { item ->
+            val (config, button) = configured.find { it.first.command == item.key.command } ?: return@forEach
             val size = getButtonSize(config)
             val lParams = FlexboxLayout.LayoutParams(size.first, size.second).apply {
                 marginEnd = ctx.dp(theme.toolBar.buttonSpacing)
@@ -82,12 +98,12 @@ class ButtonsBarUi(
     }
 
     fun updateStyle(option: String, enabled: Boolean) {
-        root.children.filterIsInstance<ToolButton>().forEach { it.updateStyle(option, enabled) }
+        buttons.forEach { it.updateStyle(option, enabled) }
     }
 
     /** Restyles the toolbar buttons after a scheme switch. */
     fun refreshColors() {
         firstButton?.refreshColors()
-        root.children.filterIsInstance<ToolButton>().forEach { it.refreshColors() }
+        buttons.forEach { it.refreshColors() }
     }
 }

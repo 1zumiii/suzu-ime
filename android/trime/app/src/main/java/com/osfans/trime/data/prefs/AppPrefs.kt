@@ -115,6 +115,7 @@ class AppPrefs(
 
             const val USE_SOFT_CURSOR = "use_soft_cursor"
             const val HIDE_INPUT_BAR = "hide_input_bar"
+            const val TOOLBAR_KEYS = "toolbar_keys"
             const val HIDE_KEY_SYMBOL = "hide_key_symbol"
             const val HIDE_KEY_HINT = "hide_key_hint"
             const val COLOR_MODE = "color_mode"
@@ -188,6 +189,9 @@ class AppPrefs(
         val useSoftCursor = switch(R.string.use_soft_cursor, USE_SOFT_CURSOR, true)
 
         val hideInputBar = switch(R.string.hide_input_bar, HIDE_INPUT_BAR, false)
+
+        /** 候选栏功能键的顺序和显示与否，见 ToolbarKeys */
+        val toolbarKeys = string(TOOLBAR_KEYS, "")
         enum class ColorMode(
             override val stringRes: Int,
         ) : PreferenceDelegateEnum {

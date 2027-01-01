@@ -1042,4 +1042,13 @@
     <string name="suzu_voice_failed">下載失敗，點按重試</string>
     <string name="suzu_voice_delete_title">刪除語音模型？</string>
     <string name="suzu_voice_delete_message">再用語音輸入時需要重新下載。打字用的模型不受影響。</string>
+    <string name="toolbar_keys">候選列功能鍵</string>
+    <string name="toolbar_keys_none">全部隱藏</string>
+    <string name="toolbar_keys_hint">從上到下對應候選列上從左到右，拖曳可調整順序。兩端的選單鍵和收起鍵固定顯示。</string>
+    <string name="toolbar_keys_ascii">中英切換</string>
+    <string name="toolbar_keys_editor">文字編輯</string>
+    <string name="toolbar_keys_emoji">表情</string>
+    <string name="toolbar_keys_drag">拖曳排序</string>
+    <string name="toolbar_keys_up">上移</string>
+    <string name="toolbar_keys_down">下移</string>
 </resources>

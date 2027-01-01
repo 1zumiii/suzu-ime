@@ -1051,4 +1051,13 @@
     <string name="suzu_voice_failed">下载失败，点按重试</string>
     <string name="suzu_voice_delete_title">删除语音模型？</string>
     <string name="suzu_voice_delete_message">再用语音输入时需要重新下载。打字用的模型不受影响。</string>
+    <string name="toolbar_keys">候选栏功能键</string>
+    <string name="toolbar_keys_none">全部隐藏</string>
+    <string name="toolbar_keys_hint">从上到下对应候选栏上从左到右，拖动可调整顺序。两端的菜单键和收起键固定显示。</string>
+    <string name="toolbar_keys_ascii">中英切换</string>
+    <string name="toolbar_keys_editor">文字编辑</string>
+    <string name="toolbar_keys_emoji">表情</string>
+    <string name="toolbar_keys_drag">拖动排序</string>
+    <string name="toolbar_keys_up">上移</string>
+    <string name="toolbar_keys_down">下移</string>
 </resources>

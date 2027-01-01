@@ -53,6 +53,15 @@ internal fun fitting(widths: List<Float>, room: Float): Int {
     return widths.takeWhile { used += it; used <= room }.size
 }
 
+/** 示意图用深色还是浅色 */
+internal fun KeyboardStyle.shownDark(prefs: AppPrefs.Keyboard): Boolean =
+    forcedDark ?: when (prefs.colorMode.getValue()) {
+        // 设置页可以单独选深浅，键盘跟的是系统
+        AppPrefs.Keyboard.ColorMode.FOLLOW_SYSTEM -> Resources.getSystem().configuration.isNightMode()
+        AppPrefs.Keyboard.ColorMode.LIGHT -> false
+        AppPrefs.Keyboard.ColorMode.DARK -> true
+    }
+
 /**
  * 虚拟键盘设置页顶部的示意图：用主键盘的真实布局，按当前的配色、背景、按键样式、键盘高度、
  * 垂直间距和按键提示，等比缩小画出按键区。设置改了立即重画，不画工具栏和候选栏。
@@ -139,13 +148,7 @@ open class KeyboardPreviewView(context: Context) : View(context) {
     /** 背景图铺满的范围。不画的留白也算在内，超出卡片的由卡片裁掉 */
     private fun imageArea() = RectF(0f, 0f, width.toFloat(), maxOf(height.toFloat(), width * ratio))
 
-    protected fun isDark(look: KeyboardStyle): Boolean =
-        look.forcedDark ?: when (prefs.colorMode.getValue()) {
-            // 设置页可以单独选深浅，键盘跟的是系统
-            AppPrefs.Keyboard.ColorMode.FOLLOW_SYSTEM -> Resources.getSystem().configuration.isNightMode()
-            AppPrefs.Keyboard.ColorMode.LIGHT -> false
-            AppPrefs.Keyboard.ColorMode.DARK -> true
-        }
+    protected fun isDark(look: KeyboardStyle): Boolean = look.shownDark(prefs)
 
     /** 卡片边上一圈淡淡的亮线，深色主题放在深色页面上也分得开 */
     protected fun drawEdge(canvas: Canvas) {

@@ -1052,4 +1052,13 @@
     <string name="suzu_voice_failed">Download failed. Tap to retry.</string>
     <string name="suzu_voice_delete_title">Delete the voice input model?</string>
     <string name="suzu_voice_delete_message">It is downloaded again the next time you use voice input. Models used for typing are kept.</string>
+    <string name="toolbar_keys">Candidate bar buttons</string>
+    <string name="toolbar_keys_none">All hidden</string>
+    <string name="toolbar_keys_hint">The top item is the leftmost button. Drag to reorder. The menu button and the hide-keyboard button always stay at the two ends.</string>
+    <string name="toolbar_keys_ascii">Chinese / English</string>
+    <string name="toolbar_keys_editor">Text editing</string>
+    <string name="toolbar_keys_emoji">Emoji</string>
+    <string name="toolbar_keys_drag">Drag to reorder</string>
+    <string name="toolbar_keys_up">Move up</string>
+    <string name="toolbar_keys_down">Move down</string>
 </resources>

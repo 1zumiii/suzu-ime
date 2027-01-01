@@ -23,6 +23,7 @@ import com.osfans.trime.suzu.settings.FormulaWorkshopFragment
 import com.osfans.trime.suzu.settings.ModelFragment
 import com.osfans.trime.suzu.settings.RankSettingsFragment
 import com.osfans.trime.suzu.settings.SuzuFeatureFragment
+import com.osfans.trime.suzu.settings.ToolbarKeysFragment
 import com.osfans.trime.suzu.sync.SyncFragment
 import com.osfans.trime.ui.main.settings.userdict.UserDictionaryFragment
 import kotlinx.parcelize.Parcelize
@@ -73,6 +74,9 @@ sealed class NavigationRoute : Parcelable {
 
     @Serializable
     data object VirtualKeyboard : NavigationRoute()
+
+    @Serializable
+    data object ToolbarKeys : NavigationRoute()
 
     @Serializable
     data object Clipboard : NavigationRoute()
@@ -136,6 +140,9 @@ sealed class NavigationRoute : Parcelable {
             }
             fragment<KeyboardSettingsFragment, VirtualKeyboard> {
                 label = ctx.getString(R.string.virtual_keyboard)
+            }
+            fragment<ToolbarKeysFragment, ToolbarKeys> {
+                label = ctx.getString(R.string.toolbar_keys)
             }
             fragment<ClipboardSettingsFragment, Clipboard> {
                 label = ctx.getString(R.string.clipboard)

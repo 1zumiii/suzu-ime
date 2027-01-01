@@ -6,6 +6,7 @@
 package com.osfans.trime.ui.main.settings
 
 import androidx.lifecycle.lifecycleScope
+import androidx.navigation.fragment.findNavController
 import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -13,12 +14,16 @@ import com.osfans.trime.R
 import com.osfans.trime.suzu.kbd.android.AppColorRules
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.prefs.PreferenceDelegateFragment
+import com.osfans.trime.ime.bar.ui.ToolbarKeys
 import com.osfans.trime.ui.common.FoldPreference
+import com.osfans.trime.ui.main.NavigationRoute
+import com.osfans.trime.util.navigateWithAnim
 
 class KeyboardSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInstance().keyboard) {
     private val rules by lazy { AppColorRules(requireContext().applicationContext) }
     private val keyboard get() = AppPrefs.defaultInstance().keyboard
     private var fixedApps: Preference? = null
+    private var toolbarKeys: Preference? = null
 
     private var colorFold: FoldPreference? = null
     private var colorRows: List<Preference> = emptyList()
@@ -26,6 +31,8 @@ class KeyboardSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
     override fun onResume() {
         super.onResume()
         refreshCount()
+        toolbarKeys?.summary = ToolbarKeys.load().filter { it.visible }.joinToString("、") { getString(it.key.title) }
+            .ifEmpty { getString(R.string.toolbar_keys_none) }
         evaluateVisibility()
     }
 
@@ -99,6 +106,18 @@ class KeyboardSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
                     true
                 }
             }.also { follow.parent?.addPreference(it) }
+        }
+        screen.findPreference<Preference>(AppPrefs.Keyboard.HIDE_INPUT_BAR)?.let { bar ->
+            toolbarKeys = Preference(screen.context).apply {
+                setTitle(R.string.toolbar_keys)
+                isIconSpaceReserved = false
+                order = bar.order
+                isPersistent = false
+                setOnPreferenceClickListener {
+                    findNavController().navigateWithAnim(NavigationRoute.ToolbarKeys)
+                    true
+                }
+            }.also { bar.parent?.addPreference(it) }
         }
         // 页面还没显示就收好，进来时不会看到收起的动画
         colorRows = listOfNotNull(
