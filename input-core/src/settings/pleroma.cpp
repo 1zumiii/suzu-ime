@@ -792,4 +792,13 @@ bool load_ready(const std::string & ud, const std::unordered_map<std::string, st
     return selection_ready(ud, {selection.begin(), selection.end()});
 }
 
+std::optional<double> refine_default(const std::string & ud, const std::string & catalog, const std::string & a, const std::string & b) {
+    std::vector<Model> models;
+    std::vector<Preset> presets;
+    std::string err;
+    load_library({ud, catalog, ""}, &models, &presets, &err);
+    const double r = preset_refine_weight(presets, a, b);
+    return r < 0 ? std::nullopt : std::optional<double>(r);
+}
+
 }  // namespace suzu::input::pleroma

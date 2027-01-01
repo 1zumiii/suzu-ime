@@ -98,7 +98,7 @@ void adopt_locked(RimeCoreState * st) {
     }
     b.engine.reset();
     const auto t1 = std::chrono::steady_clock::now();
-    native::native_global_init(st->core->user_data_dir);
+    native::native_global_init(st->core->user_data_dir, st->core->shared_data_dir);
     static std::string last_dir;                // 词对记录在进程内只有一份：换了用户目录要重新读
     if (!last_dir.empty() && last_dir != st->core->user_data_dir) logic::shared().pairs.reset_all();
     last_dir = st->core->user_data_dir;

@@ -9,6 +9,7 @@
 //     改模型或权重后不用重新部署。没有这个文件或 enabled 为 false 时，输入法与原来的单模型完全相同。
 #pragma once
 
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -46,5 +47,8 @@ bool references(const std::string & user_data_dir, const std::string & path);
 // 已启用的选择现在能不能加载。read_json 的 load 与输入法进程加载模型前的检查都用它
 bool load_ready(const std::string & user_data_dir);
 bool load_ready(const std::string & user_data_dir, const std::unordered_map<std::string, std::string> & selection);
+// 名录里这两个模型的预设写的精排占比，不分先后；没有时为空
+std::optional<double> refine_default(const std::string & user_data_dir, const std::string & catalog, const std::string & id_a,
+                                     const std::string & id_b);
 
 }  // namespace suzu::input::pleroma

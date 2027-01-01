@@ -1244,6 +1244,9 @@ void test_pleroma_load_check() {
         spit(ud / "suzu_pleroma.yaml", old + "  \"pleroma/refiner\": \"" + refiner + "\"\n");
         CHECK(planned(false) && out.find("refine_weight") == std::string::npos);
         CHECK(planned(true) && out.find("\"refine_weight\":0.3") != std::string::npos);
+        // 输入法进程用随包名录补，不分先后；没有名录或没有这个组合时为空
+        CHECK(pleroma::refine_default(ud.u8string(), cat, "a", "b") == 0.3 && pleroma::refine_default(ud.u8string(), cat, "b", "a") == 0.3);
+        CHECK(!pleroma::refine_default(ud.u8string(), cat, "a", "x") && !pleroma::refine_default(ud.u8string(), md, "a", "b"));
     }
     fs::remove(lib / "r.suzuw");
     spit(ud / "suzu_pleroma.yaml", plain_selection);

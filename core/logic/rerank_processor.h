@@ -31,6 +31,11 @@ enum class KeyResult { Rejected = 0, Accepted = 1, Noop = 2 };
 using PleromaCheck = std::function<bool(const std::string & user_dir, const RuntimeOverrides::Snapshot & snapshot)>;
 void set_pleroma_check(PleromaCheck check);
 
+// 选择里没写精排占比时（旧版本保存的），按两个模型的 id 查预设里的占比；没有时为空，由核心用默认值。
+// 每次按键都会问，由装的一方记住结果
+using PleromaRefineDefault = std::function<std::optional<double>(const std::string & id_a, const std::string & id_b)>;
+void set_pleroma_refine_default(PleromaRefineDefault find);
+
 class RerankProcessor {
 public:
     RerankProcessor(SessionHost & host, SessionState & st, AiBackend * ai);

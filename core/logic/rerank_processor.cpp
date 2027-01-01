@@ -50,6 +50,11 @@ PleromaCheck & pleroma_check() {
     return f;
 }
 
+PleromaRefineDefault & pleroma_refine_default() {
+    static PleromaRefineDefault f;
+    return f;
+}
+
 // 选择里的文件现在能不能加载：装了检查就用它，否则只看文件在不在
 bool pleroma_loadable(const std::string & ud, const PleromaCfg & p, const RuntimeOverrides::Snapshot & snapshot) {
     if (!p.on) return false;
@@ -104,7 +109,8 @@ PleromaCfg read_pleroma(const std::string & ud, RuntimeOverrides::Snapshot * sel
             if (!p.refiner.empty()) {
                 const std::string r = get("pleroma/refine_weight");
                 if (!r.empty()) p.refine_weight = std::min(1.0, std::max(0.0, std::atof(r.c_str())));
-                p.sig += "|" + p.refiner + "|" + r;
+                else if (const auto & f = pleroma_refine_default()) p.refine_weight = f(get("pleroma/id_a"), get("pleroma/id_b"));
+                p.sig += "|" + p.refiner + "|" + (p.refine_weight ? std::to_string(*p.refine_weight) : std::string());
             }
         }
     }
@@ -233,6 +239,11 @@ void RerankProcessor::reset_globals() {
 void set_pleroma_check(PleromaCheck check) {
     std::lock_guard<std::recursive_mutex> lk(shared().mu);
     pleroma_check() = std::move(check);
+}
+
+void set_pleroma_refine_default(PleromaRefineDefault find) {
+    std::lock_guard<std::recursive_mutex> lk(shared().mu);
+    pleroma_refine_default() = std::move(find);
 }
 
 RerankProcessor::RerankProcessor(SessionHost & host, SessionState & st, AiBackend * ai)

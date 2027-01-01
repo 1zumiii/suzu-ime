@@ -139,6 +139,8 @@ mkdir -p "$STAGE_TMP/tables"
 for f in "$REPO_ROOT/shared/tables/"*.yaml "$REPO_ROOT/shared/tables/"*.txt; do
   [[ -f "$f" ]] && cp -p "$f" "$STAGE_TMP/tables/"
 done
+# 模型库名录：输入核心按它补上旧选择里没写的精排占比
+cp -p "$REPO_ROOT/pleroma.json" "$STAGE_TMP/pleroma.json"
 # 方案的 lua/ 目录里只有农历数据仍在用（原生农历翻译器按 lua/lunar.db 反查），脚本不带
 if [[ -f "$RIME_CONFIG_DIR/lua/lunar.db" ]]; then
   mkdir -p "$STAGE_TMP/lua"
