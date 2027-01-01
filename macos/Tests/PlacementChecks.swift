@@ -160,5 +160,33 @@ extension FrontendChecks {
         try check(right.contains(whole(place(NSRect(x: 2, y: 500, width: 2, height: 18)))) && right.contains(whole(place(NSRect(x: 1430, y: 500, width: 2, height: 18)))), "Protruding parts stay on screen")
         try check(PanelPlacement.frame(size: size, solid: NSRect(origin: .zero, size: size), anchor: top, visible: right, scale: 2) == below, "Plain panels do not move")
         try check(PanelPlacement.screenIndex(for: .zero, frames: [left, right]) == nil, "Invalid host anchor")
+        try check(PanelPlacement.screenIndex(for: NSRect(x: 300, y: 200, width: 0, height: 0), frames: [left, right]) == 1
+                  && PanelPlacement.screenIndex(for: NSRect(x: 300, y: 2000, width: 0, height: 0), frames: [left, right]) == nil, "A point on a screen is enough")
+        try missingCaret(screen: right, panel: size)
+    }
+
+    /// 应用不报光标位置
+    static func missingCaret(screen: NSRect, panel: NSSize) throws {
+        let caret = NSRect(x: 400, y: 500, width: 2, height: 18), point = NSRect(x: 9, y: 9, width: 0, height: 0)
+        let spot = NSRect(x: 8, y: 0, width: 1, height: 40)
+        var a = PanelAnchor()
+        try check(a.report(caret) == caret && a.report(nil) == caret && a.report(point) == caret, "A miss keeps the place of this composition")
+        a.end()
+        try check(a.report(nil) == nil && a.standIn { spot } == caret, "A miss on the first key stays near the last caret")
+        a.end()
+        try check(a.report(nil) == nil && a.standIn { spot } == spot, "A field that never reports goes to the window corner")
+        try check(a.standIn { caret } == spot && a.report(caret) == caret, "The corner holds until the app reports")
+        var b = PanelAnchor()
+        try check(b.report(point) == point, "A point is used when nothing better is known")
+
+        let windows = [HostWindow.Info(pid: 7, level: 0, frame: NSRect(x: 0, y: 0, width: 30, height: 20)),
+                       .init(pid: 8, level: 0, frame: screen), .init(pid: 7, level: 3, frame: NSRect(x: 5, y: 5, width: 200, height: 90)),
+                       .init(pid: 7, level: 0, frame: NSRect(x: -100, y: -50, width: 900, height: 600))]
+        guard let window = HostWindow.pick(windows, pid: 7, level: 0), let corner = HostWindow.corner(of: window, screens: [screen]) else {
+            throw Failure(detail: "No window corner")
+        }
+        let box = PanelPlacement.frame(size: panel, anchor: corner, visible: screen, scale: 2)
+        try check(window.width == 900 && corner.minX == 8 && corner.minY == 0 && screen.contains(box) && box.minY >= corner.maxY, "Opens upward at the bottom edge")
+        try check(HostWindow.pick(windows, pid: 9, level: 0) == nil && HostWindow.corner(of: screen.offsetBy(dx: 5000, dy: 0), screens: [screen]) == nil, "No window on screen")
     }
 }

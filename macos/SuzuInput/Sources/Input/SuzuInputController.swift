@@ -25,7 +25,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
     private var lag = KeyLag()
     private let inline = InlinePresenter()
     var secure = false
-    var anchor: NSRect?
+    var anchor = PanelAnchor()
     private(set) var statusMessage: String?
     private var statusUntil: TimeInterval = 0
     static var focusHint = FocusHint()
@@ -55,7 +55,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
 
     func hidePalettes() {
         if SuzuApp.active === self { SuzuApp.panel.hide() }
-        anchor = nil
+        anchor = PanelAnchor()
         statusMessage = nil
         statusUntil = 0
     }
@@ -93,6 +93,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
         }
         if event.type == .leftMouseDown {
             keys.markModifiersUsed()
+            anchor.moved()
             if swapper.offer != nil { dismissSwap() }
             let handled = handleClick(in: client)
             if !handled, inline.marked == nil { scheduleSwap() }
@@ -159,7 +160,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
         activation = UUID()
         statusMessage = nil
         statusUntil = 0
-        anchor = nil
+        anchor = PanelAnchor()
         SuzuApp.active = nil
         SuzuApp.panel.hide()
         if let session {
@@ -295,7 +296,7 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
         if nowSecure {
             if eventIsSecure { stopReader() } else { reader?.invalidate() }
             SuzuApp.panel.hide()
-            anchor = nil
+            anchor = PanelAnchor()
             statusMessage = nil
             statusUntil = 0
             snapshot = nil
@@ -427,26 +428,19 @@ final class SuzuInputController: NSObject, SuzuFrontendController {
         let notice = statusUntil > ProcessInfo.processInfo.systemUptime ? statusMessage : nil
         guard !secure, page != nil || notice != nil else {
             SuzuApp.panel.hide()
-            anchor = nil
+            anchor.end()
             return
         }
-        if let rect = caretRect(in: client) { anchor = rect }
-        let resolvedAnchor: NSRect?
-        if let anchor {
-            resolvedAnchor = anchor
-        } else if page == nil, notice != nil {
-            // 部分应用在非组合态下取不到光标矩形，纯提示浮窗回退到鼠标位置附近
-            let p = NSEvent.mouseLocation
-            let fallback = NSRect(x: p.x, y: p.y, width: 1, height: 18)
-            resolvedAnchor = PanelPlacement.screenIndex(for: fallback, frames: NSScreen.screens.map(\.frame)) != nil ? fallback : nil
-        } else {
-            resolvedAnchor = nil
-        }
-        guard SuzuApp.active === self, let resolvedAnchor else {
+        let hostLevel = Int(client.windowLevel())
+        func nearMouse() -> NSRect { NSRect(origin: NSEvent.mouseLocation, size: NSSize(width: 1, height: 18)) }
+        // 部分应用在非组合态下取不到光标矩形，纯提示浮窗回退到鼠标位置附近
+        let place = anchor.report(caretRect(in: client))
+            ?? (page == nil ? nearMouse() : anchor.standIn { HostWindow.corner(app: appID, level: hostLevel) ?? nearMouse() })
+        guard SuzuApp.active === self, let place else {
             SuzuApp.panel.hide()
             return
         }
-        SuzuApp.panel.show(page: page, message: notice, anchor: resolvedAnchor, hostLevel: Int(client.windowLevel())) { [weak self, shown = snapshot] action in
+        SuzuApp.panel.show(page: page, message: notice, anchor: place, hostLevel: hostLevel) { [weak self, shown = snapshot] action in
             guard let self else { return }
             switch action {
             case .select(let index): self.run(SUZU_CMD_SELECT, Int32(index), page: shown)

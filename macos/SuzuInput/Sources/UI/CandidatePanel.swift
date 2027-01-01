@@ -11,9 +11,10 @@ extension CandidatePage {
 }
 
 enum PanelPlacement {
+    /// 坐标和宽高全为 0 是没给位置；只有宽高为 0 的照常用
     static func screenIndex(for anchor: NSRect, frames: [NSRect]) -> Int? {
         guard anchor.minX.isFinite, anchor.minY.isFinite, anchor.maxX.isFinite, anchor.maxY.isFinite,
-              anchor.width >= 0, anchor.height >= 0, anchor.size != .zero else { return nil }
+              anchor.width >= 0, anchor.height >= 0, anchor != .zero else { return nil }
         let point = NSPoint(x: anchor.midX, y: anchor.midY)
         return frames.firstIndex(where: { $0.contains(point) })
             ?? frames.firstIndex(where: { $0.intersects(anchor) })

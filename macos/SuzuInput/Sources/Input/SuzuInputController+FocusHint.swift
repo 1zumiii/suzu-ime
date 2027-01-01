@@ -12,7 +12,7 @@ extension SuzuInputController {
             guard let self, SuzuApp.active === self, self.activation == current, !self.updatePrivacy(), let host = self.host,
                   MacInputPrefs.load().englishFocusHint,
                   // 取不到光标多半不在输入框里，不像按键切换那样退到鼠标旁边
-                  self.caretRect(in: host) != nil,
+                  let caret = self.caretRect(in: host), caret.size != .zero,
                   Self.focusHint.claim(app: self.appID, ascii: self.session?.getOption("ascii_mode") == true,
                                        focused: self.reader?.fieldIsEditable == true,
                                        busy: self.isComposing || self.statusMessage != nil || self.swapper.offer != nil,
@@ -47,18 +47,19 @@ extension SuzuInputController {
         syncEnglishMode(false)
     }
 
-    /// 光标在屏幕上的位置。应用没给或给的不在任何屏幕上时为 nil
+    /// 光标在屏幕上的位置。应用没给或给的不在任何屏幕上时为 nil。两种问法都只得到宽高为 0 的位置时也返回它
     func caretRect(in client: IMKTextInput) -> NSRect? {
-        var rect = NSRect.zero
-        _ = client.attributes(forCharacterIndex: 0, lineHeightRectangle: &rect)
         let displays = NSScreen.screens.map(\.frame)
-        if PanelPlacement.screenIndex(for: rect, frames: displays) == nil {
-            let marked = client.markedRange()
-            let index = marked.location != NSNotFound ? marked.location : client.selectedRange().location
-            if index != NSNotFound {
-                rect = client.firstRect(forCharacterRange: NSRange(location: index, length: 0), actualRange: nil)
-            }
-        }
-        return PanelPlacement.screenIndex(for: rect, frames: displays) != nil ? rect : nil
+        func onScreen(_ rect: NSRect) -> NSRect? { PanelPlacement.screenIndex(for: rect, frames: displays) != nil ? rect : nil }
+        var line = NSRect.zero
+        _ = client.attributes(forCharacterIndex: 0, lineHeightRectangle: &line)
+        let first = onScreen(line)
+        if let first, first.size != .zero { return first }
+        let marked = client.markedRange()
+        let index = marked.location != NSNotFound ? marked.location : client.selectedRange().location
+        guard index != NSNotFound else { return first }
+        let second = onScreen(client.firstRect(forCharacterRange: NSRange(location: index, length: 0), actualRange: nil))
+        if let second, second.size != .zero { return second }
+        return first ?? second
     }
 }

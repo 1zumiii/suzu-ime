@@ -18,12 +18,12 @@ extension SuzuInputController {
     }
 
     func showSwap(_ offer: CursorSwapper.Offer, on client: IMKTextInput) {
-        guard let rect = offer.anchor,
+        guard let rect = offer.anchor, rect.size != .zero,
               PanelPlacement.screenIndex(for: rect, frames: NSScreen.screens.map(\.frame)) != nil else {
             swapper.cancel()
             return
         }
-        anchor = rect
+        _ = anchor.report(rect)
         SuzuApp.panel.show(page: swapper.page(offer), message: nil, anchor: rect,
                            hostLevel: Int(client.windowLevel())) { [weak self] action in
             guard let self, case .select(let index) = action, self.host != nil else { return }
