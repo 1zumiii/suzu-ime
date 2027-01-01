@@ -229,13 +229,7 @@ public sealed partial class MigrationPage : Page
             }
         }
 
-        if (OfferRow(vm, p) is { } offer)
-        {
-            root.Children.Add(Divider());
-            root.Children.Add(offer);
-        }
-
-        // 解除配对
+        // 解除配对，右边是“更多”
         root.Children.Add(Divider());
         Brush critical = Brush("SystemFillColorCriticalBrush");
         var forget = new HyperlinkButton
@@ -244,13 +238,17 @@ public sealed partial class MigrationPage : Page
             Foreground = critical,
             // 悬停底色四周留白，再用负外边距让文字和上面的“同步选项”左对齐
             Padding = new Thickness(8, 4, 8, 4),
-            Margin = new Thickness(-8, 4, 0, 0),
+            Margin = new Thickness(-8, 0, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
         };
         // 只设 Foreground 时，悬停、按下会换回超链接默认的主题色
         forget.Resources["HyperlinkButtonForegroundPointerOver"] = critical;
         forget.Resources["HyperlinkButtonForegroundPressed"] = critical;
         forget.Click += async (_, _) => await ConfirmForgetAsync(vm, p);
-        root.Children.Add(forget);
+        FrameworkElement last = PeerMore(vm, p) is { } more ? Row(forget, more) : forget;
+        var foot = new Border { Child = last, Margin = new Thickness(0, 4, 0, 0) };
+        root.Children.Add(foot);
         return Card(root);
     }
 

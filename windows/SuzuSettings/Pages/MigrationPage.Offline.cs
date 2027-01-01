@@ -54,24 +54,19 @@ public sealed partial class MigrationPage
     private void OnOfflineChanged(object? sender, EventArgs e)
     {
         RenderOffline();
-        if (Offline?.CanOffer != _couldOffer) Render();   // 设备卡片上的“发送设置”
+        if (Offline?.CanOffer != _couldOffer) Render();   // 设备卡片上的“更多”
     }
 
     // ------------------------------------------------------------------ 经蓝牙传设置
 
-    /// <summary>设备卡片里的“WebDAV 同步”一行，本机已加入时才有。</summary>
-    private Grid? OfferRow(SyncViewModel sync, SyncPeer p)
+    /// <summary>设备卡片右下角的“更多”，里面是发送 WebDAV 设置，对方确认后就能加入。本机已加入时才有。</summary>
+    private Button? PeerMore(SyncViewModel sync, SyncPeer p)
     {
         _couldOffer = Offline?.CanOffer == true;
         if (!_couldOffer || Offline is not { } vm) return null;
-        var text = new StackPanel { Spacing = 2 };
-        text.Children.Add(new TextBlock { Text = "WebDAV 同步" });
-        text.Children.Add(Caption("对方确认后就能加入，不用再填"));
-        Button send = Act("发送设置", () => _ = SendOfferAsync(sync, vm, p));
+        MenuFlyoutItem send = Item("发送 WebDAV 设置", () => _ = SendOfferAsync(sync, vm, p));
         send.IsEnabled = sync.IsLinked(p) && !sync.State.Busy.Contains(p.Id);
-        Grid row = Row(text, send);
-        row.Padding = new Thickness(0, 10, 0, 10);
-        return row;
+        return More(new MenuFlyout { Items = { send } }, true);
     }
 
     private static async Task SendOfferAsync(SyncViewModel sync, OfflineViewModel vm, SyncPeer p)

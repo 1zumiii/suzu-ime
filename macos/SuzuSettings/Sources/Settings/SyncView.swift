@@ -446,24 +446,31 @@ struct SyncView: View {
                     }
                 }
             }
-            if offline.canOffer {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("WebDAV 同步")
-                        Text("对方确认后就能加入，不用再填").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("发送设置") {
-                        Task { if let v = await offline.makeOffer() { store.sendOffer(p, v) } }
-                    }
-                    .disabled(!store.isNear(p) || store.busy.contains(p.id))
-                }
+            HStack {
+                Button("解除配对", role: .destructive) { forgetting = p }
+                    .foregroundStyle(.red)
+                Spacer()
+                if offline.canOffer { peerMenu(p) }
             }
-            Button("解除配对", role: .destructive) { forgetting = p }
-                .foregroundStyle(.red)
         } header: {
             if first { Text("已配对的设备") }
         }
+    }
+
+    private func peerMenu(_ p: SyncPeer) -> some View {
+        Menu {
+            // 对方确认后就能加入 WebDAV 同步，不用再填
+            Button("发送 WebDAV 设置") {
+                Task { if let v = await offline.makeOffer() { store.sendOffer(p, v) } }
+            }
+            .disabled(!store.isNear(p) || store.busy.contains(p.id))
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(Text("更多"))
     }
 
     private func peerOptionsSummary(_ p: SyncPeer) -> String {
