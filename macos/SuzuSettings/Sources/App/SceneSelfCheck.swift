@@ -737,14 +737,40 @@ enum SceneSelfCheck {
     }
 
     private static func viewport() throws {
-        let box = CGSize(width: 500, height: 50), content = CGRect(x: -100, y: -60, width: 700, height: 170)
+        let box = CGSize(width: 500, height: 50), plain = CGRect(origin: .zero, size: box)
         func shown(_ v: inout CanvasViewport, _ w: Double, _ h: Double) -> (x: Double, w: Double) {
-            let at = v.place(in: CGSize(width: w, height: h), box: box, content: content, backing: 2)
+            let at = v.place(in: CGSize(width: w, height: h), box: box, solid: plain, backing: 2)
             return (at.x, 500 * v.zoom)
         }
         var v = CanvasViewport()
-        try equal(500, shown(&v, 900, 400).w)
-        try check(shown(&v, 420, 300).w < 320 && v.isFit && v.zoom < 0.7, "窄画布自动缩小")
+        try check(abs(shown(&v, 900, 400).w - 900 * 0.84) < 0.001 && v.renderScale == 1.75, "适应窗口按宽度放大")
+        try check(abs(shown(&v, 420, 300).w - 420 * 0.84) < 0.001 && v.isFit && v.zoom < 0.71, "窄画布自动缩小")
+        // 竖排按高度，很短的候选框最多两倍
+        for (w, h, zoom) in [(200.0, 300.0, (540 - 144) / 300.0), (120, 50, 2)] {
+            var fit = CanvasViewport()
+            let size = CGSize(width: w, height: h), at = fit.place(in: CGSize(width: 856, height: 540), box: size, solid: CGRect(origin: .zero, size: size), backing: 2)
+            try check(abs(fit.zoom - zoom) < 1e-6 && abs(at.x + w * zoom / 2 - 428) <= 0.5 && abs(at.y + h * zoom / 2 - 270) <= 0.5, "适应窗口居中 \(w)×\(h)")
+        }
+        // 左边伸出去的部件比右边多：连同它们一起居中，直接拖动也不跳
+        var wide = CanvasViewport()
+        let toy = CGSize(width: 399, height: 39), solid = CGRect(x: -38, y: -14, width: 440, height: 64), stage = CGSize(width: 685, height: 433)
+        let at = wide.place(in: stage, box: toy, solid: solid, backing: 2)
+        try check(abs(at.x + solid.midX * wide.zoom - 342.5) <= 0.5 && abs(at.y + solid.midY * wide.zoom - 216.5) <= 0.5, "连同部件居中")
+        wide.pan(dx: 10, dy: 0)
+        try check(abs(wide.place(in: stage, box: toy, solid: solid, backing: 2).x - at.x - 10) <= 0.5, "从适应窗口直接拖")
+        // 出图倍数变了，候选框取整会让倍数微动，不能因此来回重画
+        for width in stride(from: 300.0, to: 1400, by: 0.5) {
+            var fit = CanvasViewport(), scale = 0.0
+            for _ in 0..<4 {
+                scale = fit.renderScale
+                let k = 2 * scale, size = CGSize(width: (501.3 * k).rounded() / k, height: (50.4 * k).rounded() / k)
+                _ = fit.place(in: CGSize(width: width, height: 540), box: size, solid: CGRect(origin: .zero, size: size), backing: 2)
+            }
+            try equal(scale, fit.renderScale)
+        }
+        // 小预览仍然放下全部画面，不放大
+        let small = CanvasThumbnail.place(in: CGSize(width: 900, height: 400), box: box, content: CGRect(x: -100, y: -60, width: 700, height: 170), backing: 2)
+        try check(small.zoom == 1 && small.origin == CGPoint(x: 200, y: 175), "小预览不放大：\(small)")
         for z in [0.5, 1, 1.5, 2, 3, 4] {
             v.setZoom(z)
             try check(shown(&v, 420, 300).w == 500 * z && (1...2).contains(v.renderScale), "缩放到 \(z)")
@@ -767,6 +793,6 @@ enum SceneSelfCheck {
         let far = shown(&v, 900, 400)
         try equal(48, far.x + far.w)
         v.pan(dx: 30, dy: 0)
-        try equal(78, shown(&v, 900, 400).x + 500)
+        try equal(78, shown(&v, 900, 400).x + far.w)
     }
 }

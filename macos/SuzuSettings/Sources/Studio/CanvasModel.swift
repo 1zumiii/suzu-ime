@@ -175,19 +175,26 @@ enum CanvasHit {
 }
 
 /// 绘境画布的视口：缩放倍数和候选框在画布上的位置，100% 是候选框的实际大小，坐标 y 向下。
-/// “适合窗口”时自动缩到放得下（不放大）；缩放或平移过之后由用户决定，画布变大变小时位置相对画布中心不变
+/// “适应窗口”时按候选框的大小放大或缩小，连同伸出去的部件一起居中，光影不参与计算；缩放或平移过之后由用户决定，
+/// 画布变大变小时位置相对画布中心不变。规则与 Windows 相同
 struct CanvasViewport: Equatable {
     static let range = 0.25...4.0
     private static let keep = 48.0   // 平移到头时，候选框至少还露出这么多
-    private static let gap = 20.0    // 适合窗口时，画面离边缘至少这么远
+    private static let fitWidth = 0.84   // 适应窗口时，候选框最多占画布宽度的这么多
+    private static let fitWhole = 0.92   // 连同两边伸出去的部件，最多占这么多
+    private static let fitGap = 72.0     // 上下各留这么高，避开画布上的工具栏和按钮
+    private static let fitEdge = 24.0    // 上下伸出去的部件离画布边缘至少这么远
+    private static let sharp = 2.0       // 最多按两倍出图，适应窗口也不放得更大
 
     private(set) var isFit = true
     private(set) var zoom = 1.0
     /// 候选框中心相对画布中心的偏移
     private(set) var offset = CGPoint.zero
+    private var fitScale = 1.0
 
     /// 按几倍出图：跟着缩放走，文字才清楚；最多两倍，再大就拉伸，免得动画跟不上。按 0.25 一档，连续缩放时不必每一下都换尺寸
-    var renderScale: Double { isFit ? 1 : ((zoom * 4 - 1e-6).rounded(.up) / 4).clamped(to: 1...2) }
+    var renderScale: Double { isFit ? fitScale : Self.step(zoom) }
+    private static func step(_ zoom: Double) -> Double { ((zoom * 4 - 1e-6).rounded(.up) / 4).clamped(to: 1...sharp) }
 
     mutating func fit() { isFit = true }
 
@@ -212,18 +219,15 @@ struct CanvasViewport: Equatable {
         isFit = false
     }
 
-    /// 候选框左上角在画布上的位置。content 是全部画面相对候选框左上角的范围，backing 是屏幕缩放
-    mutating func place(in stage: CGSize, box: CGSize, content: CGRect, backing: Double) -> CGPoint {
+    /// 候选框左上角在画布上的位置。solid 是连同伸出去的部件在内的范围，相对候选框左上角；光影不算在内。backing 是屏幕缩放
+    mutating func place(in stage: CGSize, box: CGSize, solid: CGRect, backing: Double) -> CGPoint {
         if isFit {
-            zoom = min(1, max(40, stage.width - Self.gap * 2) / content.width, max(40, stage.height - Self.gap * 2) / content.height)
-            // 候选框居中；四周的光影放不下时整体挪一点
-            func within(_ room: Double, _ center: Double, _ length: Double) -> Double {
-                (room / 2 - center).clamped(to: min(Self.gap, room - Self.gap - length)...max(Self.gap, room - Self.gap - length))
-            }
-            let left = within(stage.width, (box.width / 2 - content.minX) * zoom, content.width * zoom)
-            let top = within(stage.height, (box.height / 2 - content.minY) * zoom, content.height * zoom)
-            offset = CGPoint(x: left + (box.width / 2 - content.minX) * zoom - stage.width / 2,
-                             y: top + (box.height / 2 - content.minY) * zoom - stage.height / 2)
+            let all = solid.union(CGRect(origin: .zero, size: box))
+            zoom = min(Self.sharp, stage.width * Self.fitWidth / box.width, stage.width * Self.fitWhole / all.width,
+                       max(40, stage.height - Self.fitGap * 2) / box.height, max(40, stage.height - Self.fitEdge * 2) / all.height)
+            offset = CGPoint(x: (box.width / 2 - all.midX) * zoom, y: (box.height / 2 - all.midY) * zoom)
+            // 换出图倍数后候选框的大小会取整，倍数随之微动；在档位边上不来回换
+            if zoom > fitScale + 0.02 || zoom < fitScale - 0.27 { fitScale = Self.step(zoom) }
         } else {
             func reach(_ room: Double, _ length: Double) -> Double { room / 2 + max(0, length / 2 - Self.keep) }
             let x = reach(stage.width, box.width * zoom), y = reach(stage.height, box.height * zoom)
@@ -232,5 +236,22 @@ struct CanvasViewport: Equatable {
         // 对齐物理像素，文字才不会发虚
         return CGPoint(x: ((stage.width / 2 + offset.x - box.width * zoom / 2) * backing).rounded() / backing,
                        y: ((stage.height / 2 + offset.y - box.height * zoom / 2) * backing).rounded() / backing)
+    }
+}
+
+/// 卡片里的小预览：全部画面都放得下，只缩小不放大
+enum CanvasThumbnail {
+    private static let gap = 20.0    // 画面离边缘至少这么远
+
+    /// 候选框左上角的位置和倍数。content 是全部画面相对候选框左上角的范围，backing 是屏幕缩放
+    static func place(in stage: CGSize, box: CGSize, content: CGRect, backing: Double) -> (origin: CGPoint, zoom: Double) {
+        let zoom = min(1, max(40, stage.width - gap * 2) / content.width, max(40, stage.height - gap * 2) / content.height)
+        // 候选框居中；四周的光影放不下时整体挪一点
+        func start(_ room: Double, _ length: Double, _ from: Double, _ all: Double) -> Double {
+            let low = room - gap - all * zoom
+            let edge = (room / 2 - (length / 2 - from) * zoom).clamped(to: min(gap, low)...max(gap, low))
+            return ((edge - from * zoom) * backing).rounded() / backing
+        }
+        return (CGPoint(x: start(stage.width, box.width, content.minX, content.width), y: start(stage.height, box.height, content.minY, content.height)), zoom)
     }
 }

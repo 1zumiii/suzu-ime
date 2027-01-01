@@ -4,7 +4,8 @@ import SwiftUI
 @MainActor
 @Observable
 final class CanvasState {
-    fileprivate(set) var zoom = 1.0
+    /// 工具栏上显示的倍数。适应窗口时倍数随画布变，不显示数字
+    fileprivate(set) var label = String(localized: "适应")
     /// 还没有画出第一帧
     fileprivate(set) var loading = true
     @ObservationIgnored fileprivate weak var view: StudioCanvasView?
@@ -130,9 +131,24 @@ final class StudioCanvasView: NSView {
         redraw()
     }
 
+    private var drawnScale = 1.0
+    private var redrawing = false
+
+    /// 缩放倍数换了档，就按新的大小重新出图。等这一轮摆放完再画
+    private func sharpen() {
+        guard viewport.renderScale != drawnScale, !redrawing else { return }
+        redrawing = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            redrawing = false
+            if viewport.renderScale != drawnScale { redraw() }
+        }
+    }
+
     /// 按当前缩放倍数出图
     private func redraw() {
-        let scale = (window?.backingScaleFactor ?? 2) * viewport.renderScale
+        drawnScale = viewport.renderScale
+        let scale = (window?.backingScaleFactor ?? 2) * drawnScale
         let page = SurfaceHolder.sample(Self.sampleRows, highlighted: previewHighlighted)
         surface.show(page: page, message: nil, maxWidth: 4000, scale: scale)
     }
@@ -149,10 +165,8 @@ final class StudioCanvasView: NSView {
     }
 
     func changeView(_ change: (inout CanvasViewport) -> Void) {
-        let before = viewport.renderScale
         change(&viewport)
-        arrange()                                              // 先用手头的图拉伸，跟得上手
-        if viewport.renderScale != before { redraw() }         // 再按新的大小重新出图
+        arrange()                                              // 先用手头的图拉伸，跟得上手，再按新的大小重新出图
     }
 
     // MARK: 摆放
@@ -186,12 +200,13 @@ final class StudioCanvasView: NSView {
 
     private func arrange() {
         guard let presented, bounds.width > 0, bounds.height > 0 else { return }
-        let box = presented.box, c = presented.canvas
+        let box = presented.box, c = presented.solid
         if let drag {
             origin = drag.pin   // 拖动部件时候选框不动，免得画面随外扩边距来回跳
         } else {
-            origin = viewport.place(in: bounds.size, box: box, content: CGRect(x: c.minX, y: box.height - c.maxY, width: c.width, height: c.height),
+            origin = viewport.place(in: bounds.size, box: box, solid: CGRect(x: c.minX, y: box.height - c.maxY, width: c.width, height: c.height),
                                     backing: Double(window?.backingScaleFactor ?? 2))
+            sharpen()
         }
         holder.place(origin: origin, zoom: viewport.zoom, frame: presented)
         grid.shift = viewport.offset
@@ -246,8 +261,8 @@ final class StudioCanvasView: NSView {
     }
 
     private func publish() {
-        let zoom = viewport.zoom
-        DispatchQueue.main.async { [state] in if state.zoom != zoom { state.zoom = zoom } }
+        let label = viewport.isFit ? String(localized: "适应") : "\(Int((viewport.zoom * 100).rounded()))%"
+        DispatchQueue.main.async { [state] in if state.label != label { state.label = label } }
     }
 
     // MARK: 点选和拖动

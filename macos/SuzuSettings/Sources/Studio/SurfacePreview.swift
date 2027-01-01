@@ -166,15 +166,14 @@ struct CandidateThumbnail: NSViewRepresentable {
         private func arrange() {
             guard let presented, bounds.width > 40, bounds.height > 20 else { return }
             if isPlaying, let settled { return holder.place(origin: settled.origin, zoom: settled.zoom, frame: presented) }
-            var view = CanvasViewport()
             let c = presented.canvas, box = presented.box
             let content = CGRect(x: c.minX, y: box.height - c.maxY, width: c.width, height: c.height)
             // 光影和阴影可以被卡片边缘裁掉，候选框和装饰要完整
             let solid = content.intersection(CGRect(origin: .zero, size: box).insetBy(dx: -60, dy: -48))
-            let origin = view.place(in: CGSize(width: bounds.width + 20, height: bounds.height + 24), box: box, content: solid,
-                                    backing: Double(window?.backingScaleFactor ?? 2))
-            settled = (CGPoint(x: origin.x - 10, y: origin.y - 12), view.zoom)
-            holder.place(origin: CGPoint(x: origin.x - 10, y: origin.y - 12), zoom: view.zoom, frame: presented)
+            let (origin, zoom) = CanvasThumbnail.place(in: CGSize(width: bounds.width + 20, height: bounds.height + 24), box: box, content: solid,
+                                            backing: Double(window?.backingScaleFactor ?? 2))
+            settled = (CGPoint(x: origin.x - 10, y: origin.y - 12), zoom)
+            holder.place(origin: CGPoint(x: origin.x - 10, y: origin.y - 12), zoom: zoom, frame: presented)
         }
     }
 }

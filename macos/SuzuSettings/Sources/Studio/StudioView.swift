@@ -45,7 +45,7 @@ struct StudioStage: View {
                         Button("\(Int(z * 100))%") { canvas.setZoom(z) }
                     }
                 } label: {
-                    Text("\(Int((canvas.zoom * 100).rounded()))%").monospacedDigit()
+                    Text(verbatim: canvas.label).monospacedDigit()
                 }
                 .fixedSize()
                 .help("画布缩放")
