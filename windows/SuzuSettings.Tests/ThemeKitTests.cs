@@ -64,7 +64,7 @@ public sealed class ThemeKitTests : IDisposable
         Assert.Equal(-32700, _mcp.Reply("""{"id":1,"id":2,"method":"ping"}""")!["error"]!["code"]!.GetValue<int>());
         Assert.Equal(-32601, _mcp.Reply("""{"id":"a","method":"x"}""")!["error"]!["code"]!.GetValue<int>());
         var tools = (JsonArray)Ask("tools/list", new())["tools"]!;
-        Assert.Equal(new[] { "guide", "list", "new", "show", "write", "edit", "import", "set", "preview", "animate", "save" }, tools.Select(t => t!["name"]!.GetValue<string>()));
+        Assert.Equal(new[] { "guide", "list", "new", "show", "write", "edit", "import", "set", "preview", "animate", "save", "history" }, tools.Select(t => t!["name"]!.GetValue<string>()));
 
         Assert.Contains("启用 MCP 服务", Refused("new", """{"theme":"不该有"}"""));
         Assert.False(Directory.Exists(_dir));
@@ -104,6 +104,45 @@ public sealed class ThemeKitTests : IDisposable
         Assert.DoesNotContain("panelBackgroundHex", settings);
         Refused("guide", """{"topic":"x"}""");
         Refused("guide", """{"topic":"format","more":1}""");
+        string fonts = Ok("guide", """{"topic":"settings","filter":"FONTSIZE"}""");
+        Assert.Contains("fontSize：", fonts);
+        Assert.DoesNotContain("sceneSpeed：", fonts);
+        Refused("guide", """{"topic":"format","filter":"x"}""");
+    }
+
+    [Fact]
+    public void Draft_copy_can_run_guide_examples_without_modifying_source()
+    {
+        ThemeAccess.Allow(true, _dir);
+        Ok("new", """{"theme":"原稿"}""");
+        Ok("set", """{"theme":"原稿","values":{"fontSize":21}}""");
+        string before = Ok("show", """{"theme":"原稿"}""");
+        Assert.DoesNotContain("原稿", Ok("list", "{}"));
+        Assert.Contains("原稿", Ok("list", """{"scope":"drafts"}"""));
+        Refused("new", """{"theme":"副本","from":"原稿","fromDraft":"原稿"}""");
+        Ok("new", """{"theme":"副本","fromDraft":"原稿"}""");
+        Assert.Contains("fontSize：21", Ok("show", """{"theme":"副本"}"""));
+        foreach (var (topic, tool, key) in new[] { ("format", "write", "scene"), ("edit", "edit", "ops") })
+        {
+            string guide = Ok("guide", new JsonObject { ["topic"] = topic }.ToJsonString());
+            string sample = guide.Split("```json")[1].Split("```")[0];
+            Ok(tool, new JsonObject { ["theme"] = "副本", [key] = JsonNode.Parse(sample) }.ToJsonString());
+        }
+        Assert.Equal(before, Ok("show", """{"theme":"原稿"}"""));
+        string edited = Ok("show", """{"theme":"副本"}""");
+        string history = Ok("history", """{"theme":"副本"}""");
+        Assert.Contains("可撤销 2 步", history);
+        Assert.Contains("1. edit effect、slot.glass", history);
+        Refused("history", """{"theme":"副本","action":"undo","steps":3}""");
+        Ok("history", """{"theme":"副本","action":"undo","steps":2}""");
+        Refused("write", """{"theme":"副本","scene":{}}""");
+        Ok("history", """{"theme":"副本","action":"redo","steps":2}""");
+        Assert.Equal(edited, Ok("show", """{"theme":"副本"}"""));
+        Ok("history", """{"theme":"副本","action":"undo"}""");
+        Ok("set", """{"theme":"副本","values":{"fontSize":19}}""");
+        Refused("history", """{"theme":"副本","action":"redo"}""");
+        Ok("history", """{"theme":"副本","action":"undo"}""");
+        Assert.Contains("fontSize：21", Ok("show", """{"theme":"副本"}"""));
     }
 
     [Fact]
@@ -163,6 +202,17 @@ public sealed class ThemeKitTests : IDisposable
         while (!Directory.Exists(Path.Combine(root, "core", "render", "themes"))) root = Path.GetDirectoryName(root)!;
         File.Copy(Directory.GetFiles(Path.Combine(root, "core", "render", "themes"), "*.glb")[0], file);
         Assert.Contains("[2, 0]", Ok("import", Args(",\"name\":\"晶体\"")));
+        string imported = Ok("show", """{"theme":"导入"}""");
+        Ok("history", """{"theme":"导入","action":"undo"}""");
+        Assert.DoesNotContain("晶体", Ok("show", """{"theme":"导入"}"""));
+        Ok("history", """{"theme":"导入","action":"redo"}""");
+        Assert.Equal(imported, Ok("show", """{"theme":"导入"}"""));
+        Ok("new", """{"theme":"素材副本","fromDraft":"导入"}""");
+        JsonNode Layers() => JsonNode.Parse(Ok("show", """{"theme":"素材副本","view":"layers"}"""))!;
+        Assert.Equal(3, Layers()["layers"]!.AsArray().Count);
+        Assert.Equal(2, Layers()["parts"]!.AsArray().Count);
+        Ok("edit", """{"theme":"素材副本","ops":[{"op":"part.place","part":[5,0],"row":0}]}""");
+        Assert.Equal("[5,0]", Layers()["layers"]![0]!.ToJsonString());
     }
 
     private static double Thickness(string scene) => JsonNode.Parse(scene)!["materials"]!.AsObject().Max(m => m.Value!["thickness"]?.GetValue<double>() ?? 0);
@@ -215,6 +265,10 @@ public sealed class ThemeKitTests : IDisposable
         Assert.Contains("看不清", Ok("preview", """{"theme":"自检","view":"still"}"""));
         Refused("preview", """{"theme":"自检","view":"switch","words":["一"]}""");
         Refused("preview", """{"theme":"自检","background":"red"}""");
+        Refused("preview", """{"theme":"自检","timesMs":[0]}""");
+        foreach (string marks in new[] { "[]", "[0,0]", "[50,20]", "[-1]", "[1.5]", "[10001]", "[0,1,2,3,4,5,6,7,8]" })
+            Refused("preview", $$"""{"theme":"自检","view":"switch","timesMs":{{marks}}}""");
+        Assert.NotEmpty(Call("preview", """{"theme":"自检","view":"switch","timesMs":[0,85,240]}""").Image!);
     }
 
     /// <summary>菜单里的“导出预览动画”：有没有场景都能导出，导完提示一声。</summary>
@@ -294,6 +348,8 @@ public sealed class ThemeKitTests : IDisposable
         uint still = await Tall();
         Ops("""[{"op":"part.set","part":[2,0],"key":"react","value":90}]""");
         Assert.True(await Tall() > still * 3 / 2);
+        Ops("""[{"op":"part.set","part":[2,0],"key":"spin","value":[0,90,0]}]""");
+        Assert.NotEmpty(Call("preview", """{"theme":"光影","view":"idle","timesMs":[85]}""").Image!);
     }
 
     [Theory]
@@ -468,7 +524,7 @@ public sealed class ThemeKitTests : IDisposable
         JsonNode manifest = JsonNode.Parse(reader.ReadToEnd())!;
         Assert.Equal("方寸绘境", manifest["display_name"]!.GetValue<string>());
         Assert.Equal(Program, manifest["server"]!["mcp_config"]!["command"]!.GetValue<string>());
-        Assert.Equal(11, manifest["tools"]!.AsArray().Count);
+        Assert.Equal(ThemeCommand.Tools.Count, manifest["tools"]!.AsArray().Count);
         Assert.NotNull(zip.GetEntry(manifest["server"]!["entry_point"]!.GetValue<string>()));
     }
 

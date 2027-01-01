@@ -13,7 +13,7 @@ public sealed record ThemeDraft(string Name, string Folder, AppearanceSettings S
 /// 给 AI 和脚本用的主题工作间，在用户目录的 theme-drafts 里，不动用户正在用的外观。命令见 <see cref="ThemeCommand"/>，
 /// 与 Mac 的 ThemeWorkshop.swift 对应。
 /// </summary>
-public sealed class ThemeWorkshop(string userDir)
+public sealed partial class ThemeWorkshop(string userDir)
 {
     private const string SettingsFile = "suzu_appearance.json", RecordFile = "saved.json";
 
@@ -48,15 +48,33 @@ public sealed class ThemeWorkshop(string userDir)
         return new(name, dir, settings, doc);
     }
 
-    /// <summary>从空白起，或者照着“我的主题”里的一张卡片起。</summary>
-    public ThemeDraft Create(string name, string? from)
+    public IReadOnlyList<string> DraftNames()
     {
+        var root = new DirectoryInfo(Path.Combine(UserDir, "theme-drafts"));
+        if (!root.Exists) return Array.Empty<string>();
+        return root.EnumerateDirectories()
+            .Where(d => !d.Name.StartsWith('.') && !d.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                        File.Exists(Path.Combine(d.FullName, SettingsFile)))
+            .Select(d => d.Name).OrderBy(n => n, StringComparer.Ordinal).ToList();
+    }
+
+    public ThemeDraft Create(string name, string? from, string? fromDraft = null)
+    {
+        if (from != null && fromDraft != null) throw new ThemeFailure("from 和 fromDraft 只能指定一项");
         string dir = FolderOf(name);
         if (Directory.Exists(dir)) throw new ThemeFailure($"已经有叫“{name}”的主题了，换个名字");
         Dictionary<string, object> look = AppearanceFormat.ToFlat(AppearanceFormat.FromFlat(new Dictionary<string, object?>()));
         SceneDocument scene;
         IReadOnlyDictionary<string, byte[]> models = new Dictionary<string, byte[]>();
-        if (from != null)
+        if (fromDraft != null)
+        {
+            ThemeDraft original = Open(fromDraft);
+            var package = ScenePackage.Collect(original.Folder, original.Scene.Id, original.Scene.Text)
+                ?? throw new ThemeFailure($"无法复制草稿“{fromDraft}”的场景");
+            (scene, models) = (original.Scene, package.Models);
+            look = AppearanceFormat.ToFlat(original.Settings);
+        }
+        else if (from != null)
         {
             string card = (Library().FirstOrDefault(c => c.Meta.Name == from || c.Meta.Id == from) ??
                 throw new ThemeFailure($"“我的主题”里没有“{from}”")).Folder;

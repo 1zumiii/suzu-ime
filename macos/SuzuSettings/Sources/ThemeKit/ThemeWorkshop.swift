@@ -37,7 +37,7 @@ struct ThemeWorkshop {
 
     // MARK: 打开与新建
 
-    private func folder(_ name: String) throws -> URL {
+    func folder(_ name: String) throws -> URL {
         let bad = CharacterSet(charactersIn: "/\\:").union(.controlCharacters)
         guard !name.isEmpty, name.count <= 40, !name.hasPrefix("."), name.rangeOfCharacter(from: bad) == nil,
               name.trimmingCharacters(in: .whitespacesAndNewlines) == name else { throw Failure("主题名要在 40 个字以内，不能有 / \\ :，也不能以点开头") }
@@ -55,13 +55,29 @@ struct ThemeWorkshop {
         return Draft(name: name, folder: dir, settings: s, scene: doc)
     }
 
-    /// 从空白起，或者照着“我的主题”里的一张卡片起
-    func create(_ name: String, from card: String?) throws -> Draft {
+    func draftNames() throws -> [String] {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: root.path) else { return [] }
+        return try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isSymbolicLinkKey], options: .skipsHiddenFiles)
+            .filter { url in
+                (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false &&
+                    fm.fileExists(atPath: AppearanceSettings.fileURL(in: url).path)
+            }.map(\.lastPathComponent).sorted()
+    }
+
+    func create(_ name: String, from card: String?, fromDraft source: String? = nil) throws -> Draft {
+        guard card == nil || source == nil else { throw Failure("from 和 fromDraft 只能指定一项") }
         let dir = try folder(name), fm = FileManager.default
         guard !fm.fileExists(atPath: dir.path) else { throw Failure("已经有叫“\(name)”的主题了，换个名字") }
         var settings = AppearanceSettings.suzuDefault, models: [String: Data] = [:]
         var doc: SceneDocument
-        if let card {
+        if let source {
+            let original = try open(source)
+            guard let packed = try PackagedScene.collect(id: original.scene.id, in: original.folder) else {
+                throw Failure("无法复制草稿“\(source)”的场景")
+            }
+            (settings, doc, models) = (original.settings, original.scene, packed.models)
+        } else if let card {
             guard let src = library().first(where: { $0.name == card || $0.folder.lastPathComponent == card }) else {
                 throw Failure("“我的主题”里没有“\(card)”")
             }

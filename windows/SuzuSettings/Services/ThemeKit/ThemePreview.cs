@@ -80,8 +80,10 @@ public sealed class ThemePreview
     private sealed record Tile(PixelBoard Board, string Title);
 
     /// <summary>画好的拼图，以及量出来的尺寸、对比度和耗时。</summary>
-    public (PixelBoard Image, IReadOnlyList<string> Notes) Picture(string view, IReadOnlyList<string>? words = null, (byte, byte, byte)? background = null)
+    public (PixelBoard Image, IReadOnlyList<string> Notes) Picture(string view, IReadOnlyList<string>? words = null, (byte, byte, byte)? background = null, int[]? times = null)
     {
+        static IEnumerable<int> Ticks(int[] marks) =>
+            Enumerable.Range(0, marks[^1] / 20 + 1).Select(i => i * 20).Union(marks).Order();
         IReadOnlyList<string> list = words ?? Words;
         var main = background ?? Dark;
         var rows = new List<Tile[]>();
@@ -97,19 +99,20 @@ public sealed class ThemePreview
         if (view is "sheet" or "switch" && list.Count > 1)
         {
             int to = Math.Min(2, list.Count - 1), count = 0;
-            int[] marks = { 0, 60, 120, 240, 480, 1000 };
+            int[] marks = times ?? new[] { 0, 60, 120, 240, 480, 1000 };
             Area area = Extent(Draw(list, 0, Begin), 2);
             var shots = new List<Tile>();
             var watch = new Stopwatch();
-            for (int ms = 0; ms <= marks[^1]; ms += 20, ++count)
+            foreach (int ms in Ticks(marks))
             {
+                count++;
                 watch.Start();
                 ThemeFrame f = Draw(list, to, Begin + 0.02 + ms / 1000.0, restart: false);
                 watch.Stop();
                 if (marks.Contains(ms)) shots.Add(new(Cut(f, area, main), ms == 0 ? $"从第 1 个换到第 {to + 1} 个：刚换" : $"换选后 {ms} 毫秒"));
             }
             rows.AddRange(shots.Chunk(2));
-            if (_turns) rows.AddRange(Rests(list, main));
+            if (_turns && times == null) rows.AddRange(Rests(list, main));
             double cost = watch.Elapsed.TotalMilliseconds / count;
             notes.Add($"一帧平均 {cost:0.0} 毫秒" + (cost > SlowFrame ? "，偏慢，减少会动的发光模型或缩小光晕" : ""));
         }
@@ -118,9 +121,14 @@ public sealed class ThemePreview
             ThemeFrame first = Draw(list, 0, Begin);
             if (first.Animated)
             {
-                double[] times = { 0, 0.7, 1.5, 3 };
-                rows.AddRange(times.Select(t => One(t == 0 ? first : Draw(list, 0, Begin + t, restart: false), t == 0 ? "不操作时的动画：开始" : $"不操作时的动画：{t:0.0} 秒"))
-                    .ToList().Chunk(2));
+                int[] marks = times ?? new[] { 0, 700, 1500, 3000 };
+                var shots = new List<Tile>();
+                foreach (int ms in times == null ? marks : Ticks(marks))
+                {
+                    ThemeFrame frame = ms == 0 ? first : Draw(list, 0, Begin + ms / 1000.0, restart: false);
+                    if (marks.Contains(ms)) shots.Add(One(frame, $"待机 {ms} 毫秒"));
+                }
+                rows.AddRange(shots.Chunk(2));
             }
             else notes.Add("不操作时没有动画");
         }

@@ -54,7 +54,18 @@
 
 ### 操作
 
-`ops` 里每一项是 `{"op": 名称, …}`，依次执行，有一项做不了就整批不改。`part` 是 `[种类, 序号]`（1 灯光、2 模型、3 光环、4 光晕、5 贴图），`slot` 是 `panel`、`item`、`header`、`selected`、`base`（实体边框）、`pager`（翻页箭头的底板）。
+用 `edit` 批量编辑场景。`ops` 是按顺序执行的操作数组。任一步骤失败，整批操作均不生效。以下示例为面板添加玻璃效果并关闭折射。
+
+```json
+[
+  {"op": "effect", "slot": "panel", "name": "glass", "on": true},
+  {"op": "slot.glass", "slot": "panel", "key": "bend", "value": 0}
+]
+```
+
+- `slot` 指定底板，可选 `panel`、`item`、`header`、`selected`、`base`（实体边框）或 `pager`（翻页箭头）。
+- `part` 为 `[种类, 索引]`。种类为 1（灯光）、2（模型）、3（光环）、4（光斑）或 5（贴图）。各类索引均从 0 开始。
+- 用 `show` 的 `view="layers"` 查询当前图层。`parts` 列出部件信息，`kind` 和 `index` 组成 `part`。`layers` 从前到后排列，包含候选框 `[0, 0]`，不含灯光。候选框只用于定位，不能作为 `part` 编辑。
 
 | 操作 | 参数 |
 | --- | --- |
@@ -65,14 +76,14 @@
 | `part.center` | `part`、`axis` |
 | `part.depth` | `part`、`value`：前后位置，灯光没有 |
 | `part.arrange` | `part`、`to`（`front`、`forward`、`backward`、`back`）：置顶、上移、下移、置底 |
-| `part.place` | `part`、`row`：放到 `view.layers` 的第几行 |
+| `part.place` | `part`、`row`：移动到 `layers` 中的目标行，从 0 开始，0 表示最前方 |
 | `part.animate` | `part`、`group`（`pulse`、`motion`）、`on` |
 | `part.animate_number` | `part`、`group`、`key`、`value`、`index` |
 | `part.light`、`part.light_color`、`part.light_number`、`part.light_pulse`、`part.light_pulse_number` | 模型和光环自带的灯：`part`、`on`；`color`；`key`、`value`；`on`；`key`、`value` |
 | `part.add`、`part.add_model` | `kind`；`file`、`name` |
 | `part.duplicate`、`part.delete` | `part`、`suffix`；`part` |
 | `main_light` | `name`。已经有灯时不动 |
-| `effect` | `name`（`glow`、`gradient`、`texture`、`reflect`、`outline`、`shadow`、`scanlines`、`noise`、`sweep`，实体边框以外还有 `glass`，选中项还有 `lift`）、`on`。加上或移除一种效果。改强度的操作带 `keep` 时，调到 0 也保留 |
+| `effect` | `slot`、`name`（`glow`、`gradient`、`texture`、`reflect`、`outline`、`shadow`、`scanlines`、`noise`、`sweep`，实体边框以外还有 `glass`，选中项还有 `lift`）、`on`。加上或移除一种效果。改强度的操作带 `keep` 时，调到 0 也保留 |
 | `slot.enable`、`slot.number`、`slot.chamfer`、`slot.pager`、`slot.side` | `slot`、`on`；`key`、`value`；`on`；`on`（仅 `base`，右边框把箭头包进去）；`index`（上、右、下、左）、`value`（仅 `base`） |
 | `slot.glass`、`slot.glass_color` | 罩在文字前面的玻璃：`slot`、`key`（`thickness`、`bend`、`shine`、`soft`、`tint`）、`value`；`slot`、`color`。先用 `effect` 加上 |
 | `slot.fill` | `slot`（只能是 `base`）、`on`。边框填满候选卡片之间的缝 |
@@ -91,4 +102,4 @@
 | `name`、`template`、`ambient`、`ambient_color`、`glare`、`layout`、`text_color` | 整个场景：`name`；`template`；`value`；`color`；`value`；`key`、`value`；`key`、`color` |
 | `contact`、`environment`、`environment_color` | 接触阴影：`value`。环境反射：`key`（`intensity`、`turn`、`size`、`soft`）、`value`，强度调到 0 即移除；`key`（`sky`、`ground`、`window`）、`color`，空字符串为跟随主题自己的光 |
 | `select.style`、`select.feel`、`select.number`、`select.pulse`、`select.tremor` | 换选动效：`style`；`feel`；其余为 `key`、`value`。`tremor` 是选中后的微颤：`amount`（pt）、`flicker`、`rate` |
-| `pour.number` | 像素装置换选时药液的动法：`key`、`value`。视图里的 `pour` 没有像素装置时为 null |
+| `pour.number` | 像素装置换选时药液的动法：`key`、`value`。仅适用于像素装置 |

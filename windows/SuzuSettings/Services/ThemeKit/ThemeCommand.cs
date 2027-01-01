@@ -11,36 +11,46 @@ public static class ThemeCommand
     public sealed record Option(string Name, string About, string Kind = "string", bool Required = false, IReadOnlyList<string>? Choices = null);
     public sealed record Tool(string Name, string About, IReadOnlyList<Option> Options, Func<ThemeWorkshop, JsonObject, Reply> Run);
 
-    private static readonly Option Theme = new("theme", "主题名", Required: true);
-    private static readonly Option WordList = new("words", "示例候选，省略时用自带的一组", "array");
+    private static readonly Option Theme = new("theme", "草稿名", Required: true);
+    private static readonly Option WordList = new("words", "示例候选，1 至 9 个，每个最多 40 个字符。省略时使用默认示例", "array");
     private static readonly Option Background = new("background", "窗口颜色，#RRGGBB，省略时为深色");
 
     public static readonly IReadOnlyList<Tool> Tools = new Tool[]
     {
-        new("guide", "读说明：有哪些东西能用，场景文件怎么写", new Option[]
+        new("guide", "查阅方寸绘境的渲染能力和配置说明", new Option[]
         {
-            new("topic", "features 有哪些东西、各有什么用，format 场景文件的全部字段和范围，edit 单步操作，settings 字号间距和文字发光", Required: true,
+            new("topic", "features 渲染能力，format 场景格式与示例，edit 编辑操作，settings 外观参数及默认值", Required: true,
                 Choices: new[] { "features", "format", "edit", "settings" }),
-        }, (_, a) => new(ThemeGuide.Text(Text(a, "topic")))),
-        new("list", "列出已上架的主题和能用的 3D 模型", Array.Empty<Option>(), (w, _) =>
+            new("filter", "仅用于 settings。按参数名筛选，忽略大小写，如 glow、font 或 highlightLabel"),
+        }, (_, a) => new(ThemeGuide.Text(Text(a, "topic"), Maybe(a, "filter")))),
+        new("list", "查询可用资源或本机草稿", new Option[]
         {
+            new("scope", "默认 resources 列出本机已上架的场景主题和内置模型。仅在用户要求查找草稿时使用 drafts，会列出其他对话的草稿名", Choices: new[] { "resources", "drafts" }),
+        }, (w, a) =>
+        {
+            if (Maybe(a, "scope") == "drafts") return new(JsonSerializer.Serialize(w.DraftNames(), ThemeWorkshop.Plain));
             static string Line(IReadOnlyList<string> all) => all.Count == 0 ? "无" : string.Join("、", all);
             return new($"已上架的主题：{Line(w.Library().Where(c => c.Listed).Select(c => c.Meta.Name).ToList())}\n3D 模型：{Line(SceneThemes.BundledModels())}");
         }),
-        new("new", "新建主题。不给 from 时从一份空白的浅色候选框开始", new Option[]
+        new("new", "创建草稿。默认使用空白浅色主题，也可从已有主题或草稿复制", new Option[]
         {
-            new("theme", "起个名字", Required: true), new("from", "照着哪个主题改。已上架的见 list，用户自己的主题知道名字也能用"),
+            new("theme", "新草稿名，最多 40 个字符，不能与已有草稿重名", Required: true),
+            new("from", "“我的主题”中的场景主题名或卡片 ID。与 fromDraft 互斥"),
+            new("fromDraft", "复制指定草稿的场景、外观参数和引用的模型。副本独立保存"),
         }, (w, a) =>
         {
-            ThemeDraft d = w.Create(Text(a, "theme"), Maybe(a, "from"));
+            ThemeDraft d = w.Create(Text(a, "theme"), Maybe(a, "from"), Maybe(a, "fromDraft"));
             return new($"已新建“{d.Name}”。文件在 {d.Folder}\n{d.Scene.Text}");
         }),
-        new("show", "看主题现在的场景文件和改过的参数", new[] { Theme }, (w, a) =>
+        new("show", "查看草稿的场景配置、外观参数或图层顺序", new[] {
+            Theme, new Option("view", "默认 scene 返回完整场景和非默认参数。layers 返回图层顺序和部件编号，供 edit 使用", Choices: new[] { "scene", "layers" })
+        }, (w, a) =>
         {
             ThemeDraft d = w.Open(Text(a, "theme"));
-            return new($"{d.Scene.Text}\n\n不在场景里的参数（guide settings 有说明）：\n{ThemeGuide.Current(d.Settings)}");
+            if (Maybe(a, "view") == "layers") return new(d.Scene.LayerView().ToJsonString(ThemeWorkshop.Plain));
+            return new($"{d.Scene.Text}\n\n非默认外观参数（见 guide settings）：\n{ThemeGuide.Current(d.Settings)}");
         }),
-        new("write", "整份换掉场景文件。有错时说明在哪一项，不会写坏原来的", new[]
+        new("write", "替换草稿的完整场景。校验失败时返回错误，保留原场景", new[]
         {
             Theme, new Option("scene", "完整的场景 JSON，格式见 guide format", "object", Required: true),
         }, (w, a) =>
@@ -50,7 +60,7 @@ public static class ThemeCommand
             w.Replace(d, scene.GetValueKind() == JsonValueKind.String ? scene.GetValue<string>() : scene.ToJsonString(ThemeWorkshop.Pretty));
             return new("已写入，引擎检查通过");
         }),
-        new("edit", "做一批单步操作，和用户在绘境里点控件相同。有一步做不了就都不改", new[]
+        new("edit", "按顺序批量编辑场景。任一步骤失败，整批操作均不生效", new[]
         {
             Theme, new Option("ops", "操作列表，见 guide edit。例：[{\"op\":\"material.number\",\"slot\":\"panel\",\"key\":\"thickness\",\"value\":6}]", "array", Required: true),
         }, (w, a) =>
@@ -60,12 +70,12 @@ public static class ThemeCommand
             w.Edit(d, ops.ToList());
             return new($"已做完 {ops.Count} 步");
         }),
-        new("import", "把本机的图片、动图或 .glb 模型放进主题。图片会换成像素贴图，超过 128×64 时缩小", new[]
+        new("import", "导入本机图片、动图或 .glb 模型。图片转为像素贴图，最大 128 × 64 像素", new[]
         {
             Theme, new Option("file", "文件的完整路径。png、gif、webp、bmp、jpg 或 glb", Required: true), new Option("name", "部件名，省略时用文件名"),
-            new Option("part", "换掉已有贴图的画面时，写它的序号，从 0 数。省略时新建"), new Option("state", "只给这个贴图的某个状态换画面，写状态名，要和 part 一起给"),
+            new Option("part", "要替换的贴图索引，以字符串传入，从 0 开始。省略时新建贴图"), new Option("state", "指定要替换画面的状态名，须同时提供 part"),
         }, (w, a) => new(w.Import(w.Open(Text(a, "theme")), Text(a, "file"), Maybe(a, "name"), Index(a, "part"), Maybe(a, "state")))),
-        new("set", "改不在场景里的参数，如字号、间距，以及候选文字、序号、注释、AI 标记、箭头各自的颜色、字体、发光和偏移", new[]
+        new("set", "调整字号、间距和文字样式。候选文字、序号、注释、AI 标记和翻页箭头可分别设置", new[]
         {
             Theme, new Option("values", "例：{\"fontSize\":18,\"highlightTextGlowSize\":4}。值为 null 即恢复默认。见 guide settings", "object", Required: true),
         }, (w, a) =>
@@ -74,23 +84,23 @@ public static class ThemeCommand
             if (a["values"] is not JsonObject { Count: > 0 } values) throw new ThemeFailure("values 要是一个不为空的对象");
             return new(string.Join("\n", w.Set(d, values).Notes.Prepend($"已改 {values.Count} 项")));
         }),
-        new("preview", "画出来看，附带尺寸和文字对比度", new[]
+        new("preview", "渲染预览图。sheet 和 still 同时报告尺寸和文字对比度", new[]
         {
-            Theme, new Option("view", "sheet 全部（默认），still 静止，switch 换选过程，idle 不操作时的动画，states 状态机的每个状态，detail 放大看细节", Choices: ThemePreview.Views),
-            WordList, Background,
+            Theme, new Option("view", "sheet 综合预览（默认，不含逐状态预览），still 静态对照，switch 换选过程（至少两个候选），idle 待机动画，states 各状态，detail 局部放大", Choices: ThemePreview.Views),
+            WordList, Background, new Option("timesMs", "仅用于 idle 和 switch。指定 1 至 8 个递增的整数毫秒数，范围 0 至 10000，如 [0,85,240]", "array"),
         }, (w, a) =>
         {
             ThemeDraft d = w.Open(Text(a, "theme"));
             string view = Maybe(a, "view") ?? "sheet";
-            var (image, notes) = new ThemePreview(d).Picture(view, Words(a), Color(a));
+            var (image, notes) = new ThemePreview(d).Picture(view, Words(a), Color(a), Times(a, view));
             byte[] png = PngWriter.Encode(image);
             string file = Output(d, view + ".png");
             File.WriteAllBytes(file, png);
             return new(string.Join("\n", notes.Prepend($"图在 {file}")), png);
         }),
-        new("animate", "导出动图给人看：候选轮流选中，每秒 50 帧", new[]
+        new("animate", "导出动画预览，每秒 50 帧，依次选中各候选。多个动画周期可能无法同步循环", new[]
         {
-            Theme, new Option("format", "gif（默认）到处能看，apng 颜色更准、文件更大，mp4 是视频", Choices: new[] { "gif", "apng", "mp4" }), WordList, Background,
+            Theme, new Option("format", "gif（默认）、apng（保留更多颜色）或 mp4（视频）", Choices: new[] { "gif", "apng", "mp4" }), WordList, Background,
         }, (w, a) =>
         {
             ThemeDraft d = w.Open(Text(a, "theme"));
@@ -98,9 +108,9 @@ public static class ThemeCommand
             new ThemePreview(d).Animate(file, Words(a) ?? ThemePreview.ShowWords, Color(a));
             return new($"动图在 {file}");
         }),
-        new("save", "存进“我的主题”。同一个主题再存时更新上次那张卡片。用户改过、改了名或正在用的卡片不动，另存一张。不替用户换上。用户满意后再存", new[]
+        new("save", "用户确认后，将草稿保存到“我的主题”，不会自动启用。再次保存会更新原卡片。如果用户已修改、重命名或正在使用原卡片，则另存为新卡片", new[]
         {
-            Theme, new Option("name", "卡片名，省略时用主题名"), new Option("author", "作者"),
+            Theme, new Option("name", "卡片名，默认为草稿名"), new Option("author", "作者"),
         }, (w, a) =>
         {
             ThemeDraft d = w.Open(Text(a, "theme"));
@@ -109,7 +119,35 @@ public static class ThemeCommand
             bool updated = w.Save(d, name, Maybe(a, "author") ?? "").Updated;
             return new($"{(updated ? "已更新“我的主题”里的卡片" : "已存进“我的主题”")}：{name}。切回 Suzu 设置的画廊就能看到");
         }),
+        new("history", "查看草稿历史，撤销或重做最近 100 步修改。每次 write、edit、set 或 import 算一步。不会修改已保存的卡片", new[]
+        {
+            Theme, new Option("action", "list 查看历史（默认），undo 撤销，redo 重做。撤销后有新修改会清除重做记录", Choices: new[] { "list", "undo", "redo" }),
+            new Option("steps", "撤销或重做的步数，1 至 100，默认为 1", "integer"),
+        }, (w, a) =>
+        {
+            string action = Maybe(a, "action") ?? "list";
+            int steps = 1;
+            if (a.ContainsKey("steps") && (action == "list" || a["steps"] is not JsonValue v ||
+                v.GetValueKind() != JsonValueKind.Number || !v.TryGetValue(out steps) || steps is < 1 or > 100))
+                throw new ThemeFailure("steps 仅用于 undo 和 redo，范围为 1 至 100 的整数");
+            return new(w.History(Text(a, "theme"), action, steps));
+        }),
     };
+
+    private static int[]? Times(JsonObject args, string view)
+    {
+        if (!args.ContainsKey("timesMs")) return null;
+        if (view is not ("idle" or "switch")) throw new ThemeFailure("timesMs 仅用于 idle 和 switch");
+        const string message = "timesMs 需要 1 至 8 个严格递增的整数，范围为 0 至 10000 毫秒";
+        if (args["timesMs"] is not JsonArray { Count: >= 1 and <= 8 } input) throw new ThemeFailure(message);
+        var values = new int[input.Count];
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (input[i] is not JsonValue v || v.GetValueKind() != JsonValueKind.Number || !v.TryGetValue(out values[i]) ||
+                values[i] is < 0 or > 10000 || (i > 0 && values[i] <= values[i - 1])) throw new ThemeFailure(message);
+        }
+        return values;
+    }
 
     private static string? Maybe(JsonObject a, string key) =>
         a[key] is not { } v ? null : v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : throw new ThemeFailure($"{key} 要是文字");
@@ -155,6 +193,12 @@ public static class ThemeCommand
         }
         try
         {
+            if (name is "write" or "edit" or "set" or "import" or "history")
+            {
+                string draft = Text(args, "theme");
+                using var held = shop.LockDraft(draft);
+                return name == "history" ? tool.Run(shop, args) : shop.Record(draft, name, args, () => tool.Run(shop, args));
+            }
             return tool.Run(shop, args);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or AppearanceArchive.InvalidArchiveException or JsonException)
@@ -223,7 +267,7 @@ public static class ThemeCommand
         }
     }
 
-    public static string Usage => "给 AI 和脚本用的主题工具。说明见 guide --topic features\n\n" +
+    public static string Usage => "方寸绘境主题工具。运行 guide --topic features 查看渲染能力\n\n" +
         string.Join("\n", Tools.Select(t => $"{t.Name}  {t.About}" + string.Concat(t.Options.Select(o => $"\n    --{o.Name}{(o.Required ? "" : "（可省略）")}  {o.About}")))) +
         "\nmcp  作为 MCP 服务运行，用标准输入输出通信\n\n列表和对象写成 JSON。值写成 @文件 时从文件读，@- 从标准输入读";
 }

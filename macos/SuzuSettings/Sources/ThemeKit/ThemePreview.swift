@@ -193,7 +193,7 @@ struct ThemePreview {
     }
 
     /// 画好的拼图，以及量出来的尺寸、对比度和耗时
-    func picture(_ view: View, words: [String] = Self.words, background: NSColor? = nil) throws -> (image: CGImage, notes: [String]) {
+    func picture(_ view: View, words: [String] = Self.words, background: NSColor? = nil, times: [Int]? = nil) throws -> (image: CGImage, notes: [String]) {
         let main = background ?? Self.dark, scale: CGFloat = 2
         var rows: [[Tile]] = [], notes: [String] = []
         func still(_ words: [String], _ i: Int, pinyin: String? = nil, _ scale: CGFloat = 2) throws -> Frame {
@@ -201,27 +201,34 @@ struct ThemePreview {
         }
         if view == .sheet || view == .still {
             let f = try still(words, 0)
-            rows.append([tile(f, "静止，深色窗口上", main), tile(f, "静止，浅色窗口上", Self.light)])
+            rows.append([tile(f, background == nil ? "静止，深色窗口上" : "静止，指定背景色", main), tile(f, "静止，浅色窗口上", Self.light)])
             notes += try measure(words)
         }
         if view == .sheet || view == .switch, words.count > 1 {
             let to = min(2, words.count - 1), a = try layout(words, 0, scale: scale), b = try layout(words, to, scale: scale)
-            let reel = Reel(scene), marks = [0, 60, 120, 240, 480, 1000]
+            let reel = Reel(scene), marks = times ?? [0, 60, 120, 240, 480, 1000]
             var last = try reel.show(a, at: Self.start), shots: [Tile] = []
             let extent = last.extent(scale)
-            for ms in stride(from: 0, through: marks.last!, by: 20) {
-                last = try reel.show(b, at: Self.start + 0.02 + Double(ms) / 1000)
+            let ticks = Set(stride(from: 0, through: marks.last!, by: 20)).union(marks)
+            for ms in ticks.sorted() {
+                last = try autoreleasepool { try reel.show(b, at: Self.start + 0.02 + Double(ms) / 1000) }
                 if marks.contains(ms) { shots.append(tile(last, ms == 0 ? "从第 1 个换到第 \(to + 1) 个：刚换" : "换选后 \(ms) 毫秒", main, extent: extent)) }
             }
             rows += stride(from: 0, to: shots.count, by: 2).map { Array(shots[$0..<min($0 + 2, shots.count)]) }
-            if turns { rows += try rests(words, main) }
+            if turns && times == nil { rows += try rests(words, main) }
             if let ms = reel.milliseconds { notes.append(String(format: "一帧平均 %.1f 毫秒", ms) + (ms > 8 ? "，偏慢，减少会动的发光模型或缩小光晕" : "")) }
         }
         if view == .sheet || view == .idle {
             if scene.animated {
                 let l = try layout(words, 0, scale: scale), reel = Reel(scene)
-                let shots = try [0.0, 0.7, 1.5, 3.0].map { t in tile(try reel.show(l, at: Self.start + t), t == 0 ? "不操作时的动画：开始" : "不操作时的动画：\(t) 秒", main) }
-                rows += [Array(shots[0..<2]), Array(shots[2..<4])]
+                let marks = times ?? [0, 700, 1500, 3000]
+                var shots: [Tile] = []
+                let ticks = times == nil ? marks : Set(stride(from: 0, through: marks.last!, by: 20)).union(marks).sorted()
+                for ms in ticks {
+                    let frame = try autoreleasepool { try reel.show(l, at: Self.start + Double(ms) / 1000) }
+                    if marks.contains(ms) { shots.append(tile(frame, "待机 \(ms) 毫秒", main)) }
+                }
+                rows += stride(from: 0, to: shots.count, by: 2).map { Array(shots[$0..<min($0 + 2, shots.count)]) }
             } else { notes.append("不操作时没有动画") }
         }
         if view == .states {
@@ -246,6 +253,7 @@ struct ThemePreview {
             let near = CGRect(x: e.minX, y: e.minY, width: min(e.width, 300 * 5), height: e.height)
             rows.append([tile(f, "放大 2.5 倍看细节", main, extent: near)])
         }
+        guard !rows.isEmpty else { throw ThemeWorkshop.Failure(notes.first ?? "换选预览至少需要两个候选") }
         guard let image = arrange(rows).image.flatMap({ Self.fit($0, width: 2000) }) else { throw ThemeWorkshop.Failure("图拼不出来") }
         return (image, notes)
     }

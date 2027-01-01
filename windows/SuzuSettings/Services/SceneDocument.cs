@@ -42,6 +42,11 @@ public sealed partial class SceneDocument
     private readonly JsonObject _identity;
     private JsonObject _root = new();
     private JsonObject _view = new();
+    internal JsonObject LayerView() => new()
+    {
+        ["layers"] = _view["layers"]!.DeepClone(),
+        ["parts"] = _view["parts"]!.DeepClone(),
+    };
 
     private SceneDocument(string id, string text, JsonObject view)
     {

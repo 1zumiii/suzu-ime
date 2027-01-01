@@ -64,6 +64,48 @@ enum ThemeKitSelfCheck {
         let mixed = try ThemeWorkshop(userDataDir: data).open("自检").settings
         try check(mixed.panelBackgroundHex.hasPrefix("#101418") && mixed.textColorHex == "#C0D0E0", "底板颜色 \(mixed.panelBackgroundHex)")
         try check(!call("list", [:]).text.contains("自检"), "草稿不列给别的对话")
+        let drafts = try call("list", ["scope": .string("drafts")])
+        try check(SceneJSON.parse(drafts.text)?.items.contains(name) == true, "指定 drafts 才列出草稿")
+        let fonts = try call("guide", ["topic": .string("settings"), "filter": .string("FONTSIZE")])
+        try check(fonts.text.contains("fontSize：") && !fonts.text.contains("sceneSpeed："), "筛选外观参数")
+        try check(call("guide", ["topic": .string("format"), "filter": .string("x")]).failed, "筛选仅用于 settings")
+        try check(call("preview", ["theme": name, "view": .string("switch"), "words": .array([name])]).failed, "单个候选无法换选")
+        try check(call("preview", ["theme": name, "view": .string("states")]).failed, "无状态机时不返回空白图")
+        let copy = SceneJSON.string("草稿副本")
+        try check(call("new", ["theme": copy, "from": name, "fromDraft": name]).failed, "不能同时指定两个来源")
+        try check(!call("new", ["theme": copy, "fromDraft": name]).failed && call("show", ["theme": copy]).text.contains("#C0D0E0"), "复制外观参数")
+        let original = try call("show", theme).text
+        for (topic, tool, key) in [("format", "write", "scene"), ("edit", "edit", "ops")] {
+            let guide = try call("guide", ["topic": .string(topic)]).text
+            guard let sample = guide.components(separatedBy: "```json\n").dropFirst().first?.components(separatedBy: "```").first,
+                  let json = SceneJSON.parse(sample) else { throw Failure(errorDescription: "缺少示例 \(topic)") }
+            let result = try call(tool, ["theme": copy, key: json])
+            try check(!result.failed, result.text)
+        }
+        try check(call("show", theme).text == original, "副本修改不影响原草稿")
+        let editedCopy = try call("show", ["theme": copy]).text
+        func stepHistory(_ action: String, _ steps: Double = 1) throws -> Bool {
+            try !call("history", ["theme": copy, "action": .string(action), "steps": .number(steps)]).failed
+        }
+        let log = try call("history", ["theme": copy]).text
+        try check(log.contains("可撤销 2 步") && log.contains("1. edit effect、slot.glass"), "副本不继承历史，整批操作算一步")
+        try check(!stepHistory("undo", 3) && stepHistory("undo", 2), "撤销范围和连续撤销")
+        try check(call("show", ["theme": copy]).text.contains("#C0D0E0"), "恢复原配色")
+        try check(call("write", ["theme": copy, "scene": .object([])]).failed, "失败操作不清除重做")
+        try check(stepHistory("redo", 2) && call("show", ["theme": copy]).text == editedCopy, "连续重做")
+        try check(stepHistory("undo"), "撤销一步")
+        try check(!call("set", ["theme": copy, "values": .fields(["fontSize": .number(19)])]).failed &&
+                  !stepHistory("redo"), "新修改清除重做")
+        try check(stepHistory("undo") && call("show", ["theme": copy]).text.contains("fontSize：24"), "撤销字号修改")
+        for invalid in ["[]", "[0,0]", "[50,20]", "[-1]", "[1.5]", "[10001]", "[0,1,2,3,4,5,6,7,8]"] {
+            try check(call("preview", ["theme": copy, "view": .string("switch"), "timesMs": SceneJSON.parse(invalid)!]).failed, "无效时间点 \(invalid)")
+        }
+        let marks = SceneJSON.array([.number(0), .number(85), .number(240)])
+        try check(call("preview", ["theme": copy, "timesMs": marks]).failed, "综合预览不接受时间点")
+        try check(call("preview", ["theme": copy, "view": .string("switch"), "timesMs": marks]).image != nil, "自定义换选时间点")
+        let motion = SceneJSON.parse(#"[{"op":"part.add_model","file":"crystal.glb","name":"test"},{"op":"part.set","part":[2,0],"key":"spin","value":[0,90,0]}]"#)!
+        try check(!call("edit", ["theme": copy, "ops": motion]).failed, "添加旋转模型")
+        try check(call("preview", ["theme": copy, "view": .string("idle"), "timesMs": marks]).image != nil, "自定义待机时间点")
         try check(!call("edit", ["theme": name, "ops": .array([SceneJSON.parse("{\"op\":\"effect\",\"slot\":\"panel\",\"name\":\"texture\",\"on\":false}")!])]).failed, "移除效果")
         try check(call("set", ["theme": name, "values": .fields(["sceneTheme": .string("x")])]).failed, "不能改场景编号")
 
@@ -152,6 +194,20 @@ enum ThemeKitSelfCheck {
         guard let glb = SceneFiles.find("crystal.glb", in: [SceneFiles.bundled].compactMap { $0 }) else { throw Failure(errorDescription: "没有自带的模型") }
         let model = try call("import", ["theme": name, "file": .string(glb.path), "name": .string("晶体")])
         try check(!model.failed && model.text.contains("[2, 0]"), "导入模型：\(model.text)")
+        let imported = try call("show", ["theme": name]).text
+        try check(!call("history", ["theme": name, "action": .string("undo")]).failed &&
+                  !call("show", ["theme": name]).text.contains("晶体"), "撤销导入模型")
+        try check(!call("history", ["theme": name, "action": .string("redo")]).failed &&
+                  call("show", ["theme": name]).text == imported, "重做导入模型")
+        let copy = SceneJSON.string("素材副本")
+        try check(!call("new", ["theme": copy, "fromDraft": name]).failed, "复制带模型的草稿")
+        let layers = try call("show", ["theme": copy, "view": .string("layers")])
+        let index = SceneJSON.parse(layers.text)
+        try check(index?["layers"]?.items.count == 3 && index?["parts"]?.items.count == 2, "图层包含候选框和两个部件")
+        let move = SceneJSON.parse(#"[{"op":"part.place","part":[5,0],"row":0}]"#)!
+        try check(!call("edit", ["theme": copy, "ops": move]).failed, "移动图层")
+        let moved = try call("show", ["theme": copy, "view": .string("layers")])
+        try check(SceneJSON.parse(moved.text)?["layers"]?.items.first?.items.compactMap(\.double) == [5, 0], "贴图移到最前方")
     }
 
     @MainActor private static func appears(_ data: URL, _ shop: ThemeWorkshop) throws {

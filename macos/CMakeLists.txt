@@ -203,6 +203,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/SpriteArt.swift
   SuzuSettings/Sources/Studio/StudioPanel.swift
   SuzuSettings/Sources/ThemeKit/ThemeWorkshop.swift
+  SuzuSettings/Sources/ThemeKit/ThemeHistory.swift
   SuzuSettings/Sources/ThemeKit/ThemePreview.swift
   SuzuSettings/Sources/ThemeKit/ThemeAnimation.swift
   SuzuSettings/Sources/ThemeKit/ThemeCommand.swift
