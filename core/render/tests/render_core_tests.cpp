@@ -855,6 +855,14 @@ void TestPlatformMetrics() {
   const DisplayList wide = session.Build(snap, ap, 2.0f, measure);
   // 文字再高，格子也是固定的 25 dp；提示行在下面
   CHECK(wide.panel_h == 2 * (3 + 25 + 2 + 18 + 3));
+  // 选中底板比固定的行高还高时，格子跟着它，提示行不变
+  {
+    Appearance tall = ap;
+    tall.hl_height = 40;
+    CHECK(session.Build(snap, tall, 2.0f, measure).panel_h == 2 * (3 + 40 + 2 + 18 + 3));
+    tall.hl_height = 20;
+    CHECK(session.Build(snap, tall, 2.0f, measure).panel_h == wide.panel_h);
+  }
   CHECK(std::fabs(wide.viewport.Width() - wide.rows_w) <= 1.0f);
   CHECK(std::fabs(wide.panel_w - (wide.rows_w + 2 * (5 + 46 + 5))) <= 1.0f);
   // 翻页格的间距只加宽右侧

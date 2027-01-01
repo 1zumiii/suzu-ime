@@ -71,7 +71,7 @@ extension AppearanceForm {
         if !on.isEmpty {
             Section("效果") {
                 ForEach(on) { e in
-                    EffectGroup(studio: studio, title: SceneStudio.effectTitle(e.id), bare: e.bare, remove: { studio.setAddOn(e, false) }) { rows(e.id) }
+                    EffectGroup(studio: studio, title: SceneStudio.effectTitle(e.id), bare: e.bare, keep: EffectKeeper(id: e.id) { [id = e.id] in studio.addOns.first { $0.id == id }.map(studio.keepAddOn) }, remove: { studio.setAddOn(e, false) }) { rows(e.id) }
                 }
             }
             .disabled(!studio.addOnsEditable)

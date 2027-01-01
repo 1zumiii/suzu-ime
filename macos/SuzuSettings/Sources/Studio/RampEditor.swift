@@ -86,34 +86,52 @@ extension SceneHex {
     static func recolor(_ hex: String, _ to: String) -> String { withOpacity(to, (alpha(hex) * 100).rounded()) }
 }
 
-/// 能拖色标的渐变条带。点空白处加一个色标，点色标选中它，下面改它的颜色和位置
+extension SceneStudio {
+    /// 渐变条调的是哪个元素的哪种状态，换了就放开选中的色标
+    var rampOwner: String { "\(selected)|\(slot)|\(itemActive)|\(pagerDisabled)" }
+}
+
+/// 能拖色标的渐变条带。点空白处加一个色标，点色标选中它，下面改它的颜色和位置。打开时一个都不选
 struct RampRows: View {
     let stops: [RampStop]
+    let owner: String
     let set: ([RampStop]) -> Void
-    @State private var picked = 0
+    @State private var picked: Int?
+    @State private var known: Int?      // 自己增删之后该有几个，对不上就是在别处改的
 
     var body: some View {
         if stops.count > 1 {
-            let i = min(picked, stops.count - 1)
+            let i = picked.flatMap { stops.indices.contains($0) ? $0 : nil }
             RampStrip(stops: stops, picked: i, pick: pick, move: move, add: add)
-            ColorRow(title: String(localized: "色标颜色"), hex: stops[i].hex, opacity: false) { hex in
-                var next = stops
-                next[i].hex = hex
-                set(next)
+                .onChange(of: owner) { picked = nil }
+                .onChange(of: stops.count) { _, count in
+                    if count != known { picked = nil }
+                    known = nil
+                }
+            if let i {
+                ColorRow(title: String(localized: "色标颜色"), hex: stops[i].hex, opacity: false) { hex in
+                    var next = stops
+                    next[i].hex = hex
+                    set(next)
+                }
+                AppearanceSlider(title: String(localized: "色标位置"), binding: { Binding(get: { (stops[i].at * 100).rounded() }, set: { move(i, $0 / 100) }) },
+                                 range: 0...100, step: 1, unit: "%", compact: false)
+                    .id(i)
+            } else {
+                Text("点选色标后可修改颜色和位置").font(.callout).foregroundStyle(.secondary)
             }
-            AppearanceSlider(title: String(localized: "色标位置"), binding: { Binding(get: { (stops[i].at * 100).rounded() }, set: { move(i, $0 / 100) }) },
-                             range: 0...100, step: 1, unit: "%", compact: false)
-                .id(i)
             HStack(spacing: 6) {
                 Spacer()
                 Button("添加色标") { add(RampStop.widestGap(stops)) }.disabled(stops.count >= RampStop.most)
                 Button("移除色标") {
+                    guard let i else { return }
                     var next = stops
                     next.remove(at: i)
                     pick(max(0, i - 1))
+                    known = next.count
                     set(next)
                 }
-                .disabled(stops.count <= 2)
+                .disabled(i == nil || stops.count <= 2)
             }
             .controlSize(.small)
         }
@@ -136,13 +154,14 @@ struct RampRows: View {
     private func add(_ at: Double) {
         guard let next = RampStop.adding(stops, at: at.clamped(to: 0...1)) else { return }
         pick(next.index)
+        known = next.stops.count
         set(next.stops)
     }
 }
 
 private struct RampStrip: View {
     let stops: [RampStop]
-    let picked: Int
+    let picked: Int?
     let pick: (Int) -> Void
     let move: (Int, Double) -> Void
     let add: (Double) -> Void

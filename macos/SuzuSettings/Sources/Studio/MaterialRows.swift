@@ -31,7 +31,7 @@ extension AppearanceForm {
                         .pickerStyle(.segmented)
                     }
                     if studio.fillIsRamp {
-                        RampRows(stops: studio.fillStops) { studio.setFill($0) }
+                        RampRows(stops: studio.fillStops, owner: studio.rampOwner) { studio.setFill($0) }
                         materialRow(String(localized: "渐变角度"), .gradientAngle, 0...360, step: 5, unit: "°")
                     } else {
                         ColorRow(title: String(localized: "颜色"), hex: studio.boardColor, opacity: false) { studio.setBoardColor($0) }
@@ -170,7 +170,7 @@ extension AppearanceForm {
                     Text("渐变").tag(true)
                 }
                 .pickerStyle(.segmented)
-                if ramp { RampRows(stops: studio.outlineStops) { studio.setOutlineStops($0) } }
+                if ramp { RampRows(stops: studio.outlineStops, owner: studio.rampOwner) { studio.setOutlineStops($0) } }
                 if studio.outlineCanFlow {
                     materialRow(String(localized: "渐变角度"), .outlineAngle, 0...360, step: 5, unit: "°")
                     materialRow(String(localized: "流动速度"), .outlineSpeed, -180...180, step: 5, unit: "°/s")
@@ -193,7 +193,7 @@ extension AppearanceForm {
         if sceneOff, !effects.isEmpty {
             Section("效果") {
                 ForEach(effects, id: \.self) { id in
-                    EffectGroup(studio: studio, title: SceneStudio.effectTitle(id), bare: id == "sheen", remove: { studio.setPlainEffect(owner, id, false) }) { plainEffect(owner, id) }
+                    EffectGroup(studio: studio, title: SceneStudio.effectTitle(id), bare: id == "sheen", keep: EffectKeeper(id: owner.rawValue + id) { studio.keepPlainEffect(owner, id) }, remove: { studio.setPlainEffect(owner, id, false) }) { plainEffect(owner, id) }
                 }
             }
         }
@@ -300,6 +300,11 @@ extension SceneStudio {
             case "outline": return a.highlightStrokeWidth > 0 || a.stroke(owner).widest > 0
             default: return owner == .panel ? a.shadowMode != PanelShadowMode.none.rawValue : a.highlightShadow
         }
+    }
+
+    /// 调它的数值时留住，到 0 也还在
+    func keepPlainEffect(_ owner: StrokeOwner, _ id: String) {
+        if id != "sheen", !keptEffects.contains(owner.rawValue + id), hasPlainEffect(owner, id) { keptEffects.insert(owner.rawValue + id) }
     }
 
     func setPlainEffect(_ owner: StrokeOwner, _ id: String, _ on: Bool) {

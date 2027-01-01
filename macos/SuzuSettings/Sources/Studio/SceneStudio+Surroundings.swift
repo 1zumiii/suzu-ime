@@ -65,6 +65,16 @@ extension SceneStudio {
     }
 
     var glassColor: String { scene?.glassColor(slot) ?? "#FFFFFF" }
+    /// 白色染上去看不出来，还没选颜色就调强度时先给这个
+    static let glassStain = "#9CC8FF"
+    func setGlassTint(_ ratio: Double) {
+        guard editable, boxEffects.contains("glass") else { return }
+        let s = slot, plain = ratio > 0 && SceneHex.opaque(glassColor) == "#FFFFFF"
+        edit { d in
+            if plain { d.setGlassColor(s, Self.glassStain) }
+            d.setGlass(s, "tint", ratio)
+        }
+    }
     func setGlassColor(_ hex: String) {
         guard editable, boxEffects.contains("glass"), let c = SceneHex.opaque(hex), c != glassColor else { return }
         let s = slot

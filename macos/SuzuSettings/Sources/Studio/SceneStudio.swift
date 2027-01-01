@@ -258,7 +258,7 @@ final class SceneStudio {
     var itemActive = false
     var pagerDisabled = false
     var border = BorderKind.line
-    /// 没有场景时加上、现在调到 0 的效果，仍列在属性栏里
+    /// 加上或调过、现在调到 0 的效果，仍列在属性栏里
     var keptEffects: Set<String> = []
     @ObservationIgnored private var jsonCache: (AppearanceSettings, SceneJSON)?
     /// 外观按键取值用

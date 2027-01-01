@@ -78,7 +78,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
   const float cell_pad_r = ap.item_padding_right >= 0.0f ? snap(ap.item_padding_right * s) : snap(std::max(0.0f, ap.item_padding_x) * 0.5f * s);
   const float line_h = (ap.item_height > 0.0f) ? snap(ap.item_height * s) : 0.0f;
   // 选中底板比行高时，每一行都跟着撑高，换选时不跳
-  const bool hl_grows = line_h > 0.0f && ap.show_highlight && !ap.item_height_fixed && ap.hl_height > ap.item_height;
+  const bool hl_grows = line_h > 0.0f && ap.show_highlight && ap.hl_height > ap.item_height;
   const float min_cell_h = hl_grows ? snap(ap.hl_height * s) : line_h;
   const float preedit_pad_x = ap.preedit_padding_x >= 0.0f ? snap(ap.preedit_padding_x * s) : cell_pad_l;
   const float hl_pad_y = (ap.item_height > 0.0f) ? 0.0f : std::round(3.0f * s);

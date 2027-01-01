@@ -119,7 +119,7 @@ extension SceneStudio {
         case .glassBend: glass("bend", ratio)
         case .glassShine: glass("shine", ratio)
         case .glassSoft: glass("soft", ratio)
-        case .glassTint: glass("tint", ratio)
+        case .glassTint: setGlassTint(ratio)
         }
     }
 

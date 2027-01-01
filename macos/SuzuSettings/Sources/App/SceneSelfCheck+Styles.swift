@@ -177,6 +177,17 @@ extension SceneSelfCheck {
         vm.set(.glassTint, 0)
         vm.setGlassColor("#88CCFF")
         try check(vm.value(.glassTint) == 30, "玻璃染色从 30% 起")
+        vm.set(.glassTint, 50)
+        try check(vm.glassColor == "#88CCFF", "选过的染色颜色不动")
+        vm.setBoxEffect("glass", false)
+        vm.setBoxEffect("glass", true)
+        vm.set(.glassTint, 50)
+        try check(vm.value(.glassTint) == 50 && vm.glassColor == SceneStudio.glassStain, "没选颜色时调强度，先给一个看得出来的")
+        vm.setBoxEffect("lift", true)
+        vm.set(.lift, 0)
+        vm.setBoxEffect("outline", true)
+        vm.set(.outlineWidth, 0)
+        try check(vm.boxEffects.contains("lift") && vm.boxEffects.contains("outline"), "抬升和描边调到 0 仍留着")
         vm.highlightShown = false
         try check(!vm.hasBoard(.selected) && !vm.hasMaterial && vm.effectsToAdd.isEmpty, "场景里关掉选中底板")
         vm.highlightShown = true
@@ -206,6 +217,25 @@ extension SceneSelfCheck {
         try check(vm.addOns.first.map(vm.hasAddOn) == true, "泛光调到 0 仍留着")
         vm.setAddOn(vm.addOns[0], false)
         try check(vm.addOns.first.map(vm.hasAddOn) == false, "移除泛光")
+        // 主题里原来就有的，拖动时才记下来
+        vm.glare = 30
+        vm.keepAddOn(vm.addOns[0])
+        vm.glare = 0
+        try check(vm.hasAddOn(vm.addOns[0]), "原有的泛光调到 0 仍留着")
+        vm.setAddOn(vm.addOns[0], false)
+        vm.keepAddOn(vm.addOns[0])
+        try check(!vm.hasAddOn(vm.addOns[0]), "没有的效果不会被留住")
+        let plain = try Machine(root.appendingPathComponent("plain")), blur = try module("blur")
+        plain.store.updateAppearance { $0.highlightStrokeWidth = 2 }
+        plain.studio.keepPlainEffect(.highlight, "outline")
+        plain.store.updateAppearance { $0.highlightStrokeWidth = 0 }
+        try check(plain.studio.hasPlainEffect(.highlight, "outline"), "没有场景时原有的描边调到 0 仍留着")
+        plain.studio.setPlainEffect(.highlight, "outline", false)
+        try check(!plain.studio.hasPlainEffect(.highlight, "outline"), "移除描边")
+        plain.studio.select(.text)
+        plain.studio.addEffect(blur)
+        plain.studio.setEffect(blur, "blur", .number(0))
+        try check(plain.studio.effect(blur) == .own, "文字模糊调到 0 仍留着")
     }
 
     /// 与 Windows 的 Pace 相同的取法

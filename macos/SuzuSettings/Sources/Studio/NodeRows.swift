@@ -2,12 +2,24 @@ import SwiftUI
 
 // 候选词、翻页和边框的属性栏。常用的直接显示，不常用的收在“高级”里，效果用“添加效果”加上，移除才消失，与强度是不是 0 无关。
 
+/// 效果里的滑块写值之前调用：拖到 0 不算移除，可以接着往回拖或拖到另一个方向。按 id 比较，免得滑块跟着每次刷新重画
+struct EffectKeeper: Equatable, Sendable {
+    var id = ""
+    var run: @MainActor @Sendable () -> Void = {}
+    static func == (a: Self, b: Self) -> Bool { a.id == b.id }
+}
+
+extension EnvironmentValues {
+    @Entry var keepEffect = EffectKeeper()
+}
+
 /// 一种已经加上的效果：标题、来源，右边是移除
 struct EffectGroup<Rows: View>: View {
     let studio: SceneStudio
     let title: String
     var note = ""
     var bare = false      // 没有参数，只有一行名字
+    var keep = EffectKeeper()
     let remove: () -> Void
     @ViewBuilder let rows: () -> Rows
 
@@ -35,7 +47,7 @@ struct EffectGroup<Rows: View>: View {
                 .buttonStyle(.borderless)
                 .help("移除 \(title)")
         }
-        if open, !bare { Group { rows() }.padding(.leading, 16) }
+        if open, !bare { Group { rows() }.padding(.leading, 16).environment(\.keepEffect, keep) }
     }
 }
 
@@ -118,7 +130,7 @@ struct TextNodeRows: View {
         }
         // 场景里标记的颜色没有透明度
         if !(studio.selected == .marker && !studio.itemActive && studio.sceneActive) { form.opacityRow(hex) { studio.setTextColor($0) } }
-        if ramp { RampRows(stops: studio.textStops) { studio.textStops = $0 } }
+        if ramp { RampRows(stops: studio.textStops, owner: studio.rampOwner) { studio.textStops = $0 } }
         if kind == "linear", let angle = studio.param("fill_angle") { row(angle, title: String(localized: "渐变角度")) }
         if kind == "image", let image = studio.param("fill_image") { FillImageRow(store: store, studio: studio, param: image) }
     }
@@ -189,7 +201,7 @@ struct TextNodeRows: View {
             }
             .pickerStyle(.segmented)
             if ramp {
-                RampRows(stops: stops) { setStroke(m, $0) }
+                RampRows(stops: stops, owner: studio.rampOwner) { setStroke(m, $0) }
                 number(m, "angle", String(localized: "渐变角度"))
             }
         }

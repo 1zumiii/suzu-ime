@@ -58,6 +58,10 @@ extension SceneStudio {
 
     private func keptName(_ e: AddOn) -> String { "\(scene?.baseID ?? "")|\(selected)|\(e.id)" }
     func hasAddOn(_ e: AddOn) -> Bool { e.on() || e.keeps && keptEffects.contains(keptName(e)) }
+    /// 调它的数值时留住，到 0 也还在
+    func keepAddOn(_ e: AddOn) {
+        if e.keeps, addOnsEditable, !keptEffects.contains(keptName(e)), e.on() { keptEffects.insert(keptName(e)) }
+    }
     func setAddOn(_ e: AddOn, _ on: Bool) {
         guard addOnsEditable else { return }
         if on { if e.keeps { keptEffects.insert(keptName(e)) } } else { keptEffects.remove(keptName(e)) }

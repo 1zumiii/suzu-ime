@@ -59,10 +59,14 @@ extension SceneStudio {
         set { if let p = part, newValue != anchor { editParts(p) { $0.setProp($1, ["anchor"], .string(newValue)) } } }
     }
 
-    /// 中段的一头，不越过另一头
+    /// 中段的一头，拖过另一头时推着它一起走
     func setCut(_ key: String, _ index: Int, _ v: Double) {
         let other = number(["stretch", key], index: 1 - index, [0.4, 0.6])
-        setNumber(["stretch", key], index: index, index == 0 ? min(v, other) : max(v, other), [0.4, 0.6])
+        if index == 0 ? v <= other : v >= other {
+            setNumber(["stretch", key], index: index, v, [0.4, 0.6])
+        } else if v.isFinite {
+            setProp(["stretch", key], .numbers([v, v]))
+        }
     }
 
     /// 属性栏里能加上的通用效果，加上时给一套看得出来的初值

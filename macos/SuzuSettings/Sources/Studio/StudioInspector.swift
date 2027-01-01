@@ -221,7 +221,7 @@ struct AppearanceForm: View {
             Toggle("显示底板", isOn: Binding(get: { studio.highlightShown }, set: { studio.highlightShown = $0 })).disabled(studio.sceneActive && !studio.editable)
             if studio.highlightShown {
                 if !studio.hasMaterial { colorRow(String(localized: "背景颜色"), hex: \.highlightBackgroundHex) }
-                ownRow(String(localized: "高度"), \.highlightHeight, AppearanceSettings.highlightHeightRange) { $0.itemHeight }
+                ownRow(String(localized: "高度"), \.highlightHeight, AppearanceSettings.highlightHeightRange) { max($0.itemHeight, studio.sceneActive ? studio.value(.itemHeight) : 0) }
                 ownRow(String(localized: "圆角半径"), \.highlightCornerRadius, 0...AppearanceSettings.mostCorner) { $0.cornerRadius }
                 if cards { note("所有候选卡片使用相同的圆角。") }
             }
@@ -317,9 +317,11 @@ struct AppearanceSlider: View {
     let compact: Bool
     /// 场景文件里的值可能超出滑块原本的范围：先容得下它，拖回来之后也不缩，免得滑块在手里跳
     @State private var reach: ClosedRange<Double>?
+    @Environment(\.keepEffect) private var keepEffect
 
     var body: some View {
-        let value = binding(), v = value.wrappedValue
+        let source = binding(), v = source.wrappedValue
+        let value = Binding(get: { source.wrappedValue }, set: { keepEffect.run(); source.wrappedValue = $0 })
         let known = reach ?? range
         let full = min(known.lowerBound, v)...max(known.upperBound, v)
         let slider = CenteredSlider(value: Binding(get: { v }, set: { raw in

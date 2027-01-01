@@ -304,7 +304,7 @@ extension SceneStudio {
     /// 最大到边框高度的一半
     var frameCornerMost: Double {
         let a = store.appearance, k = frameAlign == "outside" ? 1.0 : frameAlign == "center" ? 0.5 : 0
-        let height = a.itemHeight + (a.panelPaddingTop ?? a.panelPaddingY) + (a.panelPaddingBottom ?? a.panelPaddingY) + (side(0) + side(2)) * k
+        let height = max(a.itemHeight, a.highlightHeight ?? 0) + (a.panelPaddingTop ?? a.panelPaddingY) + (a.panelPaddingBottom ?? a.panelPaddingY) + (side(0) + side(2)) * k
         return (0..<4).allSatisfy { side($0) == 0 } ? 0 : min(40, height.rounded() / 2)
     }
     /// 现在用的是哪一种边框
