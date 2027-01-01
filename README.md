@@ -12,7 +12,7 @@
 <p align="center">
   <img src="docs/fangcun-alchemy.webp" width="600" alt="方寸绘境外观“炼金工坊”：换选时药液流进新选中的候选，文字随液面变色"><br>
   不必让灵感与创意局限于贴图。<br>
-  <sub>由方寸绘境自研引擎实时渲染 · 主题“炼金工坊”可在方寸画廊下载</sub>
+  <sub>由自研渲染引擎 Phanes 实时渲染 · 主题“炼金工坊”可在方寸画廊下载</sub>
 </p>
 
 Suzu 是开源的本地 AI 拼音输入法，支持 Android、macOS 与 Windows。通过语言模型理解输入语境，让简拼、整句输入和候选排序更加智能。
@@ -27,13 +27,13 @@ Suzu 是开源的本地 AI 拼音输入法，支持 Android、macOS 与 Windows�
 
 从字体、配色到灯光、材质与 3D 模型，自由设计属于你的候选框。
 
-https://github.com/user-attachments/assets/9d34424a-219e-4adb-9eba-382a778722b9
+https://github.com/user-attachments/assets/0d577a53-c8cc-4fe6-8c83-7b1476700f84
 
 <p align="center">
   <sub>影片中的五款主题均可在方寸画廊下载，主题背后的场景为影片效果</sub>
 </p>
 
-桌面端采用自研渲染引擎。在画布上直接选取元素，添加灯光、光晕和 3D 模型，再调整材质与动画，即可搭建自己的场景。
+桌面端采用自研渲染引擎 **Phanes**。在画布上直接选取元素，添加灯光、光晕和 3D 模型，再调整材质与动画，即可搭建自己的场景。
 
 不会做主题，也可以交给 AI。通过 MCP 接入 Claude、Codex 等应用，说出想要的题材，Agent 就能搭建场景，查看渲染效果并继续调整。
 
@@ -99,7 +99,7 @@ Android 端提供**方寸绘境 Lite**。
 
 ## 跨平台协同
 
-Android、macOS 与 Windows 共用同一套自研输入引擎与 AI 推理核心。设备在身边时，词频、输入习惯与配置可通过蓝牙直接同步。设备不在一起时，可通过自备的 WebDAV 服务同步词频与输入习惯。两种方式均加密，Suzu 不提供云端服务器。
+Android、macOS 与 Windows 共用同一套自研输入引擎 **Hollow** 与 AI 推理核心。设备在身边时，词频、输入习惯与配置可通过蓝牙直接同步。设备不在一起时，可通过自备的 WebDAV 服务同步词频与输入习惯。两种方式均加密，Suzu 不提供云端服务器。
 
 ## 快速开始
 
@@ -309,9 +309,20 @@ Android AI 服务通过本地回环地址与输入法通信，并使用令牌认
 
 ## 工作原理
 
+### 核心组件
+
+| 名称 | 负责 | 源码 |
+|---|---|---|
+| **Hollow** | 输入引擎：拼音切分、词典查询与组字 | `core/input`、`core/session`、`input-core/src/hollow` |
+| **Syzygy**、**Henosis** | 联合推理：结合语境为候选排序 | `core/model`、`core/infer` |
+| **Mneme** | 动态个人词汇系统 | `core/input/user_words` |
+| **Phanes** | 渲染引擎：方寸绘境的光影、材质与动画 | `core/render` |
+
+专为输入法设计的模型属于 **Pleroma · Aeon** 系列。
+
 ### 平台支持
 
-Android、macOS 和 Windows 共用 `core/` 中的推理、调度、业务层与原生候选管线。三端的拼音切分、词典查询与配置合并都由 Suzu 自己的引擎（`core/input`、`core/session`、`core/config`）完成，沿用 Rime 的方案与词典格式，不带 librime。Suzu 的重排、候选生成和方案工具都由 C++ 实现，不经 Lua。
+Android、macOS 和 Windows 共用 `core/` 中的推理、调度、业务层与原生候选管线。三端的拼音切分、词典查询与配置合并都由输入引擎 Hollow（`core/input`、`core/session`、`core/config`）完成，沿用 Rime 的方案与词典格式，不带 librime。Suzu 的重排、候选生成和方案工具都由 C++ 实现，不经 Lua。
 
 | 平台 | 输入法前端 | 运行方式 |
 |---|---|---|
@@ -386,7 +397,7 @@ Suzu 最初基于 [rime-llm-rerank](https://github.com/zhanghaozhecn/rime-llm-re
 
 Android 前端独立分叉自 [Trime（同文输入法）](https://github.com/osfans/trime)。
 
-Suzu 3.0.0 起使用自研输入引擎，输入方案与词典格式沿用 [Rime](https://rime.im) 的约定。内置工具移植自[雾凇拼音](https://github.com/iDvel/rime-ice)，默认词库来自[白霜拼音](https://github.com/gaboolic/rime-frost)。
+Suzu 3.0.0 起使用自研输入引擎 Hollow，输入方案与词典格式沿用 [Rime](https://rime.im) 的约定。内置工具移植自[雾凇拼音](https://github.com/iDvel/rime-ice)，默认词库来自[白霜拼音](https://github.com/gaboolic/rime-frost)。
 
 感谢以上项目及 Rime 社区的开发者与贡献者。
 
