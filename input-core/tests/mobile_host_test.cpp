@@ -143,6 +143,8 @@ void test_basic(const fs::path & shared, const fs::path & user) {
     h.keys("nihao");
     h.set_caret(2);
     CHECK(h.caret() == 2 && b.list()[0] == "你");
+    CHECK(h.keys("{BackSpace}{BackSpace}") && h.input() == "hao" && h.caret() == 0);
+    CHECK(h.keys("{BackSpace}") && h.input() == "ha" && h.caret() == 2);   // 光标前删空了：接着从末尾删
     CHECK(h.keys("{Escape}gongshi") && h.input() == "gongshi" && b.list()[0] == "公式");
     CHECK(!h.keys("{NoSuchKey}a") && h.input() == "gongshi");
     CHECK(h.keys("{BackSpace}{BackSpace}{BackSpace}") && h.input() == "gong");

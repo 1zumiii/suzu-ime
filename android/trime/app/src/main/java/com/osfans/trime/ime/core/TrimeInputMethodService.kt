@@ -137,14 +137,6 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         runtimeOptionJobs.trySend(job)
     }
 
-    private suspend fun updateRimeOption(api: RimeApi) {
-        try {
-            api.setRuntimeOption("soft_cursor", prefs.keyboard.useSoftCursor.getValue()) // 軟光標
-        } catch (e: Exception) {
-            Timber.e(e)
-        }
-    }
-
     // 亮屏/熄屏通知 AI 重排：经 Rime 选项 screen_off 传给原生管线，再转给常驻推理进程（熄屏后更快卸载模型）
     private val screenStateReceiver =
         object : BroadcastReceiver() {
@@ -453,9 +445,6 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         AiBackends.onInputVisibilityChanged(this, visible = true)
         Timber.d("onStartInputView: restarting=$restarting")
         InputFeedbackManager.startInput()
-        enqueueRuntimeOptions {
-            updateRimeOption(this)
-        }
         keyboardCore.startInputView(EditorSpec.from(attribute), restarting)
     }
 

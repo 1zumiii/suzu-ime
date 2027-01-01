@@ -4,6 +4,7 @@
 
 package com.osfans.trime.suzu.kbd
 
+import com.osfans.trime.ime.composition.PreeditCaret
 import com.osfans.trime.ime.keyboard.T9
 
 /**
@@ -20,7 +21,8 @@ object T9Display {
         val preedit = snap.composition.text.removePrefix(part?.text ?: "")
         val shown = T9.display(snap.rawInput.substring(part?.inputLength ?: 0), T9.pinyinOf(top?.comment), preedit)?.let { (part?.text ?: "") + it }
         val composition = if (shown != null && snap.composition.text.isNotEmpty()) {
-            Composition(text = shown, cursor = shown.length, selStart = shown.length, selEnd = shown.length)
+            val behind = PreeditCaret.behind(snap.composition.text, snap.composition.cursor)
+            Composition(text = shown, cursor = PreeditCaret.offset(shown, behind), selStart = shown.length, selEnd = shown.length)
         } else {
             snap.composition
         }

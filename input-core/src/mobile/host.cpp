@@ -154,7 +154,9 @@ bool Host::key(int code, int mods) {
     if (!impl_->running()) return false;
     hollow::wait_ready(impl_->st());
     static const std::string app;
-    return impl_->on_session([&](hollow::Session &) {
+    return impl_->on_session([&](hollow::Session & s) {
+        // 触屏上光标容易被碰到最前面，前面没有可删的：退格改从末尾删，不让它毫无反应
+        if (code == 0xff08 && !mods && s.composing() && s.caret() == 0) s.set_caret(1 << 20);
         const SnapshotData d = hollow::process_key(impl_->st(), &impl_->ss, {nullptr, app, false}, code, mods);
         impl_->collect(d);
         return d.handled;

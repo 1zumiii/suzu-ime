@@ -85,15 +85,7 @@ open class PreeditUi(
             updateTextView("", false)
             return
         }
-        val stringWithCursor =
-            if (cursorPos == 0 || cursorPos == string.length) {
-                string
-            } else {
-                buildSpannedString {
-                    if (cursorPos > 0) append(string, 0, cursorPos)
-                    append(string, cursorPos, string.length)
-                }
-            }
-        updateTextView(stringWithCursor, true)
+        updateTextView(string, true)
+        preedit.caret = if (cursorPos < string.length) cursorPos else -1
     }
 }

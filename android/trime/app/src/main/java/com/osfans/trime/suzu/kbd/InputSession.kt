@@ -8,6 +8,7 @@ import android.text.InputType
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import com.osfans.trime.data.theme.KeyboardStyle
+import com.osfans.trime.ime.composition.PreeditCaret
 import com.osfans.trime.ime.keyboard.KeyCommand
 import com.osfans.trime.ime.keyboard.Nav
 import com.osfans.trime.ime.keyboard.Pages
@@ -206,12 +207,15 @@ class InputSession(
         }
         if (newStart != newEnd) return
         if (newStart in composingStart..composingEnd) {
+            val text = composing
             val position = newStart - composingStart
-            if (position != composing.length) {
+            // 长度对不上的是上一键的旧消息；编码栏另外显示时，输入框里的是候选文字，位置和输入码无关
+            val isCode = composingEnd - composingStart == text.length && lastAppliedComposition.text.isEmpty()
+            if (position != text.length && isCode) {
                 val expectedSelectionIndex = selectionIndex
                 enqueue(sessionScoped = true) {
                     if (expectedSelectionIndex != selectionIndex) return@enqueue
-                    engine.moveCursor(position)
+                    engine.moveCursor(PreeditCaret.raw(text, position, engine.snapshot.value.rawInput.length))
                     applyEngineOutput()
                 }
             }
@@ -367,9 +371,10 @@ class InputSession(
         }
     }
 
+    /** [position] 是编码栏显示的文字里的位置 */
     fun moveCompositionCursor(position: Int) {
         enqueue {
-            engine.moveCursor(position)
+            engine.moveCursor(PreeditCaret.raw(lastAppliedComposition.text, position, engine.snapshot.value.rawInput.length))
             applyEngineOutput()
         }
     }
