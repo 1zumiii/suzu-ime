@@ -41,6 +41,7 @@ struct PleromaCfg {
     double weight_a = 1.0;
     int schedule = 1;
     std::string refiner;   // 精排模型，可以没有
+    std::optional<double> refine_weight;   // 精排占多少，没写时用核心的默认值
     std::string sig;   // 以上各项拼成的签名，变了才重新下发
 };
 
@@ -100,7 +101,11 @@ PleromaCfg read_pleroma(const std::string & ud, RuntimeOverrides::Snapshot * sel
             p.sig = p.model_a + "|" + p.vocab_a + "|" + p.model_b + "|" + p.vocab_b + b;
             p.refiner = get("pleroma/refiner");
             if (!file_exists(p.refiner)) p.refiner.clear();
-            if (!p.refiner.empty()) p.sig += "|" + p.refiner;
+            if (!p.refiner.empty()) {
+                const std::string r = get("pleroma/refine_weight");
+                if (!r.empty()) p.refine_weight = std::min(1.0, std::max(0.0, std::atof(r.c_str())));
+                p.sig += "|" + p.refiner + "|" + r;
+            }
         }
     }
     if (selection) *selection = std::move(snap);
@@ -436,6 +441,7 @@ void RerankProcessor::apply_config(const std::optional<std::string> & selection)
             bc.weight_a = pl.weight_a;
             bc.fusion_schedule = pl.schedule;
             bc.refiner_path = pl.refiner;
+            bc.refine_weight = pl.refine_weight;
         } else {
             bc.model_b_path = "";   // 不组合：清掉上一次的模型 B
             bc.vocab_b_path = "";

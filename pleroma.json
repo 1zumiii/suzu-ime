@@ -147,7 +147,8 @@
       "title": "正式表达：PG200 70% + Aletheia 30%",
       "a": "pg200",
       "b": "aletheia",
-      "weight_a": 0.7
+      "weight_a": 0.7,
+      "refine_weight": 0.3
     },
     {
       "id": "gaming",
@@ -155,7 +156,8 @@
       "title": "游戏交流：PG200 55% + Anthropos 45%",
       "a": "pg200",
       "b": "anthropos",
-      "weight_a": 0.55
+      "weight_a": 0.55,
+      "refine_weight": 0.3
     },
     {
       "id": "tech",
@@ -163,7 +165,8 @@
       "title": "技术增强：PG200 50% + Nous-Mix 50%",
       "a": "pg200",
       "b": "nous-mix",
-      "weight_a": 0.5
+      "weight_a": 0.5,
+      "refine_weight": 0.3
     },
     {
       "id": "tech-precise",
@@ -171,7 +174,8 @@
       "title": "高精度技术增强：PG100 45% + Nous 55%",
       "a": "pg100",
       "b": "nous",
-      "weight_a": 0.45
+      "weight_a": 0.45,
+      "refine_weight": 0.3
     }
   ]
 }

@@ -42,6 +42,7 @@ struct Model {
 struct Preset {
     std::string id, name, title, a, b;   // name：组合的语义名（如“技术增强”），设置页用作大字，没有时用 title；id：稳定标识
     double weight_a = 0.5;
+    double refine_weight = -1;   // 汇流时精排占多少；负数 = 没写，用核心的默认值
 };
 
 // 名录与目录：catalog 是随安装包发的 pleroma.json（可为空，空时读用户目录下的 pleroma/library.json），
@@ -214,6 +215,7 @@ bool parse_library(const std::string & text, std::vector<Model> * models, std::v
                     if (f == "a") return c.str(&p.a);
                     if (f == "b") return c.str(&p.b);
                     if (f == "weight_a") return c.num(&p.weight_a);
+                    if (f == "refine_weight") return c.num(&p.refine_weight);
                     return c.skip();
                 });
                 if (ok && !p.a.empty() && !p.b.empty()) presets->push_back(p);
@@ -409,6 +411,14 @@ bool slot_ready(const std::string & ud, const std::map<std::string, std::string>
            ok(get("pleroma/vocab_" + s), get("pleroma/vocab_" + s + "_size"), get("pleroma/vocab_" + s + "_sha256"));
 }
 
+// 这两个模型在预设里的精排占比，不分先后；没有这个预设或没写时为负数。汇流不能改两个模型的配比，所以不看 weight_a
+double preset_refine_weight(const std::vector<Preset> & presets, const std::string & a, const std::string & b) {
+    for (const auto & p : presets)
+        if ((p.a == a && p.b == b) || (p.a == b && p.b == a))
+            return p.refine_weight >= 0 && p.refine_weight <= 1 ? p.refine_weight : -1;
+    return -1;
+}
+
 // 选择里各槽位（a、b、单独使用 s）引用的模型：按名录重新定位路径。“模型”页删掉或重新下载了被引用的文件后，
 // 下一次写选择时路径跟着更新；找不到时保留原值，由输入法报加载失败
 void refresh_paths(const Paths & ps, const std::vector<Model> & models, std::map<std::string, std::string> * sel) {
@@ -542,12 +552,15 @@ SuzuStatus read_json_impl(const Paths & ps, std::string * out) {
       << ",\"id_single\":" << json::quote(get("pleroma/id_s", ""))
       << ",\"model_single\":" << json::quote(get("pleroma/model_s", ""))
       << ",\"refine\":" << (is_file(get("pleroma/refiner", "")) ? "true" : "false");
+    double refine_weight = std::atof(get("pleroma/refine_weight", "-1").c_str());
     // 当前组合对应的预设（模型 A、B 与权重都相同）的语义名；没有对应的预设时为空串（自定义组合）
     {
         std::vector<Model> models;
         std::vector<Preset> presets;
         std::string lerr;
         load_library(ps, &models, &presets, &lerr);
+        // 旧版本保存的选择没有这一项，按名录补上
+        if (!presets.empty()) refine_weight = preset_refine_weight(presets, get("pleroma/id_a", ""), get("pleroma/id_b", ""));
         std::string preset;
         for (const auto & p : presets) {
             if (p.a == get("pleroma/id_a", "") && p.b == get("pleroma/id_b", "") && std::fabs(p.weight_a - w) < 0.005) {
@@ -583,7 +596,10 @@ SuzuStatus read_json_impl(const Paths & ps, std::string * out) {
             // 精排是可选的：文件不在就不给，组合照常加载
             const std::string refiner = get("pleroma/refiner", "");
             std::error_code ec;
-            if (!refiner.empty() && fs::is_regular_file(fs::u8path(refiner), ec)) o << ",\"refiner\":" << json::quote(refiner);
+            if (!refiner.empty() && fs::is_regular_file(fs::u8path(refiner), ec)) {
+                o << ",\"refiner\":" << json::quote(refiner);
+                if (refine_weight >= 0 && refine_weight <= 1) o << ",\"refine_weight\":" << json::number(refine_weight);
+            }
         }
         o << "}";
     } else {
@@ -670,6 +686,12 @@ SuzuStatus write_json_impl(const Paths & ps, const std::string & changes_json, s
         o << "}";
         if (out_errors) *out_errors = o.str();
         return SUZU_E_VALIDATION;
+    }
+    if (!presets.empty()) {
+        const double r = preset_refine_weight(presets, sel["pleroma/id_a"], sel["pleroma/id_b"]);
+        for (const char * k : {"pleroma/id_a", "pleroma/id_b"}) if (sel[k].empty()) sel.erase(k);
+        if (r < 0) sel.erase("pleroma/refine_weight");
+        else sel["pleroma/refine_weight"] = json::number(r);
     }
     if (!save_selection(ud, sel)) return SUZU_E_IO;
     return SUZU_OK;

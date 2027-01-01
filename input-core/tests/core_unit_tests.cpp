@@ -1209,7 +1209,8 @@ void test_pleroma_load_check() {
      "sha256": ")" + a_sha + R"(", "size": 4, "vocab_sha256": ")" + v_sha + R"(", "vocab_size": 3},
     {"id": "b", "title": "B", "file": "b.gguf", "vocab": "s.vocab.txt", "repo": "r", "revision": "v",
      "sha256": ")" + b_sha + R"(", "size": 4, "vocab_sha256": ")" + v_sha + R"(", "vocab_size": 3}
-  ]
+  ],
+  "presets": [{"id": "p", "title": "P", "a": "b", "b": "a", "weight_a": 0.5, "refine_weight": 0.3}]
 })");
     const std::string cat = (share / "pleroma.json").u8string(), md = (root / "无").u8string();
     // 输入法进程里没有名录：只凭用户目录判断（与 read_json 单参数版、运行时的加载检查相同）
@@ -1233,6 +1234,17 @@ void test_pleroma_load_check() {
     CHECK(planned(false) && out.find("refiner") == std::string::npos);
     spit(lib / "r.suzuw", "r");
     CHECK(planned(false) && out.find("\"refiner\":\"" + refiner + "\"") != std::string::npos);
+    // 精排占比跟着预设走，不分两个模型的先后；旧版本保存的选择没有这一项，有名录时按名录给
+    CHECK(plain_selection.find("\"pleroma/refine_weight\": 0.3") != std::string::npos);
+    CHECK(out.find("\"refine_weight\":0.3") != std::string::npos);
+    {
+        std::string old = plain_selection;
+        const size_t at = old.find("  \"pleroma/refine_weight\"");
+        old.erase(at, old.find('\n', at) - at + 1);
+        spit(ud / "suzu_pleroma.yaml", old + "  \"pleroma/refiner\": \"" + refiner + "\"\n");
+        CHECK(planned(false) && out.find("refine_weight") == std::string::npos);
+        CHECK(planned(true) && out.find("\"refine_weight\":0.3") != std::string::npos);
+    }
     fs::remove(lib / "r.suzuw");
     spit(ud / "suzu_pleroma.yaml", plain_selection);
     const auto enabled_snapshot =

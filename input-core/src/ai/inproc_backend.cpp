@@ -235,7 +235,10 @@ public:
             if (bc.vocab_b_path) c.vocab_b_path = *bc.vocab_b_path;
             if (bc.weight_a) c.weight_a = std::min(1.0, std::max(0.0, *bc.weight_a));
             if (bc.fusion_schedule) c.fusion_schedule = std::min(2, std::max(0, *bc.fusion_schedule));
-            if (bc.refiner_path) c.refiner_path = *bc.refiner_path;
+            if (bc.refiner_path) {
+                c.refiner_path = *bc.refiner_path;
+                c.refine.weight = bc.refine_weight.value_or(RefineOptions().weight);
+            }
             if (bc.hw_accel) c.hw_accel = *bc.hw_accel;   // 与模型一起下发，免得先按旧设备加载一次
         };
         if (bc.model_path && bc.vocab_path) {

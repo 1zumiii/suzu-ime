@@ -442,6 +442,7 @@ int run_worker(const Options & opt) {
         c.weight_a = opt.weight_a;
         c.fusion_schedule = opt.fusion_schedule;
         c.refiner_path = opt.refiner;
+        if (opt.refine_weight >= 0 && opt.refine_weight <= 1) c.refine.weight = opt.refine_weight;
         log_event("fused: weight_a=%.2f schedule=%d", opt.weight_a, opt.fusion_schedule);
     }
     if (opt.threads > 0) c.n_threads = opt.threads;

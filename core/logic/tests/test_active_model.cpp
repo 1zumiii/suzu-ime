@@ -182,6 +182,12 @@ TCASE("pleroma_config") {
         p.process_key({"r"});
         CHECK_EQ(ai.applied.back().refiner_path.value_or("?"), (lib / "r.bin").string());
         CHECK_EQ(ai.applied.back().model_b_path.value_or(""), (lib / "b.gguf").string());
+        // 精排占比：没写时不下发，由核心用默认值；改了就重新下发
+        CHECK(!ai.applied.back().refine_weight);
+        t::spit(ud / "suzu_pleroma.yaml", y + "  \"pleroma/refiner\": \"" + (lib / "r.bin").string() + "\"\n  \"pleroma/refine_weight\": 0.3\n");
+        RuntimeOverrides::notify_changed();
+        p.process_key({"r"});
+        CHECK_NEAR(ai.applied.back().refine_weight.value_or(-1), 0.3, 1e-9);
         t::spit(ud / "suzu_pleroma.yaml", y);
         RuntimeOverrides::notify_changed();
         p.process_key({"r"});

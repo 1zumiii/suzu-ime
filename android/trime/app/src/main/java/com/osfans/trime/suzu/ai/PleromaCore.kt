@@ -110,6 +110,8 @@ object PleromaCore {
         val schedule: Int = 1,
         /** 组合之上的精排模型，没有时为空串 */
         val refiner: String = "",
+        /** 精排占多少；负数表示用核心的默认值 */
+        val refine_weight: Double = -1.0,
     )
 
     @Serializable

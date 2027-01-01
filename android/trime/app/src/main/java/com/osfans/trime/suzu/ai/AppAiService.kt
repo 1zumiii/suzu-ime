@@ -130,7 +130,10 @@ class AppAiService : Service() {
                     "--weight-a", pleroma.weight_a.toString(), "--fusion-schedule", pleroma.schedule.toString(),
                 )
                 // 精排复制不了就只用组合
-                if (pleroma.refiner.isNotEmpty()) copy(pleroma.refiner)?.let { fused += listOf("--refiner", it.path) }
+                if (pleroma.refiner.isNotEmpty()) copy(pleroma.refiner)?.let {
+                    fused += listOf("--refiner", it.path)
+                    if (pleroma.refine_weight >= 0) fused += listOf("--refine-weight", pleroma.refine_weight.toString())
+                }
             }
             // 换下来的模型副本不留：每个 50～100 MB。旁边的 .r8-v2 是推理核心的权重缓存，由它自己清理
             lib.listFiles()?.filter { it.isFile && it.name !in keep }?.forEach { it.delete() }

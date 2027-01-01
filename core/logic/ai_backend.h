@@ -88,6 +88,7 @@ struct BackendConfig {
     std::optional<double> weight_a;          // 模型 A（model_path）的权重，0~1
     std::optional<int> fusion_schedule;
     std::optional<std::string> refiner_path;  // 组合之上的精排模型（带记忆），空串表示不用；只有进程内后端用
+    std::optional<double> refine_weight;     // 精排占多少（0~1），与 refiner_path 一起下发；空 = 核心的默认值
     std::optional<bool> hw_accel;            // 硬件加速（ime-188）；只有进程内后端用
 };
 
