@@ -12,6 +12,12 @@ interface SessionObserver {
     fun onCommitted(text: String) {}
     fun onFinishInputView() {}
 
+    /** 有会改动文字的按键 */
+    fun onKey() {}
+
+    /** 正在预览的文字已不在光标处：应用清空了输入框（如点了发送），或用户把光标点到了别处 */
+    fun onPreviewLost() {}
+
     companion object {
         val NoOp = object : SessionObserver {}
     }

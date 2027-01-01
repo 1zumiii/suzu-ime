@@ -28,6 +28,7 @@ import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.receiver.RimeIntentReceiver
 import com.osfans.trime.suzu.ai.AppAiService
+import com.osfans.trime.suzu.voice.VoiceService
 import com.osfans.trime.ui.main.LogActivity
 import com.osfans.trime.util.isNightMode
 import kotlinx.coroutines.CoroutineName
@@ -217,7 +218,7 @@ class TrimeApplication : Application() {
             } else {
                 runCatching { File("/proc/self/cmdline").readText().trimEnd('\u0000') }.getOrDefault("")
             }
-        return name.endsWith(AppAiService.PROCESS_SUFFIX) || name.endsWith(":ime_update")
+        return name.endsWith(AppAiService.PROCESS_SUFFIX) || name.endsWith(VoiceService.PROCESS_SUFFIX) || name.endsWith(":ime_update")
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

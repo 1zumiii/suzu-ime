@@ -1034,4 +1034,12 @@
         <item>11月</item>
         <item>12月</item>
     </string-array>
+    <string name="suzu_voice_title">千言萬語</string>
+    <string name="suzu_cat_voice">語音輸入</string>
+    <string name="suzu_voice_missing">未下載，點按下載（約 %1$d MB）</string>
+    <string name="suzu_voice_downloading">正在下載 %1$d%%，點按取消</string>
+    <string name="suzu_voice_ready">已下載，佔用 %1$d MB</string>
+    <string name="suzu_voice_failed">下載失敗，點按重試</string>
+    <string name="suzu_voice_delete_title">刪除語音模型？</string>
+    <string name="suzu_voice_delete_message">再用語音輸入時需要重新下載。打字用的模型不受影響。</string>
 </resources>

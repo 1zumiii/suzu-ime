@@ -86,6 +86,7 @@ object BuiltinTheme {
             Button(foreground = Foreground(style = "ic@emoticon"), command = KeyCommand.OpenSymbols(SymbolGroup.Emoji)),
             Button(foreground = Foreground(style = "ic@clipboard"), command = KeyCommand.OpenClipboard),
             Button(foreground = Foreground(style = "ic@cursor_text"), command = KeyCommand.OpenEditor),
+            Button(foreground = Foreground(style = "ic@microphone"), command = KeyCommand.OpenVoice),
             Button(foreground = Foreground(optionStyles = listOf("中", "En"), padding = 10), command = KeyCommand.ToggleAscii),
         ),
         buttonSpacing = 5,

@@ -18,6 +18,7 @@ import androidx.preference.SwitchPreferenceCompat
 import com.osfans.trime.suzu.ai.AiBackend
 import com.osfans.trime.suzu.ai.AiBackends
 import com.osfans.trime.suzu.ai.PleromaDownloads
+import com.osfans.trime.suzu.voice.VoiceModels
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
 import com.osfans.trime.ui.common.SheetAction
 import com.osfans.trime.ui.common.SheetOption
@@ -42,6 +43,7 @@ class ModelFragment : PaddingPreferenceFragment() {
     private var grammarSwitch: SwitchPreferenceCompat? = null
     private var storagePref: Preference? = null
     private var pleroma: PleromaPrefs? = null
+    private var voice: VoiceModelPreference? = null
 
     override fun onCreatePreferences(
         savedInstanceState: Bundle?,
@@ -80,6 +82,9 @@ class ModelFragment : PaddingPreferenceFragment() {
                 if (isAdded) render()
             }
         }
+        lifecycleScope.launch {
+            VoiceModels.state.collect { if (isAdded) voice?.render() }
+        }
         // 先拉最新的模型列表，打开选择面板时就是新的
         lifecycleScope.launch(Dispatchers.IO) { SuzuModels.refresh() }
     }
@@ -88,6 +93,8 @@ class ModelFragment : PaddingPreferenceFragment() {
     override fun onResume() {
         super.onResume()
         pleroma?.render()
+        VoiceModels.refresh()
+        voice?.render()
     }
 
     private fun build() {
@@ -140,6 +147,9 @@ class ModelFragment : PaddingPreferenceFragment() {
                         ).also(::addPreference)
                     }
                 }
+            }
+            addCategory(getString(R.string.suzu_cat_voice)) {
+                voice = VoiceModelPreference(ctx).also(::addPreference)
             }
             addCategory(getString(R.string.suzu_cat_storage)) {
                 storagePref = Preference(ctx).apply {

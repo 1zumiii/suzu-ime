@@ -306,6 +306,7 @@ class SuzuInputView(
     }
 
     private val choiceBars = ChoiceBars(themedContext, themeScope, actions) { updateBar() }
+    internal val voiceBar = VoiceBar(themedContext, themeScope, panelHost, actions) { updateBar() }
 
     private val tabUi = TabUi(themedContext, themeScope)
     private val emptyPanelBar = View(themedContext)
@@ -316,6 +317,7 @@ class SuzuInputView(
         add(tabUi.root, lParams(matchParent, matchParent))
         add(choiceBars.fix.root, lParams(matchParent, matchParent))
         add(choiceBars.predict.root, lParams(matchParent, matchParent))
+        add(voiceBar.root, lParams(matchParent, matchParent))
         visibility = if (prefs.keyboard.hideInputBar.getValue()) View.GONE else View.VISIBLE
         background = themeScope.decorDrawable(
             "candidate_background",
@@ -497,6 +499,7 @@ class SuzuInputView(
         keyPreview.refreshColors()
         alwaysUi.refreshColors()
         choiceBars.refreshColors()
+        voiceBar.refreshColors()
         candidateUi.refreshColors()
         tabUi.refreshColors()
         activePanel?.refreshColors()
@@ -559,6 +562,7 @@ class SuzuInputView(
         }
         dismissPreviews()
         dismissCandidateActionMenu()
+        if (panel != Panel.None) voiceBar.close()
         val next = when (panel) {
             Panel.None -> null
             is Panel.Symbols -> (symbolPanel ?: SymbolPanel(themedContext, themeScope, actions).also { symbolPanel = it }).apply {
@@ -676,6 +680,7 @@ class SuzuInputView(
     private fun updateBar() {
         val child = when {
             shownPanel != Panel.None && shownPanel != Panel.Candidates -> BAR_INDEX_TABS
+            voiceBar.isOpen -> BAR_INDEX_VOICE
             hasInputCandidates -> BAR_INDEX_CANDIDATES
             choiceBars.hasFix -> BAR_INDEX_FIX_CHOICES
             choiceBars.hasPredict -> BAR_INDEX_PREDICT
@@ -956,6 +961,7 @@ class SuzuInputView(
         private const val PANEL_TRANSITION_MS = 60L
         private const val BAR_INDEX_FIX_CHOICES = 3
         private const val BAR_INDEX_PREDICT = 4
+        private const val BAR_INDEX_VOICE = 5
         private const val CLIPBOARD_PREVIEW_LENGTH = 42
         private const val FALLBACK_NAVBAR_HEIGHT = 16
         const val PREF_KEYBOARD_HEIGHT = "keyboard_height"

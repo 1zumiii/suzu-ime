@@ -107,6 +107,22 @@ add_library(suzu_runtime STATIC
   runtime/engine_predict.cpp)
 target_link_libraries(suzu_runtime PUBLIC suzu_model suzu_lexicon Threads::Threads)
 
+# ---------------------------------------------------------------- 语音输入（识别后的纠错，以及录音断句与识别）
+add_library(suzu_voice_correct STATIC EXCLUDE_FROM_ALL voice/text.cpp voice/pinyin_dict.cpp voice/corrector.cpp)
+target_link_libraries(suzu_voice_correct PUBLIC suzu_model)
+# TinyASR 的静态库，由 voice/tinyasr/build.sh 编出；不给就不构建语音识别
+set(SUZU_TINYASR_LIB "" CACHE FILEPATH "libtinyasr.a")
+if(SUZU_TINYASR_LIB)
+  add_library(suzu_voice STATIC voice/recognizer.cpp)
+  target_link_libraries(suzu_voice PUBLIC suzu_voice_correct "${SUZU_TINYASR_LIB}")
+  if(ANDROID)
+    # 语音服务在独立进程 :suzu_voice 里加载的 JNI 库
+    add_library(suzu_voice_jni SHARED voice/jni_voice.cpp)
+    target_link_libraries(suzu_voice_jni PRIVATE suzu_voice log)
+    target_link_options(suzu_voice_jni PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+  endif()
+endif()
+
 # ---------------------------------------------------------------- 业务层（排序、个人词对、输入记录等）
 add_subdirectory(logic)
 

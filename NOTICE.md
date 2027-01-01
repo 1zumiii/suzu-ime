@@ -16,6 +16,10 @@
 
 推理引擎 `core/infer/native/` 为 Suzu 自研，编入三端。其中 AVX2 与 ARM 内核改编自 [ik_llama.cpp](https://github.com/ikawrakow/ik_llama.cpp)（MIT），激活值量化规则与 [ggml](https://github.com/ggml-org/ggml)（MIT）的 Q8_0 相同，许可证见 `core/infer/native/LICENSE.ggml`。指数函数的多项式来自 [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines)（MIT）。
 
+## 语音输入
+
+Android 端的语音识别使用 [TinyASR](https://github.com/dkaraush/tinyasr)（Apache-2.0），构建时取固定提交并打上 `core/voice/tinyasr/suzu.patch`。中文识别模型来自 [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR)（Apache-2.0），语音检测使用 [Silero VAD](https://github.com/snakers4/silero-vad)（MIT），两者都在第一次使用时下载，不随安装包分发。
+
 ## 设备同步
 
 设备同步的密钥交换与加密使用 [Monocypher](https://monocypher.org/) 4.0.3（CC0 或 2-clause BSD，任选其一），源码原样放在 `input-core/third_party/monocypher/`，许可证见同目录的 `LICENCE.md`。

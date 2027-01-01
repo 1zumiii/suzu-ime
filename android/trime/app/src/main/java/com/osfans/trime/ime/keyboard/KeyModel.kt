@@ -60,6 +60,9 @@ sealed interface KeyCommand {
 
     data object OpenEditor : KeyCommand
 
+    /** 开始听写（千言万语），正在听时结束 */
+    data object OpenVoice : KeyCommand
+
     data object OpenMenu : KeyCommand
 
     data object Shift : KeyCommand

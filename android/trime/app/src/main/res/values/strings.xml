@@ -1044,4 +1044,12 @@
         <item>Nov</item>
         <item>Dec</item>
     </string-array>
+    <string name="suzu_voice_title">Qianyan Wanyu (voice input)</string>
+    <string name="suzu_cat_voice">Voice input</string>
+    <string name="suzu_voice_missing">Not downloaded. Tap to download about %1$d MB.</string>
+    <string name="suzu_voice_downloading">Downloading %1$d%%. Tap to cancel.</string>
+    <string name="suzu_voice_ready">Downloaded, using %1$d MB</string>
+    <string name="suzu_voice_failed">Download failed. Tap to retry.</string>
+    <string name="suzu_voice_delete_title">Delete the voice input model?</string>
+    <string name="suzu_voice_delete_message">It is downloaded again the next time you use voice input. Models used for typing are kept.</string>
 </resources>

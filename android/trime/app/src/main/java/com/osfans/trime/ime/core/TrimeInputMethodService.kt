@@ -73,6 +73,9 @@ import com.osfans.trime.suzu.kbd.android.followHostColors
 import com.osfans.trime.suzu.kbd.android.from
 import com.osfans.trime.suzu.kbd.android.view.AndroidKeyboardRenderer
 import com.osfans.trime.suzu.kbd.android.view.panel.PanelHost
+import com.osfans.trime.suzu.voice.VoiceInput
+import com.osfans.trime.ime.keyboard.KeyCommand
+import com.osfans.trime.suzu.kbd.SessionObserver
 import com.osfans.trime.suzu.sync.webdav.OfflineAutoSync
 import com.osfans.trime.util.isNightMode
 import com.osfans.trime.util.styledFloat
@@ -261,7 +264,12 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
                 InputFeedbackManager.textCommitSpeak(text)
                 OfflineAutoSync.onCommitted()
             },
-            observer = SuzuFixBridge,
+            onUnhandled = { command -> if (command == KeyCommand.OpenVoice) keyboardRenderer.inputView?.voiceBar?.toggle() },
+            observer = object : SessionObserver by SuzuFixBridge {
+                override fun onKey() = VoiceInput.cancel()
+
+                override fun onPreviewLost() = VoiceInput.cancel()
+            },
         )
         SuzuFix.inputConnection = { currentInputConnection }
         SuzuPredict.inputConnection = { currentInputConnection }
@@ -400,6 +408,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
             lastEditorPackage = spec.packageName
         }
         keyboardCore.startInput(spec, restarting)
+        if (!restarting) VoiceInput.cancel()
         val isNullType = attribute.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_NULL
         enqueueRuntimeOptions {
             SuzuFeatures.applyRuntimeOptions(this)
@@ -467,6 +476,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
         AiBackends.onInputVisibilityChanged(this, visible = false)
         Timber.d("onFinishInputView: finishingInput=$finishingInput")
         keyboardCore.finishInputView()
+        VoiceInput.cancel()
         SuzuAppContext.clear()
         InputFeedbackManager.finishInput()
     }

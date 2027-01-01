@@ -94,6 +94,11 @@ class KeyboardController(
             KeyCommand.ToggleKeyHints -> prefs.toggleKeyHints()
             is KeyCommand.OpenSymbols -> openPanelFromKey(Panel.Symbols(command.group), command)
             KeyCommand.OpenEditor -> openPanelFromKey(Panel.Editor, command)
+            KeyCommand.OpenVoice -> {
+                session.commitComposition()
+                closePanel()
+                forward(command)
+            }
             KeyCommand.OpenMenu -> openPanelFromKey(Panel.Switches, command)
             KeyCommand.OpenClipboard -> openPanelFromKey(Panel.Clipboard(), command)
             is KeyCommand.Char -> {

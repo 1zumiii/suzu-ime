@@ -3,7 +3,7 @@
 #   本目录的 Trime 源码（硬分叉自上游 ad5a14be）+ 应用内推理服务 libsuzu_ai_service.so（由 core/ 构建）→ Gradle → 签名。客户端与输入引擎都编进 libsuzu_jni.so，由 Gradle 的 CMake 一并编译
 # 用法：android/trime/build_apk.sh [输出.apk]
 # 前提：JDK 17（brew install openjdk@17）、Android SDK（Gradle 会自动装平台）、NDK r28c（Trime 与推理部分共用）、
-#       CMake 3.31.6 的官方预编译包、签名密钥（见 sign_apk.sh）。
+#       Rust（rustup，编语音识别引擎）、CMake 3.31.6 的官方预编译包、签名密钥（见 sign_apk.sh）。
 # 路径都可以用环境变量覆盖：工作目录 WORK 默认是仓库旁边的 rime-android-port/；CMake 在 IME_DEPS（默认 ~/Dev/ime-deps）；NDK 在 Android SDK 的 ndk/28.2.13676358；推理部分的 CMake 构建目录 HOST_BUILD 默认是 WORK 下的 build_host（见第 2 步）。
 set -euo pipefail
 
@@ -57,16 +57,20 @@ if [[ -z "${HOST_BUILD:-}" ]]; then
     echo "提示：$W/build_host 属于 ${CACHED_SRC}，本工作树改用 $HOST_BUILD"
   fi
 fi
+# 语音识别引擎（Rust），单独编成静态库
+TINYASR="$("$REPO/core/voice/tinyasr/build.sh" "$W" | tail -1)"
 cmake -S "$REPO/core" -B "$HOST_BUILD" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DCMAKE_BUILD_TYPE=Release \
-  -DSUZU_ANDROID_ARM_ARCH="$ARM_ARCH" -DSUZU_BUILD_DAEMON=ON >/dev/null
-cmake --build "$HOST_BUILD" --target suzu_ai_service -j8
+  -DSUZU_ANDROID_ARM_ARCH="$ARM_ARCH" -DSUZU_BUILD_DAEMON=ON -DSUZU_TINYASR_LIB="$TINYASR" >/dev/null
+cmake --build "$HOST_BUILD" --target suzu_ai_service suzu_voice_jni -j8
 JL="$SRC/app/src/main/jniLibs/arm64-v8a"; mkdir -p "$JL"
 # 旧版本残留不能打进包里：librime_llm.so 已并进 libsuzu_jni.so，librimellmd.so、librimellm_service.so 是改名前的产物，
 # libsuzud.so 是已取消的 Shizuku 推理方式用的
 rm -f "$JL/librime_llm.so" "$JL/librimellmd.so" "$JL/librimellm_service.so" "$JL/libsuzud.so"
 # 由独立进程 :suzu_ai 加载
 "$STRIP" --strip-unneeded -o "$JL/libsuzu_ai_service.so" "$HOST_BUILD/libsuzu_ai_service.so"
+# 由独立进程 :suzu_voice 加载
+"$STRIP" --strip-unneeded -o "$JL/libsuzu_voice_jni.so" "$HOST_BUILD/libsuzu_voice_jni.so"
 
 # 3. Gradle（只编 arm64；未签名）
 ( cd "$SRC" && JAVA_HOME="$JAVA_HOME" PATH="$JAVA_HOME/bin:$PATH" ANDROID_HOME="$HOME/Library/Android/sdk" BUILD_ABI=arm64-v8a \

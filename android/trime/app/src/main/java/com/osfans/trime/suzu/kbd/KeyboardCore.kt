@@ -46,6 +46,8 @@ class KeyboardCore(
 
     override fun previewComposing(text: String) = session.previewComposing(text)
 
+    override fun commitPreview(text: String) = session.commitPreview(text)
+
     override fun endPreview() = session.endPreview()
 
     override fun selectCandidate(index: Int) = session.selectCandidate(index)

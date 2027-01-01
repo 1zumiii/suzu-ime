@@ -17,6 +17,7 @@ interface KeyboardActions {
     fun loadSwitches(onLoaded: (List<SchemaSwitch>, Map<String, Boolean>) -> Unit)
     fun applySwitch(changes: Map<String, Boolean>)
     fun previewComposing(text: String)
+    fun commitPreview(text: String)
     fun endPreview()
 
     fun selectCandidate(index: Int)

@@ -195,7 +195,11 @@ class InputSession(
         }
         val hasComposition = composingStart != composingEnd
         observer.onSelection(newStart, newEnd, hasComposition, jumped)
-        if (previewText.isNotEmpty() && !lastNotifiedComposing) return
+        if (previewText.isNotEmpty() && !lastNotifiedComposing) {
+            if (!previewLost(newStart, newEnd, composingStart, composingEnd)) return
+            endPreview()
+            observer.onPreviewLost()
+        }
         if (!hasComposition) {
             current?.let(::refreshContext)
             return
@@ -218,6 +222,10 @@ class InputSession(
 
     override fun onKey(command: KeyCommand) {
         lastKeyAt = clock.uptimeMillis()
+        if (command != KeyCommand.OpenVoice) {
+            endPreview()   // 预览的文字留下，不被接着打的字换掉
+            observer.onKey()
+        }
         when (command) {
             is KeyCommand.Char -> {
                 val c = command.char
@@ -470,6 +478,18 @@ class InputSession(
         if (text.isEmpty()) editor.finishComposing()
     }
 
+    private fun previewLost(start: Int, end: Int, composingStart: Int, composingEnd: Int): Boolean {
+        if (composingStart != composingEnd) return start == end && start !in composingStart..composingEnd
+        if (start == 0 && end == 0) return true
+        // 有的应用从不报告组字区，以光标前的文字为准
+        return current?.isRestricted == false && editor.textBeforeCursor(previewText.length)?.endsWith(previewText) == false
+    }
+
+    /** 预览的文字定下来，换成 [text]；没有预览时直接上屏 */
+    fun commitPreview(text: String) {
+        if (previewText.isEmpty()) commitText(text) else commitTextToHost(text)
+    }
+
     fun endPreview() {
         if (previewText.isEmpty()) return
         lastOwnEditAt = clock.uptimeMillis()
@@ -673,6 +693,7 @@ class InputSession(
             editor.commitText(text)
         }
         composing = ""
+        previewText = ""
         lastOwnEditAt = clock.uptimeMillis()
         onCommitted(text)
         observer.onCommitted(text)
