@@ -34,7 +34,10 @@ class ButtonsBarUi(
         flexDirection = FlexDirection.ROW_REVERSE
     }
 
+    /** 收起键。候选栏显示剪贴板等建议时功能键让出位置，由 AlwaysUi 单独放在最右边 */
     val firstButton: ToolButton?
+
+    var onArranged: (() -> Unit)? = null
 
     private val defaultButtonSize = theme.style.run { candidateViewHeight + commentHeight }
 
@@ -58,7 +61,7 @@ class ButtonsBarUi(
         }
     }
 
-    /** 第一个以外的按键，隐藏的也在里面 */
+    /** 功能键，隐藏的也在里面 */
     private val configured: List<Pair<ToolBar.Button, ToolButton>>
     val buttons: List<ToolButton> get() = configured.map { it.second }
 
@@ -69,7 +72,7 @@ class ButtonsBarUi(
     init {
         val buttons = theme.toolBar.buttons
         firstButton = buttons.firstOrNull()?.let { toolButton(it) }
-        configured = buttons.drop(1).map { it to toolButton(it) }
+        configured = buttons.map { it to toolButton(it) }
         arrange()
         ToolbarKeys.pref.registerOnChangeListener(onKeysChange)
     }
@@ -81,10 +84,11 @@ class ButtonsBarUi(
             val (config, button) = configured.find { it.first.command == item.key.command } ?: return@forEach
             val size = getButtonSize(config)
             val lParams = FlexboxLayout.LayoutParams(size.first, size.second).apply {
-                marginEnd = ctx.dp(theme.toolBar.buttonSpacing)
+                marginEnd = if (root.childCount == 0) 0 else ctx.dp(theme.toolBar.buttonSpacing)
             }
             root.addView(button, lParams)
         }
+        onArranged?.invoke()
     }
 
     internal fun getButtonSize(config: ToolBar.Button?, customDefaultSize: Int = defaultButtonSize): Pair<Int, Int> {

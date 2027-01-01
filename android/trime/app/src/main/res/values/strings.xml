@@ -32,7 +32,6 @@
     <string name="key_repeat_interval">Key repeat interval</string>
     <string name="popup_on_key_press">Popup on key press</string>
     <string name="expand_keypress_area_to_edge">Expand keypress area to edge</string>
-    <string name="use_soft_cursor">Use soft cursor (^) in preedit</string>
     <string name="sync_user_data_immediately">Sync user data immediately</string>
     <string name="reset_success">Reset Succeeded!</string>
     <string name="reset_failure">Reset Failed!</string>
@@ -1054,11 +1053,14 @@
     <string name="suzu_voice_delete_message">It is downloaded again the next time you use voice input. Models used for typing are kept.</string>
     <string name="toolbar_keys">Candidate bar buttons</string>
     <string name="toolbar_keys_none">All hidden</string>
-    <string name="toolbar_keys_hint">The top item is the leftmost button. Drag to reorder. The menu button and the hide-keyboard button always stay at the two ends.</string>
+    <string name="toolbar_keys_hint">The top item is the leftmost button. Drag to reorder. The menu button on the far left always stays.</string>
     <string name="toolbar_keys_ascii">Chinese / English</string>
     <string name="toolbar_keys_editor">Text editing</string>
     <string name="toolbar_keys_emoji">Emoji</string>
     <string name="toolbar_keys_drag">Drag to reorder</string>
     <string name="toolbar_keys_up">Move up</string>
     <string name="toolbar_keys_down">Move down</string>
+    <string name="toolbar_keys_hide">Hide keyboard</string>
+    <string name="suzu_input_tools">Input tools</string>
+    <string name="suzu_input_tools_summary">%1$d of %2$d on</string>
 </resources>

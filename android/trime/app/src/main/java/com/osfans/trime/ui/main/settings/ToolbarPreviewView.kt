@@ -47,14 +47,13 @@ class ToolbarPreviewView(context: Context) : FrameLayout(context) {
     private val buttons = ButtonsBarUi(keyboardContext, scope)
     private val menu = theme.toolBar.primaryButton?.let { ToolButton(keyboardContext, it, scope) }
 
-    // 和 AlwaysUi 的排法一样：菜单键、AI 标志、功能键、收起键
+    // 和 AlwaysUi 的排法一样：菜单键、AI 标志、功能键
     private val toolbar = LinearLayout(keyboardContext).apply {
         fun size(config: ToolBar.Button?) = buttons.getButtonSize(config).let { (w, h) -> LinearLayout.LayoutParams(w, h) }
         gravity = Gravity.CENTER_VERTICAL
         menu?.let { addView(it, size(theme.toolBar.primaryButton)) }
         addView(AiStatusButton(keyboardContext) {}, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
         addView(buttons.root, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-        buttons.firstButton?.let { addView(it, size(theme.toolBar.buttons.first())) }
     }
 
     private val barDp = theme.style.run { candidateViewHeight + commentHeight }

@@ -145,6 +145,7 @@ class AlwaysUi(
         )
     }.apply {
         updateRightMostButton(State.Toolbar)
+        buttonsUi.onArranged = { updateRightMostButton(currentState) }
     }
 
     fun updateButtonsStyle(option: String, enabled: Boolean) {
@@ -182,6 +183,9 @@ class AlwaysUi(
         val hasFirstButton = buttonsUi.firstButton != null
         val showFirst = hasFirstButton && (theme.toolBar.buttons.isNotEmpty() || state != State.Toolbar)
         rightMostButton.displayedChild = if (showFirst) 1 else 0
+        // 平时收起键和别的功能键排在一起
+        rightMostButton.visibility =
+            if (state != State.Toolbar && ToolbarKeys.isVisible(ToolbarKey.Hide)) View.VISIBLE else View.GONE
     }
 
     private fun updateLeftMostButton(state: State) {

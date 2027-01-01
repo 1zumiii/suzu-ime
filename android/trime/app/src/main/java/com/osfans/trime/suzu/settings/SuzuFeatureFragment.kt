@@ -22,6 +22,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
+import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.SwitchPreferenceCompat
 import com.osfans.trime.suzu.SuzuFeatures.AiBlock
@@ -210,12 +211,15 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
             addPreference(typoSwitch)
             addFeatures(Feature.FixHint, Feature.CursorSwap)
         }
-        inputTools = InputTools(ctx).also { it.addTo(this) }
+        PreferenceCategory(ctx).also(::addPreference).apply {
+            addPreference(R.string.suzu_input_tools) { findNavController().navigateWithAnim(NavigationRoute.InputTools) }
+            inputTools = getPreference(0)
+        }
     }
 
     private lateinit var singleChar: SwitchPreferenceCompat
     private var shuangpin: ShuangpinPrefs? = null
-    private var inputTools: InputTools? = null
+    private var inputTools: Preference? = null
 
     private fun updateSingleChar(value: Boolean? = null) {
         val option = "search_single_char"
@@ -269,7 +273,7 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
         if (inputPage) {
             updateSingleChar()
             shuangpin?.render()
-            inputTools?.refresh()
+            inputTools?.summary = InputTools.counts().let { (on, all) -> getString(R.string.suzu_input_tools_summary, on, all) }
         }
         handler.post(tick)
     }

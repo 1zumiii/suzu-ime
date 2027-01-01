@@ -26,6 +26,7 @@ import com.osfans.trime.suzu.dict.DictPackFragment
 import com.osfans.trime.suzu.dict.LearnedWordsFragment
 import com.osfans.trime.suzu.dict.PersonalWordsFragment
 import com.osfans.trime.suzu.settings.FormulaWorkshopFragment
+import com.osfans.trime.suzu.settings.InputToolsFragment
 import com.osfans.trime.suzu.settings.ModelFragment
 import com.osfans.trime.suzu.settings.RankSettingsFragment
 import com.osfans.trime.suzu.settings.SuzuFeatureFragment
@@ -83,6 +84,9 @@ sealed class NavigationRoute : Parcelable {
 
     @Serializable
     data object ToolbarKeys : NavigationRoute()
+
+    @Serializable
+    data object InputTools : NavigationRoute()
 
     @Serializable
     data object KeyboardCandidates : NavigationRoute()
@@ -172,6 +176,9 @@ sealed class NavigationRoute : Parcelable {
             }
             fragment<ToolbarKeysFragment, ToolbarKeys> {
                 label = ctx.getString(R.string.toolbar_keys)
+            }
+            fragment<InputToolsFragment, InputTools> {
+                label = ctx.getString(R.string.suzu_input_tools)
             }
             fragment<CandidateSettingsFragment, KeyboardCandidates> {
                 label = ctx.getString(KeyboardPage.CANDIDATES.title)

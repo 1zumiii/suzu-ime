@@ -21,7 +21,7 @@ enum class KeyboardPage(@StringRes val title: Int, val icon: String, val groups:
         R.string.section_candidates, "format_list_bulleted",
         listOf(
             listOf(Keyboard.HORIZONTAL_CANDIDATE_MODE, Keyboard.MAX_SPAN_COUNT, Keyboard.MAX_SPAN_COUNT_LANDSCAPE),
-            listOf(Keyboard.HIDE_INPUT_BAR, Keyboard.USE_SOFT_CURSOR),
+            listOf(Keyboard.HIDE_INPUT_BAR),
         ),
     ),
     KEYS(

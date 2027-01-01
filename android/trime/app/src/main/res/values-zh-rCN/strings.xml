@@ -29,7 +29,6 @@
     <string name="key_repeat_interval">重复按键的重复间隔</string>
     <string name="popup_on_key_press">按键时弹出显示字符</string>
     <string name="expand_keypress_area_to_edge">将按键范围扩展至边缘</string>
-    <string name="use_soft_cursor">预编辑区使用插入符号（^）</string>
     <string name="sync_user_data_immediately">立即同步用户数据</string>
     <string name="reset_success">重置成功</string>
     <string name="reset_failure">重置失败</string>
@@ -1053,11 +1052,14 @@
     <string name="suzu_voice_delete_message">再用语音输入时需要重新下载。打字用的模型不受影响。</string>
     <string name="toolbar_keys">候选栏功能键</string>
     <string name="toolbar_keys_none">全部隐藏</string>
-    <string name="toolbar_keys_hint">从上到下对应候选栏上从左到右，拖动可调整顺序。两端的菜单键和收起键固定显示。</string>
+    <string name="toolbar_keys_hint">从上到下对应候选栏上从左到右，拖动可调整顺序。最左边的菜单键固定显示。</string>
     <string name="toolbar_keys_ascii">中英切换</string>
     <string name="toolbar_keys_editor">文字编辑</string>
     <string name="toolbar_keys_emoji">表情</string>
     <string name="toolbar_keys_drag">拖动排序</string>
     <string name="toolbar_keys_up">上移</string>
     <string name="toolbar_keys_down">下移</string>
+    <string name="toolbar_keys_hide">收起键盘</string>
+    <string name="suzu_input_tools">输入工具</string>
+    <string name="suzu_input_tools_summary">已开启 %1$d 项，共 %2$d 项</string>
 </resources>
