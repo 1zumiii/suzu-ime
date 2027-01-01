@@ -13,11 +13,7 @@ final class SettingsAppDelegate: NSObject, NSApplicationDelegate {
         let store = SettingsStore()
         let hosting = NSHostingController(rootView: SettingsRootView(store: store))
         let win = NSWindow(contentViewController: hosting)
-        win.title = String(localized: "Suzu 设置")
-        win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        win.titlebarAppearsTransparent = false
-        win.backgroundColor = SyzygyTheme.windowBackgroundNSColor
-        win.toolbarStyle = .unified
+        Self.dress(win)
         win.setContentSize(NSSize(width: 1180, height: 760))
         win.contentMinSize = NSSize(width: 720, height: 520)
         win.center()
@@ -26,6 +22,15 @@ final class SettingsAppDelegate: NSObject, NSApplicationDelegate {
         SettingsScrollbars.shared.start(in: win)
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// 窗口的样子，布局自检画图时也用
+    static func dress(_ win: NSWindow) {
+        win.title = String(localized: "Suzu 设置")
+        win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        win.titlebarAppearsTransparent = true
+        win.titlebarSeparatorStyle = .none
+        win.backgroundColor = StudioLook.panelNSColor
     }
 
     static let showGuide = Notification.Name("SuzuSettings.showGuide")

@@ -260,7 +260,7 @@ struct LearnedWordsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 13)
-            .background(SyzygyTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12))
+            .background(StudioLook.card, in: RoundedRectangle(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
                     .stroke(
@@ -315,7 +315,7 @@ struct LearnedWordsView: View {
     private func card(@ViewBuilder _ content: () -> some View) -> some View {
         content()
             .frame(maxWidth: .infinity)
-            .background(SyzygyTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12))
+            .background(StudioLook.card, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.08), lineWidth: 1))
     }
 }

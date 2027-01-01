@@ -613,7 +613,7 @@ struct FormulaWorkshopView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 32)
-                        .background(SyzygyTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12))
+                        .background(StudioLook.card, in: RoundedRectangle(cornerRadius: 12))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
                                 .stroke(WorkshopPalette.cardBorder, lineWidth: 1)
@@ -735,12 +735,13 @@ struct FormulaWorkshopView: View {
             .font(.system(size: 16))
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
-            .background(Color(nsColor: .windowBackgroundColor).opacity(0.92), in: RoundedRectangle(cornerRadius: 10))
+            .background(StudioLook.card, in: RoundedRectangle(cornerRadius: 10))
             .shadow(color: Color.black.opacity(0.04), radius: 4, y: 2)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 20)
         .background(WorkshopPalette.heroGradient, in: RoundedRectangle(cornerRadius: 14))
+        .background(StudioLook.card, in: RoundedRectangle(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
                 .stroke(WorkshopPalette.brandPurple.opacity(0.14), lineWidth: 1)
@@ -836,7 +837,7 @@ struct FormulaWorkshopView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(SyzygyTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12))
+        .background(StudioLook.card, in: RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
                 .stroke(WorkshopPalette.cardBorder, lineWidth: 1)
@@ -1024,7 +1025,7 @@ private struct RuleTypePickerSheet: View {
                     .foregroundStyle(.tertiary)
             }
             .padding(14)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+            .background(StudioLook.card, in: RoundedRectangle(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
                     .stroke(WorkshopPalette.cardBorder, lineWidth: 1)
@@ -1186,7 +1187,7 @@ private struct RuleEditorSheet: View {
                     Text("规则名称")
                         .font(.subheadline.weight(.medium))
                     TextField("选填，便于识别", text: $draft.name)
-                        .textFieldStyle(.roundedBorder)
+                        .studioInput()
                 }
 
                 if draft.mode == .alias {
@@ -1319,7 +1320,7 @@ private struct RuleEditorSheet: View {
                 .padding(.vertical, 7)
             }
             .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
-            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+            .background(StudioLook.field, in: RoundedRectangle(cornerRadius: 8))
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
                     .stroke(WorkshopPalette.cardBorder, lineWidth: 1)
@@ -1354,7 +1355,7 @@ private struct RuleEditorSheet: View {
                 .buttonStyle(.plain)
 
                 TextField("固定文字", text: $litText)
-                    .textFieldStyle(.roundedBorder)
+                    .studioInput()
                     .onChange(of: litText) { _, newValue in
                         if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             litPinyin = ""
@@ -1365,7 +1366,7 @@ private struct RuleEditorSheet: View {
                     }
 
                 TextField("读音", text: $litPinyin)
-                    .textFieldStyle(.roundedBorder)
+                    .studioInput()
                     .frame(width: 84)
                     .onChange(of: litPinyin) { _, newValue in
                         let auto = PinyinHelper.autoPinyin(for: litText)
@@ -1473,14 +1474,14 @@ private struct RuleEditorSheet: View {
                 Text("输出文字")
                     .font(.subheadline.weight(.medium))
                 TextField("输入想要的文字", text: $draft.aliasSurface)
-                    .textFieldStyle(.roundedBorder)
+                    .studioInput()
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 12) {
                     Text("对应拼音")
                         .font(.subheadline.weight(.medium))
                     TextField("音节用空格分隔", text: $draft.aliasSpelling)
-                        .textFieldStyle(.roundedBorder)
+                        .studioInput()
                 }
             }
         }
@@ -1505,7 +1506,7 @@ private struct RuleEditorSheet: View {
                         .foregroundStyle(.secondary)
                 } else {
                     TextField(draft.mode == .inverse ? "输入二字词" : "输入试打词", text: $sampleWord)
-                        .textFieldStyle(.roundedBorder)
+                        .studioInput()
                         .frame(width: 100)
                 }
 
@@ -1612,7 +1613,7 @@ private struct TryRulesSheet: View {
             }
 
             TextField("切换到 Suzu 后试打…", text: $inputText)
-                .textFieldStyle(.roundedBorder)
+                .studioInput()
                 .font(.title3)
 
             if !rules.isEmpty {

@@ -1,19 +1,24 @@
 import AppKit
 import SwiftUI
 
-/// 绘境几块面板共用的颜色和尺寸：顶栏、大纲、属性、底部工作区都从这里取，才是一整套
+/// 设置窗口共用的颜色和绘境的尺寸：侧栏、卡片、顶栏、大纲、属性都从这里取，才是一整套
 enum StudioLook {
     private static func pair(_ light: UInt32, _ dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
+        Color(nsColor: nsPair(light, dark, lightAlpha: lightAlpha, darkAlpha: darkAlpha))
+    }
+    private static func nsPair(_ light: UInt32, _ dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> NSColor {
         func color(_ v: UInt32, _ a: CGFloat) -> NSColor {
             NSColor(srgbRed: CGFloat(v >> 16 & 0xFF) / 255, green: CGFloat(v >> 8 & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: a)
         }
         let l = color(light, lightAlpha), d = color(dark, darkAlpha)
-        return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? d : l })
+        return NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? d : l }
     }
 
-    static let panel = pair(0xF6F4EF, 0x191920)
+    static let panelNSColor = nsPair(0xF6F4EF, 0x191920)
+    static let panel = Color(nsColor: panelNSColor)
     static let bar = pair(0xF0EEE8, 0x1D1D25)
     static let card = pair(0xFFFEFB, 0x22222B)
+    static let cardHover = pair(0xFFFFFF, 0x282833)
     static let field = pair(0xF7F5F0, 0x14141A)
     static let line = pair(0x58524A, 0xFFFFFF, lightAlpha: 0.14, darkAlpha: 0.085)
 
@@ -250,18 +255,54 @@ struct StudioIcon {
     }
 }
 
-/// 开着绘境时标题栏也用面板的底色，离开后还原
+/// 垫在绘境顶栏下面：把红绿灯和顶栏并成一行，空白处能拖动窗口。离开绘境后还原
 struct StudioTitlebar: NSViewRepresentable {
-    final class Blend: NSView {
+    /// 顶栏的高度，与紧凑工具栏一致，红绿灯正好居中
+    static let height: CGFloat = 40
+    @Binding var fullScreen: Bool
+
+    final class Strip: NSView {
+        var onFullScreen: (Bool) -> Void = { _ in }
+        private var watches: [NSObjectProtocol] = []
+
         override func viewWillMove(toWindow new: NSWindow?) {
             super.viewWillMove(toWindow: new)
-            if new !== window { window?.titlebarAppearsTransparent = false }
+            guard new !== window, let window else { return }
+            watches.forEach(NotificationCenter.default.removeObserver)
+            watches = []
+            window.toolbar = nil
+            window.titleVisibility = .visible
         }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            window?.titlebarAppearsTransparent = true
+            guard let window, window.styleMask.contains(.titled) else { return }
+            window.titleVisibility = .hidden
+            merge(window, fullScreen: window.styleMask.contains(.fullScreen))
+            // 全屏时红绿灯收起来了，空工具栏会多占一行
+            for (name, on) in [(NSWindow.willEnterFullScreenNotification, true), (NSWindow.didExitFullScreenNotification, false)] {
+                watches.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { if let self, let window = self.window { self.merge(window, fullScreen: on) } }
+                })
+            }
+        }
+
+        private func merge(_ window: NSWindow, fullScreen: Bool) {
+            window.toolbarStyle = .unifiedCompact
+            window.toolbar = fullScreen ? nil : NSToolbar()
+            DispatchQueue.main.async { [weak self] in self?.onFullScreen(fullScreen) }
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            guard event.clickCount == 2 else { window?.performDrag(with: event); return }
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "None": break
+            case "Minimize": window?.performMiniaturize(nil)
+            default: window?.performZoom(nil)
+            }
         }
     }
-    func makeNSView(context: Context) -> Blend { Blend() }
-    func updateNSView(_ view: Blend, context: Context) {}
+
+    func makeNSView(context: Context) -> Strip { Strip() }
+    func updateNSView(_ view: Strip, context: Context) { view.onFullScreen = { fullScreen = $0 } }
 }

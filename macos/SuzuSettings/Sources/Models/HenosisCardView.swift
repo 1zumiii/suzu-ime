@@ -114,6 +114,7 @@ struct ContinuumInferenceCard: View {
         .background(
             RoundedRectangle(cornerRadius: 16)
                 .fill(HenosisPalette.cardBackground(tier: tier, scheme: scheme))
+                .background(StudioLook.panel, in: RoundedRectangle(cornerRadius: 16))
                 .overlay {
                     Group {
                         if isSyzygy {

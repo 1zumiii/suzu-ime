@@ -78,7 +78,7 @@ private struct GallerySourcePopover: View {
             .labelsHidden()
             if useCustom {
                 TextField("画廊索引地址（catalog.json）", text: $custom)
-                    .textFieldStyle(.roundedBorder)
+                    .studioInput()
                     .frame(width: 320)
                 Text("只有带官方签名的主题才显示官方标识。")
                     .font(.caption)
@@ -224,13 +224,11 @@ struct OnlineThemeCard: View {
             switch status {
             case .notInstalled:
                 Button("下载", action: onDownload)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .buttonStyle(CardActionStyle(lit: hovered))
                     .disabled(busy)
             case .updateAvailable(let localId, let from):
                 Button("更新", action: onDownload)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .buttonStyle(CardActionStyle(lit: hovered))
                     .disabled(busy)
                     .help("本地版本 \(from)")
                 Button("应用旧版") { onApply(localId) }

@@ -69,44 +69,17 @@ enum SyzygyTheme {
         dark: { NSColor(srgbRed: 0x61 / 255.0, green: 0x3B / 255.0, blue: 0xC7 / 255.0, alpha: 1.0) }
     )
 
-    /// 浅色暖纸详情底色 #F6F4EF；深色沿用系统窗口底色
-    static let detailBase = dynamicColor(
-        light: (0xF6 / 255.0, 0xF4 / 255.0, 0xEF / 255.0, 1.0),
-        dark: { .windowBackgroundColor }
-    )
-
-    /// 窗口与标题栏底色：浅色暖米 #F0EEE8，深色沿用系统窗口底色
-    static let windowBackgroundNSColor = dynamicNSColor(
-        light: (0xF0 / 255.0, 0xEE / 255.0, 0xE8 / 255.0, 1.0),
-        dark: { .windowBackgroundColor }
-    )
-
-    /// 浅色侧栏纵向暖石渐变 #F1EFE9 -> #EBE8E0
-    static let sidebarTop = Color(red: 0xF1 / 255.0, green: 0xEF / 255.0, blue: 0xE9 / 255.0)
-    static let sidebarBottom = Color(red: 0xEB / 255.0, green: 0xE8 / 255.0, blue: 0xE0 / 255.0)
-
-    /// 预览槽底色：浅色暖米灰 #E8E5DD，深色沿用暗炭灰
+    /// 预览槽底色：浅色暖米灰 #E8E5DD，深色与绘境的画布接近
     static let previewWell = dynamicColor(
         light: (0xE8 / 255.0, 0xE5 / 255.0, 0xDD / 255.0, 1.0),
-        dark: { NSColor(srgbRed: 0.14, green: 0.14, blue: 0.16, alpha: 1.0) }
+        dark: { NSColor(srgbRed: 0x13 / 255.0, green: 0x13 / 255.0, blue: 0x18 / 255.0, alpha: 1.0) }
     )
 
     /// 亮色候选框预览槽底色（供固定浅色预览模式使用）
     static let lightPreviewWell = Color(red: 0xE8 / 255.0, green: 0xE5 / 255.0, blue: 0xDD / 255.0)
 
-    /// 原生分组表单和自绘卡片共用底色，压低正文下方的星图对比度。
-    static let cardSurface = dynamicColor(
-        light: (0xFF / 255.0, 0xFE / 255.0, 0xFB / 255.0, 0.84),
-        dark: { NSColor.controlBackgroundColor.withAlphaComponent(0.64) }
-    )
-
-    /// 画廊卡片底色：浅色为暖白卡片，深色保持半透明微亮
-    static func galleryCardSurface(hovered: Bool) -> Color {
-        dynamicColor(
-            light: (0xFF / 255.0, 0xFE / 255.0, 0xFB / 255.0, hovered ? 0.94 : 0.84),
-            dark: { NSColor.labelColor.withAlphaComponent(hovered ? 0.055 : 0.035) }
-        )
-    }
+    /// 卡片不透明，星图只从卡片之间露出来
+    static func galleryCardSurface(hovered: Bool) -> Color { hovered ? StudioLook.cardHover : StudioLook.card }
 
     /// 画廊卡片常规描边：浅色为暖灰细线，深色保持原有弱描边
     static func galleryCardBorder(hovered: Bool) -> Color {
@@ -177,14 +150,11 @@ struct NumericField: View {
     var unit: String?      // 给了就把单位写在框里，用绘境的样式
     let commit: (Double) -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var text = ""
     @FocusState private var focused: Bool
     @State private var owner = Owner()
 
     var body: some View {
-        let fill: Color = colorScheme == .dark ? Color.primary.opacity(0.065) : Color.white.opacity(0.82)
-        let border: Color = colorScheme == .dark ? Color.primary.opacity(0.09) : Color.black.opacity(0.11)
         let input = TextField(title, text: $text, prompt: Text(placeholder))
             .labelsHidden()
             .textFieldStyle(.plain)
@@ -205,14 +175,7 @@ struct NumericField: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .frame(width: 60)
-                    .background(fill, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(
-                                focused ? AnyShapeStyle(.tint.opacity(0.65)) : AnyShapeStyle(border),
-                                lineWidth: 1
-                            )
-                    )
+                    .studioField(focused: focused)
             }
         }
             .focused($focused)

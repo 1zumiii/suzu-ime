@@ -10,6 +10,7 @@ struct StudioTopBar: View {
     let onSaveTheme: () -> Void
 
     @State private var showThemes = false
+    @State private var fullScreen = false
 
     private var activeThemeName: String {
         if let id = gallery.activeThemeId {
@@ -23,7 +24,7 @@ struct StudioTopBar: View {
     private var isScratch: Bool { gallery.activeThemeId == ThemeLibraryStore.scratchID }
 
     var body: some View {
-        ZStack {
+        TopBarLayout {
             HStack(spacing: 8) {
                 Button(action: onExit) {
                     Label("设置", systemImage: "chevron.left")
@@ -79,9 +80,12 @@ struct StudioTopBar: View {
                 }
                 .buttonStyle(.borderless)
                 .controlSize(.small)
+            }
+            .padding(.leading, fullScreen ? 0 : 72)   // 让开红绿灯
 
-                Spacer(minLength: 12)
+            transportBar
 
+            HStack(spacing: 8) {
                 if isScratch {
                     Button("另存为我的主题…", action: onSaveTheme)
                         .buttonStyle(.borderedProminent)
@@ -132,17 +136,16 @@ struct StudioTopBar: View {
                 .disabled(gallery.busy || store.skinBusy || store.themeBusy)
                 .help("主题导入与导出")
             }
-
-            // 居中：实时引擎播放控制与交互事件触发条（宽度充足时显示）
-            transportBar
         }
         .padding(.horizontal, 14)
-        .frame(height: 42)
+        .frame(height: StudioTitlebar.height)
+        .background(StudioTitlebar(fullScreen: $fullScreen))
         .background(StudioLook.bar)
     }
 
+    /// 左边是场景播放的开关和倍速，右边几个是点一下播一次的动作
     private var transportBar: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 6) {
             if studio.sceneMoves {
                 Button { studio.togglePlay() } label: {
                     HStack(spacing: 4) {
@@ -155,11 +158,11 @@ struct StudioTopBar: View {
                     .frame(height: 24)
                     .background(
                         studio.playing ? SyzygyTheme.accent.opacity(0.20) : Color.primary.opacity(0.05),
-                        in: RoundedRectangle(cornerRadius: 5)
+                        in: RoundedRectangle(cornerRadius: 6)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 5)
-                            .strokeBorder(studio.playing ? SyzygyTheme.accent.opacity(0.45) : Color.clear, lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(studio.playing ? SyzygyTheme.accent.opacity(0.45) : StudioLook.line, lineWidth: 1)
                     )
                     .foregroundStyle(studio.playing ? SyzygyTheme.accent : .secondary)
                 }
@@ -174,7 +177,7 @@ struct StudioTopBar: View {
                     Text(verbatim: "\((studio.speedPercent / 100).formatted(.number.precision(.fractionLength(0...1))))×")
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 4)
                         .frame(height: 24)
                 }
                 .menuStyle(.borderlessButton)
@@ -185,49 +188,73 @@ struct StudioTopBar: View {
                 Divider().frame(height: 14).padding(.horizontal, 2)
             }
 
+            Text("试看")
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
             if studio.sceneActive {
-                triggerButton("弹出", event: 0)
-                triggerButton("打字", event: 3)
+                trigger("弹出", help: "播放一次弹出动画") { studio.playAction?(0) }
+                trigger("打字", help: "播放一次打字动画") { studio.playAction?(3) }
             }
-            Button {
-                studio.shownState = nil
+            trigger("换选", help: "高亮换到下一个候选，播放一次切换动画") {
                 studio.previewNextCandidate()
                 studio.playAction?(1)
-            } label: {
-                Text("换选")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .padding(.horizontal, 8)
-                    .frame(height: 24)
-                    .background(SyzygyTheme.accent.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
-                    .foregroundStyle(.primary)
             }
-            .buttonStyle(.plain)
-            .help("切换高亮候选并预览切换动画")
-
             if studio.sceneActive {
-                triggerButton("翻页", event: 2)
+                trigger("翻页", help: "播放一次翻页动画") { studio.playAction?(2) }
             }
         }
-        .padding(3)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
+        .fixedSize()
         .disabled(store.skinBusy || store.themeBusy)
     }
 
-    private func triggerButton(_ title: LocalizedStringKey, event: Int32) -> some View {
-        Button {
+    private func trigger(_ title: LocalizedStringKey, help: LocalizedStringKey, _ play: @escaping () -> Void) -> some View {
+        Button(title) {
             studio.shownState = nil
-            studio.playAction?(event)
-        } label: {
-            Text(title)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 7)
-                .frame(height: 24)
-                .contentShape(Rectangle())
+            play()
         }
-        .buttonStyle(.plain)
-        .help("触发场景事件")
+        .buttonStyle(TriggerStyle())
+        .help(help)
+    }
+}
+
+/// 点一下播一次：几个按钮平时都一样，按下时亮起，松手后慢慢暗下去，不留选中的样子
+private struct TriggerStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isPressed, shape = RoundedRectangle(cornerRadius: 6)
+        configuration.label
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(on ? Color.white : Color.primary)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(on ? SyzygyTheme.accent : Color.primary.opacity(0.06), in: shape)
+            .overlay(shape.strokeBorder(StudioLook.line, lineWidth: 1))
+            .scaleEffect(on ? 0.95 : 1)
+            .opacity(enabled ? 1 : 0.45)
+            .contentShape(shape)
+            .animation(on ? nil : .easeOut(duration: 0.4), value: on)
+    }
+}
+
+/// 左中右三段。中间的尽量居中，窗口窄了就让到空着的地方，不压住两边
+private struct TopBarLayout: Layout {
+    private let gap: CGFloat = 12
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        return CGSize(width: proposal.width ?? sizes.reduce(gap * 2) { $0 + $1.width }, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let middle = subviews[1].sizeThatFits(.unspecified).width, right = subviews[2].sizeThatFits(.unspecified).width
+        let room = ProposedViewSize(width: max(0, b.width - middle - right - gap * 2), height: b.height)
+        let left = subviews[0].sizeThatFits(room).width
+        let x = max(b.minX + left + gap, min(b.midX - middle / 2, b.maxX - right - gap - middle))
+        subviews[0].place(at: CGPoint(x: b.minX, y: b.midY), anchor: .leading, proposal: room)
+        subviews[1].place(at: CGPoint(x: x, y: b.midY), anchor: .leading, proposal: .unspecified)
+        subviews[2].place(at: CGPoint(x: b.maxX, y: b.midY), anchor: .trailing, proposal: .unspecified)
     }
 }
 

@@ -44,7 +44,7 @@ struct FeatureSpotlightView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .bottomLeading) {
-                SyzygyTheme.cardSurface
+                StudioLook.card
                 spotlight.hero
                 VStack(alignment: .leading, spacing: 6) {
                     Text("新功能")

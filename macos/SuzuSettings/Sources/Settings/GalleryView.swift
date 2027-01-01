@@ -235,13 +235,14 @@ struct GalleryView: View {
                         Text(item.title)
                         Text("\(library.count(for: item) + onlineOnly(for: item).count)")
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.secondary)
+                            .foregroundStyle(selected ? accent : Color.secondary)
                     }
                     .font(.subheadline.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.white : Color.primary)
+                    .foregroundStyle(selected ? accent : Color.primary)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
-                    .background(Capsule().fill(selected ? accent : Color.primary.opacity(0.08)))
+                    .background(Capsule().fill(selected ? AnyShapeStyle(accent.opacity(0.19)) : AnyShapeStyle(StudioLook.card)))
+                    .overlay(Capsule().strokeBorder(selected ? accent.opacity(0.5) : StudioLook.line, lineWidth: 1))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -262,7 +263,7 @@ struct GalleryView: View {
             } label: {
                 Label("导入主题包", systemImage: "plus")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(library.busy || store.skinBusy || store.themeBusy)
         }
@@ -291,14 +292,7 @@ struct GalleryView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 48)
         .padding(.horizontal, 24)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color.primary.opacity(0.035))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-        )
+        .settingsCard()
     }
 
     private func mergedKeys() -> [String] {
@@ -505,8 +499,7 @@ private struct GalleryThemeCard: View {
             .frame(height: 22)   // 标题行、按钮行都定高，与在线卡片一致，下载前后卡片不变高
             HStack(spacing: 6) {
                 Button(isActive ? "重新应用" : "应用", action: onApply)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .buttonStyle(CardActionStyle(lit: hovered))
                     .disabled(busy)
                 if let updateVersion {
                     Button("更新", action: onUpdate)
@@ -635,9 +628,9 @@ private struct SaveThemeSheet: View {
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 8) {
                 TextField("主题名称", text: $name)
-                    .textFieldStyle(.roundedBorder)
+                    .studioInput()
                 TextField("作者（可选）", text: $author)
-                    .textFieldStyle(.roundedBorder)
+                    .studioInput()
             }
             HStack {
                 Spacer()
@@ -670,7 +663,7 @@ private struct RenameThemeSheet: View {
             Text("重命名主题")
                 .font(.headline)
             TextField("新名称", text: $name)
-                .textFieldStyle(.roundedBorder)
+                .studioInput()
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }

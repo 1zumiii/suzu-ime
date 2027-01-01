@@ -76,6 +76,7 @@ struct SettingsRootView: View {
     @AppStorage("settingsThemeMode") private var settingsThemeMode: String = "dark"
     @State private var selection: SettingsSection? = .gallery
     @State private var previousSection: SettingsSection = .gallery
+    @State private var hovered: SettingsSection?
     @State private var showSaveToGallery = false
     @State private var showGuide = false
     @State private var didCheckGuide = false
@@ -85,8 +86,13 @@ struct SettingsRootView: View {
     @State private var wipeTask: Task<Void, Never>?
     @StateObject private var onlineGallery = OnlineGallery()
 
-    init(store: SettingsStore) {
+    /// 布局自检画图用：停在指定页面，不联网，也不弹引导
+    private let quiet: Bool
+
+    init(store: SettingsStore, start: SettingsSection = .gallery, quiet: Bool = false) {
         self.store = store
+        self.quiet = quiet
+        _selection = State(initialValue: start)
         _models = StateObject(wrappedValue: ModelStore(userDataDir: store.userDataDir))
         _dicts = StateObject(wrappedValue: DictStore(userDataDir: store.userDataDir))
         _voice = StateObject(wrappedValue: VoiceStore(userDataDir: store.userDataDir))
@@ -107,13 +113,13 @@ struct SettingsRootView: View {
                     onOpenGallery: { selection = .gallery },
                     onSaveTheme: { showSaveToGallery = true }
                 )
+                .ignoresSafeArea(.container, edges: .top)   // 顶栏和红绿灯同一行
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background {
                     StudioLook.panel
                         .anchorPreference(key: BackdropOrigin.self, value: .topLeading) { $0 }
                         .ignoresSafeArea()
                 }
-                .background(StudioTitlebar())
                 .overlay { AppToastHost(clearance: toastClearance) }
                 .onPreferenceChange(AppToastClearanceKey.self) { toastClearance = $0 }
                 .background(NoInitialFocus(trigger: SettingsSection.appearance))
@@ -189,16 +195,7 @@ struct SettingsRootView: View {
                             .padding(12)
                         }
                     }
-                    .background {
-                        if !isEffectiveDark {
-                            LinearGradient(
-                                colors: [SyzygyTheme.sidebarTop, SyzygyTheme.sidebarBottom],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .ignoresSafeArea()
-                        }
-                    }
+                    .background { StudioLook.bar.ignoresSafeArea() }
                     .navigationSplitViewColumnWidth(min: 165, ideal: 184, max: 224)
                 } detail: {
                     let section = selection ?? .gallery
@@ -274,6 +271,7 @@ struct SettingsRootView: View {
             SettingsScrollbars.shared.pageChanged()
         }
         .onAppear {
+            guard !quiet else { return }
             pleroma.refresh()
             SyzygyTheme.applyAppAppearance(mode: isEffectiveDark ? "dark" : "light")
             gallery.installDefaultThemeIfPending(to: store)
@@ -400,11 +398,11 @@ struct SettingsRootView: View {
             HStack(spacing: 8) {
                 Image(systemName: section.symbol)
                     .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(isSelected ? Color.white : accent)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(accent) : AnyShapeStyle(.secondary))
                     .frame(width: 18, alignment: .center)
                 Text(section.title)
                     .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                    .foregroundStyle(.primary)
                 Spacer(minLength: 4)
                 if let hint = updateHint(section) {
                     Circle()
@@ -417,12 +415,18 @@ struct SettingsRootView: View {
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                isSelected ? accent : Color.clear,
+                isSelected ? accent.opacity(0.19) : Color.primary.opacity(hovered == section ? 0.05 : 0),
                 in: RoundedRectangle(cornerRadius: 7)
             )
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 1.5).fill(accent).frame(width: 2.5, height: 16).padding(.leading, 2)
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
+        .onHover { hovered = $0 ? section : hovered == section ? nil : hovered }
     }
 
     private func updateHint(_ section: SettingsSection) -> String? {

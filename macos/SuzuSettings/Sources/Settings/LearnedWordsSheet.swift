@@ -46,7 +46,7 @@ struct LearnedWordsSheet: View {
 
             list
                 .frame(maxHeight: .infinity)
-                .background(SyzygyTheme.cardSurface, in: RoundedRectangle(cornerRadius: 10))
+                .background(StudioLook.card, in: RoundedRectangle(cornerRadius: 10))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.07), lineWidth: 1))
 

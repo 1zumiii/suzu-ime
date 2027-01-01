@@ -73,7 +73,7 @@ struct EmojiMappingView: View {
                             }
                         }
                     }
-                    .background(SyzygyTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12))
+                    .background(StudioLook.card, in: RoundedRectangle(cornerRadius: 12))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
                             .stroke(Color.primary.opacity(0.08), lineWidth: 1)
@@ -207,7 +207,7 @@ struct EmojiMappingView: View {
                         !editCandidates.trimmingCharacters(in: .whitespaces).isEmpty
         return HStack(spacing: 12) {
             TextField("拼音或词", text: $editKey)
-                .textFieldStyle(.roundedBorder)
+                .studioInput()
                 .frame(width: 172)
                 .onSubmit { if canCommit { commitEdit() } }
 
@@ -215,7 +215,7 @@ struct EmojiMappingView: View {
                 Text("→")
                     .foregroundStyle(.tertiary)
                 TextField("多个候选以空格分隔", text: $editCandidates)
-                    .textFieldStyle(.roundedBorder)
+                    .studioInput()
                     .onSubmit { if canCommit { commitEdit() } }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

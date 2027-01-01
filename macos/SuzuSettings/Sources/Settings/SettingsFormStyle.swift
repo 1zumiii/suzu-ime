@@ -15,6 +15,49 @@ struct SettingsColumn: ViewModifier {
 
 extension View {
     func settingsColumn() -> some View { modifier(SettingsColumn()) }
+
+    /// 设置页面的卡片底
+    func settingsCard(radius: CGFloat = 12) -> some View {
+        background(StudioLook.card, in: RoundedRectangle(cornerRadius: radius))
+            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(StudioLook.line, lineWidth: 1))
+    }
+}
+
+/// 一屏里会重复出现的主要操作：平时只有描边，鼠标移到卡片上才填满
+struct CardActionStyle: ButtonStyle {
+    var lit = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6), on = lit && enabled
+        configuration.label
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(on ? Color.white : SyzygyTheme.accent)
+            .padding(.horizontal, 11)
+            .frame(height: 22)
+            .background(SyzygyTheme.accent.opacity(on ? 1 : 0.10), in: shape)
+            .overlay(shape.strokeBorder(SyzygyTheme.accent.opacity(on ? 0 : 0.38), lineWidth: 1))
+            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
+            .contentShape(shape)
+    }
+}
+
+/// 输入框，与绘境里的一样凹下去，正在编辑时描边变亮
+private struct StudioInput: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .focused($focused)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .studioField(focused: focused)
+    }
+}
+
+extension View {
+    func studioInput() -> some View { modifier(StudioInput()) }
 }
 
 /// 设置页面的分组表单。系统分组样式的卡片最宽 704，不能调整，所以自己排版，行距和字号与系统一致。
@@ -54,12 +97,12 @@ struct SettingsFormStyle: FormStyle {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
                 if row.id != rows.first?.id {
-                    Color.primary.opacity(0.06).frame(height: 1).padding(.horizontal, 10)
+                    StudioLook.line.opacity(0.7).frame(height: 1).padding(.horizontal, 10)
                 }
                 row.frame(maxWidth: .infinity, alignment: .leading).padding(10)
             }
         }
-        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12))
+        .settingsCard()
     }
 }
 

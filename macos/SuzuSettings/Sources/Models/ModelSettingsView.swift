@@ -21,7 +21,6 @@ struct ModelSettingsView: View {
     @State private var pendingDownload: PendingDownload?
     /// 切到了交织或汇流，但组合的模型还没下载、没有启用：页面先停在这一档，由卡片上的蒙版提示下载
     @State private var previewMode: InferenceMode?
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ScrollView {
@@ -46,7 +45,7 @@ struct ModelSettingsView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
-                    .background(surfaceCard)
+                    .settingsCard()
                 }
 
                 // 推理模式：原初 / 交织 / 汇流
@@ -79,7 +78,7 @@ struct ModelSettingsView: View {
                         GrammarModelRow(store: store)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
-                            .background(surfaceCard)
+                            .settingsCard()
                     }
                 }
 
@@ -92,7 +91,7 @@ struct ModelSettingsView: View {
                         VoiceModelCard(store: voice)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
-                            .background(surfaceCard)
+                            .settingsCard()
                     }
                 }
 
@@ -127,7 +126,7 @@ struct ModelSettingsView: View {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 11)
-                        .background(surfaceCard)
+                        .settingsCard()
                         .contentShape(RoundedRectangle(cornerRadius: 12))
                     }
                     .buttonStyle(.plain)
@@ -166,18 +165,6 @@ struct ModelSettingsView: View {
             let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
             Text("需要下载 \(titles)（约 \(size)）。下载完成后自动切换。")
         }
-    }
-
-    private var surfaceCard: some View {
-        RoundedRectangle(cornerRadius: 12)
-            .fill(scheme == .dark ? Color.white.opacity(0.04) : Color.white.opacity(0.82))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(
-                        scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07),
-                        lineWidth: 0.75
-                    )
-            )
     }
 
     private var installedSummary: String {

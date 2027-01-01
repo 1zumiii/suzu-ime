@@ -316,7 +316,7 @@ private struct RenameSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("重命名词库").font(.headline)
             TextField("词库名称", text: $name)
-                .textFieldStyle(.roundedBorder)
+                .studioInput()
                 .onSubmit(apply)
             HStack {
                 Spacer()
@@ -488,7 +488,7 @@ private struct ReadingReviewSheet: View {
                 }
                 Spacer()
                 TextField("搜索词或拼音", text: $query)
-                    .textFieldStyle(.roundedBorder)
+                    .studioInput()
                     .frame(width: 180)
                     .onSubmit { store.loadReview(query: query, append: false) }
                     .onChange(of: query) { _, q in if q.isEmpty { store.loadReview(query: "", append: false) } }
@@ -541,7 +541,7 @@ private struct ReadingRow: View {
             Text(entry.word).frame(width: 160, alignment: .leading)
             TextField("读音", text: $text)
                 .labelsHidden()
-                .textFieldStyle(.roundedBorder)
+                .studioInput()
                 .onSubmit(apply)
             Text(DictStore.sourceLabel(entry.source))
                 .font(.caption)

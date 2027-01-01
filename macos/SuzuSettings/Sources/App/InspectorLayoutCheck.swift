@@ -71,6 +71,7 @@ import SwiftUI
             for kind in ScenePartKind.allCases where kind != .model { vm.addPart(kind) }
             vm.addModel(file: "crystal.glb", name: "crystal")
             try wholeWindow(m.store, root: root, images: images)
+            try titledWindow(m.store, images: images)
         }
         try SceneSelfCheck.check(crowded.isEmpty, "控件挤在一起：" + crowded.joined(separator: "、"))
     }
@@ -117,6 +118,32 @@ import SwiftUI
                 host.cacheDisplay(in: host.bounds, to: rep)
                 try rep.representation(using: .png, properties: [:])?.write(to: images.appendingPathComponent(filename))
             }
+        }
+    }
+
+    /// 带标题栏的设置窗口：每个页面画一张，绘境那张再查红绿灯和顶栏有没有对齐
+    private static func titledWindow(_ store: SettingsStore, images: URL) throws {
+        let gallery = ThemeLibraryStore(userDataDir: store.userDataDir)
+        for name in ["水晶", "光环"] { gallery.saveCurrent(name: name, from: store) }   // 画廊里有卡片才看得出样子
+        for section in SettingsSection.allCases {
+            let win = NSWindow(contentViewController: NSHostingController(rootView: SettingsRootView(store: store, start: section, quiet: true)))
+            SettingsAppDelegate.dress(win)
+            win.isReleasedWhenClosed = false
+            win.alphaValue = 0
+            win.appearance = NSAppearance(named: ProcessInfo.processInfo.environment["SUZU_LAYOUT_LIGHT"] == nil ? .darkAqua : .aqua)
+            win.setContentSize(NSSize(width: 1180, height: 760))
+            win.setFrameOrigin(NSPoint(x: -9000, y: -9000))
+            defer { win.close() }
+            let end = Date().addingTimeInterval(section == .gallery ? 3 : 0.8)
+            while Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+            guard let frame = win.contentView?.superview, let close = win.standardWindowButton(.closeButton),
+                  let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { continue }
+            if section == .appearance {
+                let top = frame.bounds.height - close.convert(close.bounds, to: nil).midY
+                try SceneSelfCheck.check(abs(top - StudioTitlebar.height / 2) <= 1.5, "红绿灯离窗口顶 \(top)，没有对齐绘境的顶栏")
+            }
+            frame.cacheDisplay(in: frame.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: images.appendingPathComponent("page-\(section).png"))
         }
     }
 

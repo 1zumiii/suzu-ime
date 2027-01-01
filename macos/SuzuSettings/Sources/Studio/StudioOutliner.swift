@@ -113,7 +113,7 @@ struct StudioOutliner: View {
                             let headMatch = matches(group.head)
                             let kids = cleanQuery.isEmpty ? group.items : group.items.filter(matches)
                             if headMatch || !kids.isEmpty {
-                                let isExpanded = !cleanQuery.isEmpty || !collapsed.contains(group.id) || group.contains(studio.selected)
+                                let isExpanded = !cleanQuery.isEmpty || !collapsed.contains(group.id)
                                 groupHeadRow(group.head, expanded: isExpanded, hasKids: !group.items.isEmpty) {
                                     if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) }
                                 }
@@ -132,7 +132,8 @@ struct StudioOutliner: View {
                 .scrollContentBackground(.hidden)
                 .environment(\.defaultMinListRowHeight, 26)
                 .onChange(of: studio.selected) { _, next in
-                    if let g = uiGroups.first(where: { $0.contains(next) }) { collapsed.remove(g.id) }
+                    // 在画布上选中收起来的图层时展开所在的组。选中组名本身不算，不然收不起来
+                    if let g = uiGroups.first(where: { $0.items.contains { $0.target == next } }) { collapsed.remove(g.id) }
                     withAnimation(.easeInOut(duration: 0.15)) { reader.scrollTo(next) }
                 }
             }
@@ -204,8 +205,16 @@ struct StudioOutliner: View {
                     .rotationEffect(.degrees(expanded ? 90 : 0))
                     .frame(width: 12, height: 18)
                     .opacity(hasKids ? 1 : 0)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .padding(.horizontal, -5)
+            .padding(.vertical, -4)
+            .disabled(!hasKids)
+            .help(expanded ? "收起" : "展开")
+            .accessibilityLabel(expanded ? "收起" : "展开")
             rowContent(item, active: isSelected, badge: item.shown == false ? String(localized: "已隐藏") : nil, tint: nil, emphasized: isSelected || isHovered)
         }
         .padding(.horizontal, 7)
@@ -213,7 +222,10 @@ struct StudioOutliner: View {
         .background(rowFill(selected: isSelected, hovered: isHovered), in: RoundedRectangle(cornerRadius: 6))
         .overlay(alignment: .leading) { selectionBar(isSelected) }
         .contentShape(Rectangle())
-        .onTapGesture { studio.select(item.target); focused = true }
+        .onTapGesture {
+            if isSelected, hasKids { toggle() } else { studio.select(item.target) }
+            focused = true
+        }
         .onHover { over in hovered = over ? item.target : (hovered == item.target ? nil : hovered) }
         .contextMenu { OutlinerContextMenu(actions: studio.layerActions(item.target)) }
         .listRowSeparator(.hidden)

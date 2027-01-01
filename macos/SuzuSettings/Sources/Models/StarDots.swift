@@ -11,12 +11,9 @@ struct PleromaMacBackdrop: View {
             let full = CGRect(origin: .zero, size: size)
             let isDark = scheme == .dark
 
-            // 0. 浅色模式下铺一层暖纸底色 #F6F4EF 与极淡暖砂底晕
+            // 0. 底色与绘境的面板相同，浅色再加极淡的暖砂底晕
+            ctx.fill(Path(full), with: .color(StudioLook.panel))
             if !isDark {
-                ctx.fill(
-                    Path(full),
-                    with: .color(Color(red: 246 / 255.0, green: 244 / 255.0, blue: 239 / 255.0))
-                )
                 ctx.fill(
                     Path(full),
                     with: .color(Color(red: 214 / 255.0, green: 205 / 255.0, blue: 190 / 255.0).opacity(0.08))

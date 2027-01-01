@@ -6,7 +6,6 @@ struct InferenceDepthBar: View {
     @Binding var mode: InferenceMode
     var disabled: Bool = false
     @State private var showsGuide = false
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 12) {
@@ -38,17 +37,7 @@ struct InferenceDepthBar: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(scheme == .dark ? Color.white.opacity(0.04) : Color.white.opacity(0.82))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .strokeBorder(
-                            scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07),
-                            lineWidth: 0.75
-                        )
-                )
-        )
+        .settingsCard()
     }
 }
 
