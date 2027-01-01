@@ -691,6 +691,42 @@ void test_prebuild(const fs::path & shared, const fs::path & user) {
     CHECK(list() == before);
 }
 
+// 在设置里选码表方案：列得出来，写进设置后不重启就换上，再换回拼音
+void test_code_scheme(const fs::path & shared, const fs::path & user) {
+    write_text(shared / "mini.schema.yaml", read_text(shared / "mini.schema.yaml") + "__patch:\n  - suzu_settings:/patch?\n");
+    write_text(shared / "tables" / "duo.schema.yaml", "schema: {name: 两码}\nspeller: {max_code_length: 2, auto_select: true}\ntranslator: {dictionary: duo}\nreverse_lookup: {prefix: z}\n"
+               "engine: {translators: [table_translator, reverse_lookup_translator]}\n");
+    write_text(shared / "tables" / "duo.dict.yaml", "---\nname: duo\n...\n你\tni\t9\n尼\tni\t3\n好\tha\t9\n");
+    fs::create_directories(user);
+    char * j = nullptr;
+    CHECK(suzu_settings_describe_all_json(user.u8string().c_str(), shared.u8string().c_str(), &j) == SUZU_OK);
+    const std::string d = j ? j : "";
+    suzu_string_free(j);
+    CHECK(d.find(R"("options":["不使用","两码"],"values":["","duo"])") != std::string::npos && d.find("suzu_table/mixed_pinyin") != std::string::npos);
+
+    const auto use = [&](Box & b, const char * json) {
+        CHECK(suzu_settings_write_json(user.u8string().c_str(), json, nullptr) == SUZU_OK);
+        suzu_core_reload_settings(b.core);
+    };
+    const auto pinyin = [](Box & b) { b.cmd(SUZU_CMD_CLEAR_COMPOSITION); return b.type("nihao").has("你好"); };
+    {
+        Box b(shared, user);
+        CHECK(pinyin(b));
+        b.cmd(SUZU_CMD_CLEAR_COMPOSITION);
+        use(b, R"({"suzu_table/scheme":"duo"})");
+        CHECK(b.until([&] { b.cmd(SUZU_CMD_CLEAR_COMPOSITION); return b.type("ni").has("尼"); }));
+        CHECK(b.view().schema == "两码" && b.key(' ').commit == "你" && b.type("ha").commit == "好");
+        CHECK(b.type("znihao").has("你好") && b.key(' ').commit == "你好");
+        CHECK(suzu_settings_write_json(user.u8string().c_str(), R"({"suzu_table/scheme":"../x"})", nullptr) == SUZU_E_VALIDATION);
+        use(b, R"({"suzu_table/scheme":""})");
+        CHECK(b.until([&] { return pinyin(b); }) && b.view().schema == "小方案");
+        b.cmd(SUZU_CMD_CLEAR_COMPOSITION);
+    }
+    CHECK(suzu_settings_write_json(user.u8string().c_str(), R"({"suzu_table/scheme":"没有"})", nullptr) == SUZU_OK);
+    Box b(shared, user);                          // 选的方案不见了：照常打拼音
+    CHECK(pinyin(b));
+}
+
 int main(int argc, char ** argv) {
     if (argc < 3) { std::fprintf(stderr, "用法：%s <临时目录> <样本目录>\n", argv[0]); return 2; }
     const fs::path root = fs::u8path(argv[1]);
@@ -701,7 +737,7 @@ int main(int argc, char ** argv) {
     const std::vector<Case> cases = {
         {"view", test_view}, {"traditional", test_traditional}, {"learning", test_learning}, {"deleted", test_deleted}, {"legacy", test_legacy}, {"legacy_late", test_legacy_late}, {"legacy_busy", test_legacy_busy},
         {"own_snapshot", test_own_snapshot}, {"own_snapshot_offline", test_own_snapshot_offline}, {"sync", test_sync}, {"sync_reset", test_sync_after_reset},
-        {"update", test_update}, {"packs", test_packs}, {"kept", test_kept}, {"startup", test_startup}, {"prebuild", test_prebuild},
+        {"update", test_update}, {"packs", test_packs}, {"kept", test_kept}, {"startup", test_startup}, {"prebuild", test_prebuild}, {"code_scheme", test_code_scheme},
     };
     for (const Case & c : cases) {
         const int before = g_failures;

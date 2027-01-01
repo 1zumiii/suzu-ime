@@ -113,7 +113,9 @@ public sealed record SettingFieldMeta(
     // 快捷键可以是单独的 Shift 或 Ctrl（中英切换）
     bool LoneModifier = false,
     // 输入工具的触发词示例
-    IReadOnlyList<string>? Keys = null);
+    IReadOnlyList<string>? Keys = null,
+    // 下拉框各选项的取值，与 Options 一一对应；没有时取值是下标
+    IReadOnlyList<string>? Values = null);
 
 public sealed record ModelCatalogItem(
     string Id,

@@ -62,6 +62,24 @@ public class ChoiceFieldTests
     }
 
     [Fact]
+    public void Choice_field_with_named_values_reads_and_collects_names()
+    {
+        var meta = SettingsService.ParseFieldsJson(
+            "[{\"key\":\"suzu_table/scheme\",\"group\":\"输入方案\",\"type\":\"choice\",\"label\":\"码表输入\",\"help\":\"\",\"default\":\"\"," +
+            "\"safe\":true,\"options\":[\"不使用\",\"五笔 86\"],\"values\":[\"\",\"wubi86\"]}]")[0];
+        var f = Assert.IsType<ChoiceFieldViewModel>(SettingFieldViewModel.Create(meta, Values("{\"suzu_table/scheme\":\"wubi86\"}"), null));
+        Assert.Equal(1, f.SelectedIndex);
+        Assert.True(f.TryCollect(out object? v));
+        Assert.Equal("wubi86", v);
+        f.ResetToDefault();
+        Assert.True(f.IsDefault && f.TryCollect(out v));
+        Assert.Equal("", v);
+        // 方案文件被删掉了：显示为不使用
+        Assert.False(f.ApplyServerValue(Values("{\"suzu_table/scheme\":\"gone\"}")));
+        Assert.Equal(0, f.SelectedIndex);
+    }
+
+    [Fact]
     public async Task Ambiguous_switch_is_gated_by_mixed_mode()
     {
         var service = new FakeSettingsService

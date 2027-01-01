@@ -60,6 +60,7 @@ std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::str
     const std::string & second = how == Overrides::PatchesOnly ? user_dir : shared_dir;
     config::Loader loader(first == second ? std::vector<std::string>{first} : std::vector<std::string>{first, second});
     std::vector<config::Source> seen;
+    std::string code_problem;
     struct Report {                              // 中途失败也要交出看过的文件
         ~Report() {
             *watch = loader.sources();
@@ -68,12 +69,14 @@ std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::str
             seen.erase(std::unique(seen.begin(), seen.end(), [](const auto & x, const auto & y) { return x.path == y.path; }), seen.end());
             watch->insert(watch->end(), seen.begin(), seen.end());
             *notes = loader.problems();
+            if (!problem.empty()) notes->push_back(problem);
         }
         config::Loader & loader;
         std::vector<config::Source> & seen;
         std::vector<config::Source> * watch;
         std::vector<std::string> * notes;
-    } report{loader, seen, watch, notes};
+        const std::string & problem;
+    } report{loader, seen, watch, notes, code_problem};
 
     const auto defaults = loader.flat("default", err);
     if (!defaults) return nullptr;
@@ -112,6 +115,11 @@ std::shared_ptr<Assets> load_assets(const std::string & user_dir, const std::str
     a->spelling = std::make_shared<RuleSpelling>(syllables, config->get_list("speller/algebra"), so);
     a->tables = session::Tables::load(config, {user_dir, shared_dir, cache, &seen}, *a->words, files, *a->spelling);
     a->options = session::read_options(*config, a->tables, &base);
+
+    if (const std::string id = config->get_string(session::kCodeScheme).value_or(""); !id.empty()) {
+        a->code = session::load_code_scheme(id, user_dir, shared_dir, cache, &seen, &code_problem);   // 读不了时照常用拼音
+        a->mixed_pinyin = config->get_bool(session::kCodeMixed).value_or(false);
+    }
 
     const std::string lang = config->get_string("grammar/language").value_or("");
     if (!lang.empty()) {
@@ -180,6 +188,7 @@ bool has_word(const WordIndex & words, const std::string & code, const std::stri
 Engine::Engine(std::shared_ptr<const Assets> assets, logic::SessionState & state, logic::AiBackend * ai)
     : assets_(std::move(assets)), state_(state), ai_(ai), core_(assets_->words, assets_->spelling, assets_->options) {
     core_.set_scorer(assets_->grammar);
+    core_.set_table(assets_->code.table, assets_->mixed_pinyin);
     if (!core_.words().open(file(assets_->dict + ".words.tsv"), &error_)) error_ = error_.empty() ? "用户词文件不可用" : error_;
     else if (core_.words().skipped_lines()) error_ = "用户词文件有损坏，只用了读得出的部分";
     std::string ignored;                         // 短语读不了时照常输入，只是记不住新的
@@ -447,7 +456,7 @@ int Engine::import_old(const std::string & name) {
 
 std::string Engine::status_fields() const {
     auto & self = const_cast<Engine &>(*this);
-    return "\"input_engine\":\"hollow\",\"index_words\":" + std::to_string(assets_->words->word_count()) +
+    return "\"input_engine\":\"hollow\",\"code_scheme\":" + json::quote(assets_->code.table ? assets_->code.id : std::string()) + ",\"index_words\":" + std::to_string(assets_->words->word_count()) +
            ",\"index_mapped\":" + (assets_->words->mapped() ? "true" : "false") + ",\"grammar\":" + (assets_->grammar ? "true" : "false") +
            ",\"user_words\":" + std::to_string(self.core_.words().size()) + ",\"user_words_saved\":" + (self.core_.words().saved() ? "true" : "false") +
            ",\"ignored_keys\":" + std::to_string(assets_->options.ignored_keys) + ",\"imported\":" + std::to_string(imported_) + ",\"import_skipped\":" + std::to_string(skipped_) + ",\"error\":" + json::quote(error_);
@@ -585,7 +594,7 @@ SnapshotData Session::snapshot(bool handled) {
     d.page_token = v.candidates.empty() ? 0 : v.page_token;
 
     d.schema_id = engine_->assets().schema_id;
-    d.schema_name = engine_->assets().schema_name;
+    d.schema_name = engine_->assets().code.table ? engine_->assets().code.name : engine_->assets().schema_name;
     d.composing = v.policy.composing;
     d.ascii_mode = option("ascii_mode");
     d.full_shape = option("full_shape");

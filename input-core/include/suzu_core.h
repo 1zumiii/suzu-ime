@@ -383,6 +383,9 @@ SUZU_CORE_API SuzuStatus suzu_session_set_host_context(SuzuSession *session,
 /* 字段定义 JSON：每个字段的键、类型、默认值、取值范围与说明。 */
 SUZU_CORE_API SuzuStatus suzu_settings_describe_json(char **out_json);
 
+/* 同上，另外列出两个目录里装有的码表方案（tables 下的 *.schema.yaml）。这一项的取值是字符串，在 values 里，与 options 一一对应。 */
+SUZU_CORE_API SuzuStatus suzu_settings_describe_all_json(const char *user_data_dir, const char *shared_data_dir, char **out_json);
+
 /* 当前取值 JSON：{"键": 值}，未写过的字段给默认值。 */
 SUZU_CORE_API SuzuStatus suzu_settings_read_json(const char *user_data_dir, char **out_json);
 

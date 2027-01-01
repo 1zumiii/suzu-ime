@@ -12,6 +12,8 @@
 #include <tuple>
 #include <unordered_set>
 
+#include "session/rows.h"
+
 namespace suzu::session {
 
 namespace fs = std::filesystem;
@@ -54,25 +56,6 @@ std::string read_file(const std::string & path) {
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
-// 逐行给出以制表符分隔的列。yaml：词条在 ... 之后
-template <class F>
-void each_row(const std::string & path, bool yaml, F && f) {
-    std::ifstream in(fs::u8path(path), std::ios::binary);
-    bool body = !yaml;
-    std::vector<std::string_view> col;
-    for (std::string l; std::getline(in, l);) {
-        if (!l.empty() && l.back() == '\r') l.pop_back();
-        if (!body) { body = l.compare(0, 3, "...") == 0; continue; }
-        if (l.empty() || l[0] == '#') continue;
-        col.clear();
-        for (size_t p = 0; p <= l.size();) {
-            const size_t e = std::min(l.find('\t', p), l.size());
-            col.push_back(std::string_view(l).substr(p, e - p));
-            p = e + 1;
-        }
-        f(col);
-    }
-}
 int32_t weight_of(const std::vector<std::string_view> & col, size_t i) { return i < col.size() ? std::atoi(std::string(col[i]).c_str()) : 0; }
 
 // 一串按键片段，每段有几种打法：全部组合

@@ -16,6 +16,7 @@
 #include "logic/ai_backend.h"
 #include "logic/shared.h"
 #include "backend/snapshot_builder.h"
+#include "session/code_schemes.h"
 #include "session/flat_config.h"
 #include "session/pipeline_session.h"
 #include "session/tables.h"
@@ -30,6 +31,8 @@ struct Assets {
     std::shared_ptr<const WordIndex> words;
     std::shared_ptr<const Spelling> spelling;
     std::shared_ptr<const session::Tables> tables;
+    session::CodeScheme code;                                  // 选了码表方案时才有；拼音词库照样准备，反查与混输要用
+    bool mixed_pinyin = false;
     std::shared_ptr<PathScorer> grammar;                       // 没装语法模型时为空
     Options options;
     std::vector<std::pair<std::string, bool>> switches;        // 方案里带初值的开关

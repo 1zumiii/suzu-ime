@@ -105,7 +105,7 @@ public abstract partial class SettingFieldViewModel : ObservableObject
         if (meta.Type == "bool") return new BoolFieldViewModel(meta, groupHeader, ReadBool(meta, values));
         if (meta.Type == "key") return new KeyFieldViewModel(meta, groupHeader, ReadKey(meta, values));
         if (meta.Type == "choice" && meta.Options is { Count: > 0 })
-            return new ChoiceFieldViewModel(meta, groupHeader, ChoiceFieldViewModel.ToIndex(meta, ReadNumber(meta, values)));
+            return new ChoiceFieldViewModel(meta, groupHeader, ChoiceFieldViewModel.ReadIndex(meta, values));
         return new NumberFieldViewModel(meta, groupHeader, ReadNumber(meta, values));
     }
 }
@@ -321,6 +321,12 @@ public sealed partial class ChoiceFieldViewModel : SettingFieldViewModel
         return Math.Clamp((int)Math.Round(v), 0, n - 1);
     }
 
+    /// <summary>服务端的值对应第几项。取值是名字、而这一项已经没有了时，为第一项。</summary>
+    internal static int ReadIndex(SettingFieldMeta meta, IReadOnlyDictionary<string, JsonElement> values) =>
+        meta.Values is { } names ? Math.Max(0, names.ToList().IndexOf(ReadKey(meta, values))) : ToIndex(meta, ReadNumber(meta, values));
+
+    private int DefaultIndex => Meta.Values is { } names ? Math.Max(0, names.ToList().IndexOf(Meta.DefaultText)) : ToIndex(Meta, Meta.Default);
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CurrentHelp))]
     [NotifyPropertyChangedFor(nameof(HasCurrentHelp))]
@@ -348,13 +354,13 @@ public sealed partial class ChoiceFieldViewModel : SettingFieldViewModel
         RaiseValueChanged();
     }
 
-    public override bool IsDefault => (SelectedIndex >= 0 ? SelectedIndex : _lastIndex) == ToIndex(Meta, Meta.Default);
+    public override bool IsDefault => (SelectedIndex >= 0 ? SelectedIndex : _lastIndex) == DefaultIndex;
 
-    public override void ResetToDefault() => SelectedIndex = ToIndex(Meta, Meta.Default);
+    public override void ResetToDefault() => SelectedIndex = DefaultIndex;
 
     protected override bool ApplyServerValueCore(IReadOnlyDictionary<string, JsonElement> values)
     {
-        int v = ToIndex(Meta, ReadNumber(Meta, values));
+        int v = ReadIndex(Meta, values);
         if (v == SelectedIndex) return false;
         SelectedIndex = v;
         return true;
@@ -362,7 +368,8 @@ public sealed partial class ChoiceFieldViewModel : SettingFieldViewModel
 
     public override bool TryCollect(out object? value)
     {
-        value = (long)ToIndex(Meta, SelectedIndex >= 0 ? SelectedIndex : _lastIndex);
+        int i = ToIndex(Meta, SelectedIndex >= 0 ? SelectedIndex : _lastIndex);
+        value = Meta.Values is { } names && i < names.Count ? names[i] : (long)i;
         return true;
     }
 }

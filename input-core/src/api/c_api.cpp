@@ -317,10 +317,10 @@ extern "C" SuzuStatus suzu_formula_validate_json(const char * yaml_utf8, char **
     }
 }
 
-extern "C" SuzuStatus suzu_settings_describe_json(char ** out_json) {
-    if (!out_json) return SUZU_E_INVALID_ARGUMENT;
+static SuzuStatus describe_settings(std::vector<std::pair<std::string, std::string>> code_schemes, char ** out_json) {
     namespace st = suzu::input::settings;
     st::DeviceAvailability av;
+    av.code_schemes = std::move(code_schemes);
 #if defined(SUZU_HAS_AI)
     // GPU 加速：没编入 Vulkan 后端的构建（macOS、Android）不列出；编入了就检测一次设备，没有可用显卡时置灰
     if (!suzu::infer::gpu_compiled()) {
@@ -334,6 +334,20 @@ extern "C" SuzuStatus suzu_settings_describe_json(char ** out_json) {
 #endif
     *out_json = suzu::input::json::dup(st::describe_json(av));
     return *out_json ? SUZU_OK : SUZU_E_INTERNAL;
+}
+
+extern "C" SuzuStatus suzu_settings_describe_json(char ** out_json) {
+    return out_json ? describe_settings({}, out_json) : SUZU_E_INVALID_ARGUMENT;
+}
+
+extern "C" SuzuStatus suzu_settings_describe_all_json(const char * user_data_dir, const char * shared_data_dir, char ** out_json) {
+    if (out_json) *out_json = nullptr;
+    if (!user_data_dir || !shared_data_dir || !out_json) return SUZU_E_INVALID_ARGUMENT;
+    try {
+        return describe_settings(suzu::session::list_code_schemes(user_data_dir, shared_data_dir), out_json);
+    } catch (...) {
+        return SUZU_E_INTERNAL;
+    }
 }
 
 extern "C" SuzuStatus suzu_settings_read_json(const char * user_data_dir, char ** out_json) {

@@ -683,7 +683,7 @@ void ControlDispatcher::DispatchOnQueue(const std::string& action,
   if (action == "settings.describe") {
     if (!api->settings_describe_json) { out_status = SUZU_E_NOT_IMPLEMENTED; return; }
     char* j = nullptr;
-    out_status = static_cast<uint32_t>(api->settings_describe_json(&j));
+    out_status = static_cast<uint32_t>(api->settings_describe_json(ctx_.user_dir_utf8.c_str(), ctx_.shared_dir_utf8.c_str(), &j));
     if (j) out_result_json = TakeCoreString(api->string_free, j);
     return;
   }

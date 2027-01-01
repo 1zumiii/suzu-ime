@@ -37,6 +37,7 @@ extern const Profile kAndroid;
 struct DeviceAvailability {
     std::vector<std::string> hidden;
     std::vector<std::pair<std::string, std::string>> unavailable;   // 路径、说明
+    std::vector<std::pair<std::string, std::string>> code_schemes;  // 装有的码表方案：标识、名称。没有时不列出相关的项
 };
 // 硬件加速开关的路径，核心按它决定模型放在哪个设备上
 inline constexpr char kHwAccelPath[] = "suzu_ai/hw_accel";

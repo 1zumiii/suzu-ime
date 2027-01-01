@@ -28,7 +28,9 @@ namespace {
 const char * const kHook = "__patch: suzu_settings:/patch?";
 
 // 跟设备走的字段：设置备份与设备同步不带
-bool device_only(const Field & f) { return std::string_view(f.path) == kHwAccelPath || std::string_view(f.path) == kT9Enabled; }
+// 码表方案：另一台设备上不一定有
+bool code_field(const Field & f) { return std::string_view(f.path) == session::kCodeScheme || std::string_view(f.path) == session::kCodeMixed; }
+bool device_only(const Field & f) { return code_field(f) || std::string_view(f.path) == kHwAccelPath || std::string_view(f.path) == kT9Enabled; }
 
 // 随时可按的快捷键：必须带 Ctrl、Alt 或 Win，或者是 F1～F12，否则会吞掉正常打字的键
 bool is_global_key(const Field & f) {
@@ -51,13 +53,14 @@ const char * type_name(Type t) {
         case Type::Int: return "int";
         case Type::Float: return "float";
         case Type::Key: return "key";
-        case Type::Choice: return "choice";
+        case Type::Choice:
+        case Type::Name: return "choice";
     }
     return "float";
 }
 
 SettingVal default_val(const Field & f, const Profile & p) {
-    if (f.type == Type::Key) return SettingVal::from_str(f.def_str ? f.def_str : "");
+    if (f.type == Type::Key || f.type == Type::Name) return SettingVal::from_str(f.def_str ? f.def_str : "");
     if (f.path == kMixedMode) return SettingVal::from_num(p.mixed_mode_default);
     return SettingVal::from_num(f.def);
 }
@@ -281,9 +284,16 @@ std::map<std::string, std::string> yaml_scalars(const std::string & text) {
     return out;
 }
 
+// 文件名里能用的字符，不含路径分隔符；空为不用
+bool valid_name(const std::string & s) {
+    return s.size() <= 64 && (s.empty() || s[0] != '.') &&
+           std::all_of(s.begin(), s.end(), [](unsigned char c) { return c >= 0x80 || std::isalnum(c) || c == '_' || c == '-' || c == '.'; });
+}
+
 // 字符串转成字段的值；格式不对返回空
 std::optional<SettingVal> parse_value(const Field & f, const std::string & raw) {
     std::string s = strip(raw);
+    if (f.type == Type::Name) return valid_name(s) ? std::optional<SettingVal>(SettingVal::from_str(s)) : std::nullopt;
     if (f.type == Type::Key) {
         if (s.empty() && clearable(f)) return SettingVal::from_str(s);
         if (!valid_key_spec(s) || (logic::is_modifier_name(s) && !(is_switch_key(f) && logic::lone_switch_key(s)))) return std::nullopt;
@@ -307,7 +317,7 @@ std::optional<SettingVal> parse_value(const Field & f, const std::string & raw) 
 }
 
 std::string fmt_yaml(const Field & f, const SettingVal & v) {
-    if (f.type == Type::Key) return json::quote(v.str);
+    if (f.type == Type::Key || f.type == Type::Name) return json::quote(v.str);
     if (f.type == Type::Bool) return v.num != 0 ? "true" : "false";
     if (f.type == Type::Int || f.type == Type::Choice) return std::to_string((long long)v.num);
     double r = std::round(v.num * 1e6) / 1e6;   // 与 Python 的 repr(round(v, 6)) 一致
@@ -317,7 +327,7 @@ std::string fmt_yaml(const Field & f, const SettingVal & v) {
 }
 
 std::string fmt_json(const Field & f, const SettingVal & v) {
-    if (f.type == Type::Key) return json::quote(v.str);
+    if (f.type == Type::Key || f.type == Type::Name) return json::quote(v.str);
     if (f.type == Type::Bool) return v.num != 0 ? "true" : "false";
     if (f.type == Type::Int || f.type == Type::Choice) return std::to_string((long long)v.num);
     return json::number(v.num);
@@ -330,6 +340,11 @@ std::string fmt_num(double v) {
 // 校验前端提交的值。合法时返回规范化的值，否则返回空并写 *why（文案与 Python 版相同）
 std::optional<SettingVal> check_value(const Field & f, const json::Value & v, std::string * why) {
     const std::string label = f.label;
+    if (f.type == Type::Name) {
+        if (v.kind == json::Value::String && valid_name(v.str)) return SettingVal::from_str(v.str);
+        *why = label + " 的名字不对";
+        return std::nullopt;
+    }
     if (f.type == Type::Key) {
         if (v.kind != json::Value::String) {
             *why = label + " 须为快捷键字符串";
@@ -557,7 +572,7 @@ std::string describe_json(const DeviceAvailability & av, const Profile & p) {
     std::string o = "[";
     bool first = true;
     for (const Field & f : kFields) {
-        if (unlisted(f) || !on_platform(f, p)) continue;
+        if (unlisted(f) || !on_platform(f, p) || (code_field(f) && av.code_schemes.empty())) continue;
         if (std::find(av.hidden.begin(), av.hidden.end(), f.path) != av.hidden.end()) continue;
         const char * help = f.help;
         bool available = true;
@@ -591,6 +606,11 @@ std::string describe_json(const DeviceAvailability & av, const Profile & p) {
             }
             o += "]";
         };
+        if (f.type == Type::Name) {
+            std::string names = json::quote("不使用"), values = json::quote("");
+            for (const auto & [id, name] : av.code_schemes) { names += "," + json::quote(name); values += "," + json::quote(id); }
+            o += ",\"options\":[" + names + "],\"values\":[" + values + "]";
+        }
         list("options", f.options);
         list("option_help", f.option_help);
         list("keys", f.keys);

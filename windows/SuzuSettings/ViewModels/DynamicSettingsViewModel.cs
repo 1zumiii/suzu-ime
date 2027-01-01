@@ -195,6 +195,8 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
     private const string MixedModePath = "llm_rerank/mixed_mode";
     private const string MixedAmbiguousPath = "llm_rerank/mixed_ambiguous";
     private const int MixedModeBoth = 2;
+    private const string CodeSchemePath = "suzu_table/scheme";
+    private const string CodeMixedPath = "suzu_table/mixed_pinyin";
 
     /// <summary>“增强英文识别”只作用于小写混输：混输模式不是“大小写”时置灰（值保留）。混输模式不在本页时不限制。</summary>
     private void UpdateDependencies()
@@ -202,6 +204,10 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
         var mode = Fields.OfType<ChoiceFieldViewModel>().FirstOrDefault(f => f.Path == MixedModePath);
         var ambiguous = Fields.OfType<BoolFieldViewModel>().FirstOrDefault(f => f.Path == MixedAmbiguousPath);
         if (ambiguous != null) ambiguous.DependencyMet = mode == null || mode.SelectedIndex == MixedModeBoth;
+        // “拼音混输”只在选了码表方案时有用
+        var scheme = Fields.OfType<ChoiceFieldViewModel>().FirstOrDefault(f => f.Path == CodeSchemePath);
+        var codeMixed = Fields.OfType<BoolFieldViewModel>().FirstOrDefault(f => f.Path == CodeMixedPath);
+        if (codeMixed != null) codeMixed.DependencyMet = scheme == null || scheme.SelectedIndex > 0;
     }
 
     /// <summary>控件上的值与最近保存的值不同：用户改了、保存还没完成（或数值框正被清空重填）。</summary>

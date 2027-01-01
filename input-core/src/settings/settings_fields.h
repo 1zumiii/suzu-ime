@@ -5,12 +5,13 @@
 
 #include "logic/input_tools.h"
 #include "logic/switch_key.h"
+#include "session/code_schemes.h"
 #include "settings/settings.h"
 
 namespace suzu::input::settings {
 namespace {
 
-enum class Type { Bool, Int, Float, Key, Choice };   // Choice：取值是选项下标（整数），设置页显示成下拉框
+enum class Type { Bool, Int, Float, Key, Choice, Name };   // Choice：取值是选项下标（整数），设置页显示成下拉框。Name：取值是名字，有哪些由运行时给出
 
 struct SettingVal {
     double num = 0;
@@ -77,6 +78,8 @@ const Field kFields[] = {
      "输入码显示实际按下的字母，不展开成全拼。", true},
     {"输入方案", kT9Enabled, Type::Bool, 0, 0, 0, 0, "九键拼音",
      "中文键盘改用九宫格数字键，按全拼解码；26 键页仍可打全拼。打开或关闭后，需要重新部署才会生效。", true},
+    {"输入方案", session::kCodeScheme, Type::Name, 0, 0, 0, 0, "码表输入", "五笔等按编码打字的方案。", true},
+    {"输入方案", session::kCodeMixed, Type::Bool, 0, 0, 0, 0, "拼音混输", "用码表输入时，也能直接打拼音。", true},
     {"模糊音", kFuzzySwitch, Type::Bool, 0, 0, 0, 0, "AI 模糊音增强",
      "识别下面选中的模糊音。", true},
     {"模糊音", "suzu_fuzzy/nl", Type::Bool, 0, 0, 0, 0, "n ↔ l",

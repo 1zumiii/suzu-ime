@@ -381,6 +381,7 @@ struct PipelineSession::Impl final : input::Extension {
         tag = session.start() ? std::string() : core.options().recognizer.match(aux ? code_.substr(0, code_.find(aux)) : code_);
         compact = compact_of(code_);
         refresh_tools();
+        if (session.by_table()) return;          // 码表的次序固定：不经过工具、重排与造词
         formula.begin(*host);
         segment = compact_of(code_.substr(session.start()));
         tools.begin(input_view(code_), source);
@@ -430,7 +431,12 @@ struct PipelineSession::Impl final : input::Extension {
             return true;
         }
         Entry e;
-        if (head_pos < head.size()) {
+        if (session.by_table()) {
+            const Candidate * c = this->base(base_pos);
+            if (!c) return false;
+            e.cand = to_cand(*c, static_cast<int>(base_pos));
+            e.menu_index = static_cast<int>(base_pos++);
+        } else if (head_pos < head.size()) {
             e = head[head_pos++];
         } else {
             for (;;) {
@@ -449,6 +455,7 @@ struct PipelineSession::Impl final : input::Extension {
         out.cand.text = e.cand.text;
         out.cand.comment = e.cand.comment;
         out.cand.end = static_cast<uint32_t>(e.cand.end);
+        if (const auto * t = core.table(); t && session.borrowing() && out.cand.comment.empty()) out.cand.comment = t->hint(e.cand.text);   // 反查
         out.derived = e.origin == pipeline::Origin::Derived || e.cand.type == "formula";
         if (e.origin == pipeline::Origin::Tool && !e.cand.preedit.empty()) {   // 工具要求只显示编码的后一截
             const std::string code = code_.substr(session.start());
@@ -479,7 +486,7 @@ struct PipelineSession::Impl final : input::Extension {
     };
     void picking(size_t index, const Candidate &) override {
         picked = index < shown.size() ? shown[index] : Entry{};
-        if (!proc || index >= shown.size()) return;
+        if (!proc || index >= shown.size() || session.by_table()) return;
         logic::SelectQuery q;
         q.cand = shown[index].cand;
         q.input = session.code();
@@ -560,6 +567,8 @@ struct PipelineSession::Impl final : input::Extension {
     }
 
     // ---------------------------------------------------------------- 按键
+    // 置顶、隐藏、降频按拼音记，码表的候选用不上；以词定字只看文字
+    bool usable(const pipeline::Processor & p) const { return !session.by_table() || std::string_view(p.name()) == "select_character"; }
     // 随时可按的快捷键，键位读设置；组合中另有删除候选
     struct Hotkey { addons::KeySpec key; const char * option; };
     std::vector<Hotkey> toggles;
@@ -589,7 +598,7 @@ struct PipelineSession::Impl final : input::Extension {
         if (ascii_key.valid) keys.push_back({ascii_key.keycode, ascii_key.mask});
         const bool highlighted = session.highlighted() != nullptr;
         if (highlighted && delete_key.valid) keys.push_back({delete_key.keycode, delete_key.mask});
-        if (session.spelling()) for (const auto & t : procs) t->keys(highlighted, keys);
+        if (session.spelling()) for (const auto & t : procs) if (usable(*t)) t->keys(highlighted, keys);
         for (const auto & k : keys) if (!k.release()) p.chords.push_back({k.keycode, k.mask});
     }
     std::optional<Output> hotkey(int code, int mods) {
@@ -661,7 +670,7 @@ struct PipelineSession::Impl final : input::Extension {
             const pipeline::InputView in = input_view(raw);
             pipeline::KeyResult r = pipeline::KeyResult::Noop;
             guarded([&] {
-                for (auto & p : procs) if ((r = p->process({code, mods}, in, tools_host)) != pipeline::KeyResult::Noop) break;
+                for (auto & p : procs) if (usable(*p) && (r = p->process({code, mods}, in, tools_host)) != pipeline::KeyResult::Noop) break;
             });
             if (auto o = apply_tool(r)) return settle(std::move(*o));
         }
@@ -683,7 +692,7 @@ struct PipelineSession::Impl final : input::Extension {
         pipeline::KeyResult r = pipeline::KeyResult::Noop;
         guarded([&] {
             for (auto & p : procs)
-                if ((r = p->action(action, input_view(raw), tools_host)) == pipeline::KeyResult::Accepted) break;
+                if (usable(*p) && (r = p->action(action, input_view(raw), tools_host)) == pipeline::KeyResult::Accepted) break;
         });
         if (auto done = apply_tool(r)) return *done;
         o.handled = false;

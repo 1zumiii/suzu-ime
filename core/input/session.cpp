@@ -69,7 +69,7 @@ bool decide_key(const KeyPolicy & p, int key, int mods) {
 // ---------------------------------------------------------------- Session
 
 size_t Session::spelled() const {
-    const size_t p = core_.opt_.aux_key ? raw_.find(core_.opt_.aux_key, start()) : std::string::npos;
+    const size_t p = core_.opt_.aux_key && !coded(raw_) ? raw_.find(core_.opt_.aux_key, start()) : std::string::npos;
     return p == std::string::npos ? raw_.size() : p;
 }
 
@@ -109,7 +109,8 @@ void Session::clear() {
 
 void Session::query() {
     query_ = ++core_.next_query_;
-    if (raw_.empty()) mode_ = Mode::Spell;
+    if (raw_.empty()) { mode_ = Mode::Spell; pinyin_ = false; }
+    by_table_ = false;
     paged_ = false;
     cands_.clear();
     published_ = hl_ = 0;
@@ -119,11 +120,14 @@ void Session::query() {
         for (const auto & t : punct_of(raw_[0])->text) cands_.push_back({t, 1, {}, {}, Candidate::Kind::Other, 0, {}});
     } else if (mode_ == Mode::Spell && raw_.size() > start()) {
         const std::string code = raw_.substr(0, std::min<size_t>(upto(), spelled()));   // 不含辅码
-        const std::string tag = core_.opt_.recognizer.match(code);
+        std::vector<Candidate> own = coded(code) ? coded_words(code) : std::vector<Candidate>();
+        by_table_ = coded(code) && (!own.empty() || !core_.mixed_);
+        const std::string tag = by_table_ ? std::string() : core_.opt_.recognizer.match(code);
         // 网址、计算式等含有拼写之外的字符：不拿其中的字母去查词
         const bool special = !tag.empty() && std::any_of(code.begin(), code.end(), [&](char c) { return c != '\'' && !core_.spelling_->is_key(c); });
-        if (!special) q_ = run(code, start(), picked_text());
-        if (core_.opt_.extras && spelled() == raw_.size()) place(q_.cands, core_.opt_.extras(code.substr(start()), start() ? std::string() : tag));
+        if (!special && (!by_table_ || core_.mixed_)) q_ = run(code, start(), picked_text());
+        q_.cands.insert(q_.cands.begin(), std::make_move_iterator(own.begin()), std::make_move_iterator(own.end()));
+        if (!by_table_ && core_.opt_.extras && spelled() == raw_.size()) place(q_.cands, core_.opt_.extras(code.substr(start()), start() ? std::string() : tag));
         if (ext_) {
             ext_done_ = false;
             ext_->begin([this](size_t i) { return expand(q_, i + 1) ? &q_.cands[i] : nullptr; });
@@ -167,7 +171,7 @@ bool Session::goto_candidate(size_t index) {
 }
 
 KeyPolicy Session::policy() const {
-    KeyPolicy p{query_, !raw_.empty(), switches_.ascii, switches_.full_shape, core_.extra_keys_ + core_.opt_.start_keys, {}};
+    KeyPolicy p{query_, !raw_.empty(), switches_.ascii, switches_.full_shape, spell_keys() + core_.opt_.start_keys, {}};
     if (!switches_.ascii_punct)
         for (const auto & [c, def] : switches_.full_shape ? core_.opt_.punct.full : core_.opt_.punct.half) p.keys += c;
     if (ext_) ext_->bind(p);
@@ -222,6 +226,7 @@ Output Session::pick(size_t index) {
         return finish(c.text, {}, {});
     }
     if (ext_) ext_->picking(index, c);
+    if (core_.table_ && c.end < raw_.size() && !c.word.code.empty()) pinyin_ = true;   // 混输时选了前一段的拼音词，后面的也是拼音
     raw_.resize(spelled());                      // 辅码用完了
     caret_ = std::min(caret_, static_cast<uint32_t>(raw_.size()));
     picked_.push_back({c, start()});
@@ -356,6 +361,44 @@ void Session::insert(char c) {
     query();
 }
 
+std::string Session::spell_keys() const {
+    if (!core_.table_ || pinyin_ || (!raw_.empty() && !coded(raw_))) return core_.extra_keys_;
+    const CodeTable & t = *core_.table_;
+    std::string s;
+    for (char c : t.rules().keys) if (!is_letter(c) && (!raw_.empty() || t.starts(c))) s += c;
+    if (raw_.empty() && t.rules().pinyin_key && !is_letter(t.rules().pinyin_key)) s += t.rules().pinyin_key;
+    return s;
+}
+
+// 码表方案下接着打一码：顶字、空码清除、唯一时自动上屏。规则与 Rime 的 speller 相同
+Output Session::type_code(char c) {
+    const CodeTable & t = *core_.table_;
+    const CodeRules & r = t.rules();
+    if (r.pinyin_key && raw_.size() == 1 && raw_[0] == r.pinyin_key) {   // 引导键之后是拼音，引导键本身不留在编码里
+        if (is_letter(c)) { raw_.clear(); caret_ = 0; pinyin_ = true; }
+        insert(c);
+        return out(true);
+    }
+    if (caret_ < raw_.size() || !picked_.empty()) { insert(c); return out(true); }   // 在中间改编码时不自动上屏
+    const auto fixed = [&](const std::string & code) { return by_table_ && !cands_.empty() && !(core_.mixed_ && reads_pinyin(code)); };
+    if (t.starts(c) || c == r.pinyin_key) {
+        if (t.full(raw_) && fixed(raw_ + c)) return begin(c, pick(hl_));
+        if (by_table_ && cands_.empty() && (r.clear == CodeRules::Clear::Next || (r.clear == CodeRules::Clear::Full && (!r.max_code || t.full(raw_))))) { clear(); return begin(c, {}); }
+    }
+    // 没有限定码长也没有写明规则的方案：再打一键就没有候选时，先上屏前面的
+    const bool split = r.auto_select && !r.max_code && !r.auto_pattern && t.starts(c) && fixed(raw_);
+    insert(c);
+    if (split && by_table_ && cands_.empty()) {
+        raw_.pop_back();
+        caret_--;
+        query();
+        return begin(c, pick(hl_));
+    }
+    if (fixed(raw_) && t.selects(raw_) && cands_.size() == 1 && cands_[0].kind == Candidate::Kind::Table) return pick(0);
+    if (by_table_ && cands_.empty() && r.clear == CodeRules::Clear::Auto) clear();
+    return out(true);
+}
+
 void Session::move(uint32_t caret) {
     just_picked_ = false;
     if (caret == caret_) return;
@@ -396,7 +439,8 @@ Output Session::toggle_ascii() {
 
 Output Session::key(int code, int mods) {
     // 能开始一段拼写的键：小写字母，以及方案另外用到的（双拼的分号、九键的数字）
-    const auto spells = [&](int k) { return is_letter(k) || (printable(k) && core_.extra_keys_.find(static_cast<char>(k)) != std::string::npos); };
+    const std::string more = spell_keys();
+    const auto spells = [&](int k) { return is_letter(k) || (printable(k) && more.find(static_cast<char>(k)) != std::string::npos); };
     if (const int mod = tap_modifier(code)) {        // 键本身总是交还应用
         if (!(mods & kRelease)) {
             alone_ = mods & (kModifiers | (mod == kShift ? 0 : kShift)) & ~mod ? 0 : mod;
@@ -439,7 +483,7 @@ Output Session::key(int code, int mods) {
     const bool composing = !raw_.empty();
     const auto & opt = core_.opt_;
     const auto recognized = [&](char k) {        // 加上这个键就是网址、计算式等：它是编码，不作别的用
-        if (!picked_.empty()) return false;
+        if (!picked_.empty() || coded(raw_)) return false;
         std::string next = raw_;
         next.insert(next.begin() + static_cast<std::ptrdiff_t>(caret_), k);
         return !opt.recognizer.match(next).empty();
@@ -555,6 +599,10 @@ Output Session::key(int code, int mods) {
     if (printable(code) && !spells(code) && !cands_.empty()) {
         const size_t i = opt.select_keys.find(c);
         if (i != std::string::npos && !recognized(c)) return choose(i);
+    }
+    if (mode_ == Mode::Spell && coded(raw_)) {
+        if (spells(code)) return type_code(c);
+        if (code == '\'' || (opt.aux_key && c == opt.aux_key)) return punct(c);
     }
     if (spells(code) || (code >= 'A' && code <= 'Z') || code == '\'' || (opt.aux_key && c == opt.aux_key && caret_ > start())) {
         insert(c);

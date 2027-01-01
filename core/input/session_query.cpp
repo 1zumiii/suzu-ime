@@ -155,6 +155,37 @@ std::vector<Candidate> Session::lookup(const std::string & code, uint32_t from, 
     return std::move(q.cands);
 }
 
+std::vector<Candidate> Session::coded_words(const std::string & code) const {
+    std::vector<Candidate> out;
+    const uint32_t end = static_cast<uint32_t>(code.size());
+    const std::string own = code.substr(start());
+    const auto add = [&](std::string text, std::string comment, bool exact) {
+        Candidate c{std::move(text), end, {}, {}, exact ? Candidate::Kind::Table : Candidate::Kind::TableMore, 0, 0, std::move(comment)};
+        c.exact = exact;
+        out.push_back(std::move(c));
+    };
+    if (core_.opt_.extras)                       // 自定义短语排在最前。英文、符号与编码相冲，不用
+        for (auto & e : core_.opt_.extras(own, {}))
+            if (e.place == Extra::Place::Front && e.cand.word.code.empty()) add(std::move(e.cand.text), std::move(e.cand.comment), true);
+    const size_t phrases = out.size();
+    for (auto & h : core_.table_->lookup(own)) {
+        if (std::any_of(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(phrases), [&](const Candidate & c) { return c.text == h.text; })) continue;
+        add(std::move(h.text), std::move(h.rest), h.rest.empty());
+    }
+    return out;
+}
+
+bool Session::reads_pinyin(const std::string & code) const {
+    const SyllableGraph g = core_.spelling_->parse(code, 0, core_.habits_.costs());
+    const uint32_t end = static_cast<uint32_t>(code.size());
+    std::vector<char> at(g.out.size() + 1, 0);
+    if (g.reach != end || g.out.empty()) return false;
+    at[g.start] = 1;
+    for (uint32_t p = g.start; p < end; p++)
+        for (const auto & e : g.out[p]) if (at[p] && !e.syllables.empty() && (e.match <= Match::Fuzzy || e.end == end)) at[e.end] = 1;
+    return at[end];
+}
+
 void Session::place(std::vector<Candidate> & cands, std::vector<Extra> extras) const {
     using Kind = Candidate::Kind;
     // 恰好也是一个英文词的编码，拼成整句的几乎都是凑字（asia → 阿斯啊）；没打完的词则让位给还算通顺的整句（的粉丝）

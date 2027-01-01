@@ -1,0 +1,29 @@
+// 码表方案的读取。方案是 Rime 格式的两个文件，放在用户目录或共享目录的 tables 里：
+//   <标识>.schema.yaml  规则（speller、translator、反查的引导键）
+//   <词典>.dict.yaml    码表，列的次序由 columns 指定
+// 放进去就能选用，不必改代码。用户目录的同名文件优先。
+#pragma once
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "config/loader.h"
+#include "input/code_table.h"
+
+namespace suzu::session {
+
+inline constexpr char kCodeScheme[] = "suzu_table/scheme";       // 设置：用哪个方案，空为拼音
+inline constexpr char kCodeMixed[] = "suzu_table/mixed_pinyin";  // 设置：不按引导键也能直接打拼音
+
+std::vector<std::pair<std::string, std::string>> list_code_schemes(const std::string & user_dir, const std::string & shared_dir);   // 标识与名称，按标识排序
+
+struct CodeScheme {
+    std::string id, name;
+    std::shared_ptr<const input::CodeTable> table;
+};
+// 读不了时 table 为空，err 说明原因。seen 收到找过的文件
+CodeScheme load_code_scheme(const std::string & id, const std::string & user_dir, const std::string & shared_dir, const std::string & cache_dir,
+                            std::vector<config::Source> * seen, std::string * err);
+
+}  // namespace suzu::session

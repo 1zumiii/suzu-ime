@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "input/code_table.h"
 #include "input/commit_ledger.h"
 #include "input/lattice.h"
 #include "input/punct.h"
@@ -160,6 +161,9 @@ public:
     bool phrase_shown(const WordKey & key, const UserWords::Record & r) const;   // 没被删掉的
     SpellingHabits & habits() { return habits_; }
     void set_scorer(std::shared_ptr<PathScorer> s) { scorer_ = std::move(s); }   // 下一次查询起生效
+    // 换成码表方案；空为拼音。mixed：不按引导键，编码也能当拼音读
+    void set_table(std::shared_ptr<const CodeTable> t, bool mixed = false) { table_ = std::move(t); mixed_ = mixed; }
+    const CodeTable * table() const { return table_.get(); }
     const WordIndex & lexicon() const { return *lex_; }
     const Options & options() const { return opt_; }
     // 换识别规则与辅码键（设置里开关了输入工具），下一次按键起生效
@@ -197,6 +201,8 @@ private:
     std::shared_ptr<const WordIndex> lex_;
     std::shared_ptr<const Spelling> spelling_;
     std::shared_ptr<PathScorer> scorer_;
+    std::shared_ptr<const CodeTable> table_;
+    bool mixed_ = false;
     std::string extra_keys_;
     Options opt_;
     UserWords words_, phrases_;
@@ -244,6 +250,8 @@ public:
     bool composing() const { return !raw_.empty(); }
     bool spelling() const { return !raw_.empty() && mode_ == Mode::Spell; }   // 正在拼写，不是在选标点
     bool at_end() const { return caret_ == raw_.size(); }
+    bool by_table() const { return by_table_; }   // 眼前的候选由码表给出：次序固定，不重排
+    bool borrowing() const { return pinyin_; }    // 用着码表方案，这一段打的是拼音
     std::string preview() const;          // 现在按空格再按回车会上屏的文字
     size_t highlighted_index() const { return hl_; }
     std::vector<uint32_t> cuts_of(const Candidate & c) const;     // 各音节的终点；没有读音时为空
@@ -323,6 +331,12 @@ private:
     bool active(const KeyBinding & b) const;  // 现在满不满足它的条件
     KeyPolicy policy() const;
     void insert(char c);
+    // 下面几个只用于码表方案
+    bool coded(const std::string & code) const { return core_.table_ && !pinyin_ && core_.table_->covers(code); }   // 这段编码归码表查
+    bool reads_pinyin(const std::string & code) const;   // 混输时：编码能读成打全的拼音，末尾可以没打完
+    std::vector<Candidate> coded_words(const std::string & code) const;   // 从 start() 起
+    std::string spell_keys() const;           // 小写字母之外，此刻还有哪些键是编码
+    Output type_code(char c);
     void move(uint32_t caret);
     bool reopen();                        // 撤销最后一次选词；没选过词时返回 false
     std::vector<uint32_t> cuts() const;   // 高亮候选的音节终点；没有读音时取代价最小的切法
@@ -345,6 +359,7 @@ private:
     bool after_digit_ = false, learning_ = true;
     bool caps_ = false;                   // 英文是开大写时进的，关大写就回中文
     std::map<char, bool> second_;         // 成对标点下一次打后一半
+    bool pinyin_ = false, by_table_ = false;
     bool paged_ = false;                  // 这批候选翻过页
     bool just_picked_ = false;            // 上一个操作是选词：退格先撤销它
     CommitLedger ledger_;
