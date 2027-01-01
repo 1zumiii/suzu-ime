@@ -35,4 +35,5 @@
 
 | 方案 | 来源 | 许可 |
 |---|---|---|
-| 五笔 86 | [rime-wubi](https://github.com/rime/rime-wubi) | LGPL-3.0 |
+| 五笔 86 | 极点五笔 [rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)，改动见文件开头 | MIT |
+| 五笔 86 的补字（`wubi86_rare.dict.yaml`） | [rime-wubi](https://github.com/rime/rime-wubi) | LGPL-3.0 |

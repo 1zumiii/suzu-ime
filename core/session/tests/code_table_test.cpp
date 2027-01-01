@@ -55,6 +55,15 @@ void wubi() {
     CHECK(sent(f, "q,") == "我，");                                       // 标点把首选顶上去
     CHECK(sent(f, "rq_") == c.table->lookup("rq")[0].text);               // rq 是编码，不触发日期
 
+    const auto row = [&](const char * code, const char * text) {
+        const auto h = c.table->lookup(code);
+        for (size_t i = 0; i < h.size(); i++) if (h[i].text == text) return static_cast<int>(i);
+        return -1;
+    };
+    CHECK(row("tmwy", "微信") == 0 && row("fxdc", "二维码") >= 0);
+    CHECK(!c.table->hint("䶮").empty() && !c.table->hint("㸆").empty());   // 极点没有的规范汉字，从补字文件来
+    CHECK(row("sdhh", "顶上") == 0 && row("sdhh", "SD卡") > 0);
+
     // 四码唯一：不用空格
     auto u = f.make();
     std::string only;

@@ -31,7 +31,7 @@ Android 端的语音识别使用 [TinyASR](https://github.com/dkaraush/tinyasr)�
 - 内置输入方案、英文词库与 Emoji 词表来自雾凇拼音 [rime-ice](https://github.com/iDvel/rime-ice)（GPL-3.0），经改动后随安装包分发。
 - `core/addons/` 的方案工具主要移植自雾凇拼音的 Lua 脚本（GPL-3.0），文件开头注明了出处。
 - 部件拆字的方案、词典与辅码过滤来自 [rime-radical-pinyin](https://github.com/mirtlecn/rime-radical-pinyin)（GPL-3.0）。
-- `shared/tables/` 的五笔 86 码表来自 [rime-wubi](https://github.com/rime/rime-wubi)（LGPL-3.0），未作修改。
+- `shared/tables/` 的五笔 86 码表来自极点五笔 [rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)（MIT），去掉了表情、英文词等条目；其中缺的规范汉字取自 [rime-wubi](https://github.com/rime/rime-wubi)（LGPL-3.0），单独放在 `wubi86_rare.dict.yaml`。
 - `shared/opencc/` 的简繁转换词表来自 [OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）。
 
 ## 词库与语法模型
