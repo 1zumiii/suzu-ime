@@ -293,6 +293,8 @@ struct SyncView: View {
                                 .pickerStyle(.radioGroup)
                                 .horizontalRadioGroupLayout()
                                 .labelsHidden()
+                                // 单选项也按行内容样式排，不还原就会被拉满整行，圆点落到文字右边
+                                .labeledContentStyle(.automatic)
                                 .disabled(store.pairing)
                                 Button(store.pairing ? String(localized: "正在连接…") : String(localized: "配对")) {
                                     store.pair(n, asHost: nearbyAsHost[n.id] ?? true)
