@@ -157,7 +157,7 @@ std::string HueOf(const std::string& hex, double gain) {
 
 struct NumberSpec { const char* key; double lo, hi, fallback; };
 constexpr NumberSpec kEnvironment[] = {{"turn", -360, 360, 0}, {"size", 0.2, 3, 1}, {"soft", 0, 1, 0}};
-constexpr NumberSpec kGlass[] = {{"thickness", 1, 40, 6}, {"bend", 0, 1, 1}, {"shine", 0, 4, 1}, {"soft", 0, 1, 0.07}, {"tint", 0, 1, 0}};
+constexpr NumberSpec kGlass[] = {{"thickness", 1, 40, 6}, {"bend", 0, 1, 1}, {"dispersion", 0, 1, 0}, {"shine", 0, 4, 1}, {"soft", 0, 1, 0.07}, {"tint", 0, 1, 0}};
 
 template <size_t N>
 const NumberSpec* FindSpec(const NumberSpec (&all)[N], std::string_view key) {
@@ -196,7 +196,9 @@ bool SetGlassNumber(Value& slot, std::string_view key, double value) {
   Value* g = FindObject(slot, "glass");
   const NumberSpec* s = FindSpec(kGlass, key);
   if (g == nullptr || s == nullptr || !std::isfinite(value)) return false;
-  Set(*g, key, Number(RoundHundredths(std::clamp(value, s->lo, s->hi))));
+  const double v = RoundHundredths(std::clamp(value, s->lo, s->hi));
+  if (key == "dispersion" && v <= 0.0) Remove(*g, key);  // 没有色散时，旧版也能打开
+  else Set(*g, key, Number(v));
   return true;
 }
 

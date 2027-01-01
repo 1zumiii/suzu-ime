@@ -275,8 +275,8 @@ class ThemeReader {
     Rgba c{255, 255, 255, 255};
     SceneGlass& g = slot.glass;
     g.thickness = 6.0f;
-    if (!Keys(*v, at, {"thickness", "bend", "shine", "soft", "tint", "color"}) || !Num(*v, at, "thickness", 1, 40, g.thickness) || !Num(*v, at, "bend", 0, 1, g.bend) ||
-        !Num(*v, at, "shine", 0, 4, g.shine) || !Num(*v, at, "soft", 0, 1, g.soft) || !Num(*v, at, "tint", 0, 1, g.tint) || !Color(*v, at, "color", c)) return false;
+    if (!Keys(*v, at, {"thickness", "bend", "dispersion", "shine", "soft", "tint", "color"}) || !Num(*v, at, "thickness", 1, 40, g.thickness) || !Num(*v, at, "bend", 0, 1, g.bend) ||
+        !Num(*v, at, "dispersion", 0, 1, g.dispersion) || !Num(*v, at, "shine", 0, 4, g.shine) || !Num(*v, at, "soft", 0, 1, g.soft) || !Num(*v, at, "tint", 0, 1, g.tint) || !Color(*v, at, "color", c)) return false;
     g.color = ToLinear(c);
     return true;
   }

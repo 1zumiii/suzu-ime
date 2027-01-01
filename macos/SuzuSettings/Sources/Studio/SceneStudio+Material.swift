@@ -48,7 +48,7 @@ extension SceneStudio {
     enum MaterialField: CaseIterable {
         case smooth, thickness, grain, metal, reflect, glow, opacity, elevation, lift
         case outlineWidth, outlineOpacity, outlineBloom, outlineAngle, outlineSpeed, gradientAngle, dotSpacing, dotRadius, lineWidth, dotStrength
-        case glassThickness, glassBend, glassShine, glassSoft, glassTint
+        case glassThickness, glassBend, glassDispersion, glassShine, glassSoft, glassTint
     }
 
     func value(_ f: MaterialField) -> Double {
@@ -77,6 +77,7 @@ extension SceneStudio {
         case .dotStrength: return (d.dotsNumber(s, "strength") * 100).rounded()
         case .glassThickness: return d.glassNumber(s, "thickness")
         case .glassBend: return (d.glassNumber(s, "bend") * 100).rounded()
+        case .glassDispersion: return (d.glassNumber(s, "dispersion") * 100).rounded()
         case .glassShine: return (d.glassNumber(s, "shine") * 100).rounded()
         case .glassSoft: return (d.glassNumber(s, "soft") * 100).rounded()
         case .glassTint: return (d.glassNumber(s, "tint") * 100).rounded()
@@ -117,6 +118,7 @@ extension SceneStudio {
         case .dotStrength: edit { $0.setDots(s, "strength", ratio) }
         case .glassThickness: glass("thickness", v)
         case .glassBend: glass("bend", ratio)
+        case .glassDispersion: glass("dispersion", ratio)
         case .glassShine: glass("shine", ratio)
         case .glassSoft: glass("soft", ratio)
         case .glassTint: setGlassTint(ratio)

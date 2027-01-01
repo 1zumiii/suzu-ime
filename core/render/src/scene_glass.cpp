@@ -10,9 +10,10 @@ namespace suzu::render {
 namespace {
 
 constexpr float kIndex = 1.5f;  // 玻璃的折射率
+constexpr float kSplit = 0.3f;  // dispersion 为 1 时红蓝的折射率各偏多少。真玻璃只有百分之一，在候选框这么小的边缘上看不出来
 
 bool Same(const SceneGlass& a, const SceneGlass& b) noexcept {
-  return a.thickness == b.thickness && a.bend == b.bend && a.shine == b.shine && a.soft == b.soft && a.tint == b.tint && render::Same(a.color, b.color);
+  return a.thickness == b.thickness && a.bend == b.bend && a.dispersion == b.dispersion && a.shine == b.shine && a.soft == b.soft && a.tint == b.tint && render::Same(a.color, b.color);
 }
 uint8_t Mix8(const uint8_t* p, size_t stride, size_t c, float u, float v) noexcept {
   const float a = p[c] + (p[c + 4] - p[c]) * u, b = p[c + stride] + (p[c + stride + 4] - p[c + stride]) * u;
@@ -44,8 +45,13 @@ void SceneRenderer::ShapeGlass(const Scene& s, const SceneElement& e, GlassShell
       // out：从平顶往边缘走了多远，也就是法线倾角的正弦
       const F4 out = Clamp(F4(1.0f) + d / deep, 0.0f, 0.985f), up = Sqrt(F4(1.0f) - out * out);
       // 竖直看下去的光线进玻璃后折向里侧，走过这一处的厚度时偏开多少
-      const F4 in = out / kIndex, in_up = Sqrt(F4(1.0f) - in * in);
-      const F4 shift = up * deep * (out * in_up - up * in) / Max(up * in_up + out * in, 0.05f) * g.bend;
+      const auto shifted = [&](float index) {
+        const F4 in = out / index, in_up = Sqrt(F4(1.0f) - in * in);
+        return up * deep * (out * in_up - up * in) / Max(up * in_up + out * in, 0.05f) * g.bend;
+      };
+      const F4 shift = shifted(kIndex);
+      float vs[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+      if (g.dispersion > 0.0f) ((shifted(kIndex + kSplit * g.dispersion) - shifted(kIndex - kSplit * g.dispersion)) * 0.5f / Max(shift, 1e-3f)).Store(vs);
       F4 nv = 1.0f;
       const Surroundings::Light at = around.At(px, py, gx * out, gy * out, up, soft, soft, nv);
       const F4 edge = F4(1.0f) - Min(nv, 1.0f), e2 = edge * edge, k = (F4(kGlaze) + F4(1.0f - kGlaze) * e2 * e2 * edge) * g.shine;
@@ -60,7 +66,7 @@ void SceneRenderer::ShapeGlass(const Scene& s, const SceneElement& e, GlassShell
       for (int i = 0; i < 4; ++i) {
         if (vc[i] <= 0.0f || x + i >= s.width) continue;
         shell.at[static_cast<size_t>(y - box.y0) * w + static_cast<size_t>(x - box.x0 + i)] =
-            GlassShell::Pixel{vx[i], vy[i], vc[i], vp[i], LinearColor{vr[i] * vk[i] * vc[i], vg[i] * vk[i] * vc[i], vb[i] * vk[i] * vc[i]}};
+            GlassShell::Pixel{vx[i], vy[i], vc[i], vp[i], vs[i], LinearColor{vr[i] * vk[i] * vc[i], vg[i] * vk[i] * vc[i], vb[i] * vk[i] * vc[i]}};
       }
     }
   }
@@ -99,13 +105,16 @@ void SceneRenderer::DrawGlass(const Scene& s, std::vector<uint8_t>& out) {
         const GlassShell::Pixel& p = g.at[y * w + x];
         if (p.cover <= 0.0f) continue;
         uint8_t* o = &out[((static_cast<size_t>(b.y0) + y) * s.width + b.x0 + x) * 4];
-        const float sx = std::clamp(static_cast<float>(x) - p.dx, 0.0f, static_cast<float>(w - 1)), sy = std::clamp(static_cast<float>(y) - p.dy, 0.0f, static_cast<float>(h - 1));
-        const size_t ix = static_cast<size_t>(sx), iy = static_cast<size_t>(sy);
-        const uint8_t* from = &under_glass_[iy * row + ix * 4];
+        const auto sample = [&](size_t c, float k) {
+          const float sx = std::clamp(static_cast<float>(x) - p.dx * k, 0.0f, static_cast<float>(w - 1)), sy = std::clamp(static_cast<float>(y) - p.dy * k, 0.0f, static_cast<float>(h - 1));
+          const size_t ix = static_cast<size_t>(sx), iy = static_cast<size_t>(sy);
+          return Mix8(&under_glass_[iy * row + ix * 4], row, c, sx - static_cast<float>(ix), sy - static_cast<float>(iy));
+        };
+        const float bend[4] = {1.0f + p.split, 1.0f, 1.0f - p.split, 1.0f};
         const float light[3] = {p.light.b, p.light.g, p.light.r};
         float most = 0.0f;
         for (size_t i = 0; i < 4; ++i) {
-          const float seen = o[i] + (Mix8(from, row, i, sx - static_cast<float>(ix), sy - static_cast<float>(iy)) - o[i]) * p.cover;
+          const float seen = o[i] + (sample(i, bend[i]) - o[i]) * p.cover;
           if (i == 3) {
             o[3] = static_cast<uint8_t>(std::max(seen, most));
             break;

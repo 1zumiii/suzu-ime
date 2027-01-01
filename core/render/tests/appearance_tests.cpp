@@ -465,6 +465,9 @@ void TestSurroundingsEdits() {
   const Value* glass = FindObject(FindObject(FindObject(&d.view, "slots"), "selected"), "glass");
   CHECK(NumberOf(glass, "bend", 1) == 0 && NumberOf(glass, "thickness", 0) == 40 && NumberOf(glass, "soft", 0) == 0.07 && StringOf(glass, "color") == "#AABBCC");
   CHECK(!d.Do(R"({"op":"slot.glass","slot":"selected","key":"cube","value":1})"));
+  // 色散要新版，调回 0 就不要了
+  CHECK(d.Do(R"({"op":"slot.glass","slot":"selected","key":"dispersion","value":0.4})") && d.Loads() && needs() == "4.1.1");
+  CHECK(d.Do(R"({"op":"slot.glass","slot":"selected","key":"dispersion","value":0})") && !Has(d.text, "dispersion") && needs() == "3.4.0");
   CHECK(d.Do(R"({"op":"effect","slot":"selected","name":"glass","on":false})") && d.text == plain);
 }
 

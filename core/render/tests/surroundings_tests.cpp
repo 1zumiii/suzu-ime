@@ -161,6 +161,21 @@ void TestGlass() {
   SceneRenderer other;
   other.SetInk(ink);
   CHECK(other.Render(s, again) && again == px);
+  // 色散：白线两侧红蓝错开，绿色和中间的平面不变；不折弯时没有色散
+  s.elements[1].glass.shine = 0.0f;
+  CHECK(r.Render(s, px));
+  s.elements[1].glass.dispersion = 1.0f;
+  CHECK(r.Render(s, again));
+  int apart = 0;
+  for (int y = 26; y < 40; ++y) {
+    CHECK(At(s, again, 120, y, 1) == At(s, px, 120, y, 1) && At(s, again, 120, y, 3) == At(s, px, 120, y, 3));
+    apart = std::max(apart, std::abs(At(s, again, 120, y, 0) - At(s, again, 120, y, 2)));
+  }
+  CHECK(apart > 40 && At(s, again, 120, 50, 0) == At(s, px, 120, 50, 0));
+  s.elements[1].glass.bend = 0.0f;
+  CHECK(r.Render(s, again));
+  s.elements[1].glass.dispersion = 0.0f;
+  CHECK(r.Render(s, px) && again == px);
 }
 
 constexpr const char* kSlots = R"("version":1,"name":"t","materials":{"a":{"base":"#808080"}},"slots":{"panel":{"material":"a"},"selected":{"material":"a")";
@@ -177,6 +192,7 @@ void TestThemeKeys() {
   CHECK(!load(R"(}},"environment":{"cube":"x.hdr"})") && err.find("cube") != std::string::npos);
   CHECK(!load(R"(}},"contact":2)") && err.find("contact") != std::string::npos);
   CHECK(load(R"(,"glass":{"thickness":9}}})") && t.selected.glass.thickness == 9.0f && t.transitions.select.TakesText());
+  CHECK(load(R"(,"glass":{"dispersion":0.5}}})") && t.selected.glass.dispersion == 0.5f && !load(R"(,"glass":{"dispersion":2}}})"));
   CHECK(!load(R"(,"glass":{"ior":2}}})") && err.find("ior") != std::string::npos);
 
   SceneAdjust a{};

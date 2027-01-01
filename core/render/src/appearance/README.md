@@ -85,7 +85,7 @@
 | `main_light` | `name`。已经有灯时不动 |
 | `effect` | `slot`、`name`（`glow`、`gradient`、`texture`、`reflect`、`outline`、`shadow`、`scanlines`、`noise`、`sweep`，实体边框以外还有 `glass`，选中项还有 `lift`）、`on`。加上或移除一种效果。改强度的操作带 `keep` 时，调到 0 也保留 |
 | `slot.enable`、`slot.number`、`slot.chamfer`、`slot.pager`、`slot.side` | `slot`、`on`；`key`、`value`；`on`；`on`（仅 `base`，右边框把箭头包进去）；`index`（上、右、下、左）、`value`（仅 `base`） |
-| `slot.glass`、`slot.glass_color` | 罩在文字前面的玻璃：`slot`、`key`（`thickness`、`bend`、`shine`、`soft`、`tint`）、`value`；`slot`、`color`。先用 `effect` 加上 |
+| `slot.glass`、`slot.glass_color` | 罩在文字前面的玻璃：`slot`、`key`（`thickness`、`bend`、`dispersion`、`shine`、`soft`、`tint`）、`value`；`slot`、`color`。先用 `effect` 加上 |
 | `slot.fill` | `slot`（只能是 `base`）、`on`。边框填满候选卡片之间的缝 |
 | `slot.corner` | `slot`（只能是 `base`）、`value`。边框外沿的圆角或切角，负数为自动 |
 | `slot.align`、`outline.align` | `slot`、`value`（`inside`、`center`、`outside`）。描边方式，前者用于实体边框 |

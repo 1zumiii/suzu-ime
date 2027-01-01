@@ -98,6 +98,7 @@ extension AppearanceForm {
             case "glass":
             materialRow(String(localized: "厚度"), .glassThickness, 1...40, step: 0.5, unit: "pt")
             materialRow(String(localized: "折射强度"), .glassBend, 0...100, unit: "%")
+            if studio.value(.glassBend) > 0 { materialRow(String(localized: "色散强度"), .glassDispersion, 0...100, unit: "%") }
             materialRow(String(localized: "反射强度"), .glassShine, 0...400, step: 5, unit: "%")
             materialRow(String(localized: "柔和度"), .glassSoft, 0...100, unit: "%")
             materialRow(String(localized: "染色强度"), .glassTint, 0...100, unit: "%")

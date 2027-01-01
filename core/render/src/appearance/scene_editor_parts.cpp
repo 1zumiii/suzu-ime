@@ -105,8 +105,12 @@ bool NeedsLightProps(const Value& root) {
 }
 
 bool NeedsRefraction(const Value& root) {
-  const Value* models = root.Find("models");
-  return models != nullptr && std::any_of(models->array.begin(), models->array.end(), [](const Value& m) { return m.Find("refract") != nullptr; });
+  const Value *models = root.Find("models"), *slots = FindObject(&root, "slots");
+  if (models != nullptr && std::any_of(models->array.begin(), models->array.end(), [](const Value& m) { return m.Find("refract") != nullptr; })) return true;
+  return slots != nullptr && std::any_of(slots->object.begin(), slots->object.end(), [](const auto& s) {
+    const Value* glass = FindObject(&s.second, "glass");
+    return glass != nullptr && glass->Find("dispersion") != nullptr;
+  });
 }
 
 bool NeedsPartProps(const Value& root) {

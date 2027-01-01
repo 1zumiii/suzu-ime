@@ -98,6 +98,7 @@ struct SceneShadow {
 struct SceneGlass {
   float thickness = 0.0f;  // 边缘鼓起的宽度，也是中间的厚度；0 为没有
   float bend = 1.0f;       // 边缘把底下的画面折弯多少，1 为按玻璃的折射率
+  float dispersion = 0.0f;  // [0, 1]：折弯时红绿蓝错开多少
   float shine = 1.0f;      // 表面映出的光的强弱
   float soft = 0.07f;      // [0, 1]：映出的光边界有多柔和
   float tint = 0.0f;       // [0, 1]：染上 color 多少，边缘更重
@@ -411,6 +412,7 @@ class SceneRenderer {
   struct GlassShell {
     struct Pixel {
       float dx = 0.0f, dy = 0.0f, cover = 0.0f, tint = 0.0f;
+      float split = 0.0f;  // 红比绿少偏、蓝比绿多偏的比例
       LinearColor light{};
     };
     // 算它时的外形、玻璃、环境和画布，都没变就接着用
