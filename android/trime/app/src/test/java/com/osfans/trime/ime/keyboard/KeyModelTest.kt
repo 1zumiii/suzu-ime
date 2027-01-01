@@ -23,12 +23,12 @@ class KeyModelTest : BehaviorSpec({
         Then("标签只看 ascii_mode") {
             comma.displayLabel(chinese) shouldBe "，"
             comma.displayLabel(english) shouldBe ","
-            space.displayLabel(chinese) shouldBe "拼音"
-            space.displayLabel(english) shouldBe "English"
+            space.displayLabel(chinese) shouldBe "空格"
+            space.displayLabel(english) shouldBe "空格"
         }
         Then("Shift 只影响单字符标签") {
             letter.displayLabel(chinese.copy(shifted = true)) shouldBe "Q"
-            space.displayLabel(chinese.copy(shifted = true)) shouldBe "拼音"
+            space.displayLabel(chinese.copy(shifted = true)) shouldBe "空格"
         }
         Then("输入中 Shift 变成分词符") {
             val composing = chinese.copy(composing = true)

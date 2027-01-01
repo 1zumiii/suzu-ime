@@ -226,7 +226,7 @@ class InputSession(
 
     override fun onKey(command: KeyCommand) {
         lastKeyAt = clock.uptimeMillis()
-        if (command != KeyCommand.OpenVoice) {
+        if (command !is KeyCommand.Voice) {
             endPreview()   // 预览的文字留下，不被接着打的字换掉
             observer.onKey()
         }

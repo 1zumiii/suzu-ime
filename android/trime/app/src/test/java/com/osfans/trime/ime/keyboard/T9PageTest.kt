@@ -59,9 +59,9 @@ class T9PageTest : BehaviorSpec({
             find { it.command == KeyCommand.Char('2') }.cornerLabel(KeyState(asciiMode = true)) shouldBe ""
             find { it.composing == KeyCommand.T9Pick(1) }.long shouldBe KeyCommand.OpenClipboard
             val space = find { it.slideCursor }
-            space.displayLabel(chinese) shouldBe "ic@keyboard_space"
-            space.long shouldBe KeyCommand.ToggleAscii
-            space.displayLabel(KeyState(asciiMode = true)) shouldBe "English"
+            space.displayLabel(chinese) shouldBe "空格"
+            space.long shouldBe KeyCommand.HoldVoice
+            space.displayLabel(KeyState(asciiMode = true)) shouldBe "空格"
         }
         Then("输入中取消与回车使用图标，空闲时保留输入框动作") {
             val send = chinese.copy(enterLabel = "发送")

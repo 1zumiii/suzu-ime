@@ -67,6 +67,13 @@ open class GestureFrame(context: Context) : FrameLayout(context) {
 
     /** 长按连按开始时调用；返回的函数在每次连按前检查，返回 false 就停止连按 */
     var onRepeatStart: (() -> () -> Boolean)? = null
+
+    /** 这个键长按至少要按多久，比设置里的短才起作用 */
+    var minLongPressMs = 0
+
+    /** 到时间时问一次，返回 false 就不算长按，松手仍是点按 */
+    var longPressAllowed: () -> Boolean = { true }
+
     var isSlideCursor = false
     var isSlideDelete = false
 
@@ -229,8 +236,8 @@ open class GestureFrame(context: Context) : FrameLayout(context) {
 
     private fun startLongPressJob(currentTouchId: Int) {
         longPressJob = lifecycleScope.launch {
-            delay(longPressTimeout.toLong())
-            if (touchId != currentTouchId) return@launch
+            delay(maxOf(longPressTimeout, minLongPressMs).toLong())
+            if (touchId != currentTouchId || !longPressAllowed()) return@launch
             if (swipeTriggered || slideActivated) return@launch
             isLongPressed = true
 

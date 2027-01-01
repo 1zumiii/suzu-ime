@@ -256,7 +256,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService(), PanelHost {
                 InputFeedbackManager.textCommitSpeak(text)
                 OfflineAutoSync.onCommitted()
             },
-            onUnhandled = { command -> if (command == KeyCommand.OpenVoice) keyboardRenderer.inputView?.voiceBar?.toggle() },
+            onUnhandled = { command -> if (command is KeyCommand.Voice) keyboardRenderer.inputView?.voiceBar?.run(command) },
             observer = object : SessionObserver by SuzuFixBridge {
                 override fun onKey() = VoiceInput.cancel()
 

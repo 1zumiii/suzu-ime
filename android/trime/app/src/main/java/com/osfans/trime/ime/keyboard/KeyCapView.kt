@@ -13,6 +13,7 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
 import com.mikepenz.iconics.IconicsDrawable
 import com.mikepenz.iconics.utils.sizePx
 import com.osfans.trime.util.sp
@@ -26,6 +27,8 @@ class KeyCapView(
     private val host: KeyHost,
 ) : GestureFrame(context) {
     private var keyPressed = false
+    private var holdingVoice = false
+    private var heldAt = 0L
 
     override fun isPressed() = keyPressed
 
@@ -33,6 +36,7 @@ class KeyCapView(
     private val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private var icon: IconicsDrawable? = null
     private var iconName: String? = null
+    private var voiceIcon: IconicsDrawable? = null
     private val location = intArrayOf(0, 0)
     private val bounds = Rect()
     private val t9Label = T9Label()
@@ -48,6 +52,11 @@ class KeyCapView(
             if (spec.swipeDown != null) add(KeyBehavior.SWIPE_DOWN)
             if (spec.swipeLeft != null) add(KeyBehavior.SWIPE_LEFT)
             if (spec.swipeRight != null) add(KeyBehavior.SWIPE_RIGHT)
+        }
+        if (spec.long == KeyCommand.HoldVoice) {
+            minLongPressMs = VOICE_HOLD_MS
+            // 正在打拼音时按久了也是选词
+            longPressAllowed = { !host.state().composing }
         }
         // 长按退格：开始时候选区有拼音，这一次长按最多删光拼音，不接着删已经上屏的字
         if ((spec.command as? KeyCommand.Special)?.nav == Nav.Backspace) {
@@ -69,6 +78,7 @@ class KeyCapView(
             if (fromLongPress) {
                 // 连按循环每一下都以 CLICK 送来；松手时补发的 LONG_CLICK 不再执行，否则会多删一个字或多移一格
                 if (isRepeatable && behavior == KeyBehavior.CLICK) spec.activeCommand(host.state())?.let(host::run)
+                releaseVoice(brief = SystemClock.uptimeMillis() - heldAt < VOICE_BRIEF_MS)
             } else {
                 commandFor(behavior)?.let(host::run)
                 setKeyPressed(false)
@@ -87,13 +97,24 @@ class KeyCapView(
         }
         onLongClick = {
             spec.long?.let(host::run)
-            setKeyPressed(false)
+            // 按住说话时键帽一直是按下的样子，松手才弹起
+            holdingVoice = spec.long == KeyCommand.HoldVoice
+            heldAt = SystemClock.uptimeMillis()
+            if (!holdingVoice) setKeyPressed(false)
             host.dismissPreview(id)
         }
         onCancel = {
+            releaseVoice(brief = false)
             setKeyPressed(false)
             host.dismissPreview(id)
         }
+    }
+
+    private fun releaseVoice(brief: Boolean) {
+        if (!holdingVoice) return
+        holdingVoice = false
+        setKeyPressed(false)
+        host.run(KeyCommand.ReleaseVoice(brief))
     }
 
     private fun commandFor(behavior: KeyBehavior): KeyCommand? = when (behavior) {
@@ -138,6 +159,10 @@ class KeyCapView(
         }
         val label = spec.displayLabel(state)
         val corner = if (host.metrics.hideCorner) "" else spec.cornerLabel(state)
+        if (spec.long == KeyCommand.HoldVoice) {
+            drawVoiceLabel(canvas, label, look.text)
+            return
+        }
         if (spec.isT9 && label.isNotEmpty() && !label.isIconFont) {
             drawT9Text(canvas, label, corner, look)
             return
@@ -199,6 +224,28 @@ class KeyCapView(
         drawable.draw(canvas)
     }
 
+    /** 空格键：文字和右边的话筒合在一起居中，提示按住可以说话 */
+    private fun drawVoiceLabel(canvas: Canvas, label: String, color: Int) {
+        val textSize = sp(spec.textSp)
+        textPaint.color = color
+        textPaint.textSize = textSize
+        textPaint.typeface = host.metrics.keyTypeface
+        val textWidth = textPaint.measureText(label)
+        val iconSize = textSize.toInt()
+        val gap = dp(VOICE_ICON_GAP_DP)
+        val left = centerX - (textWidth + gap + iconSize) / 2
+        val centerY = (height - paddingTop - paddingBottom) / 2f + paddingTop
+        val metrics = textPaint.fontMetrics
+        canvas.drawText(label, left + textWidth / 2, centerY - (metrics.ascent + metrics.descent) / 2f, textPaint)
+        val drawable = voiceIcon
+            ?: IconicsDrawable(context, "ic@microphone".toIconName()).apply { sizePx = iconSize }.also { voiceIcon = it }
+        drawable.colorFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+        val x = (left + textWidth + gap).toInt()
+        val y = (centerY - iconSize / 2f).toInt()
+        drawable.setBounds(x, y, x + iconSize, y + iconSize)
+        drawable.draw(canvas)
+    }
+
     private fun drawCorner(canvas: Canvas, text: String, color: Int, isTop: Boolean) {
         cornerPaint.color = color
         cornerPaint.textSize = sp(spec.cornerSp.takeIf { it > 0f } ?: host.metrics.cornerSp)
@@ -206,5 +253,15 @@ class KeyCapView(
         val metrics = cornerPaint.fontMetrics
         val y = if (isTop) paddingTop - metrics.top else height - paddingBottom - metrics.bottom
         canvas.drawText(text, centerX, y, cornerPaint)
+    }
+
+    private companion object {
+        /** 空格按得最多，长按听写要比别的键按得久 */
+        const val VOICE_HOLD_MS = 500
+
+        /** 开始听之后这么快就松手，当作误触 */
+        const val VOICE_BRIEF_MS = 300L
+
+        const val VOICE_ICON_GAP_DP = 4f
     }
 }

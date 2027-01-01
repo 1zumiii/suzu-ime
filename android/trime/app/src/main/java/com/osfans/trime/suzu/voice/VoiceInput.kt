@@ -79,6 +79,9 @@ object VoiceInput {
     val levels = _levels.asSharedFlow()
 
     private var session = 0
+
+    /** 已经说完、结果还没出全的几段里最早的一段，没有时为 0 */
+    private var previous = 0
     private var sink: Sink? = null
     private var recorder: Recorder? = null
     private var link: Link? = null
@@ -87,16 +90,24 @@ object VoiceInput {
         get() = ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     fun start(sink: Sink) {
-        if (_state.value == State.Listening || _state.value == State.Finishing || !hasPermission) return
+        if (_state.value == State.Listening || !hasPermission) return
         main.removeCallbacks(release)
+        if (_state.value == State.Finishing) {
+            main.removeCallbacks(giveUp)
+            if (recorder != null) {
+                // 刚松手还没停录：接着录就行
+                main.removeCallbacks(finish)
+                _state.value = State.Listening
+                return
+            }
+            // 上一段还在识别：新的录音排在它后面，两段的文字依次出来
+            if (previous == 0) previous = session
+        }
         val link = link ?: connect() ?: return fail("语音服务没能启动")
         this.sink = sink
         session++
         val recorder = Recorder(session, link)
-        if (!recorder.start()) {
-            scheduleRelease()
-            return fail("麦克风打不开，可能正被别的应用占用")
-        }
+        if (!recorder.start()) return fail("麦克风打不开，可能正被别的应用占用")
         this.recorder = recorder
         _state.value = State.Listening
     }
@@ -155,16 +166,26 @@ object VoiceInput {
         main.removeCallbacks(finish)
         main.removeCallbacks(giveUp)
         sink = null
+        previous = 0
         _state.value = state
         scheduleRelease()
     }
 
     private fun fail(message: String) {
-        _state.value = State.Failed(message)
+        sink?.end()
+        end(State.Failed(message))
     }
 
     private fun receive(msg: Message) {
-        if (msg.arg1 != session) return
+        val earlier = previous != 0 && msg.arg1 in previous until session
+        if (msg.arg1 != session && !earlier) return
+        if (earlier && (msg.what == VoiceService.DONE || msg.what == VoiceService.QUIET)) {
+            if (msg.what == VoiceService.QUIET) return
+            // 还留在预览里的文字先定下来，别被下一段的换掉
+            sink?.end()
+            if (msg.arg1 == session - 1) previous = 0
+            return
+        }
         when (msg.what) {
             VoiceService.TEXT -> msg.data.getString(VoiceService.KEY_TEXT)?.let { sink?.sentence(it) }
             VoiceService.PARTIAL -> msg.data.getString(VoiceService.KEY_TEXT)?.let { sink?.partial(it) }

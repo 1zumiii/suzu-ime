@@ -17,6 +17,8 @@ import android.widget.TextView
 import com.osfans.trime.R
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.ime.bar.ui.ToolButton
+import com.osfans.trime.ime.keyboard.KeyCommand
+import com.osfans.trime.ime.keyboard.Nav
 import com.osfans.trime.suzu.kbd.EditorSpec
 import com.osfans.trime.suzu.kbd.KeyboardActions
 import com.osfans.trime.suzu.kbd.android.from
@@ -46,6 +48,7 @@ class VoiceBar(
 
     private var job: Job? = null
     private var started = false
+    private var openedByHold = false
 
     private val label = TextView(context).apply {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
@@ -77,9 +80,35 @@ class VoiceBar(
         override fun end() = actions().endPreview()
     }
 
-    /** 话筒键：没在听就开始，正在听就结束 */
-    fun toggle() {
-        if (isOpen) return onTap()
+    fun run(command: KeyCommand.Voice) {
+        when (command) {
+            KeyCommand.OpenVoice -> if (isOpen) onTap() else open()
+            KeyCommand.HoldVoice -> {
+                // 上一段还在识别时不算，免得误触把它的文字也丢掉
+                openedByHold = !isOpen && VoiceInput.state.value != VoiceInput.State.Finishing
+                VoiceModels.refresh()
+                val ready = VoiceModels.state.value == VoiceModels.State.Ready
+                when {
+                    // 权限等松手时再问，误触不弹窗
+                    ready && !VoiceInput.hasPermission -> Unit
+                    !isOpen -> open()
+                    ready -> listen()
+                }
+            }
+            is KeyCommand.ReleaseVoice -> when {
+                // 误触：录到的丢掉，当作普通的空格
+                command.brief && openedByHold -> {
+                    VoiceInput.cancel()
+                    close()
+                    actions().onKey(KeyCommand.Special(Nav.Space))
+                }
+                VoiceInput.state.value == VoiceInput.State.Listening -> VoiceInput.stop()
+                !isOpen && !VoiceInput.hasPermission -> open()
+            }
+        }
+    }
+
+    private fun open() {
         VoiceModels.refresh()
         val ready = VoiceModels.state.value == VoiceModels.State.Ready
         when {

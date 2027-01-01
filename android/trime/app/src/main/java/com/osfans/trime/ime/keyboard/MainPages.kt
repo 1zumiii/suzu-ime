@@ -53,7 +53,7 @@ internal object MainPages {
         Row(48.0f, listOfNotNull(
             key(ShowPage("number"), label = "?123", width = 15.0f, tone = Tone.Gn, long = ToggleKeyHints),
             key(Char(','), label = "，", width = 10.0f, tone = Tone.H4, long = Insert("<>", listOf(Nav.Left))),
-            key(Special(Nav.Space), label = "拼音", asciiLabel = "English", width = if (Pages.t9Enabled) 40.0f else 50.0f, tone = Tone.Kg, long = ToggleAscii, swipeUp = Chord("6", ctrl = true, shift = true), swipeLeft = Special(Nav.Left), swipeRight = Special(Nav.Right), textSp = 16.0f, preview = " ", slideCursor = true),
+            key(Special(Nav.Space), label = "空格", width = if (Pages.t9Enabled) 40.0f else 50.0f, tone = Tone.Kg, long = HoldVoice, swipeUp = Chord("6", ctrl = true, shift = true), swipeLeft = Special(Nav.Left), swipeRight = Special(Nav.Right), textSp = 16.0f, preview = " ", slideCursor = true),
             key(Char('.'), label = "。", width = 10.0f, tone = Tone.H4, long = OpenClipboard),
             if (Pages.t9Enabled) key(ShowPage(Pages.T9), label = "九键", width = 10.0f, tone = Tone.Gn, textSp = 14.0f) else null,
             key(Special(Nav.Return), label = EnterLabel, width = 15.0f, tone = Tone.Enter, swipeUp = Special(Nav.Escape), composing = Special(Nav.Return), long = OpenSettings, preview = "↩"),
@@ -100,7 +100,7 @@ internal object MainPages {
             key(ShowPage(Pages.HOME), label = "ABC", width = 15.0f, tone = Tone.Gn),
             key(Char(','), label = "，", width = 10.0f, tone = Tone.Gn, long = Char('<')),
             key(ShowPage(Pages.NUMPAD), label = "123", width = 15.0f, tone = Tone.Gn),
-            key(Special(Nav.Space), label = "拼音", asciiLabel = "English", width = 35.0f, tone = Tone.Kg, long = ToggleAscii, textSp = 16.0f, preview = " ", slideCursor = true),
+            key(Special(Nav.Space), label = "空格", width = 35.0f, tone = Tone.Kg, long = HoldVoice, textSp = 16.0f, preview = " ", slideCursor = true),
             key(Char('.'), label = "。", width = 10.0f, tone = Tone.Gn, long = Char('>')),
             key(Special(Nav.Return), label = EnterLabel, width = 15.0f, tone = Tone.Enter, preview = "↩"),
         )),
@@ -172,7 +172,7 @@ internal object MainPages {
         t9Row(
             key(OpenSymbols(SymbolGroup.Symbols), label = "符号", width = SIDE, tone = Tone.Gn, textSp = 14.0f),
             key(ShowPage(Pages.NUMPAD), label = "123", width = SIDE, tone = Tone.Gn, textSp = 14f, long = ToggleKeyHints),
-            key(Special(Nav.Space), label = "ic@keyboard_space", asciiLabel = "English", width = 100.0f - SIDE * 3, tone = Tone.Kg, long = ToggleAscii, swipeUp = Chord("6", ctrl = true, shift = true), swipeLeft = Special(Nav.Left), swipeRight = Special(Nav.Right), textSp = 24f, preview = " ", slideCursor = true),
+            key(Special(Nav.Space), label = "空格", width = 100.0f - SIDE * 3, tone = Tone.Kg, long = HoldVoice, swipeUp = Chord("6", ctrl = true, shift = true), swipeLeft = Special(Nav.Left), swipeRight = Special(Nav.Right), textSp = 16f, preview = " ", slideCursor = true),
             key(ShowPage(Pages.DEFAULT), label = "26键", width = SIDE, tone = Tone.Gn, textSp = 14.0f),
         ),
     ))

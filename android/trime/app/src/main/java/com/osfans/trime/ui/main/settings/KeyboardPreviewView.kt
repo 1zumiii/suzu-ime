@@ -105,7 +105,7 @@ open class KeyboardPreviewView(context: Context) : View(context) {
     /** 按键区四周留一点边，靠边的键不被卡片圆角切到 */
     protected open val insetDp = 6f
 
-    /** 非空时，把空格键的“拼音”替换成画板图标 + 此提示文案 */
+    /** 非空时，把空格键的文字替换成画板图标 + 此提示文案 */
     var spaceEntryLabel: String? = null
 
     private val icons = HashMap<String, IconicsDrawable>()

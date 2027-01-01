@@ -60,8 +60,17 @@ sealed interface KeyCommand {
 
     data object OpenEditor : KeyCommand
 
-    /** 开始听写（千言万语），正在听时结束 */
-    data object OpenVoice : KeyCommand
+    /** 听写（千言万语）的几个动作。听写时按别的键会结束听写，这几个不会 */
+    sealed interface Voice : KeyCommand
+
+    /** 开始听写，正在听时结束 */
+    data object OpenVoice : Voice
+
+    /** 按住说话，松开时由键帽补发 [ReleaseVoice] */
+    data object HoldVoice : Voice
+
+    /** [brief]：刚开始听就松手了，多半是误触 */
+    data class ReleaseVoice(val brief: Boolean) : Voice
 
     data object OpenMenu : KeyCommand
 
