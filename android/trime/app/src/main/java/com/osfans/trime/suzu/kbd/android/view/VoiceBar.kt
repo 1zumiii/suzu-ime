@@ -145,6 +145,12 @@ class VoiceBar(
         onChange()
     }
 
+    /** 有候选要显示，让出位置。听写时不让；下载在后台继续，再点话筒键能看到进度 */
+    fun giveWay() {
+        val state = VoiceInput.state.value
+        if (state != VoiceInput.State.Listening && state != VoiceInput.State.Finishing) close()
+    }
+
     private val closeLater = Runnable { close() }
 
     private fun listen() {

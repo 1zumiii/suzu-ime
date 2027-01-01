@@ -672,7 +672,7 @@ class SuzuInputView(
         isLastCandidatePage = isLastPage
         candidateAdapter.updateCandidates(protos, total)
         hasInputCandidates = protos.isNotEmpty()
-        if (!hasInputCandidates) updateUnrollVisibility(0)
+        if (hasInputCandidates) voiceBar.giveWay() else updateUnrollVisibility(0)
         if (hasInputCandidates && contentChanged) refreshUnrolledCandidates(candidatesChanged = true)
         updateBar()
     }
