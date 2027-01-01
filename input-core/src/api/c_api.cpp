@@ -317,7 +317,7 @@ extern "C" SuzuStatus suzu_formula_validate_json(const char * yaml_utf8, char **
     }
 }
 
-static SuzuStatus describe_settings(std::vector<std::pair<std::string, std::string>> code_schemes, char ** out_json) {
+static SuzuStatus describe_settings(std::vector<suzu::session::CodeSchemeInfo> code_schemes, char ** out_json) {
     namespace st = suzu::input::settings;
     st::DeviceAvailability av;
     av.code_schemes = std::move(code_schemes);

@@ -573,7 +573,7 @@ private struct SetupPinyinCard: View {
                 if let code = store.codeField {
                     Divider().padding(.leading, 46)
                     HStack(spacing: 0) {
-                        row(String(localized: "形码"), code.helpText, selected: mode == .code) { store.setInputMode(.code) }
+                        row(String(localized: "形码"), store.optionHelp(code), selected: mode == .code) { store.setInputMode(.code) }
                         if mode == .code { InputSchemePicker(store: store).padding(.trailing, 16) }
                     }
                 }

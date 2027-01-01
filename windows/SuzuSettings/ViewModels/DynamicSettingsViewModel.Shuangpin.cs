@@ -133,7 +133,7 @@ public sealed partial class DynamicSettingsViewModel
     /// </summary>
     private void UpdateSchemeCards(bool rebuild = true)
     {
-        if (ShuangpinField is { } card) card.HelpOverride = Mode == InputMode.Code ? CodeField!.Help : null;
+        if (ShuangpinField is { } card) card.HelpOverride = Mode == InputMode.Code ? CodeField!.CurrentHelp : null;
         bool changed = false;
         foreach (SettingFieldViewModel f in Fields)
         {

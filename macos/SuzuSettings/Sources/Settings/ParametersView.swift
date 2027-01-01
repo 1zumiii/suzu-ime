@@ -276,9 +276,7 @@ struct FieldRowView: View {
 
     /// 下拉框按当前选项显示说明，其他字段用字段说明
     private var currentHelp: String {
-        guard field.type == .choice, let helps = field.optionHelp else { return field.helpText }
-        let i = store.optionIndex(field)
-        return helps.indices.contains(i) ? helps[i] : field.helpText
+        field.type == .choice ? store.optionHelp(field) : field.helpText
     }
 
     @ViewBuilder

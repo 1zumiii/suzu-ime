@@ -147,9 +147,7 @@ struct ShuangpinRow: View {
     }
 
     private var help: String {
-        if store.inputMode == .code { return store.codeField?.helpText ?? "" }
-        guard let helps = field.optionHelp, helps.indices.contains(current.shuangpin) else { return field.helpText }
-        return helps[current.shuangpin]
+        store.optionHelp(store.inputMode == .code ? store.codeField ?? field : field)
     }
 
     /// 读正在用的方案里的 suzu_shuangpin/scheme 与 suzu_table/scheme（来自设置补丁；没有说明是全拼、不用形码）

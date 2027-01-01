@@ -212,6 +212,7 @@ Output Session::out(bool handled) const {
     v.last_page = cands_.size() <= begin + size;
     v.page_token = token(page);
     v.query_id = query_;
+    if (dead_code() && picked_.empty() && caret_ == raw_.size()) v.pinyin_key = core_.table_->rules().pinyin_key;
     return o;
 }
 
@@ -378,6 +379,12 @@ std::string Session::spell_keys() const {
 }
 
 // 码表方案下接着打一码：顶字、空码清除、唯一时自动上屏。规则与 Rime 的 speller 相同
+bool Session::dead_code() const {
+    if (!by_table_ || !cands_.empty()) return false;
+    const CodeRules & r = core_.table_->rules();
+    return r.clear == CodeRules::Clear::Next || (r.clear == CodeRules::Clear::Full && (!r.max_code || core_.table_->full(raw_)));
+}
+
 Output Session::type_code(char c) {
     const CodeTable & t = *core_.table_;
     const CodeRules & r = t.rules();
@@ -390,7 +397,7 @@ Output Session::type_code(char c) {
     const auto fixed = [&](const std::string & code) { return by_table_ && !cands_.empty() && !(core_.mixed_ && reads_pinyin(code)); };
     if (t.starts(c) || c == r.pinyin_key) {
         if (t.full(raw_) && fixed(raw_ + c)) return begin(c, pick(hl_));
-        if (by_table_ && cands_.empty() && (r.clear == CodeRules::Clear::Next || (r.clear == CodeRules::Clear::Full && (!r.max_code || t.full(raw_))))) { clear(); return begin(c, {}); }
+        if (dead_code()) { clear(); return begin(c, {}); }
     }
     // 没有限定码长也没有写明规则的方案：再打一键就没有候选时，先上屏前面的
     const bool split = r.auto_select && !r.max_code && !r.auto_pattern && t.starts(c) && fixed(raw_);

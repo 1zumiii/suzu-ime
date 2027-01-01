@@ -62,6 +62,7 @@ struct Snapshot {
     bool last_page = true;
     uint64_t page_token = 0;
     uint64_t query_id = 0;                // 异步结果带着它回来
+    char pinyin_key = 0;                  // 码表的编码打空了，按这个键可以改打拼音；0 为不适用
 };
 
 struct Output {
@@ -368,6 +369,7 @@ private:
     bool after_digit_ = false, learning_ = true;
     bool caps_ = false;                   // 英文是开大写时进的，关大写就回中文
     std::map<char, bool> second_;         // 成对标点下一次打后一半
+    bool dead_code() const;               // 码表里没有这样的编码，再按一键就重新开始
     bool pinyin_ = false, by_table_ = false;
     bool paged_ = false;                  // 这批候选翻过页
     bool just_picked_ = false;            // 上一个操作是选词：退格先撤销它

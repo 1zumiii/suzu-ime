@@ -607,9 +607,13 @@ std::string describe_json(const DeviceAvailability & av, const Profile & p) {
             o += "]";
         };
         if (f.type == Type::Name) {
-            std::string names = json::quote("不用形码"), values = json::quote("");
-            for (const auto & [id, name] : av.code_schemes) { names += "," + json::quote(name); values += "," + json::quote(id); }
-            o += ",\"options\":[" + names + "],\"values\":[" + values + "]";
+            std::string names = json::quote("不用形码"), values = json::quote(""), helps = json::quote(f.help);
+            for (const auto & s : av.code_schemes) {
+                names += "," + json::quote(s.name);
+                values += "," + json::quote(s.id);
+                helps += "," + json::quote(f.help + (s.pinyin_key ? std::string("忘了怎么打，按 ") + s.pinyin_key + " 再打拼音。" : std::string()));
+            }
+            o += ",\"options\":[" + names + "],\"values\":[" + values + "],\"option_help\":[" + helps + "]";
         }
         list("options", f.options);
         list("option_help", f.option_help);

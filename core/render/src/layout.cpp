@@ -99,6 +99,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     std::string marks;
     std::vector<ParsedMarker> parsed_markers;
     TextMetrics label_m;
+    float label_gap = 0.0f;
     TextMetrics text_m;
     TextMetrics comment_m;
     float mark_w = 0.0f;
@@ -119,7 +120,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     const CandidateItem& c = snapshot.candidates[i];
     MeasuredRow r;
     r.selected = (static_cast<int>(i) == snapshot.highlighted);
-    r.label = c.label.empty() ? (std::to_string(i + 1) + ap.label_suffix) : (c.label + ap.label_suffix);
+    r.label = c.label == " " ? std::string() : c.label.empty() ? (std::to_string(i + 1) + ap.label_suffix) : (c.label + ap.label_suffix);
     r.text = c.text;
     if (ap.show_comment && ap.comment_verbatim) {
       r.comment_text = c.comment;
@@ -160,14 +161,15 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
         if (!ap.item_height_fixed) r.total_h = std::max(r.total_h, r.mark_m.height);
       }
     }
-    r.inner_w = r.label_m.width + label_gap + r.text_m.width +
+    r.label_gap = r.label.empty() ? 0.0f : label_gap;   // 标签是空格：不要序号，也不留位置
+    r.inner_w = r.label_m.width + r.label_gap + r.text_m.width +
                 (r.comment_text.empty() ? 0.0f : (comment_gap + r.comment_m.width)) +
                 (r.marks.empty() ? 0.0f : (comment_gap + r.mark_lead + r.mark_w));
     r.slack = ap.subpixel ? std::ceil(r.inner_w / s - 1e-3f) * s - r.inner_w : 0.0f;
     r.total_w = r.inner_w + r.slack + cell_pad_l + cell_pad_r;
     // 横排卡片：右侧至少空出与序号同样的宽度，字才在卡片中间；AI 标志或注释占用的就是这块位置
     if (card_grid && ap.orientation == LayoutOrientation::kHorizontal) {
-      const float lead = r.label_m.width + label_gap;
+      const float lead = r.label_m.width + r.label_gap;
       const float trail = r.inner_w - lead - r.text_m.width;
       r.total_w += std::max(0.0f, lead - trail) * (1.0f - ap.card_compact);
     }
@@ -589,7 +591,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
     const Rgba sel_text_color = minimal_inline ? ap.palette.hl_bg : ap.palette.hl_fg;
     Rgba sel_secondary = sel_text_color;
     sel_secondary.a = static_cast<uint8_t>(std::lround(sel_text_color.a * std::clamp(ap.secondary_opacity, 0.0f, 1.0f)));
-    {
+    if (!r.label.empty()) {
       DrawCommand cmd{};
       cmd.kind = DrawOpKind::kDrawText;
       cmd.layer = RenderLayer::kContent;
@@ -605,7 +607,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       cmd.text_length = static_cast<uint32_t>(r.label.size());
       list_.commands.push_back(cmd);
     }
-    tx += r.label_m.width + label_gap;
+    tx += r.label_m.width + r.label_gap;
 
     {
       DrawCommand cmd{};

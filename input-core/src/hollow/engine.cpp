@@ -554,6 +554,14 @@ void Session::host_edit(logic::EditKey kind, int count) {
     s_.host_edit(kind, count);
     handled_ = true;
 }
+// 打空时占一行候选的提示。它不在会话的候选里，点它、按空格都选不中
+static std::string tip_of(const Snapshot & v) { return v.pinyin_key ? std::string("按 ") + v.pinyin_key + " 用拼音查" : std::string(); }
+
+std::vector<std::pair<std::string, std::string>> Session::list(size_t start, size_t limit) {
+    auto l = s_.list(start, limit);
+    if (std::string tip = tip_of(last_); l.empty() && !start && limit && !tip.empty()) l.push_back({std::move(tip), {}});
+    return l;
+}
 void Session::set_option(const std::string & name, bool value) { take(s_.set_option(name, value)); }
 
 SnapshotData Session::snapshot(bool handled) {
@@ -590,6 +598,12 @@ SnapshotData Session::snapshot(bool handled) {
         if (i < v.comments.size() && !v.comments[i].empty()) c.comment = v.comments[i];
         const Options & opt = engine_->assets().options;
         c.label = i < opt.select_labels.size() ? opt.select_labels[i] : i < opt.select_keys.size() ? std::string(1, opt.select_keys[i]) : std::to_string((i + 1) % 10);
+        d.candidates.push_back(std::move(c));
+    }
+    if (std::string tip = tip_of(v); d.candidates.empty() && !tip.empty()) {
+        CandidateData c;
+        c.text = std::move(tip);
+        c.label = " ";                           // 不显示序号
         d.candidates.push_back(std::move(c));
     }
     d.highlighted = v.highlighted;

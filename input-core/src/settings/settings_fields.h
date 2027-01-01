@@ -79,7 +79,7 @@ const Field kFields[] = {
     {"输入方案", kT9Enabled, Type::Bool, 0, 0, 0, 0, "九键拼音",
      "中文键盘改用九宫格数字键，按全拼解码；26 键页仍可打全拼。打开或关闭后，需要重新部署才会生效。", true},
     {"输入方案", session::kCodeScheme, Type::Name, 0, 0, 0, 0, "形码方案", "按字形编码打字。", true},
-    {"输入方案", session::kCodeMixed, Type::Bool, 0, 0, 0, 0, "形码拼音混输", "不按引导键，也能直接打拼音。", true},
+    {"输入方案", session::kCodeMixed, Type::Bool, 0, 0, 0, 0, "形码拼音混输", "直接打拼音也能出字。", true},
     {"输入方案", session::kCodeWords, Type::Bool, 1, 0, 0, 0, "形码自动造词", "连着打的字词会记成新词，下次按词打。", true},
     {"输入方案", session::kCodeOrder, Type::Bool, 0, 0, 0, 0, "形码自动调频", "编码相同时，常选的字词排到前面。", true},
     {"模糊音", kFuzzySwitch, Type::Bool, 0, 0, 0, 0, "AI 模糊音增强",

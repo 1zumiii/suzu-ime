@@ -152,7 +152,7 @@ internal class ShuangpinPrefs(
         val now = selected()
         val help = when (now) {
             PinyinPicker.Mode.Nine -> ""
-            PinyinPicker.Mode.Code -> code?.help.orEmpty()
+            PinyinPicker.Mode.Code -> code?.let { it.optionHelp.getOrNull(codeValue()) ?: it.help }.orEmpty()
             else -> info.optionHelp.getOrNull(v)?.takeIf { it.isNotBlank() } ?: info.help
         }
         mode.summary = listOf(context.getString(now.title), help).filter { it.isNotBlank() }.joinToString("\n")

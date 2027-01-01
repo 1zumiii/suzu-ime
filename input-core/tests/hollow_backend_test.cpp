@@ -694,7 +694,7 @@ void test_prebuild(const fs::path & shared, const fs::path & user) {
 // 在设置里选码表方案：列得出来，写进设置后不重启就换上，再换回拼音
 void test_code_scheme(const fs::path & shared, const fs::path & user) {
     write_text(shared / "mini.schema.yaml", read_text(shared / "mini.schema.yaml") + "__patch:\n  - suzu_settings:/patch?\n");
-    write_text(shared / "tables" / "duo.schema.yaml", "schema: {name: 两码}\nspeller: {max_code_length: 2, auto_select: true}\ntranslator: {dictionary: duo}\nreverse_lookup: {prefix: z}\n"
+    write_text(shared / "tables" / "duo.schema.yaml", "schema: {name: 两码}\nspeller: {max_code_length: 2, auto_select: true, auto_clear: max_length}\ntranslator: {dictionary: duo}\nreverse_lookup: {prefix: z}\n"
                "engine: {translators: [table_translator, reverse_lookup_translator]}\n");
     write_text(shared / "tables" / "duo.dict.yaml", "---\nname: duo\nencoder:\n  rules:\n    - {length_equal: 2, formula: AaBb}\n...\n你\tni\t9\n尼\tni\t3\n好\tha\t9\n");
     fs::create_directories(user);
@@ -702,7 +702,7 @@ void test_code_scheme(const fs::path & shared, const fs::path & user) {
     CHECK(suzu_settings_describe_all_json(user.u8string().c_str(), shared.u8string().c_str(), &j) == SUZU_OK);
     const std::string d = j ? j : "";
     suzu_string_free(j);
-    CHECK(d.find(R"("options":["不用形码","两码"],"values":["","duo"])") != std::string::npos && d.find("suzu_table/mixed_pinyin") != std::string::npos);
+    CHECK(d.find(R"("options":["不用形码","两码"],"values":["","duo"],"option_help":["按字形编码打字。","按字形编码打字。忘了怎么打，按 z 再打拼音。"])") != std::string::npos && d.find("suzu_table/mixed_pinyin") != std::string::npos);
     CHECK(d.find(R"("label":"输入方式")") != std::string::npos);   // 全拼、双拼、形码在同一张卡片里选
 
     const auto use = [&](Box & b, const char * json) {
@@ -718,8 +718,10 @@ void test_code_scheme(const fs::path & shared, const fs::path & user) {
         CHECK(b.until([&] { b.cmd(SUZU_CMD_CLEAR_COMPOSITION); return b.type("ni").has("尼"); }));
         CHECK(b.view().schema == "两码" && b.key(' ').commit == "你" && b.type("ha").commit == "好");
         CHECK(b.type("znihao").has("你好") && b.key(' ').commit == "你好");
+        CHECK(b.type("nx").cands == std::vector<std::string>{"按 z 用拼音查"} && b.key('1').commit.find("拼音") == std::string::npos);   // 打空时的提示只是看的，选不中
+        b.cmd(SUZU_CMD_CLEAR_COMPOSITION);
         CHECK(suzu_settings_write_json(user.u8string().c_str(), R"({"suzu_table/scheme":"../x"})", nullptr) == SUZU_E_VALIDATION);
-    for (const char * k : {"ni", "ni"}) { b.type(k); const Snap s = b.key('2'); CHECK(s.commit == "尼"); suzu_session_commit_result(b.s, s.commit_id, true); }   // 尼尼 → ni：第一个字的首码加第二个字的第二码
+        for (const char * k : {"ni", "ni"}) { b.type(k); const Snap s = b.key('2'); CHECK(s.commit == "尼"); suzu_session_commit_result(b.s, s.commit_id, true); }   // 尼尼 → ni：第一个字的首码加第二个字的第二码
         use(b, R"({"suzu_table/scheme":""})");
         CHECK(b.until([&] { return pinyin(b); }) && b.view().schema == "小方案");
         b.cmd(SUZU_CMD_CLEAR_COMPOSITION);

@@ -126,7 +126,7 @@ std::string name_of(const FlatConfig & c, const std::string & id) { return c.get
 
 }  // namespace
 
-std::vector<std::pair<std::string, std::string>> list_code_schemes(const std::string & user_dir, const std::string & shared_dir) {
+std::vector<CodeSchemeInfo> list_code_schemes(const std::string & user_dir, const std::string & shared_dir) {
     std::map<std::string, std::string> found;
     for (const auto & dir : {tables_dir(user_dir), tables_dir(shared_dir)}) {
         std::error_code ec;
@@ -136,11 +136,14 @@ std::vector<std::pair<std::string, std::string>> list_code_schemes(const std::st
             if (f.size() > kSuffix.size() && f.compare(f.size() - kSuffix.size(), kSuffix.size(), kSuffix) == 0) found[f.substr(0, f.size() - kSuffix.size())];
         }
     }
-    std::vector<std::pair<std::string, std::string>> out;
+    std::vector<CodeSchemeInfo> out;
     for (const auto & [id, unused] : found) {
         config::Loader loader = loader_of(user_dir, shared_dir);
         std::string err;
-        if (const auto flat = loader.flat(id + ".schema", &err)) out.push_back({id, name_of(FlatConfig::parse(*flat), id)});
+        const auto flat = loader.flat(id + ".schema", &err);
+        if (!flat) continue;
+        const auto c = FlatConfig::parse(*flat);
+        out.push_back({id, name_of(c, id), read_rules(c).pinyin_key});
     }
     return out;
 }

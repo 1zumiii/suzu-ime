@@ -560,6 +560,16 @@ void TestCardTextCentered() {
     CHECK(card.size() == 3 && card[1] <= 1.0f);  // 有标志的不会偏右
   }
   CHECK(offsets(RenderTemplateKind::kClassicBar, LayoutOrientation::kHorizontal)[0] > 1.0f);
+
+  snap.highlighted = -1;                      // 提示行：没有序号，也没有选中框
+  snap.candidates = {{" ", "tip", ""}};
+  RenderSession session;
+  int texts = 0;
+  for (const DrawCommand& c : session.Build(snap, Appearance(), 1.0f, m, nullptr).commands) {
+    texts += c.kind == DrawOpKind::kDrawText && c.text_length > 0;
+    CHECK(c.layer != RenderLayer::kHighlight && !(c.kind == DrawOpKind::kDrawText && c.text_role == TextRole::kLabel));
+  }
+  CHECK(texts == 1);
 }
 
 // 候选宽度从宽松到放不下一路试过去：选中框、文字和翻页箭头都不出面板，箭头也不压住候选

@@ -278,6 +278,13 @@ final class SettingsStore: ObservableObject {
         return min(max(Int(value(for: field).doubleValue.rounded()), 0), max((field.options ?? []).count - 1, 0))
     }
 
+    /// 当前这一项的说明，没有单独写时用字段的说明
+    func optionHelp(_ field: SettingField) -> String {
+        let i = optionIndex(field)
+        guard let helps = field.optionHelp, helps.indices.contains(i) else { return field.helpText }
+        return helps[i]
+    }
+
     func setOption(_ field: SettingField, _ index: Int) {
         guard let values = field.values else { return setNumber(field, Double(index)) }
         if values.indices.contains(index) { setValue(.string(values[index]), for: field) }

@@ -236,7 +236,7 @@ public sealed partial class SetupGuideViewModel : ObservableObject
         if (!SchemeChoices.SequenceEqual(Input.ShuangpinSchemes)) SchemeChoices = Input.ShuangpinSchemes;
         SchemeIndex = current - 1;
         HasCode = Input.CodeField != null;
-        CodeDetail = Input.CodeField?.Help ?? "";
+        CodeDetail = Input.CodeField?.CurrentHelp ?? "";
         if (!CodeChoices.SequenceEqual(Input.CodeSchemes)) CodeChoices = Input.CodeSchemes;
         CodeIndex = mode == InputMode.Code ? Input.ModeSchemeIndex : -1;
         UseFullPinyin = mode == InputMode.FullPinyin;

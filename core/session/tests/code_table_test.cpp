@@ -74,12 +74,17 @@ void wubi() {
     CHECK(!only.empty());
 
     // 四码打空：编码留着，下一码重新开始
-    t = press(u, "aaax");
-    if (t.last.view.candidates.empty() && t.committed.empty()) {
-        t = press(u, "q");
-        CHECK(t.committed.empty() && t.last.view.raw == "q" && top(t.last) == "我");
-        u.key(input::kEscape, 0);
-    }
+    t = press(u, "aaa");
+    CHECK(!t.last.view.pinyin_key);
+    t = press(u, "x");
+    CHECK(t.last.view.candidates.empty() && t.committed.empty() && t.last.view.pinyin_key == 'z');   // 提示可以改用拼音
+    t = press(u, "q");
+    CHECK(t.committed.empty() && t.last.view.raw == "q" && top(t.last) == "我" && !t.last.view.pinyin_key);
+    u.key(input::kEscape, 0);
+    press(u, "aaax");
+    t = press(u, "znihao");                                               // 照提示做
+    CHECK(top(t.last) == "你好" && !t.last.view.pinyin_key);
+    u.key(input::kEscape, 0);
     t = press(u, "wqq");
     u.key(input::kBackspace, 0);
     CHECK(top(u.view()) == "你");
@@ -232,7 +237,7 @@ void others() {
     std::ofstream(dir / "bad.schema.yaml", std::ios::binary) << "schema: {name: 缺码表}\n";
 
     const auto list = session::list_code_schemes(f.env.user_dir, g_shared);
-    CHECK(list.size() == 4 && list[1].first == "cang" && list[1].second == "试验" && list[3].first == "wubi86");
+    CHECK(list.size() == 4 && list[1].id == "cang" && list[1].name == "试验" && list[1].pinyin_key == '`' && list[3].id == "wubi86" && list[3].pinyin_key == 'z' && !list[2].pinyin_key);
     f.core->set_table(load("cang", fs::u8path(f.env.user_dir)).table);
     CHECK(sent(f, "a_") == "日" && sent(f, "a2") == "曰");
     CHECK(sent(f, "ab;") == "明");                                        // 唯一就上屏，分号是编码

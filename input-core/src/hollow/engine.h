@@ -146,7 +146,7 @@ public:
     bool forget(uint64_t page_token, int index);
     bool act(uint64_t page_token, int index, const std::string & action);   // 置顶、隐藏、降频
     // 整列候选，见 input::Session
-    std::vector<std::pair<std::string, std::string>> list(size_t start, size_t limit) { return s_.list(start, limit); }
+    std::vector<std::pair<std::string, std::string>> list(size_t start, size_t limit);
     uint64_t token_of(size_t index) { return s_.token_of(index); }
     void page(bool backward);
     void leave(Blur how);
