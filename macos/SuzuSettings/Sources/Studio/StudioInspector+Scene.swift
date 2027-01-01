@@ -155,7 +155,7 @@ extension AppearanceForm {
                 Text("光照响应")
                 Text("控制当前元素是否受场景光源影响。")
             }
-            partRow(String(localized: "宝石质感"), .gem, 0...100, unit: "%")
+            if !studio.clearPart { partRow(String(localized: "宝石质感"), .gem, 0...100, unit: "%") }     // 透光后明暗来自折射
             modelShape
         }
         whenRow
@@ -193,6 +193,7 @@ extension AppearanceForm {
                 partRow(String(localized: "Y 轴相位"), .motionPhaseY, -180...360, step: 5, unit: "°")
                 if !light { partRow(String(localized: "Z 轴相位"), .motionPhaseZ, -180...360, step: 5, unit: "°") }
             }
+        case "refract": clearRows
         case "light":
             ColorRow(title: String(localized: "颜色"), hex: studio.partLightColor, opacity: false) { studio.setPartLightColor($0) }
             partRow(String(localized: "亮度"), .partLightStrength, 0...500, step: 5, unit: "%")

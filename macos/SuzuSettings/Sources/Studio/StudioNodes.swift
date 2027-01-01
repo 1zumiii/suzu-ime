@@ -257,6 +257,7 @@ extension SceneStudio {
         case "contact": String(localized: "接触阴影")
         case "environment": String(localized: "环境反射")
         case "turn": String(localized: "旋转动画")
+        case "refract": String(localized: "透光材质")
         case "react": String(localized: "旋转过渡")
         case "soft_shadow": String(localized: "柔和阴影")
         case "trail": String(localized: "拖尾")

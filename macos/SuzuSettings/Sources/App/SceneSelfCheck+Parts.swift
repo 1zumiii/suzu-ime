@@ -51,4 +51,43 @@ extension SceneSelfCheck {
         try sound("移除之后")
         m.save()
     }
+
+    /// 自带的晶体换成透光的材质，当作建模软件导出的玻璃模型
+    nonisolated static func clearModel(in dir: URL) throws -> URL {
+        guard let from = SceneFiles.find("crystal.glb", in: [SceneFiles.bundled].compactMap { $0 }) else { throw Failure(detail: "没有自带的模型", line: #line) }
+        let raw = [UInt8](try Data(contentsOf: from))
+        func word(_ at: Int) -> Int { (0..<4).reduce(0) { $0 | Int(raw[at + $1]) << (8 * $1) } }
+        func bytes(_ v: Int) -> [UInt8] { (0..<4).map { UInt8(v >> (8 * $0) & 0xFF) } }
+        let json = word(12)
+        var text = String(decoding: raw[20..<20 + json], as: UTF8.self).replacingOccurrences(of: #"{"name":"gold","#, with:
+            #"{"name":"gold","extensions":{"KHR_materials_transmission":{"transmissionFactor":0.9},"KHR_materials_ior":{"ior":1.7}},"#)
+        while text.utf8.count % 4 != 0 { text += " " }
+        let rest = Array(raw[(20 + json)...]), file = dir.appendingPathComponent("glassy.glb")
+        try Data(raw[0..<8] + bytes(20 + text.utf8.count + rest.count) + bytes(text.utf8.count) + raw[16..<20] + Array(text.utf8) + rest).write(to: file)
+        return file
+    }
+
+    /// 透光材质：加上、换预设、调数值、移除，导入时认得出来
+    @MainActor static func refraction(_ root: URL) throws {
+        let m = try Machine(root), vm = m.studio
+        vm.newScene()
+        vm.addModel(file: "crystal.glb", name: "晶体")
+        try check(!vm.clearPart && vm.prop(["refract"]) == nil && vm.scene?.minAppVersion != "4.1.1", "自带的模型默认不透光")
+        guard let addOn = vm.addOns.first(where: { $0.id == "refract" }) else { throw Failure(detail: "模型没有透光材质", line: #line) }
+        vm.setAddOn(addOn, true)
+        try check(vm.clearPart && vm.clearPreset == .gem && vm.scene?.minAppVersion == "4.1.1" && vm.modelGlass.tint != "#FFFFFF", "加上透光材质")
+        for preset in SceneStudio.ClearPreset.allCases {
+            vm.clearPreset = preset
+            try check(vm.clearPreset == preset, "透光预设 \(preset)")
+        }
+        vm.setNumber(["refract", "amount"], 0.6)
+        try check(vm.clearPreset == nil && vm.number(["refract", "ior"], 0) == 1.33 && vm.number(["refract", "amount"], 0) == 0.6, "调过之后是自定义")
+        do { _ = try SceneTheme.load(vm.scene?.data ?? Data()) { SceneFiles.find($0, in: SceneFiles.directories(m.dir)).flatMap { try? Data(contentsOf: $0) } } } catch let e as SceneTheme.LoadError { throw Failure(detail: e.reason, line: #line) }
+        vm.setAddOn(addOn, false)
+        try check(!vm.clearPart && !(vm.scene?.text.contains("refract") ?? true), "移除透光材质")
+
+        m.importModel(try clearModel(in: m.dir)) { SceneModels.check($0) }
+        try check(vm.partName == "glassy" && vm.clearPart && vm.clearPreset == .own && abs(vm.modelGlass.ior - 1.7) < 0.001 && abs(vm.modelGlass.amount - 0.9) < 0.001, "导入时按文件启用透光")
+        m.save()
+    }
 }

@@ -108,6 +108,7 @@ enum SceneSelfCheck {
         try linkedRings(root, samples)
         try motion(root)
         try models(root)
+        try MainActor.assumeIsolated { try refraction(root) }
         try blankAndMaterials(root)
         try nodes(root)
         try styles(root)

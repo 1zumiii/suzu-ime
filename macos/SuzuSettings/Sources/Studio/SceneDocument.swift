@@ -172,9 +172,9 @@ struct SceneDocument: Sendable {
     /// 新增一个灯光、光环或光晕，给一套在任何场景里都看得出来的默认值
     mutating func add(_ kind: ScenePartKind) -> ScenePartID? { apply("part.add", ["kind": .number(Double(kind.rawValue))]) }
 
-    /// 新增一个模型，悬在上边正中，慢慢自转
-    mutating func addModel(file: String, name: String) -> ScenePartID? {
-        apply("part.add_model", ["file": .string(file), "name": .string(name)])
+    /// 新增一个模型，悬在上边正中，慢慢自转。clear 为模型文件里有透光的材质
+    mutating func addModel(file: String, name: String, clear: Bool = false) -> ScenePartID? {
+        apply("part.add_model", ["file": .string(file), "name": .string(name), "refract": .bool(clear)])
     }
 
     /// 复制一个，往右错开一点，免得和原来的完全重合

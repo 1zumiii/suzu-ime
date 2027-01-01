@@ -29,7 +29,7 @@ extension SceneStudio {
             guard let kind = part?.kind else { return [] }
             let solid = kind == .model || kind == .ring
             var out: [AddOn] = solid ? [amount("turn", .turn, 30)] : []
-            if kind == .model { out.append(amount("react", .react, 90)) }
+            if kind == .model { out += [AddOn(id: "refract", keeps: false, on: { self.clearPart }, set: { self.clearPart = $0 }), amount("react", .react, 90)] }
             if solid { out += [amount("soft_shadow", .shadow, 50), amount("bloom", .bloom, 100)] }
             if kind == .ring {
                 out.append(amount("ring_glow", .ringGlow, 6))

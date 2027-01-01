@@ -129,7 +129,7 @@ enum ThemeKitSelfCheck {
         try check(seen.map { abs($0.seconds - 1.6) < 0.01 && Int($0.size.width) % 2 == 0 && Int($0.size.height) % 2 == 0 } == true, "视频时长和尺寸 \(String(describing: seen))")
 
         // 新加的光影走同一条路：说明里有，单步操作能加，对比度不受折弯影响
-        for (topic, words) in [("format", ["environment", "contact", "slots.*.glass", "react"]), ("edit", ["slot.glass", "environment_color"]), ("features", ["environment", "contact", "glass", "react"])] {
+        for (topic, words) in [("format", ["environment", "contact", "slots.*.glass", "react", "refract"]), ("edit", ["slot.glass", "environment_color", "refract"]), ("features", ["environment", "contact", "glass", "react", "refract"])] {
             let guide = try call("guide", ["topic": .string(topic)]).text
             for w in words { try check(guide.contains(w), "说明 \(topic) 里没有 \(w)") }
         }
@@ -199,6 +199,12 @@ enum ThemeKitSelfCheck {
                   !call("show", ["theme": name]).text.contains("晶体"), "撤销导入模型")
         try check(!call("history", ["theme": name, "action": .string("redo")]).failed &&
                   call("show", ["theme": name]).text == imported, "重做导入模型")
+        let clear = try SceneSelfCheck.clearModel(in: data)
+        let glassy = try call("import", ["theme": .string("透光"), "file": .string(clear.path)])
+        try check(glassy.failed, "没有这份草稿时不能导入")
+        _ = try call("new", ["theme": .string("透光")])
+        let seen = try call("import", ["theme": .string("透光"), "file": .string(clear.path)])
+        try check(!seen.failed && seen.text.contains("refract") && call("show", ["theme": .string("透光")]).text.contains("refract"), "导入透光的模型：\(seen.text)")
         let copy = SceneJSON.string("素材副本")
         try check(!call("new", ["theme": copy, "fromDraft": name]).failed, "复制带模型的草稿")
         let layers = try call("show", ["theme": copy, "view": .string("layers")])

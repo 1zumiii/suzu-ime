@@ -682,11 +682,11 @@ final class SceneStudio {
     }
 
     /// 新增一个模型。file 是场景目录或应用包里的 .glb 文件名
-    func addModel(file: String, name: String) {
+    func addModel(file: String, name: String, clear: Bool = false) {
         var ambient: Double?
         add(.model) { s in
             _ = Self.lightUp(&s, &ambient)
-            return s.addModel(file: file, name: name)
+            return s.addModel(file: file, name: name, clear: clear)
         }
         noteLight(ambient)
     }
@@ -713,7 +713,8 @@ final class SceneStudio {
         store.skinBusy = false
         switch result {
         case .success(let file):
-            addModel(file: file, name: String(url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespaces).prefix(40)))
+            addModel(file: file, name: String(url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespaces).prefix(40)),
+                     clear: SceneModels.glass(file: file, userDataDir: store.userDataDir).transmits)
         case .failure(let e):
             store.notice(String(localized: "模型导入失败：\(e.reason)"), .error)
         }

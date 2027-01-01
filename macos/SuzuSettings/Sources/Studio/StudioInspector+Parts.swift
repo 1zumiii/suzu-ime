@@ -222,7 +222,7 @@ extension AppearanceForm {
     private func surfaceTint(_ group: String, _ fallback: String) -> some View {
         ColorRow(title: String(localized: "颜色"), hex: studio.surfaceColor(group, fallback), opacity: false) { studio.setSurfaceColor(group, $0) }
     }
-    private func propColor(_ title: String, _ path: [String], _ fallback: String) -> some View {
+    func propColor(_ title: String, _ path: [String], _ fallback: String) -> some View {
         ColorRow(title: title, hex: studio.prop(path)?.string.flatMap(SceneHex.opaque) ?? fallback, opacity: false) { if let c = SceneHex.opaque($0) { studio.setProp(path, .string(c)) } }
     }
     func flagRow(_ title: String, _ path: [String], _ fallback: Bool) -> some View {

@@ -17,9 +17,10 @@ extension ThemeWorkshop {
             let data = try Data(contentsOf: url)
             if let why = SceneModels.check(data) { throw Failure(SceneModels.explain(why)) }
             let file = try SceneModels.save(data, in: SceneFiles.directory(in: draft.folder))
-            guard let p = doc.addModel(file: file, name: title) else { throw Failure("模型放不进场景，数量可能已到上限") }
+            let clear = SceneModels.glass(data)?.transmits == true
+            guard let p = doc.addModel(file: file, name: title, clear: clear) else { throw Failure("模型放不进场景，数量可能已到上限") }
             try replace(&draft, with: doc.text)
-            return "已导入模型“\(title)”，编号 [2, \(p.index)]，文件名 \(file)"
+            return "已导入模型“\(title)”，编号 [2, \(p.index)]，文件名 \(file)\(clear ? "，已按文件里的透光材质启用 refract" : "")"
         }
         let art = try SpriteArt(url)
         if let state {
