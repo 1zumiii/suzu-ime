@@ -60,6 +60,9 @@ void TestPartProps() {
   r = edit(made, R"([{"op":"part.delete","part":[5,0]},{"op":"scene.put","path":["pixelate"],"value":null},{"op":"effect","slot":"panel","name":"scanlines","on":false},
     {"op":"effect","slot":"panel","name":"noise","on":false},{"op":"effect","slot":"panel","name":"sweep","on":false}])");
   CHECK(loads(r) && StringOf(r.Find("view"), "needs").empty() && !Has(StringOf(&r, "scene"), "surface"));
+  r = edit(blank, R"([{"op":"scene.put","path":["hdr","strength"],"value":0.7}])");
+  CHECK(loads(r) && StringOf(r.Find("view"), "needs") == kLightPropsSince);
+  CHECK(StringOf(edit(StringOf(&r, "scene"), R"([{"op":"scene.put","path":["hdr"],"value":null}])").Find("view"), "needs").empty());
   // 别的键不从这里改，灯光只换挂在哪
   for (const char* bad : {R"([{"op":"scene.put","path":["materials"],"value":null}])", R"([{"op":"part.add","kind":1},{"op":"part.put","part":[1,0],"path":["route"],"value":{}}])"}) {
     CHECK(edit(blank, bad).Find("error") != nullptr);

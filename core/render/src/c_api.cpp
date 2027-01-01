@@ -516,6 +516,7 @@ int suzu_render_scene_info(const SuzuRenderScene* scene, SuzuRenderSceneInfo* ou
   info.name_utf8 = t.name.c_str();
   info.frost = t.panel.enabled ? t.frost : 0.0f;
   info.text_grid = t.pixel_text;
+  info.hdr = t.linear ? t.hdr : 0.0f;
   return WriteOut(info, out_info);
 }
 
@@ -611,6 +612,10 @@ void suzu_render_scene_canvas_set_backdrop(SuzuRenderSceneCanvas* canvas, int re
   if (canvas != nullptr) canvas->backdrop = ready != 0;
 }
 
+void suzu_render_scene_canvas_set_headroom(SuzuRenderSceneCanvas* canvas, float headroom) {
+  if (canvas != nullptr) canvas->renderer.SetHeadroom(headroom);
+}
+
 void suzu_render_scene_canvas_set_reduced_motion(SuzuRenderSceneCanvas* canvas, int reduced) {
   if (canvas != nullptr) canvas->reduced_motion = reduced != 0;
 }
@@ -660,8 +665,10 @@ int suzu_render_scene_draw(SuzuRenderSceneCanvas* canvas, const SuzuRenderList* 
     image.origin_y = canvas->frame.origin_y;
     image.clipped = canvas->frame.clipped ? 1 : 0;
     image.settling = canvas->frame.settling ? 1 : 0;
-    image.pbgra = canvas->pixels.data();
+    image.pbgra = canvas->pixels.empty() ? nullptr : canvas->pixels.data();
     image.pbgra_size = canvas->pixels.size();
+    image.peak = canvas->renderer.Peak();
+    if (const auto& wide = canvas->renderer.Extended(); !wide.empty()) image.extended_rgba = wide.data(), image.extended_size = wide.size() * sizeof(wide[0]);
     if (const auto& r = canvas->frame.solid; !r.Empty()) image.solid = {r.left, r.top, r.right, r.bottom};
     if (const auto& pixel = canvas->frame.scene.pixel; pixel != nullptr) image.solid = {pixel->solid.left, pixel->solid.top, pixel->solid.right, pixel->solid.bottom};
     return WriteOut(image, out_image);

@@ -163,6 +163,8 @@ struct SceneTheme {
   float glare = 0.0f;
   SceneEnvironment environment{};
   float contact = 0.0f;
+  bool linear = false;      // 高动态范围，见 Scene
+  float hdr = 0.0f;
   float frost = 0.0f;  // 底板透出多少背后模糊过的画面，见 ShowBackdrop
   Rgba panel_color{}, selected_color{};  // 主题自己的底板色与选中色，不透明度在 a
   Rgba header_color{};

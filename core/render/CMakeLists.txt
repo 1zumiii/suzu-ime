@@ -36,6 +36,7 @@ add_library(suzu_render_core STATIC
   src/scene_environment.cpp
   src/scene_glass.cpp
   src/scene_bloom.cpp
+  src/scene_linear.cpp
   src/pixel_theme.cpp
   src/pixel_place.cpp
   src/pixel_paint.cpp
@@ -76,6 +77,7 @@ if(SUZU_RENDER_BUILD_TESTS)
     tests/scene_glow_tests.cpp
     tests/surroundings_tests.cpp
     tests/refraction_tests.cpp
+    tests/dynamic_range_tests.cpp
     tests/pixel_tests.cpp
     tests/stroke_tests.cpp
     tests/text_style_tests.cpp

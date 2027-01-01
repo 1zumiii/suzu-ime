@@ -5,12 +5,13 @@
 #include <utility>
 #include <vector>
 
-#include "scene_internal.h"
+#include "scene_linear.h"
 
 namespace suzu::render {
 
 // 自己指定的投影：落在下面的形状和窗口背后，自己身上不画
-void SceneRenderer::DrawShadow(const Scene& s, int index, std::vector<uint8_t>& out) {
+template <class P>
+void SceneRenderer::DrawShadow(const Scene& s, int index, std::vector<P>& out) {
   const SceneElement& e = s.elements[static_cast<size_t>(index)];
   const SceneShadow& w = e.shadow;
   if (!w.on || w.opacity <= 0.0f || e.rect.Empty()) return;
@@ -32,13 +33,14 @@ void SceneRenderer::DrawShadow(const Scene& s, int index, std::vector<uint8_t>& 
       (t * t * (F4(3.0f) - t * 2.0f) * (F4(1.0f) - own) * (w.opacity * e.presence)).Store(k);
       for (int i = 0; i < std::min(4, x1 - x); ++i) {
         if (top[x + i] >= index || k[i] <= 0.002f) continue;
-        BlendOver(&out[(static_cast<size_t>(y) * s.width + x + i) * 4], w.color, k[i], noise[(x + i) & (kNoiseSide - 1)] * 0.4f + 0.5f);
+        ShadeOver(&out[(static_cast<size_t>(y) * s.width + x + i) * kSpan<P>], w.color, k[i], noise[(x + i) & (kNoiseSide - 1)] * 0.4f + 0.5f);
       }
     }
   }
 }
 
-void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>& out) {
+template <class P>
+void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<P>& out) {
   SceneElement e = s.elements[static_cast<size_t>(index)];
   const SceneOutline o = e.outline;
   e.hole = RectF{};   // 只描外沿
@@ -71,7 +73,7 @@ void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>&
     const Rgba &a = o.colors[static_cast<size_t>(i)], &b = o.colors[static_cast<size_t>(j)];
     if (o.bloom > 0.0f) AddBright(x, y, Mix(ToLinear(a), ToLinear(b), t), k * o.bloom);
     auto lerp = [t](uint8_t u, uint8_t v) { return static_cast<uint8_t>(u + (v - u) * t + 0.5f); };
-    BlendOver(&out[(static_cast<size_t>(y) * s.width + x) * 4], Rgba{lerp(a.r, b.r), lerp(a.g, b.g), lerp(a.b, b.b), 255}, k,
+    BlendOver(&out[(static_cast<size_t>(y) * s.width + x) * kSpan<P>], Dye<P>(Rgba{lerp(a.r, b.r), lerp(a.g, b.g), lerp(a.b, b.b), 255}, o.bloom), k,
               noise * 0.4f + 0.5f);
   };
   if (o.segmented) {
@@ -114,21 +116,24 @@ void SceneRenderer::DrawOutline(const Scene& s, int index, std::vector<uint8_t>&
   }
 }
 
-void SceneRenderer::Blend(const Overlay& how, size_t at, uint8_t* o, const Rgba& c, float k, float bias) noexcept {
+template <class P, class C>
+void SceneRenderer::Blend(const Overlay& how, size_t at, P* o, const C& c, float k, float bias) noexcept {
   if (how.show != nullptr) {
     BlendBetween(o, c, k, how.show[at] * how.through[at], bias);
   } else if (how.under) {
     BlendUnder(o, c, k, bias);
   } else if (how.hide != nullptr && how.hide[at] > 0.0f) {
-    BlendBetween(o, c, k, o[3] / 255.0f - how.hide[at], bias);
+    BlendBetween(o, c, k, AlphaOf(o) - how.hide[at], bias);
   } else {
     BlendOver(o, c, k, bias);
   }
   if (how.through != nullptr) how.through[at] *= 1.0f - k;
 }
 
-void SceneRenderer::DrawHalo(const SceneHalo& h, int w, int ht, const Overlay& how, std::vector<uint8_t>& out) {
+template <class P>
+void SceneRenderer::DrawHalo(const SceneHalo& h, int w, int ht, const Overlay& how, std::vector<P>& out) {
   if (!(h.rx > 0.0f) || !(h.ry > 0.0f) || h.opacity <= 0.0f) return;
+  const Ink<P> color(h.color);
   const int y0 = std::max(0, static_cast<int>(h.y - h.ry)), y1 = std::min(ht, static_cast<int>(h.y + h.ry) + 1);
   for (int y = y0; y < y1; ++y) {
     const float v = (y + 0.5f - h.y) / h.ry, v2 = v * v;
@@ -142,7 +147,7 @@ void SceneRenderer::DrawHalo(const SceneHalo& h, int w, int ht, const Overlay& h
       const float k = (1.0f - std::sqrt(d)) * h.opacity;
       const float bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
       const size_t at = static_cast<size_t>(y) * w + x;
-      Blend(how, at, &out[at * 4], h.color, k, bias);
+      Blend(how, at, &out[at * kSpan<P>], color, k, bias);
     }
   }
 }
@@ -188,7 +193,8 @@ bool SceneRenderer::Mixed(const Scene& s, float depth, std::vector<float>& mask)
 }
 
 // 光环和光斑：候选框后面的由近及远垫进去，前面的由远及近盖上来
-void SceneRenderer::DrawOverlays(const Scene& s, float glow, std::vector<uint8_t>& out) {
+template <class P>
+void SceneRenderer::DrawOverlays(const Scene& s, float glow, std::vector<P>& out) {
   struct Item {
     float depth = 0.0f;
     const SceneHalo* halo = nullptr;
@@ -237,17 +243,23 @@ void SceneRenderer::DrawOverlays(const Scene& s, float glow, std::vector<uint8_t
   if (still > 0) {
     std::vector<SceneHalo> key;
     for (size_t i = 0; i < still; ++i) key.push_back(*items[i].halo);
-    if (halo_layer_.size() != out.size() || rebaked_ || !Same(key, halo_key_)) {
-      halo_layer_.assign(out.size(), 0);
-      for (const SceneHalo& h : key) DrawHalo(h, s.width, s.height, Overlay{}, halo_layer_);
+    std::vector<P>& layer = std::get<std::vector<P>>(halo_layer_);
+    if (layer.size() != out.size() || rebaked_ || !Same(key, halo_key_)) {
+      layer.assign(out.size(), P{});
+      for (const SceneHalo& h : key) DrawHalo(h, s.width, s.height, Overlay{}, layer);
       halo_key_ = key;
     }
-    uint8_t* o = out.data();
-    const uint8_t* b = halo_layer_.data();
-    for (size_t i = 0; i < out.size(); i += 4) {
-      const uint32_t room = 255u - o[i + 3];
-      if (room == 0 || b[i + 3] == 0) continue;
-      for (size_t c = 0; c < 4; ++c) o[i + c] = static_cast<uint8_t>(o[i + c] + (b[i + c] * room + 127u) / 255u);
+    P* o = out.data();
+    const P* b = layer.data();
+    for (size_t i = 0; i < out.size(); i += kSpan<P>) {
+      if constexpr (std::is_same_v<P, float>) {
+        const float room = 1.0f - o[i + 3];
+        if (room > 0.0f && b[i + 3] > 0.0f) (F4::Load(o + i) + F4::Load(b + i) * room).Store(o + i);
+      } else {
+        const uint32_t room = 255u - o[i + 3];
+        if (room == 0 || b[i + 3] == 0) continue;
+        for (size_t c = 0; c < 4; ++c) o[i + c] = static_cast<uint8_t>(o[i + c] + (b[i + c] * room + 127u) / 255u);
+      }
     }
   }
   next = fore;
@@ -258,7 +270,8 @@ void SceneRenderer::DrawOverlays(const Scene& s, float glow, std::vector<uint8_t
   while (next < clear.size()) DrawRefraction(s, clear[next++], out);
 }
 
-void SceneRenderer::DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, const Overlay& how, std::vector<uint8_t>& out) {
+template <class P>
+void SceneRenderer::DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, const Overlay& how, std::vector<P>& out) {
   const float opacity = r.depth > 0.0f ? std::max(r.front, r.back) : front ? r.front : r.back;
   if (!(r.rx > 0.0f) || !(r.ry > 0.0f) || r.count <= 0 || opacity <= 0.0f) return;
   const int stride = (s.width + 3) / 4 * 4;
@@ -331,6 +344,7 @@ void SceneRenderer::DrawRing(const Scene& s, const SceneRing& r, float glow, boo
     }
   }
   const LinearColor light = ToLinear(r.color);
+  const Ink<P> color = Dye<P>(r.color, r.bloom);
   for (int y = top; y < bottom; ++y) {
     const auto [x0, x1] = spans_[static_cast<size_t>(y)];
     if (x1 <= x0) continue;
@@ -341,13 +355,20 @@ void SceneRenderer::DrawRing(const Scene& s, const SceneRing& r, float glow, boo
       const float bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
       const size_t at = static_cast<size_t>(y) * s.width + x;
       if (r.bloom > 0.0f) {
-        const float seen = how.under ? 1.0f - out[at * 4 + 3] / 255.0f : how.hide != nullptr ? 1.0f - how.hide[at] : 1.0f;
+        const float seen = how.under ? 1.0f - AlphaOf(&out[at * kSpan<P>]) : how.hide != nullptr ? 1.0f - how.hide[at] : 1.0f;
         AddBright(x, y, light, row[x] * r.bloom * std::max(0.0f, seen));
       }
-      Blend(how, at, &out[at * 4], r.color, row[x], bias);
+      Blend(how, at, &out[at * kSpan<P>], color, row[x], bias);
     }
     std::fill(row + x0, row + std::min(stride, (x1 + 3) / 4 * 4), 0.0f);
   }
 }
+
+template void SceneRenderer::DrawShadow(const Scene&, int, std::vector<uint8_t>&);
+template void SceneRenderer::DrawShadow(const Scene&, int, std::vector<float>&);
+template void SceneRenderer::DrawOutline(const Scene&, int, std::vector<uint8_t>&);
+template void SceneRenderer::DrawOutline(const Scene&, int, std::vector<float>&);
+template void SceneRenderer::DrawOverlays(const Scene&, float, std::vector<uint8_t>&);
+template void SceneRenderer::DrawOverlays(const Scene&, float, std::vector<float>&);
 
 }  // namespace suzu::render

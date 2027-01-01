@@ -7,7 +7,7 @@
 #include <string_view>
 
 #include "json_reader.h"
-#include "scene_internal.h"
+#include "scene_linear.h"
 #include "suzu/render/scene_clearance.h"
 #include "suzu/render/pixel_rig.h"
 #include "suzu/render/scene_theme.h"
@@ -616,10 +616,11 @@ bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, floa
   return true;
 }
 
+template <class P>
 void CompositeSlideText(const SceneTextSlide& slide, const PixelInk& ink, int width, int height,
-                        std::vector<uint8_t>& out) {
+                        std::vector<P>& out) {
   if (!slide.active || ink.dry.empty() || ink.wet.empty() ||
-      out.size() < static_cast<size_t>(width) * static_cast<size_t>(height) * 4) {
+      out.size() < static_cast<size_t>(width) * static_cast<size_t>(height) * kSpan<P>) {
     return;
   }
   const int m = ink.margin;
@@ -664,7 +665,12 @@ void CompositeSlideText(const SceneTextSlide& slide, const PixelInk& ink, int wi
         }
       }
       if (src[3] == 0) continue;
-      uint8_t* dst = &out[(static_cast<size_t>(oy) * static_cast<size_t>(width) + static_cast<size_t>(ox)) * 4];
+      P* dst = &out[(static_cast<size_t>(oy) * static_cast<size_t>(width) + static_cast<size_t>(ox)) * kSpan<P>];
+      if constexpr (std::is_same_v<P, float>) {
+        const float v[3] = {src[0] / 255.0f, src[1] / 255.0f, src[2] / 255.0f};
+        DisplayOver(dst, v, src[3] / 255.0f);
+        continue;
+      }
       const int inv = 255 - src[3];
       for (int i = 0; i < 4; ++i) {
         dst[i] = static_cast<uint8_t>(std::min(255, static_cast<int>(src[i]) + (static_cast<int>(dst[i]) * inv + 127) / 255));
@@ -672,5 +678,8 @@ void CompositeSlideText(const SceneTextSlide& slide, const PixelInk& ink, int wi
     }
   }
 }
+
+template void CompositeSlideText(const SceneTextSlide&, const PixelInk&, int, int, std::vector<uint8_t>&);
+template void CompositeSlideText(const SceneTextSlide&, const PixelInk&, int, int, std::vector<float>&);
 
 }  // namespace suzu::render

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <utility>
+#include <tuple>
 #include <vector>
 
 #include "suzu/render/pixel_rig.h"
@@ -306,6 +307,9 @@ struct Scene {
   float bloom_unit = 1.0f;  // 泛光的 1 dp 合多少像素
   std::shared_ptr<const PixelFrame> pixel;  // 像素装置，叠在其余内容之上
   SceneTextSlide text_slide{};              // 换选滑动时按选中框给文字分色
+  // 高动态范围：在线性浮点里合成到最后再压缩亮部。hdr 为高光能用掉屏幕多少余量，0 为只做线性合成
+  bool linear = false;
+  float hdr = 0.0f;
 };
 
 // 环（含倾斜、柔光、刻度）占的范围，相对圆心。只画一段弧时只算那一段；turning 为真（会旋转）时按整圈算，范围不随时间变
@@ -325,6 +329,12 @@ class SceneRenderer {
   bool RenderSmall(const Scene& scene, int cell, int& w, int& h, std::vector<uint8_t>& out_pbgra);
   // 上一次 Render 是否重算了几何与自发光
   bool LastFrameRebaked() const noexcept { return rebaked_; }
+  // 屏幕现在最亮能到白色的几倍，1 为普通输出。只对 hdr 打开的场景有用
+  void SetHeadroom(float v) noexcept { headroom_ = v > 1.0f ? v : 1.0f; }
+  // 上一次 Render 里光最亮到白色的几倍。没打开 hdr 时为 0
+  float Peak() const noexcept { return peak_; }
+  // 不为空时代替 out_pbgra（那时它是空的）：预乘 RGBA，半精度，sRGB 曲线，可以大于 1
+  const std::vector<uint16_t>& Extended() const noexcept { return extended_; }
 
  private:
   // 逐像素表面数据，按通道分开存放；行宽补齐到 4 的倍数，便于四路并行
@@ -378,8 +388,10 @@ class SceneRenderer {
   void SaveBehindModels(const Scene& s);
   bool RepaintModels(const Scene& s);
   bool RenderCoarse(const Scene& s, std::vector<uint8_t>& out);
-  void DrawSprites(const Scene& s, bool front, std::vector<uint8_t>& out);
-  void DrawOutline(const Scene& s, int index, std::vector<uint8_t>& out);
+  template <class P>
+  void DrawSprites(const Scene& s, bool front, std::vector<P>& out);
+  template <class P>
+  void DrawOutline(const Scene& s, int index, std::vector<P>& out);
   // 谁在前谁在后。models 从后到前；separate 标出可以单独重画的模型：在最前面，且不照亮别处
   struct Order {
     std::vector<int> models;
@@ -394,18 +406,29 @@ class SceneRenderer {
     const float* show = nullptr;    // 后面：更靠后的模型露出来的比例
     float* through = nullptr;       // 后面：已画的光环、光斑还透过多少
   };
-  void DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, const Overlay& how, std::vector<uint8_t>& out);
-  static void DrawHalo(const SceneHalo& h, int w, int ht, const Overlay& how, std::vector<uint8_t>& out);
-  static void Blend(const Overlay& how, size_t at, uint8_t* o, const Rgba& c, float k, float bias) noexcept;
-  void DrawShadow(const Scene& s, int index, std::vector<uint8_t>& out);
-  void DrawOverlays(const Scene& s, float glow, std::vector<uint8_t>& out);
+  template <class P>
+  void DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, const Overlay& how, std::vector<P>& out);
+  template <class P>
+  static void DrawHalo(const SceneHalo& h, int w, int ht, const Overlay& how, std::vector<P>& out);
+  template <class P, class C>
+  static void Blend(const Overlay& how, size_t at, P* o, const C& c, float k, float bias) noexcept;
+  template <class P>
+  void DrawShadow(const Scene& s, int index, std::vector<P>& out);
+  template <class P>
+  void DrawOverlays(const Scene& s, float glow, std::vector<P>& out);
+  template <class P>
+  void Compose(const Scene& s, float glow, bool blooms, std::vector<P>& out);
+  template <class P>
+  void Cap(const Scene& s, std::vector<P>& out);  // 文字和盖在文字前面的
+  void Develop(const Scene& s, std::vector<uint8_t>& out);  // 线性画布换成成图
   void CastSoftShadows(const Scene& s);
   void CoverRow(const Scene& s, int y, std::vector<float>& row, bool clear = false) const;  // clear：连透光的部分一起算
   bool StartBloom(const Scene& s);
   void AddBright(int x, int y, const LinearColor& c, float k) noexcept;
   void AddBrightModel(int x, int y, const LinearColor& lit, float k) noexcept;
   bool BloomRow(const Scene& s, int y, std::vector<float>& row) const;
-  void AddBloom(const Scene& s, std::vector<uint8_t>& out);
+  template <class P>
+  void AddBloom(const Scene& s, std::vector<P>& out);
   bool Mixed(const Scene& s, float depth, std::vector<float>& mask) const;
 
   // 一层玻璃算好的样子：每个像素从哪里取样、加多少光
@@ -425,7 +448,8 @@ class SceneRenderer {
   };
   static void ShapeGlass(const Scene& s, const SceneElement& e, GlassShell& shell);
   static bool StillFits(const Scene& s, const SceneElement& e, const GlassShell& shell) noexcept;
-  void DrawGlass(const Scene& s, std::vector<uint8_t>& out);
+  template <class P>
+  void DrawGlass(const Scene& s, std::vector<P>& out);
 
   // 透光的模型，见 scene_refract.cpp。画在打好光的成图上，此时它后面的东西都已画完
   struct MeshTile;
@@ -433,11 +457,17 @@ class SceneRenderer {
   class RefractPainter;
   static bool RasterMesh(const Scene& s, const SceneModel& m, int samples, MeshTile& tile, const MeshTracer* shell = nullptr);  // 有 shell 时跳过实心背面
   void PlanRefraction(const Scene& s);
-  void DrawRefraction(const Scene& s, int index, std::vector<uint8_t>& out);
+  template <class P>
+  void DrawRefraction(const Scene& s, int index, std::vector<P>& out);
 
   Scene baked_;
   std::vector<GlassShell> glass_;
-  std::vector<uint8_t> under_glass_;
+  // 各步骤画在 8 位成图上，或者线性画布上（见 scene_linear.h）
+  using Canvases = std::tuple<std::vector<uint8_t>, std::vector<float>>;
+  Canvases under_glass_;
+  std::vector<float> canvas_;
+  std::vector<uint16_t> extended_;
+  float headroom_ = 1.0f, peak_ = 0.0f;
   Order order_;
   // 每个模型盖住了多少，只覆盖它自己的范围
   struct ModelCover {
@@ -464,8 +494,8 @@ class SceneRenderer {
   std::vector<float> under_surface_;
   std::vector<int32_t> under_top_;
   std::vector<LinearColor> under_light_;
-  // 不动的光斑合成好的一层，预乘 BGRA
-  std::vector<uint8_t> halo_layer_;
+  // 不动的光斑合成好的一层
+  Canvases halo_layer_;
   std::vector<SceneHalo> halo_key_;
   std::vector<float> coverage_;
   std::vector<std::pair<int, int>> spans_;  // 光环在每一行碰到的列

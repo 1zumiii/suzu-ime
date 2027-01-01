@@ -25,6 +25,7 @@ inline float MeshDistance(SurfaceTexture kind, float x, float y, float pitch) no
 }
 
 // 挡在最前面的网，画在文字之后。只减光：没有光的地方本来就暗，看不出网，被照亮的地方才显出格子
-void DrawFrontMesh(const Scene& s, std::vector<uint8_t>& pbgra);
+template <class P>
+void DrawFrontMesh(const Scene& s, std::vector<P>& out);
 
 }  // namespace suzu::render

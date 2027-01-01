@@ -6,11 +6,12 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <tuple>
 #include <vector>
 
 #include "scene_environment.h"
 #include "scene_glow.h"
-#include "scene_internal.h"
+#include "scene_linear.h"
 
 namespace suzu::render {
 namespace {
@@ -28,6 +29,7 @@ constexpr float kInnerGlow = 0.55f;      // 自发光的材质，光走过一个
 // 一帧里所有折射的模型加起来大约花多久，毫秒。超出时逐级降低
 constexpr float kBudget = 4.3f;
 constexpr float kGlare = 1.6f;           // 单条光线最亮算到多少，免得一条亮线断成一串亮点
+constexpr float kBrightGlare = 2.8f;     // 亮部不急着压缩时放宽一些
 constexpr float kAlike = 0.06f;          // 与旁边的像素差得比这少，一条光线就够
 struct Quality { int rays, bounces, block; };
 constexpr std::array<Quality, 10> kQuality{{{4, 7, 1}, {3, 6, 1}, {2, 6, 1}, {2, 5, 1}, {1, 5, 1}, {1, 5, 2}, {1, 5, 3}, {1, 4, 4}, {1, 4, 6}, {1, 3, 8}}};
@@ -123,7 +125,7 @@ struct SceneRenderer::RefractCache {
   };
   std::vector<std::unique_ptr<Bent>> bent;
   Quality quality = kQuality[0];
-  std::vector<uint8_t> behind;
+  std::tuple<std::vector<uint8_t>, std::vector<float>> behind;  // 后一份是线性的，每像素 4 个数
   std::vector<LinearColor> frost, frost_alpha;  // 抹开的颜色、不透明度（只用 r）
   std::vector<float> hide;
   std::vector<Seen> nodes;
@@ -132,7 +134,8 @@ struct SceneRenderer::RefractCache {
 
 class SceneRenderer::RefractPainter {
  public:
-  RefractPainter(const Scene& s, const SceneModel& m, const MeshTile& tile, RefractCache& cache, const std::vector<uint8_t>* out);
+  template <class P>
+  RefractPainter(const Scene& s, const SceneModel& m, const MeshTile& tile, RefractCache& cache, const std::vector<P>* out);
   // 一个采样点。shine 为表面直接映出的光，单独给出
   Seen Trace(const MeshTile::Sample& at, float px, float py, int bounces, Seen& shine) const noexcept;
   const Look& LookAt(int part) const noexcept { return looks_[static_cast<size_t>(part)]; }
@@ -174,12 +177,14 @@ class SceneRenderer::RefractPainter {
   float sky_ = kSkyGain, eye_ = 0.0f;  // eye_：眼睛离模型中心多远，0 为无穷远
   float far_z_ = -kBackdrop;
   const uint8_t* behind_ = nullptr;
+  const float* linear_ = nullptr;       // 画布是线性的时用它
   Box view_;                            // behind_ 抄下来的范围
   const std::vector<LinearColor>*frost_ = nullptr, *frost_alpha_ = nullptr;
   int frost_w_ = 0, frost_h_ = 0;
 };
 
-SceneRenderer::RefractPainter::RefractPainter(const Scene& s, const SceneModel& m, const MeshTile& tile, RefractCache& cache, const std::vector<uint8_t>* out)
+template <class P>
+SceneRenderer::RefractPainter::RefractPainter(const Scene& s, const SceneModel& m, const MeshTile& tile, RefractCache& cache, const std::vector<P>* out)
     : s_(s), m_(m), mesh_(m.mesh.get()), tracer_(m.mesh->tracer.get()), around_(s) {
   float rough = 0.0f;
   for (const Mesh::Part& p : m.mesh->parts) {
@@ -220,16 +225,25 @@ SceneRenderer::RefractPainter::RefractPainter(const Scene& s, const SceneModel& 
   view_ = Box{std::max(0, std::min(tile.box.x0, static_cast<int>(m.x - reach))), std::max(0, std::min(tile.box.y0, static_cast<int>(m.y - reach))),
               std::min(s.width, std::max(tile.box.x1, static_cast<int>(m.x + reach))), std::min(s.height, std::max(tile.box.y1, static_cast<int>(m.y + reach)))};
   const size_t w = static_cast<size_t>(view_.x1 - view_.x0), h = static_cast<size_t>(view_.y1 - view_.y0);
-  cache.behind.resize(w * h * 4);
-  for (size_t y = 0; y < h; ++y) std::copy_n(&(*out)[((static_cast<size_t>(view_.y0) + y) * static_cast<size_t>(s.width) + static_cast<size_t>(view_.x0)) * 4], w * 4, &cache.behind[y * w * 4]);
-  behind_ = cache.behind.data();
+  std::vector<P>& behind = std::get<std::vector<P>>(cache.behind);
+  behind.resize(w * h * 4);
+  for (size_t y = 0; y < h; ++y) {
+    const P* from = &(*out)[((static_cast<size_t>(view_.y0) + y) * static_cast<size_t>(s.width) + static_cast<size_t>(view_.x0)) * kSpan<P>];
+    if constexpr (std::is_same_v<P, float>) {
+      for (size_t x = 0; x < w; ++x) std::copy_n(from + x * kSpan<P>, 4, &behind[(y * w + x) * 4]);
+    } else {
+      std::copy_n(from, w * 4, &behind[y * w * 4]);
+    }
+  }
+  if constexpr (std::is_same_v<P, float>) linear_ = behind.data();
+  else behind_ = behind.data();
   if (!(rough > 0.1f)) return;
   // 磨砂的玻璃后面是糊的：缩小四倍再抹开
   frost_w_ = (view_.x1 - view_.x0 + kLow - 1) / kLow, frost_h_ = (view_.y1 - view_.y0 + kLow - 1) / kLow;
   std::vector<LinearColor> low(static_cast<size_t>(frost_w_) * static_cast<size_t>(frost_h_)), open(low.size());
   for (size_t y = 0; y < h; ++y) {
     for (size_t x = 0; x < w; ++x) {
-      const uint8_t* p = &cache.behind[(y * w + x) * 4];
+      const P* p = &behind[(y * w + x) * 4];
       constexpr float k = 1.0f / (kLow * kLow);
       const size_t at = y / kLow * static_cast<size_t>(frost_w_) + x / kLow;
       AddScaled(low[at], LinearColor{static_cast<float>(p[2]), static_cast<float>(p[1]), static_cast<float>(p[0])}, k);
@@ -294,7 +308,7 @@ void SceneRenderer::RefractPainter::Sky(const Vec3& p, const Vec3& d, const Rgb&
 
 // 画面上一点已经画好的颜色。没有画面的部分透出去
 void SceneRenderer::RefractPainter::Behind(float x, float y, const Rgb& w, float rough, Seen& to) const noexcept {
-  if (behind_ == nullptr || !(x >= 0.0f) || !(y >= 0.0f) || x >= static_cast<float>(s_.width) || y >= static_cast<float>(s_.height)) {
+  if ((behind_ == nullptr && linear_ == nullptr) || !(x >= 0.0f) || !(y >= 0.0f) || x >= static_cast<float>(s_.width) || y >= static_cast<float>(s_.height)) {
     for (int i = 0; i < 3; ++i) to.through.v[i] += w.v[i];
     return;
   }
@@ -302,10 +316,14 @@ void SceneRenderer::RefractPainter::Behind(float x, float y, const Rgb& w, float
   const float fx = std::clamp(x - 0.5f - static_cast<float>(view_.x0), 0.0f, static_cast<float>(vw - 1)), fy = std::clamp(y - 0.5f - static_cast<float>(view_.y0), 0.0f, static_cast<float>(vh - 1));
   const int ix = static_cast<int>(fx), iy = static_cast<int>(fy), jx = std::min(ix + 1, vw - 1), jy = std::min(iy + 1, vh - 1);
   const float u = fx - static_cast<float>(ix), v = fy - static_cast<float>(iy);
-  const auto texel = [&](int px, int py) { return behind_ + (static_cast<size_t>(py) * static_cast<size_t>(vw) + static_cast<size_t>(px)) * 4; };
-  const uint8_t *a = texel(ix, iy), *b = texel(jx, iy), *c = texel(ix, jy), *d = texel(jx, jy);
   float got[4];
-  for (int i = 0; i < 4; ++i) got[i] = (a[i] * (1.0f - u) + b[i] * u) * (1.0f - v) + (c[i] * (1.0f - u) + d[i] * u) * v;
+  const auto take = [&](const auto* from) {
+    const auto texel = [&](int px, int py) { return from + (static_cast<size_t>(py) * static_cast<size_t>(vw) + static_cast<size_t>(px)) * 4; };
+    const auto *a = texel(ix, iy), *b = texel(jx, iy), *c = texel(ix, jy), *d = texel(jx, jy);
+    for (int i = 0; i < 4; ++i) got[i] = (a[i] * (1.0f - u) + b[i] * u) * (1.0f - v) + (c[i] * (1.0f - u) + d[i] * u) * v;
+  };
+  if (linear_ != nullptr) take(linear_);
+  else take(behind_);
   if (frost_ != nullptr && rough > 0.1f) {
     const float lx = std::clamp(fx / kLow - 0.375f, 0.0f, static_cast<float>(frost_w_ - 1)), ly = std::clamp(fy / kLow - 0.375f, 0.0f, static_cast<float>(frost_h_ - 1));
     const int kx = static_cast<int>(lx), ky = static_cast<int>(ly), mx = std::min(kx + 1, frost_w_ - 1), my = std::min(ky + 1, frost_h_ - 1);
@@ -318,9 +336,10 @@ void SceneRenderer::RefractPainter::Behind(float x, float y, const Rgb& w, float
     const float soft[4] = {m.b, m.g, m.r, blend(*frost_alpha_).r};
     for (int i = 0; i < 4; ++i) got[i] += (soft[i] - got[i]) * k;
   }
-  const float alpha = got[3] * (1.0f / 255.0f), open = 1.0f - alpha;
+  const float alpha = linear_ != nullptr ? got[3] : got[3] * (1.0f / 255.0f), open = 1.0f - alpha;
   for (int i = 0; i < 3; ++i) {
-    if (alpha > 0.004f) to.color.v[i] += w.v[i] * alpha * DecodeSrgb(got[2 - i] / alpha);
+    if (linear_ != nullptr) to.color.v[i] += w.v[i] * got[2 - i];
+    else if (alpha > 0.004f) to.color.v[i] += w.v[i] * alpha * DecodeSrgb(got[2 - i] / alpha);
     to.through.v[i] += w.v[i] * open;
   }
 }
@@ -549,7 +568,8 @@ void SceneRenderer::PlanRefraction(const Scene& s) {
   for (const auto& b : bent) b->used = false;
 }
 
-void SceneRenderer::DrawRefraction(const Scene& s, int index, std::vector<uint8_t>& out) {
+template <class P>
+void SceneRenderer::DrawRefraction(const Scene& s, int index, std::vector<P>& out) {
   const size_t self = static_cast<size_t>(index);
   const SceneModel& m = s.models[self];
   const std::shared_ptr<MeshTile> tile = model_cover_[self].tile;
@@ -589,7 +609,7 @@ void SceneRenderer::DrawRefraction(const Scene& s, int index, std::vector<uint8_
   const auto trace = [&](int x, int y, int i) {
     Seen shine, one = painter.Trace(*sample(x, y, i), spot(x, i % n), spot(y, i / n), cache.quality.bounces, shine);
     one.Add(shine, 1.0f);
-    for (float& v : one.color.v) v = std::min(v, kGlare);
+    for (float& v : one.color.v) v = std::min(v, std::is_same_v<P, float> ? kBrightGlare : kGlare);
     return one;
   };
 
@@ -676,17 +696,33 @@ void SceneRenderer::DrawRefraction(const Scene& s, int index, std::vector<uint8_
       const float through = std::min({sum.through.v[0] * tint[0], sum.through.v[1] * tint[1], sum.through.v[2] * tint[2]});
       for (int i = 0; i < 3; ++i) light.v[i] += std::max(0.0f, sum.through.v[i] * tint[i] - through) * kHaze;
       if (blooms) AddBrightModel(x, y, LinearColor{light.v[0], light.v[1], light.v[2]}, m.bloom * cover);
-      float lit[4], code[3];
-      ToneMap(F4::Load(std::array<float, 4>{light.v[2], light.v[1], light.v[0], 0.0f}.data())).Store(lit);
-      for (int i = 0; i < 3; ++i) code[i] = encode[static_cast<size_t>(std::min(1.0f, lit[i]) * 4096.0f + 0.5f)];
-      const float alpha = std::max({1.0f - std::sqrt(Sat(through)), code[0], code[1], code[2]});
-      uint8_t* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * 4];
-      const float room = under ? (1.0f - static_cast<float>(o[3]) / 255.0f) * cover : cover, keep = under ? 1.0f : 1.0f - cover;
-      const float bias = hard_ ? 0.5f : noise[(x + 12) & (kNoiseSide - 1)] * 0.4f + 0.5f;
-      o[3] = static_cast<uint8_t>(std::min(255.0f, static_cast<float>(o[3]) * keep + alpha * 255.0f * room + bias));
-      for (int i = 0; i < 3; ++i) o[i] = static_cast<uint8_t>(std::min(static_cast<float>(o[3]), static_cast<float>(o[i]) * keep + code[i] * 255.0f * room + bias));
+      if constexpr (std::is_same_v<P, float>) {
+        const float most = Encode(light.Most()), solid = std::max(1.0f - std::sqrt(Sat(through)), std::min(1.0f, most));
+        if (!(solid > 0.0f)) continue;
+        // 半透明处光不随透明度变淡：折成预乘之后正好是它的颜色
+        const auto fit = [&](float v) { return solid >= 1.0f ? v : Decode(Encode(v) / solid); };
+        const LinearColor c{fit(light.v[0]), fit(light.v[1]), fit(light.v[2])};
+        float* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * kSpan<P>];
+        const float keep = under ? 1.0f : 1.0f - cover, k = (under ? (1.0f - o[3]) * cover : cover) * solid;
+        o[0] = o[0] * keep + c.b * k, o[1] = o[1] * keep + c.g * k, o[2] = o[2] * keep + c.r * k;
+        o[3] = o[3] * keep + k, o[7] = o[7] * keep + k;
+        continue;
+      } else {
+        float lit[4], code[3];
+        ToneMap(F4::Load(std::array<float, 4>{light.v[2], light.v[1], light.v[0], 0.0f}.data())).Store(lit);
+        for (int i = 0; i < 3; ++i) code[i] = encode[static_cast<size_t>(std::min(1.0f, lit[i]) * 4096.0f + 0.5f)];
+        const float alpha = std::max({1.0f - std::sqrt(Sat(through)), code[0], code[1], code[2]});
+        uint8_t* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * 4];
+        const float room = under ? (1.0f - static_cast<float>(o[3]) / 255.0f) * cover : cover, keep = under ? 1.0f : 1.0f - cover;
+        const float bias = hard_ ? 0.5f : noise[(x + 12) & (kNoiseSide - 1)] * 0.4f + 0.5f;
+        o[3] = static_cast<uint8_t>(std::min(255.0f, static_cast<float>(o[3]) * keep + alpha * 255.0f * room + bias));
+        for (int i = 0; i < 3; ++i) o[i] = static_cast<uint8_t>(std::min(static_cast<float>(o[3]), static_cast<float>(o[i]) * keep + code[i] * 255.0f * room + bias));
+      }
     }
   }
 }
+
+template void SceneRenderer::DrawRefraction(const Scene&, int, std::vector<uint8_t>&);
+template void SceneRenderer::DrawRefraction(const Scene&, int, std::vector<float>&);
 
 }  // namespace suzu::render

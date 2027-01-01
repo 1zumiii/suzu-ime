@@ -8,6 +8,7 @@
 namespace suzu::render {
 
 // 扫描线、雪花点和光带，叠在各形状的表面上，不受光照
-void DrawSurfaceFx(const Scene& s, std::vector<uint8_t>& out);
+template <class P>
+void DrawSurfaceFx(const Scene& s, std::vector<P>& out);
 
 }  // namespace suzu::render

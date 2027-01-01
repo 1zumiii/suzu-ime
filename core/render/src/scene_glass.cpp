@@ -4,7 +4,7 @@
 #include <cmath>
 
 #include "scene_environment.h"
-#include "scene_internal.h"
+#include "scene_linear.h"
 
 namespace suzu::render {
 namespace {
@@ -18,6 +18,11 @@ bool Same(const SceneGlass& a, const SceneGlass& b) noexcept {
 uint8_t Mix8(const uint8_t* p, size_t stride, size_t c, float u, float v) noexcept {
   const float a = p[c] + (p[c + 4] - p[c]) * u, b = p[c + stride] + (p[c + stride + 4] - p[c + stride]) * u;
   return static_cast<uint8_t>(a + (b - a) * v + 0.5f);
+}
+inline uint8_t MixAt(const uint8_t* p, size_t stride, size_t c, float u, float v) noexcept { return Mix8(p, stride, c, u, v); }
+inline float MixAt(const float* p, size_t stride, size_t c, float u, float v) noexcept {
+  const float a = p[c] + (p[c + 8] - p[c]) * u, b = p[c + stride] + (p[c + stride + 8] - p[c + stride]) * u;
+  return a + (b - a) * v;
 }
 
 }  // namespace
@@ -76,8 +81,11 @@ bool SceneRenderer::StillFits(const Scene& s, const SceneElement& e, const Glass
   return g.width == s.width && g.height == s.height && g.unit == s.bloom_unit && SameShape(g.from, e) && Same(g.from.glass, e.glass) && render::Same(g.env, s.environment);
 }
 
-void SceneRenderer::DrawGlass(const Scene& s, std::vector<uint8_t>& out) {
+template <class P>
+void SceneRenderer::DrawGlass(const Scene& s, std::vector<P>& out) {
   size_t used = 0;
+  constexpr size_t n = kSpan<P>;
+  std::vector<P>& below = std::get<std::vector<P>>(under_glass_);
   const std::vector<float>& encode = EncodeTable();
   for (const SceneElement& e : s.elements) {
     if (!(e.glass.thickness > 0.0f) || e.rect.Empty()) continue;
@@ -93,25 +101,36 @@ void SceneRenderer::DrawGlass(const Scene& s, std::vector<uint8_t>& out) {
     const GlassShell& g = glass_[used++];
     // 取样的位置都在玻璃底下，先抄一份再改
     const Box& b = g.box;
-    const size_t w = static_cast<size_t>(std::max(0, b.x1 - b.x0)), h = static_cast<size_t>(std::max(0, b.y1 - b.y0)), row = (w + 1) * 4;
+    const size_t w = static_cast<size_t>(std::max(0, b.x1 - b.x0)), h = static_cast<size_t>(std::max(0, b.y1 - b.y0)), row = (w + 1) * n;
     if (w == 0 || h == 0) continue;
-    under_glass_.assign(row * (h + 1), 0);
-    const size_t have = static_cast<size_t>(std::min(b.x1, s.width) - b.x0) * 4;
-    for (size_t y = 0; y < h; ++y) std::copy_n(&out[((static_cast<size_t>(b.y0) + y) * s.width + b.x0) * 4], have, &under_glass_[y * row]);
+    below.assign(row * (h + 1), P{});
+    const size_t have = static_cast<size_t>(std::min(b.x1, s.width) - b.x0) * n;
+    for (size_t y = 0; y < h; ++y) std::copy_n(&out[((static_cast<size_t>(b.y0) + y) * s.width + b.x0) * n], have, &below[y * row]);
     const LinearColor& c = g.from.glass.color;
     const float tint[3] = {c.b, c.g, c.r};
     for (size_t y = 0; y < h; ++y) {
       for (size_t x = 0; x < w; ++x) {
         const GlassShell::Pixel& p = g.at[y * w + x];
         if (p.cover <= 0.0f) continue;
-        uint8_t* o = &out[((static_cast<size_t>(b.y0) + y) * s.width + b.x0 + x) * 4];
+        P* o = &out[((static_cast<size_t>(b.y0) + y) * s.width + b.x0 + x) * n];
         const auto sample = [&](size_t c, float k) {
           const float sx = std::clamp(static_cast<float>(x) - p.dx * k, 0.0f, static_cast<float>(w - 1)), sy = std::clamp(static_cast<float>(y) - p.dy * k, 0.0f, static_cast<float>(h - 1));
           const size_t ix = static_cast<size_t>(sx), iy = static_cast<size_t>(sy);
-          return Mix8(&under_glass_[iy * row + ix * 4], row, c, sx - static_cast<float>(ix), sy - static_cast<float>(iy));
+          return MixAt(&below[iy * row + ix * n], row, c, sx - static_cast<float>(ix), sy - static_cast<float>(iy));
         };
         const float bend[4] = {1.0f + p.split, 1.0f, 1.0f - p.split, 1.0f};
         const float light[3] = {p.light.b, p.light.g, p.light.r};
+        if constexpr (std::is_same_v<P, float>) {
+          for (size_t i = 0; i < 3; ++i) {
+            const float seen = o[i] + (sample(i, bend[i]) - o[i]) * p.cover, stain = ShadeLinear(1.0f + (tint[i] - 1.0f) * p.tint * p.cover);
+            o[i] = seen * stain, o[i + 4] = (o[i + 4] + (sample(i + 4, bend[i]) - o[i + 4]) * p.cover) * stain;
+          }
+          for (const size_t i : {size_t{3}, size_t{7}}) o[i] += (sample(i, 1.0f) - o[i]) * p.cover;
+          LayLight(o, p.light, 1.0f);
+          // 光比底下还实的地方，透明度跟着提，颜色仍是预乘的
+          o[3] = std::max(o[3], std::min(1.0f, Encode(std::max({o[0], o[1], o[2]}))));
+          continue;
+        }
         float most = 0.0f;
         for (size_t i = 0; i < 4; ++i) {
           const float seen = o[i] + (sample(i, bend[i]) - o[i]) * p.cover;
@@ -130,5 +149,8 @@ void SceneRenderer::DrawGlass(const Scene& s, std::vector<uint8_t>& out) {
   }
   glass_.resize(used);
 }
+
+template void SceneRenderer::DrawGlass(const Scene&, std::vector<uint8_t>&);
+template void SceneRenderer::DrawGlass(const Scene&, std::vector<float>&);
 
 }  // namespace suzu::render

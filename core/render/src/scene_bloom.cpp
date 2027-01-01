@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "scene_blur.h"
-#include "scene_internal.h"
+#include "scene_linear.h"
 
 namespace suzu::render {
 namespace {
@@ -18,7 +18,6 @@ constexpr Scale kTight{1.6f, 0.5f};
 constexpr std::array<Scale, 2> kWide{{{4.0f, 0.3f}, {9.0f, 0.2f}}};  // 散得开的再缩小一半算
 constexpr float kOnSource = 0.25f;   // 散出的光落回模型自己身上的比例，全加回去会把切面洗白
 constexpr float kKnee = 0.35f;       // 模型上越亮的地方散出的光越多，暗处几乎没有
-constexpr float kBackdrop = 0.24f;   // 窗口后面有什么无从得知，按偏暗的背景折算加多少
 constexpr float kEdgeFade = 7.0f;    // 靠近画布边缘时收掉，dp，免得切出一条边
 constexpr float kFaint = 0.0006f;
 
@@ -65,7 +64,8 @@ void SceneRenderer::AddBrightModel(int x, int y, const LinearColor& lit, float k
   if (l > 0.0f) AddBright(x, y, lit, k * l / (l + kKnee));
 }
 
-void SceneRenderer::AddBloom(const Scene& s, std::vector<uint8_t>& out) {
+template <class P>
+void SceneRenderer::AddBloom(const Scene& s, std::vector<P>& out) {
   const int w = bright_w_, h = static_cast<int>(bright_.size()) / std::max(1, w);
   if (w <= 0 || h <= 0) return;
   std::vector<LinearColor> sum = Blurred(bright_, w, h, kTight.sigma * s.bloom_unit / kLow);
@@ -129,17 +129,27 @@ void SceneRenderer::AddBloom(const Scene& s, std::vector<uint8_t>& out) {
     for (int cell = 0; cell < w; ++cell) {
       if (!lit[static_cast<size_t>(cell)]) continue;
       for (int x = cell * kLow; x < std::min(s.width, (cell + 1) * kLow); ++x) {
-        uint8_t* o = &out[(static_cast<size_t>(y) * s.width + x) * 4];
+        P* o = &out[(static_cast<size_t>(y) * s.width + x) * kSpan<P>];
         LinearColor c = row.At(x);
         const float keep = 1.0f - (1.0f - kOnSource) * source[static_cast<size_t>(x)];
         c = LinearColor{c.r * keep, c.g * keep, c.b * keep};
-        const float behind = (255 - o[3]) * kBackdrop, bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
-        o[0] = lift(o[0], behind, c.b, bias);
-        o[1] = lift(o[1], behind, c.g, bias);
-        o[2] = lift(o[2], behind, c.r, bias);
+        if constexpr (std::is_same_v<P, float>) {
+          // 窗口背后的那份先记着，收尾时按还露出多少折算
+          if (o[3] > 0.0f) LayLight(o, c, o[3]);
+          o[4] = c.b, o[5] = c.g, o[6] = c.r;
+          continue;
+        } else {
+          const float behind = (255 - o[3]) * kWindowBehind, bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
+          o[0] = lift(o[0], behind, c.b, bias);
+          o[1] = lift(o[1], behind, c.g, bias);
+          o[2] = lift(o[2], behind, c.r, bias);
+        }
       }
     }
   }
 }
+
+template void SceneRenderer::AddBloom(const Scene&, std::vector<uint8_t>&);
+template void SceneRenderer::AddBloom(const Scene&, std::vector<float>&);
 
 }  // namespace suzu::render

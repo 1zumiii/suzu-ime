@@ -335,6 +335,7 @@ typedef struct SuzuRenderSceneInfo {
   const char* name_utf8;   // 显示名，与 scene 同寿命
   float frost;             // 大于 0 时底板想透出背后模糊过的画面，见 suzu_render_scene_canvas_set_backdrop
   float text_grid;         // 大于 0 时平台先把每个字画成这么多格高，再按字号放大，用什么字体都一样
+  float hdr;               // 大于 0 时高光可以超过白色，见 suzu_render_scene_canvas_set_headroom
 } SuzuRenderSceneInfo;
 int suzu_render_scene_info(const SuzuRenderScene* scene, SuzuRenderSceneInfo* out_info);
 
@@ -365,6 +366,9 @@ SuzuRenderSceneCanvas* suzu_render_scene_canvas_create(void);
 void suzu_render_scene_canvas_destroy(SuzuRenderSceneCanvas* canvas);
 // 平台在底板后面垫好了模糊的背景，之后画的底板按主题变透。默认为 0：底板保持不透
 void suzu_render_scene_canvas_set_backdrop(SuzuRenderSceneCanvas* canvas, int ready);
+// 屏幕现在最亮能到白色的几倍，默认为 1。大于 1 时 hdr 打开的主题把成图放在 extended_rgba 里，
+// 平台看 peak 决定什么时候用：光不比白色亮就不必设。给出去的图不超过这个倍数，另有 2.5 的上限。截图、缩略图、导出都不要设
+void suzu_render_scene_canvas_set_headroom(SuzuRenderSceneCanvas* canvas, float headroom);
 // 系统要求减少动态效果时设为 1，换选过渡直接到位。默认为 0
 void suzu_render_scene_canvas_set_reduced_motion(SuzuRenderSceneCanvas* canvas, int reduced);
 // 候选窗收起后调用：下一次弹出时不从上次的选中处滑过来。30 秒内再弹出，部件接着上次的状态，更久才重新演“出现”
@@ -390,6 +394,9 @@ typedef struct SuzuRenderSceneImage {
   const uint8_t* pbgra;  // sRGB 预乘 BGRA，行间无空隙；下一次绘制或销毁 canvas 之前有效
   size_t pbgra_size;
   SuzuRenderRectF solid;  // 不该压住光标的范围，不含光晕，原点同排版画布。与候选框一样大时为空
+  float peak;             // 光最亮到白色的几倍（压缩之前）。大于 1 时值得向系统要扩展范围。没打开 hdr 的主题为 0
+  const uint16_t* extended_rgba;  // 不为空时代替 pbgra：预乘 RGBA，半精度，sRGB 曲线延伸到 1 以上。寿命同 pbgra
+  size_t extended_size;   // 字节数
 } SuzuRenderSceneImage;
 // 画一帧。max_pixels 为 0 时不限大小
 int suzu_render_scene_draw(SuzuRenderSceneCanvas* canvas,

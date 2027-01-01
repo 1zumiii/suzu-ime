@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "scene_internal.h"
+#include "scene_linear.h"
 #include "scene_surface.h"
 #include "suzu/render/scene_parts.h"
 
@@ -48,7 +48,8 @@ uint8_t Quantized(float v, float levels) noexcept { return static_cast<uint8_t>(
 
 }  // namespace
 
-void SceneRenderer::DrawSprites(const Scene& s, bool front, std::vector<uint8_t>& out) {
+template <class P>
+void SceneRenderer::DrawSprites(const Scene& s, bool front, std::vector<P>& out) {
   // 在后面的由近及远垫进去
   const int n = static_cast<int>(s.sprites.size());
   for (int i = 0; i < n; ++i) {
@@ -80,9 +81,16 @@ void SceneRenderer::DrawSprites(const Scene& s, bool front, std::vector<uint8_t>
         if (cx < 0 || cy < 0) continue;
         const uint8_t c = frame[static_cast<size_t>(cy) * static_cast<size_t>(art.width) + static_cast<size_t>(cx)];
         if (c == 0) continue;
-        uint8_t* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * 4];
-        if (front) BlendOver(o, colors[c], p.opacity, 0.5f);
-        else BlendUnder(o, colors[c], p.opacity, 0.5f);
+        P* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * kSpan<P>];
+        if constexpr (std::is_same_v<P, float>) {
+          // 比白色还亮的才算光，其余照原色
+          const float lit = Sat((std::max({light[c].r, light[c].g, light[c].b}) - 1.0f) * 4.0f);
+          if (front) LayOver(o, light[c], p.opacity, lit);
+          else LayUnder(o, light[c], p.opacity, lit);
+        } else {
+          if (front) BlendOver(o, colors[c], p.opacity, 0.5f);
+          else BlendUnder(o, colors[c], p.opacity, 0.5f);
+        }
         if (p.bloom > 0.0f && bright_w_ > 0) AddBrightModel(x, y, light[c], p.bloom * p.opacity);
       }
     }
@@ -103,7 +111,11 @@ SceneSurfaceFx SceneThemeSurfaceFx::At(float s, double t) const noexcept {
   return o;
 }
 
-void DrawSurfaceFx(const Scene& s, std::vector<uint8_t>& out) {
+template void SceneRenderer::DrawSprites(const Scene&, bool, std::vector<uint8_t>&);
+template void SceneRenderer::DrawSprites(const Scene&, bool, std::vector<float>&);
+
+template <class P>
+void DrawSurfaceFx(const Scene& s, std::vector<P>& out) {
   for (size_t i = 0; i < s.elements.size(); ++i) {
     const SceneElement& e = s.elements[i];
     const SceneSurfaceFx& f = e.fx;
@@ -124,12 +136,21 @@ void DrawSurfaceFx(const Scene& s, std::vector<uint8_t>& out) {
       if (line <= 0.0f && f.noise <= 0.0f && f.sweep <= 0.0f) continue;
       for (int x = x0; x < x1; ++x) {
         const float px = static_cast<float>(x) + 0.5f, inside = Sat(0.5f - ShapeDistance(e, px, py)) * e.presence;
-        uint8_t* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * 4];
+        P* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * kSpan<P>];
         if (inside <= 0.0f || o[3] == 0) continue;
-        const uint8_t alpha = o[3];
+        const P alpha = o[3];
+        float shown[3];
+        bool changed = false;
+        const auto load = [&]() { for (int j = 0; j < 3; ++j) shown[j] = Encode(static_cast<float>(o[j]) / alpha); };
         const auto lay = [&](const Rgba& c, float k) {
           if (k <= 0.0f) return;
           // 只改颜色，不改透明度
+          if constexpr (std::is_same_v<P, float>) {
+            if (!changed) load(), changed = true;
+            const float to[3] = {c.b / 255.0f, c.g / 255.0f, c.r / 255.0f};
+            for (int j = 0; j < 3; ++j) shown[j] += (to[j] - shown[j]) * k;
+            return;
+          }
           const float a = static_cast<float>(alpha) / 255.0f, to[3] = {c.b * a, c.g * a, c.r * a};
           for (int j = 0; j < 3; ++j) o[j] = static_cast<uint8_t>(static_cast<float>(o[j]) + (to[j] - static_cast<float>(o[j])) * k + 0.5f);
         };
@@ -143,10 +164,16 @@ void DrawSurfaceFx(const Scene& s, std::vector<uint8_t>& out) {
           lay(f.sweep_color, d * d * (3.0f - 2.0f * d) * f.sweep * inside);
         }
         lay(f.line_color, line * inside);
+        if constexpr (std::is_same_v<P, float>) {
+          for (int j = 0; j < 3 && changed; ++j) o[j] = alpha * Decode(shown[j]);
+        }
       }
     }
   }
 }
+
+template void DrawSurfaceFx(const Scene&, std::vector<uint8_t>&);
+template void DrawSurfaceFx(const Scene&, std::vector<float>&);
 
 // 形状的边落在整格上，模型每格只取一次色，边缘就是硬的
 bool SceneRenderer::RenderSmall(const Scene& s, int cell, int& w, int& h, std::vector<uint8_t>& out) {

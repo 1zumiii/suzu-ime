@@ -343,4 +343,11 @@ bool LoadScenePixelate(const Value& root, SceneTheme& theme, std::string& error)
   return theme.pixel_levels = static_cast<int>(levels), true;
 }
 
+bool LoadSceneHdr(const Value& root, SceneTheme& theme, std::string& error) {
+  const Node n{root.Find("hdr"), "hdr", error};
+  if (!n) return true;
+  theme.linear = true, theme.hdr = 0.5f;
+  return n.Keys({"strength"}) && n.Num("strength", 0, 1, theme.hdr);
+}
+
 }  // namespace suzu::render

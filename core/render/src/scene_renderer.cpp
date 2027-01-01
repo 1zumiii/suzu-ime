@@ -8,7 +8,7 @@
 
 #include "scene_environment.h"
 #include "scene_glow.h"
-#include "scene_internal.h"
+#include "scene_linear.h"
 #include "scene_refract.h"
 #include "scene_surface.h"
 #include "scene_texture.h"
@@ -639,7 +639,9 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
   const std::vector<float>& encode = EncodeTable();
   const size_t stride = static_cast<size_t>(stride_);
   std::vector<float> lit(stride * n_cast), cast(stride), drop(stride);
-  out.assign(static_cast<size_t>(s.width) * s.height * 4, 0);
+  peak_ = 0.0f, extended_.clear();
+  if (s.linear) canvas_.resize(static_cast<size_t>(s.width) * s.height * 8);
+  else out.assign(static_cast<size_t>(s.width) * s.height * 4, 0);
   CastSoftShadows(s);
   const bool blooms = StartBloom(s);
   std::vector<float> bloom_row(blooms ? stride : 0);
@@ -707,6 +709,10 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
       if (!AnyGt(alpha, 0.0f)) {
         // 没有表面的地方只有投影：黑色加透明度
         const F4 d = Min(F4::Load(&drop[static_cast<size_t>(x)]), 1.0f);
+        if (s.linear) {
+          LayRow(&canvas_[(static_cast<size_t>(y) * s.width + x) * 8], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, d, 0.0f, exact, std::min(4, s.width - x));
+          continue;
+        }
         if (!AnyGt(d, 0.0f)) continue;
         int32_t a[4];
         const F4 bias = F4::Load(&dither_row[(x + 12) & (kNoiseSide - 1)]) * dither + 0.5f;
@@ -758,6 +764,11 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
       F4 shade = Min(F4::Load(&drop[static_cast<size_t>(x)]), 1.0f);
       if (s.see_through > 0.0f) shade = shade * Max(F4(1.0f) - alpha * (1.0f / std::max(0.05f, 1.0f - s.see_through)), 0.0f);
       const F4 cover = alpha + shade * (F4(1.0f) - alpha);
+      if (s.linear) {
+        const F4 model = exact ? F4(0.0f) : SelectGt(F4::FromInt(&f.top[p]), static_cast<float>(s.elements.size()) - 0.5f, 1.0f, 0.0f);
+        LayRow(&canvas_[(static_cast<size_t>(y) * s.width + x) * 8], b, g, r, F4::Load(&f.inv_alpha[p]), alpha, cover, model, exact, std::min(4, s.width - x));
+        continue;
+      }
       const F4 a8 = SelectGt(cover, 0.9995f, 255.0f, SelectGt(cover, 0.0f, cover * 255.0f + bias, 0.0f));
       const F4 inv = F4::Load(&f.inv_alpha[p]), scale = alpha * 255.0f;
       auto channel = [&](F4 c, int32_t* to) {
@@ -799,18 +810,14 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
     glow = lo;
   }
 
-  for (size_t i = 0; i < s.elements.size(); ++i) DrawShadow(s, static_cast<int>(i), out);
-  for (size_t i = 0; i < s.elements.size(); ++i) DrawOutline(s, static_cast<int>(i), out);
-  DrawSurfaceFx(s, out);
-  PlanRefraction(s);
-  DrawOverlays(s, glow, out);
-  DrawSprites(s, false, out);
-  DrawSprites(s, true, out);
-  if (blooms) AddBloom(s, out);
-  if (s.pixel != nullptr) pixel_.Draw(*s.pixel, s.width, s.height, out);
-  else if (s.text_slide.active && !ink_.dry.empty()) CompositeSlideText(s.text_slide, ink_, s.width, s.height, out);
-  DrawFrontMesh(s, out);
-  DrawGlass(s, out);
+  if (s.linear) {
+    Compose(s, glow, blooms, canvas_);
+    Develop(s, out);
+  } else {
+    Compose(s, glow, blooms, out);
+    if (s.pixel != nullptr) pixel_.Draw(*s.pixel, s.width, s.height, out);
+    Cap(s, out);
+  }
   return true;
 }
 

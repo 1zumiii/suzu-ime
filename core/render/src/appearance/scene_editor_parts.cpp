@@ -63,7 +63,7 @@ bool PutPart(int kind, Value& part, const Value& op) {
   return kind == 5 ? Put(part, op, kProps, kSpriteOwn) : kind == 2 ? Put(part, op, kProps, kModelOwn) : Put(part, op, kShared);
 }
 bool PutSlot(Value& slot, const Value& op) { return Put(slot, op, {"surface"}); }
-bool PutScene(Value& root, const Value& op) { return Put(root, op, {"pixelate"}); }
+bool PutScene(Value& root, const Value& op) { return Put(root, op, {"pixelate", "hdr"}); }
 
 // 一颗小星星，换成自己的图之前先看得见位置
 Value NewSprite() {
@@ -105,6 +105,7 @@ bool NeedsLightProps(const Value& root) {
 }
 
 bool NeedsRefraction(const Value& root) {
+  if (root.Find("hdr") != nullptr) return true;
   const Value *models = root.Find("models"), *slots = FindObject(&root, "slots");
   if (models != nullptr && std::any_of(models->array.begin(), models->array.end(), [](const Value& m) { return m.Find("refract") != nullptr; })) return true;
   return slots != nullptr && std::any_of(slots->object.begin(), slots->object.end(), [](const auto& s) {

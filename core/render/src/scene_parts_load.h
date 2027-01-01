@@ -18,5 +18,6 @@ bool LoadModelRefract(const json::Value& part, const std::string& at, SceneRefra
 bool LoadSurfaceFx(const json::Value& slot, const std::string& at, SceneThemeSurfaceFx& out, std::string& error);
 bool LoadSceneSprites(const json::Value& root, SceneTheme& theme, std::string& error);
 bool LoadScenePixelate(const json::Value& root, SceneTheme& theme, std::string& error);
+bool LoadSceneHdr(const json::Value& root, SceneTheme& theme, std::string& error);
 
 }  // namespace suzu::render

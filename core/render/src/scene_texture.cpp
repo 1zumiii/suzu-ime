@@ -2,7 +2,7 @@
 
 #include <array>
 
-#include "scene_internal.h"
+#include "scene_linear.h"
 
 namespace suzu::render {
 namespace {
@@ -14,7 +14,8 @@ bool HasFrontMesh(const SceneElement& e) noexcept {
 
 }  // namespace
 
-void DrawFrontMesh(const Scene& s, std::vector<uint8_t>& out) {
+template <class P>
+void DrawFrontMesh(const Scene& s, std::vector<P>& out) {
   if (std::none_of(s.elements.begin(), s.elements.end(), HasFrontMesh)) return;
   // 每个像素盖住多少，和按盖住多少算的颜色（蓝、绿、红）。没有颜色的网是黑的，只遮光
   std::array<std::vector<float>, 3> tint;
@@ -45,11 +46,21 @@ void DrawFrontMesh(const Scene& s, std::vector<uint8_t>& out) {
   }
   for (size_t p = 0; p < veil.size(); ++p) {
     if (veil[p] <= 0.0f) continue;
+    if constexpr (std::is_same_v<P, float>) {
+      float* o = &out[p * kSpan<P>];
+      const float alpha = o[3], keep = 1.0f - veil[p], dim = ShadeLinear(keep);
+      for (size_t c = 0; c < 3; ++c) o[c] = !tinted ? o[c] * dim : alpha > 0.0f ? alpha * Decode(Encode(o[c] / alpha) * keep + tint[c][p] / 255.0f) : 0.0f;
+      for (size_t c = 4; c < 7; ++c) o[c] *= dim;
+      continue;
+    }
     const float solid = static_cast<float>(out[p * 4 + 3]) / 255.0f;
     for (size_t c = 0; c < 3; ++c) {
       out[p * 4 + c] = static_cast<uint8_t>(static_cast<float>(out[p * 4 + c]) * (1.0f - veil[p]) + (tinted ? tint[c][p] * solid : 0.0f) + 0.5f);
     }
   }
 }
+
+template void DrawFrontMesh(const Scene&, std::vector<uint8_t>&);
+template void DrawFrontMesh(const Scene&, std::vector<float>&);
 
 }  // namespace suzu::render

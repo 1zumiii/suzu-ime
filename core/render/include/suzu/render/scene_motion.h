@@ -212,8 +212,9 @@ bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, floa
 // 只有单用 BuildScene 时才要调。结果记在 state 里，排版和主题没变就不重量
 void MeasureClearance(const DisplayList& list, const SceneTheme& theme, float dpi_scale, SceneMotionState& state, SceneFrame& out);
 
-// 把 dry/wet 两张文字图按选中框及残辉区域逐像素合成到场景输出（预乘 BGRA）
+// 把 dry/wet 两张文字图按选中框及残辉区域逐像素合成到场景输出（预乘 BGRA，或线性画布）
+template <class P>
 void CompositeSlideText(const SceneTextSlide& slide, const PixelInk& ink, int width, int height,
-                        std::vector<uint8_t>& out);
+                        std::vector<P>& out);
 
 }  // namespace suzu::render

@@ -871,5 +871,6 @@ void RunSceneTests() {
   RunSceneGlowTests();
   RunSurroundingsTests();
   RunRefractionTests();
+  RunDynamicRangeTests();
   RunPixelTests();
 }

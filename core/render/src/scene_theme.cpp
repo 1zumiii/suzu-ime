@@ -47,7 +47,7 @@ class ThemeReader {
   bool Read(const Value& root, SceneTheme& t) {
     float version = 0.0f;
     if (!Keys(root, "theme", {"version", "name", "template", "colors", "materials", "slots", "lights", "models", "rings", "halos",
-                             "ambient", "glare", "frost", "text", "pixel", "layout", "transitions", "environment", "contact", "sprites", "pixelate"}) || !Num(root, "theme", "frost", 0, 0.9f, t.frost) ||
+                             "ambient", "glare", "frost", "text", "pixel", "layout", "transitions", "environment", "contact", "sprites", "pixelate", "hdr"}) || !Num(root, "theme", "frost", 0, 0.9f, t.frost) ||
         !Num(root, "theme", "version", 1, 1, version, true) || !Str(root, "theme", "name", t.name, true) ||
         !Template(root, t) || !Choice(root, "theme", "colors", "theme", "user", t.user_colors) ||
         !Num(root, "theme", "glare", 0, 1, t.glare) || !Num(root, "theme", "contact", 0, 1, t.contact) || !Pixel(root, t) || !LoadSceneTransitions(root, t.transitions, error_) || ((t.pixel == nullptr || root.Find("materials") != nullptr) && !Materials(root, t.user_colors)) || !Slots(root, t)) {
@@ -60,7 +60,7 @@ class ThemeReader {
     if (const Value* a = root.Find("ambient")) {
       if (!Keys(*a, "ambient", {"color", "intensity"}) || !Light(*a, "ambient", t.ambient)) return false;
     }
-    return Lights(root, t) && Environment(root, t) && Models(root, t) && Reacts(t) && Rings(root, t) && Halos(root, t) && LoadSceneSprites(root, t, error_) && LoadScenePixelate(root, t, error_) && Text(root, t);
+    return Lights(root, t) && Environment(root, t) && Models(root, t) && Reacts(t) && Rings(root, t) && Halos(root, t) && LoadSceneSprites(root, t, error_) && LoadScenePixelate(root, t, error_) && LoadSceneHdr(root, t, error_) && Text(root, t);
   }
 
  private:
@@ -729,7 +729,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   if (!(s > 0.0f) || list.canvas_w <= 0 || list.canvas_h <= 0) return false;
   Scene& sc = out.scene;
   sc.ambient = theme.ambient;
-  sc.glare = theme.glare, sc.bloom_unit = s;
+  sc.glare = theme.glare, sc.bloom_unit = s, sc.linear = theme.linear, sc.hdr = theme.hdr;
   sc.environment = theme.environment, sc.contact = theme.contact;
 
   const Anchors anchors(list, theme, s);
