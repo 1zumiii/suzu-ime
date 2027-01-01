@@ -271,14 +271,17 @@ private func checkInputFeatures(in parent: URL) throws {
           notifications.count == 8 else { throw failure }
 }
 
-/// 设置页与引导页共用的拼音方式：切回双拼时恢复上次的方案，每次点选立即写入
+/// 设置页与引导页共用的输入方式：切回双拼时恢复上次的方案，选形码时双拼方案不动，每次点选立即写入
 @MainActor
 private func checkInputScheme(in parent: URL) throws {
     let dir = parent.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let key = "suzu.lastShuangpinScheme", before = UserDefaults.standard.object(forKey: key)
-    UserDefaults.standard.removeObject(forKey: key)
-    defer { UserDefaults.standard.set(before, forKey: key) }
+    let keys = ["suzu.lastShuangpinScheme", "suzu.lastCodeScheme"], before = keys.map { UserDefaults.standard.object(forKey: $0) }
+    keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+    defer { for (key, value) in zip(keys, before) { UserDefaults.standard.set(value, forKey: key) } }
+    let tables = dir.appendingPathComponent("tables")
+    try FileManager.default.createDirectory(at: tables, withIntermediateDirectories: true)
+    try Data("schema:\n  schema_id: selfcheck\n  name: 自检\n".utf8).write(to: tables.appendingPathComponent("selfcheck.schema.yaml"))
     let store = SettingsStore(userDataDir: dir, rimeDir: dir.appendingPathComponent("Rime")) { _ in }
     func check(_ expected: Int) throws {
         guard let field = store.shuangpinField, store.shuangpinScheme(field) == expected,
@@ -293,6 +296,18 @@ private func checkInputScheme(in parent: URL) throws {
     store.useShuangpin(field, true); try check(3)
     store.useShuangpin(field, false); try check(0)
     store.useShuangpin(field, true); try check(3)
+    guard let code = store.codeField, let index = code.values?.firstIndex(of: "selfcheck") else {
+        throw NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "没有列出形码方案"])
+    }
+    func checkCode(_ mode: InputMode, _ scheme: String) throws {
+        guard store.inputMode == mode, try SettingsBridge.readValues(userDataDir: dir)[code.key] == .string(scheme) else {
+            throw NSError(domain: "SuzuSettings", code: 1, userInfo: [NSLocalizedDescriptionKey: "形码切换异常，应为 \(scheme)"])
+        }
+    }
+    store.setInputMode(.code); store.setOption(code, index); try checkCode(.code, "selfcheck"); try check(3)
+    store.setInputMode(.fullPinyin); try checkCode(.fullPinyin, ""); try check(0)
+    store.setInputMode(.code); try checkCode(.code, "selfcheck"); try check(0)
+    store.setInputMode(.shuangpin); try checkCode(.shuangpin, ""); try check(3)
 }
 
 /// 更新说明：解析 v1.8.0 原文的各类块，应用内截掉“下载”一节；预览数据不下载、不写更新状态

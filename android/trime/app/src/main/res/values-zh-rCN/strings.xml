@@ -431,6 +431,8 @@
     <string name="suzu_sp_double">双拼</string>
     <string name="suzu_sp_t9">九键</string>
     <string name="suzu_sp_scheme">双拼方案</string>
+    <string name="suzu_sp_code">形码</string>
+    <string name="suzu_sp_code_scheme">形码方案</string>
     <string name="suzu_fuzzy_retry">更改未生效，点按重试</string>
     <string name="suzu_ranking">排序参数</string>
     <string name="suzu_cat_long_sentence">整句输入</string>
@@ -517,7 +519,7 @@
     <string name="setup_title_enable">启用输入法</string>
     <string name="setup_title_select">设为默认输入法</string>
     <string name="setup_title_pinyin">选择输入方案</string>
-    <string name="setup_pinyin_hint">点按“双拼”可选择具体方案。之后也可以在“%1$s”中更改。</string>
+    <string name="setup_pinyin_hint">点按“双拼”或“形码”可选择具体方案。之后也可以在“%1$s”中更改。</string>
     <string name="setup_pinyin_retry">无法加载输入方案，点按重试。</string>
     <string name="setup_title_model">选择推理模式</string>
     <string name="setup_title_ai">启动 AI 服务</string>

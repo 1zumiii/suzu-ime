@@ -12,6 +12,7 @@ import com.osfans.trime.suzu.SuzuSetup
 import com.osfans.trime.suzu.dict.DictAddons
 import com.osfans.trime.suzu.dict.DictCore
 import com.osfans.trime.suzu.migration.SuzuMigration
+import com.osfans.trime.suzu.settings.RankSettings
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.ime.core.InlinePreeditMode
 import com.osfans.trime.util.appContext
@@ -295,6 +296,7 @@ class Rime :
     private fun startRime() {
         gate.close()
         DataManager.sync()
+        RankSettings.reloadFields() // 内置的形码方案这时才在
         val sharedDataDir = DataManager.sharedDataDir.absolutePath
         val userDataDir = DataManager.userDataDir.absolutePath
         Timber.d("Starting engine: shared=%s user=%s", sharedDataDir, userDataDir)

@@ -39,16 +39,19 @@ internal class SetupPinyin(
             return
         }
         val t9 = available.firstOrNull { it.key == ShuangpinPrefs.KEY_T9 }
-        val picker = PinyinPicker(context, info.options, t9 != null)
+        val code = available.firstOrNull { it.key == ShuangpinPrefs.KEY_CODE }
+        val picker = PinyinPicker(context, info.options, t9 != null, code?.options.orEmpty())
         val values = read()
         val current = (values[info.key] ?: info.meta.def).roundToInt().coerceIn(info.options.indices)
         val nine = t9 != null && (values[t9.key] ?: t9.meta.def) != 0.0
-        val selected = picker.mode(current, nine)
+        val coded = code?.let { (values[it.key] ?: it.meta.def).roundToInt().coerceIn(it.options.indices) } ?: 0
+        val selected = picker.mode(current, nine, coded)
 
-        fun applyChoice(scheme: Int, useNine: Boolean) {
-            // 九键不覆盖双拼选择。离开九键时一次写入两个字段，只部署一次。
+        fun applyChoice(scheme: Int, useNine: Boolean, useCode: Int = 0) {
+            // 形码、九键不覆盖双拼选择。几个字段一次写入，只部署一次。
             val changes = buildMap {
                 if (scheme != current) put(info.key, scheme.toDouble())
+                if (code != null && useCode != coded) put(code.key, useCode.toDouble())
                 if (t9 != null && useNine != nine) put(t9.key, if (useNine) 1.0 else 0.0)
             }
             if (changes.isEmpty()) return
@@ -62,14 +65,20 @@ internal class SetupPinyin(
         }
 
         val options = picker.modes.map { mode ->
-            val subtitle = if (mode == Mode.DoublePinyin && selected == mode) info.options[current] else null
+            val subtitle = when {
+                selected != mode -> null
+                mode == Mode.DoublePinyin -> info.options[current]
+                mode == Mode.Code -> code?.options?.get(coded)
+                else -> null
+            }
             SheetOption(context.getString(mode.title), subtitle)
         }
         context.fillRadioCards(cards, options, picker.modes.indexOf(selected), enabled = true) { index ->
             when (picker.modes[index]) {
                 Mode.Full -> applyChoice(0, false)
                 Mode.DoublePinyin -> picker.pickScheme(current) { applyChoice(it, false) }
-                Mode.Nine -> applyChoice(current, true)
+                Mode.Code -> picker.pickCode(coded) { applyChoice(current, false, it) }
+                Mode.Nine -> applyChoice(current, true, coded)
             }
         }
     }

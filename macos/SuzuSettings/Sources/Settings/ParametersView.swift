@@ -126,16 +126,11 @@ struct InputFeaturesView: View {
             CandidateWindowSection(userDataDir: store.userDataDir)
             ForEach(store.safeGroupedFields.filter { $0.group != SettingField.toolsGroup }, id: \.group) { section in
                 let pairs = section.items.filter(\.isFuzzyPair)
-                // “双拼显示按键字母”只对双拼有用：选了双拼方案才列出
-                let shuangpin = section.items.first { $0.key == SettingField.shuangpinKey }
-                    .map { store.value(for: $0).boolValue } ?? false
                 Section(section.group) {
                     // 动态个人词汇的开关在“个人词汇系统”页
-                    ForEach(section.items.filter { !$0.isFuzzyPair && $0.key != SettingField.phrasesKey }) { field in
+                    ForEach(section.items.filter { !$0.isFuzzyPair && $0.key != SettingField.phrasesKey && store.showsInMode($0) }) { field in
                         if field.key == SettingField.shuangpinKey {
                             ShuangpinRow(field: field, store: store)
-                        } else if field.key == SettingField.shuangpinRawPreeditKey {
-                            if shuangpin { FieldRowView(field: field, store: store) }
                         } else {
                             FieldRowView(field: field, store: store)
                         }
@@ -282,7 +277,7 @@ struct FieldRowView: View {
     /// 下拉框按当前选项显示说明，其他字段用字段说明
     private var currentHelp: String {
         guard field.type == .choice, let helps = field.optionHelp else { return field.helpText }
-        let i = Int(store.value(for: field).doubleValue.rounded())
+        let i = store.optionIndex(field)
         return helps.indices.contains(i) ? helps[i] : field.helpText
     }
 
@@ -315,8 +310,8 @@ struct FieldRowView: View {
         case .choice:
             let options = field.options ?? []
             Picker(field.label, selection: Binding(
-                get: { min(max(Int(store.value(for: field).doubleValue.rounded()), 0), max(options.count - 1, 0)) },
-                set: { store.setNumber(field, Double($0)) }
+                get: { store.optionIndex(field) },
+                set: { store.setOption(field, $0) }
             )) {
                 ForEach(options.indices, id: \.self) { i in
                     Text(options[i]).tag(i)

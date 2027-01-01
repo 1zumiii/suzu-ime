@@ -5,6 +5,7 @@
   shared/            方案、农历数据、默认配置，Trime 同步到共享目录。方案 ID 与主词典名都是 suzu
   rime/<词库目录>/    默认词库包，同步到用户目录；包的主词典与说明放在包目录里，由 App 启用时写到用户目录
   shared/opencc/     简繁词典，来自本仓库的 shared/opencc（三端同一份）
+  shared/tables/     形码方案（五笔等），来自本仓库的 shared/tables（三端同一份）
   rime/opencc/       rime-suzu 的 emoji 等词表
   suzu_sources.txt   来源提交，状态页显示
   dicts.json         在线词库名录的内置副本
@@ -264,6 +265,7 @@ def main():
     clean_shared(shared)
     copy_config(a.rime_suzu, shared)
     shutil.copytree(os.path.join(repo, "shared", "opencc"), os.path.join(shared, "opencc"))
+    shutil.copytree(os.path.join(repo, "shared", "tables"), os.path.join(shared, "tables"), ignore=shutil.ignore_patterns("*.md"))
     # 英文词的中文替身（中英混输打分用），放在英文词典旁边
     if os.path.isdir(os.path.join(shared, "en_dicts")):
         shutil.copy2(os.path.join(repo, "shared", "en_gloss.txt"), os.path.join(shared, "en_dicts", "en_gloss.txt"))

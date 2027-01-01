@@ -127,7 +127,7 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
         val general = AppPrefs.defaultInstance().general
         general.createUi(this)
         SettingsSections.arrange(this, general)
-        // 拼音方式（全拼、双拼）放在页面最上面
+        // 输入方式（全拼、双拼、形码、九键）放在页面最上面
         RankSettings.fields.firstOrNull { it.key == ShuangpinPrefs.KEY }?.let { info ->
             val category = PreferenceCategory(ctx).apply {
                 title = info.group
@@ -163,6 +163,16 @@ abstract class FeatureSettingsFragment(private val inputPage: Boolean) : Padding
                 raw = { (RankSettings.loadAll()[ShuangpinPrefs.KEY_RAW] ?: 0.0) != 0.0 },
                 saveRaw = { on ->
                     runCatching { RankSettings.saveAll(mapOf(ShuangpinPrefs.KEY_RAW to if (on) 1.0 else 0.0)) }
+                        .onFailure { ctx.toast(ctx.getString(R.string.suzu_save_failed, it.message)) }
+                },
+                code = RankSettings.fields.firstOrNull { it.key == ShuangpinPrefs.KEY_CODE },
+                codeSwitches = RankSettings.fields.filter {
+                    it.key.startsWith(ShuangpinPrefs.CODE_PREFIX) && it.meta.type == RankSettings.Type.Bool
+                },
+                read = { RankSettings.loadAll()[it.key] ?: it.meta.def },
+                write = { field, v ->
+                    runCatching { RankSettings.saveAll(mapOf(field.key to v)) }
+                        .onSuccess { SettingsDeploy.fuzzy.request() }
                         .onFailure { ctx.toast(ctx.getString(R.string.suzu_save_failed, it.message)) }
                 },
             ).also { it.addTo(category) }

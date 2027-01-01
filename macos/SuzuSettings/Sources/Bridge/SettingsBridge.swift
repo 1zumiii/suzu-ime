@@ -69,6 +69,8 @@ struct SettingField: Identifiable, Decodable {
     let step: Double?
     let safe: Bool?
     let options: [String]?
+    /// 有它时设置值是这里的字符串，与 options 一一对应；没有时设置值是下标
+    let values: [String]?
     /// 各选项的说明，设置页按当前选项显示
     let optionHelp: [String]?
     /// 输入工具的触发词示例
@@ -80,6 +82,10 @@ struct SettingField: Identifiable, Decodable {
     static let fuzzyPreferenceKey = "llm_rerank/unified/fp"
     static let mixedModeKey = "llm_rerank/mixed_mode"
     static let shuangpinKey = "suzu_shuangpin/scheme"
+    /// 形码方案（五笔等）的标识，空为不用。选了它就不看双拼方案，双拼方案只管其中的临时拼音怎么打
+    static let codeSchemeKey = "suzu_table/scheme"
+    /// 形码的各项设置都以它开头
+    static let codePrefix = "suzu_table/"
     static let phrasesKey = "suzu_personal/phrases"
     /// 双拼时输入码显示按键字母：换编码显示规则，双拼下要重新部署
     static let shuangpinRawPreeditKey = "suzu_shuangpin/raw_preedit"
@@ -98,7 +104,7 @@ struct SettingField: Identifiable, Decodable {
     enum CodingKeys: String, CodingKey {
         case key, group, type, label, help
         case defaultValue = "default"
-        case min, max, step, safe, options, device, keys
+        case min, max, step, safe, options, values, device, keys
         case optionHelp = "option_help"
     }
 }
@@ -133,9 +139,10 @@ enum SettingsBridge {
             .appendingPathComponent("Suzu", isDirectory: true)
     }
 
-    static func describeFields() throws -> [SettingField] {
+    /// 形码方案在两个目录的 tables 里找；没有内置数据时（单独运行）只列用户目录里的
+    static func describeFields(userDataDir: URL = defaultUserDataDir, sharedDataDir: URL? = DictStore.locateSharedData()) throws -> [SettingField] {
         var ptr: UnsafeMutablePointer<CChar>?
-        let status = suzu_settings_describe_json(&ptr)
+        let status = suzu_settings_describe_all_json(userDataDir.path, sharedDataDir?.path ?? "", &ptr)
         guard status == SUZU_OK, let ptr else {
             throw SettingsBridgeError.coreFailed(status)
         }

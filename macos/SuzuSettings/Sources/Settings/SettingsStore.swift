@@ -176,7 +176,7 @@ final class SettingsStore: ObservableObject {
     func reload() {
         errorText = nil
         do {
-            let desc = try SettingsBridge.describeFields()
+            let desc = try SettingsBridge.describeFields(userDataDir: userDataDir)
             let cur = try SettingsBridge.readValues(userDataDir: userDataDir)
             fields = desc
             values = cur
@@ -270,6 +270,17 @@ final class SettingsStore: ObservableObject {
         let normalized = field.type == .int || field.type == .choice
             ? clamped.rounded() : (clamped * 1_000_000).rounded() / 1_000_000
         setValue(.number(normalized), for: field)
+    }
+
+    /// 下拉框选中的那一项
+    func optionIndex(_ field: SettingField) -> Int {
+        if let values = field.values { return values.firstIndex(of: value(for: field).stringValue) ?? 0 }
+        return min(max(Int(value(for: field).doubleValue.rounded()), 0), max((field.options ?? []).count - 1, 0))
+    }
+
+    func setOption(_ field: SettingField, _ index: Int) {
+        guard let values = field.values else { return setNumber(field, Double(index)) }
+        if values.indices.contains(index) { setValue(.string(values[index]), for: field) }
     }
 
     private func setValue(_ value: SettingValue, for field: SettingField) {

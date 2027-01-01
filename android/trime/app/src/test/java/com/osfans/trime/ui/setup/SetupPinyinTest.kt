@@ -70,6 +70,26 @@ class SetupPinyinTest {
         assertEquals(3, deployments)
     }
 
+    @Test fun shapeCodeKeepsShuangpinChoice() {
+        val code = RankSettings.Info(ShuangpinPrefs.KEY_CODE, "", "", "", meta.copy(max = 1.0), listOf("不用形码", "五笔 86"), values = listOf("", "wubi86"))
+        val writes = mutableListOf<Map<String, Double>>()
+        values[scheme] = 2.0
+        SetupPinyin(cards, { deployments++ }, { fields + code }, { values }) {
+            writes.add(it)
+            values.putAll(it)
+        }.render()
+        assertEquals(4, cards.childCount)
+        cards.getChildAt(2).performClick()
+        (ShadowDialog.getLatestDialog() as AlertDialog).listView.performItemClick(null, 0, 0L)
+        assertEquals(mapOf(code.key to 1.0), writes.last())
+        assertEquals(2, selected())
+        cards.getChildAt(3).performClick()
+        assertEquals(mapOf(nine to 1.0), writes.last())
+        cards.getChildAt(0).performClick()
+        assertEquals(mapOf(scheme to 0.0, code.key to 0.0, nine to 0.0), writes.last())
+        assertEquals(3, deployments)
+    }
+
     @Test fun failedSaveKeepsSelectionAndOlderCoreOmitsNine() {
         values[scheme] = 2.0
         SetupPinyin(cards, { deployments++ }, { fields.take(1) }, { values }) { error("write failed") }.render()

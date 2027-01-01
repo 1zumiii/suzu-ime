@@ -15,22 +15,28 @@ import com.osfans.trime.R
 import java.io.File
 import kotlin.math.roundToInt
 
-/** 引导与输入设置共用两级选项。方案编号沿用核心，0 是全拼，不出现在双拼列表里。 */
+/**
+ * 引导与输入设置共用两级选项。方案编号沿用核心，0 是全拼，不出现在双拼列表里。
+ * [codes] 是形码方案，0 为不用；没有装时为空，不列形码。选形码或九键时双拼方案不动。
+ */
 internal class PinyinPicker(
     private val context: Context,
     private val options: List<String>,
     hasT9: Boolean,
+    private val codes: List<String> = emptyList(),
 ) {
     enum class Mode(val title: Int) {
-        Full(R.string.suzu_sp_full), DoublePinyin(R.string.suzu_sp_double), Nine(R.string.suzu_sp_t9),
+        Full(R.string.suzu_sp_full), DoublePinyin(R.string.suzu_sp_double), Code(R.string.suzu_sp_code), Nine(R.string.suzu_sp_t9),
     }
 
-    val modes = Mode.entries.filter { it != Mode.Nine || hasT9 }
+    val modes = Mode.entries.filter { (it != Mode.Nine || hasT9) && (it != Mode.Code || codes.size > 1) }
     private val prefs = PreferenceManager.getDefaultSharedPreferences(context)
     private val lastKey = "suzu_last_shuangpin_scheme"
 
-    fun mode(value: Int, nine: Boolean) = when {
+    // 九键上没有字母，打不了形码，所以九键优先
+    fun mode(value: Int, nine: Boolean, code: Int = 0) = when {
         nine -> Mode.Nine
+        code > 0 -> Mode.Code
         value > 0 -> Mode.DoublePinyin
         else -> Mode.Full
     }
@@ -42,10 +48,14 @@ internal class PinyinPicker(
         if (value in 1 until options.size) prefs.edit().putInt(lastKey, value).apply()
     }
 
-    fun pickScheme(value: Int, onChoose: (Int) -> Unit) {
+    fun pickScheme(value: Int, onChoose: (Int) -> Unit) = pick(R.string.suzu_sp_scheme, options, preferred(value), onChoose)
+
+    fun pickCode(value: Int, onChoose: (Int) -> Unit) = pick(R.string.suzu_sp_code_scheme, codes, value, onChoose)
+
+    private fun pick(title: Int, names: List<String>, checked: Int, onChoose: (Int) -> Unit) {
         MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.suzu_sp_scheme)
-            .setSingleChoiceItems(options.drop(1).toTypedArray(), preferred(value) - 1) { dialog, index ->
+            .setTitle(title)
+            .setSingleChoiceItems(names.drop(1).toTypedArray(), checked - 1) { dialog, index ->
                 dialog.dismiss()
                 onChoose(index + 1)
             }
@@ -55,8 +65,9 @@ internal class PinyinPicker(
 }
 
 /**
- * “拼音方式”：先选全拼、双拼或九键，选了双拼再选具体方案（全拼、双拼与 Mac 设置页的两级下拉框一致，九键只在 Android）。
+ * “输入方式”：先选全拼、双拼、形码或九键，选了双拼或形码再选具体方案（与 Mac 设置页的两级下拉框一致，九键只在 Android）。
  * 双拼是核心的字段 suzu_shuangpin/scheme（0 全拼，1 起为各双拼方案，顺序同核心 kSchemes）；
+ * 形码是字段 suzu_table/scheme，选了它就不看双拼方案，双拼方案只管其中的临时拼音怎么打。
  * 九键是另一个字段 suzu_t9/enabled（跟设备走、不随同步），打开时核心不写双拼规则，所以选九键时双拼方案原样保留。
  * 拼写方案变化后由设置队列在后台应用。
  */
@@ -76,11 +87,32 @@ internal class ShuangpinPrefs(
     private val rawInfo: RankSettings.Info? = null,
     private val raw: () -> Boolean = { false },
     private val saveRaw: (Boolean) -> Unit = {},
+    /** 形码：方案字段，没有装方案时为 null；其余形码开关；按字段读写 */
+    private val code: RankSettings.Info? = null,
+    private val codeSwitches: List<RankSettings.Info> = emptyList(),
+    private val read: (RankSettings.Info) -> Double = { it.meta.def },
+    private val write: (RankSettings.Info, Double) -> Unit = { _, _ -> },
 ) {
-    private val picker = PinyinPicker(context, info.options, t9 != null)
+    private val picker = PinyinPicker(context, info.options, t9 != null, code?.options.orEmpty())
 
     private val mode = item(info.label) { pickMode() }
-    private val scheme = item(context.getString(R.string.suzu_sp_scheme)) { picker.pickScheme(value(), ::set) }
+    private val scheme = item(context.getString(R.string.suzu_sp_scheme)) {
+        if (selected() == PinyinPicker.Mode.Code) picker.pickCode(codeValue(), ::setCode) else picker.pickScheme(value(), ::set)
+    }
+    private val codePrefs = codeSwitches.map { info ->
+        info to SwitchPreferenceCompat(context).apply {
+            title = info.label
+            summary = info.help
+            isIconSpaceReserved = false
+            isSingleLineTitle = false
+            isPersistent = false
+            setOnPreferenceChangeListener { _, v ->
+                write(info, if (v as Boolean) 1.0 else 0.0)
+                render()
+                false // 以写入后的实际值为准
+            }
+        }
+    }
     // 只对双拼有用：选了双拼方案（且没开九键）才显示。换的是编码显示规则，切换后直接重新部署
     private val rawPref = rawInfo?.let { info ->
         SwitchPreferenceCompat(context).apply {
@@ -103,6 +135,7 @@ internal class ShuangpinPrefs(
         group.addPreference(mode)
         group.addPreference(scheme)
         rawPref?.let(group::addPreference)
+        codePrefs.forEach { group.addPreference(it.second) }
         render()
     }
 
@@ -110,23 +143,36 @@ internal class ShuangpinPrefs(
 
     private fun t9On() = t9?.invoke() == true
 
+    private fun codeValue() = code?.let { read(it).roundToInt().coerceIn(0, it.options.size - 1) } ?: 0
+
+    private fun selected() = picker.mode(value(), t9On(), codeValue())
+
     fun render() {
         val v = value()
-        val nine = t9On()
-        mode.summary = if (nine) {
-            context.getString(R.string.suzu_sp_t9)
-        } else {
-            listOf(
-                context.getString(if (v == 0) R.string.suzu_sp_full else R.string.suzu_sp_double),
-                info.optionHelp.getOrNull(v)?.takeIf { it.isNotBlank() } ?: info.help,
-            ).joinToString("\n")
+        val now = selected()
+        val help = when (now) {
+            PinyinPicker.Mode.Nine -> ""
+            PinyinPicker.Mode.Code -> code?.help.orEmpty()
+            else -> info.optionHelp.getOrNull(v)?.takeIf { it.isNotBlank() } ?: info.help
         }
-        scheme.isVisible = v > 0 && !nine
-        scheme.summary = info.options.getOrNull(v).orEmpty()
+        mode.summary = listOf(context.getString(now.title), help).filter { it.isNotBlank() }.joinToString("\n")
+        val coded = now == PinyinPicker.Mode.Code
+        scheme.isVisible = coded || now == PinyinPicker.Mode.DoublePinyin
+        scheme.setTitle(if (coded) R.string.suzu_sp_code_scheme else R.string.suzu_sp_scheme)
+        scheme.summary = (if (coded) code?.options?.getOrNull(codeValue()) else info.options.getOrNull(v)).orEmpty()
         rawPref?.apply {
-            isVisible = v > 0 && !nine
+            isVisible = now == PinyinPicker.Mode.DoublePinyin
             isChecked = raw()
         }
+        for ((field, pref) in codePrefs) {
+            pref.isVisible = coded
+            pref.isChecked = read(field) != 0.0
+        }
+    }
+
+    private fun setCode(v: Int) {
+        if (code != null && v != codeValue()) write(code, v.toDouble())
+        render()
     }
 
     private fun set(v: Int) {
@@ -139,7 +185,7 @@ internal class ShuangpinPrefs(
 
     private fun pickMode() {
         val items = picker.modes.map { context.getString(it.title) }.toTypedArray()
-        val checked = picker.modes.indexOf(picker.mode(value(), t9On()))
+        val checked = picker.modes.indexOf(selected())
         MaterialAlertDialogBuilder(context)
             .setTitle(info.label)
             .setSingleChoiceItems(items, checked) { d, which ->
@@ -149,7 +195,12 @@ internal class ShuangpinPrefs(
                     render()
                 } else {
                     if (t9On()) saveT9(false)
-                    set(if (selected == PinyinPicker.Mode.Full) 0 else picker.preferred(value()))
+                    if (selected == PinyinPicker.Mode.Code) {
+                        setCode(codeValue().coerceAtLeast(1))
+                    } else {
+                        setCode(0)
+                        set(if (selected == PinyinPicker.Mode.Full) 0 else picker.preferred(value()))
+                    }
                 }
                 d.dismiss()
             }
@@ -172,6 +223,11 @@ internal class ShuangpinPrefs(
         const val KEY = "suzu_shuangpin/scheme"
 
         const val KEY_T9 = "suzu_t9/enabled"
+
+        const val KEY_CODE = "suzu_table/scheme"
+
+        /** 形码的各项设置都以它开头 */
+        const val CODE_PREFIX = "suzu_table/"
 
         const val KEY_RAW = "suzu_shuangpin/raw_preedit"
 

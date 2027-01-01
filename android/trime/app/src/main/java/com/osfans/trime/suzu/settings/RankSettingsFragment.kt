@@ -96,6 +96,8 @@ object RankSettings {
         val device: Boolean = false,
         /** 输入工具的触发词示例 */
         val keys: List<String> = emptyList(),
+        /** 有它时核心存的是这里的字符串，与 [options] 一一对应；本端仍按下标读写 */
+        val values: List<String> = emptyList(),
     )
 
     enum class Type { Bool, Int, Float }
@@ -128,6 +130,13 @@ object RankSettings {
             Field.entries.mapNotNull { f -> byKey[f.path]?.let { f to it.meta } }.toMap()
         }.also { if (it.isNotEmpty()) metaCache = it }
 
+    /** 装的形码方案可能变了，下次重新读字段表 */
+    @Synchronized
+    fun reloadFields() {
+        metaCache = null
+        infoCache = null
+    }
+
     private fun parseInfo(r: Reply): List<Info> {
         if (!r.ok) return emptyList()
         val out = mutableListOf<Info>()
@@ -155,6 +164,7 @@ object RankSettings {
                     optionHelp = list("option_help"),
                     device = o["device"]?.jsonPrimitive?.booleanOrNull == true,
                     keys = list("keys"),
+                    values = list("values"),
                 )
             }
         }
@@ -170,15 +180,19 @@ object RankSettings {
         return Field.entries.mapNotNull { f -> all[f.path]?.let { f to it } }.toMap()
     }
 
-    /** 全部字段的当前值，键是核心字段表的路径。开关为 1.0 / 0.0；快捷键等非数值字段不在其中 */
+    /** 全部字段的当前值，键是核心字段表的路径。开关为 1.0 / 0.0，选项为下标；快捷键等非数值字段不在其中 */
     fun loadAll(dir: File = DataManager.userDataDir): Map<String, Double> {
         val r = backend.read(dir.absolutePath)
         if (!r.ok) return emptyMap()
         val obj = runCatching { json.parseToJsonElement(r.body).jsonObject }.getOrNull() ?: return emptyMap()
         val out = mutableMapOf<String, Double>()
+        val names = fields.filter { it.values.isNotEmpty() }.associate { it.key to it.values }
         for ((k, e) in obj) {
             val p = e as? JsonPrimitive ?: continue
-            if (p.isString) continue
+            if (p.isString) {
+                names[k]?.let { out[k] = it.indexOf(p.content).coerceAtLeast(0).toDouble() }
+                continue
+            }
             (p.booleanOrNull?.let { if (it) 1.0 else 0.0 } ?: p.doubleOrNull)?.let { out[k] = it }
         }
         return out
@@ -221,10 +235,12 @@ object RankSettings {
     fun saveAll(changes: Map<String, Double?>, dir: File = DataManager.userDataDir): Boolean {
         val before = fuzzyPairs(load(dir))
         val types = fields.associate { it.key to it.meta.type }
+        val names = fields.filter { it.values.isNotEmpty() }.associate { it.key to it.values }
         val body = buildJsonObject {
             for ((k, v) in changes) {
                 when {
                     v == null -> put(k, JsonNull)
+                    k in names -> put(k, names.getValue(k).getOrElse(v.roundToInt()) { "" })
                     types[k] == Type.Bool -> put(k, v != 0.0)
                     types[k] == Type.Int -> put(k, v.roundToInt())
                     else -> put(k, v)

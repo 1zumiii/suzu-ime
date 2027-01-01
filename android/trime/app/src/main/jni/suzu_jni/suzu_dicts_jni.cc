@@ -13,6 +13,7 @@
 
 #include "dicts/user_dicts.h"
 #include "jni-utils.h"
+#include "session/code_schemes.h"
 #include "settings/pleroma.h"
 #include "settings/settings.h"
 
@@ -145,9 +146,11 @@ PLEROMA_JNI(jboolean, references)(JNIEnv* env, jclass, jstring user, jstring pat
 // 只是覆盖值写 suzu_rank.yaml、生效值取 build/suzu.schema.yaml（settings::kAndroid）
 #define SETTINGS_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_osfans_trime_suzu_settings_SettingsCore_##name
 
-SETTINGS_JNI(jobjectArray, nativeDescribe)(JNIEnv* env, jclass) {
+SETTINGS_JNI(jobjectArray, nativeDescribe)(JNIEnv* env, jclass, jstring user, jstring shared) {
   return guarded(env, [&](std::string* out) {
-    *out = settings::describe_json({}, settings::kAndroid);
+    settings::DeviceAvailability av;
+    av.code_schemes = suzu::session::list_code_schemes(utf8(env, user), utf8(env, shared));
+    *out = settings::describe_json(av, settings::kAndroid);
     return SUZU_OK;
   });
 }

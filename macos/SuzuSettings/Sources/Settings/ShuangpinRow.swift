@@ -1,13 +1,46 @@
 import SwiftUI
 
-/// 拼音方式的读写，设置页与引导页共用。设置值是一个字段：0 全拼，1 起为各双拼方案，顺序同核心 kSchemes
+/// 输入方式：三选一
+enum InputMode { case fullPinyin, shuangpin, code }
+
+/// 输入方式的读写，设置页与引导页共用。背后是两个字段：双拼方案（0 全拼，1 起为各双拼方案，顺序同核心 kSchemes）
+/// 与形码方案（标识，空为不用）。选形码时双拼方案不动
 extension SettingsStore {
     private static let lastSchemeKey = "suzu.lastShuangpinScheme"
+    private static let lastCodeKey = "suzu.lastCodeScheme"
 
     var shuangpinField: SettingField? { fields.first { $0.key == SettingField.shuangpinKey } }
+    /// 没有装形码方案时为 nil
+    var codeField: SettingField? { fields.first { $0.key == SettingField.codeSchemeKey } }
+
+    var inputMode: InputMode {
+        if let codeField, optionIndex(codeField) > 0 { return .code }
+        if let shuangpinField, shuangpinScheme(shuangpinField) > 0 { return .shuangpin }
+        return .fullPinyin
+    }
+
+    /// 恢复这种方式上次用的方案
+    func setInputMode(_ mode: InputMode) {
+        guard mode != inputMode, mode != .code || codeField != nil else { return }
+        if let codeField {
+            let current = optionIndex(codeField)
+            if current > 0 { UserDefaults.standard.set(value(for: codeField).stringValue, forKey: Self.lastCodeKey) }
+            let last = UserDefaults.standard.string(forKey: Self.lastCodeKey).flatMap { codeField.values?.firstIndex(of: $0) } ?? 1
+            setOption(codeField, mode == .code ? max(last, 1) : 0)
+        }
+        if mode != .code, let shuangpinField { useShuangpin(shuangpinField, mode == .shuangpin) }
+    }
+
+    /// 只对某一种方式有用的项，选了它才列出；形码方案在“输入方式”里选，不单独成行
+    func showsInMode(_ field: SettingField) -> Bool {
+        if field.key == SettingField.codeSchemeKey { return shuangpinField == nil }
+        if field.key == SettingField.shuangpinRawPreeditKey { return inputMode == .shuangpin }
+        if field.key.hasPrefix(SettingField.codePrefix) { return inputMode == .code }
+        return true
+    }
 
     func shuangpinScheme(_ field: SettingField) -> Int {
-        min(max(Int(value(for: field).doubleValue.rounded()), 0), max((field.options ?? []).count - 1, 0))
+        optionIndex(field)
     }
 
     func setShuangpinScheme(_ field: SettingField, _ v: Int) {
@@ -25,43 +58,60 @@ extension SettingsStore {
     }
 }
 
-/// “拼音方式”行：右侧下拉框选全拼或双拼，选了双拼时左侧再出一个下拉框选具体方案。
-/// 设置值仍是一个字段（0 全拼，1 起为各双拼方案，顺序同核心 kSchemes）；保存后输入法在后台换上新的拼写规则，
-/// 还没换好时显示“正在切换方案”。
+/// 第二级下拉框：当前方式的各个方案
+struct InputSchemePicker: View {
+    @ObservedObject var store: SettingsStore
+
+    var body: some View {
+        let mode = store.inputMode
+        if mode != .fullPinyin, let field = mode == .code ? store.codeField : store.shuangpinField {
+            let options = field.options ?? []
+            Picker(mode == .code ? String(localized: "形码方案") : String(localized: "双拼方案"), selection: Binding(
+                get: { store.optionIndex(field) },
+                set: { mode == .code ? store.setOption(field, $0) : store.setShuangpinScheme(field, $0) }
+            )) {
+                ForEach(options.indices.dropFirst(), id: \.self) { i in
+                    Text(options[i]).tag(i)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+        }
+    }
+}
+
+/// “输入方式”行：右侧下拉框选全拼、双拼或形码，选了后两种时左侧再出一个下拉框选具体方案。
+/// 保存后输入法在后台换上新的拼写规则，还没换好时显示“正在切换方案”。
 struct ShuangpinRow: View {
     let field: SettingField
     @ObservedObject var store: SettingsStore
     /// 输入法正在用的方案（它换好后写进 build/rime_ice.schema.yaml）；读不到时为 nil，不提示
-    @State private var compiled: Int?
+    @State private var compiled: Schemes?
 
-    private var options: [String] { field.options ?? [] }
-    private var current: Int { store.shuangpinScheme(field) }
+    struct Schemes: Equatable {
+        var shuangpin = 0
+        var code = ""
+    }
+
+    private var current: Schemes {
+        Schemes(shuangpin: store.shuangpinScheme(field), code: store.codeField.map { store.value(for: $0).stringValue } ?? "")
+    }
     private var pending: Bool { compiled.map { $0 != current } ?? false }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             LabeledContent(field.label) {
                 HStack(spacing: 8) {
-                    if current > 0 {
-                        Picker(String(localized: "双拼方案"), selection: Binding(
-                            get: { current },
-                            set: { store.setShuangpinScheme(field, $0) }
-                        )) {
-                            ForEach(options.indices.dropFirst(), id: \.self) { i in
-                                Text(options[i]).tag(i)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
+                    InputSchemePicker(store: store)
                         .buttonStyle(.borderless)
-                        .fixedSize()
-                    }
                     Picker(field.label, selection: Binding(
-                        get: { current > 0 ? 1 : 0 },
-                        set: { store.useShuangpin(field, $0 == 1) }
+                        get: { store.inputMode },
+                        set: { store.setInputMode($0) }
                     )) {
-                        Text("全拼").tag(0)
-                        Text("双拼").tag(1)
+                        Text("全拼").tag(InputMode.fullPinyin)
+                        Text("双拼").tag(InputMode.shuangpin)
+                        if store.codeField != nil { Text("形码").tag(InputMode.code) }
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
@@ -97,20 +147,27 @@ struct ShuangpinRow: View {
     }
 
     private var help: String {
-        guard let helps = field.optionHelp, helps.indices.contains(current) else { return field.helpText }
-        return helps[current]
+        if store.inputMode == .code { return store.codeField?.helpText ?? "" }
+        guard let helps = field.optionHelp, helps.indices.contains(current.shuangpin) else { return field.helpText }
+        return helps[current.shuangpin]
     }
 
-    /// 读正在用的方案里的 suzu_shuangpin/scheme（来自设置补丁；没有这一项说明是全拼）
-    static func readCompiled(userDataDir: URL) -> Int? {
+    /// 读正在用的方案里的 suzu_shuangpin/scheme 与 suzu_table/scheme（来自设置补丁；没有说明是全拼、不用形码）
+    static func readCompiled(userDataDir: URL) -> Schemes? {
         let url = userDataDir.appendingPathComponent("build/rime_ice.schema.yaml")
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-        guard let block = text.range(of: "\nsuzu_shuangpin:\n") else { return 0 }
+        return Schemes(shuangpin: Int(scheme(in: text, section: "suzu_shuangpin")) ?? 0, code: scheme(in: text, section: "suzu_table"))
+    }
+
+    private static func scheme(in text: String, section: String) -> String {
+        guard let block = text.range(of: "\n\(section):\n") else { return "" }
         for line in text[block.upperBound...].split(separator: "\n", omittingEmptySubsequences: false) {
             guard line.hasPrefix("  ") else { break }
             let t = line.trimmingCharacters(in: .whitespaces)
-            if t.hasPrefix("scheme:") { return Int(t.dropFirst("scheme:".count).trimmingCharacters(in: .whitespaces)) }
+            if t.hasPrefix("scheme:") {
+                return t.dropFirst("scheme:".count).trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+            }
         }
-        return 0
+        return ""
     }
 }

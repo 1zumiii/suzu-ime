@@ -287,8 +287,10 @@ struct SetupGuideView: View {
     }
 
     private var schemeName: String {
-        guard let field = store.shuangpinField, let options = field.options else { return String(localized: "可选") }
-        let current = store.shuangpinScheme(field)
+        guard let field = store.inputMode == .code ? store.codeField : store.shuangpinField, let options = field.options else {
+            return String(localized: "可选")
+        }
+        let current = store.optionIndex(field)
         return options.indices.contains(current) ? options[current] : String(localized: "全拼")
     }
 
@@ -551,36 +553,28 @@ private struct FactLine: View {
     }
 }
 
-/// 引导页里的输入方案：全拼、双拼二选一，选了双拼再选具体方案。点选后立即写入
+/// 引导页里的输入方案：全拼、双拼、形码选一种，后两种再选具体方案。点选后立即写入
 private struct SetupPinyinCard: View {
     let field: SettingField
     @ObservedObject var store: SettingsStore
 
-    private var options: [String] { field.options ?? [] }
-    private var current: Int { store.shuangpinScheme(field) }
-
     var body: some View {
+        let mode = store.inputMode
         SetupCard(padding: 0) {
             VStack(spacing: 0) {
-                row(String(localized: "全拼"), help(0), selected: current == 0) { store.useShuangpin(field, false) }
+                row(String(localized: "全拼"), help(0), selected: mode == .fullPinyin) { store.setInputMode(.fullPinyin) }
                 Divider().padding(.leading, 46)
                 HStack(spacing: 0) {
                     row(String(localized: "双拼"),
-                        current > 0 ? help(current) : String(localized: "每个音节只按两个键，支持小鹤、自然码、微软等方案。"),
-                        selected: current > 0) { store.useShuangpin(field, true) }
-                    if current > 0 {
-                        Picker(String(localized: "双拼方案"), selection: Binding(
-                            get: { current },
-                            set: { store.setShuangpinScheme(field, $0) }
-                        )) {
-                            ForEach(options.indices.dropFirst(), id: \.self) { i in
-                                Text(options[i]).tag(i)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .fixedSize()
-                        .padding(.trailing, 16)
+                        mode == .shuangpin ? help(store.shuangpinScheme(field)) : String(localized: "每个音节只按两个键，支持小鹤、自然码、微软等方案。"),
+                        selected: mode == .shuangpin) { store.setInputMode(.shuangpin) }
+                    if mode == .shuangpin { InputSchemePicker(store: store).padding(.trailing, 16) }
+                }
+                if let code = store.codeField {
+                    Divider().padding(.leading, 46)
+                    HStack(spacing: 0) {
+                        row(String(localized: "形码"), code.helpText, selected: mode == .code) { store.setInputMode(.code) }
+                        if mode == .code { InputSchemePicker(store: store).padding(.trailing, 16) }
                     }
                 }
             }

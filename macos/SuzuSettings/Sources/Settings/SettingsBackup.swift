@@ -41,7 +41,7 @@ enum SettingsBackup {
         let values = try SettingsBridge.readValues(userDataDir: userDataDir)
         var settings: [String: Any] = [:]
         // 核心会返回其他平台的字段，只导出本机构建可设置的字段；跟设备走的不导出。
-        let known = Set(try SettingsBridge.describeFields().filter { !$0.isDeviceOnly }.map(\.key))
+        let known = Set(try SettingsBridge.describeFields(userDataDir: userDataDir).filter { !$0.isDeviceOnly }.map(\.key))
         for (key, value) in values where known.contains(key) {
             switch value {
             case .bool(let b): settings[key] = b
@@ -93,7 +93,7 @@ enum SettingsBackup {
     /// 覆盖本机对应的设置。不认识或超出范围的设置项只跳过这一项（跨版本改了取值范围时）。
     static func apply(_ contents: Contents, userDataDir: URL) throws -> Summary {
         var summary = Summary()
-        let fields = try SettingsBridge.describeFields()
+        let fields = try SettingsBridge.describeFields(userDataDir: userDataDir)
         let known = Set(fields.filter { !$0.isDeviceOnly }.map(\.key))
         let before = try SettingsBridge.readValues(userDataDir: userDataDir)
         var changes: [String: SettingValue?] = contents.settings.filter { known.contains($0.key) }
