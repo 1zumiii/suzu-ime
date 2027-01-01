@@ -1,6 +1,7 @@
 #include "suzu/render/c_api.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <memory>

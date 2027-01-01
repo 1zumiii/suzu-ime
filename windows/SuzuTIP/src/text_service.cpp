@@ -351,7 +351,7 @@ struct DiagKeyTrace {
 
 namespace {
 
-// 宿主进程是否 AppContainer（UWP 沙盒）。读不到令牌时按普通桌面程序处理。
+// 宿主进程是否 AppContainer（UWP 应用、开始菜单搜索框等）。读不到令牌时按普通桌面程序处理。
 bool IsCurrentProcessAppContainer() noexcept {
   HANDLE token = nullptr;
   if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
@@ -446,20 +446,19 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* thread_mgr,
     thread_mgr_ = thread_mgr;
     thread_mgr_->AddRef();
     client_id_ = client_id;
-    host_caps_ = ProbeHostCapabilities(static_cast<uint32_t>(flags), IsCurrentProcessAppContainer());
+    candidate_window_.Attach(thread_mgr, IsCurrentProcessAppContainer());
     key_flow_.SetConsoleHost((flags & TF_TMAE_CONSOLE) != 0);
 #ifdef SUZU_TIP_DIAG
     {
       HMODULE self = nullptr;
       wchar_t tip_path[MAX_PATH]{};
       if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                             reinterpret_cast<LPCWSTR>(&ProbeHostCapabilities), &self)) {
+                             reinterpret_cast<LPCWSTR>(&IsUsableToastAnchor), &self)) {
         GetModuleFileNameW(self, tip_path, MAX_PATH);
       }
-      SUZU_DIAG("activate flags=0x%lX console=%d appcontainer=%d pipe=%d float=%d tip=%ls build=%s %s",
+      SUZU_DIAG("activate flags=0x%lX console=%d appcontainer=%d tip=%ls build=%s %s",
                 static_cast<unsigned long>(flags), (flags & TF_TMAE_CONSOLE) ? 1 : 0,
-                IsCurrentProcessAppContainer() ? 1 : 0, host_caps_.can_connect_desktop_pipe ? 1 : 0,
-                host_caps_.can_show_floating_window ? 1 : 0, tip_path, __DATE__, __TIME__);
+                IsCurrentProcessAppContainer() ? 1 : 0, tip_path, __DATE__, __TIME__);
     }
 #endif
     if (!AdviseSinks()) {
@@ -632,8 +631,8 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* context,
   SUZU_KEY_TRACE("TestKeyDown");
   StopHintTimer();  // 已经开始按键，不用再提示
   try {
-    if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
-      SUZU_DIAG_GATE(!host_caps_.can_connect_desktop_pipe ? "no_pipe" : DiagDisabledReason(context));
+    if (IsKeyboardDisabled(context)) {
+      SUZU_DIAG_GATE(DiagDisabledReason(context));
       return S_OK;
     }
     // 密码框：按键一律交给应用，不经过 IPC，不依赖服务端记住 secure_input。
@@ -718,8 +717,8 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* context,
   SUZU_KEY_TRACE("KeyDown");
   StopHintTimer();
   try {
-    if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
-      SUZU_DIAG_GATE(!host_caps_.can_connect_desktop_pipe ? "no_pipe" : DiagDisabledReason(context));
+    if (IsKeyboardDisabled(context)) {
+      SUZU_DIAG_GATE(DiagDisabledReason(context));
       return S_OK;
     }
     // 密码框：按键一律交给应用，不经过 IPC，不依赖服务端记住 secure_input。
@@ -977,8 +976,8 @@ bool TextService::MouseUsedSinceLastCheck() noexcept {
 // 回调里先到先处理，并用 _fTestKeyUpPending 让后到的那个只报告结果。
 bool TextService::HandleKeyUp(ITfContext* context, WPARAM wparam,
                               LPARAM lparam, bool is_test) {
-  if (!host_caps_.can_connect_desktop_pipe || IsKeyboardDisabled(context)) {
-    SUZU_DIAG_GATE(!host_caps_.can_connect_desktop_pipe ? "no_pipe" : DiagDisabledReason(context));
+  if (IsKeyboardDisabled(context)) {
+    SUZU_DIAG_GATE(DiagDisabledReason(context));
     return false;
   }
   // 密码框：按键一律交给应用，不经过 IPC，不依赖服务端记住 secure_input。
@@ -1107,7 +1106,7 @@ bool TextService::SendModifierTap(ITfContext* context, const KeyStateInput& ks) 
 // 按切换键换了中英：在光标旁提示一下。
 void TextService::ShowModeToast(ITfContext* context, const protocol::SnapshotResponse& release, bool prev_ascii) {
   if (!release.composing && release.ascii_mode != prev_ascii &&
-      host_caps_.can_show_floating_window && !focus_secure_) {
+      !focus_secure_) {
     RECT anchor{};
     const char* source = "none";
     if (QueryCaretAnchor(context, anchor)) {
@@ -1150,9 +1149,8 @@ void TextService::ShowModeToast(ITfContext* context, const protocol::SnapshotRes
               source, has_anchor ? 1 : 0, anchor.left, anchor.top, anchor.right, anchor.bottom, reported.left,
               reported.top, reported.right, reported.bottom, host.left, host.top, host.right, host.bottom);
   } else {
-    SUZU_DIAG("toast skipped composing=%d changed=%d float=%d secure=%d", release.composing ? 1 : 0,
-              release.ascii_mode != prev_ascii ? 1 : 0, host_caps_.can_show_floating_window ? 1 : 0,
-              focus_secure_ ? 1 : 0);
+    SUZU_DIAG("toast skipped composing=%d changed=%d secure=%d", release.composing ? 1 : 0,
+              release.ascii_mode != prev_ascii ? 1 : 0, focus_secure_ ? 1 : 0);
   }
 }
 
@@ -1187,7 +1185,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
     focus_secure_ = false;
     focus_info_known_ = false;
 
-    if (dim_focus == nullptr || !host_caps_.can_connect_desktop_pipe) {
+    if (dim_focus == nullptr) {
       ipc_client_.ClearActivation();
       ipc_client_.Disconnect();
       return S_OK;
@@ -1706,7 +1704,7 @@ STDMETHODIMP TextService::OnEndEdit(ITfContext* context,
       if (swap_state_ != SwapState::kIdle) CancelSwap();
       return S_OK;
     }
-    if (!host_caps_.can_connect_desktop_pipe || focus_secure_ || IsKeyboardDisabled(context)) {
+    if (focus_secure_ || IsKeyboardDisabled(context)) {
       return S_OK;
     }
     BeginSwap(context, ec_read_only);
@@ -1890,7 +1888,7 @@ void TextService::TrackHostEdit(ITfContext* context,
     return;
   }
   // 组字时宿主里的变化是输入法自己的组合，上屏后会推送上文。
-  if (!host_caps_.can_connect_desktop_pipe || focus_secure_ || !ipc_client_.IsConnected() ||
+  if (focus_secure_ || !ipc_client_.IsConnected() ||
       IsComposingForSwap() || IsKeyboardDisabled(context)) {
     return;
   }
@@ -2023,7 +2021,7 @@ void TextService::StopHintTimer() noexcept {
 void TextService::OnHintTimer() {
   try {
     StopHintTimer();
-    if (thread_mgr_ == nullptr || !host_caps_.can_show_floating_window || !key_flow_.ascii_mode() ||
+    if (thread_mgr_ == nullptr || !key_flow_.ascii_mode() ||
         IsComposingForSwap() || candidate_window_.Showing()) {
       return;
     }
@@ -2562,7 +2560,7 @@ void TextService::UpdateCandidateWindow(const protocol::SnapshotResponse& snap,
                                         RECT anchor_rect) {
   // 打字的候选窗与光标换词共用一个窗口：开始打字就作废换词，不让它盖掉打字的候选。
   if (swap_state_ != SwapState::kIdle) CancelSwap();
-  if (!host_caps_.can_show_floating_window || focus_secure_ ||
+  if (focus_secure_ ||
       (snap.candidates.empty() && snap.preedit.empty())) {
     candidate_window_.Hide();
     return;

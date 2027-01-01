@@ -1,6 +1,10 @@
 #include "render_service.h"
 #include "candidate_renderer.h"
 
+#include <sddl.h>
+
+#include <suzu/win/transport/pipe_endpoint.h>
+
 namespace suzu::win::server {
 namespace {
 struct SharedFrame {
@@ -12,10 +16,20 @@ struct SharedFrame {
   }
   bool Create(GUID& id) {
     if (FAILED(CoCreateGuid(&id))) return false;
-    handle = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
+    // 开始菜单搜索框、UWP 应用等沙盒程序也要能读画面，默认权限不含它们：
+    // AC 是所有应用包，S-1-15-2-2 是受限应用包，都只给读取。
+    std::wstring user;
+    if (!transport::GetCurrentUserSid(user)) return false;
+    SECURITY_ATTRIBUTES sa{sizeof(sa)};
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            (L"D:(A;;GA;;;" + user + L")(A;;GR;;;AC)(A;;GR;;;S-1-15-2-2)").c_str(),
+            SDDL_REVISION_1, &sa.lpSecurityDescriptor, nullptr)) return false;
+    handle = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE,
                                 0, sizeof(render::Surface), render::Name(id).c_str());
+    const DWORD error = GetLastError();
+    LocalFree(sa.lpSecurityDescriptor);
     if (!handle) return false;
-    if (GetLastError() == ERROR_ALREADY_EXISTS) return false;
+    if (error == ERROR_ALREADY_EXISTS) return false;
     // A mapped view alone does not keep the name available to OpenFileMapping.
     view = static_cast<render::Surface*>(
         MapViewOfFile(handle, FILE_MAP_WRITE, 0, 0, sizeof(render::Surface)));

@@ -30,6 +30,7 @@ add_custom_target(suzu_tip_build_info
 # 内核：按键判断、写入文字、候选框和通信。外壳按 SuzuTipCore-<哈希>.dll 加载，可以热更新。
 add_library(SuzuTipCore SHARED
   src/candidate_anchor.cpp
+  src/candidate_ui.cpp
   src/candidate_window.cpp
   src/core_main.cpp
   src/ctrl_tap.cpp
@@ -60,6 +61,7 @@ target_link_libraries(SuzuTipCore
     suzu_win_pipe
     suzu_win_protocol
     ole32
+    oleaut32
     advapi32
     user32
     gdi32
@@ -107,6 +109,21 @@ if(MSVC)
   target_compile_options(suzu_win_tip_replace_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()
 add_test(NAME suzu_win_tip_replace_tests COMMAND suzu_win_tip_replace_tests)
+
+# 由宿主自己画候选框（全屏游戏等）：真实的 TSF，核对宿主读到的候选词
+add_executable(suzu_win_tip_candidate_ui_tests
+  tests/candidate_ui_tests.cpp
+  src/candidate_anchor.cpp
+  src/candidate_ui.cpp
+  src/candidate_window.cpp
+)
+target_compile_features(suzu_win_tip_candidate_ui_tests PRIVATE cxx_std_17)
+target_include_directories(suzu_win_tip_candidate_ui_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(suzu_win_tip_candidate_ui_tests PRIVATE suzu_win_pipe suzu_win_protocol ole32 oleaut32 user32 gdi32)
+if(MSVC)
+  target_compile_options(suzu_win_tip_candidate_ui_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
+endif()
+add_test(NAME suzu_win_tip_candidate_ui_tests COMMAND suzu_win_tip_candidate_ui_tests)
 
 # 外观解析与装饰几何的单测（不依赖窗口和绘制）
 add_executable(suzu_win_tip_skin_tests

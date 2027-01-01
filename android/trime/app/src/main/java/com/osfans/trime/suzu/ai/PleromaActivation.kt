@@ -15,6 +15,7 @@ import com.osfans.trime.util.appContext
  * - 资产齐全时直接写入核心，写入成功后才重载推理服务。
  * - 缺资产时由 [PleromaDownloads] 下载，这里只记着用户当前要用的组合（意图）。下载完成时，
  *   只有当前意图仍是“下载并使用”且资产已齐，才写入并重载。
+ * - 汇流只差精排模型没下完时，先启用已到位的两个模型，重试时只下载精排模型。
  * - 下载期间切回单模型、改选别的组合、直接启用了已下载的组合，旧意图都作废。
  *   过期的下载照样留下已下载的文件，但不覆盖新的选择。
  *
@@ -126,6 +127,7 @@ class PleromaActivation(
     private fun finish(started: Intent, ok: Boolean) {
         val current: Intent?
         val commit: Intent?
+        var base: Combination? = null
         synchronized(this) {
             current = pending
             // 当前意图确认过下载、资产已齐才启用。它可能就是这次请求，也可能改过权重或重新确认了同一组合
@@ -135,6 +137,7 @@ class PleromaActivation(
             } else if (current === started) {
                 // 下载失败、被停止，或下载完核心仍认为缺资产：不再等待，重试需要重新确认
                 current.armed = false
+                base = current.combination.takeIf { it.henosis }?.copy(henosis = false)?.takeIf { missingOf(it).isEmpty() }
             }
         }
         if (commit != null) {
@@ -142,6 +145,7 @@ class PleromaActivation(
             if (commit !== started) started.onSettled(Outcome.Superseded)
             commit.onSettled(outcome)
         } else {
+            base?.let { apply(it) }
             started.onSettled(if (current === started) Outcome.DownloadFailed else Outcome.Superseded)
         }
     }

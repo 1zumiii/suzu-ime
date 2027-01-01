@@ -17,6 +17,8 @@ class CandidateWindow {
   void Destroy();
   // 候选框或提示正显示着，或在等位置、等服务端画好。
   bool Showing() const noexcept { return pending_show_ || toast_mode_ || awaiting_ || (hwnd_ && IsWindowVisible(hwnd_)); }
+  // 窗口归谁所有，层级跟着它走。默认不归任何窗口。
+  void SetOwner(HWND owner);
   static void SetModuleInstance(HINSTANCE) noexcept;
   static void UnregisterWindowClass() noexcept;
   static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
@@ -45,6 +47,7 @@ class CandidateWindow {
   POINT ComputeWindowPos(const RECT&, int, int) const;
   void PlaceAt(const RECT&, int, int, bool);
   HWND hwnd_ = nullptr;
+  HWND owner_ = nullptr;
   RECT last_anchor_{};
   bool pending_show_ = false, toast_mode_ = false, has_last_anchor_ = false;
   int width_ = 0, height_ = 0;

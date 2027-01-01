@@ -180,7 +180,8 @@ final class PleromaStore: ObservableObject {
         refresh()
         guard awaitingDownload == combination else { return }
         awaitingDownload = nil
-        if succeeded { apply(combination) }
+        // 只有 Ennoia 没下完时，先启用已到位的两个模型
+        if succeeded || plan(for: combination) == .ready { apply(combination) }
     }
 
     /// 写入了别的选择：等待下载的组合作废

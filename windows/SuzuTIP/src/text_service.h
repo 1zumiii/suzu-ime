@@ -14,7 +14,7 @@
 #include <suzu/win/protocol/messages.h>
 #include <suzu/win/tip/host_adapter.h>
 
-#include "candidate_window.h"
+#include "candidate_ui.h"
 #include "ctrl_tap.h"
 #include "cursor_swap.h"
 #include "ipc_session_client.h"
@@ -242,9 +242,8 @@ class TextService final : public ITfTextInputProcessorEx,
   bool measured_caret_ = false;
   RECT last_valid_anchor_rect_{};
   bool has_valid_anchor_ = false;
-  HostCapabilities host_caps_{};
   IpcSessionClient ipc_client_;
-  CandidateWindow candidate_window_;
+  CandidateUi candidate_window_;
   KeyFlow key_flow_;
   bool focus_secure_ = false;
 #ifdef SUZU_TIP_DIAG

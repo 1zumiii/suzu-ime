@@ -376,10 +376,24 @@ public static class PleromaDownloads
             .Select(id => library.Models.FirstOrDefault(m => m.Id == id)
                 ?? throw new InvalidOperationException($"模型列表里没有 {id}"))
             .Where(m => !m.Available).ToList();
-        if (library.Refiner is { Available: false } refiner) missing.Add(refiner);
+        PleromaModel? refiner = library.Refiner is { Available: false } r ? r : null;
 
-        long total = missing.Sum(TotalBytes), done = 0;
-        foreach (PleromaModel m in missing)
+        long total = missing.Sum(TotalBytes) + (refiner == null ? 0 : TotalBytes(refiner)), done = 0;
+        foreach (PleromaModel m in missing) await DownloadAsync(m);
+
+        // 两个模型到齐就先启用，Ennoia 没下完也能用；它下完再打开精排
+        var changes = new Dictionary<string, object>
+        {
+            ["enabled"] = true, ["mode"] = "fused",
+            ["id_a"] = preset.A, ["id_b"] = preset.B, ["weight_a"] = preset.WeightA,
+        };
+        if (library.Refiner != null && refiner == null) changes["refine"] = true;
+        await EnableAsync(changes);
+        if (refiner == null) return;
+        await DownloadAsync(refiner);
+        await EnableAsync(new Dictionary<string, object> { ["refine"] = true });
+
+        async Task DownloadAsync(PleromaModel m)
         {
             long start = done, size = TotalBytes(m);
             var progress = new Progress<double>(p => report?.Invoke(start + (long)(p * size), total));
@@ -387,16 +401,13 @@ public static class PleromaDownloads
             done += size;
         }
 
-        var changes = new Dictionary<string, object>
+        async Task EnableAsync(Dictionary<string, object> values)
         {
-            ["enabled"] = true, ["mode"] = "fused",
-            ["id_a"] = preset.A, ["id_b"] = preset.B, ["weight_a"] = preset.WeightA,
-        };
-        if (library.Refiner != null) changes["refine"] = true;
-        PleromaWriteResult written = await pleroma.WriteAsync(changes);
-        if (!written.Ok)
-        {
-            throw new InvalidOperationException(written.Message ?? written.Errors.Values.FirstOrDefault() ?? "没能启用模型");
+            PleromaWriteResult written = await pleroma.WriteAsync(values);
+            if (!written.Ok)
+            {
+                throw new InvalidOperationException(written.Message ?? written.Errors.Values.FirstOrDefault() ?? "没能启用模型");
+            }
         }
     }
 

@@ -2,21 +2,6 @@
 
 namespace suzu::win::tip {
 
-HostCapabilities ProbeHostCapabilities(uint32_t /*tsf_activate_flags*/,
-                                       bool is_app_container) noexcept {
-  HostCapabilities caps;
-  if (is_app_container) {
-    caps.kind = HostKind::kImmersiveRestricted;
-    caps.can_connect_desktop_pipe = false;
-    caps.can_show_floating_window = false;
-    return caps;
-  }
-  caps.kind = HostKind::kDesktop;
-  caps.can_connect_desktop_pipe = true;
-  caps.can_show_floating_window = true;
-  return caps;
-}
-
 bool IsUsableToastAnchor(const RECT& anchor, const RECT& window) noexcept {
   if (anchor.bottom <= anchor.top || anchor.right < anchor.left) {
     return false;

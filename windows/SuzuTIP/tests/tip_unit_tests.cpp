@@ -815,23 +815,6 @@ void TestClientBackoffAndFocusGeneration() {
 
 }  // namespace
 
-// Windows Terminal 激活 TSF 时带 TF_TMF_IMMERSIVEMODE（实测 0x40000040），但它是普通桌面程序：
-// 只有 AppContainer 进程才按受限宿主处理。
-void TestHostCapabilitiesByToken() {
-  using suzu::win::tip::HostKind;
-  using suzu::win::tip::ProbeHostCapabilities;
-  const auto wt = ProbeHostCapabilities(0x40000040u, /*is_app_container=*/false);
-  EXPECT(wt.kind == HostKind::kDesktop);
-  EXPECT(wt.can_connect_desktop_pipe);
-  EXPECT(wt.can_show_floating_window);
-  const auto plain = ProbeHostCapabilities(0u, false);
-  EXPECT(plain.can_connect_desktop_pipe && plain.can_show_floating_window);
-  const auto uwp = ProbeHostCapabilities(0x40000000u, /*is_app_container=*/true);
-  EXPECT(uwp.kind == HostKind::kImmersiveRestricted);
-  EXPECT(!uwp.can_connect_desktop_pipe);
-  EXPECT(!uwp.can_show_floating_window);
-}
-
 // 提示框定位点：有行高且落在宿主窗口内才用；否则放到窗口中央。
 void TestToastAnchor() {
   using suzu::win::tip::IsUsableToastAnchor;
@@ -1070,7 +1053,6 @@ int main() {
   TestCoreConfig();
   TestKeyFlowRefusedChord();
   TestKeyFlowChord();
-  TestHostCapabilitiesByToken();
   TestToastAnchor();
   TestCursorSwapHelpers();
   TestPreeditCaretIsUtf16();

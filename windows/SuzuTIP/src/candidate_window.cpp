@@ -74,6 +74,12 @@ void CandidateWindow::UnregisterWindowClass() noexcept {
 
 CandidateWindow::~CandidateWindow() { Destroy(); }
 
+void CandidateWindow::SetOwner(HWND owner) {
+  if (owner == owner_) return;
+  if (hwnd_ != nullptr) Destroy();  // 下次显示时按新的归属重建
+  owner_ = owner;
+}
+
 bool CandidateWindow::EnsureCreated() {
   if (hwnd_ != nullptr) {
     return true;
@@ -85,7 +91,7 @@ bool CandidateWindow::EnsureCreated() {
       // 分层窗口用 UpdateLayeredWindow 整块送出，带每像素透明度。
       // 候选窗不处理鼠标点击，直接加 WS_EX_TRANSPARENT 让整窗跨进程点击穿透（W5）。
       WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT,
-      kCandidateWndClass, L"", WS_POPUP, 0, 0, 200, 48, nullptr, nullptr,
+      kCandidateWndClass, L"", WS_POPUP, 0, 0, 200, 48, owner_, nullptr,
       ResolveModuleInstance(), this);
   return hwnd_ != nullptr;
 }

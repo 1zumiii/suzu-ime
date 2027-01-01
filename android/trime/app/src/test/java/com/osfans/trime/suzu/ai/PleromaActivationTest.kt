@@ -37,7 +37,12 @@ class PleromaActivationTest {
         val settled = mutableListOf<Outcome>()
 
         val activation = PleromaActivation(
-            library = { PleromaCore.Library(models = listOf("a", "b", "c", "d").map { model(it, it in available) }) },
+            library = {
+                PleromaCore.Library(
+                    models = listOf("a", "b", "c", "d").map { model(it, it in available) },
+                    refiners = listOf(model("r", "r" in available)),
+                )
+            },
             write = { c ->
                 if (rejectWrites) PleromaCore.Result(1, """{"id_a":"rejected"}""")
                 else PleromaCore.Result(0, "{}").also { writes += c }
@@ -153,6 +158,31 @@ class PleromaActivationTest {
         assertEquals(listOf(ab), f.writes)
         assertEquals(1, f.reloads)
         assertEquals(listOf(Outcome.Superseded, Outcome.Applied(ab)), f.settled)
+    }
+
+    @Test
+    fun `both models are used when only the refiner fails and a retry adds it`() {
+        val f = Fake()
+        val henosis = ab.copy(henosis = true)
+        f.activation.downloadAndUse(henosis, f.record)
+        f.available += listOf("a", "b")
+        f.finishDownload(ok = false)
+        assertEquals(listOf(ab), f.writes)
+        assertEquals(listOf<Outcome>(Outcome.DownloadFailed), f.settled)
+        f.activation.downloadAndUse(henosis, f.record)
+        assertEquals(listOf("r"), f.downloads.last().first)
+        f.finishDownload()
+        assertEquals(listOf(ab, henosis), f.writes)
+    }
+
+    @Test
+    fun `a superseded henosis download that fails writes nothing`() {
+        val f = Fake()
+        f.activation.downloadAndUse(ab.copy(henosis = true), f.record)
+        f.activation.cancel()
+        f.available += listOf("a", "b")
+        f.finishDownload(ok = false)
+        assertTrue(f.writes.isEmpty())
     }
 
     @Test

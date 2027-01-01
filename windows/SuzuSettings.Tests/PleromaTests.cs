@@ -702,7 +702,7 @@ public class ModelsPleromaTests
     }
 }
 
-/// <summary>安装程序勾选的综合增强：补齐缺的模型，都到位后才启用组合。</summary>
+/// <summary>安装程序勾选的综合增强：补齐缺的模型，两个模型到位就启用组合，精排模型到位再打开精排。</summary>
 public sealed class InstallPresetTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("suzu-preset-").FullName;
@@ -727,7 +727,8 @@ public sealed class InstallPresetTests : IDisposable
             File.WriteAllText(vocab, "v");
             progress?.Report(1.0);
             int i = pleroma.Library.Models.FindIndex(m => m.Id == item.Id);
-            pleroma.Library.Models[i] = Model(item.Id, available: true);
+            if (i >= 0) pleroma.Library.Models[i] = Model(item.Id, available: true);
+            else pleroma.Library.Refiners[0] = Refiner(available: true);
             return Task.FromResult((model, vocab));
         }
 
@@ -739,6 +740,12 @@ public sealed class InstallPresetTests : IDisposable
     {
         Id = id, Title = id, Available = available, File = id + ".gguf", Vocab = id + ".vocab.txt",
         Repo = "r", Revision = "1", SizeBytes = 100, VocabSizeBytes = 10,
+    };
+
+    private static PleromaModel Refiner(bool available) => new()
+    {
+        Id = "ennoia", Title = "ennoia", Role = "refiner", File = "ennoia.suzuw", Available = available,
+        Repo = "r", Revision = "1", SizeBytes = 50,
     };
 
     private void Library(bool a, bool b) => _pleroma.Library = new PleromaLibrary
@@ -782,6 +789,20 @@ public sealed class InstallPresetTests : IDisposable
         Library(false, false);
         await Assert.ThrowsAsync<HttpRequestException>(() => Run(new StagingDownloader(_dir, _pleroma) { FailId = "sophia" }));
         Assert.Empty(_pleroma.Writes);
+    }
+
+    [Fact]
+    public async Task RefinerFailure_KeepsTheTwoModelsEnabled_AndRetryTurnsRefiningOn()
+    {
+        Library(false, false);
+        _pleroma.Library.Refiners.Add(Refiner(available: false));
+        await Assert.ThrowsAsync<HttpRequestException>(() => Run(new StagingDownloader(_dir, _pleroma) { FailId = "ennoia" }));
+        Assert.True(_pleroma is { Enabled: true, Mode: "fused", IdA: "pg200", IdB: "sophia", Refine: false });
+
+        var retry = new StagingDownloader(_dir, _pleroma);
+        await Run(retry);
+        Assert.Equal(new[] { "ennoia" }, retry.Ids);
+        Assert.True(_pleroma.Refine);
     }
 
     [Fact]

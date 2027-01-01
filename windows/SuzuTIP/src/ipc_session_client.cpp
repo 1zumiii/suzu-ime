@@ -52,6 +52,23 @@ constexpr uint32_t kMaxBackoffMs = 5000;
 constexpr uint32_t kNoServerRetryMs = 250;
 constexpr uint64_t kAutoLaunchCooldownMs = 5000;
 
+// 低完整性进程，AppContainer 也在内。它启动的服务同样被关在沙盒里，读不了词库。
+bool IsCurrentProcessSandboxed() noexcept {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return false;
+  }
+  alignas(TOKEN_MANDATORY_LABEL) BYTE buf[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE]{};
+  DWORD size = 0;
+  bool sandboxed = false;
+  if (GetTokenInformation(token, TokenIntegrityLevel, buf, sizeof(buf), &size)) {
+    PSID sid = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buf)->Label.Sid;
+    sandboxed = *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1u) < SECURITY_MANDATORY_MEDIUM_RID;
+  }
+  CloseHandle(token);
+  return sandboxed;
+}
+
 bool IsCurrentProcessElevated() noexcept {
   HANDLE token = nullptr;
   if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
@@ -114,7 +131,8 @@ bool TryAutoLaunchServer(uint64_t now_ms) noexcept {
 
   // An elevated host would start the server elevated too; leave that case to
   // login autostart or the next normal-privilege app that types.
-  if (IsCurrentProcessElevated()) {
+  // 沙盒里的程序同样留给它们去启动。
+  if (IsCurrentProcessElevated() || IsCurrentProcessSandboxed()) {
     return false;
   }
 
@@ -297,7 +315,7 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
 
   const TransportStatus conn_st = pipe_.Connect(target, kConnectTimeoutMs);
   if (conn_st != TransportStatus::kOk) {
-    // 拒绝访问说明服务在跑、只是这个进程连不上（例如沙盒进程），拉起新服务没有用。
+    // 拒绝访问说明服务在跑、只是这个进程连不上，拉起新服务没有用。
     if (conn_st != TransportStatus::kAccessDenied && pipe_override_.empty() &&
         TryAutoLaunchServer(now_ms)) {
       pipe_.Close();
