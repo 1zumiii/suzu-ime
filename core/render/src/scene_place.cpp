@@ -12,19 +12,26 @@ namespace {
 
 constexpr double kTurn = 6.283185307179586;
 
-// 光斑没有底色和自发光之分：染色乘在颜色上，加上的光超出颜色能表示的部分算进浓淡
-void PaintHalo(SceneHalo& h, const ScenePose& pose) noexcept {
+// 光斑、光环没有底色和自发光之分：染色乘在颜色上，加上的光超出颜色能表示的部分算进浓淡。返回浓淡的倍数
+float Paint(Rgba& color, const ScenePose& pose) noexcept {
   const LinearColor &t = pose.tint, &g = pose.glow;
-  if (t.r == 1.0f && t.g == 1.0f && t.b == 1.0f && !(g.r > 0.0f || g.g > 0.0f || g.b > 0.0f)) return;
-  const LinearColor c = ToLinear(h.color);
+  if (t.r == 1.0f && t.g == 1.0f && t.b == 1.0f && !(g.r > 0.0f || g.g > 0.0f || g.b > 0.0f)) return 1.0f;
+  const LinearColor c = ToLinear(color);
   const float r = std::max(0.0f, c.r * t.r + g.r), gr = std::max(0.0f, c.g * t.g + g.g), b = std::max(0.0f, c.b * t.b + g.b);
   const float most = std::max({1.0f, r, gr, b});
   const auto encode = [most](float v) {
     v /= most;
     return static_cast<uint8_t>(std::lround(255.0f * (v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f)));
   };
-  h.color = Rgba{encode(r), encode(gr), encode(b), h.color.a};
-  h.opacity = std::min(1.0f, h.opacity * most);
+  color = Rgba{encode(r), encode(gr), encode(b), color.a};
+  return most;
+}
+
+// 有没有哪种样子会在画面里转
+bool Turns(const ScenePartProps& p) noexcept {
+  const auto any = [](const ScenePose& q) { return q.turn.z != 0.0f; };
+  return (p.has_selected && any(p.selected)) || std::any_of(p.actions.begin(), p.actions.end(), [&](const SceneAction& a) { return a.on && any(a.pose); }) ||
+         std::any_of(p.states.begin(), p.states.end(), [&](const ScenePartState& s) { return any(s.pose); });
 }
 
 // 拉长后的网格按大小缓存：渲染器靠指针判断模型变没变，不能每帧换新的
@@ -69,7 +76,7 @@ float Swing(const SceneMotion& m, double t) noexcept { return Moving(m) ? m.z * 
 float Brightness(const ScenePulse& p, double t) noexcept { return Moving(p) ? 1.0f + p.amount * Wave(t, p.period_s, p.phase) : 1.0f; }
 float Turned(float base, float speed, double t) noexcept { return static_cast<float>(std::fmod(base + static_cast<double>(speed) * t, kTurn)); }
 
-Anchors::Anchors(const DisplayList& list, const SceneTheme& theme, float s) : selected(SelectedCell(list)) {
+Anchors::Anchors(const DisplayList& list, const SceneTheme& theme, float s) : selected(list.selected), home(list.highlight) {
   float lift = 0.0f;
   for (const DrawCommand& c : list.commands) {
     if (c.kind != DrawOpKind::kFillRoundedRect) continue;
@@ -90,13 +97,8 @@ Anchors::Anchors(const DisplayList& list, const SceneTheme& theme, float s) : se
     cells.push_back(r);
   }
   has[static_cast<size_t>(SceneAnchor::kPager)] = PagerCard(list, s, rect[static_cast<size_t>(SceneAnchor::kPager)]);
+  home.top -= lift, home.bottom -= lift;
   if (!list.header.Empty()) rect[static_cast<size_t>(SceneAnchor::kHeader)] = list.header, has[static_cast<size_t>(SceneAnchor::kHeader)] = true;
-}
-
-bool Anchors::Place(SceneAnchor a, float u, float v, float& x, float& y) const noexcept {
-  if (!Has(a)) return false;
-  x = Along(Of(a), u), y = Down(Of(a), v);
-  return true;
 }
 
 void StretchedHalf(const SceneThemeModel& m, const RectF& at, float s, float& half_w, float& half_h) noexcept {
@@ -153,11 +155,34 @@ std::vector<PartPlacer::Spot> PartPlacer::Spots(SceneAnchor a, const ScenePartPr
     if (a == SceneAnchor::kSelected && p.follow > 0.0f && react_ != nullptr && anchors_.selected >= 0) {
       const RectF from = react_->Followed(p.follow, p.actions[static_cast<size_t>(SceneEvent::kSelect)].feel);
       const RectF& cell = list_.cells[static_cast<size_t>(anchors_.selected)];
-      if (!from.Empty()) r = RectF{r.left + from.left - cell.left, r.top + from.top - cell.top, r.right + from.right - cell.right, r.bottom + from.bottom - cell.bottom};
+      const RectF& home = anchors_.home;  // 选中框自己可能也在滑，从它停稳的地方算
+      if (!from.Empty()) r = RectF{home.left + from.left - cell.left, home.top + from.top - cell.top, home.right + from.right - cell.right, home.bottom + from.bottom - cell.bottom};
     }
     add(r, -1, a == SceneAnchor::kSelected ? 1.0f : 0.0f);
   }
   return out;
+}
+
+void PartPlacer::Lights(const SceneTheme& theme, Scene& out, std::vector<SceneLight>& widest) const {
+  for (const SceneThemeLight& l : theme.lights) {
+    for (const Spot& at : Spots(l.anchor, l.props)) {
+      SceneLight o{};
+      const ScenePose& p = at.pose;
+      float u = l.u, v = l.v;
+      Sway(l.motion, t_, u, v);
+      o.position = Vec3{Along(at.rect, u) + p.dx * s_, Down(at.rect, v) + p.dy * s_, l.z * s_};
+      const float w = l.width * s_ * 0.5f, h = l.height * s_ * 0.5f, k = Brightness(l.pulse, t_) * p.bright;
+      o.half_w = w * p.scale * p.squash.x, o.half_h = h * p.scale * p.squash.y;
+      // 熄灭了也留着：一盏灯都没有时，画面会改按天光算
+      const auto shine = [&](float c, float tint, float glow) { return std::max(0.0f, c * tint * k + glow) * p.opacity; };
+      o.color = LinearColor{shine(l.color.r, p.tint.r, p.glow.r), shine(l.color.g, p.tint.g, p.glow.g), shine(l.color.b, p.tint.b, p.glow.b)};
+      o.selected = l.anchor == SceneAnchor::kSelected;
+      out.lights.push_back(o);
+      const float most = l.props.Grow();
+      o.half_w = w * most, o.half_h = h * most;
+      widest.push_back(o);
+    }
+  }
 }
 
 void PartPlacer::Models(const SceneTheme& theme, Scene& out) const {
@@ -231,6 +256,27 @@ void PartPlacer::Sprites(const SceneTheme& theme, Scene& out) const {
   std::stable_sort(out.sprites.begin(), out.sprites.end(), [](const SceneSprite& a, const SceneSprite& b) { return a.z < b.z; });
 }
 
+void PartPlacer::Rings(const SceneTheme& theme, Scene& out) const {
+  for (const SceneThemeRing& t : theme.rings) {
+    for (const Spot& at : Spots(t.anchor, t.props)) {
+      const ScenePose& p = at.pose;
+      SceneRing r = t.ring;
+      r.x = Along(at.rect, t.u) + p.dx * s_, r.y = Down(at.rect, t.v) + p.dy * s_;
+      r.rx = at.rect.Width() * t.half_u * p.scale * p.squash.x, r.ry = at.rect.Height() * t.half_v * p.scale * p.squash.y;
+      for (float* v : {&r.width, &r.radial, &r.glow}) *v *= s_ * p.scale;
+      r.tilt += p.turn.z;
+      r.start = Turned(r.start, t.speed, t_);
+      r.z = t.z;
+      const float k = Paint(r.color, p) * p.bright * p.opacity;
+      r.back = std::min(1.0f, r.back * k), r.front = std::min(1.0f, r.front * k), r.bloom *= p.bright;
+      r.shadow = t.shadow * p.opacity, r.lift = kRingReach * s_;
+      if (p.opacity <= 0.0f || p.scale <= 0.0f) continue;
+      AddRingGlows(t.light, r, s_, Brightness(t.light.pulse, t_) * p.bright * p.opacity, !out.models.empty(), out.glows);
+      out.rings.push_back(r);
+    }
+  }
+}
+
 void PartPlacer::Halos(const SceneTheme& theme, Scene& out) const {
   for (const SceneThemeHalo& t : theme.halos) {
     for (const Spot& at : Spots(t.anchor, t.props)) {
@@ -245,7 +291,7 @@ void PartPlacer::Halos(const SceneTheme& theme, Scene& out) const {
       h.color = t.color;
       h.z = t.z + Swing(t.motion, t_);
       h.opacity = std::min(1.0f, t.opacity * Brightness(t.pulse, t_) * at.pose.opacity * at.pose.bright);
-      PaintHalo(h, at.pose);
+      h.opacity = std::min(1.0f, h.opacity * Paint(h.color, at.pose));
       h.moving = Moving(t.motion) || Moving(t.pulse) || t.props.Reacts();
       h.selected = t.anchor == SceneAnchor::kSelected;
       if (h.rx > 0.0f && h.ry > 0.0f) out.halos.push_back(h);
@@ -261,17 +307,12 @@ void PartPlacer::Reach(const SceneTheme& theme, const std::function<void(float, 
     rx += std::fabs(m.motion.x) * s_ + m.props.ReachX() * s_, ry += std::fabs(m.motion.y) * s_ + m.props.ReachY() * s_;
     include(l + m.offset_x * s_ - rx, t + m.offset_y * s_ - ry, r + m.offset_x * s_ + rx, b + m.offset_y * s_ + ry);
   };
-  const auto turns = [](const ScenePartProps& p) {
-    const auto any = [](const ScenePose& q) { return q.turn.z != 0.0f; };
-    return (p.has_selected && any(p.selected)) || std::any_of(p.actions.begin(), p.actions.end(), [&](const SceneAction& a) { return a.on && any(a.pose); }) ||
-           std::any_of(p.states.begin(), p.states.end(), [&](const ScenePartState& s) { return any(s.pose); });
-  };
   for (const SceneThemeModel& m : theme.models) {
     for (const RectF& at : Rects(m.anchor, m.props)) {
       if (at.Empty()) continue;
       float w = m.size * s_ * 0.5f, h = w;
       StretchedHalf(m, at, s_, w, h);
-      if (m.props.stretch.Active() && (turns(m.props) || m.rotation.z != 0.0f || m.spin.z != 0.0f)) w = h = std::sqrt(w * w + h * h);
+      if (m.props.stretch.Active() && (Turns(m.props) || m.rotation.z != 0.0f || m.spin.z != 0.0f)) w = h = std::sqrt(w * w + h * h);
       const bool bends = m.bend_x != 0.0f || m.bend_z != 0.0f || m.props.Bends();
       const float spill = m.bloom > 0.0f ? kBloomSpill * s_ : 0.0f, k = m.props.Grow() * std::max({m.squash.x, m.squash.y, m.squash.z, 1.0f}) * (bends ? 1.6f : 1.0f) / std::max(0.4f, 1.0f - m.perspective * 0.6f);
       put(at, m, w * k + spill, h * k + spill);
@@ -282,9 +323,22 @@ void PartPlacer::Reach(const SceneTheme& theme, const std::function<void(float, 
       if (at.Empty()) continue;
       float w = 0.0f, h = 0.0f;
       SpriteHalf(m, at, s_, w, h);
-      if (turns(m.props)) w = h = std::sqrt(w * w + h * h);
+      if (Turns(m.props)) w = h = std::sqrt(w * w + h * h);
       const float spill = (m.bloom > 0.0f ? kBloomSpill * s_ : 0.0f) + 1.0f, k = m.props.Grow();
       put(at, m, w * k + spill, h * k + spill);
+    }
+  }
+  for (const SceneThemeRing& t : theme.rings) {
+    for (const RectF& at : Rects(t.anchor, t.props)) {
+      if (at.Empty()) continue;
+      const float k = t.props.Grow();
+      SceneRing r = t.ring;
+      r.rx = at.Width() * t.half_u * k, r.ry = at.Height() * t.half_v * k;
+      for (float* v : {&r.width, &r.radial, &r.glow}) *v *= s_ * k;
+      if (Turns(t.props)) r.rx = r.ry = std::max(r.rx, r.ry);
+      const RectF b = SceneRingBounds(r, t.speed != 0.0f || t.props.Reacts());
+      const float x = Along(at, t.u), y = Down(at, t.v), dx = t.props.ReachX() * s_, dy = t.props.ReachY() * s_;
+      include(x + b.left - dx, y + b.top - dy, x + b.right + dx, y + b.bottom + dy);
     }
   }
   for (const SceneThemeHalo& t : theme.halos) {

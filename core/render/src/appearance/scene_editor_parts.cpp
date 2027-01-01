@@ -13,6 +13,7 @@ namespace suzu::appearance {
 namespace {
 
 constexpr std::initializer_list<std::string_view> kProps{"anchor", "when", "selected", "ease", "follow", "on", "route", "stretch", "states", "next"};
+constexpr std::initializer_list<std::string_view> kShared{"anchor", "when", "selected", "ease", "follow", "on", "states", "next"};  // 灯光、光环、光斑没有路线和伸缩
 constexpr std::initializer_list<std::string_view> kModelOwn{"squash", "bend", "perspective"};
 constexpr std::initializer_list<std::string_view> kSpriteOwn{"unit", "fps", "palette", "rows", "frames"};
 
@@ -59,9 +60,7 @@ Value FxStart(std::string_view key) {
 }  // namespace
 
 bool PutPart(int kind, Value& part, const Value& op) {
-  const bool sprite = kind == 5;
-  if (kind == 1 || kind == 3) return Put(part, op, {"anchor"});  // 灯光和光环只换挂在哪
-  return sprite ? Put(part, op, kProps, kSpriteOwn) : kind == 2 ? Put(part, op, kProps, kModelOwn) : Put(part, op, kProps);
+  return kind == 5 ? Put(part, op, kProps, kSpriteOwn) : kind == 2 ? Put(part, op, kProps, kModelOwn) : Put(part, op, kShared);
 }
 bool PutSlot(Value& slot, const Value& op) { return Put(slot, op, {"surface"}); }
 bool PutScene(Value& root, const Value& op) { return Put(root, op, {"pixelate"}); }
@@ -89,6 +88,18 @@ bool SetSurfaceFx(Value& slot, std::string_view name, bool on) {
     else Remove(*all, f.key);
     if (all->object.empty()) Remove(slot, "surface");
     return true;
+  }
+  return false;
+}
+
+bool NeedsLightProps(const Value& root) {
+  for (const char* list : {"lights", "rings"}) {
+    const Value* all = root.Find(list);
+    if (all == nullptr) continue;
+    for (const Value& p : all->array) {
+      if (StringOf(&p, "anchor", "panel") == "item") return true;
+      for (const std::string_view key : kShared) if (key != "anchor" && p.Find(key) != nullptr) return true;
+    }
   }
   return false;
 }

@@ -94,7 +94,7 @@ void TestAnchors() {
   SceneFrame f;
   CHECK(Load(Dot(R"(,"anchor":"item","position":[0,0],"selected":{"move":[0,-5],"scale":2})"), t, e));
   const DisplayList& list = Lay(session, 4, 2);
-  CHECK(list.cells.size() == 4 && !list.vertical && SelectedCell(list) == 2);
+  CHECK(list.cells.size() == 4 && !list.vertical && list.selected == 2);
   CHECK(BuildScene(list, t, 2.0f, 0.0, f) && f.scene.sprites.size() == 4);
   if (f.scene.sprites.size() == 4) {
     for (size_t i = 0; i < 4; ++i) CHECK(Near(f.scene.sprites[i].x, list.cells[i].left + f.origin_x));
@@ -366,6 +366,72 @@ void TestStates() {
   CHECK(BuildSceneWithMotion(Lay(session, 3, 0), t, 2.0f, 1.1, tried, false, f) && tried.reactions.States()->At(t.sprites[0].props, 0) == 3);
 }
 
+// 灯光和光环也有动作、跟随和状态
+void TestLightAndRingProps() {
+  SceneTheme t;
+  std::string error;
+  RenderSession session;
+  SceneFrame f;
+  const char* next = R"("next":[{"from":"off","on":"type","to":"on"}])";
+  CHECK(Load(std::string(R"("lights":[{"position":[0.5,0,60],"size":[40,0],"color":"#FFFFFF","states":[{"name":"off"},{"name":"on","bright":3,"scale":2,"move":[5,0],"ease":0}],)") + next +
+             R"(}],"rings":[{"size":[0.6,0.6],"color":"#FFFFFF","opacity":[0.5,0.5],"states":[{"name":"off"},{"name":"on","tint":"#FF0000","bright":2,"turn":[0,0,90],"scale":1.5,"ease":0}],)" + next + "}]", t, error));
+  CHECK(t.HasStates() && t.rings[0].props.machine == 0 && t.lights[0].props.machine == 1 && !t.Animated());
+  SceneMotionState motion;
+  const auto draw = [&](double at, const char* text) { CHECK(BuildSceneWithMotion(Lay(session, 3, 0, 0, false, text), t, 2.0f, at, motion, false, f)); };
+  draw(1.0, "你好");
+  const SceneLight l = f.scene.lights[0];
+  const SceneRing r = f.scene.rings[0];
+  const int w = f.scene.width, h = f.scene.height, ox = f.origin_x;
+  draw(1.2, "再见"), draw(1.4, "再见");
+  CHECK(Near(f.scene.lights[0].color.r, l.color.r * 3.0f, 1e-3f) && Near(f.scene.lights[0].half_w, l.half_w * 2.0f) && Near(f.scene.lights[0].position.x, l.position.x + 10.0f));
+  CHECK(f.scene.rings[0].color.g == 0 && Near(f.scene.rings[0].front, 1.0f, 1e-3f) && Near(f.scene.rings[0].rx, r.rx * 1.5f) && Near(f.scene.rings[0].tilt, 1.5708f, 1e-3f));
+  // 变大变亮时画布不跟着变
+  CHECK(f.scene.width == w && f.scene.height == h && f.origin_x == ox);
+  // 试看时停在某个状态
+  motion.reactions.Hold(4, 0, 0), draw(1.5, "再见");
+  CHECK(Near(f.scene.lights[0].half_w, l.half_w) && Near(f.scene.rings[0].rx, r.rx * 1.5f));
+  // 熄灭的灯还占着位置，不会改按天光算
+  CHECK(Load(R"("lights":[{"position":[0.5,0,60],"color":"#FFFFFF","states":[{"name":"a","opacity":0}]}])", t, error));
+  CHECK(BuildScene(Lay(session, 3, 0), t, 2.0f, 0.0, f) && f.scene.lights.size() == 1 && f.scene.lights[0].color.r == 0.0f);
+  // 光环每个候选一圈，灯不行
+  CHECK(Load(R"("rings":[{"size":[0.6,0.6],"anchor":"item","color":"#FFFFFF","selected":{"scale":2}}])", t, error));
+  CHECK(BuildScene(Lay(session, 3, 1), t, 2.0f, 0.0, f) && f.scene.rings.size() == 3 && Near(f.scene.rings[0].ry * 2.0f, f.scene.rings[1].ry));
+  CHECK(!Load(R"("lights":[{"anchor":"item","position":[0.5,0,60],"color":"#FFFFFF"}])", t, error));
+  CHECK(!Load(R"("rings":[{"size":[0.6,0.6],"color":"#FFFFFF","route":{"along":"top"}}])", t, error));
+}
+
+// 选中框滑动时跟随的部件自己走自己的，从旧的那格走到新的那格
+void TestFollowWhileSliding() {
+  SceneTheme t;
+  std::string error;
+  CHECK(Load(Dot(R"(,"anchor":"selected","position":[0.5,0.5],"follow":0.4)") + R"(,"transitions":{"select":{"style":"slide","duration":0.4}})", t, error));
+  RenderSession session;
+  SceneMotionState motion;
+  SceneFrame f;
+  const auto draw = [&](double at, int selected) {
+    CHECK(BuildSceneWithMotion(Lay(session, 3, selected), t, 2.0f, at, motion, false, f));
+    CHECK(f.selected >= 0);
+    return f.scene.sprites[0].x - static_cast<float>(f.origin_x);
+  };
+  const float from = draw(1.0, 0);
+  draw(1.1, 0);
+  float last = from;
+  for (double at = 1.12; at < 1.7; at += 0.02) {
+    const float x = draw(at, 2);
+    CHECK(x >= last - 0.6f);
+    last = x;
+  }
+  CHECK(Near(last, draw(3.0, 2)) && last > from + 20.0f);
+}
+
+// 只有翻页箭头的描边在转，也要一直重画
+void TestPagerOutlineMoves() {
+  SceneTheme t;
+  std::string error;
+  CHECK(LoadSceneTheme(R"({"version":1,"name":"t","materials":{"p":{"base":"#303040"}},"ambient":{"intensity":1},"slots":{"panel":{"material":"p"},"pager":{"material":"p","outline":{"width":2,"colors":["#FF0000","#00FF00"],"speed":90}}}})", nullptr, t, error));
+  CHECK(t.Animated());
+}
+
 // 光斑也吃染色和加上的光，没写时颜色原样
 void TestHaloPose() {
   SceneTheme t;
@@ -504,6 +570,9 @@ int RunScenePartsTests() {
   TestPixels();
   TestStates();
   TestHaloPose();
+  TestLightAndRingProps();
+  TestFollowWhileSliding();
+  TestPagerOutlineMoves();
   TestStatesEach();
   TestBadStates();
   TestBadInput();

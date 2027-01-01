@@ -28,7 +28,7 @@ struct SceneBeat {
 
 class SceneStates {
  public:
-  // 编辑主题时让一个部件停在某个状态，state 为 -1 即放开。kind 为 0 模型、1 贴图、2 光斑
+  // 编辑主题时让一个部件停在某个状态，state 为 -1 即放开。kind 为 0 模型、1 贴图、2 光斑、3 光环、4 灯光
   struct Hold {
     int kind = 0, source = 0, state = -1;
   };

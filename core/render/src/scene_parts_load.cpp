@@ -189,7 +189,7 @@ bool LoadSceneAnchor(const Value& part, const std::string& at, bool each, SceneA
   int i = static_cast<int>(out);
   if (!n.Pick("anchor", {"panel", "selected", "item", "pager", "header"}, i)) return false;
   out = static_cast<SceneAnchor>(i);
-  return each || out != SceneAnchor::kItem || n.Bad("anchor", "only models, sprites and halos can use 'item'");
+  return each || out != SceneAnchor::kItem || n.Bad("anchor", "lights cannot use 'item'");
 }
 
 bool LoadPartProps(const Value& part, const std::string& at, ScenePartProps& out, std::string& error) {

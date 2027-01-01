@@ -26,9 +26,6 @@ extension SceneDocument {
 extension SceneStudio {
     // MARK: 部件
 
-    /// 能挂到每个候选、能演动作的部件
-    static func reacts(_ k: ScenePartKind) -> Bool { k == .model || k == .sprite || k == .halo }
-
     func prop(_ path: [String]) -> SceneJSON? { part.flatMap { scene?.prop($0, path) } }
     func setProp(_ path: [String], _ v: SceneJSON?) {
         guard let p = part, editable, v != prop(path) else { return }
@@ -71,17 +68,17 @@ extension SceneStudio {
 
     /// 属性栏里能加上的通用效果，加上时给一套看得出来的初值
     var partPropAddOns: [AddOn] {
-        guard let kind = part?.kind, Self.reacts(kind) else { return [] }
+        guard let kind = part?.kind else { return [] }
         func group(_ id: String, _ path: [String], _ start: KeyValuePairs<String, SceneJSON>) -> AddOn {
             AddOn(id: id, keeps: false, on: { self.prop(path) != nil }, set: { self.setProp(path, $0 ? .fields(start) : nil) })
         }
         var out: [AddOn] = []
         if anchor == "item" { out.append(group("selected_look", ["selected"], ["scale": .number(1.15), "bright": .number(1.4)])) }
         out += [group("on_appear", ["on", "appear"], ["move": .numbers([0, 8]), "opacity": .number(0), "fall": .number(0.25)]),
-                group("on_select", ["on", "select"], ["move": .numbers([0, -4])]),
-                group("on_page", ["on", "page"], ["scale": .number(1.2)]),
+                group("on_select", ["on", "select"], kind == .light ? ["bright": .number(2)] : ["move": .numbers([0, -4])]),
+                group("on_page", ["on", "page"], kind == .light ? ["bright": .number(1.5)] : ["scale": .number(1.2)]),
                 AddOn(id: "states", keeps: false, on: { self.prop(["states"]) != nil }, set: { self.setStates(on: $0) })]
-        if kind != .halo {
+        if kind == .model || kind == .sprite {
             out += [group("route", ["route"], ["along": .string("top")]),
                     group("stretch", ["stretch"], ["axis": .string("x")])]
         }

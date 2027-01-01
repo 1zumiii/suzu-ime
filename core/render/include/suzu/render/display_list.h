@@ -98,6 +98,9 @@ struct DisplayList {
   bool vertical = false;   // 候选竖着排
   std::vector<RectF> cells;  // 每个候选的格子，未按可见范围裁剪；平台用来判断点中了哪个
 
+  int selected = -1;         // 选中的是 cells 里的第几个，没有选中框时为 -1
+  RectF highlight{};         // 选中框停稳时的位置。换选滑动时只有指令里的矩形在动，这里不变
+
   std::vector<DrawCommand> commands;
   std::vector<MaterialSpec> materials;
   std::vector<PostProcessPass> post_passes;
@@ -113,6 +116,7 @@ struct DisplayList {
     page = 0;
     vertical = false;
     cells.clear();
+    selected = -1, highlight = RectF{};
     active_template = RenderTemplateKind::kClassicBar;
     commands.clear();
     materials.clear();

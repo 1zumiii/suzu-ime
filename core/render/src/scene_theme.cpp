@@ -463,7 +463,8 @@ class ThemeReader {
       const std::string at = "lights[" + std::to_string(i) + "]";
       SceneThemeLight l{};
       bool hidden = false;
-      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "size", "color", "intensity", "motion", "pulse"}) || !Label(v, at, hidden) || !Anchor(v, at, l.anchor) ||
+      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "size", "color", "intensity", "motion", "pulse", "when", "selected", "ease", "follow", "on", "states", "next"}) || !Label(v, at, hidden) || !Anchor(v, at, l.anchor) ||
+          !LoadPartProps(v, at, l.props, error_) || !LoadPartStates(v, at, 0, l.props, error_) ||
           !Nums<3>(v, at, "position", {{{-4, 5}, {-4, 5}, {1, 1000}}}, {&l.u, &l.v, &l.z}, true) ||
           !Nums<2>(v, at, "size", {{{0, 2000}, {0, 2000}}}, {&l.width, &l.height}) || !Light(v, at, l.color) ||
           !Motion(v, at, 4, l.motion) || !Pulse(v, at, l.pulse)) {
@@ -570,10 +571,10 @@ class ThemeReader {
       float width = 1.0f, height = 1.0f, count = 1.0f, arc = 360.0f;
       bool trail = false, hidden = false;
       if (!Keys(v, at, {"name", "hidden", "anchor", "position", "size", "tilt", "width", "color", "opacity", "count", "start", "arc", "trail",
-                        "ticks", "glow", "speed", "z", "light", "shadow", "bloom", "depth"}) || !Num(v, at, "bloom", 0, 8, r.bloom) || !Num(v, at, "depth", 0, 1, r.depth) ||
+                        "ticks", "glow", "speed", "z", "light", "shadow", "bloom", "depth", "when", "selected", "ease", "follow", "on", "states", "next"}) || !LoadPartProps(v, at, o.props, error_) || !LoadPartStates(v, at, 0, o.props, error_) || !Num(v, at, "bloom", 0, 8, r.bloom) || !Num(v, at, "depth", 0, 1, r.depth) ||
           !Glow(v, at, o.light) || !Num(v, at, "shadow", 0, 1, o.shadow) ||
           !Label(v, at, hidden) || !Depth(v, at, o.z) ||
-          !Anchor(v, at, o.anchor) || !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&o.u, &o.v}) ||
+          !Anchor(v, at, o.anchor, true) || !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&o.u, &o.v}) ||
           !Nums<2>(v, at, "size", {{{0.05f, 4}, {0.05f, 4}}}, {&width, &height}, true) || !Deg(v, at, "tilt", r.tilt) ||
           !Num(v, at, "width", 0.25f, 16, r.width) || !Color(v, at, "color", r.color, true) ||
           !Nums<2>(v, at, "opacity", {{{0, 1}, {0, 1}}}, {&r.back, &r.front}) || !Num(v, at, "count", 1, 120, count) ||
@@ -784,6 +785,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
       rect.top -= lift;
       rect.bottom -= lift;
     }
+    if (c.selected && theme.selected.enabled) out.selected = static_cast<int>(sc.elements.size());
     add(c.selected ? theme.selected : theme.item, rect, c.AllCorners());
   }
 
@@ -810,43 +812,14 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     }
   }
 
-  auto place = [&](SceneAnchor a, float u, float v, float& x, float& y) { return anchors.Place(a, u, v, x, y); };
-  for (const SceneThemeLight& l : theme.lights) {
-    SceneLight o{};
-    float u = l.u, v = l.v;
-    Sway(l.motion, elapsed_s, u, v);
-    if (!place(l.anchor, u, v, o.position.x, o.position.y)) continue;
-    o.position.z = l.z * s;
-    o.half_w = l.width * s * 0.5f;
-    o.half_h = l.height * s * 0.5f;
-    const float k = Brightness(l.pulse, elapsed_s);
-    o.color = LinearColor{l.color.r * k, l.color.g * k, l.color.b * k};
-    o.selected = l.anchor == SceneAnchor::kSelected;
-    sc.lights.push_back(o);
-  }
   const int cell = theme.pixel_cell > 0.0f ? static_cast<int>(std::lround(theme.pixel_cell * s)) : 0;
   const PartPlacer placer(list, anchors, react, s, cell > 1 ? static_cast<float>(cell) : 0.0f, elapsed_s);
+  std::vector<SceneLight> widest;  // 灯会变大变小时，投影的留边按最大的算
+  placer.Lights(theme, sc, widest);
   placer.Models(theme, sc);
   placer.Sprites(theme, sc);
 
-  std::vector<RectF> ring_bounds;
-  for (const SceneThemeRing& t : theme.rings) {
-    SceneRing r = t.ring;
-    if (!place(t.anchor, t.u, t.v, r.x, r.y)) continue;
-    const RectF& a = anchors.Of(t.anchor);
-    r.rx = a.Width() * t.half_u;
-    r.ry = a.Height() * t.half_v;
-    r.width *= s;
-    r.radial *= s;
-    r.glow *= s;
-    r.start = Turned(r.start, t.speed, elapsed_s);
-    r.z = t.z;
-    r.shadow = t.shadow, r.lift = kRingReach * s;
-    AddRingGlows(t.light, r, s, Brightness(t.light.pulse, elapsed_s), !sc.models.empty(), sc.glows);
-    sc.rings.push_back(r);
-    const RectF b = SceneRingBounds(r, t.speed != 0.0f);
-    ring_bounds.push_back(RectF{r.x + b.left, r.y + b.top, r.x + b.right, r.y + b.bottom});
-  }
+  placer.Rings(theme, sc);
   placer.Halos(theme, sc);
 
   // 画布外扩由投影与模型范围算出，不为具体主题写死
@@ -855,11 +828,10 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     box = RectF{std::min(box.left, l), std::min(box.top, t), std::max(box.right, r), std::max(box.bottom, b)};
   };
   for (const SceneElement& e : sc.elements) {
-    const float m = std::max(SceneElementMargin(e, sc.lights), std::ceil(OutlineReach(e.outline)));
+    const float m = std::max(SceneElementMargin(e, widest), std::ceil(OutlineReach(e.outline)));
     include(e.rect.left - m, e.rect.top - m, e.rect.right + m, e.rect.bottom + m);
   }
   placer.Reach(theme, include);
-  for (const RectF& b : ring_bounds) include(b.left, b.top, b.right, b.bottom);
   std::shared_ptr<PixelFrame> pixel = theme.pixel != nullptr ? BuildPixelFrame(list, theme.pixel, s, elapsed_s) : nullptr;
   if (pixel != nullptr) {
     const float c = static_cast<float>(pixel->cell);

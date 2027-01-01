@@ -1,7 +1,7 @@
 #pragma once
 
 // 部件的通用属性：挂在哪、两头不动只拉中间、平时与选中两种样子、出现换选翻页时的动作、沿路线走。
-// 模型和贴图都用这一套，光斑用其中一部分。代码不认识具体主题。
+// 五种部件都用这一套。路线和伸缩只有模型、贴图有，灯光不能每个候选各挂一盏。代码不认识具体主题。
 
 #include <array>
 #include <cstdint>
@@ -115,8 +115,6 @@ struct SceneThemeSurfaceFx {
   bool Moves() const noexcept;
   SceneSurfaceFx At(float scale, double t) const noexcept;
 };
-
-int SelectedCell(const DisplayList& list) noexcept;
 
 // 路线上的一点，相对矩形，单位与矩形相同；back 为真时正在往回走
 void AlongRoute(const SceneRoute& r, const RectF& rect, float scale, double t, float& x, float& y, bool& back) noexcept;

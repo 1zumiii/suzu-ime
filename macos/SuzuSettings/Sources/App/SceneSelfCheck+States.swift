@@ -69,6 +69,20 @@ extension SceneSelfCheck {
         vm.setAddOn(addOn, false)
         try check(vm.prop(["states"]) == nil && vm.prop(["next"]) == nil, "移除状态机")
         try sound("移除之后")
+
+        // 五种部件都有动作和状态，灯光不能每个候选各挂一盏
+        for kind in ScenePartKind.allCases {
+            vm.newScene()
+            kind == .model ? vm.addModel(file: "crystal.glb", name: "m") : vm.addPart(kind)
+            try check(vm.part?.kind == kind, "添加\(kind.title)")
+            vm.anchor = kind.perCandidate ? "item" : "selected"
+            for e in vm.partPropAddOns {
+                vm.setAddOn(e, true)
+                try check(vm.hasAddOn(e), "\(kind.title)加上 \(e.id)")
+                if kind != .model { try sound("\(kind.title)加上 \(e.id)") }
+            }
+            if kind == .light || kind == .ring { try check(vm.scene?.minAppVersion == "4.1.1", "\(kind.title)的最低版本") }
+        }
         m.save()
     }
 }

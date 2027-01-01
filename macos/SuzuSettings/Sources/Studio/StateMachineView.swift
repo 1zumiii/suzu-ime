@@ -14,7 +14,7 @@ struct StateMachineView: View {
 
     private var rows: [Row] {
         studio.structureGroups.flatMap(\.items).compactMap { item in
-            guard !item.isDivider, let p = item.target.part, SceneStudio.reacts(p.kind) else { return nil }
+            guard !item.isDivider, let p = item.target.part else { return nil }
             return Row(item: item, part: p, count: studio.scene?.prop(p, ["states"])?.items.count ?? 0)
         }
     }
@@ -25,7 +25,7 @@ struct StateMachineView: View {
             ContentUnavailableView {
                 Label("没有可用的部件", systemImage: "point.3.connected.trianglepath.dotted")
             } description: {
-                Text("可添加贴图、3D 模型或光晕，再为其设置状态。")
+                Text("请先添加部件，再为其设置状态。")
             }
         } else {
             GeometryReader { geo in

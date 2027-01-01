@@ -21,12 +21,12 @@ struct Anchors {
   std::array<bool, 5> has{};
   std::vector<RectF> cells;  // 看不见的为空
   int selected = -1;
+  RectF home{};              // 选中框停稳时的位置
 
   Anchors(const DisplayList& list, const SceneTheme& theme, float s);
   bool Has(SceneAnchor a) const noexcept { return has[static_cast<size_t>(a)]; }
   // 挂在每个候选上时取选中的那个，供编辑器显示
   const RectF& Of(SceneAnchor a) const noexcept { return rect[static_cast<size_t>(a)]; }
-  bool Place(SceneAnchor a, float u, float v, float& x, float& y) const noexcept;
 };
 
 // 伸缩之后有多大。没有伸缩时不动
@@ -36,8 +36,11 @@ void SpriteHalf(const SceneThemeSprite& m, const RectF& at, float s, float& half
 class PartPlacer {
  public:
   PartPlacer(const DisplayList& list, const Anchors& anchors, const SceneReactions* react, float scale, float cell, double t);
+  // widest 是同样的灯，大小取各种样子里最大的
+  void Lights(const SceneTheme& theme, Scene& out, std::vector<SceneLight>& widest) const;
   void Models(const SceneTheme& theme, Scene& out) const;
   void Sprites(const SceneTheme& theme, Scene& out) const;
+  void Rings(const SceneTheme& theme, Scene& out) const;
   void Halos(const SceneTheme& theme, Scene& out) const;
   // 所有部件可能占到的范围，不随时间变
   void Reach(const SceneTheme& theme, const std::function<void(float, float, float, float)>& include) const;

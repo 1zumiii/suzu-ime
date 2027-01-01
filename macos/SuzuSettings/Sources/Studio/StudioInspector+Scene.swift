@@ -108,10 +108,7 @@ extension AppearanceForm {
                     .controlSize(.small)
                 }
             }
-            // 灯光只有“联动重合图层”，没有重合的就没有这一组
-            if p.kind != .light || !studio.linkedParts.isEmpty {
-                Section { advanced { partDetails(p.kind) } }
-            }
+            Section { advanced { partDetails(p.kind) } }
             addOnSection { partEffect($0, p.kind) }
         }
     }
@@ -161,7 +158,7 @@ extension AppearanceForm {
             partRow(String(localized: "宝石质感"), .gem, 0...100, unit: "%")
             modelShape
         }
-        if SceneStudio.reacts(kind) { whenRow }
+        whenRow
         if kind == .ring {
             partRow(String(localized: "纵深"), .ringDepth, 0...100, unit: "%")
             partRow(String(localized: "前侧不透明度"), .front, 0...100, unit: "%")

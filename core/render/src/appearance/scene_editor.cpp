@@ -724,7 +724,7 @@ Value Scene::View() const {
                  {"transitions", TransitionsView(root_)}, {"pour", PourView(root_)},
                  {"slots", std::move(slots)}, {"parts", std::move(parts)}, {"layers", std::move(layers)},
                  // 用到了旧版不认识的键
-                 {"needs", String(NeedsPartProps(root_) ? kPartPropsSince : NeedsSurroundings(root_) ? kSurroundingsSince : NeedsRecentScene(root_) ? kRecentSceneSince : (segmented || Deep() ? kStrokesSince : ""))}});
+                 {"needs", String(NeedsLightProps(root_) ? kLightPropsSince : NeedsPartProps(root_) ? kPartPropsSince : NeedsSurroundings(root_) ? kSurroundingsSince : NeedsRecentScene(root_) ? kRecentSceneSince : (segmented || Deep() ? kStrokesSince : ""))}});
 }
 
 Value Error(std::string_view what) { return Object({{"error", String(what)}}); }

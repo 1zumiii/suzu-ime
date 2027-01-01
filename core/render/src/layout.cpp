@@ -577,6 +577,7 @@ const DisplayList& RenderSession::Build(const CandidateSnapshot& snapshot,
       hl.color = ap.palette.hl_bg;
       hl.selected = true;
       if (!ap.show_highlight) hl.opacity = 0.0f;   // 位置还要留给点选
+      list_.selected = static_cast<int>(list_.cells.size()) - 1, list_.highlight = hl.rect;
       list_.commands.push_back(hl);
     }
 

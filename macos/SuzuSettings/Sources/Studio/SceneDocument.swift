@@ -16,6 +16,12 @@ enum ScenePartKind: Int32, CaseIterable, Sendable {
         case .sprite: String(localized: "贴图")
         }
     }
+    /// 停在某个状态时传给引擎的种类，见 suzu_render_scene_canvas_hold_state
+    var holdKind: Int32 { switch self { case .model: 0; case .sprite: 1; case .halo: 2; case .ring: 3; case .light: 4 } }
+    /// 能不能每个候选各挂一个
+    var perCandidate: Bool { self != .light }
+    /// 有没有自己的形状，能压扁、转动
+    var shaped: Bool { self != .light && self != .halo }
     /// 每种最多几个，与引擎 scene_theme.cpp 相同
     var limit: Int { self == .light ? 4 : self == .sprite ? 12 : 8 }
 }

@@ -78,9 +78,9 @@
 
 ## 部件的通用属性
 
-`anchor` 指定部件的定位基准：`panel` 整个候选框（默认）、`selected` 选中的候选、`item` 每个候选各画一个、`pager` 翻页箭头、`header` 拼音行。锚点不存在时不绘制部件。`item` 只能用于 `models`、`sprites` 和 `halos`。`item`、`pager`、`header` 以及下面的键都需要 3.7.0 及以上版本，旧版会拒绝整个场景。
+`anchor` 指定部件的定位基准：`panel` 整个候选框（默认）、`selected` 选中的候选、`item` 每个候选各画一个、`pager` 翻页箭头、`header` 拼音行。锚点不存在时不绘制部件。`item` 不能用于 `lights`。`item`、`pager`、`header` 以及下面的键都需要 3.7.0 及以上版本，其中 `lights` 和 `rings` 使用下面的键、`rings` 使用 `item` 需要 4.1.1 及以上版本，旧版会拒绝整个场景。
 
-下表的键用于 `models`、`sprites` 和 `halos`，其中 `route` 和 `stretch` 不能用于 `halos`。
+下表的键用于 `lights`、`models`、`rings`、`halos` 和 `sprites`，其中 `route` 和 `stretch` 只能用于 `models` 和 `sprites`。
 
 | 键 | 内容 |
 |---|---|
@@ -91,7 +91,7 @@
 | `route` | 沿锚点矩形的边缘移动。`along`（`top` 默认、`bottom`、`left`、`right`、`around` 绕四边、`none`）、`period`（单程时长，单位为秒，默认 6，0 为静止）、`back`（到达终点后原路返回，默认 `true`）、`flip`（返回时水平翻转）、`inset`（两端留白，单位为 dp）、`start`（0–1，起点位置） |
 | `stretch` | 随锚点矩形伸缩，保持两端形状，仅缩放或重复中段。`axis`（`x` 默认、`y`、`both`）、`fit`（`[宽, 高]`，矩形的几倍，默认 1）、`pad`（`[宽, 高]`，再加多少 dp）、`cut_x`、`cut_y`（中段的起止，占原来大小的比例，默认 `[0.4, 0.6]`）、`middle`（`stretch` 拉长，`repeat` 重复排列） |
 
-以下属性可用于动作和状态，省略的属性保持不变：`move`（`[x, y]`，dp）、`turn`（`[x, y, z]`，度，贴图只看 z）、`scale`（0–3）、`squash`（`[x, y, z]`，三个方向各自的倍数，0.05–3，贴图只看前两个）、`bend`（`[前后, 左右]`，度，底边不动，越往上弯得越多，正数往前、往右，仅适用于模型）、`bright`（0–4，亮度倍率）、`opacity`（0–1）、`tint`（颜色，乘在原来的颜色上）、`glow`（`color`、`intensity`，另外加上的光）。
+以下属性可用于动作和状态，省略的属性保持不变：`move`（`[x, y]`，dp）、`turn`（`[x, y, z]`，度，贴图只看 z）、`scale`（0–3）、`squash`（`[x, y, z]`，三个方向各自的倍数，0.05–3，贴图只看前两个）、`bend`（`[前后, 左右]`，度，底边不动，越往上弯得越多，正数往前、往右，仅适用于模型）、`bright`（0–4，亮度倍率）、`opacity`（0–1）、`tint`（颜色，乘在原来的颜色上）、`glow`（`color`、`intensity`，另外加上的光）。灯光只看 `move`、`scale`、`squash`（两者改变光源大小）、`bright`、`opacity`（与 `bright` 一样改变亮度）、`tint` 和 `glow`；光环不看 `bend`，`turn` 只看 z。
 
 模型的静态形状也支持以下属性：`squash`、`bend` 同上，`perspective`（0–1，近大远小，默认 0）。旋转模型时，适当提高 `perspective` 可增强立体感。
 
@@ -99,7 +99,7 @@
 
 ### 状态机
 
-`states` 列出部件的几种状态（最多 12 个），`next` 列出什么时候从一种换到另一种（最多 32 条），用于 `models`、`sprites` 和 `halos`。第一个状态是起始状态，候选框收起 30 秒内再弹出时接着原来的状态，收起的时间也计入；更久则从起始状态开始。挂在每个候选上的部件总是从起始状态开始。
+`states` 列出部件的几种状态（最多 12 个），`next` 列出什么时候从一种换到另一种（最多 32 条），五种部件都可以使用。第一个状态是起始状态，候选框收起 30 秒内再弹出时接着原来的状态，收起的时间也计入；更久则从起始状态开始。挂在每个候选上的部件总是从起始状态开始。
 
 ```json
 "states": [

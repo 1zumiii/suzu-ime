@@ -149,6 +149,8 @@ bool SceneStates::Step(const SceneTheme& theme, const SceneBeat& b) {
   for (const SceneThemeModel& m : theme.models) step(0, m, 1, 0.0f);
   for (const SceneThemeSprite& m : theme.sprites) step(1, m, static_cast<int>(m.art->frames.size()), m.fps);
   for (const SceneThemeHalo& m : theme.halos) step(2, m, 1, 0.0f);
+  for (const SceneThemeRing& m : theme.rings) step(3, m, 1, 0.0f);
+  for (const SceneThemeLight& m : theme.lights) step(4, m, 1, 0.0f);
   return any && !b.still;
 }
 

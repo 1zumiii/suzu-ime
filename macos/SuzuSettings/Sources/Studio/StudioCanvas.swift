@@ -121,7 +121,7 @@ final class StudioCanvasView: NSView {
         guard next != held else { return }
         held = next
         let h = next ?? StateHold(part: .init(kind: .model, index: 0), state: -1)
-        surface.holdState(kind: h.part.kind == .model ? 0 : h.part.kind == .sprite ? 1 : 2, index: Int32(h.part.index), state: Int32(h.state))
+        surface.holdState(kind: h.part.kind.holdKind, index: Int32(h.part.index), state: Int32(h.state))
         redraw()
     }
 

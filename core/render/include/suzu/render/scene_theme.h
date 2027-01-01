@@ -52,6 +52,7 @@ struct SceneThemeLight {
   LinearColor color{1.0f, 1.0f, 1.0f};
   SceneMotion motion{};  // 摆幅为锚点矩形的比例
   ScenePulse pulse{};
+  ScenePartProps props{};
   int source = 0;  // 在主题文件列表里的序号；隐藏的不读入，所以可能不连续
 };
 
@@ -108,6 +109,7 @@ struct SceneThemeRing {
   float z = kRingDepth;
   SceneThemeGlow light{};  // 在每段的起点（流星的头），转到后面时渐渐熄灭
   float shadow = 0.0f;
+  ScenePartProps props{};
   int source = 0;
 };
 
@@ -203,6 +205,7 @@ struct SceneFrame {
   bool clipped = false;            // 外扩放不下，四周被裁掉一些
   RectF solid{};                   // 伸到候选框外、不该压住光标的范围，原点同 DisplayList，没有时为空。带动效画时由 SceneClearance 量出
   int panel = -1;                  // 底板在 elements 里的下标，没有时为 -1
+  int selected = -1;               // 选中框，同上
   bool settling = false;           // 换选过渡仍在进行，到位前需继续重画
 };
 

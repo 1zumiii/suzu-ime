@@ -53,7 +53,10 @@ bool SceneAdjust::operator==(const SceneAdjust& o) const noexcept {
 
 void SceneTheme::Adjust(const SceneAdjust& a) {
   for (SceneThemeLight& l : lights) {
-    l.color = LinearColor{l.color.r * a.light, l.color.g * a.light, l.color.b * a.light};
+    const auto dim = [&](LinearColor& c) { c = LinearColor{c.r * a.light, c.g * a.light, c.b * a.light}; };
+    dim(l.color);
+    for (SceneAction& x : l.props.actions) dim(x.pose.glow);
+    for (ScenePartState& x : l.props.states) dim(x.pose.glow);
   }
   for (SceneSlot* s : {&panel, &header, &item, &selected, &base, &pager}) {
     s->elevation *= a.shadow;
@@ -124,27 +127,27 @@ void SceneTheme::ApplyLayout(Appearance& ap) const noexcept {
 bool SceneTheme::Animated() const noexcept {
   return (pixel != nullptr && pixel->speed > 0.0f) ||
          (pixel == nullptr && transitions.select.tremor.Active() && transitions.speed > 0.0f) ||
-         std::any_of(lights.begin(), lights.end(), [](const SceneThemeLight& l) { return Moving(l.motion) || Moving(l.pulse); }) ||
+         std::any_of(lights.begin(), lights.end(), [](const SceneThemeLight& l) { return Moving(l.motion) || Moving(l.pulse) || l.props.StatesMove(1, 0.0f); }) ||
          std::any_of(models.begin(), models.end(), [](const SceneThemeModel& m) {
            return m.spin.x != 0.0f || m.spin.y != 0.0f || m.spin.z != 0.0f || Moving(m.motion) || Moving(m.light.pulse) || m.props.route.Moves() || m.props.StatesMove(1, 0.0f);
          }) ||
-         std::any_of(rings.begin(), rings.end(), [](const SceneThemeRing& r) { return r.speed != 0.0f || Moving(r.light.pulse); }) ||
+         std::any_of(rings.begin(), rings.end(), [](const SceneThemeRing& r) { return r.speed != 0.0f || Moving(r.light.pulse) || r.props.StatesMove(1, 0.0f); }) ||
          std::any_of(halos.begin(), halos.end(), [](const SceneThemeHalo& h) { return Moving(h.motion) || Moving(h.pulse) || h.props.StatesMove(1, 0.0f); }) ||
          std::any_of(sprites.begin(), sprites.end(), [](const SceneThemeSprite& m) { return (m.props.states.empty() ? m.fps > 0.0f && m.art->frames.size() > 1 : m.props.StatesMove(static_cast<int>(m.art->frames.size()), m.fps)) || Moving(m.motion) || m.props.route.Moves(); }) ||
          (panel.enabled && panel.fx.Moves()) || (header.enabled && header.fx.Moves()) || (item.enabled && item.fx.Moves()) || (selected.enabled && selected.fx.Moves()) || (base.enabled && base.fx.Moves()) || (pager.enabled && pager.fx.Moves()) ||
          panel.outline_speed != 0.0f || header.outline_speed != 0.0f || item.outline_speed != 0.0f ||
-         selected.outline_speed != 0.0f || base.outline_speed != 0.0f;
+         selected.outline_speed != 0.0f || base.outline_speed != 0.0f || (pager.enabled && pager.outline_speed != 0.0f);
 }
 
 bool SceneTheme::HasStates() const noexcept {
   const auto any = [](const auto& list) { return std::any_of(list.begin(), list.end(), [](const auto& m) { return !m.props.states.empty(); }); };
-  return any(models) || any(sprites) || any(halos);
+  return any(models) || any(sprites) || any(halos) || any(rings) || any(lights);
 }
 
 void SceneTheme::NumberStates() noexcept {
   int next = 0;
   const auto add = [&](auto& list) { for (auto& m : list) m.props.machine = m.props.states.empty() ? -1 : next++; };
-  add(models), add(sprites), add(halos);
+  add(models), add(sprites), add(halos), add(rings), add(lights);
 }
 
 float SceneTheme::ReactTail() const noexcept {
@@ -152,7 +155,7 @@ float SceneTheme::ReactTail() const noexcept {
   const auto add = [&](const auto& list) {
     for (const auto& m : list) most = std::max(most, m.props.Reacts() ? std::max(0.01f, m.props.Tail()) : 0.0f);
   };
-  add(models), add(sprites), add(halos);
+  add(models), add(sprites), add(halos), add(rings), add(lights);
   return most;
 }
 

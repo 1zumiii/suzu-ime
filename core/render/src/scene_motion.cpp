@@ -199,13 +199,6 @@ void ArrangeCards(DisplayList& list) {
   all.insert(last.base(), top);
 }
 
-int FindSelectedElement(const Scene& sc, const RectF& expected) noexcept {
-  for (int i = static_cast<int>(sc.elements.size()) - 1; i >= 0; --i) {
-    if (SameRect(sc.elements[static_cast<size_t>(i)].rect, expected)) return i;
-  }
-  return -1;
-}
-
 }  // namespace
 
 void SceneMotionState::Reset() noexcept {
@@ -514,7 +507,7 @@ static bool BuildSelecting(const DisplayList& list, const SceneTheme& theme, flo
       m.rect.right + static_cast<float>(out.origin_x),
       m.rect.bottom - lift + static_cast<float>(out.origin_y),
   };
-  const int sel_idx = FindSelectedElement(out.scene, expected);
+  const int sel_idx = out.selected;
   if (sel_idx >= 0) {
     // 拷贝一份常态选中框作为残辉模板（在施加脉冲和缩放前）
     const SceneElement proto = out.scene.elements[static_cast<size_t>(sel_idx)];

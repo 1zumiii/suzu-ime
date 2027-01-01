@@ -155,7 +155,7 @@ struct ThemePreview {
 
         /// 停在一个状态上，之后画的都是它
         func hold(_ p: ScenePartID, _ state: Int) {
-            renderer.hold(kind: p.kind == .model ? 0 : p.kind == .sprite ? 1 : 2, index: Int32(p.index), state: Int32(state))
+            renderer.hold(kind: p.kind.holdKind, index: Int32(p.index), state: Int32(state))
             let done = DispatchSemaphore(value: 0)
             renderer.async { done.signal() }
             done.wait()

@@ -371,7 +371,7 @@ void suzu_render_scene_canvas_set_reduced_motion(SuzuRenderSceneCanvas* canvas, 
 void suzu_render_scene_canvas_restart(SuzuRenderSceneCanvas* canvas);
 // 编辑主题时试看部件的动作：event 为 0 出现、1 换选、2 翻页、3 打字（只有状态机看），从下一次画起演
 void suzu_render_scene_canvas_play(SuzuRenderSceneCanvas* canvas, int event);
-// 编辑主题时让一个部件停在它的第 state 个状态，-1 为放开。part_kind 为 0 模型、1 贴图、2 光斑，part_index 是它在主题文件列表里的序号
+// 编辑主题时让一个部件停在它的第 state 个状态，-1 为放开。part_kind 为 0 模型、1 贴图、2 光斑、3 光环、4 灯光，part_index 是它在主题文件列表里的序号
 void suzu_render_scene_canvas_hold_state(SuzuRenderSceneCanvas* canvas, int part_kind, int part_index, int state);
 // 主题的 takes_text 不为 0 时，把整块文字交给场景，平台自己不再画。两张图都是预乘 BGRA，大小相同，四周比排版画布多 margin 像素。
 // dry 里所有候选都用没选中的颜色，wet 里都用选中的颜色，场景按液面逐像素取用。内容会复制，之后每一帧都用它；传空指针清除

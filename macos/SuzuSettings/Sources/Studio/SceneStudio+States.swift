@@ -40,12 +40,13 @@ extension SceneStudio {
         edit { d in for (key, v) in tables { d.setProp(p, [key], v) } }
     }
 
-    /// 加上时给一套看得出来的：平时不动，换选时跳一下再回来
+    /// 加上时给一套看得出来的：平时不动，换选时跳一下再回来。灯光挪一点看不出来，改为闪亮
     func setStates(on: Bool) {
         heldState = nil
         guard on else { return write(["next": nil, "states": nil]) }
-        let rest = String(localized: "待机"), jump = String(localized: "跳跃")
-        write(["states": .array([.fields(["name": .string(rest)]), .fields(["name": .string(jump), "move": .numbers([0, -6]), "ease": .number(0.1)])]),
+        let rest = String(localized: "待机"), jump = part?.kind == .light ? String(localized: "闪亮") : String(localized: "跳跃")
+        let look: (String, SceneJSON) = part?.kind == .light ? ("bright", .number(2)) : ("move", .numbers([0, -6]))
+        write(["states": .array([.fields(["name": .string(rest)]), .fields(["name": .string(jump), look.0: look.1, "ease": .number(0.1)])]),
                "next": .array([.fields(["from": .string(rest), "on": .string("select"), "to": .string(jump)]),
                                .fields(["from": .string(jump), "on": .string("end"), "to": .string(rest)])])])
     }

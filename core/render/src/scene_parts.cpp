@@ -97,18 +97,6 @@ bool ScenePartProps::StatesMove(int frames, float fps) const noexcept {
          std::any_of(states.begin(), states.end(), [&](const ScenePartState& s) { return (s.frames.empty() ? static_cast<size_t>(frames) : s.frames.size()) > 1 && (s.fps >= 0.0f ? s.fps : fps) > 0.0f; });
 }
 
-int SelectedCell(const DisplayList& list) noexcept {
-  for (const DrawCommand& c : list.commands) {
-    if (c.kind != DrawOpKind::kFillRoundedRect || c.layer != RenderLayer::kHighlight || !c.selected) continue;
-    const float x = (c.rect.left + c.rect.right) * 0.5f, y = (c.rect.top + c.rect.bottom) * 0.5f;
-    for (size_t i = 0; i < list.cells.size(); ++i) {
-      const RectF& r = list.cells[i];
-      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return static_cast<int>(i);
-    }
-  }
-  return -1;
-}
-
 void SceneReactions::Reset() noexcept {
   auto states = std::move(states_);
   *this = SceneReactions{};
@@ -131,7 +119,7 @@ void SceneReactions::Suspend() noexcept {
 
 bool SceneReactions::Step(const DisplayList& list, double now, float speed, float tail, bool reduced, const SceneTheme* states, uint64_t theme) {
   constexpr double kLong = 1e9;
-  const int selected = SelectedCell(list);
+  const int selected = list.selected;
   uint64_t content = 14695981039346656037ull;
   for (const char c : list.text_pool) content = (content ^ static_cast<uint8_t>(c)) * 1099511628211ull;
   const bool still = reduced || !(speed > 0.0f), fresh = !ready_ || now < now_;

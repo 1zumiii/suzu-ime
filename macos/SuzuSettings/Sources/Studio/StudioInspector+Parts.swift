@@ -10,11 +10,11 @@ extension AppearanceForm {
         Picker("锚点", selection: Binding(get: { studio.anchor }, set: { studio.anchor = $0 })) {
             Text("候选框").tag("panel")
             Text("选中项").tag("selected")
-            if SceneStudio.reacts(kind) { Text("每个候选").tag("item") }
+            if kind.perCandidate { Text("每个候选").tag("item") }
             Text("拼音行").tag("header")
             Text("翻页箭头").tag("pager")
         }
-        if SceneStudio.reacts(kind), studio.anchor == "selected" {
+        if studio.anchor == "selected" {
             propRow(String(localized: "跟随时长"), ["follow"], 0, 0...2, step: 0.01, unit: "s")
         }
     }
@@ -55,7 +55,7 @@ extension AppearanceForm {
 
     /// 压扁拉长与弯曲，平时的形状和动作共用。贴图只有横竖两个方向
     @ViewBuilder private func shapeRows(_ path: [String], _ kind: ScenePartKind) -> some View {
-        if kind != .halo {
+        if kind.shaped {
             itemRow(String(localized: "宽度缩放"), path + ["squash"], 0, [1, 1, 1], 0.05...3, step: 5, unit: "%")
             itemRow(String(localized: "高度缩放"), path + ["squash"], 1, [1, 1, 1], 0.05...3, step: 5, unit: "%")
         }
@@ -106,7 +106,7 @@ extension AppearanceForm {
             itemRow(String(localized: "X 轴旋转"), path + ["turn"], 0, [0, 0, 0], -360...360, step: 1, unit: "°")
             itemRow(String(localized: "Y 轴旋转"), path + ["turn"], 1, [0, 0, 0], -360...360, step: 1, unit: "°")
         }
-        if kind != .halo { itemRow(String(localized: "Z 轴旋转"), path + ["turn"], 2, [0, 0, 0], -360...360, step: 1, unit: "°") }
+        if kind.shaped { itemRow(String(localized: "Z 轴旋转"), path + ["turn"], 2, [0, 0, 0], -360...360, step: 1, unit: "°") }
         propRow(String(localized: "亮度"), path + ["bright"], 1, 0...4, step: 5, unit: "%")
     }
 
