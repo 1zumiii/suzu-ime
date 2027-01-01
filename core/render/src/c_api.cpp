@@ -15,6 +15,8 @@
 #include "suzu/render/scene_theme.h"
 #include "suzu/render/text_style.h"
 #include "suzu/render/pixel_text.h"
+#include "scene_internal.h"
+#include "scene_refract.h"
 
 struct SuzuRenderSession {
   suzu::render::RenderSession core;
@@ -780,11 +782,38 @@ int suzu_render_check_model(const uint8_t* data, size_t size, char* out_error, s
   try {
     suzu::render::Mesh mesh;
     std::string error = "empty file";
-    if (data != nullptr && size > 0 && suzu::render::LoadGlbMesh(data, size, mesh, error)) return 1;
+    if (data != nullptr && size > 0 && suzu::render::LoadGlbMesh(data, size, mesh, error)) {
+      if (!mesh.glass_textured) return 1;
+      error = "textures are not supported";
+    }
     CopyError(error, out_error, error_capacity);
     return 0;
   } catch (...) {
     CopyError("internal error", out_error, error_capacity);
+    return 0;
+  }
+}
+
+int suzu_render_model_glass(const uint8_t* data, size_t size, SuzuRenderModelGlass* out) {
+  using namespace suzu::render;
+  if (out == nullptr) return 0;
+  *out = SuzuRenderModelGlass{};
+  try {
+    Mesh mesh;
+    std::string error;
+    if (data == nullptr || size == 0 || !LoadGlbMesh(data, size, mesh, error) || mesh.parts.empty()) return 0;
+    const auto own = std::find_if(mesh.parts.begin(), mesh.parts.end(), [](const Mesh::Part& p) { return p.glass.on; });
+    const Mesh::Part& p = own != mesh.parts.end() ? *own : mesh.parts.front();
+    SceneRefract plain{};
+    plain.on = true;
+    out->transmits = mesh.Transmits() ? 1 : 0;
+    out->amount = ClearAmount(plain, mesh, p), out->ior = p.glass.ior, out->dispersion = p.glass.dispersion;
+    out->density = p.glass.density >= 0.0f ? p.glass.density : kDensity;
+    const LinearColor& tint = p.glass.on ? p.glass.tint : p.material.base;
+    const float rgb[3] = {tint.r, tint.g, tint.b};
+    for (size_t i = 0; i < 3; ++i) out->tint[i] = static_cast<uint8_t>(EncodeTable()[static_cast<size_t>(std::clamp(rgb[i], 0.0f, 1.0f) * 4096.0f)] * 255.0f + 0.5f);
+    return 1;
+  } catch (...) {
     return 0;
   }
 }

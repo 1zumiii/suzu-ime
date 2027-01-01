@@ -27,6 +27,9 @@ add_library(suzu_render_core STATIC
   src/scene_pager.cpp
   src/scene_texture.cpp
   src/scene_renderer.cpp
+  src/scene_mesh_raster.cpp
+  src/mesh_tracer.cpp
+  src/scene_refract.cpp
   src/scene_overlays.cpp
   src/scene_adjust.cpp
   src/scene_glow.cpp
@@ -72,6 +75,7 @@ if(SUZU_RENDER_BUILD_TESTS)
     tests/scene_parts_tests.cpp
     tests/scene_glow_tests.cpp
     tests/surroundings_tests.cpp
+    tests/refraction_tests.cpp
     tests/pixel_tests.cpp
     tests/stroke_tests.cpp
     tests/text_style_tests.cpp

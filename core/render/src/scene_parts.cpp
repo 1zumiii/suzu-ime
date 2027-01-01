@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "mesh_tracer.h"
 #include "scene_internal.h"
 #include "suzu/render/display_list.h"
 #include "suzu/render/scene_states.h"
@@ -297,6 +298,8 @@ std::shared_ptr<const Mesh> StretchMesh(const Mesh& mesh, const SceneStretch& ho
     }
     part.index_count = static_cast<uint32_t>(out->indices.size()) - part.first_index;
   }
+  // 照原样拉长时三角形一个不多，沿用同一棵树
+  if (mesh.tracer != nullptr) out->tracer = copies >= 0 ? MeshTracer::Build(*out) : mesh.tracer->Moved(*out);
   return out;
 }
 

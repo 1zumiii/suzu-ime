@@ -1,5 +1,7 @@
 #include "scene_glow.h"
 
+#include "scene_refract.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -9,6 +11,7 @@ namespace {
 constexpr size_t kMaxGlows = 6;       // 主题可能来自别人：小灯太多时后面的不亮
 constexpr float kReach = 4.5f;        // 照射半径是高度的几倍，再远已不到百分之一
 constexpr float kMaxShadowSlope = 0.6f, kSoftness = 0.3f;
+constexpr float kClearShadow = 0.5f;  // 光能透过去，影子浅一些
 
 bool Dark(const LinearColor& c) noexcept { return !(c.r > 0.0f || c.g > 0.0f || c.b > 0.0f); }
 int LowSize(int v) noexcept { return (v + kLow - 1) / kLow; }
@@ -88,13 +91,18 @@ void NearLight::Seek(int y) {
   x0_ = 0, x1_ = s_.width;
 }
 
-void SceneRenderer::CoverRow(const Scene& s, int y, std::vector<float>& row) const {
+void SceneRenderer::CoverRow(const Scene& s, int y, std::vector<float>& row, bool clear) const {
   std::fill(row.begin(), row.end(), 0.0f);
   for (size_t i = 0; i < model_cover_.size() && i < s.models.size(); ++i) {
     const ModelCover& c = model_cover_[i];
-    if (s.models[i].z < 0.0f || c.k.empty() || y < c.box.y0 || y >= c.box.y1) continue;
-    const float* from = &c.k[static_cast<size_t>(y - c.box.y0) * static_cast<size_t>(c.box.x1 - c.box.x0)];
-    for (int x = c.box.x0; x < c.box.x1; ++x) row[static_cast<size_t>(x)] = std::max(row[static_cast<size_t>(x)], std::min(1.0f, from[x - c.box.x0]));
+    if (s.models[i].z < 0.0f || y < c.box.y0 || y >= c.box.y1) continue;
+    for (const bool glass : {false, true}) {
+      if (glass && (!clear || c.tile == nullptr)) continue;
+      const std::vector<float>* k = glass ? &c.tile->clear : &c.k;
+      if (k->empty()) continue;
+      const float* from = &(*k)[static_cast<size_t>(y - c.box.y0) * static_cast<size_t>(c.box.x1 - c.box.x0)];
+      for (int x = c.box.x0; x < c.box.x1; ++x) row[static_cast<size_t>(x)] = std::max(row[static_cast<size_t>(x)], std::min(1.0f, from[x - c.box.x0]));
+    }
   }
 }
 
@@ -129,11 +137,13 @@ void SceneRenderer::CastSoftShadows(const Scene& s) {
   for (size_t i = 0; i < s.models.size() && i < model_cover_.size(); ++i) {
     const SceneModel& m = s.models[i];
     const ModelCover& c = model_cover_[i];
-    if (!(m.shadow > 0.0f) || m.z < 0.0f || c.k.empty()) continue;
+    if (!(m.shadow > 0.0f) || m.z < 0.0f || (c.k.empty() && c.tile == nullptr)) continue;
     const int cw = c.box.x1 - c.box.x0;
     for (int y = c.box.y0; y < c.box.y1; y += 2) {  // 隔点取样，之后还要模糊
       for (int x = c.box.x0; x < c.box.x1; x += 2) {
-        const float k = c.k[static_cast<size_t>(y - c.box.y0) * cw + (x - c.box.x0)];
+        const size_t at = static_cast<size_t>(y - c.box.y0) * cw + (x - c.box.x0);
+        float k = c.k.empty() ? 0.0f : c.k[at];
+        if (c.tile != nullptr) k += c.tile->clear[at] * kClearShadow;
         if (k > 0.0f) put(x + 1.0f, y + 1.0f, m.lift, 4.0f * k * m.shadow);
       }
     }

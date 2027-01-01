@@ -111,10 +111,11 @@ class Scene {
   }
 
   // 悬在上边正中，慢慢自转
-  int AddModel(const std::string& file, const std::string& name) {
+  int AddModel(const std::string& file, const std::string& name, bool refract) {
     Value o = Object({{"file", String(file)}, {"position", Numbers({0.5, 0})}, {"offset", Numbers({0, -12})}, {"size", Number(36)},
                       {"rotation", Numbers({12, 0, 0})}, {"spin", Numbers({0, 40, 0})}});
     if (!name.empty()) Set(o, "name", String(name));
+    if (refract) Set(o, "refract", Object());
     return Append(kModel, std::move(o));
   }
 
@@ -724,7 +725,7 @@ Value Scene::View() const {
                  {"transitions", TransitionsView(root_)}, {"pour", PourView(root_)},
                  {"slots", std::move(slots)}, {"parts", std::move(parts)}, {"layers", std::move(layers)},
                  // 用到了旧版不认识的键
-                 {"needs", String(NeedsLightProps(root_) ? kLightPropsSince : NeedsPartProps(root_) ? kPartPropsSince : NeedsSurroundings(root_) ? kSurroundingsSince : NeedsRecentScene(root_) ? kRecentSceneSince : (segmented || Deep() ? kStrokesSince : ""))}});
+                 {"needs", String(NeedsLightProps(root_) || NeedsRefraction(root_) ? kLightPropsSince : NeedsPartProps(root_) ? kPartPropsSince : NeedsSurroundings(root_) ? kSurroundingsSince : NeedsRecentScene(root_) ? kRecentSceneSince : (segmented || Deep() ? kStrokesSince : ""))}});
 }
 
 Value Error(std::string_view what) { return Object({{"error", String(what)}}); }
@@ -820,7 +821,7 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
     };
     (*t)["part.add_model"] = [text](Scene& s, Value&, const Value& op, auto& added) {
       if (text(op, "file").empty()) return false;
-      added = {kModel, s.AddModel(text(op, "file"), text(op, "name"))};
+      added = {kModel, s.AddModel(text(op, "file"), text(op, "name"), FlagOf(&op, "refract"))};
       return true;
     };
     (*t)["part.duplicate"] = [part, text](Scene& s, Value&, const Value& op, auto& added) {

@@ -273,6 +273,17 @@ bool LoadModelShape(const Value& part, const std::string& at, SceneThemeModel& m
   return Shape(n, m.squash, m.bend_x, m.bend_z) && n.Num("perspective", 0, 1, m.perspective);
 }
 
+bool LoadModelRefract(const Value& part, const std::string& at, SceneRefract& out, std::string& error) {
+  const Node n = Node{&part, at, error}.Child("refract");
+  if (!n) return true;
+  Rgba tint{};
+  if (!n.Keys({"amount", "ior", "dispersion", "tint", "density"}) || !n.Num("amount", 0, 1, out.amount) || !n.Num("ior", 1, 2.5f, out.ior) ||
+      !n.Num("dispersion", 0, 1, out.dispersion) || !n.Num("density", 0, 4, out.density) || !n.Color("tint", tint)) return false;
+  out.on = true;
+  if (n.v->Find("tint") != nullptr) out.tinted = true, out.tint = ToLinear(tint);
+  return true;
+}
+
 bool LoadSurfaceFx(const Value& slot, const std::string& at, SceneThemeSurfaceFx& out, std::string& error) {
   const Node n = Node{&slot, at, error}.Child("surface");
   if (!n) return true;

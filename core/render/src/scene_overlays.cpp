@@ -222,10 +222,18 @@ void SceneRenderer::DrawOverlays(const Scene& s, float glow, std::vector<uint8_t
     if (i.halo != nullptr) DrawHalo(*i.halo, s.width, s.height, how, out);
     else DrawRing(s, *i.ring, i.ring->glow * glow, i.front, how, out);
   };
+  // 折射的模型按前后插在中间：要先有它后面的画面，才知道折进来的是什么
+  std::vector<int> clear;
+  for (const int i : order_.models) if (model_cover_[static_cast<size_t>(i)].tile != nullptr) clear.push_back(i);
+  const auto depth_of = [&](int i) { return s.models[static_cast<size_t>(i)].z; };
+  const auto fore = static_cast<size_t>(std::find_if(clear.begin(), clear.end(), [&](int i) { return depth_of(i) >= 0.0f; }) - clear.begin());
+  size_t next = fore;
   for (size_t i = split; i-- > still;) {
+    while (next > 0 && depth_of(clear[next - 1]) >= items[i].depth) DrawRefraction(s, clear[--next], out);
     const bool mixed = Mixed(s, items[i].depth, mask);
     draw(items[i], Overlay{true, nullptr, mixed ? mask.data() : nullptr, through.empty() ? nullptr : through.data()});
   }
+  while (next > 0) DrawRefraction(s, clear[--next], out);
   if (still > 0) {
     std::vector<SceneHalo> key;
     for (size_t i = 0; i < still; ++i) key.push_back(*items[i].halo);
@@ -242,9 +250,12 @@ void SceneRenderer::DrawOverlays(const Scene& s, float glow, std::vector<uint8_t
       for (size_t c = 0; c < 4; ++c) o[i + c] = static_cast<uint8_t>(o[i + c] + (b[i + c] * room + 127u) / 255u);
     }
   }
+  next = fore;
   for (size_t i = split; i < items.size(); ++i) {
+    while (next < clear.size() && depth_of(clear[next]) < items[i].depth) DrawRefraction(s, clear[next++], out);
     draw(items[i], Overlay{false, Mixed(s, items[i].depth, mask) ? mask.data() : nullptr});
   }
+  while (next < clear.size()) DrawRefraction(s, clear[next++], out);
 }
 
 void SceneRenderer::DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, const Overlay& how, std::vector<uint8_t>& out) {

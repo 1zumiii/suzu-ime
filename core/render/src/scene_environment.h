@@ -42,7 +42,10 @@ class Surroundings {
     const F4 vx = (F4(mid_x_) - px) * far_;
     const float vy = (mid_y_ - py) * far_;
     nv = Max(nx * vx + ny * vy + nz, 0.0f);
-    const F4 rx = nv * nx * 2.0f - vx, ry = nv * ny * 2.0f - vy;
+    return Toward(nv * nx * 2.0f - vx, nv * ny * 2.0f - vy, soft, tall);
+  }
+  // 朝一个方向看去。rx、ry 为单位方向向右、向下的分量
+  Light Toward(F4 rx, F4 ry, F4 soft, F4 tall) const noexcept {
     // 地平线附近最亮，往头顶渐暗；粗糙的面把上下混在一起
     const F4 above = Smooth4(F4(0.5f) - (ry + 0.02f) / tall * 0.5f);
     const F4 wx = rx * ct_ + ry * st_, wy = ry * ct_ - rx * st_;

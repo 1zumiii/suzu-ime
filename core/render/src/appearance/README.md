@@ -71,7 +71,7 @@
 | --- | --- |
 | `part.set` | `part`、`key`、`value`；`null` 或 `false` 即删掉这个键 |
 | `part.set_item` | `part`、`key`、`index`、`value`、`defaults` |
-| `part.put`、`slot.put`、`scene.put` | `part`；`slot`；无。另加 `path`（一到四个键，由外到里）、`value`，`null` 即删掉。改数组里的一个数时再给 `index`、`defaults`。只收通用属性：部件的 `anchor`、`when`、`selected`、`ease`、`follow`、`on`、`route`、`stretch`、`states`、`next`（后两个整张表一起写。灯光和光环只有 `anchor`），模型自己的 `squash`、`bend`、`perspective`，贴图自己的 `unit`、`fps`、`palette`、`rows`、`frames`，底板的 `surface`，场景的 `pixelate` |
+| `part.put`、`slot.put`、`scene.put` | `part`；`slot`；无。另加 `path`（一到四个键，由外到里）、`value`，`null` 即删掉。改数组里的一个数时再给 `index`、`defaults`。只收通用属性：部件的 `anchor`、`when`、`selected`、`ease`、`follow`、`on`、`route`、`stretch`、`states`、`next`（后两个整张表一起写。灯光和光环只有 `anchor`），模型自己的 `squash`、`bend`、`perspective`、`refract`，贴图自己的 `unit`、`fps`、`palette`、`rows`、`frames`，底板的 `surface`，场景的 `pixelate` |
 | `part.move` | `part`、`x`、`y`、`w`、`h` |
 | `part.center` | `part`、`axis` |
 | `part.depth` | `part`、`value`：前后位置，灯光没有 |
@@ -80,7 +80,7 @@
 | `part.animate` | `part`、`group`（`pulse`、`motion`）、`on` |
 | `part.animate_number` | `part`、`group`、`key`、`value`、`index` |
 | `part.light`、`part.light_color`、`part.light_number`、`part.light_pulse`、`part.light_pulse_number` | 模型和光环自带的灯：`part`、`on`；`color`；`key`、`value`；`on`；`key`、`value` |
-| `part.add`、`part.add_model` | `kind`；`file`、`name` |
+| `part.add`、`part.add_model` | `kind`；`file`、`name`、`refract`（`true` 即启用透光，模型文件里有透光材质时写上） |
 | `part.duplicate`、`part.delete` | `part`、`suffix`；`part` |
 | `main_light` | `name`。已经有灯时不动 |
 | `effect` | `slot`、`name`（`glow`、`gradient`、`texture`、`reflect`、`outline`、`shadow`、`scanlines`、`noise`、`sweep`，实体边框以外还有 `glass`，选中项还有 `lift`）、`on`。加上或移除一种效果。改强度的操作带 `keep` 时，调到 0 也保留 |

@@ -25,7 +25,7 @@ void SceneClearance::Prepare(const SceneTheme& theme) {
     if (part.props.when != 2) moves_[0] = true;
     if (part.props.when != 1) moves_[1] = true;
   };
-  for (SceneThemeModel& m : still_.models) settle(m), m.bloom = 0.0f, m.shadow = 0.0f;
+  for (SceneThemeModel& m : still_.models) settle(m), m.bloom = 0.0f, m.shadow = 0.0f, m.refract.on = false;
   for (SceneThemeSprite& m : still_.sprites) settle(m), m.bloom = 0.0f;
 }
 

@@ -14,6 +14,7 @@ bool LoadPartProps(const json::Value& part, const std::string& at, ScenePartProp
 // 状态与切换。frames 是贴图的帧数，0 为不是贴图
 bool LoadPartStates(const json::Value& part, const std::string& at, size_t frames, ScenePartProps& out, std::string& error);
 bool LoadModelShape(const json::Value& part, const std::string& at, SceneThemeModel& m, std::string& error);
+bool LoadModelRefract(const json::Value& part, const std::string& at, SceneRefract& out, std::string& error);
 bool LoadSurfaceFx(const json::Value& slot, const std::string& at, SceneThemeSurfaceFx& out, std::string& error);
 bool LoadSceneSprites(const json::Value& root, SceneTheme& theme, std::string& error);
 bool LoadScenePixelate(const json::Value& root, SceneTheme& theme, std::string& error);

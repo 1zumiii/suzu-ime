@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "json_reader.h"
@@ -20,6 +21,7 @@ constexpr size_t kMaxFile = 8u << 20;
 constexpr size_t kMaxVertices = 20000;
 constexpr size_t kMaxIndices = 60000;
 constexpr int kMaxNodeDepth = 32;
+constexpr std::array<std::string_view, 5> kExtensions{"KHR_materials_emissive_strength", "KHR_materials_transmission", "KHR_materials_ior", "KHR_materials_volume", "KHR_materials_dispersion"};
 // 归一化到单位球后，所有面的面积之和、最长边之和。球面的面积约 12.6；超出很多说明大量面叠在一起，
 // 每帧要反复画同一块地方
 constexpr double kMaxSurface = 64.0, kMaxEdges = 4000.0;
@@ -63,7 +65,8 @@ class GlbReader {
     if (!json::Parse(text, root_, error_)) return false;
     if (const Value* req = root_.Find("extensionsRequired")) {
       for (const Value& e : req->array) {
-        if (e.string != "KHR_materials_emissive_strength") return Fail("unsupported extension " + e.string);
+        if (std::find(kExtensions.begin(), kExtensions.end(), e.string) == kExtensions.end()) return Fail("unsupported extension " + e.string);
+        needs_glass_ = needs_glass_ || e.string != kExtensions[0];
       }
     }
     size_t scene = 0;
@@ -156,7 +159,34 @@ class GlbReader {
     return true;
   }
 
-  bool Material(const Value* index, SurfaceMaterial& m) {
+  // 透光的几项扩展。没写 refract 的场景用不到它们，所以数值不合理时收进范围，不报错
+  bool Glass(const Value& ext, const LinearColor& base, Mesh::Glass& g) {
+    const Value *clear = ext.Find("KHR_materials_transmission"), *volume = ext.Find("KHR_materials_volume");
+    if ((clear != nullptr && clear->Find("transmissionTexture") != nullptr) || (volume != nullptr && volume->Find("thicknessTexture") != nullptr)) {
+      if (needs_glass_) return Fail("textures are not supported");
+      out_.glass_textured = true;
+    }
+    const auto number = [](const Value* from, const char* key, double none, double lo, double hi) {
+      const Value* v = from != nullptr ? from->Find(key) : nullptr;
+      return static_cast<float>(v != nullptr && v->Is(Value::Kind::kNumber) && std::isfinite(v->number) ? std::clamp(v->number, lo, hi) : none);
+    };
+    g.amount = number(clear, "transmissionFactor", 0, 0, 1);
+    g.on = g.amount > 0.0f;
+    g.ior = number(ext.Find("KHR_materials_ior"), "ior", 1.5, 1, 2.5);
+    g.dispersion = number(ext.Find("KHR_materials_dispersion"), "dispersion", 0, 0, 1);
+    g.tint = base;
+    if (volume == nullptr) return true;
+    std::array<double, 3> c{1, 1, 1};
+    Numbers(volume->Find("attenuationColor"), c);
+    const auto sat = [](double v) { return static_cast<float>(std::clamp(v, 0.0, 1.0)); };
+    g.stain = base, g.tint = LinearColor{sat(c[0]), sat(c[1]), sat(c[2])};
+    g.density = 0.0f;
+    // 先记着每单位长度多浓，归一化时换算成每半径
+    if (const float reach = number(volume, "attenuationDistance", 0, 0, 1e9); reach > 0.0f) g.density = 1.0f / reach;
+    return true;
+  }
+
+  bool Material(const Value* index, SurfaceMaterial& m, Mesh::Glass& glass) {
     m.base = LinearColor{0.8f, 0.8f, 0.8f};
     if (index == nullptr) return true;
     size_t i = 0;
@@ -189,7 +219,8 @@ class GlbReader {
     m.metal = sat(metal);
     const float k = static_cast<float>(strength);
     m.emission = LinearColor{sat(emissive[0]) * k, sat(emissive[1]) * k, sat(emissive[2]) * k};
-    return true;
+    const Value* ext = v->Find("extensions");
+    return ext == nullptr || Glass(*ext, m.base, glass);
   }
 
   bool Primitive(const Value& prim, const Mat4& m) {
@@ -222,7 +253,7 @@ class GlbReader {
     if (out_.indices.size() + idx.size() > kMaxIndices) return Fail("too many triangles");
 
     Mesh::Part part{};
-    if (!Material(prim.Find("material"), part.material)) return false;
+    if (!Material(prim.Find("material"), part.material, part.glass)) return false;
     part.first_index = static_cast<uint32_t>(out_.indices.size());
     part.index_count = static_cast<uint32_t>(idx.size());
     const uint32_t first = static_cast<uint32_t>(out_.positions.size());
@@ -322,6 +353,7 @@ class GlbReader {
     }
     if (!(r > 1e-9f) || !std::isfinite(r)) return Fail("degenerate mesh");
     for (Vec3& v : out_.positions) v = Vec3{v.x / r, v.y / r, v.z / r};
+    for (Mesh::Part& p : out_.parts) if (p.glass.density > 0.0f) p.glass.density = std::min(p.glass.density * r, 50.0f);
     double surface = 0.0, edges = 0.0;
     for (size_t i = 0; i + 2 < out_.indices.size(); i += 3) {
       const Vec3 &a = out_.positions[out_.indices[i]], &b = out_.positions[out_.indices[i + 1]], &d = out_.positions[out_.indices[i + 2]];
@@ -343,6 +375,7 @@ class GlbReader {
   const uint8_t* bin_ = nullptr;
   size_t bin_size_ = 0;
   int visited_ = 0;
+  bool needs_glass_ = false;  // 文件声明离不开透光的扩展
 };
 
 }  // namespace

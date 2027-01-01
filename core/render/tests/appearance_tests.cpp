@@ -468,6 +468,19 @@ void TestSurroundingsEdits() {
   CHECK(d.Do(R"({"op":"effect","slot":"selected","name":"glass","on":false})") && d.text == plain);
 }
 
+void TestRefractionEdits() {
+  Doc d(Json("{}"));
+  const auto needs = [&] { return StringOf(&d.view, "needs"); };
+  // 模型带透光的材质时，导入就写上；没有时文件和从前一样
+  CHECK(d.Do(R"({"op":"part.add_model","file":"a.glb","name":"m"})") && !Has(d.text, "refract") && needs().empty());
+  const std::string plain = d.text;
+  CHECK(d.Do(R"({"op":"part.put","part":[2,0],"path":["refract"],"value":{}})") && Has(d.text, "refract") && needs() == "4.1.1");
+  CHECK(d.Do(R"({"op":"part.put","part":[2,0],"path":["refract","ior"],"value":1.33})") && Has(d.text, "1.33"));
+  CHECK(d.Do(R"({"op":"part.put","part":[2,0],"path":["refract"],"value":null})") && d.text == plain && needs().empty());
+  CHECK(d.Do(R"({"op":"part.add_model","file":"b.glb","refract":true})") && Has(d.text, "refract") && needs() == "4.1.1");
+  CHECK(d.Do(R"({"op":"part.add","kind":3})") && !d.Do(R"({"op":"part.put","part":[3,0],"path":["refract"],"value":{}})"));
+}
+
 void TestCApi() {
   char* text = suzu_appearance_call("schema", nullptr);
   CHECK(text != nullptr && std::strstr(text, "highlight_border_span_left") != nullptr);
@@ -495,5 +508,6 @@ void RunAppearanceTests() {
   TestGlowOffWithGradient();
   TestBorderModes();
   TestSurroundingsEdits();
+  TestRefractionEdits();
   TestCApi();
 }

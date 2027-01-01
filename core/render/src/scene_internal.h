@@ -242,11 +242,14 @@ inline bool Same(const SceneElement& a, const SceneElement& b) noexcept { return
 inline bool SameHeights(const std::vector<SceneElement>& a, const std::vector<SceneElement>& b) noexcept {
   return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const SceneElement& x, const SceneElement& y) { return x.elevation == y.elevation; });
 }
+inline bool Same(const SceneRefract& a, const SceneRefract& b) noexcept {
+  return a.on == b.on && a.amount == b.amount && a.ior == b.ior && a.dispersion == b.dispersion && a.density == b.density && a.tinted == b.tinted && Same(a.tint, b.tint);
+}
 inline bool Same(const SceneModel& a, const SceneModel& b) noexcept {
   return a.bright == b.bright && a.opacity == b.opacity && Same(a.tint, b.tint) && Same(a.glow, b.glow) && a.mesh == b.mesh && a.x == b.x && a.y == b.y && a.radius == b.radius &&
          a.rotation.x == b.rotation.x && a.rotation.y == b.rotation.y &&
          a.squash.x == b.squash.x && a.squash.y == b.squash.y && a.squash.z == b.squash.z && a.bend_x == b.bend_x && a.bend_z == b.bend_z && a.perspective == b.perspective &&
-         a.rotation.z == b.rotation.z && a.gem == b.gem && a.lit == b.lit;
+         a.rotation.z == b.rotation.z && a.gem == b.gem && Same(a.refract, b.refract) && a.lit == b.lit;
 }
 inline bool Same(const SceneHalo& a, const SceneHalo& b) noexcept {
   return a.x == b.x && a.y == b.y && a.rx == b.rx && a.ry == b.ry && a.opacity == b.opacity &&

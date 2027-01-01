@@ -9,6 +9,7 @@
 #include "scene_environment.h"
 #include "scene_glow.h"
 #include "scene_internal.h"
+#include "scene_refract.h"
 #include "scene_surface.h"
 #include "scene_texture.h"
 
@@ -279,103 +280,46 @@ void SceneRenderer::RasterElement(const Scene& s, int index, Box area) {
 void SceneRenderer::RasterModel(const Scene& s, int index) {
   const SceneModel& model = s.models[static_cast<size_t>(index)];
   model_cover_[static_cast<size_t>(index)] = ModelCover{};
-  if (model.mesh == nullptr || !(model.radius > 0.0f)) return;
+  if (model.mesh == nullptr) return;
   const Mesh& mesh = *model.mesh;
   const int samples = samples_;
-  std::vector<Vec3> pos, nrm;
-  PoseVertices(mesh, model, pos, nrm);
-  float ex = 1.0f, ey = 1.0f;  // 离中心最远到哪，按半径算
-  if (model.tight) {
-    ex = ey = 0.0f;
-    for (const Vec3& v : pos) ex = std::max(ex, std::fabs(v.x)), ey = std::max(ey, std::fabs(v.y));
-  }
-  const int x0 = std::max(0, static_cast<int>(std::floor(model.x - model.radius * ex)));
-  const int y0 = std::max(0, static_cast<int>(std::floor(model.y - model.radius * ey)));
-  const int x1 = std::min(s.width, static_cast<int>(std::ceil(model.x + model.radius * ex)));
-  const int y1 = std::min(s.height, static_cast<int>(std::ceil(model.y + model.radius * ey)));
-  if (x1 <= x0 || y1 <= y0) return;
-  for (Vec3& v : pos) v = Vec3{(model.x + v.x * model.radius - x0) * samples, (model.y - v.y * model.radius - y0) * samples, v.z};
+  MeshTile local;
+  const std::vector<char> clear = ClearParts(model);  // 透光的部分这里只记下来，打完光再画
+  const std::shared_ptr<MeshTile> kept = clear.empty() ? nullptr : std::make_shared<MeshTile>();
+  MeshTile& raster = kept != nullptr ? *kept : local;
+  if (!RasterMesh(s, model, samples, raster, kept != nullptr ? mesh.tracer.get() : nullptr)) return;
+  const auto [x0, y0, x1, y1] = raster.box;
+  const std::vector<MeshTile::Sample>& tile = raster.at;
+  const int tw = (x1 - x0) * samples;
 
-  struct Sample {
-    float z = -1e9f, nx = 0.0f, ny = 0.0f;
-    int part = -1;
-  };
-  const int tw = (x1 - x0) * samples, th = (y1 - y0) * samples;
-  std::vector<Sample> tile(static_cast<size_t>(tw) * th);
-  std::vector<char> hit(static_cast<size_t>(x1 - x0) * (y1 - y0), 0);  // 中间空着的框，大半像素什么也没有
-  for (size_t pi = 0; pi < mesh.parts.size(); ++pi) {
-    const Mesh::Part& part = mesh.parts[pi];
-    for (uint32_t i = part.first_index; i + 2 < part.first_index + part.index_count; i += 3) {
-      const uint32_t ia = mesh.indices[i], ib = mesh.indices[i + 1], ic = mesh.indices[i + 2];
-      const Vec3 a = pos[ia], b = pos[ib], c = pos[ic];
-      const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-      if (std::fabs(area) < 1e-6f) continue;
-      Vec3 na, nb, nc;
-      if (!nrm.empty()) {
-        na = nrm[ia], nb = nrm[ib], nc = nrm[ic];
-      } else {
-        const float k = 1.0f / (samples * model.radius);  // 屏幕坐标还原到模型尺度，y 翻回向上
-        const Vec3 u{(b.x - a.x) * k, -(b.y - a.y) * k, b.z - a.z};
-        const Vec3 v{(c.x - a.x) * k, -(c.y - a.y) * k, c.z - a.z};
-        na = nb = nc = Vec3{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
-      }
-      const int tx0 = std::max(0, static_cast<int>(std::floor(std::min({a.x, b.x, c.x}))));
-      const int ty0 = std::max(0, static_cast<int>(std::floor(std::min({a.y, b.y, c.y}))));
-      const int tx1 = std::min(tw - 1, static_cast<int>(std::ceil(std::max({a.x, b.x, c.x}))));
-      const int ty1 = std::min(th - 1, static_cast<int>(std::ceil(std::max({a.y, b.y, c.y}))));
-      const float slope[3] = {(b.y - c.y) / area, (c.y - a.y) / area, (a.y - b.y) / area};
-      for (int y = ty0; y <= ty1; ++y) {
-        const float py = y + 0.5f;
-        // 先求这一行落在三角形里的一段，细长的三角形不必逐格试整个外框；两头各多留一格，由下面的判断定夺
-        float from = static_cast<float>(tx0), to = static_cast<float>(tx1);
-        const float at0[3] = {(b.x * (c.y - py) - (b.y - py) * c.x) / area, (c.x * (a.y - py) - (c.y - py) * a.x) / area,
-                              (a.x * (b.y - py) - (a.y - py) * b.x) / area};
-        for (int e = 0; e < 3; ++e) {
-          if (std::fabs(slope[e] * area) < 0.25f) continue;  // 近乎水平的边定不出准确的交点
-          const float cross = -at0[e] / slope[e] - 0.5f;
-          if (slope[e] > 0.0f) from = std::max(from, cross - 1.0f);
-          else to = std::min(to, cross + 1.0f);
-        }
-        const int span0 = static_cast<int>(std::floor(std::min(from, static_cast<float>(tx1) + 1.0f)));
-        const int span1 = static_cast<int>(std::ceil(std::max(to, static_cast<float>(tx0) - 1.0f)));
-        for (int x = std::max(tx0, span0); x <= std::min(tx1, span1); ++x) {
-          const float px = x + 0.5f;
-          const float wa = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area;
-          const float wb = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
-          const float wc = 1.0f - wa - wb;
-          if (wa < 0.0f || wb < 0.0f || wc < 0.0f) continue;
-          Sample& t = tile[static_cast<size_t>(y) * tw + x];
-          const float z = wa * a.z + wb * b.z + wc * c.z;
-          if (z <= t.z) continue;
-          Vec3 n{na.x * wa + nb.x * wb + nc.x * wc, na.y * wa + nb.y * wb + nc.y * wc,
-                 na.z * wa + nb.z * wb + nc.z * wc};
-          const float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
-          if (!(len > 1e-12f)) continue;
-          const float inv = (n.z < 0.0f ? -1.0f : 1.0f) / len;  // 双面：法线总朝向观察者
-          hit[static_cast<size_t>(y / samples) * (x1 - x0) + static_cast<size_t>(x / samples)] = 1;
-          t = Sample{z, n.x * inv, -n.y * inv, static_cast<int>(pi)};
-        }
-      }
-    }
-  }
-
-  Emitter* light = Glows(model) ? &AddEmitter(std::max(2.0f, model.radius), x0, y0, x1, y1) : nullptr;
+  const bool glows = Glows(model);
+  if (glows && kept != nullptr) AddEmitter(std::max(2.0f, model.radius), x0, y0, x1, y1).seen = false;
+  Emitter* light = glows ? &AddEmitter(std::max(2.0f, model.radius), x0, y0, x1, y1) : nullptr;
+  Emitter* unseen = glows && kept != nullptr ? light - 1 : nullptr;
   const int top = model.z < 0.0f ? -1 : static_cast<int>(s.elements.size());
   ModelCover& covered = model_cover_[static_cast<size_t>(index)];
-  covered = ModelCover{Box{x0, y0, x1, y1}, std::vector<float>(static_cast<size_t>(x1 - x0) * (y1 - y0), 0.0f)};
+  covered = ModelCover{Box{x0, y0, x1, y1}, {}, kept};
+  if (kept != nullptr) kept->clear.assign(static_cast<size_t>(x1 - x0) * (y1 - y0), 0.0f);
+  if (std::count(clear.begin(), clear.end(), char{1}) < static_cast<std::ptrdiff_t>(mesh.parts.size())) covered.k.assign(static_cast<size_t>(x1 - x0) * (y1 - y0), 0.0f);
   for (int y = y0; y < y1; ++y) {
     for (int x = x0; x < x1; ++x) {
-      if (hit[static_cast<size_t>(y - y0) * (x1 - x0) + (x - x0)] == 0) continue;
-      LinearColor base{}, glow{};
-      float nx = 0.0f, ny = 0.0f, rough = 0.0f, metal = 0.0f, k = 0.0f;
+      const size_t at = static_cast<size_t>(y - y0) * (x1 - x0) + (x - x0);
+      if (raster.hit[at] == 0) continue;
+      LinearColor base{}, glow{}, inner{};
+      float nx = 0.0f, ny = 0.0f, rough = 0.0f, metal = 0.0f, k = 0.0f, through = 0.0f;
       int hits = 0;
       for (int sy = 0; sy < samples; ++sy) {
         for (int sx = 0; sx < samples; ++sx) {
-          const Sample& t = tile[static_cast<size_t>((y - y0) * samples + sy) * tw +
+          const MeshTile::Sample& t = tile[static_cast<size_t>((y - y0) * samples + sy) * tw +
                                  (x - x0) * samples + sx];
           if (t.part < 0) continue;
           const SurfaceMaterial& m = mesh.parts[static_cast<size_t>(t.part)].material;
           const float lit = m.opacity * model.bright;
+          if (!clear.empty() && clear[static_cast<size_t>(t.part)]) {
+            through += m.opacity;
+            AddScaled(inner, m.emission, lit), AddScaled(inner, model.glow, m.opacity);
+            continue;
+          }
           AddScaled(base, model.gem > 0.0f ? Facet(m.base, model.gem, t.nx, t.ny) : m.base, lit);
           AddScaled(glow, m.emission, lit);
           AddScaled(glow, model.glow, m.opacity);
@@ -387,10 +331,14 @@ void SceneRenderer::RasterModel(const Scene& s, int index) {
           ++hits;
         }
       }
+      if (through > 0.0f) {
+        kept->clear[at] = through * model.opacity / static_cast<float>(samples * samples);
+        if (unseen != nullptr) AddScaled(unseen->At(x, y), inner, model.opacity / static_cast<float>(samples * samples));
+      }
       if (k <= 0.0f) continue;
       const float inv = 1.0f / k;
       const float cover = k * model.opacity / static_cast<float>(samples * samples);
-      covered.k[static_cast<size_t>(y - y0) * (x1 - x0) + (x - x0)] = cover;
+      covered.k[at] = cover;
       Cover(x, y, cover, LinearColor{base.r * inv * model.tint.r, base.g * inv * model.tint.g, base.b * inv * model.tint.b}, nx * inv, ny * inv,
             Finish{rough * inv, metal * inv, kGlaze + kGemMirror * model.gem, model.lit}, top, hits * 2 > samples * samples);
       if (light != nullptr) AddScaled(light->At(x, y), glow, model.opacity / static_cast<float>(samples * samples));
@@ -626,7 +574,7 @@ void SceneRenderer::Resolve(const Scene& s, Box area) {
         AddScaled(c, e, std::max(0.0f, rim));
         if (s.glare > 0.0f) AddScaled(c, glare_row.At(x), f.alpha[p]);
         for (const Emitter& em : emitters_) {
-          if (em.Contains(x, y)) AddScaled(c, em.At(x, y), 1.0f);
+          if (em.seen && em.Contains(x, y)) AddScaled(c, em.At(x, y), 1.0f);
         }
         steady_r_[p] += c.r;
         steady_g_[p] += c.g;
@@ -854,6 +802,7 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
   for (size_t i = 0; i < s.elements.size(); ++i) DrawShadow(s, static_cast<int>(i), out);
   for (size_t i = 0; i < s.elements.size(); ++i) DrawOutline(s, static_cast<int>(i), out);
   DrawSurfaceFx(s, out);
+  PlanRefraction(s);
   DrawOverlays(s, glow, out);
   DrawSprites(s, false, out);
   DrawSprites(s, true, out);

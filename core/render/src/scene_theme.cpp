@@ -8,6 +8,7 @@
 #include <initializer_list>
 
 #include "json_reader.h"
+#include "mesh_tracer.h"
 #include "pixel_theme.h"
 #include "scene_anchor.h"
 #include "scene_glow.h"
@@ -518,8 +519,8 @@ class ThemeReader {
       SceneThemeModel m{};
       std::string file;
       bool hidden = false, back = false;
-      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "z", "motion", "light", "shadow", "gem", "bloom", "lit", "react", "squash", "bend", "perspective", "when", "selected", "ease", "follow", "on", "route", "stretch", "states", "next"}) || !LoadPartStates(v, at, 0, m.props, error_) || !LoadPartProps(v, at, m.props, error_) || !LoadModelShape(v, at, m, error_) || !Deg(v, at, "react", m.react) || !Flag(v, at, "lit", m.lit) || !Num(v, at, "bloom", 0, 8, m.bloom) ||
-          !Glow(v, at, m.light) || !Num(v, at, "shadow", 0, 1, m.shadow) || !Num(v, at, "gem", 0, 1, m.gem) ||
+      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "z", "motion", "light", "shadow", "gem", "refract", "bloom", "lit", "react", "squash", "bend", "perspective", "when", "selected", "ease", "follow", "on", "route", "stretch", "states", "next"}) || !LoadPartStates(v, at, 0, m.props, error_) || !LoadPartProps(v, at, m.props, error_) || !LoadModelShape(v, at, m, error_) || !Deg(v, at, "react", m.react) || !Flag(v, at, "lit", m.lit) || !Num(v, at, "bloom", 0, 8, m.bloom) ||
+          !Glow(v, at, m.light) || !Num(v, at, "shadow", 0, 1, m.shadow) || !Num(v, at, "gem", 0, 1, m.gem) || !LoadModelRefract(v, at, m.refract, error_) ||
           !Label(v, at, hidden) ||
           !Motion(v, at, 400, m.motion, true) ||
           !Str(v, at, "file", file, true) || !Anchor(v, at, m.anchor, true) ||
@@ -548,6 +549,8 @@ class ThemeReader {
         if (!LoadGlbMesh(bytes.data(), bytes.size(), *mesh, why)) return Fail(at + ".file", file + ": " + why);
         cached = std::move(mesh);
       }
+      if (m.refract.on && cached->glass_textured) return Fail(at + ".file", file + ": textures are not supported");
+      if (m.refract.on && cached->tracer == nullptr) cached->tracer = MeshTracer::Build(*cached);
       m.mesh = cached;
       m.source = static_cast<int>(i);
       if (!hidden) t.models.push_back(std::move(m));
@@ -636,7 +639,7 @@ class ThemeReader {
   std::string& error_;
   std::map<std::string, SurfaceMaterial> materials_;
   std::map<std::string, Rgba> main_colors_;
-  std::map<std::string, std::shared_ptr<const Mesh>> meshes_;
+  std::map<std::string, std::shared_ptr<Mesh>> meshes_;
 };
 
 }  // namespace

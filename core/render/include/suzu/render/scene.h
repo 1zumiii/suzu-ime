@@ -170,17 +170,40 @@ struct SceneHalo {
 };
 
 // 外部模型。坐标系与 glTF 一致：y 向上、z 朝观察者。
+class MeshTracer;  // 求光线与三角面的交点，见 src/mesh_tracer.h
 struct Mesh {
+  // 文件自带的透光属性，只有场景写了 refract 才用得上
+  struct Glass {
+    bool on = false;
+    float amount = 0.0f, ior = 1.5f, dispersion = 0.0f, density = -1.0f;  // density 小于 0 为没写
+    LinearColor tint{1.0f, 1.0f, 1.0f};
+    LinearColor stain{1.0f, 1.0f, 1.0f};  // 光进去时染一次，与走多远无关
+  };
   struct Part {
     uint32_t first_index = 0;
     uint32_t index_count = 0;
     SurfaceMaterial material{};
+    Glass glass{};
   };
   std::vector<Vec3> positions;
   std::vector<Vec3> normals;  // 为空时按三角面求法线
   std::vector<uint32_t> indices;
   std::vector<Part> parts;
   float surface = 0.0f;  // 归一化后所有面的面积之和，用来估计画一遍要涂多少像素；0 为不知道
+  bool glass_textured = false;  // 透光属性带贴图，画不了
+  std::shared_ptr<const MeshTracer> tracer;  // 有模型要折射时读主题时建好，共用这份网格的都用它
+  bool Transmits() const noexcept { return std::any_of(parts.begin(), parts.end(), [](const Part& p) { return p.glass.on; }); }
+};
+
+// 透光的写法。小于 0 为没写：依次取模型文件里的值、默认值
+struct SceneRefract {
+  bool on = false;
+  float amount = -1.0f;      // [0, 1]：多少光透过去，其余照底色漫反射
+  float ior = -1.0f;         // 折射率
+  float dispersion = -1.0f;  // [0, 1]：红绿蓝折射率拉开多少
+  float density = -1.0f;     // 光走过模型的半径那么远，颜色染到 tint 的几成；可以大于 1
+  bool tinted = false;
+  LinearColor tint{};
 };
 
 struct SceneModel {
@@ -194,6 +217,7 @@ struct SceneModel {
   float z = kModelFrontDepth;        // 小于 0 时在所有形状之后（被遮住）
   float shadow = 0.0f, lift = 0.0f;  // 同 SceneRing
   float gem = 0.0f;                  // [0, 1]：像宝石，各切面随朝向明暗分明、颜色更浓，转到合适角度时闪光
+  SceneRefract refract{};            // 透光的部分按模型自己的三角面追踪光线，不再用 gem
   bool lit = true;                   // 同 SurfaceMaterial
   float react = 0.0f;                // 每换选一次绕竖轴多转多少，弧度
   float bloom = 0.0f;                // 按打完光之后的亮度散出多少光，亮的切面多，暗的几乎没有
@@ -329,6 +353,7 @@ class SceneRenderer {
   struct Emitter {
     float height = 0.0f;
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    bool seen = true;  // false 为只照亮别处，自己由别的步骤画
     std::vector<LinearColor> light;
     bool Contains(int x, int y) const noexcept { return x >= x0 && x < x1 && y >= y0 && y < y1; }
     LinearColor& At(int x, int y) noexcept { return light[static_cast<size_t>(y - y0) * (x1 - x0) + (x - x0)]; }
@@ -374,7 +399,7 @@ class SceneRenderer {
   void DrawShadow(const Scene& s, int index, std::vector<uint8_t>& out);
   void DrawOverlays(const Scene& s, float glow, std::vector<uint8_t>& out);
   void CastSoftShadows(const Scene& s);
-  void CoverRow(const Scene& s, int y, std::vector<float>& row) const;
+  void CoverRow(const Scene& s, int y, std::vector<float>& row, bool clear = false) const;  // clear：连透光的部分一起算
   bool StartBloom(const Scene& s);
   void AddBright(int x, int y, const LinearColor& c, float k) noexcept;
   void AddBrightModel(int x, int y, const LinearColor& lit, float k) noexcept;
@@ -400,6 +425,14 @@ class SceneRenderer {
   static bool StillFits(const Scene& s, const SceneElement& e, const GlassShell& shell) noexcept;
   void DrawGlass(const Scene& s, std::vector<uint8_t>& out);
 
+  // 透光的模型，见 scene_refract.cpp。画在打好光的成图上，此时它后面的东西都已画完
+  struct MeshTile;
+  struct RefractCache;
+  class RefractPainter;
+  static bool RasterMesh(const Scene& s, const SceneModel& m, int samples, MeshTile& tile, const MeshTracer* shell = nullptr);  // 有 shell 时跳过实心背面
+  void PlanRefraction(const Scene& s);
+  void DrawRefraction(const Scene& s, int index, std::vector<uint8_t>& out);
+
   Scene baked_;
   std::vector<GlassShell> glass_;
   std::vector<uint8_t> under_glass_;
@@ -408,8 +441,10 @@ class SceneRenderer {
   struct ModelCover {
     Box box;
     std::vector<float> k;
+    std::shared_ptr<MeshTile> tile;  // 有透光的部分时留着，打完光再画
   };
   std::vector<ModelCover> model_cover_;
+  std::shared_ptr<RefractCache> refract_;
   std::vector<LinearColor> soft_shadow_;  // 模型与光环的投影，1/4 分辨率，只用 r；没有时为空
   std::vector<LinearColor> bright_;       // 发亮的地方，1/4 分辨率，线性；没有泛光时为空
   int bright_w_ = 0;

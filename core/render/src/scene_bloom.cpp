@@ -124,7 +124,7 @@ void SceneRenderer::AddBloom(const Scene& s, std::vector<uint8_t>& out) {
     }
     if (!any) continue;
     row.Seek(y);
-    CoverRow(s, y, source);
+    CoverRow(s, y, source, true);
     const float* noise = NoiseRow(y + 59);
     for (int cell = 0; cell < w; ++cell) {
       if (!lit[static_cast<size_t>(cell)]) continue;

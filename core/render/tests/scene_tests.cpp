@@ -870,5 +870,6 @@ void RunSceneTests() {
   TestSceneCApi();
   RunSceneGlowTests();
   RunSurroundingsTests();
+  RunRefractionTests();
   RunPixelTests();
 }

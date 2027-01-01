@@ -14,7 +14,7 @@ namespace {
 
 constexpr std::initializer_list<std::string_view> kProps{"anchor", "when", "selected", "ease", "follow", "on", "route", "stretch", "states", "next"};
 constexpr std::initializer_list<std::string_view> kShared{"anchor", "when", "selected", "ease", "follow", "on", "states", "next"};  // 灯光、光环、光斑没有路线和伸缩
-constexpr std::initializer_list<std::string_view> kModelOwn{"squash", "bend", "perspective"};
+constexpr std::initializer_list<std::string_view> kModelOwn{"squash", "bend", "perspective", "refract"};
 constexpr std::initializer_list<std::string_view> kSpriteOwn{"unit", "fps", "palette", "rows", "frames"};
 
 bool OneOf(std::string_view key, std::initializer_list<std::string_view> all) { return std::find(all.begin(), all.end(), key) != all.end(); }
@@ -102,6 +102,11 @@ bool NeedsLightProps(const Value& root) {
     }
   }
   return false;
+}
+
+bool NeedsRefraction(const Value& root) {
+  const Value* models = root.Find("models");
+  return models != nullptr && std::any_of(models->array.begin(), models->array.end(), [](const Value& m) { return m.Find("refract") != nullptr; });
 }
 
 bool NeedsPartProps(const Value& root) {

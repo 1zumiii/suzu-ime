@@ -78,6 +78,7 @@ struct SceneThemeModel {
   SceneThemeGlow light{};
   float shadow = 0.0f;   // 投影浓度 [0, 1]
   float gem = 0.0f;
+  SceneRefract refract{};
   float bloom = 0.0f;
   float react = 0.0f;    // 弧度，见 SceneModel
   bool lit = true;
@@ -195,7 +196,8 @@ bool LoadSceneTheme(std::string_view json, const SceneAssetLoader& loader,
                     SceneTheme& out, std::string& error);
 
 // 由外部工具建模的 .glb（glTF 2.0 二进制）。支持三角网格、节点变换、
-// baseColorFactor / roughnessFactor / emissiveFactor / KHR_materials_emissive_strength；
+// baseColorFactor / roughnessFactor / emissiveFactor / KHR_materials_emissive_strength，
+// 以及透光的 KHR_materials_transmission、ior、volume、dispersion；
 // 贴图、骨骼、压缩扩展等不支持的内容会报错。
 bool LoadGlbMesh(const uint8_t* data, size_t size, Mesh& out, std::string& error);
 

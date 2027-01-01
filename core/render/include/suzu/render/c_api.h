@@ -520,6 +520,19 @@ size_t suzu_render_scene_parts(const SuzuRenderList* list,
 // 检查 .glb 能否用作场景模型。能用返回 1，否则返回 0 并写出原因
 int suzu_render_check_model(const uint8_t* data, size_t size, char* out_error, size_t error_capacity);
 
+// 场景只写 "refract": {} 时，这个模型按什么透光。取值同场景的 refract；各部分不同时取第一处透光的
+typedef struct SuzuRenderModelGlass {
+  int32_t transmits;  // 文件里有透光的材质
+  float amount;
+  float ior;
+  float dispersion;
+  float density;
+  uint8_t tint[3];
+} SuzuRenderModelGlass;
+
+// 读 .glb 的透光属性。文件能用返回 1，否则返回 0
+int suzu_render_model_glass(const uint8_t* data, size_t size, SuzuRenderModelGlass* out);
+
 #ifdef __cplusplus
 }
 #endif

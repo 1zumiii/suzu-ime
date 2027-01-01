@@ -214,7 +214,7 @@ void PartPlacer::Models(const SceneTheme& theme, Scene& out) const {
       o.rotation = Vec3{turn(m.rotation.x + add.x, m.spin.x), turn(m.rotation.y + add.y + (back && m.props.route.flip ? 3.1415927f : 0.0f), m.spin.y), turn(m.rotation.z + add.z, m.spin.z)};
       o.z = m.z + Swing(m.motion, t_);
       const float pulse = Brightness(m.light.pulse, t_);
-      o.shadow = m.shadow * at.pose.opacity, o.lift = kModelLift * s_, o.gem = m.gem, o.lit = m.lit, o.react = m.react, o.bloom = m.bloom * pulse * at.pose.bright;
+      o.shadow = m.shadow * at.pose.opacity, o.lift = kModelLift * s_, o.gem = m.gem, o.refract = m.refract, o.lit = m.lit, o.react = m.react, o.bloom = m.bloom * pulse * at.pose.bright;
       o.bright = at.pose.bright, o.opacity = at.pose.opacity, o.tint = at.pose.tint, o.glow = at.pose.glow;
       if (o.opacity <= 0.0f || o.radius <= 0.0f) continue;
       AddModelGlow(m.light, o, s_, pulse * at.pose.bright * at.pose.opacity, out.glows);
