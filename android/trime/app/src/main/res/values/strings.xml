@@ -505,7 +505,7 @@
     <string name="section_input">Input</string>
     <string name="section_layout_appearance">Layout and appearance</string>
     <string name="section_sound_vibration">Sound and vibration</string>
-    <string name="section_key_feedback">Key feedback</string>
+    <string name="section_key_display">Key display</string>
     <string name="section_key_gestures">Key timing and gestures</string>
     <string name="section_candidates">Candidate bar</string>
     <string name="section_shortcuts">Shortcuts</string>

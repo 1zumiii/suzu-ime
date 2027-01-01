@@ -10,11 +10,17 @@ import androidx.navigation.NavController
 import androidx.navigation.createGraph
 import androidx.navigation.fragment.fragment
 import com.osfans.trime.R
+import com.osfans.trime.data.prefs.KeyboardPage
 import com.osfans.trime.ui.main.settings.AdvancedSettingsFragment
+import com.osfans.trime.ui.main.settings.CandidateSettingsFragment
 import com.osfans.trime.ui.main.settings.ClipboardSettingsFragment
 import com.osfans.trime.ui.main.settings.GeneralSettingsFragment
+import com.osfans.trime.ui.main.settings.GestureSettingsFragment
+import com.osfans.trime.ui.main.settings.KeyDisplaySettingsFragment
 import com.osfans.trime.ui.main.settings.KeyboardSettingsFragment
 import com.osfans.trime.ui.main.settings.ProfileSettingsFragment
+import com.osfans.trime.ui.main.settings.ShortcutSettingsFragment
+import com.osfans.trime.ui.main.settings.SoundSettingsFragment
 import com.osfans.trime.suzu.dict.DeletedWordsFragment
 import com.osfans.trime.suzu.dict.DictPackFragment
 import com.osfans.trime.suzu.dict.LearnedWordsFragment
@@ -79,6 +85,21 @@ sealed class NavigationRoute : Parcelable {
     data object ToolbarKeys : NavigationRoute()
 
     @Serializable
+    data object KeyboardCandidates : NavigationRoute()
+
+    @Serializable
+    data object KeyboardKeys : NavigationRoute()
+
+    @Serializable
+    data object KeyboardSound : NavigationRoute()
+
+    @Serializable
+    data object KeyboardGestures : NavigationRoute()
+
+    @Serializable
+    data object KeyboardShortcuts : NavigationRoute()
+
+    @Serializable
     data object Clipboard : NavigationRoute()
 
     @Serializable
@@ -94,6 +115,14 @@ sealed class NavigationRoute : Parcelable {
     data object License : NavigationRoute()
 
     companion object {
+        fun of(page: KeyboardPage): NavigationRoute = when (page) {
+            KeyboardPage.CANDIDATES -> KeyboardCandidates
+            KeyboardPage.KEYS -> KeyboardKeys
+            KeyboardPage.SOUND -> KeyboardSound
+            KeyboardPage.GESTURES -> KeyboardGestures
+            KeyboardPage.SHORTCUTS -> KeyboardShortcuts
+        }
+
         fun createGraph(controller: NavController) = controller.createGraph(Main) {
             val ctx = controller.context
 
@@ -143,6 +172,21 @@ sealed class NavigationRoute : Parcelable {
             }
             fragment<ToolbarKeysFragment, ToolbarKeys> {
                 label = ctx.getString(R.string.toolbar_keys)
+            }
+            fragment<CandidateSettingsFragment, KeyboardCandidates> {
+                label = ctx.getString(KeyboardPage.CANDIDATES.title)
+            }
+            fragment<KeyDisplaySettingsFragment, KeyboardKeys> {
+                label = ctx.getString(KeyboardPage.KEYS.title)
+            }
+            fragment<SoundSettingsFragment, KeyboardSound> {
+                label = ctx.getString(KeyboardPage.SOUND.title)
+            }
+            fragment<GestureSettingsFragment, KeyboardGestures> {
+                label = ctx.getString(KeyboardPage.GESTURES.title)
+            }
+            fragment<ShortcutSettingsFragment, KeyboardShortcuts> {
+                label = ctx.getString(KeyboardPage.SHORTCUTS.title)
             }
             fragment<ClipboardSettingsFragment, Clipboard> {
                 label = ctx.getString(R.string.clipboard)

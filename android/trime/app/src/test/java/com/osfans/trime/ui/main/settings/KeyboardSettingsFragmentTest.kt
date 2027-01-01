@@ -27,6 +27,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import androidx.fragment.app.Fragment
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -49,6 +50,24 @@ class KeyboardSettingsFragmentTest {
     fun clear() = prefs.edit(commit = true) { clear() }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun <T : Fragment> open(page: T): T {
+        val activity = Robolectric.buildActivity(AppCompatActivity::class.java).apply { get().setTheme(R.style.Theme_TrimeAppTheme) }.setup().get()
+        activity.supportFragmentManager.beginTransaction().add(android.R.id.content, page).commitNow()
+        idle()
+        return page
+    }
+
+    @Test
+    fun `每一项设置都在首页或某个二级页面里，且只出现一次`() {
+        val pages = listOf(
+            KeyboardSettingsFragment(), CandidateSettingsFragment(), KeyDisplaySettingsFragment(),
+            SoundSettingsFragment(), GestureSettingsFragment(), ShortcutSettingsFragment(),
+        ).map { open(it) }
+        keyboard.preferenceDelegatesUi.forEach { ui ->
+            assertEquals(ui.key, 1, pages.count { it.findPreference<Preference>(ui.key) != null })
+        }
+    }
 
     @Test
     fun `自定义主题下收成一行，回到默认配色又铺开`() {

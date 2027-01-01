@@ -5,17 +5,20 @@
 
 package com.osfans.trime.ui.main.settings
 
-import androidx.lifecycle.lifecycleScope
+import androidx.annotation.StringRes
 import androidx.navigation.fragment.findNavController
 import androidx.preference.Preference
+import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceScreen
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.osfans.trime.R
 import com.osfans.trime.suzu.kbd.android.AppColorRules
 import com.osfans.trime.data.prefs.AppPrefs
+import com.osfans.trime.data.prefs.KeyboardPage
 import com.osfans.trime.data.prefs.PreferenceDelegateFragment
 import com.osfans.trime.ime.bar.ui.ToolbarKeys
 import com.osfans.trime.ui.common.FoldPreference
+import com.osfans.trime.ui.common.mdiIcon
 import com.osfans.trime.ui.main.NavigationRoute
 import com.osfans.trime.util.navigateWithAnim
 
@@ -107,18 +110,18 @@ class KeyboardSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
                 }
             }.also { follow.parent?.addPreference(it) }
         }
-        screen.findPreference<Preference>(AppPrefs.Keyboard.HIDE_INPUT_BAR)?.let { bar ->
-            toolbarKeys = Preference(screen.context).apply {
-                setTitle(R.string.toolbar_keys)
-                isIconSpaceReserved = false
-                order = bar.order
-                isPersistent = false
-                setOnPreferenceClickListener {
-                    findNavController().navigateWithAnim(NavigationRoute.ToolbarKeys)
-                    true
-                }
-            }.also { bar.parent?.addPreference(it) }
-        }
+        val pages = PreferenceCategory(screen.context).also(screen::addPreference)
+        fun entry(@StringRes title: Int, icon: String, route: NavigationRoute) = Preference(screen.context).apply {
+            setTitle(title)
+            mdiIcon(icon)
+            isPersistent = false
+            setOnPreferenceClickListener {
+                findNavController().navigateWithAnim(route)
+                true
+            }
+        }.also(pages::addPreference)
+        toolbarKeys = entry(R.string.toolbar_keys, "gesture_tap_button", NavigationRoute.ToolbarKeys)
+        KeyboardPage.entries.forEach { entry(it.title, it.icon, NavigationRoute.of(it)) }
         // 页面还没显示就收好，进来时不会看到收起的动画
         colorRows = listOfNotNull(
             screen.findPreference(AppPrefs.Keyboard.COLOR_MODE),
@@ -126,11 +129,5 @@ class KeyboardSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
             fixedApps,
         )
         refreshColorRows()
-        screen.findPreference<Preference>("custom_sound_effect_name")?.apply {
-            setOnPreferenceClickListener {
-                SoundEffectPickerDialog.show(viewLifecycleOwner.lifecycleScope, requireContext())
-                true
-            }
-        }
     }
 }
