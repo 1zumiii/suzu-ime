@@ -23,7 +23,7 @@ public sealed partial class AppearanceViewModel
 
     /// <summary>图层里能有状态机的部件，和各自有几种状态。</summary>
     public IReadOnlyList<(StructureItem Item, int States)> StateParts => Structure
-        .Where(i => i.Element == CanvasElement.ScenePart && Reacts(i.Part.Kind)).Select(i => (i, (_scene?.Prop(i.Part, "states") as JsonArray)?.Count ?? 0)).ToList();
+        .Where(i => i.Element == CanvasElement.ScenePart && i.Part.Kind.Reacts()).Select(i => (i, (_scene?.Prop(i.Part, "states") as JsonArray)?.Count ?? 0)).ToList();
 
     /// <summary>正在编辑哪个状态，画布上就停在哪个。为空时照切换条件自己走。</summary>
     public int? ShownState
@@ -72,7 +72,7 @@ public sealed partial class AppearanceViewModel
 
     private JsonArray CopyOf(JsonArray? list) => (JsonArray?)list?.DeepClone() ?? new JsonArray();
 
-    /// <summary>加上时给一套看得出来的：平时不动，换选时跳一下再回来。</summary>
+    /// <summary>加上时给一套看得出来的：平时不动，换选时跳一下再回来。灯光挪一点看不出来，改为闪亮。</summary>
     public void SetStates(bool on)
     {
         _heldState = null;
@@ -81,9 +81,13 @@ public sealed partial class AppearanceViewModel
             WriteStates(("next", null), ("states", null));
             return;
         }
-        const string rest = "待机", jump = "跳跃";
+        bool light = PartKind == ScenePartKind.Light;
+        string rest = "待机", jump = light ? "闪亮" : "跳跃";
+        var act = new JsonObject { ["name"] = jump, ["ease"] = 0.1 };
+        if (light) act["bright"] = 2.0;
+        else act["move"] = new JsonArray(0.0, -6.0);
         WriteStates(
-            ("states", new JsonArray(new JsonObject { ["name"] = rest }, new JsonObject { ["name"] = jump, ["move"] = new JsonArray(0.0, -6.0), ["ease"] = 0.1 })),
+            ("states", new JsonArray(new JsonObject { ["name"] = rest }, act)),
             ("next", new JsonArray(new JsonObject { ["from"] = rest, ["on"] = "select", ["to"] = jump }, new JsonObject { ["from"] = jump, ["on"] = "end", ["to"] = rest })));
     }
 

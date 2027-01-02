@@ -38,7 +38,7 @@ public sealed partial class StructureItem : ObservableObject
     public bool IsDivider { get; init; }
 
     /// <summary>可以上下拖动来改前后。灯光没有前后。</summary>
-    public bool CanDrag => Part.Kind is ScenePartKind.Model or ScenePartKind.Ring or ScenePartKind.Halo or ScenePartKind.Sprite;
+    public bool CanDrag => Part.Kind is ScenePartKind.Model or ScenePartKind.Ring or ScenePartKind.Halo or ScenePartKind.Sprite or ScenePartKind.Particles;
 
     /// <summary>可以单独隐藏。底板、边框、候选文字和序号不能，所以没有眼睛。</summary>
     public bool CanHide => _setShown != null;
@@ -246,6 +246,7 @@ public sealed partial class AppearanceViewModel
         ScenePartKind.Model => "\uE7B8",
         ScenePartKind.Ring => "\uEA3A",
         ScenePartKind.Sprite => "\uE91B",
+        ScenePartKind.Particles => "\uF4A5",
         _ => "\uEA3B",
     };
 

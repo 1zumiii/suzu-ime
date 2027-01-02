@@ -123,7 +123,9 @@ public static class CanvasHit
             double w = light ? LightRadius * panel.Scale : p.HalfW, h = light ? LightRadius * panel.Scale : p.HalfH;
             return new CanvasRegion(CanvasElement.ScenePart, p.X - w, p.Y - h, w * 2, h * 2) { Part = p };
         });
-        var all = new List<CanvasRegion>(Parts(p => p.Behind && p.Id.Kind != ScenePartKind.Light));
+        // 粒子的范围常常就是整个候选框，垫在最下面，点底板和文字时不挡着
+        var all = new List<CanvasRegion>(Parts(p => p.Id.Kind == ScenePartKind.Particles));
+        all.AddRange(Parts(p => p.Behind && p.Id.Kind is not (ScenePartKind.Light or ScenePartKind.Particles)));
         all.AddRange(native.Where(r => r.Element == CanvasElement.Panel));
         if (decor.Enabled && decor.HasBackground)
             all.Add(new(CanvasElement.Background, panel.X, panel.Y, panel.W, panel.H));

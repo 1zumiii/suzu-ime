@@ -63,7 +63,7 @@ public static class ThemeEngine
 
     /// <summary>之后画的都让这个部件停在这个状态，-1 放开。</summary>
     public static void Hold(ScenePartId part, int state) =>
-        suzu_win_control_preview_hold_state(part.Kind switch { ScenePartKind.Model => 0, ScenePartKind.Sprite => 1, _ => 2 }, part.Index, state);
+        suzu_win_control_preview_hold_state(part.Kind.HoldKind(), part.Index, state);
 
     /// <summary>引擎能用这个 .glb 时返回 null，否则是原因（英文，见 SceneModels.Explain）。</summary>
     public static string? CheckModel(byte[] bytes)

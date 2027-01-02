@@ -16,6 +16,24 @@ public enum ScenePartKind
     Particles,
 }
 
+public static class ScenePartKinds
+{
+    /// <summary>停在某个状态时传给引擎的种类，见 suzu_win_control_preview_hold_state。粒子没有状态。</summary>
+    public static int HoldKind(this ScenePartKind kind) => kind switch
+    {
+        ScenePartKind.Model => 0, ScenePartKind.Sprite => 1, ScenePartKind.Halo => 2, ScenePartKind.Ring => 3, ScenePartKind.Light => 4, _ => -1,
+    };
+
+    /// <summary>能演动作、能有状态。</summary>
+    public static bool Reacts(this ScenePartKind kind) => kind is not (ScenePartKind.None or ScenePartKind.Particles);
+
+    /// <summary>能不能每个候选各挂一个。</summary>
+    public static bool PerCandidate(this ScenePartKind kind) => kind.Reacts() && kind != ScenePartKind.Light;
+
+    /// <summary>有没有自己的形状，能压扁、转动。</summary>
+    public static bool Shaped(this ScenePartKind kind) => kind is ScenePartKind.Model or ScenePartKind.Ring or ScenePartKind.Sprite;
+}
+
 /// <summary>场景里的一个部件：种类和它在主题文件对应列表里的序号。</summary>
 public readonly record struct ScenePartId(ScenePartKind Kind, int Index);
 

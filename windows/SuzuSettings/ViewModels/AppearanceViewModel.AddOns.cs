@@ -65,9 +65,9 @@ public sealed partial class AppearanceViewModel
                     yield return Amount("ring_glow", () => PartRingGlow, v => PartRingGlow = v, 6);
                     yield return new("trail", () => PartTrail, on => PartTrail = on, Can: () => PartHasArc);
                 }
-                if (kind == ScenePartKind.Sprite) yield return Amount("bloom", () => PartBloom, v => PartBloom = v, 100);
+                if (kind is ScenePartKind.Sprite or ScenePartKind.Particles) yield return Amount("bloom", () => PartBloom, v => PartBloom = v, 100);
                 if (kind is ScenePartKind.Light or ScenePartKind.Halo) yield return new("breathe", () => PartPulses, on => PartPulses = on);
-                if (kind != ScenePartKind.Ring) yield return new("sway", () => PartSways, on => PartSways = on);
+                if (kind is not (ScenePartKind.Ring or ScenePartKind.Particles)) yield return new("sway", () => PartSways, on => PartSways = on);
                 if (kind is ScenePartKind.Model or ScenePartKind.Ring) yield return new("light", () => PartGlowsItself, on => PartGlowsItself = on);
                 foreach (AddOn e in PartPropAddOns(kind)) yield return e;
                 break;

@@ -191,8 +191,8 @@ SUZU_WIN_CONTROL_API void suzu_win_control_set_preview_comment(int32_t on);
 // 0 the window appeared, 1 the selection moved, 2 the page turned, 3 a key was typed.
 SUZU_WIN_CONTROL_API void suzu_win_control_preview_play(int32_t event);
 
-// The next previews on this thread keep one scene part in one of its states. part_kind: 0 model, 1 sprite, 2 halo.
-// state -1 lets it go.
+// The next previews on this thread keep one scene part in one of its states. part_kind: 0 model, 1 sprite, 2 halo,
+// 3 ring, 4 light. state -1 lets it go.
 SUZU_WIN_CONTROL_API void suzu_win_control_preview_hold_state(int32_t part_kind, int32_t part_index, int32_t state);
 
 // Distance between the visible edges of the two page arrows in the last preview on this thread, at 96 DPI.

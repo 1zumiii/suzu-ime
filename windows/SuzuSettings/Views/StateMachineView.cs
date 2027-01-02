@@ -55,7 +55,7 @@ public sealed class StateMachineView : UserControl
             Children =
             {
                 new TextBlock { Text = "没有可用的部件", FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center },
-                new TextBlock { Text = "可添加贴图、3D 模型或光晕，再为其设置状态。", FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center },
+                new TextBlock { Text = "请先添加部件，再为其设置状态。", FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center },
             },
         };
         var root = new Grid();

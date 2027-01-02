@@ -365,7 +365,7 @@ public sealed partial class AppearanceViewModel
         }
     }
 
-    public bool PartHasDepth => PartKind is ScenePartKind.Model or ScenePartKind.Ring or ScenePartKind.Halo or ScenePartKind.Sprite;
+    public bool PartHasDepth => PartKind is ScenePartKind.Model or ScenePartKind.Ring or ScenePartKind.Halo or ScenePartKind.Sprite or ScenePartKind.Particles;
 
     public bool CanMoveLayer(ScenePartId part, LayerMove to) =>
         SceneEditable && _scene != null && !_scene.AtEnd(part, to is LayerMove.Front or LayerMove.Forward);

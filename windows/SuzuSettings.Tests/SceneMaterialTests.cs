@@ -357,8 +357,8 @@ public sealed class SceneMaterialTests : IDisposable
 
         var parts = new Dictionary<ScenePartKind, string[]>
         {
-            [ScenePartKind.Light] = new[] { "breathe", "sway" }, [ScenePartKind.Halo] = new[] { "breathe", "sway", "on_appear", "on_select", "on_page", "states" },
-            [ScenePartKind.Ring] = new[] { "turn", "soft_shadow", "bloom", "ring_glow", "trail", "light" },
+            [ScenePartKind.Light] = new[] { "breathe", "sway", "on_appear", "on_select", "on_page", "states" }, [ScenePartKind.Halo] = new[] { "breathe", "sway", "on_appear", "on_select", "on_page", "states" },
+            [ScenePartKind.Ring] = new[] { "turn", "soft_shadow", "bloom", "ring_glow", "trail", "light", "on_appear", "on_select", "on_page", "states" },
         };
         foreach (var (kind, effects) in parts)
         {

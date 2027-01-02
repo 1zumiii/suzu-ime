@@ -531,12 +531,12 @@ void CandidateRenderer::CurrentBackgrounds(suzu::render::Rgba& panel, suzu::rend
 
 void CandidateRenderer::Update(const protocol::SnapshotResponse& snapshot) {
   if (!EnsureCreated()) return;
-  // 提示和收起之后再弹出，都算重新出现
-  if (toast_mode_ && scene_canvas_ != nullptr) scene_canvas_->motion.Reset();
+  // 提示和收起之后很快又弹出，部件接着上次的状态，隔久了才重新演“出现”
+  if (toast_mode_ && scene_canvas_ != nullptr) scene_canvas_->motion.Suspend();
   toast_mode_ = false;
   ReloadAppearanceIfNeeded();
   if (!appearance_.show_preedit && snapshot.candidates.empty()) {
-    if (scene_canvas_ != nullptr) scene_canvas_->motion.Reset();
+    if (scene_canvas_ != nullptr) scene_canvas_->motion.Suspend();
     render::Publish(*surface_, {request_}, nullptr);
     published_ = true;
     return;
@@ -608,7 +608,7 @@ void CandidateRenderer::ShowToast(uint32_t kind) {
   SyncScene(user_dir_);
   if (!EnsureTextFormat(dpi_)) return;
   ReleaseTextCache();
-  if (scene_canvas_ != nullptr) scene_canvas_->motion.Reset();
+  if (scene_canvas_ != nullptr) scene_canvas_->motion.Suspend();
   toast_mode_ = true;
   toast_chinese_ = kind == 1;
   toast_voice_ = kind == 3;

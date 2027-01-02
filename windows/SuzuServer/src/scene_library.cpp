@@ -78,6 +78,7 @@ SceneLibrary::Result SceneLibrary::Load(const std::wstring& user_dir, const std:
     }
   } else {
     current_ = {};
+    for (const auto& canvas : idle_) canvas->motion.Reset();  // 换了主题，留着的状态对不上
   }
   id_ = id;
   user_dir_ = user_dir;
@@ -153,7 +154,7 @@ std::unique_ptr<SceneCanvas> SceneLibrary::Borrow() {
     if (!idle_.empty()) {
       auto canvas = std::move(idle_.back());
       idle_.pop_back();
-      canvas->motion.Reset();  // 上一次候选窗的选中位置与这次无关
+      canvas->motion.Suspend();  // 上一次候选窗的选中位置与这次无关，部件的状态短时间内接着用
       return canvas;
     }
   }

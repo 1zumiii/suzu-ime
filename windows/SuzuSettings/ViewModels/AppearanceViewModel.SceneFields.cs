@@ -151,13 +151,13 @@ public sealed partial class AppearanceViewModel
     private IEnumerable<ElementField> ScenePartFields()
     {
         ScenePartKind kind = PartKind;
-        bool light = kind == ScenePartKind.Light, model = kind == ScenePartKind.Model, ring = kind == ScenePartKind.Ring, halo = kind == ScenePartKind.Halo, sprite = kind == ScenePartKind.Sprite;
+        bool light = kind == ScenePartKind.Light, model = kind == ScenePartKind.Model, ring = kind == ScenePartKind.Ring, halo = kind == ScenePartKind.Halo, sprite = kind == ScenePartKind.Sprite, particles = kind == ScenePartKind.Particles;
         var all = new List<ElementField>
         {
             new() { Title = "名称", Kind = ElementFieldKind.Text, Get = () => PartName, Set = v => PartName = (string)v },
             Switch("显示", () => PartShown, v => PartShown = v),
         };
-        if (!model && !sprite) all.Add(Tint("颜色", () => PartColor, SetPartColor));
+        if (!model && !sprite && !particles) all.Add(Tint("颜色", () => PartColor, SetPartColor));
         if (light)
         {
             all.Add(Always("亮度", 0, 300, 5, "%", () => PartStrength, v => PartStrength = v));
@@ -205,7 +205,7 @@ public sealed partial class AppearanceViewModel
             all.Add(Always("宝石质感", 0, 100, 1, "%", () => PartGem, v => PartGem = v));
             all.AddRange(ModelShapeFields());
         }
-        if (Reacts(kind)) all.Add(WhenField());
+        all.Add(WhenField());
         if (ring)
         {
             all.Add(Always("纵深", 0, 100, 1, "%", () => PartRingDepth, v => PartRingDepth = v));
@@ -238,7 +238,7 @@ public sealed partial class AppearanceViewModel
             all = all.Concat(EffectGroup("ring_glow", Always("大小", 0, 24, 0.5, "px", () => PartRingGlow, v => PartRingGlow = v)))
                 .Concat(EffectGroup("trail", When(new ElementField { Title = "拖尾", Kind = ElementFieldKind.Mark }, () => PartHasArc)));
         }
-        if (kind == ScenePartKind.Sprite) all = all.Concat(EffectGroup("bloom", Always("强度", 0, 400, 5, "%", () => PartBloom, v => PartBloom = v)));
+        if (kind is ScenePartKind.Sprite or ScenePartKind.Particles) all = all.Concat(EffectGroup("bloom", Always("强度", 0, 400, 5, "%", () => PartBloom, v => PartBloom = v)));
         if (light || halo)
         {
             all = all.Concat(EffectGroup("breathe",
@@ -246,7 +246,7 @@ public sealed partial class AppearanceViewModel
                 Always("呼吸周期", 0.5, 20, 0.5, "s", () => PartPulsePeriod, v => PartPulsePeriod = v),
                 Fine(Always("呼吸相位", -180, 360, 5, "°", () => PartPulsePhase, v => PartPulsePhase = v))));
         }
-        if (!ring)
+        if (!ring && kind != ScenePartKind.Particles)
         {
             // 灯光按跟随矩形的百分比摆，其余按 px，也只有后者能前后摆
             double x = light ? 100 : 300, step = light ? 5 : 1;
@@ -278,6 +278,8 @@ public sealed partial class AppearanceViewModel
 
     private bool IsSolidPart => PartKind is ScenePartKind.Model or ScenePartKind.Ring;
 
+    private bool PartBlooms => IsSolidPart || PartKind is ScenePartKind.Sprite or ScenePartKind.Particles;
+
     private double PartRatio(string key) => Math.Round(PartNumber(key, 0) * 100);
     private void SetPartRatio(string key, double value) =>
         SetPart(double.IsNaN(value) || value == PartRatio(key), (s, p) => SetOrRemove(s, p, key, Math.Round(value / 100, 4)));
@@ -291,8 +293,8 @@ public sealed partial class AppearanceViewModel
 
     public double PartBloom
     {
-        get => IsSolidPart || PartKind == ScenePartKind.Sprite ? PartRatio("bloom") : 0;
-        set { if (IsSolidPart || PartKind == ScenePartKind.Sprite) SetPartRatio("bloom", value); }
+        get => PartBlooms ? PartRatio("bloom") : 0;
+        set { if (PartBlooms) SetPartRatio("bloom", value); }
     }
 
     /// <summary>光环近大远小的程度。</summary>

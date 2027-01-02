@@ -9,9 +9,6 @@ namespace SuzuSettings.ViewModels;
 /// </summary>
 public sealed partial class AppearanceViewModel
 {
-    /// <summary>能挂到每个候选、能演动作的部件。</summary>
-    public static bool Reacts(ScenePartKind kind) => kind is ScenePartKind.Model or ScenePartKind.Sprite or ScenePartKind.Halo;
-
     private JsonNode? Prop(params string[] path) => PartKind == ScenePartKind.None ? null : _scene?.Prop(SelectedPart, path);
 
     private double PropNumber(string[] path, double fallback) => SceneDocument.NumberOf(Prop(path)) ?? fallback;
@@ -157,9 +154,9 @@ public sealed partial class AppearanceViewModel
     private IEnumerable<ElementField> AnchorFields(ScenePartKind kind)
     {
         var where = new List<(string, string)> { ("候选框", "panel"), ("选中项", "selected"), ("拼音行", "header"), ("翻页箭头", "pager") };
-        if (Reacts(kind)) where.Insert(2, ("每个候选", "item"));
+        if (kind.PerCandidate()) where.Insert(2, ("每个候选", "item"));
         yield return Pick("锚点", () => PartAnchor, v => PartAnchor = v, where.ToArray());
-        if (Reacts(kind)) yield return When(PropRow("跟随时长", new[] { "follow" }, 0, 0, 2, 0.01, "s"), () => PartAnchor == "selected");
+        if (kind.Reacts()) yield return When(PropRow("跟随时长", new[] { "follow" }, 0, 0, 2, 0.01, "s"), () => PartAnchor == "selected");
     }
 
     private ElementField WhenField() => PropPick("显示时机", At("when"), "always", ("始终", "always"), ("横排", "horizontal"), ("竖排", "vertical"));
@@ -179,7 +176,7 @@ public sealed partial class AppearanceViewModel
     private IEnumerable<ElementField> ShapeFields(Func<string[]> path, ScenePartKind kind)
     {
         double[] whole = { 1, 1, 1 }, none = { 0, 0 };
-        if (kind != ScenePartKind.Halo)
+        if (kind.Shaped())
         {
             yield return ItemRow("宽度缩放", Under(path, "squash"), 0, whole, 0.05, 3, 5, "%");
             yield return ItemRow("高度缩放", Under(path, "squash"), 1, whole, 0.05, 3, 5, "%");
@@ -194,28 +191,29 @@ public sealed partial class AppearanceViewModel
 
     private IEnumerable<AddOn> PartPropAddOns(ScenePartKind kind)
     {
-        if (!Reacts(kind)) yield break;
+        if (!kind.Reacts()) yield break;
+        bool light = kind == ScenePartKind.Light;   // 灯光挪一点看不出来，改为闪亮
         AddOn Group(string id, string[] path, Func<JsonObject> start) => new(id, () => Prop(path) != null, on => SetProp(path, on ? start() : null));
         yield return Group("selected_look", new[] { "selected" }, () => new() { ["scale"] = 1.15, ["bright"] = 1.4 })
             with { On = () => PartAnchor == "item" && Prop("selected") != null, Can = () => PartAnchor == "item" };
         yield return Group("on_appear", new[] { "on", "appear" }, () => new() { ["move"] = new JsonArray(0.0, 8.0), ["opacity"] = 0.0, ["fall"] = 0.25 });
-        yield return Group("on_select", new[] { "on", "select" }, () => new() { ["move"] = new JsonArray(0.0, -4.0) });
-        yield return Group("on_page", new[] { "on", "page" }, () => new() { ["scale"] = 1.2 });
+        yield return Group("on_select", new[] { "on", "select" }, () => light ? new() { ["bright"] = 2.0 } : new() { ["move"] = new JsonArray(0.0, -4.0) });
+        yield return Group("on_page", new[] { "on", "page" }, () => light ? new() { ["bright"] = 1.5 } : new() { ["scale"] = 1.2 });
         yield return new("states", () => Prop("states") != null, SetStates);
-        if (kind == ScenePartKind.Halo) yield break;
+        if (kind is not (ScenePartKind.Model or ScenePartKind.Sprite)) yield break;
         yield return Group("route", new[] { "route" }, () => new() { ["along"] = "top" });
         yield return Group("stretch", new[] { "stretch" }, () => new() { ["axis"] = "x" });
     }
 
     private IEnumerable<ElementField> PartPropEffects(ScenePartKind kind)
     {
-        if (!Reacts(kind)) return Array.Empty<ElementField>();
+        if (!kind.Reacts()) return Array.Empty<ElementField>();
         IEnumerable<ElementField> all = EffectGroup("selected_look", PoseFields(At("selected"), kind)
             .Append(PropRow("过渡时长", new[] { "ease" }, 0.12, 0, 2, 0.01, "s"))
             .Concat(PoseDetails(At("selected"), kind)).ToArray());
         foreach (var (id, action) in new[] { ("appear", 0), ("select", 1), ("page", 2) }) all = all.Concat(EffectGroup("on_" + id, ActionFields(id, action, kind).ToArray()));
         all = all.Concat(EffectGroup("states", StateFields(kind).ToArray()));
-        return kind == ScenePartKind.Halo ? all : all.Concat(EffectGroup("route", RouteFields().ToArray())).Concat(EffectGroup("stretch", StretchFields().ToArray()));
+        return kind is not (ScenePartKind.Model or ScenePartKind.Sprite) ? all : all.Concat(EffectGroup("route", RouteFields().ToArray())).Concat(EffectGroup("stretch", StretchFields().ToArray()));
     }
 
     private IEnumerable<ElementField> ActionFields(string id, int action, ScenePartKind kind)
@@ -245,7 +243,7 @@ public sealed partial class AppearanceViewModel
             yield return ItemRow("X 轴旋转", Under(path, "turn"), 0, turn, -360, 360, 1, "°");
             yield return ItemRow("Y 轴旋转", Under(path, "turn"), 1, turn, -360, 360, 1, "°");
         }
-        if (kind != ScenePartKind.Halo) yield return ItemRow("Z 轴旋转", Under(path, "turn"), 2, turn, -360, 360, 1, "°");
+        if (kind.Shaped()) yield return ItemRow("Z 轴旋转", Under(path, "turn"), 2, turn, -360, 360, 1, "°");
         yield return PropRow("亮度", Under(path, "bright"), () => 1, 0, 4, 5, "%");
     }
 

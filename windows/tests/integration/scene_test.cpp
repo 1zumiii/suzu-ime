@@ -719,6 +719,32 @@ int Run(const fs::path& themes, const fs::path& temp) {
     CHECK(r.Draw(*surface, 3, {192, 0, 3840}, Sample()) && !r.MayAnimate());
   }
 
+  // 收起不久又弹出（新连接）时部件接着上次的状态，换过主题就从头来
+  WriteText(scenes / "keeps.json", R"({"version":1,"name":"接续","materials":{"a":{"base":"#101014","lit":false}},"slots":{"panel":{"material":"a"}},
+    "halos":[{"color":"#00FF00","position":[0.5,0.5],"diameter":60,"opacity":1,"states":[{"name":"a","opacity":0},{"name":"b"}],"next":[{"from":"a","on":"select","to":"b"}]}]})");
+  {
+    uint32_t req = 80;
+    auto green = [&](std::initializer_list<int> picks) {
+      CandidateRenderer r(user, cache);
+      for (int k : picks) {
+        if (!r.Draw(*surface, ++req, {144, 0, 3840}, Sample(k))) return -1;
+      }
+      Sleep(300);
+      if (!r.Draw(*surface, ++req, {144, 0, 3840}, Sample(*(picks.end() - 1))) || !read(req, px, l)) return -1;
+      int n = 0;
+      for (size_t i = 0; i < px.size(); i += 4) n += px[i + 1] > px[i] + 60 && px[i + 1] > px[i + 2] + 60;
+      return n;
+    };
+    write_config("keeps");
+    const int before = green({0}), fired = green({0, 1}), resumed = green({1});
+    std::printf("resume: %d, %d, %d green px\n", before, fired, resumed);
+    CHECK(before == 0 && fired > 100 && resumed > 100);
+    write_config("live_none");
+    CHECK(green({0}) == 0);
+    write_config("keeps");
+    CHECK(green({1}) == 0);
+  }
+
   // 耗时：200% 缩放，每次换选中项（几何重算）；含文字绘制与写入共享内存
   std::vector<std::string> ids{""};
   for (const auto& e : fs::directory_iterator(themes)) {

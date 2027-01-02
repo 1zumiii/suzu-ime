@@ -140,7 +140,10 @@ void CandidateRenderer::SyncScene(const std::wstring& user_dir) {
   scene_id_ = appearance_.scene_theme;
   scene_source_ = r.theme;
   scene_adjust_ = adjust;
-  if (scene_ != nullptr && scene_canvas_ == nullptr) scene_canvas_ = shared_->scenes.Borrow();
+  if (scene_ != nullptr && scene_canvas_ == nullptr) {
+    scene_canvas_ = shared_->scenes.Borrow();
+    if (preview_time_ >= 0.0) scene_canvas_->motion.Reset();  // 预览的时刻由调用方给，接不上别处留下的状态
+  }
   if (scene_ == nullptr) scene_canvas_.reset();
   reduced_motion_ = HoldsStill(user_dir);
 }

@@ -137,8 +137,7 @@ public static class NativePreviewRenderer
     /// <summary>让一个部件停在某个状态，null 放开。一直有效，画完画布的图要放开，免得影响同一线程上的卡片。</summary>
     private static void Hold(StateHold? hold)
     {
-        int kind = hold?.Part.Kind switch { ScenePartKind.Sprite => 1, ScenePartKind.Halo => 2, _ => 0 };
-        Extras.Value.Hold?.Invoke(kind, hold?.Part.Index ?? 0, hold?.State ?? -1);
+        Extras.Value.Hold?.Invoke(hold?.Part.Kind.HoldKind() ?? 0, hold?.Part.Index ?? 0, hold?.State ?? -1);
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
