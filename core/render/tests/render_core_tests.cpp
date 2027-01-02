@@ -969,6 +969,7 @@ void TestPlatformMetrics() {
 }  // namespace
 
 void RunSceneMotionTests();
+void RunRedrawTests();
 int RunScenePartsTests();
 
 int main() {
@@ -990,6 +991,7 @@ int main() {
   TestPlatformMetrics();
   RunSceneTests();
   RunSceneMotionTests();
+  RunRedrawTests();
   g_failed += RunScenePartsTests();
   RunStrokeTests();
   RunTextStyleTests();

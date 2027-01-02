@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "scene_crew.h"
 #include "scene_glow.h"
 #include "scene_internal.h"
 #include "scene_linear.h"
@@ -127,100 +128,103 @@ void SceneRenderer::Settle(const Scene& s, Box area, bool exact) {
   const Box solid{std::max(solid_.x0, area.x0), std::max(solid_.y0, area.y0), std::min(solid_.x1, area.x1), std::min(solid_.y1, area.y1)};
   const Box drop{std::max(all.x0, area.x0), std::max(all.y0, area.y0), std::min(all.x1, area.x1), std::min(all.y1, area.y1)};
   const size_t wide = static_cast<size_t>((s.width + 3) / 4 * 4);
-  std::vector<float> lit(wide * n_cast), cast(wide), none(wide, 0.0f);
-  for (int y = std::min(solid.Empty() ? drop.y0 : solid.y0, drop.Empty() ? solid.y0 : drop.y0); y < std::max(solid.y1, drop.y1); ++y) {
-    const bool has_solid = !solid.Empty() && y >= solid.y0 && y < solid.y1, has_drop = !drop.Empty() && y >= drop.y0 && y < drop.y1;
-    if (!has_solid && !has_drop) continue;
-    const size_t row = SurfaceRow(y);
-    const float py = y + 0.5f;
-    float* drop_row = has_drop ? drop_.data() + static_cast<size_t>(y - all.y0) * drop_w : nullptr;
-    if (has_drop) std::fill(drop_row + (drop.x0 - all.x0), drop_row + (drop.x1 - all.x0), 0.0f);
+  const int y0 = std::min(solid.Empty() ? drop.y0 : solid.y0, drop.Empty() ? solid.y0 : drop.y0), y1 = std::max(solid.y1, drop.y1);
+  Rows(crew_.get(), y0, y1, [&](int first, int last) {
+    std::vector<float> lit(wide * n_cast), cast(wide);
+    for (int y = first; y < last; ++y) {
+      const bool has_solid = !solid.Empty() && y >= solid.y0 && y < solid.y1, has_drop = !drop.Empty() && y >= drop.y0 && y < drop.y1;
+      if (!has_solid && !has_drop) continue;
+      const size_t row = SurfaceRow(y);
+      const float py = y + 0.5f;
+      float* drop_row = has_drop ? drop_.data() + static_cast<size_t>(y - all.y0) * drop_w : nullptr;
+      if (has_drop) std::fill(drop_row + (drop.x0 - all.x0), drop_row + (drop.x1 - all.x0), 0.0f);
 
-    // 投影：lit 是形状落在下层表面上的遮挡；drop 是落在窗口背后的，只能以黑色加透明度表示
-    if (has_solid) {
-      for (size_t j = 0; j < n_cast; ++j) std::fill(&lit[j * wide] + solid.x0, &lit[j * wide] + solid.x1, 1.0f);
-    }
-    for (size_t at = 0; at < casts.size();) {
-      const size_t j = casts[at].light;
-      bool any = false;
-      for (; at < casts.size() && casts[at].light == j; ++at) {
-        const Cast& c = casts[at];
-        const Shadow& sh = c.at;
-        if (py < sh.bounds.top || py > sh.bounds.bottom) continue;
-        const SceneElement& e = s.elements[static_cast<size_t>(c.index)];
-        if (!any && has_drop) std::fill(cast.begin() + drop.x0, cast.begin() + drop.x1, 0.0f);
-        any = true;
-        const F4 mid = ShadowAt(e, sh, c.mid_x, py) * e.material.opacity;
-        const bool mid_empty = !AnyGt(mid, 0.0f);
-        const F4 self = static_cast<float>(c.index);
-        for (int x = std::max(c.x0, area.x0); x < std::min(c.x1, area.x1); x += 4) {
-          const bool flat = x >= c.mid0 && x < c.mid1;
-          if (flat && mid_empty) {
-            x = c.mid1 - 4;
-            continue;
+      // 投影：lit 是形状落在下层表面上的遮挡；drop 是落在窗口背后的，只能以黑色加透明度表示
+      if (has_solid) {
+        for (size_t j = 0; j < n_cast; ++j) std::fill(&lit[j * wide] + solid.x0, &lit[j * wide] + solid.x1, 1.0f);
+      }
+      for (size_t at = 0; at < casts.size();) {
+        const size_t j = casts[at].light;
+        bool any = false;
+        for (; at < casts.size() && casts[at].light == j; ++at) {
+          const Cast& c = casts[at];
+          const Shadow& sh = c.at;
+          if (py < sh.bounds.top || py > sh.bounds.bottom) continue;
+          const SceneElement& e = s.elements[static_cast<size_t>(c.index)];
+          if (!any && has_drop) std::fill(cast.begin() + drop.x0, cast.begin() + drop.x1, 0.0f);
+          any = true;
+          const F4 mid = ShadowAt(e, sh, c.mid_x, py) * e.material.opacity;
+          const bool mid_empty = !AnyGt(mid, 0.0f);
+          const F4 self = static_cast<float>(c.index);
+          for (int x = std::max(c.x0, area.x0); x < std::min(c.x1, area.x1); x += 4) {
+            const bool flat = x >= c.mid0 && x < c.mid1;
+            if (flat && mid_empty) {
+              x = c.mid1 - 4;
+              continue;
+            }
+            F4 k = mid;
+            const auto shape = [&] {
+              if (flat) return;
+              const float xs[4] = {x + 0.5f, x + 1.5f, x + 2.5f, x + 3.5f};
+              k = ShadowAt(e, sh, F4::Load(xs), py) * e.material.opacity;
+            };
+            if (has_solid && x >= solid.x0 && x < solid.x1) {
+              const F4 below = self - F4::FromInt(&f.top[row + static_cast<size_t>(x)]);  // 大于 0：表面在这个形状之下
+              if (!AnyGt(below, 0.0f) && !AnyGt(1.0f, F4::Load(&f.alpha[row + static_cast<size_t>(x)]))) continue;
+              shape();
+              float* l = &lit[j * wide + static_cast<size_t>(x)];
+              SelectGt(below, 0.0f, Min(F4::Load(l), F4(1.0f) - k), F4::Load(l)).Store(l);
+            } else {
+              shape();
+            }
+            if (!has_drop) continue;
+            float* to = &cast[static_cast<size_t>(x)];
+            Max(F4::Load(to), k).Store(to);
           }
-          F4 k = mid;
-          const auto shape = [&] {
-            if (flat) return;
-            const float xs[4] = {x + 0.5f, x + 1.5f, x + 2.5f, x + 3.5f};
-            k = ShadowAt(e, sh, F4::Load(xs), py) * e.material.opacity;
-          };
-          if (has_solid && x >= solid.x0 && x < solid.x1) {
-            const F4 below = self - F4::FromInt(&f.top[row + static_cast<size_t>(x)]);  // 大于 0：表面在这个形状之下
-            if (!AnyGt(below, 0.0f) && !AnyGt(1.0f, F4::Load(&f.alpha[row + static_cast<size_t>(x)]))) continue;
-            shape();
-            float* l = &lit[j * wide + static_cast<size_t>(x)];
-            SelectGt(below, 0.0f, Min(F4::Load(l), F4(1.0f) - k), F4::Load(l)).Store(l);
-          } else {
-            shape();
-          }
-          if (!has_drop) continue;
-          float* to = &cast[static_cast<size_t>(x)];
-          Max(F4::Load(to), k).Store(to);
         }
+        if (!any || !has_drop || total <= 0.0f) continue;
+        const float share = n_li > 0 ? Luma(s.lights[j].color) / total : kSkyShare;
+        for (int x = drop.x0; x < drop.x1; ++x) drop_row[x - all.x0] += cast[static_cast<size_t>(x)] * share;
       }
-      if (!any || !has_drop || total <= 0.0f) continue;
-      const float share = n_li > 0 ? Luma(s.lights[j].color) / total : kSkyShare;
-      for (int x = drop.x0; x < drop.x1; ++x) drop_row[x - all.x0] += cast[static_cast<size_t>(x)] * share;
-    }
-    if (!has_solid) continue;
+      if (!has_solid) continue;
 
-    const float* noise = NoiseRow(y + 5);
-    for (int x = solid.x0; x < solid.x1; x += 4) {
-      const size_t p = row + static_cast<size_t>(x);
-      const F4 alpha = F4::Load(&f.alpha[p]);
-      if (!AnyGt(alpha, 0.0f)) continue;
-      F4 r = F4::Load(&steady_r_[p]), g = F4::Load(&steady_g_[p]), b = F4::Load(&steady_b_[p]);
-      const F4 nx = F4::Load(&f.nx[p]), ny = F4::Load(&f.ny[p]), nz = F4::Load(&f.nz[p]);
-      const F4 a2 = F4::Load(&f.rough[p]);
-      const float xs[4] = {x + 0.5f, x + 1.5f, x + 2.5f, x + 3.5f};
-      const F4 px = F4::Load(xs);
-      for (size_t j = 0; j < n_li; ++j) {
-        const SceneLight& l = s.lights[j];
-        // 面光源取离该像素最近的一点作代表
-        const F4 dx = Clamp(px, l.position.x - l.half_w, l.position.x + l.half_w) - px;
-        const F4 dy = std::clamp(py, l.position.y - l.half_h, l.position.y + l.half_h) - py;
-        const F4 dz = std::max(1.0f, l.position.z);
-        const F4 inv_r = F4(1.0f) / Sqrt(dx * dx + dy * dy + dz * dz);
-        const F4 lx = dx * inv_r, ly = dy * inv_r, lz = dz * inv_r, lz1 = lz + 1.0f;
-        const F4 nl = Max(nx * lx + ny * ly + nz * lz, 0.0f);
-        const F4 inv_h = F4(1.0f) / Sqrt(lx * lx + ly * ly + lz1 * lz1);
-        const F4 nh = Clamp((nx * lx + ny * ly + nz * lz1) * inv_h, 0.0f, 1.0f);
-        const F4 q = nh * nh * (a2 - 1.0f) + 1.0f;
-        const F4 h = F4(1.0f) - Min(lz1 * inv_h, 1.0f);
-        const F4 h2 = h * h;
-        const F4 fresnel = F4(0.04f) + F4(0.96f) * h2 * h2 * h;
-        const F4 e = nl * lz * lz * F4::Load(&lit[j * wide + static_cast<size_t>(x)]);
-        const F4 spec = e * a2 / (q * q) * fresnel * 0.25f * alpha;
-        r = r + F4(l.color.r) * (F4::Load(&f.r[p]) * e + spec);
-        g = g + F4(l.color.g) * (F4::Load(&f.g[p]) * e + spec);
-        b = b + F4(l.color.b) * (F4::Load(&f.b[p]) * e + spec);
+      const float* noise = NoiseRow(y + 5);
+      for (int x = solid.x0; x < solid.x1; x += 4) {
+        const size_t p = row + static_cast<size_t>(x);
+        const F4 alpha = F4::Load(&f.alpha[p]);
+        if (!AnyGt(alpha, 0.0f)) continue;
+        F4 r = F4::Load(&steady_r_[p]), g = F4::Load(&steady_g_[p]), b = F4::Load(&steady_b_[p]);
+        const F4 nx = F4::Load(&f.nx[p]), ny = F4::Load(&f.ny[p]), nz = F4::Load(&f.nz[p]);
+        const F4 a2 = F4::Load(&f.rough[p]);
+        const float xs[4] = {x + 0.5f, x + 1.5f, x + 2.5f, x + 3.5f};
+        const F4 px = F4::Load(xs);
+        for (size_t j = 0; j < n_li; ++j) {
+          const SceneLight& l = s.lights[j];
+          // 面光源取离该像素最近的一点作代表
+          const F4 dx = Clamp(px, l.position.x - l.half_w, l.position.x + l.half_w) - px;
+          const F4 dy = std::clamp(py, l.position.y - l.half_h, l.position.y + l.half_h) - py;
+          const F4 dz = std::max(1.0f, l.position.z);
+          const F4 inv_r = F4(1.0f) / Sqrt(dx * dx + dy * dy + dz * dz);
+          const F4 lx = dx * inv_r, ly = dy * inv_r, lz = dz * inv_r, lz1 = lz + 1.0f;
+          const F4 nl = Max(nx * lx + ny * ly + nz * lz, 0.0f);
+          const F4 inv_h = F4(1.0f) / Sqrt(lx * lx + ly * ly + lz1 * lz1);
+          const F4 nh = Clamp((nx * lx + ny * ly + nz * lz1) * inv_h, 0.0f, 1.0f);
+          const F4 q = nh * nh * (a2 - 1.0f) + 1.0f;
+          const F4 h = F4(1.0f) - Min(lz1 * inv_h, 1.0f);
+          const F4 h2 = h * h;
+          const F4 fresnel = F4(0.04f) + F4(0.96f) * h2 * h2 * h;
+          const F4 e = nl * lz * lz * F4::Load(&lit[j * wide + static_cast<size_t>(x)]);
+          const F4 spec = e * a2 / (q * q) * fresnel * 0.25f * alpha;
+          r = r + F4(l.color.r) * (F4::Load(&f.r[p]) * e + spec);
+          g = g + F4(l.color.g) * (F4::Load(&f.g[p]) * e + spec);
+          b = b + F4(l.color.b) * (F4::Load(&f.b[p]) * e + spec);
+        }
+        r.Store(&lit_r_[p]), g.Store(&lit_g_[p]), b.Store(&lit_b_[p]);
+        if (s.linear) continue;
+        out.Write(r, g, b, F4::Load(&f.inv_alpha[p]), alpha, out.Cover(alpha, dropped(x, y)), F4::Load(&noise[(x + 12) & (kNoiseSide - 1)]), &plain_[p * 4], 4);
       }
-      r.Store(&lit_r_[p]), g.Store(&lit_g_[p]), b.Store(&lit_b_[p]);
-      if (s.linear) continue;
-      out.Write(r, g, b, F4::Load(&f.inv_alpha[p]), alpha, out.Cover(alpha, dropped(x, y)), F4::Load(&noise[(x + 12) & (kNoiseSide - 1)]), &plain_[p * 4], 4);
     }
-  }
+  });
 }
 
 // 画好底板和模型，叠加各层之前的样子
@@ -229,67 +233,73 @@ void SceneRenderer::Shade(const Scene& s, bool exact, bool blooms, std::vector<u
   const Drops<Box> dropped{drop_, drop_box_};
   Encoder out;
   out.exact = exact, out.see_through = s.see_through, out.dither = hard_ ? 0.0f : 0.5f;
-  NearLight near(s, soft_shadow_);
-  std::vector<float> bloom_row(blooms ? static_cast<size_t>((s.width + 3) / 4 * 4) : 0);
   const auto pixel = [&](int x, int y) { return (static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)); };
   const auto room = [&](int x) { return std::min(4, s.width - x); };
 
-  // 形状以外只有投影
-  for (int y = drop_box_.y0; y < drop_box_.y1; ++y) {
-    const float* noise = NoiseRow(y + 5);
-    const bool solid = y >= solid_.y0 && y < solid_.y1;
-    if (s.linear) touched_.Add(y, drop_box_.x0, drop_box_.x1);
-    for (int x = drop_box_.x0; x < std::min(s.width, drop_box_.x1); x += 4) {
-      if (solid && x == solid_.x0) x = solid_.x1;
-      if (x >= s.width || x >= drop_box_.x1) break;
-      const F4 d = Min(dropped(x, y), 1.0f);
-      if (!s.linear) out.Bare(d, F4::Load(&noise[(x + 12) & (kNoiseSide - 1)]), &image[pixel(x, y) * 4], room(x));
-      else if (AnyGt(d, 0.0f)) LayRow(&canvas_[pixel(x, y) * 8], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, d, 0.0f, exact, room(x));
-    }
-  }
+  const Box bare = drop_box_.Meet(near_view_), full = solid_.Meet(near_view_);
 
-  for (int y = solid_.y0; y < solid_.y1; ++y) {
-    const size_t row = SurfaceRow(y);
-    const float* noise = NoiseRow(y + 5);
-    near.Seek(y);
-    CoverRow(s, y, near.Covered());
-    const bool bloom_here = blooms && BloomRow(s, y, bloom_row);
-    if (s.linear) touched_.Add(y, solid_.x0, solid_.x1);
-    for (int x = solid_.x0; x < std::min(s.width, solid_.x1); x += 4) {
-      const size_t p = row + static_cast<size_t>(x);
-      const F4 alpha = F4::Load(&f.alpha[p]);
-      if (!AnyGt(alpha, 0.0f)) {
+  // 形状以外只有投影
+  Rows(crew_.get(), bare.y0, bare.y1, [&](int first, int last) {
+    for (int y = first; y < last; ++y) {
+      const float* noise = NoiseRow(y + 5);
+      const bool solid = y >= solid_.y0 && y < solid_.y1;
+      if (s.linear) touched_.Add(y, bare.x0, bare.x1);
+      for (int x = bare.x0; x < std::min(s.width, bare.x1); x += 4) {
+        if (solid && x >= solid_.x0 && x < solid_.x1) x = solid_.x1;
+        if (x >= s.width || x >= bare.x1) break;
         const F4 d = Min(dropped(x, y), 1.0f);
-        if (!AnyGt(d, 0.0f)) continue;
         if (!s.linear) out.Bare(d, F4::Load(&noise[(x + 12) & (kNoiseSide - 1)]), &image[pixel(x, y) * 4], room(x));
-        else LayRow(&canvas_[pixel(x, y) * 8], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, d, 0.0f, exact, room(x));
-        continue;
-      }
-      const bool reached = near.Reaches(x), shines = bloom_here && AnyGt(F4::Load(&bloom_row[static_cast<size_t>(x)]), 0.0f);
-      if (!s.linear && !reached && !shines) {
-        std::copy_n(&plain_[p * 4], room(x) * 4, &image[pixel(x, y) * 4]);
-        continue;
-      }
-      F4 r = F4::Load(&lit_r_[p]), g = F4::Load(&lit_g_[p]), b = F4::Load(&lit_b_[p]);
-      if (reached) {
-        const NearLight::Surface at{F4::Load(&f.r[p]), F4::Load(&f.g[p]), F4::Load(&f.b[p]), F4::Load(&f.nx[p]), F4::Load(&f.ny[p]), F4::Load(&f.nz[p]), F4::Load(&f.rough[p]), alpha, F4::FromInt(&f.top[p])};
-        near.Apply(x, at, r, g, b);
-        near.ApplyModel(x, at, r, g, b);
-      }
-      if (shines) {
-        float lr[4], lg[4], lb[4];
-        r.Store(lr), g.Store(lg), b.Store(lb);
-        for (int i = 0; i < room(x); ++i) AddBrightModel(x + i, y, LinearColor{lr[i], lg[i], lb[i]}, bloom_row[static_cast<size_t>(x + i)]);
-      }
-      const F4 cover = out.Cover(alpha, dropped(x, y)), inv = F4::Load(&f.inv_alpha[p]);
-      if (s.linear) {
-        const F4 model = exact ? F4(0.0f) : SelectGt(F4::FromInt(&f.top[p]), static_cast<float>(s.elements.size()) - 0.5f, 1.0f, 0.0f);
-        LayRow(&canvas_[pixel(x, y) * 8], b, g, r, inv, alpha, cover, model, exact, room(x));
-      } else {
-        out.Write(r, g, b, inv, alpha, cover, F4::Load(&noise[(x + 12) & (kNoiseSide - 1)]), &image[pixel(x, y) * 4], room(x));
+        else if (AnyGt(d, 0.0f)) LayRow(&canvas_[pixel(x, y) * 8], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, d, 0.0f, exact, room(x));
       }
     }
-  }
+  });
+
+  Rows(crew_.get(), full.y0, full.y1, [&](int first, int last) {
+    NearLight near(s, soft_shadow_);
+    std::vector<float> bloom_row(blooms ? static_cast<size_t>((s.width + 3) / 4 * 4) : 0);
+    for (int y = first; y < last; ++y) {
+      const size_t row = SurfaceRow(y);
+      const float* noise = NoiseRow(y + 5);
+      near.Seek(y);
+      CoverRow(s, y, near.Covered());
+      const bool bloom_here = blooms && BloomRow(s, y, bloom_row);
+      if (s.linear) touched_.Add(y, full.x0, full.x1);
+      for (int x = full.x0; x < std::min(s.width, full.x1); x += 4) {
+        const size_t p = row + static_cast<size_t>(x);
+        const F4 alpha = F4::Load(&f.alpha[p]);
+        if (!AnyGt(alpha, 0.0f)) {
+          const F4 d = Min(dropped(x, y), 1.0f);
+          if (!AnyGt(d, 0.0f)) continue;
+          if (!s.linear) out.Bare(d, F4::Load(&noise[(x + 12) & (kNoiseSide - 1)]), &image[pixel(x, y) * 4], room(x));
+          else LayRow(&canvas_[pixel(x, y) * 8], 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, d, 0.0f, exact, room(x));
+          continue;
+        }
+        const bool reached = near.Reaches(x), shines = bloom_here && AnyGt(F4::Load(&bloom_row[static_cast<size_t>(x)]), 0.0f);
+        if (!s.linear && !reached && !shines) {
+          std::copy_n(&plain_[p * 4], room(x) * 4, &image[pixel(x, y) * 4]);
+          continue;
+        }
+        F4 r = F4::Load(&lit_r_[p]), g = F4::Load(&lit_g_[p]), b = F4::Load(&lit_b_[p]);
+        if (reached) {
+          const NearLight::Surface at{F4::Load(&f.r[p]), F4::Load(&f.g[p]), F4::Load(&f.b[p]), F4::Load(&f.nx[p]), F4::Load(&f.ny[p]), F4::Load(&f.nz[p]), F4::Load(&f.rough[p]), alpha, F4::FromInt(&f.top[p])};
+          near.Apply(x, at, r, g, b);
+          near.ApplyModel(x, at, r, g, b);
+        }
+        if (shines) {
+          float lr[4], lg[4], lb[4];
+          r.Store(lr), g.Store(lg), b.Store(lb);
+          for (int i = 0; i < room(x); ++i) AddBrightModel(x + i, y, LinearColor{lr[i], lg[i], lb[i]}, bloom_row[static_cast<size_t>(x + i)]);
+        }
+        const F4 cover = out.Cover(alpha, dropped(x, y)), inv = F4::Load(&f.inv_alpha[p]);
+        if (s.linear) {
+          const F4 model = exact ? F4(0.0f) : SelectGt(F4::FromInt(&f.top[p]), static_cast<float>(s.elements.size()) - 0.5f, 1.0f, 0.0f);
+          LayRow(&canvas_[pixel(x, y) * 8], b, g, r, inv, alpha, cover, model, exact, room(x));
+        } else {
+          out.Write(r, g, b, inv, alpha, cover, F4::Load(&noise[(x + 12) & (kNoiseSide - 1)]), &image[pixel(x, y) * 4], room(x));
+        }
+      }
+    }
+  });
 }
 
 }  // namespace suzu::render

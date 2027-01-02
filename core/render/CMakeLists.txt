@@ -53,6 +53,8 @@ add_library(suzu_render_core STATIC
   src/appearance/particle_presets.cpp
 )
 
+find_package(Threads REQUIRED)
+target_link_libraries(suzu_render_core PUBLIC Threads::Threads)
 target_include_directories(suzu_render_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
@@ -86,8 +88,13 @@ if(SUZU_RENDER_BUILD_TESTS)
     tests/stroke_tests.cpp
     tests/text_style_tests.cpp
     tests/appearance_tests.cpp
+    tests/redraw_tests.cpp
   )
   target_link_libraries(suzu_render_tests PRIVATE suzu_render_core)
+  target_compile_definitions(suzu_render_tests PRIVATE
+    SUZU_RENDER_THEMES="${CMAKE_CURRENT_SOURCE_DIR}/themes"
+    SUZU_RENDER_SCENES="${CMAKE_CURRENT_SOURCE_DIR}/tests/scenes"
+  )
   if(MSVC)
     target_compile_options(suzu_render_tests PRIVATE /utf-8 /W4)
   else()

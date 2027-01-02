@@ -67,39 +67,51 @@ void SceneRenderer::AddBrightModel(int x, int y, const LinearColor& lit, float k
 
 template <class P>
 void SceneRenderer::AddBloom(const Scene& s, std::vector<P>& out) {
-  const int w = bright_w_, h = static_cast<int>(bright_.size()) / std::max(1, w);
-  if (w <= 0 || h <= 0) return;
-  std::vector<LinearColor>& sum = bloom_.sum;
-  sum = bright_;
-  Blur(sum, w, h, kTight.sigma * s.bloom_unit / kLow, bloom_.room);
+  const int all_w = bright_w_, all_h = static_cast<int>(bright_.size()) / std::max(1, all_w);
+  if (all_w <= 0 || all_h <= 0) return;
+  // 只算有光的地方和光散得到的四周
+  const auto reach = [](float sigma) {
+    const std::array<int, 3> r = BoxBlurRadii(sigma);
+    return r[0] + r[1] + r[2];
+  };
+  const float unit = s.bloom_unit / kLow;
+  const PixelArea lights = Filled(bright_, all_w, all_h, std::max(reach(kTight.sigma * unit), reach(kWide.back().sigma * unit * 0.5f) * 2) + 4);
+  if (lights.Empty()) return;
+  const int w = lights.x1 - lights.x0, h = lights.y1 - lights.y0;
+  std::vector<LinearColor>&sum = bloom_.sum, &source = bloom_.source;
+  CutOut(bright_, all_w, lights, source), sum = source;
+  Blur(sum, w, h, kTight.sigma * unit, bloom_.room, crew_.get());
   const int hw = (w + 1) / 2, hh = (h + 1) / 2;
   std::vector<LinearColor>&half = bloom_.half, &wide = bloom_.wide, &one = bloom_.one;
   half.assign(static_cast<size_t>(hw) * hh, LinearColor{}), wide.assign(half.size(), LinearColor{});
   for (int y = 0; y < h; ++y) {
-    for (int x = 0; x < w; ++x) AddScaled(half[static_cast<size_t>(y / 2) * hw + x / 2], bright_[static_cast<size_t>(y) * w + x], 0.25f);
+    for (int x = 0; x < w; ++x) AddScaled(half[static_cast<size_t>(y / 2) * hw + x / 2], source[static_cast<size_t>(y) * w + x], 0.25f);
   }
   for (const Scale& at : kWide) {
     one = half;
-    Blur(one, hw, hh, at.sigma * s.bloom_unit / (2 * kLow), bloom_.room);
+    Blur(one, hw, hh, at.sigma * s.bloom_unit / (2 * kLow), bloom_.room, crew_.get());
     for (size_t i = 0; i < one.size(); ++i) AddScaled(wide[i], one[i], at.weight);
   }
-  for (int y = 0; y < h; ++y) {
-    // 双线性放大一倍：离得近的格占四分之三
-    const int y0 = y / 2, y1 = std::clamp(y % 2 == 0 ? y0 - 1 : y0 + 1, 0, hh - 1);
-    for (int x = 0; x < w; ++x) {
-      const int x0 = x / 2, x1 = std::clamp(x % 2 == 0 ? x0 - 1 : x0 + 1, 0, hw - 1);
-      LinearColor& to = sum[static_cast<size_t>(y) * w + x];
-      to = LinearColor{to.r * kTight.weight, to.g * kTight.weight, to.b * kTight.weight};
-      AddScaled(to, wide[static_cast<size_t>(y0) * hw + x0], 0.5625f);
-      AddScaled(to, wide[static_cast<size_t>(y0) * hw + x1], 0.1875f);
-      AddScaled(to, wide[static_cast<size_t>(y1) * hw + x0], 0.1875f);
-      AddScaled(to, wide[static_cast<size_t>(y1) * hw + x1], 0.0625f);
+  Rows(crew_.get(), 0, h, [&](int first, int last) {
+    for (int y = first; y < last; ++y) {
+      // 双线性放大一倍：离得近的格占四分之三
+      const int y0 = y / 2, y1 = std::clamp(y % 2 == 0 ? y0 - 1 : y0 + 1, 0, hh - 1);
+      for (int x = 0; x < w; ++x) {
+        const int x0 = x / 2, x1 = std::clamp(x % 2 == 0 ? x0 - 1 : x0 + 1, 0, hw - 1);
+        LinearColor& to = sum[static_cast<size_t>(y) * w + x];
+        to = LinearColor{to.r * kTight.weight, to.g * kTight.weight, to.b * kTight.weight};
+        AddScaled(to, wide[static_cast<size_t>(y0) * hw + x0], 0.5625f);
+        AddScaled(to, wide[static_cast<size_t>(y0) * hw + x1], 0.1875f);
+        AddScaled(to, wide[static_cast<size_t>(y1) * hw + x0], 0.1875f);
+        AddScaled(to, wide[static_cast<size_t>(y1) * hw + x1], 0.0625f);
+      }
     }
-  }
+  });
   const float fade = kEdgeFade * s.bloom_unit / kLow;
   for (int y = 0; y < h; ++y) {
     for (int x = 0; x < w; ++x) {
-      const float edge = std::min({x, y, w - 1 - x, h - 1 - y}) / std::max(1.0f, fade);
+      const int cx = x + lights.x0, cy = y + lights.y0;
+      const float edge = std::min({cx, cy, all_w - 1 - cx, all_h - 1 - cy}) / std::max(1.0f, fade);
       if (edge >= 1.0f) continue;
       LinearColor& c = sum[static_cast<size_t>(y) * w + x];
       const float k = edge * edge * (3.0f - 2.0f * edge);
@@ -123,73 +135,74 @@ void SceneRenderer::AddBloom(const Scene& s, std::vector<P>& out) {
     }
     Pack(c[0], c[1], c[2], c[3], o);
   };
-  // 低分辨率的一行，按蓝、绿、红、0 排好，四个一组取用。两头各多放一格，边上不用另外判断
-  std::vector<float>& line = bloom_.line;
-  line.assign(static_cast<size_t>(w + 2) * 4, 0.0f);
-  std::vector<char>& lit = bloom_.lit;
-  std::vector<float>& source = bloom_.source;
-  source.resize(static_cast<size_t>(w) * kLow);
   // 一格里每个像素在左右两格之间的位置，除了最边上都一样
   std::array<float, kLow> part{};
   for (int i = 0; i < kLow; ++i) part[static_cast<size_t>(i)] = (kLow + i + 0.5f) / kLow - 0.5f - static_cast<float>(i < kLow / 2 ? 0 : 1);
-  for (int y = 0; y < s.height; ++y) {
-    if (y % kLow == 0) {  // 同一格里的几行用的是同样三行，只查一次
-      const int near0 = std::max(0, y / kLow - 1), near1 = std::min(h - 1, y / kLow + 1);
-      lit.assign(static_cast<size_t>(w), char{0});
-      for (int ly = near0; ly <= near1; ++ly) {
-        const LinearColor* from = &sum[static_cast<size_t>(ly) * w];
-        for (int x = 0; x < w; ++x) lit[static_cast<size_t>(x)] = static_cast<char>(lit[static_cast<size_t>(x)] | (from[x].r + from[x].g + from[x].b > kFaint ? 1 : 0));
-      }
-      bloom_.any = std::find(lit.begin(), lit.end(), char{1}) != lit.end();
-    }
-    if (!bloom_.any) continue;
-    {
-      const float fy = std::clamp((y + 0.5f) / kLow - 0.5f, 0.0f, static_cast<float>(h - 1));
-      const int y0 = static_cast<int>(fy), y1 = std::min(y0 + 1, h - 1);
-      const float v = fy - y0;
-      const LinearColor *a = &sum[static_cast<size_t>(y0) * w], *b = &sum[static_cast<size_t>(y1) * w];
-      for (int x = 0; x < w; ++x) {
-        float* to = &line[static_cast<size_t>(x + 1) * 4];
-        to[0] = a[x].b + (b[x].b - a[x].b) * v, to[1] = a[x].g + (b[x].g - a[x].g) * v, to[2] = a[x].r + (b[x].r - a[x].r) * v;
-      }
-      std::copy_n(&line[4], 4, &line[0]), std::copy_n(&line[static_cast<size_t>(w) * 4], 4, &line[static_cast<size_t>(w + 1) * 4]);
-    }
-    CoverRow(s, y, source, true);
-    const float* noise = NoiseRow(y + 59);
-    for (int cell = 0; cell < w; ++cell) {
-      if (!lit[static_cast<size_t>(cell)]) continue;
-      const int x0 = cell * kLow, n = std::min(s.width, x0 + kLow) - x0;
-      touched_.Add(y, x0, x0 + n);
-      // 前两个像素在左边那格与这格之间，后两个在这格与右边那格之间
-      const float* mid = &line[static_cast<size_t>(cell + 1) * 4];
-      const F4 keep = F4(1.0f) - F4(1.0f - kOnSource) * F4::Load(&source[static_cast<size_t>(x0)]), at = F4::Load(part.data());
-      const auto channel = [&](int i) {
-        const float from[4] = {mid[i - 4], mid[i - 4], mid[i], mid[i]}, to[4] = {mid[i], mid[i], mid[i + 4], mid[i + 4]};
-        return (F4::Load(from) + (F4::Load(to) - F4::Load(from)) * at) * keep;
-      };
-      const F4 light[3] = {channel(0), channel(1), channel(2)};
-      P* o = &out[(static_cast<size_t>(y) * s.width + x0) * kSpan<P>];
-      if constexpr (std::is_same_v<P, float>) {
-        // 窗口背后的那份先记着，收尾时按还露出多少折算
-        float v[3][4];
-        for (int i = 0; i < 3; ++i) light[i].Store(v[i]);
-        for (int i = 0; i < n; ++i, o += kSpan<P>) {
-          if (o[3] > 0.0f) LayLight(o, LinearColor{v[2][i], v[1][i], v[0][i]}, o[3]);
-          o[4] = v[0][i], o[5] = v[1][i], o[6] = v[2][i];
+  const int cell0 = std::max(0, view_.x0 / kLow - lights.x0), cell1 = std::min(w, (view_.x1 + kLow - 1) / kLow - lights.x0);
+  Rows(crew_.get(), std::max(view_.y0, lights.y0 * kLow), std::min(view_.y1, lights.y1 * kLow), [&](int first, int last) {
+    // 低分辨率的一行，按蓝、绿、红、0 排好，四个一组取用。两头各多放一格，边上不用另外判断
+    std::vector<float> line(static_cast<size_t>(w + 2) * 4, 0.0f), covered(static_cast<size_t>(all_w) * kLow);
+    std::vector<char> lit(static_cast<size_t>(w));
+    bool any = false;
+    for (int y = first; y < last; ++y) {
+      if (y == first || y % kLow == 0) {  // 同一格里的几行用的是同样三行，只查一次
+        const int cy = y / kLow - lights.y0, near0 = std::max(0, cy - 1), near1 = std::min(h - 1, cy + 1);
+        lit.assign(static_cast<size_t>(w), char{0});
+        for (int ly = near0; ly <= near1; ++ly) {
+          const LinearColor* from = &sum[static_cast<size_t>(ly) * w];
+          for (int x = 0; x < w; ++x) lit[static_cast<size_t>(x)] = static_cast<char>(lit[static_cast<size_t>(x)] | (from[x].r + from[x].g + from[x].b > kFaint ? 1 : 0));
         }
-      } else {
-        const F4 bias = F4::Load(&noise[x0 & (kNoiseSide - 1)]) * 0.4f + 0.5f;
-        if (n == kLow) {
-          lift(o, light, bias);
-        } else {  // 右边不满一格
-          uint8_t part4[kLow * 4] = {};
-          std::copy_n(o, n * 4, part4);
-          lift(part4, light, bias);
-          std::copy_n(part4, n * 4, o);
+        any = std::find(lit.begin(), lit.end(), char{1}) != lit.end();
+      }
+      if (!any) continue;
+      {
+        const float fy = std::clamp((y + 0.5f) / kLow - 0.5f, 0.0f, static_cast<float>(all_h - 1));
+        const int low = static_cast<int>(fy), y0 = std::max(0, low - lights.y0), y1 = std::min(low + 1 - lights.y0, h - 1);
+        const float v = fy - low;
+        const LinearColor *a = &sum[static_cast<size_t>(y0) * w], *b = &sum[static_cast<size_t>(y1) * w];
+        for (int x = 0; x < w; ++x) {
+          float* to = &line[static_cast<size_t>(x + 1) * 4];
+          to[0] = a[x].b + (b[x].b - a[x].b) * v, to[1] = a[x].g + (b[x].g - a[x].g) * v, to[2] = a[x].r + (b[x].r - a[x].r) * v;
+        }
+        std::copy_n(&line[4], 4, &line[0]), std::copy_n(&line[static_cast<size_t>(w) * 4], 4, &line[static_cast<size_t>(w + 1) * 4]);
+      }
+      CoverRow(s, y, covered, true);
+      const float* noise = NoiseRow(y + 59);
+      for (int cell = cell0; cell < cell1; ++cell) {
+        if (!lit[static_cast<size_t>(cell)]) continue;
+        const int x0 = (cell + lights.x0) * kLow, n = std::min(s.width, x0 + kLow) - x0;
+        touched_.Add(y, x0, x0 + n);
+        // 前两个像素在左边那格与这格之间，后两个在这格与右边那格之间
+        const float* mid = &line[static_cast<size_t>(cell + 1) * 4];
+        const F4 keep = F4(1.0f) - F4(1.0f - kOnSource) * F4::Load(&covered[static_cast<size_t>(x0)]), at = F4::Load(part.data());
+        const auto channel = [&](int i) {
+          const float from[4] = {mid[i - 4], mid[i - 4], mid[i], mid[i]}, to[4] = {mid[i], mid[i], mid[i + 4], mid[i + 4]};
+          return (F4::Load(from) + (F4::Load(to) - F4::Load(from)) * at) * keep;
+        };
+        const F4 light[3] = {channel(0), channel(1), channel(2)};
+        P* o = &out[(static_cast<size_t>(y) * s.width + x0) * kSpan<P>];
+        if constexpr (std::is_same_v<P, float>) {
+          // 窗口背后的那份先记着，收尾时按还露出多少折算
+          float v[3][4];
+          for (int i = 0; i < 3; ++i) light[i].Store(v[i]);
+          for (int i = 0; i < n; ++i, o += kSpan<P>) {
+            if (o[3] > 0.0f) LayLight(o, LinearColor{v[2][i], v[1][i], v[0][i]}, o[3]);
+            o[4] = v[0][i], o[5] = v[1][i], o[6] = v[2][i];
+          }
+        } else {
+          const F4 bias = F4::Load(&noise[x0 & (kNoiseSide - 1)]) * 0.4f + 0.5f;
+          if (n == kLow) {
+            lift(o, light, bias);
+          } else {  // 右边不满一格
+            uint8_t part4[kLow * 4] = {};
+            std::copy_n(o, n * 4, part4);
+            lift(part4, light, bias);
+            std::copy_n(part4, n * 4, o);
+          }
         }
       }
     }
-  }
+  });
 }
 
 template void SceneRenderer::AddBloom(const Scene&, std::vector<uint8_t>&);

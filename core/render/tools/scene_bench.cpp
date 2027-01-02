@@ -1,6 +1,6 @@
 // 场景渲染计时。只含核心的部分：排版、文字、贴图上传和系统合成都不算在内。
 // 用法：suzu_render_bench [--scene 名字或路径]... [--case idle,slide,type,page,first] [--scale 2,3,4] [--frames 60]
-//       [--vertical] [--headroom 2] [--csv] [--dump 目录]
+//       [--vertical] [--headroom 2] [--threads 4] [--view 0.5] [--csv] [--dump 目录]
 // scale 是像素密度乘画布的放大倍数：Retina 上平常打字为 2，绘境放大到 200% 为 4。
 // --dump 把每一帧的像素写成文件，用来比较改动前后的画面；此时不计时。
 #include <algorithm>
@@ -67,6 +67,8 @@ struct Options {
   int frames = 60;
   bool vertical = false, csv = false;
   float headroom = 1.0f;
+  int threads = 1;
+  float view = 1.0f;  // 只重画正中多大一块，占宽和高的几成
   std::string dump;
 };
 
@@ -113,7 +115,8 @@ class Reel {
     snap_.preedit = "shu ru fa";
     snap_.is_last_page = false;
     Words(0);
-    renderer_.SetHeadroom(o.headroom);
+    renderer_.SetHeadroom(o.headroom), renderer_.SetThreads(o.threads);
+    view_ = o.view;
   }
   void Words(int turn) {
     static const char* const kWords[2][5] = {{"输入法", "输入", "宿儒", "酥乳", "苏茹"}, {"方寸", "绘境", "长一点的候选", "字", "灯光"}};
@@ -124,6 +127,12 @@ class Reel {
   void Choose(int i) { snap_.highlighted = i, stale_ = true; }
   void Page(int n) { snap_.page_no = n, stale_ = true; }
 
+  bool Render() {
+    const int w = frame_.scene.width, h = frame_.scene.height;
+    const auto edge = [&](int n, float side) { return static_cast<int>(static_cast<float>(n) * (1.0f + side * view_) * 0.5f); };
+    if (view_ < 1.0f) renderer_.SetView(edge(w, -1.0f), edge(h, -1.0f), edge(w, 1.0f), edge(h, 1.0f));
+    return renderer_.Render(frame_.scene, pixels_);
+  }
   bool Draw(double at) {
     if (stale_) {
       list_ = session_.Build(snap_, look_, scale_, Measure, &pipe_);
@@ -131,7 +140,7 @@ class Reel {
     }
     stale_ = false;
     const auto from = Clock::now();
-    const bool ok = BuildSceneWithMotion(list_, theme_, scale_, at, motion_, false, frame_, kMostPixels) && renderer_.Render(frame_.scene, pixels_);
+    const bool ok = BuildSceneWithMotion(list_, theme_, scale_, at, motion_, false, frame_, kMostPixels) && Render();
     cost_ = std::chrono::duration<double, std::milli>(Clock::now() - from).count();
     return ok;
   }
@@ -180,6 +189,7 @@ class Reel {
   SceneFrame frame_;
   SceneRenderer renderer_;
   std::vector<uint8_t> pixels_;
+  float view_ = 1.0f;
   bool stale_ = true;
   double cost_ = 0.0;
 };
@@ -265,6 +275,8 @@ int main(int argc, char** argv) {
     else if (a == "--case") o.cases = Split(next());
     else if (a == "--frames") o.frames = std::max(1, std::atoi(next().c_str()));
     else if (a == "--headroom") o.headroom = std::strtof(next().c_str(), nullptr);
+    else if (a == "--threads") o.threads = std::atoi(next().c_str());
+    else if (a == "--view") o.view = std::strtof(next().c_str(), nullptr);
     else if (a == "--vertical") o.vertical = true;
     else if (a == "--csv") o.csv = true;
     else if (a == "--dump") o.dump = next();

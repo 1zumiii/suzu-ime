@@ -7,6 +7,7 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "suzu/render/display_list.h"
@@ -39,6 +40,7 @@ struct SuzuRenderSceneCanvas {
   std::vector<uint8_t> pixels;
   bool backdrop = false;
   bool reduced_motion = false;
+  suzu::render::RectF view{};  // 下一次只重画的一块，见 suzu_render_scene_canvas_set_view
 };
 
 struct SuzuRenderBytes {
@@ -616,6 +618,18 @@ void suzu_render_scene_canvas_set_headroom(SuzuRenderSceneCanvas* canvas, float 
   if (canvas != nullptr) canvas->renderer.SetHeadroom(headroom);
 }
 
+void suzu_render_scene_canvas_set_threads(SuzuRenderSceneCanvas* canvas, int32_t threads) {
+  if (canvas == nullptr) return;
+  try {
+    canvas->renderer.SetThreads(threads);
+  } catch (...) {  // 开不了线程就照旧一个人画
+  }
+}
+
+void suzu_render_scene_canvas_set_view(SuzuRenderSceneCanvas* canvas, const SuzuRenderRectF* view) {
+  if (canvas != nullptr) canvas->view = view == nullptr ? suzu::render::RectF{} : suzu::render::RectF{view->left, view->top, view->right, view->bottom};
+}
+
 void suzu_render_scene_canvas_set_reduced_motion(SuzuRenderSceneCanvas* canvas, int reduced) {
   if (canvas != nullptr) canvas->reduced_motion = reduced != 0;
 }
@@ -657,6 +671,12 @@ int suzu_render_scene_draw(SuzuRenderSceneCanvas* canvas, const SuzuRenderList* 
     if (!suzu::render::BuildSceneWithMotion(list->list, scene->theme, dpi_scale, elapsed_s, canvas->motion,
                                             canvas->reduced_motion, canvas->frame, max_pixels)) return 0;
     if (canvas->backdrop) suzu::render::ShowBackdrop(scene->theme, canvas->frame);
+    const suzu::render::RectF view = std::exchange(canvas->view, {});
+    if (!view.Empty()) {
+      const auto edge = [](float v, int origin) { return static_cast<int>(std::clamp(std::floor(v), -1e6f, 1e6f)) + origin; };
+      canvas->renderer.SetView(edge(view.left, canvas->frame.origin_x), edge(view.top, canvas->frame.origin_y),
+                               edge(view.right, canvas->frame.origin_x) + 1, edge(view.bottom, canvas->frame.origin_y) + 1);
+    }
     if (!canvas->renderer.Render(canvas->frame.scene, canvas->pixels)) return 0;
     SuzuRenderSceneImage image{};
     image.width = canvas->frame.scene.width;

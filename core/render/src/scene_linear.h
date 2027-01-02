@@ -131,9 +131,9 @@ inline void LayRow(float* o, F4 b, F4 g, F4 r, F4 inv, F4 alpha, F4 cover, F4 mo
 
 // 画完之后统一换成显示值，dither 为假时不抖动。返回光的部分里最亮处，超过 1 才值得用扩展范围
 // rows 为每一行画过的列，其余是空的
-using Rows = std::vector<std::pair<int, int>>;
-float FinishLinear(const std::vector<float>& canvas, int width, int height, const Rows& rows, bool dither, std::vector<uint8_t>& out);
+using RowSpans = std::vector<std::pair<int, int>>;
+float FinishLinear(const std::vector<float>& canvas, int width, int height, const RowSpans& rows, const PixelArea& area, bool dither, Crew* crew, std::vector<uint8_t>& out);
 // 扩展范围的成图：预乘 RGBA，半精度，sRGB 曲线。headroom 为最亮到白色的几倍。返回值同上
-float FinishExtended(const std::vector<float>& canvas, int width, int height, const Rows& rows, float headroom, std::vector<uint16_t>& out);
+float FinishExtended(const std::vector<float>& canvas, int width, int height, const RowSpans& rows, const PixelArea& area, float headroom, Crew* crew, std::vector<uint16_t>& out);
 
 }  // namespace suzu::render

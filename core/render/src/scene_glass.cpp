@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "scene_crew.h"
 #include "scene_environment.h"
 #include "scene_linear.h"
 
@@ -196,25 +197,27 @@ void SceneRenderer::DrawGlass(const Scene& s, std::vector<P>& out) {
     for (size_t y = 0; y < h; ++y) std::copy_n(&out[((static_cast<size_t>(b.y0) + y) * s.width + b.x0) * n], have, &below[y * row]);
     const LinearColor& c = g.from.glass.color;
     const float tint[3] = {c.b, c.g, c.r};
-    for (size_t y = 0; y < h; ++y) {
-      const auto place = [&, y](size_t x) { return &out[((static_cast<size_t>(b.y0) + y) * s.width + b.x0 + x) * n]; };
-      for (size_t x = 0; x < w; x += 4) {
-        const GlassPixel* p = &g.at[y * w + x];
-        if (std::max({p[0].cover, p[1].cover, p[2].cover, p[3].cover}) <= 0.0f) continue;
-        if constexpr (std::is_same_v<P, float>) {
-          for (size_t i = 0; i < 4; ++i) {
-            if (p[i].cover > 0.0f) ThroughGlass(p[i], &below[0], row, w, h, x + i, y, tint, place(x + i));
+    Rows(crew_.get(), std::max(b.y0, near_view_.y0), std::min(b.y1, near_view_.y1), [&](int first, int last) {
+      for (size_t y = static_cast<size_t>(first - b.y0); y < static_cast<size_t>(last - b.y0); ++y) {
+        const auto place = [&, y](size_t x) { return &out[((static_cast<size_t>(b.y0) + y) * s.width + b.x0 + x) * n]; };
+        for (size_t x = 0; x < w; x += 4) {
+          const GlassPixel* p = &g.at[y * w + x];
+          if (std::max({p[0].cover, p[1].cover, p[2].cover, p[3].cover}) <= 0.0f) continue;
+          if constexpr (std::is_same_v<P, float>) {
+            for (size_t i = 0; i < 4; ++i) {
+              if (p[i].cover > 0.0f) ThroughGlass(p[i], &below[0], row, w, h, x + i, y, tint, place(x + i));
+            }
+          } else if ((x + 4) * n <= have) {
+            ThroughGlass4(p, &below[0], row, w, h, x, y, tint, encode.data(), place(x));
+          } else {  // 右边不满四个
+            uint8_t last[16] = {};
+            std::copy_n(place(x), have - x * n, last);
+            ThroughGlass4(p, &below[0], row, w, h, x, y, tint, encode.data(), last);
+            std::copy_n(last, have - x * n, place(x));
           }
-        } else if ((x + 4) * n <= have) {
-          ThroughGlass4(p, &below[0], row, w, h, x, y, tint, encode.data(), place(x));
-        } else {  // 右边不满四个
-          uint8_t last[16] = {};
-          std::copy_n(place(x), have - x * n, last);
-          ThroughGlass4(p, &below[0], row, w, h, x, y, tint, encode.data(), last);
-          std::copy_n(last, have - x * n, place(x));
         }
       }
-    }
+    });
   }
   glass_.resize(used);
 }

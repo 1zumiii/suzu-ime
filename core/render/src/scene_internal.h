@@ -18,6 +18,8 @@ inline constexpr int kMaxSide = 8192;
 // 网格每轴超采样数：模型合计占的像素多时少取几个，免得每帧太久
 inline constexpr int kModelSamples = 3;
 inline constexpr float kModelRoom = 1.4f;  // 模型四周留多大，在这以内浮动不必重算整张图
+inline constexpr float kBloomReach = 28.0f;     // 泛光最远散到多少 dp，是最宽那份的三倍
+inline constexpr float kRefractReach = 3.2f;    // 透光的模型看得到身后多大一圈，半径的几倍
 inline constexpr float kFineModelPixels = 200e3f, kFairModelPixels = 600e3f;
 // 一帧里所有光环加起来最多算多少次像素距离，超出时收窄柔光
 inline constexpr float kRingBudget = 16e6f;

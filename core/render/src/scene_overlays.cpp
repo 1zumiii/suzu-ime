@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "scene_crew.h"
 #include "scene_linear.h"
 
 namespace suzu::render {
@@ -135,27 +136,29 @@ void SceneRenderer::Blend(const Overlay& how, size_t at, P* o, const C& c, float
 }
 
 template <class P>
-void SceneRenderer::DrawHalo(const SceneHalo& h, const Box& view, const Overlay& how, std::vector<P>& out) {
+void SceneRenderer::DrawHalo(const SceneHalo& h, const Box& view, const Box& area, const Overlay& how, std::vector<P>& out) {
   if (!(h.rx > 0.0f) || !(h.ry > 0.0f) || h.opacity <= 0.0f) return;
   const Ink<P> color(h.color);
-  const int y0 = std::max(view.y0, static_cast<int>(h.y - h.ry)), y1 = std::min(view.y1, static_cast<int>(h.y + h.ry) + 1);
+  const int y0 = std::max(area.y0, static_cast<int>(h.y - h.ry)), y1 = std::min(area.y1, static_cast<int>(h.y + h.ry) + 1);
   const size_t wide = static_cast<size_t>(view.x1 - view.x0);
-  for (int y = y0; y < y1; ++y) {
-    const float v = (y + 0.5f - h.y) / h.ry, v2 = v * v;
-    if (v2 >= 1.0f) continue;
-    const float half = h.rx * std::sqrt(1.0f - v2);
-    const int x0 = std::max(view.x0, static_cast<int>(h.x - half)), x1 = std::min(view.x1, static_cast<int>(h.x + half) + 1);
-    const float* noise = NoiseRow(y + 23);
-    touched_.Add(y, x0, x1);
-    for (int x = x0; x < x1; ++x) {
-      const float u = (x + 0.5f - h.x) / h.rx, d = u * u + v2;
-      if (d >= 1.0f) continue;
-      const float k = (1.0f - std::sqrt(d)) * h.opacity;
-      const float bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
-      const size_t at = static_cast<size_t>(y - view.y0) * wide + static_cast<size_t>(x - view.x0);
-      Blend(how, at, &out[at * kSpan<P>], color, k, bias);
+  Rows(crew_.get(), y0, y1, [&](int first, int last) {
+    for (int y = first; y < last; ++y) {
+      const float v = (y + 0.5f - h.y) / h.ry, v2 = v * v;
+      if (v2 >= 1.0f) continue;
+      const float half = h.rx * std::sqrt(1.0f - v2);
+      const int x0 = std::max(area.x0, static_cast<int>(h.x - half)), x1 = std::min(area.x1, static_cast<int>(h.x + half) + 1);
+      const float* noise = NoiseRow(y + 23);
+      touched_.Add(y, x0, x1);
+      for (int x = x0; x < x1; ++x) {
+        const float u = (x + 0.5f - h.x) / h.rx, d = u * u + v2;
+        if (d >= 1.0f) continue;
+        const float k = (1.0f - std::sqrt(d)) * h.opacity;
+        const float bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
+        const size_t at = static_cast<size_t>(y - view.y0) * wide + static_cast<size_t>(x - view.x0);
+        Blend(how, at, &out[at * kSpan<P>], color, k, bias);
+      }
     }
-  }
+  });
 }
 
 // 深度为 depth 的光环或光斑是不是夹在模型之间。是的话写出每个像素的比例：
@@ -232,7 +235,7 @@ void SceneRenderer::DrawOverlays(const Scene& s, float glow, std::vector<P>& out
 
   const Box whole{0, 0, s.width, s.height};
   auto draw = [&](const Item& i, const Overlay& how) {
-    if (i.halo != nullptr) DrawHalo(*i.halo, whole, how, out);
+    if (i.halo != nullptr) DrawHalo(*i.halo, whole, whole.Meet(near_view_), how, out);
     else DrawRing(s, *i.ring, i.ring->glow * glow, i.front, how, out);
   };
   // 折射的模型按前后插在中间：要先有它后面的画面，才知道折进来的是什么
@@ -257,24 +260,27 @@ void SceneRenderer::DrawOverlays(const Scene& s, float glow, std::vector<P>& out
     const size_t wide = static_cast<size_t>(std::max(0, box.x1 - box.x0)), size = wide * static_cast<size_t>(std::max(0, box.y1 - box.y0)) * kSpan<P>;
     if (layer.size() != size || !(box == halo_box_) || !Same(key, halo_key_)) {
       layer.assign(size, P{});
-      for (const SceneHalo& h : key) DrawHalo(h, box, Overlay{}, layer);
+      for (const SceneHalo& h : key) DrawHalo(h, box, box, Overlay{}, layer);
       halo_key_ = key, halo_box_ = box;
     }
-    for (int y = box.y0; y < box.y1 && wide > 0; ++y) touched_.Add(y, box.x0, box.x1);
-    for (int y = box.y0; y < box.y1 && wide > 0; ++y) {
-      P* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(box.x0)) * kSpan<P>];
-      const P* b = &layer[static_cast<size_t>(y - box.y0) * wide * kSpan<P>];
-      for (size_t i = 0; i < wide * kSpan<P>; i += kSpan<P>) {
-        if constexpr (std::is_same_v<P, float>) {
-          const float room = 1.0f - o[i + 3];
-          if (room > 0.0f && b[i + 3] > 0.0f) (F4::Load(o + i) + F4::Load(b + i) * room).Store(o + i);
-        } else {
-          const uint32_t room = 255u - o[i + 3];
-          if (room == 0 || b[i + 3] == 0) continue;
-          for (size_t c = 0; c < 4; ++c) o[i + c] = static_cast<uint8_t>(o[i + c] + (b[i + c] * room + 127u) / 255u);
+    const Box part = box.Meet(near_view_);
+    if (!part.Empty()) touched_.Add(part);
+    Rows(crew_.get(), part.y0, part.Empty() ? part.y0 : part.y1, [&](int first, int last) {
+      for (int y = first; y < last; ++y) {
+        P* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(part.x0)) * kSpan<P>];
+        const P* b = &layer[(static_cast<size_t>(y - box.y0) * wide + static_cast<size_t>(part.x0 - box.x0)) * kSpan<P>];
+        for (size_t i = 0; i < static_cast<size_t>(part.x1 - part.x0) * kSpan<P>; i += kSpan<P>) {
+          if constexpr (std::is_same_v<P, float>) {
+            const float room = 1.0f - o[i + 3];
+            if (room > 0.0f && b[i + 3] > 0.0f) (F4::Load(o + i) + F4::Load(b + i) * room).Store(o + i);
+          } else {
+            const uint32_t room = 255u - o[i + 3];
+            if (room == 0 || b[i + 3] == 0) continue;
+            for (size_t c = 0; c < 4; ++c) o[i + c] = static_cast<uint8_t>(o[i + c] + (b[i + c] * room + 127u) / 255u);
+          }
         }
       }
-    }
+    });
   }
   next = fore;
   for (size_t i = split; i < items.size(); ++i) {
@@ -359,24 +365,27 @@ void SceneRenderer::DrawRing(const Scene& s, const SceneRing& r, float glow, boo
   }
   const LinearColor light = ToLinear(r.color);
   const Ink<P> color = Dye<P>(r.color, r.bloom);
-  for (int y = top; y < bottom; ++y) {
-    const auto [x0, x1] = spans_[static_cast<size_t>(y)];
-    if (x1 <= x0) continue;
-    touched_.Add(y, x0, x1);
-    const float* noise = NoiseRow(y);
-    float* row = &coverage_[static_cast<size_t>(y) * stride];
-    for (int x = x0; x < std::min(x1, s.width); ++x) {
-      if (row[x] <= 0.0f) continue;
-      const float bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
-      const size_t at = static_cast<size_t>(y) * s.width + x;
-      if (r.bloom > 0.0f) {
-        const float seen = how.under ? 1.0f - AlphaOf(&out[at * kSpan<P>]) : how.hide != nullptr ? 1.0f - how.hide[at] : 1.0f;
-        AddBright(x, y, light, row[x] * r.bloom * std::max(0.0f, seen));
+  Rows(crew_.get(), top, bottom, [&](int first, int last) {
+    for (int y = first; y < last; ++y) {
+      const int x0 = spans_[static_cast<size_t>(y)].first, x1 = spans_[static_cast<size_t>(y)].second;
+      if (x1 <= x0) continue;
+      touched_.Add(y, x0, x1);
+      const float* noise = NoiseRow(y);
+      float* row = &coverage_[static_cast<size_t>(y) * stride];
+      const int end = y >= near_view_.y0 && y < near_view_.y1 ? std::min({x1, s.width, near_view_.x1}) : x0;  // 看不见的行也要清空
+      for (int x = std::max(x0, near_view_.x0); x < end; ++x) {
+        if (row[x] <= 0.0f) continue;
+        const float bias = noise[x & (kNoiseSide - 1)] * 0.4f + 0.5f;
+        const size_t at = static_cast<size_t>(y) * s.width + x;
+        if (r.bloom > 0.0f) {
+          const float seen = how.under ? 1.0f - AlphaOf(&out[at * kSpan<P>]) : how.hide != nullptr ? 1.0f - how.hide[at] : 1.0f;
+          AddBright(x, y, light, row[x] * r.bloom * std::max(0.0f, seen));
+        }
+        Blend(how, at, &out[at * kSpan<P>], color, row[x], bias);
       }
-      Blend(how, at, &out[at * kSpan<P>], color, row[x], bias);
+      std::fill(row + x0, row + std::min(stride, (x1 + 3) / 4 * 4), 0.0f);
     }
-    std::fill(row + x0, row + std::min(stride, (x1 + 3) / 4 * 4), 0.0f);
-  }
+  });
 }
 
 template void SceneRenderer::DrawShadow(const Scene&, int, std::vector<uint8_t>&);

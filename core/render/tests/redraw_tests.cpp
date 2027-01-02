@@ -1,0 +1,145 @@
+// 沿用上一帧结果的各条近路：接着画的与重新画的一样，分几个线程画的一样，只重画一块时块里的也一样、块外的不动
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "suzu/render/display_list.h"
+#include "suzu/render/scene_motion.h"
+#include "suzu/render/scene_theme.h"
+#include "test_util.h"
+
+namespace {
+using namespace suzu::render;
+namespace fs = std::filesystem;
+using Pixels = std::vector<uint8_t>;
+
+bool Read(const fs::path& path, std::vector<uint8_t>& bytes) {
+  std::ifstream f(path, std::ios::binary);
+  if (!f) return false;
+  bytes.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+  return true;
+}
+bool Load(const fs::path& path, SceneTheme& theme) {
+  std::vector<uint8_t> text;
+  std::string error;
+  const auto read = [&](const std::string& name, std::vector<uint8_t>& b) { return Read(path.parent_path() / name, b) || Read(fs::path(SUZU_RENDER_THEMES) / name, b); };
+  return Read(path, text) && LoadSceneTheme({reinterpret_cast<const char*>(text.data()), text.size()}, read, theme, error);
+}
+TextMetrics Measure(std::string_view s, TextRole, float px, int) { return TextMetrics{static_cast<float>(s.size()) * px * 0.4f, px * 1.25f, px * 0.95f}; }
+
+DisplayList Layout(const SceneTheme& theme, int chosen, float scale) {
+  Appearance look;
+  look.orientation = LayoutOrientation::kHorizontal, look.shadow_mode = ShadowMode::kNone;
+  theme.ApplyTextColors(look.palette), theme.ApplyLayout(look);
+  RenderPipelineConfig pipe;
+  if (theme.has_layout_template) pipe.render_template.kind = theme.layout_template;
+  CandidateSnapshot snap;
+  for (int i = 0; i < 4; ++i) snap.candidates.push_back({std::to_string(i + 1), "abcd", ""});
+  snap.highlighted = chosen;
+  RenderSession session;
+  return session.Build(snap, look, scale, Measure, &pipe);
+}
+
+// 取一帧的像素，8 位和半精度都按字节比
+struct Shot {
+  Pixels plain;
+  std::vector<uint16_t> wide;
+  void Draw(SceneRenderer& r, const Scene& s) {
+    CHECK(r.Render(s, plain));
+    wide = r.Extended();
+  }
+  bool operator==(const Shot& o) const { return plain == o.plain && wide == o.wide; }
+  float At(size_t i) const {  // 白色为 255
+    if (wide.empty()) return plain[i];
+    const int e = (wide[i] >> 10) & 31, m = wide[i] & 1023;
+    return 255.0f * (e == 0 ? std::ldexp(static_cast<float>(m), -24) : std::ldexp(1.0f + static_cast<float>(m) / 1024.0f, e - 15));
+  }
+};
+
+void TestTheme(const fs::path& path, float headroom) {
+  SceneTheme theme;
+  CHECK(Load(path, theme));
+  const DisplayList lists[2] = {Layout(theme, 0, 1.0f), Layout(theme, 2, 1.0f)};
+  SceneMotionState motion;
+  SceneFrame frame;
+  SceneRenderer going, team, patch;
+  Shot a, b, c, before;
+  for (SceneRenderer* r : {&going, &team, &patch}) r->SetHeadroom(headroom);
+  team.SetThreads(4);
+  for (int i = 0; i < 8; ++i) {
+    CHECK(BuildSceneWithMotion(lists[i < 3 ? 0 : 1], theme, 1.0f, 2.0 + i * 0.05, motion, false, frame));
+    const Scene& s = frame.scene;
+    a.Draw(going, s), b.Draw(team, s);
+    CHECK(a == b);
+    if (i % 3 == 1 && s.pixel == nullptr) {  // 像素装置的药液接着上一帧晃，重新画的本来就不同
+      SceneRenderer fresh;
+      fresh.SetHeadroom(headroom);
+      Shot f;
+      f.Draw(fresh, s);
+      CHECK(a == f);
+    }
+    // 每帧换一块地方，块外应当还是上一帧
+    const int x0 = s.width / 4 / 4 * 4 + i * 8, y0 = s.height / 4, x1 = x0 + s.width / 8 * 4, y1 = y0 + s.height / 2;
+    before = c;
+    patch.SetView(x0, y0, x1, y1);
+    c.Draw(patch, s);
+    if (i == 0 || s.pixel != nullptr || s.pixelate.cell > 1) {
+      CHECK(a == c);
+      continue;
+    }
+    int inside = 0, outside = 0;
+    float most = 0.0f;
+    for (int y = 0; y < s.height; ++y) {
+      for (int x = 0; x < s.width; ++x) {
+        const size_t at = (static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * 4;
+        const bool in = x >= x0 && x < x1 && y >= y0 && y < y1;
+        for (size_t k = at; k < at + 4; ++k) {
+          if (in) inside += c.At(k) != a.At(k), most = std::max(most, std::fabs(c.At(k) - a.At(k)));
+          else outside += x < x0 - 4 || x >= x1 + 4 || y < y0 || y >= y1 ? c.At(k) != before.At(k) : 0;  // 左右会对齐到 4 的倍数
+        }
+      }
+    }
+    // 块外的光没有算进模糊，累加的零头不同，个别像素可以差一级
+    CHECK(outside == 0 && most <= 1.0f && inside * 1000 <= (x1 - x0) * (y1 - y0) * 4);
+  }
+}
+
+// 拉长过的模型比按半径算的大，转动时不重算整张，也不能留下上一帧的影子
+void TestStretched() {
+  SceneTheme theme;
+  CHECK(Load(fs::path(SUZU_RENDER_THEMES) / "celestial_orrery.json", theme));
+  SceneMotionState motion;
+  SceneFrame frame;
+  CHECK(BuildSceneWithMotion(Layout(theme, 0, 1.0f), theme, 1.0f, 1.0, motion, false, frame));
+  Scene& s = frame.scene;
+  CHECK(!s.models.empty());
+  if (s.models.empty()) return;
+  SceneModel& m = s.models[0];
+  m.squash = Vec3{1.0f, 2.6f, 1.0f}, m.tight = true, m.opacity = 0.6f, m.glow = LinearColor{};
+  SceneRenderer going;
+  Shot a, f;
+  for (int i = 0; i < 6; ++i) {
+    m.rotation.z = 0.05f * static_cast<float>(i), m.y += 0.5f;
+    a.Draw(going, s);
+    SceneRenderer fresh;
+    f.Draw(fresh, s);
+    CHECK(a == f);
+  }
+}
+
+}  // namespace
+
+void RunRedrawTests() {
+  for (const char* dir : {SUZU_RENDER_THEMES, SUZU_RENDER_SCENES}) {
+    for (const fs::directory_entry& e : fs::directory_iterator(dir)) {
+      if (e.path().extension() == ".json") TestTheme(e.path(), 1.0f);
+    }
+  }
+  TestTheme(fs::path(SUZU_RENDER_THEMES) / "celestial_orrery.json", 2.0f);
+  TestStretched();
+}

@@ -2,7 +2,9 @@
 #include "scene_linear.h"
 
 #include <cstring>
+#include <mutex>
 
+#include "scene_crew.h"
 #include "scene_surface.h"
 #include "scene_texture.h"
 
@@ -154,6 +156,27 @@ inline bool Shown4(const float* p, float headroom, float& peak, F4 (&v)[3], F4& 
   return true;
 }
 
+// 把要画的一块清空，画整张时连大小一起定好
+template <class T, class Area>
+void Wipe(std::vector<T>& out, int width, int height, const Area& area) {
+  const size_t wide = static_cast<size_t>(width), size = wide * static_cast<size_t>(height) * 4;
+  if (out.size() != size || (area.x0 == 0 && area.x1 >= width && area.y0 == 0 && area.y1 == height)) {
+    out.assign(size, T{});
+    return;
+  }
+  for (int y = area.y0; y < area.y1; ++y) std::fill_n(&out[(static_cast<size_t>(y) * wide + static_cast<size_t>(area.x0)) * 4], static_cast<size_t>(std::min(area.x1, width) - area.x0) * 4, T{});
+}
+
+// 几个线程各自求出的最大值
+struct Highest {
+  std::mutex lock;
+  float value = 0.0f;
+  void Add(float v) {
+    const std::lock_guard<std::mutex> hold(lock);
+    value = std::max(value, v);
+  }
+};
+
 uint16_t Half(float v) noexcept {
   if (!(v > 6.2e-5f)) return 0;
   uint32_t u = 0;
@@ -189,67 +212,75 @@ void SceneRenderer::Cap(const Scene& s, std::vector<P>& out) {
   DrawGlass(s, out);
 }
 
+float SceneRenderer::Brightest(const Scene& s) const noexcept {
+  return s.linear && s.pixel == nullptr && !hard_ ? 1.0f + (std::min(headroom_, kMostHeadroom) - 1.0f) * Sat(s.hdr) : 1.0f;
+}
+
 void SceneRenderer::Develop(const Scene& s, std::vector<uint8_t>& out) {
   if (s.pixel != nullptr) {  // 像素装置自带颜色和网点，在 8 位上画
-    FinishLinear(canvas_, s.width, s.height, touched_.rows, !hard_, out);
+    FinishLinear(canvas_, s.width, s.height, touched_.rows, view_, !hard_, crew_.get(), out);
     pixel_.Draw(*s.pixel, s.width, s.height, out);
     Cap(s, out);
     return;
   }
   Cap(s, canvas_);
-  const float most = 1.0f + (std::min(headroom_, kMostHeadroom) - 1.0f) * Sat(s.hdr);
-  if (most > 1.0f && !hard_) {
-    peak_ = FinishExtended(canvas_, s.width, s.height, touched_.rows, most, extended_);
+  const float most = Brightest(s);
+  if (most > 1.0f) {
+    peak_ = FinishExtended(canvas_, s.width, s.height, touched_.rows, view_, most, crew_.get(), extended_);
     out.clear();
     return;
   }
-  peak_ = FinishLinear(canvas_, s.width, s.height, touched_.rows, !hard_, out);
+  peak_ = FinishLinear(canvas_, s.width, s.height, touched_.rows, view_, !hard_, crew_.get(), out);
 }
 
-float FinishLinear(const std::vector<float>& canvas, int width, int height, const Rows& rows, bool dither, std::vector<uint8_t>& out) {
-  out.assign(static_cast<size_t>(width) * static_cast<size_t>(height) * 4, 0);
-  float peak = 0.0f;
+float FinishLinear(const std::vector<float>& canvas, int width, int height, const RowSpans& rows, const PixelArea& area, bool dither, Crew* crew, std::vector<uint8_t>& out) {
+  Wipe(out, width, height, area);
+  Highest highest;
   const float amount = dither ? 0.5f : 0.0f;
-  for (int y = 0; y < height; ++y) {
-    const float* noise = NoiseRow(y + 5);
-    const int from = rows[static_cast<size_t>(y)].first / 4 * 4, to = std::min(width, (rows[static_cast<size_t>(y)].second + 3) / 4 * 4);
-    if (to <= from) continue;
-    const size_t at = static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(from);
-    const float* p = &canvas[at * 8];
-    uint8_t* o = &out[at * 4];
-    for (int x = from; x < to; ++x, p += 8, o += 4) {
-      // 四个一组，都不用压缩、背后也没有光的走近路
-      while (x % 4 == 0 && x + 4 <= to && Plain(p, &noise[(x + 12) & (kNoiseSide - 1)], amount, o)) x += 4, p += 32, o += 16;
-      if (x >= to) break;
-      if (x % 4 == 0 && x + 4 <= to) {
-        F4 v[3] = {0.0f, 0.0f, 0.0f}, a = 0.0f, back = 0.0f;
-        if (Shown4(p, 1.0f, peak, v, a, back)) {
-          const F4 bias = F4::Load(&noise[(x + 12) & (kNoiseSide - 1)]) * amount + 0.5f;
-          const F4 any = Max(SelectGt(a, 0.0f, 1.0f, 0.0f), SelectGt(back, 0.0f, 1.0f, 0.0f));
-          const F4 alpha = SelectGt(a, 0.9995f, 255.0f, SelectGt(a, 0.0f, a * 255.0f + bias, 0.0f));
-          int32_t whole[4];
-          alpha.StoreInt(whole);
-          const F4 most = SelectGt(a, 0.9995f, 255.0f, SelectGt(back, 0.0f, 255.0f, F4::FromInt(whole)));
-          for (F4& c : v) c = SelectGt(any, 0.0f, Max(Min(c * 255.0f + bias, most), 0.0f), 0.0f);
-          Pack(v[0], v[1], v[2], alpha, o);
-          x += 3, p += 24, o += 12;
-          continue;
+  Rows(crew, area.y0, area.y1, [&](int first, int last) {
+    float peak = 0.0f;
+    for (int y = first; y < last; ++y) {
+      const float* noise = NoiseRow(y + 5);
+      const int from = std::max(area.x0, rows[static_cast<size_t>(y)].first / 4 * 4), to = std::min({width, area.x1, (rows[static_cast<size_t>(y)].second + 3) / 4 * 4});
+      if (to <= from) continue;
+      const size_t at = static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(from);
+      const float* p = &canvas[at * 8];
+      uint8_t* o = &out[at * 4];
+      for (int x = from; x < to; ++x, p += 8, o += 4) {
+        // 四个一组，都不用压缩、背后也没有光的走近路
+        while (x % 4 == 0 && x + 4 <= to && Plain(p, &noise[(x + 12) & (kNoiseSide - 1)], amount, o)) x += 4, p += 32, o += 16;
+        if (x >= to) break;
+        if (x % 4 == 0 && x + 4 <= to) {
+          F4 v[3] = {0.0f, 0.0f, 0.0f}, a = 0.0f, back = 0.0f;
+          if (Shown4(p, 1.0f, peak, v, a, back)) {
+            const F4 bias = F4::Load(&noise[(x + 12) & (kNoiseSide - 1)]) * amount + 0.5f;
+            const F4 any = Max(SelectGt(a, 0.0f, 1.0f, 0.0f), SelectGt(back, 0.0f, 1.0f, 0.0f));
+            const F4 alpha = SelectGt(a, 0.9995f, 255.0f, SelectGt(a, 0.0f, a * 255.0f + bias, 0.0f));
+            int32_t whole[4];
+            alpha.StoreInt(whole);
+            const F4 most = SelectGt(a, 0.9995f, 255.0f, SelectGt(back, 0.0f, 255.0f, F4::FromInt(whole)));
+            for (F4& c : v) c = SelectGt(any, 0.0f, Max(Min(c * 255.0f + bias, most), 0.0f), 0.0f);
+            Pack(v[0], v[1], v[2], alpha, o);
+            x += 3, p += 24, o += 12;
+            continue;
+          }
         }
+        if (Empty(p)) continue;
+        float v[4];
+        peak = std::max(peak, Shown(p, 1.0f, v));
+        const bool solid = p[3] > 0.9995f;
+        const float bias = noise[(x + 12) & (kNoiseSide - 1)] * amount + 0.5f, alpha = solid ? 255.0f : p[3] > 0.0f ? p[3] * 255.0f + bias : 0.0f;
+        const float most = solid || p[4] + p[5] + p[6] > 0.0f ? 255.0f : std::floor(alpha);  // 加在窗口背后的光可以比透明度亮
+        for (int i = 0; i < 3; ++i) o[i] = static_cast<uint8_t>(std::min(most, v[i] * 255.0f + bias));
+        o[3] = static_cast<uint8_t>(alpha);
       }
-      if (Empty(p)) continue;
-      float v[4];
-      peak = std::max(peak, Shown(p, 1.0f, v));
-      const bool solid = p[3] > 0.9995f;
-      const float bias = noise[(x + 12) & (kNoiseSide - 1)] * amount + 0.5f, alpha = solid ? 255.0f : p[3] > 0.0f ? p[3] * 255.0f + bias : 0.0f;
-      const float most = solid || p[4] + p[5] + p[6] > 0.0f ? 255.0f : std::floor(alpha);  // 加在窗口背后的光可以比透明度亮
-      for (int i = 0; i < 3; ++i) o[i] = static_cast<uint8_t>(std::min(most, v[i] * 255.0f + bias));
-      o[3] = static_cast<uint8_t>(alpha);
     }
-  }
-  return peak;
+    highest.Add(peak);
+  });
+  return highest.value;
 }
 
-float FinishExtended(const std::vector<float>& canvas, int width, int height, const Rows& rows, float headroom, std::vector<uint16_t>& out) {
+float FinishExtended(const std::vector<float>& canvas, int width, int height, const RowSpans& rows, const PixelArea& area, float headroom, Crew* crew, std::vector<uint16_t>& out) {
   // 不透明又不用压缩的像素直接查表
   static const std::vector<uint16_t> half = [] {
     std::vector<uint16_t> t(4097);
@@ -257,9 +288,9 @@ float FinishExtended(const std::vector<float>& canvas, int width, int height, co
     return t;
   }();
   constexpr uint16_t kOne = 0x3C00;
-  float peak = 0.0f;
-  out.assign(static_cast<size_t>(width) * static_cast<size_t>(height) * 4, 0);
-  const auto line = [&](size_t first, size_t last) {
+  Wipe(out, width, height, area);
+  Highest highest;
+  const auto line = [&](size_t first, size_t last, float& peak) {
     const float* p = &canvas[first * 2];
     for (size_t at = first; at < last; at += 4, p += 8) {
       if (p[3] > 0.9995f && std::max({p[0], p[1], p[2]}) <= (p[7] > 0.0f ? kShoulder : 1.0f)) {
@@ -286,11 +317,16 @@ float FinishExtended(const std::vector<float>& canvas, int width, int height, co
       out[at] = Half(v[2]), out[at + 1] = Half(v[1]), out[at + 2] = Half(v[0]), out[at + 3] = p[3] >= 1.0f ? kOne : Half(p[3]);
     }
   };
-  for (size_t y = 0; y < rows.size(); ++y) {
-    const auto [from, to] = rows[y];
-    if (to > from) line((y * static_cast<size_t>(width) + static_cast<size_t>(from)) * 4, (y * static_cast<size_t>(width) + static_cast<size_t>(std::min(to, width))) * 4);
-  }
-  return peak;
+  Rows(crew, area.y0, area.y1, [&](int first, int last) {
+    float peak = 0.0f;
+    for (int y = first; y < last; ++y) {
+      const int from = std::max(area.x0, rows[static_cast<size_t>(y)].first), to = std::min({width, area.x1, rows[static_cast<size_t>(y)].second});
+      const size_t row = static_cast<size_t>(y) * static_cast<size_t>(width);
+      if (to > from) line((row + static_cast<size_t>(from)) * 4, (row + static_cast<size_t>(to)) * 4, peak);
+    }
+    highest.Add(peak);
+  });
+  return highest.value;
 }
 
 template void SceneRenderer::Compose(const Scene&, float, bool, std::vector<uint8_t>&);

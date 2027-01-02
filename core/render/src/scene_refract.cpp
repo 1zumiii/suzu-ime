@@ -3,6 +3,8 @@
 // 坐标以模型的半径为 1，y 向上、z 朝观察者。一个采样点的光线数和弹射次数只看模型占多大、面有多少，同样的场景画出来总是一样。
 #include "scene_refract.h"
 
+#include "scene_crew.h"
+
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -221,7 +223,7 @@ SceneRenderer::RefractPainter::RefractPainter(const Scene& s, const SceneModel& 
   // 压扁、拉长之后，表面要留在模型后面
   far_z_ = -kBackdrop * std::max(0.5f, std::min(2.0f, std::max({m.squash.x, m.squash.y, m.squash.z}) * 0.5f + 0.5f));
   if (out == nullptr) return;
-  const float reach = m.radius * 3.2f;
+  const float reach = m.radius * kRefractReach;
   view_ = Box{std::max(0, std::min(tile.box.x0, static_cast<int>(m.x - reach))), std::max(0, std::min(tile.box.y0, static_cast<int>(m.y - reach))),
               std::min(s.width, std::max(tile.box.x1, static_cast<int>(m.x + reach))), std::min(s.height, std::max(tile.box.y1, static_cast<int>(m.y + reach)))};
   const size_t w = static_cast<size_t>(view_.x1 - view_.x0), h = static_cast<size_t>(view_.y1 - view_.y0);
@@ -573,7 +575,7 @@ void SceneRenderer::DrawRefraction(const Scene& s, int index, std::vector<P>& ou
   const size_t self = static_cast<size_t>(index);
   const SceneModel& m = s.models[self];
   const std::shared_ptr<MeshTile> tile = model_cover_[self].tile;
-  if (tile == nullptr || refract_ == nullptr) return;
+  if (tile == nullptr || refract_ == nullptr || tile->box.Meet(near_view_).Empty()) return;
   RefractCache& cache = *refract_;
   const bool under = m.z < 0.0f;
   const Box& box = tile->box;
@@ -620,107 +622,113 @@ void SceneRenderer::DrawRefraction(const Scene& s, int index, std::vector<P>& ou
   if (q.block == 1) {
     cache.nodes.assign(w * h, Seen{});
     cache.ready.assign(w * h, 0);
-    for (size_t at = 0; at < w * h; ++at) {
-      if (tile->clear[at] <= 0.0f) continue;
-      const int x = box.x0 + static_cast<int>(at % w), y = box.y0 + static_cast<int>(at / w);
-      // 正中间的优先
-      int pick = n * n / 2;
-      for (int i = 0; i < n * n && sample(x, y, pick) == nullptr; ++i) pick = i;
-      if (sample(x, y, pick) == nullptr) continue;
-      cache.nodes[at] = trace(x, y, pick), cache.ready[at] = 1;
-    }
+    Rows(crew_.get(), box.y0, box.y1, [&](int first, int last) {
+      for (size_t at = static_cast<size_t>(first - box.y0) * w; at < static_cast<size_t>(last - box.y0) * w; ++at) {
+        if (tile->clear[at] <= 0.0f) continue;
+        const int x = box.x0 + static_cast<int>(at % w), y = box.y0 + static_cast<int>(at / w);
+        // 正中间的优先
+        int pick = n * n / 2;
+        for (int i = 0; i < n * n && sample(x, y, pick) == nullptr; ++i) pick = i;
+        if (sample(x, y, pick) == nullptr) continue;
+        cache.nodes[at] = trace(x, y, pick), cache.ready[at] = 1;
+      }
+    });
   } else {
     const int gh = static_cast<int>(h) / q.block + 2;
     cache.nodes.assign(static_cast<size_t>(gw) * static_cast<size_t>(gh), Seen{});
     cache.ready.assign(cache.nodes.size(), 0);
-    for (int gy = 0; gy < gh; ++gy) {
-      for (int gx = 0; gx < gw; ++gx) {
-        const int x = std::min(box.x0 + gx * q.block, box.x1 - 1), y = std::min(box.y0 + gy * q.block, box.y1 - 1);
-        const MeshTile::Sample* t = sample(x, y, n * n / 2);
-        if (t == nullptr) continue;
-        const size_t at = static_cast<size_t>(gy) * static_cast<size_t>(gw) + static_cast<size_t>(gx);
-        cache.nodes[at] = trace(x, y, n * n / 2);
-        cache.ready[at] = 1;
+    Rows(crew_.get(), 0, gh, [&](int first, int last) {
+      for (int gy = first; gy < last; ++gy) {
+        for (int gx = 0; gx < gw; ++gx) {
+          const int x = std::min(box.x0 + gx * q.block, box.x1 - 1), y = std::min(box.y0 + gy * q.block, box.y1 - 1);
+          const MeshTile::Sample* t = sample(x, y, n * n / 2);
+          if (t == nullptr) continue;
+          const size_t at = static_cast<size_t>(gy) * static_cast<size_t>(gw) + static_cast<size_t>(gx);
+          cache.nodes[at] = trace(x, y, n * n / 2);
+          cache.ready[at] = 1;
+        }
       }
-    }
+    });
   }
 
   const std::vector<float>& encode = EncodeTable();
   const float tint[3] = {m.tint.r * m.bright, m.tint.g * m.bright, m.tint.b * m.bright};
   const bool blooms = m.bloom > 0.0f && !under && bright_w_ > 0;
-  std::array<int, 64> mine{};
   touched_.Add(box);
-  for (int y = box.y0; y < box.y1; ++y) {
-    const float* noise = NoiseRow(y + 5);
-    for (int x = box.x0; x < box.x1; ++x) {
-      const size_t at = static_cast<size_t>(y - box.y0) * w + static_cast<size_t>(x - box.x0);
-      float cover = std::min(1.0f, tile->clear[at]);
-      if (!cache.hide.empty()) cover *= 1.0f - cache.hide[at];
-      if (cover <= 0.0f) continue;
-      Seen sum;
-      bool near = false;
-      if (q.block > 1) {
-        const int gx = (x - box.x0) / q.block, gy = (y - box.y0) / q.block;
-        const float u = static_cast<float>((x - box.x0) % q.block) / static_cast<float>(q.block), v = static_cast<float>((y - box.y0) % q.block) / static_cast<float>(q.block);
-        const float part[4] = {(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v};
-        float all = 0.0f;
-        for (int i = 0; i < 4; ++i) {
-          const size_t node = static_cast<size_t>(gy + i / 2) * static_cast<size_t>(gw) + static_cast<size_t>(gx + i % 2);
-          if (part[i] > 0.0f && cache.ready[node]) sum.Add(cache.nodes[node], part[i]), all += part[i];
+  Rows(crew_.get(), box.y0, box.y1, [&](int first, int last) {
+    std::array<int, 64> mine{};
+    for (int y = first; y < last; ++y) {
+      const float* noise = NoiseRow(y + 5);
+      for (int x = box.x0; x < box.x1; ++x) {
+        const size_t at = static_cast<size_t>(y - box.y0) * w + static_cast<size_t>(x - box.x0);
+        float cover = std::min(1.0f, tile->clear[at]);
+        if (!cache.hide.empty()) cover *= 1.0f - cache.hide[at];
+        if (cover <= 0.0f) continue;
+        Seen sum;
+        bool near = false;
+        if (q.block > 1) {
+          const int gx = (x - box.x0) / q.block, gy = (y - box.y0) / q.block;
+          const float u = static_cast<float>((x - box.x0) % q.block) / static_cast<float>(q.block), v = static_cast<float>((y - box.y0) % q.block) / static_cast<float>(q.block);
+          const float part[4] = {(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v};
+          float all = 0.0f;
+          for (int i = 0; i < 4; ++i) {
+            const size_t node = static_cast<size_t>(gy + i / 2) * static_cast<size_t>(gw) + static_cast<size_t>(gx + i % 2);
+            if (part[i] > 0.0f && cache.ready[node]) sum.Add(cache.nodes[node], part[i]), all += part[i];
+          }
+          near = all > 0.05f && (q.block > 2 || tile->clear[at] >= m.opacity * 0.999f);
+          // 相差大的格子里有一条分界线，照样逐像素追
+          for (int i = 1; i < 4 && near && q.block == 2; ++i) {
+            const size_t a = static_cast<size_t>(gy) * static_cast<size_t>(gw) + static_cast<size_t>(gx), b = a + static_cast<size_t>(i / 2) * static_cast<size_t>(gw) + static_cast<size_t>(i % 2);
+            if (cache.ready[a] && cache.ready[b] && !cache.nodes[a].Near(cache.nodes[b])) near = false;
+          }
+          if (near) for (int i = 0; i < 3; ++i) sum.color.v[i] /= all, sum.through.v[i] /= all;
+        } else if (cache.ready[at]) {
+          sum = cache.nodes[at], near = true;
+          const auto differs = [&](bool in, size_t to) { return in && cache.ready[to] && !sum.Near(cache.nodes[to]); };
+          if (tile->clear[at] < m.opacity * 0.999f || (q.rays > 1 && (differs(x > box.x0, at - 1) || differs(x + 1 < box.x1, at + 1) || differs(y > box.y0, at - w) || differs(y + 1 < box.y1, at + w)))) near = false;
         }
-        near = all > 0.05f && (q.block > 2 || tile->clear[at] >= m.opacity * 0.999f);
-        // 相差大的格子里有一条分界线，照样逐像素追
-        for (int i = 1; i < 4 && near && q.block == 2; ++i) {
-          const size_t a = static_cast<size_t>(gy) * static_cast<size_t>(gw) + static_cast<size_t>(gx), b = a + static_cast<size_t>(i / 2) * static_cast<size_t>(gw) + static_cast<size_t>(i % 2);
-          if (cache.ready[a] && cache.ready[b] && !cache.nodes[a].Near(cache.nodes[b])) near = false;
+        if (!near) {
+          int count = 0;
+          for (int i = 0; i < n * n; ++i) if (sample(x, y, i) != nullptr) mine[static_cast<size_t>(count++)] = i;
+          if (count == 0) continue;
+          // 已经追过的算一条，其余的在透光的采样点中均匀地挑。位置固定，不随时间抖动
+          const int have = q.block == 1 ? 1 : 0, rays = std::max(1, std::min(count, count < n * n && q.block <= 2 ? std::max(3, q.rays) : q.rays) - have);  // 轮廓上总要多取几条
+          if (have == 0) sum = Seen{};
+          for (int i = 0; i < rays; ++i) sum.Add(trace(x, y, mine[static_cast<size_t>((i * 2 + 1) * count / (rays * 2))]), 1.0f);
+          const float k = 1.0f / static_cast<float>(rays + have);
+          for (int i = 0; i < 3; ++i) sum.color.v[i] *= k, sum.through.v[i] *= k;
         }
-        if (near) for (int i = 0; i < 3; ++i) sum.color.v[i] /= all, sum.through.v[i] /= all;
-      } else if (cache.ready[at]) {
-        sum = cache.nodes[at], near = true;
-        const auto differs = [&](bool in, size_t to) { return in && cache.ready[to] && !sum.Near(cache.nodes[to]); };
-        if (tile->clear[at] < m.opacity * 0.999f || (q.rays > 1 && (differs(x > box.x0, at - 1) || differs(x + 1 < box.x1, at + 1) || differs(y > box.y0, at - w) || differs(y + 1 < box.y1, at + w)))) near = false;
-      }
-      if (!near) {
-        int count = 0;
-        for (int i = 0; i < n * n; ++i) if (sample(x, y, i) != nullptr) mine[static_cast<size_t>(count++)] = i;
-        if (count == 0) continue;
-        // 已经追过的算一条，其余的在透光的采样点中均匀地挑。位置固定，不随时间抖动
-        const int have = q.block == 1 ? 1 : 0, rays = std::max(1, std::min(count, count < n * n && q.block <= 2 ? std::max(3, q.rays) : q.rays) - have);  // 轮廓上总要多取几条
-        if (have == 0) sum = Seen{};
-        for (int i = 0; i < rays; ++i) sum.Add(trace(x, y, mine[static_cast<size_t>((i * 2 + 1) * count / (rays * 2))]), 1.0f);
-        const float k = 1.0f / static_cast<float>(rays + have);
-        for (int i = 0; i < 3; ++i) sum.color.v[i] *= k, sum.through.v[i] *= k;
-      }
-      Rgb light;
-      for (int i = 0; i < 3; ++i) light.v[i] = sum.color.v[i] * tint[i];
-      // 透到窗口背后的部分只能用一个不透明度表示：三种颜色里最少的那份透出去，其余的折成颜色
-      const float through = std::min({sum.through.v[0] * tint[0], sum.through.v[1] * tint[1], sum.through.v[2] * tint[2]});
-      for (int i = 0; i < 3; ++i) light.v[i] += std::max(0.0f, sum.through.v[i] * tint[i] - through) * kHaze;
-      if (blooms) AddBrightModel(x, y, LinearColor{light.v[0], light.v[1], light.v[2]}, m.bloom * cover);
-      if constexpr (std::is_same_v<P, float>) {
-        const float most = Encode(light.Most()), solid = std::max(1.0f - std::sqrt(Sat(through)), std::min(1.0f, most));
-        if (!(solid > 0.0f)) continue;
-        // 半透明处光不随透明度变淡：折成预乘之后正好是它的颜色
-        const auto fit = [&](float v) { return solid >= 1.0f ? v : Decode(Encode(v) / solid); };
-        const LinearColor c{fit(light.v[0]), fit(light.v[1]), fit(light.v[2])};
-        float* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * kSpan<P>];
-        const float keep = under ? 1.0f : 1.0f - cover, k = (under ? (1.0f - o[3]) * cover : cover) * solid;
-        o[0] = o[0] * keep + c.b * k, o[1] = o[1] * keep + c.g * k, o[2] = o[2] * keep + c.r * k;
-        o[3] = o[3] * keep + k, o[7] = o[7] * keep + k;
-        continue;
-      } else {
-        float lit[4], code[3];
-        ToneMap(F4::Load(std::array<float, 4>{light.v[2], light.v[1], light.v[0], 0.0f}.data())).Store(lit);
-        for (int i = 0; i < 3; ++i) code[i] = encode[static_cast<size_t>(std::min(1.0f, lit[i]) * 4096.0f + 0.5f)];
-        const float alpha = std::max({1.0f - std::sqrt(Sat(through)), code[0], code[1], code[2]});
-        uint8_t* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * 4];
-        const float room = under ? (1.0f - static_cast<float>(o[3]) / 255.0f) * cover : cover, keep = under ? 1.0f : 1.0f - cover;
-        const float bias = hard_ ? 0.5f : noise[(x + 12) & (kNoiseSide - 1)] * 0.4f + 0.5f;
-        o[3] = static_cast<uint8_t>(std::min(255.0f, static_cast<float>(o[3]) * keep + alpha * 255.0f * room + bias));
-        for (int i = 0; i < 3; ++i) o[i] = static_cast<uint8_t>(std::min(static_cast<float>(o[3]), static_cast<float>(o[i]) * keep + code[i] * 255.0f * room + bias));
+        Rgb light;
+        for (int i = 0; i < 3; ++i) light.v[i] = sum.color.v[i] * tint[i];
+        // 透到窗口背后的部分只能用一个不透明度表示：三种颜色里最少的那份透出去，其余的折成颜色
+        const float through = std::min({sum.through.v[0] * tint[0], sum.through.v[1] * tint[1], sum.through.v[2] * tint[2]});
+        for (int i = 0; i < 3; ++i) light.v[i] += std::max(0.0f, sum.through.v[i] * tint[i] - through) * kHaze;
+        if (blooms) AddBrightModel(x, y, LinearColor{light.v[0], light.v[1], light.v[2]}, m.bloom * cover);
+        if constexpr (std::is_same_v<P, float>) {
+          const float most = Encode(light.Most()), solid = std::max(1.0f - std::sqrt(Sat(through)), std::min(1.0f, most));
+          if (!(solid > 0.0f)) continue;
+          // 半透明处光不随透明度变淡：折成预乘之后正好是它的颜色
+          const auto fit = [&](float v) { return solid >= 1.0f ? v : Decode(Encode(v) / solid); };
+          const LinearColor c{fit(light.v[0]), fit(light.v[1]), fit(light.v[2])};
+          float* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * kSpan<P>];
+          const float keep = under ? 1.0f : 1.0f - cover, k = (under ? (1.0f - o[3]) * cover : cover) * solid;
+          o[0] = o[0] * keep + c.b * k, o[1] = o[1] * keep + c.g * k, o[2] = o[2] * keep + c.r * k;
+          o[3] = o[3] * keep + k, o[7] = o[7] * keep + k;
+          continue;
+        } else {
+          float lit[4], code[3];
+          ToneMap(F4::Load(std::array<float, 4>{light.v[2], light.v[1], light.v[0], 0.0f}.data())).Store(lit);
+          for (int i = 0; i < 3; ++i) code[i] = encode[static_cast<size_t>(std::min(1.0f, lit[i]) * 4096.0f + 0.5f)];
+          const float alpha = std::max({1.0f - std::sqrt(Sat(through)), code[0], code[1], code[2]});
+          uint8_t* o = &out[(static_cast<size_t>(y) * static_cast<size_t>(s.width) + static_cast<size_t>(x)) * 4];
+          const float room = under ? (1.0f - static_cast<float>(o[3]) / 255.0f) * cover : cover, keep = under ? 1.0f : 1.0f - cover;
+          const float bias = hard_ ? 0.5f : noise[(x + 12) & (kNoiseSide - 1)] * 0.4f + 0.5f;
+          o[3] = static_cast<uint8_t>(std::min(255.0f, static_cast<float>(o[3]) * keep + alpha * 255.0f * room + bias));
+          for (int i = 0; i < 3; ++i) o[i] = static_cast<uint8_t>(std::min(static_cast<float>(o[3]), static_cast<float>(o[i]) * keep + code[i] * 255.0f * room + bias));
+        }
       }
     }
-  }
+  });
 }
 
 template void SceneRenderer::DrawRefraction(const Scene&, int, std::vector<uint8_t>&);

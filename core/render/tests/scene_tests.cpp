@@ -834,6 +834,16 @@ void TestSceneCApi() {
   CHECK(suzu_render_scene_draw(canvas, list, scene, 2.0f, 0.5, limit, &image) == 1);
   CHECK(full_w == canvas_w || (image.clipped && image.pbgra_size <= limit * 4));
   CHECK(suzu_render_scene_draw(canvas, nullptr, scene, 2.0f, 0, 0, &image) == 0);
+  // 只重画左上一块：块里跟着时间走，块外不动
+  CHECK(suzu_render_scene_draw(canvas, list, scene, 2.0f, 0.5, 0, &image) == 1);
+  const std::vector<uint8_t> first(image.pbgra, image.pbgra + image.pbgra_size);
+  const SuzuRenderRectF corner{0, 0, 40, 30};
+  suzu_render_scene_canvas_set_threads(canvas, 2);
+  suzu_render_scene_canvas_set_view(canvas, &corner);
+  CHECK(suzu_render_scene_draw(canvas, list, scene, 2.0f, 0.9, 0, &image) == 1);
+  const size_t below = static_cast<size_t>(image.origin_y + 40) * image.width * 4;
+  CHECK(image.pbgra_size == first.size() && std::equal(first.begin() + static_cast<std::ptrdiff_t>(below), first.end(), image.pbgra + below));
+  suzu_render_scene_canvas_set_view(nullptr, &corner), suzu_render_scene_canvas_set_threads(nullptr, 2);
 
   CHECK(suzu_render_scene_text_lift(scene, 1, 2.0f) == 6.0f && suzu_render_scene_text_lift(scene, 0, 2.0f) == 0.0f);
   std::vector<SuzuRenderHitRegion> hits(suzu_render_list_hit_regions(list, nullptr, 0));

@@ -351,6 +351,22 @@ RectF SceneRingBounds(const SceneRing& r, bool turning) noexcept;
 // 投影与模型在形状之外需要的留边
 float SceneElementMargin(const SceneElement& e, const std::vector<SceneLight>& lights) noexcept;
 
+// 一块像素，不含 x1、y1
+struct PixelArea {
+  int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  bool Empty() const noexcept { return x1 <= x0 || y1 <= y0; }
+  PixelArea Meet(const PixelArea& o) const noexcept { return PixelArea{x0 > o.x0 ? x0 : o.x0, y0 > o.y0 ? y0 : o.y0, x1 < o.x1 ? x1 : o.x1, y1 < o.y1 ? y1 : o.y1}; }
+  bool operator==(const PixelArea& o) const noexcept { return x0 == o.x0 && y0 == o.y0 && x1 == o.x1 && y1 == o.y1; }
+  bool Holds(const PixelArea& o) const noexcept { return o.Empty() || (o.x0 >= x0 && o.y0 >= y0 && o.x1 <= x1 && o.y1 <= y1); }
+  void Add(const PixelArea& o) noexcept {
+    if (o.Empty()) return;
+    if (Empty()) *this = o;
+    x0 = o.x0 < x0 ? o.x0 : x0, y0 = o.y0 < y0 ? o.y0 : y0, x1 = o.x1 > x1 ? o.x1 : x1, y1 = o.y1 > y1 ? o.y1 : y1;
+  }
+};
+
+class Crew;
+
 // 长期持有，缓冲区反复使用。几何、材质不变时只重算灯光；只有不发光的前景模型在动时，
 // 只重画模型所在的一块。环、光斑和描边每帧叠加，不影响缓存。
 // 主题可能来自别人：模型占的像素太多时减少采样，光环太多太宽时收窄柔光，不让一帧无限变慢。
@@ -364,12 +380,17 @@ class SceneRenderer {
   bool LastFrameRebaked() const noexcept { return rebaked_; }
   // 屏幕现在最亮能到白色的几倍，1 为普通输出。只对 hdr 打开的场景有用
   void SetHeadroom(float v) noexcept { headroom_ = v > 1.0f ? v : 1.0f; }
+  // 分几个线程画，1 为只用调用它的那个。画出来的都一样；省时间不省电，放大编辑时才值得
+  void SetThreads(int n);
+  // 下一次只重画这一块（画布像素），其余留着上一帧的样子。传空的为整张重画。上一帧大小不同、像素化或像素装置时仍画整张
+  void SetView(int x0, int y0, int x1, int y1) noexcept { asked_ = PixelArea{x0, y0, x1, y1}; }
   // 上一次 Render 里光最亮到白色的几倍。没打开 hdr 时为 0
   float Peak() const noexcept { return peak_; }
   // 不为空时代替 out_pbgra（那时它是空的）：预乘 RGBA，半精度，sRGB 曲线，可以大于 1
   const std::vector<uint16_t>& Extended() const noexcept { return extended_; }
 
  private:
+  using Box = PixelArea;
   // 逐像素表面数据，按通道分开存放；行宽补齐到 4 的倍数，便于四路并行
   struct Surface {
     std::vector<float> r, g, b;            // 底色，预乘 alpha
@@ -406,17 +427,6 @@ class SceneRenderer {
     }
   };
 
-  struct Box {
-    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    bool Empty() const noexcept { return x1 <= x0 || y1 <= y0; }
-    bool operator==(const Box& o) const noexcept { return x0 == o.x0 && y0 == o.y0 && x1 == o.x1 && y1 == o.y1; }
-    bool Holds(const Box& o) const noexcept { return o.Empty() || (o.x0 >= x0 && o.y0 >= y0 && o.x1 <= x1 && o.y1 <= y1); }
-    void Add(const Box& o) noexcept {
-      if (o.Empty()) return;
-      if (Empty()) *this = o;
-      x0 = o.x0 < x0 ? o.x0 : x0, y0 = o.y0 < y0 ? o.y0 : y0, x1 = o.x1 > x1 ? o.x1 : x1, y1 = o.y1 > y1 ? o.y1 : y1;
-    }
-  };
   static Box Fit(const RectF& r, const Scene& s) noexcept;
   Box SolidBox(const Scene& s) const;
   // 模型画出来占哪些像素，左右对齐到 4 的倍数。grow 为放大几倍，pad 为再加几个像素
@@ -464,7 +474,7 @@ class SceneRenderer {
   template <class P>
   void DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, const Overlay& how, std::vector<P>& out);
   template <class P>
-  void DrawHalo(const SceneHalo& h, const Box& view, const Overlay& how, std::vector<P>& out);
+  void DrawHalo(const SceneHalo& h, const Box& view, const Box& area, const Overlay& how, std::vector<P>& out);
   template <class P, class C>
   static void Blend(const Overlay& how, size_t at, P* o, const C& c, float k, float bias) noexcept;
   template <class P>
@@ -475,7 +485,9 @@ class SceneRenderer {
   void Compose(const Scene& s, float glow, bool blooms, std::vector<P>& out);
   template <class P>
   void Cap(const Scene& s, std::vector<P>& out);  // 文字和盖在文字前面的
+  float Brightest(const Scene& s) const noexcept;  // 这一帧最亮能到白色的几倍，大于 1 时输出半精度
   void Develop(const Scene& s, std::vector<uint8_t>& out);  // 线性画布换成成图
+  bool Frame(const Scene& s, const std::vector<uint8_t>& out);
   void CastSoftShadows(const Scene& s);
   void CoverRow(const Scene& s, int y, std::vector<float>& row, bool clear = false) const;  // clear：连透光的部分一起算
   bool Settled(const Scene& s, bool exact) const noexcept;
@@ -508,11 +520,16 @@ class SceneRenderer {
   struct MeshTile;
   struct RefractCache;
   class RefractPainter;
-  static bool RasterMesh(const Scene& s, const SceneModel& m, int samples, MeshTile& tile, const MeshTracer* shell = nullptr);  // 有 shell 时跳过实心背面
+  static bool RasterMesh(const Scene& s, const SceneModel& m, int samples, MeshTile& tile, const MeshTracer* shell, Crew* crew);  // 有 shell 时跳过实心背面
   void PlanRefraction(const Scene& s);
   template <class P>
   void DrawRefraction(const Scene& s, int index, std::vector<P>& out);
 
+  std::shared_ptr<Crew> crew_;
+  int threads_ = 1;
+  Box asked_, view_, near_view_;  // 要画的一块；near_view_ 再加上会散到或折射到它里面的四周。左右都是 4 的倍数
+  int shown_w_ = 0, shown_h_ = 0;  // 上一帧的大小
+  std::vector<uint8_t> draft_;    // 只重画一块时先画在这里
   Scene baked_;
   std::vector<GlassShell> glass_;
   // 各步骤画在 8 位成图上，或者线性画布上（见 scene_linear.h）
@@ -536,12 +553,10 @@ class SceneRenderer {
   // 泛光用的缓冲，每帧反复使用
   struct BloomRoom {
     BlurRoom room;
-    std::vector<LinearColor> sum, half, wide, one;
-    std::vector<float> line, source;
-    std::vector<char> lit;
-    bool any = false;
+    std::vector<LinearColor> source, sum, half, wide, one;
   };
   BloomRoom bloom_;
+  std::vector<LinearColor> low_shadow_;  // 抹开之前的影子
   bool valid_ = false;
   bool rebaked_ = false;
   Box solid_;       // surface_ 的范围，左右边界是 4 的倍数

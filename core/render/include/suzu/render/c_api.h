@@ -382,6 +382,12 @@ void suzu_render_scene_canvas_hold_state(SuzuRenderSceneCanvas* canvas, int part
 int suzu_render_scene_canvas_set_text(SuzuRenderSceneCanvas* canvas, const uint8_t* dry, const uint8_t* wet,
                                       int32_t width, int32_t height, int32_t stride, int32_t margin);
 
+// 分几个线程画一帧，1（默认）为只用调用 draw 的那个。画出来的每个像素都一样；出图更快，但不省电，只在放大编辑这类大图上用
+void suzu_render_scene_canvas_set_threads(SuzuRenderSceneCanvas* canvas, int32_t threads);
+// 下一次 draw 只重画 view 里的一块，原点同排版画布、单位为像素，其余留着上一帧的样子；返回的图大小不变。
+// 只管一次，传空指针取消。图的大小变了、像素化或像素装置的主题会自动画整张
+void suzu_render_scene_canvas_set_view(SuzuRenderSceneCanvas* canvas, const SuzuRenderRectF* view);
+
 typedef struct SuzuRenderSceneImage {
   uint32_t struct_size;
   int32_t width;

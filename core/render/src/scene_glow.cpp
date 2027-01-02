@@ -115,7 +115,8 @@ void SceneRenderer::CastSoftShadows(const Scene& s) {
   for (const SceneRing& r : s.rings) if (r.shadow > 0.0f) lift = std::max(lift, r.lift);
   if (lift <= 0.0f) return;
   const int w = LowSize(s.width), h = LowSize(s.height);
-  std::vector<LinearColor> low(static_cast<size_t>(w) * h);
+  std::vector<LinearColor>& low = low_shadow_;
+  low.assign(static_cast<size_t>(w) * h, LinearColor{});
   const auto brightest = std::max_element(s.lights.begin(), s.lights.end(), [](const SceneLight& a, const SceneLight& b) {
     return a.color.g < b.color.g;
   });
@@ -163,7 +164,9 @@ void SceneRenderer::CastSoftShadows(const Scene& s) {
       put(r.x + lx * ct - ly * st, r.y + lx * st + ly * ct, r.lift, length * r.width * r.front * r.shadow);
     }
   }
-  soft_shadow_ = Blurred(low, w, h, lift * kSoftness / kLow);
+  const float sigma = lift * kSoftness / kLow;
+  soft_shadow_ = low;
+  Blur(soft_shadow_, w, h, sigma, bloom_.room, crew_.get());
 }
 
 bool FitMargins(int width, int height, size_t max_pixels, CanvasMargins& m) noexcept {
