@@ -42,7 +42,7 @@
 | `slots.*.surface` | 表面的花样，在底板上、文字下面，三种可以同时用。`lines` 扫描线：`spacing`（1–40）、`width`、`strength`（0–1）、`color`、`speed`（dp/秒，向下为正）；`noise` 噪点：`strength`、`size`（0.5–10）、`rate`（每秒换几次，0 为静止）；`sweep` 斜着扫过的一道光：`strength`、`width`（占底板宽度的比例）、`angle`、`color`、`period`（多少秒扫一次，0 为停在 `at`）、`at`（0–1）。需要 3.7.0 及以上版本 |
 | `slots.*.outline` | `width`、`opacity`、`colors`（1–4 个，沿渐变方向排列）、`stops`（每个颜色的位置，0–1，由小到大，个数与 `colors` 相同；省略时均匀排开，用到它时需要 3.4.0 及以上版本）、`angle`、`speed`（度/秒，颜色绕边缘流动）、`segments`、`align`（`inside` 默认、`center`、`outside`） |
 | `slots.*.outline.segments` | 分别指定四边和四角的描边，覆盖 `width`。`sides`（上、右、下、左的粗细）、`corners`（左上、右上、右下、左下的粗细）、`spans`（每条边占多长，0–1，默认 0.8，其余归两头的角）、`caps`（`flat` 或 `round`，断开处的形状）。需要 3.1.0 及以上版本，旧版会拒绝整个场景 |
-| `lights[]`（最多 4 盏） | `anchor`（见“部件的通用属性”，不能用 `item`）、`position`（`[u, v, 高度]`，u、v 为锚点矩形内的比例）、`size`、`color`、`intensity`、`motion`、`pulse` |
+| `lights[]`（最多 4 盏） | `anchor`（见“部件的通用属性”，不能用 `item`）、`position`（`[u, v, 高度]`，u、v 为锚点矩形内的比例）、`size`、`color`、`intensity`、`shadow`、`motion`、`pulse` |
 | `models[]`（最多 8 个） | `file`、`anchor`、`position`（`[u, v]`）、`offset`（`[x, y]`，再平移的固定距离，不随面板大小变）、`size`（直径）、`rotation`、`spin`（度/秒）、`layer`（`front` 或 `back`）、`z`、`motion`、`texture`（使用文件中的贴图，见“贴图”） |
 | `rings[]`（最多 8 个） | 椭圆环，上半圈在后，下半圈在前。`anchor`、`position`、`size`（均为锚点矩形的比例）、`tilt`、`width`、`color`（必填）、`opacity`（`[后, 前]`）、`count`（等分段数）、`start`、`arc`（每段的角度）、`trail`（渐隐拖尾）、`ticks`（大于 0 时改画此长度的刻度）、`glow`、`speed`、`z` |
 | `sprites[]`（最多 12 个） | 像素贴图，每格对应一个字符。`palette`（1–48 种颜色，键是一个字符）、`rows`（每行一个字符串，空格和 `.` 为透明）或 `frames`（1–64 帧，每帧写法同 `rows`，大小相同），最大 128×64 格；`fps`（帧率，0–30）、`unit`（像素格尺寸，0.25–20，默认 2）、`opacity`、`bloom`、`anchor`、`position`、`offset`、`z`（默认 5）、`motion`。需要 3.7.0 及以上版本 |
@@ -242,6 +242,26 @@
 不支持骨骼、动画和压缩扩展。骨骼和压缩扩展会报错，动画会被忽略。金属度（`metallicFactor`）只在主题写了 `environment` 时起作用，没写按 glTF 的规定算全金属。可在场景的 `models[]` 中用 `shadow` 指定投影强度。
 
 透光材质读取 `KHR_materials_transmission`、`KHR_materials_ior`、`KHR_materials_volume` 和 `KHR_materials_dispersion`，场景的 `models[]` 写了 `refract` 才会生效。在 Mac 版设置中导入带透光材质的模型时，会自动写上 `refract`。这些扩展带贴图时会报错。
+
+### 光线追踪的阴影
+
+灯写上 `shadow`（0–1，默认 0）后，模型会挡住它的光，影子落在其他模型、模型自己和候选框上。1 为全黑，只剩环境光和别的灯。需要 4.2.0 及以上版本。
+
+```json
+"lights": [
+  { "position": [0.1, -1.6, 120], "size": [10, 10], "color": "#dfe9ff", "shadow": 1 },
+  { "anchor": "selected", "position": [0.5, -0.7, 34], "size": [14, 6], "color": "#ff8a1a", "intensity": 3, "follow": 0.18, "shadow": 1 }
+]
+```
+
+- 影子的方向由灯的位置决定。灯跟着选中项移动时，影子随之转向。
+- `size` 越大，影子的边缘越软。灯的高度越低，影子拉得越长。
+- 灯的高度要超过挡光的模型，否则照不到模型的顶面，也不会有影子。
+- `z` 为负的模型在候选框后面，只会挡住同在后面的模型，不会让候选框变暗。
+- 透光的模型挡住一半的光。贴图带 `MASK` 或 `BLEND` 的部分不挡光。
+- 灯开启 `shadow` 后，模型自己的 `shadow`（近似投影）不再绘制，以免出现两道影子。
+
+灯和模型不动时，影子只算一次。换选时只重算移动的灯。持续转动的模型每一帧都要重算它的影子，面积宜小。**转动的模型不要自发光**：自发光会照亮四周，每一帧都要重画整个候选框，改用一盏灯代替。
 
 ### 贴图
 

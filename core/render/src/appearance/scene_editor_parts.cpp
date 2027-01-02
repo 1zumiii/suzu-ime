@@ -101,10 +101,23 @@ bool NeedsLightProps(const Value& root) {
     if (all == nullptr) continue;
     for (const Value& p : all->array) {
       if (StringOf(&p, "anchor", "panel") == "item") return true;
+      if (list[0] == 'l' && p.Find("shadow") != nullptr) return true;
       for (const std::string_view key : kShared) if (key != "anchor" && p.Find(key) != nullptr) return true;
     }
   }
   return false;
+}
+
+bool Traced(const Value& root) {
+  const auto any = [&](const char* list, const auto& test) {
+    const Value* all = root.Find(list);
+    return all != nullptr && std::any_of(all->array.begin(), all->array.end(), [&](const Value& p) {
+      const Value* hidden = p.Find("hidden");
+      return !(hidden != nullptr && hidden->boolean) && test(p);
+    });
+  };
+  return any("models", [](const Value& m) { return m.Find("refract") != nullptr; }) ||
+         any("lights", [](const Value& l) { const Value* v = l.Find("shadow"); return v != nullptr && v->number > 0.0; });
 }
 
 // 每个引用 .glb 的地方：模型，以及铺了贴图的材质

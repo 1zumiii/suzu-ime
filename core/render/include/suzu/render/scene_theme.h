@@ -51,6 +51,7 @@ struct SceneThemeLight {
   float z = 60.0f;           // dp
   float width = 0.0f, height = 0.0f;
   LinearColor color{1.0f, 1.0f, 1.0f};
+  float shadow = 0.0f;   // 光线追踪的阴影有多深，0 为没有
   SceneMotion motion{};  // 摆幅为锚点矩形的比例
   ScenePulse pulse{};
   ScenePartProps props{};

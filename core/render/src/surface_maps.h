@@ -127,6 +127,7 @@ struct ModelSheet {
     std::array<uint16_t, 3> base{};
     std::array<int16_t, 2> normal{};
     uint8_t rough = 0, metal = 0, mirror = 0, state = 0;
+    float high = 0.0f;  // 比模型中心高多少，像素
   };
   enum State : uint8_t { kHit = 1, kTop = 2, kSkipped = 4 };  // kSkipped：被底板挡住，没有取
   SceneModel from{};

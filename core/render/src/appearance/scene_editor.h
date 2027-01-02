@@ -75,6 +75,7 @@ void ListSurfaceFx(const Value* slot, Value& out);
 bool SetSurfaceFx(Value& slot, std::string_view name, bool on);
 bool NeedsPartProps(const Value& root);
 bool NeedsLightProps(const Value& root);
+bool Traced(const Value& root);  // 用到了光线追踪：有透光的模型，或者灯会投下追踪的阴影
 bool NeedsRefraction(const Value& root);
 // 模型和底板贴图引用的 .glb
 Value FilesOf(const Value& root);

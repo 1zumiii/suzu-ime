@@ -54,7 +54,7 @@ bool SceneAdjust::operator==(const SceneAdjust& o) const noexcept {
 void SceneTheme::Adjust(const SceneAdjust& a) {
   for (SceneThemeLight& l : lights) {
     const auto dim = [&](LinearColor& c) { c = LinearColor{c.r * a.light, c.g * a.light, c.b * a.light}; };
-    dim(l.color);
+    dim(l.color), l.shadow = std::min(1.0f, l.shadow * a.shadow);
     for (SceneAction& x : l.props.actions) dim(x.pose.glow);
     for (ScenePartState& x : l.props.states) dim(x.pose.glow);
   }

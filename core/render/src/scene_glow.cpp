@@ -111,7 +111,8 @@ void SceneRenderer::CoverRow(const Scene& s, int y, std::vector<float>& row, boo
 void SceneRenderer::CastSoftShadows(const Scene& s) {
   soft_shadow_.clear();
   float lift = 0.0f;
-  for (const SceneModel& m : s.models) if (m.shadow > 0.0f && m.z >= 0.0f) lift = std::max(lift, m.lift);
+  const bool traced = rays_ != nullptr;  // 模型的影子已经追踪过，不再叠一层近似的
+  for (const SceneModel& m : s.models) if (!traced && m.shadow > 0.0f && m.z >= 0.0f) lift = std::max(lift, m.lift);
   for (const SceneRing& r : s.rings) if (r.shadow > 0.0f) lift = std::max(lift, r.lift);
   if (lift <= 0.0f) return;
   const int w = LowSize(s.width), h = LowSize(s.height);
@@ -136,7 +137,7 @@ void SceneRenderer::CastSoftShadows(const Scene& s) {
       if (cx >= 0 && cx < w && cy >= 0 && cy < h) low[static_cast<size_t>(cy) * w + cx].r += part[i] * k;
     }
   };
-  for (size_t i = 0; i < s.models.size() && i < model_cover_.size(); ++i) {
+  for (size_t i = 0; !traced && i < s.models.size() && i < model_cover_.size(); ++i) {
     const SceneModel& m = s.models[i];
     const ModelCover& c = model_cover_[i];
     if (!(m.shadow > 0.0f) || m.z < 0.0f || (c.k.empty() && c.tile == nullptr)) continue;

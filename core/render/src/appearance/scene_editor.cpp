@@ -731,6 +731,7 @@ Value Scene::View() const {
                  {"transitions", TransitionsView(root_)}, {"pour", PourView(root_)},
                  {"slots", std::move(slots)}, {"parts", std::move(parts)}, {"layers", std::move(layers)}, {"files", FilesOf(root_)},
                  // 用到了旧版不认识的键
+                 {"traced", Bool(Traced(root_))},
                  {"needs", String(NeedsLightProps(root_) || NeedsRefraction(root_) ? kLightPropsSince : NeedsPartProps(root_) ? kPartPropsSince : NeedsSurroundings(root_) ? kSurroundingsSince : NeedsRecentScene(root_) ? kRecentSceneSince : (segmented || Deep() ? kStrokesSince : ""))}});
 }
 

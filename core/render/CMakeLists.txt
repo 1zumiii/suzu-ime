@@ -35,6 +35,7 @@ add_library(suzu_render_core STATIC
   src/scene_mesh_raster.cpp
   src/mesh_tracer.cpp
   src/mesh_pool.cpp
+  src/ray_shadow.cpp
   src/scene_refract.cpp
   src/scene_overlays.cpp
   src/scene_adjust.cpp
@@ -86,6 +87,7 @@ if(SUZU_RENDER_BUILD_TESTS)
     tests/scene_glow_tests.cpp
     tests/surroundings_tests.cpp
     tests/refraction_tests.cpp
+    tests/ray_shadow_tests.cpp
     tests/texture_tests.cpp
     tests/dynamic_range_tests.cpp
     tests/particle_tests.cpp

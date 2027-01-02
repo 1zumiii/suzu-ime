@@ -161,6 +161,7 @@ void SceneRenderer::RasterModel(const Scene& s, int index) {
         LinearColor base{}, glow{}, inner{};
         float nx = 0.0f, ny = 0.0f, rough = 0.0f, metal = 0.0f, k = 0.0f, through = 0.0f, polish = 0.0f;
         int hits = 0;
+        float high = -1e9f;  // 边上的像素可能跨着前后两层，算靠前的那层
         PixelSkins skins;  // 有贴图的采样点先按三角形归到一起，一处只取一次
         for (int sy = 0; sy < samples; ++sy) {
           for (int sx = 0; sx < samples; ++sx) {
@@ -171,6 +172,7 @@ void SceneRenderer::RasterModel(const Scene& s, int index) {
             const float lit = m.opacity * model.bright;
             if (mapped && mesh.parts[static_cast<size_t>(t.part)].maps != nullptr && (clear.empty() || !clear[static_cast<size_t>(t.part)])) {
               skins.Add(t.tri, t.part, static_cast<float>((x - x0) * samples + sx) + 0.5f, static_cast<float>((y - y0) * samples + sy) + 0.5f, t.nx, t.ny);
+              high = std::max(high, t.z);
               ++hits;
               continue;
             }
@@ -188,6 +190,7 @@ void SceneRenderer::RasterModel(const Scene& s, int index) {
             metal += m.metal * m.opacity;
             if (mapped) polish += m.metal * (1.0f - m.roughness) * m.opacity;
             k += m.opacity;
+            high = std::max(high, t.z);
             ++hits;
           }
         }
@@ -208,7 +211,7 @@ void SceneRenderer::RasterModel(const Scene& s, int index) {
         const float cover = k * model.opacity / static_cast<float>(samples * samples);
         covered.k[at] = cover;
         Cover(x, y, cover, LinearColor{base.r * inv * model.tint.r, base.g * inv * model.tint.g, base.b * inv * model.tint.b}, nx * inv, ny * inv,
-              Finish{rough * inv, metal * inv, std::max(kGlaze + kGemMirror * model.gem, polish * inv), model.lit}, top, hits * 2 > samples * samples);
+              Finish{rough * inv, metal * inv, std::max(kGlaze + kGemMirror * model.gem, polish * inv), model.lit}, top, hits * 2 > samples * samples, model.z * s.bloom_unit + high * model.radius);
         if (light != nullptr) AddScaled(light->At(x, y), glow, model.opacity / static_cast<float>(samples * samples));
       }
     }
@@ -268,7 +271,7 @@ void SceneRenderer::RasterMapped(const Scene& s, int index) {
         const float cover = Unpack16(c.cover);
         covered.k[at] = cover;
         Cover(x, y, cover, LinearColor{Unpack16(c.base[0], kBase), Unpack16(c.base[1], kBase), Unpack16(c.base[2], kBase)}, UnpackSigned(c.normal[0]), UnpackSigned(c.normal[1]),
-              Finish{Unpack8(c.rough), Unpack8(c.metal), Unpack8(c.mirror), model.lit}, top, (c.state & ModelSheet::kTop) != 0);
+              Finish{Unpack8(c.rough), Unpack8(c.metal), Unpack8(c.mirror), model.lit}, top, (c.state & ModelSheet::kTop) != 0, model.z * s.bloom_unit + c.high);
         if (light != nullptr) AddScaled(light->At(x, y), sheet.glow[at], 1.0f);
       }
     }
@@ -298,7 +301,7 @@ std::shared_ptr<ModelSheet> SceneRenderer::LayModel(const Scene& s, const SceneM
           continue;
         }
         LinearColor base{}, glow{};
-        float nx = 0.0f, ny = 0.0f, rough = 0.0f, metal = 0.0f, polish = 0.0f, k = 0.0f;
+        float nx = 0.0f, ny = 0.0f, rough = 0.0f, metal = 0.0f, polish = 0.0f, k = 0.0f, high = -1e9f;
         int hits = 0;
         const auto add = [&](const LinearColor& own, const LinearColor& shine, float ax, float ay, float r, float m, float weight) {
           AddScaled(base, model.gem > 0.0f ? Facet(own, model.gem, ax, ay) : own, weight * model.bright);
@@ -310,7 +313,7 @@ std::shared_ptr<ModelSheet> SceneRenderer::LayModel(const Scene& s, const SceneM
           const int sx = (x - x0) * samples + i % samples, sy = (y - y0) * samples + i / samples;
           const MeshTile::Sample& t = raster.at[static_cast<size_t>(sy) * static_cast<size_t>(tw) + static_cast<size_t>(sx)];
           if (t.part < 0) continue;
-          ++hits;
+          ++hits, high = std::max(high, t.z);
           const Mesh::Part& part = mesh.parts[static_cast<size_t>(t.part)];
           const SurfaceMaterial& m = part.material;
           if (part.maps != nullptr) skins.Add(t.tri, t.part, static_cast<float>(sx) + 0.5f, static_cast<float>(sy) + 0.5f, t.nx, t.ny);
@@ -322,7 +325,7 @@ std::shared_ptr<ModelSheet> SceneRenderer::LayModel(const Scene& s, const SceneM
         }
         if (k <= 0.0f) continue;
         const float inv = 1.0f / k;
-        cell.cover = Pack16(k * share);
+        cell.cover = Pack16(k * share), cell.high = high * model.radius;
         cell.base = {Pack16(base.r * inv * model.tint.r, most), Pack16(base.g * inv * model.tint.g, most), Pack16(base.b * inv * model.tint.b, most)};
         cell.normal = {PackSigned(nx * inv), PackSigned(ny * inv)};
         cell.rough = Pack8(rough * inv), cell.metal = Pack8(metal * inv), cell.mirror = Pack8(std::max(kGlaze + kGemMirror * model.gem, polish * inv));

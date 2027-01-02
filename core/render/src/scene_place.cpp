@@ -177,7 +177,7 @@ void PartPlacer::Lights(const SceneTheme& theme, Scene& out, std::vector<SceneLi
       // 熄灭了也留着：一盏灯都没有时，画面会改按天光算
       const auto shine = [&](float c, float tint, float glow) { return std::max(0.0f, c * tint * k + glow) * p.opacity; };
       o.color = LinearColor{shine(l.color.r, p.tint.r, p.glow.r), shine(l.color.g, p.tint.g, p.glow.g), shine(l.color.b, p.tint.b, p.glow.b)};
-      o.selected = l.anchor == SceneAnchor::kSelected;
+      o.selected = l.anchor == SceneAnchor::kSelected, o.shadow = l.shadow;
       out.lights.push_back(o);
       const float most = l.props.Grow();
       o.half_w = w * most, o.half_h = h * most;

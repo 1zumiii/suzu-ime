@@ -166,6 +166,7 @@ public sealed partial class AppearanceViewModel
             all.Add(Always("Z 轴高度", 5, 500, 5, "px", () => PartHeight, v => PartHeight = v));
             all.Add(OnAxis("光源尺寸", "宽", AxisTone.X, Always("光源宽度", 0, 400, 10, "px", () => PartLightWidth, v => PartLightWidth = v)));
             all.Add(OnAxis("光源尺寸", "高", AxisTone.Y, Always("光源高度", 0, 400, 10, "px", () => PartLightHeight, v => PartLightHeight = v)));
+            all.Add(Always("光追阴影", 0, 100, 5, "%", () => PartShadow, v => PartShadow = v));
         }
         if (model)
         {
@@ -290,11 +291,11 @@ public sealed partial class AppearanceViewModel
     private void SetPartRatio(string key, double value) =>
         SetPart(double.IsNaN(value) || value == PartRatio(key), (s, p) => SetOrRemove(s, p, key, Math.Round(value / 100, 4)));
 
-    /// <summary>投在候选框上的柔和阴影。</summary>
+    /// <summary>投在候选框上的柔和阴影；灯光为光线追踪的阴影有多深。</summary>
     public double PartShadow
     {
-        get => IsSolidPart ? PartRatio("shadow") : 0;
-        set { if (IsSolidPart) SetPartRatio("shadow", value); }
+        get => IsSolidPart || PartKind == ScenePartKind.Light ? PartRatio("shadow") : 0;
+        set { if (IsSolidPart || PartKind == ScenePartKind.Light) SetPartRatio("shadow", value); }
     }
 
     public double PartBloom

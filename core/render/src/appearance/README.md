@@ -38,7 +38,7 @@
 | `scene.blank` | `name`、`style`（`flat`） | 一份看上去和普通样式一样的场景 |
 | `scene.identity` | `id` | `kind`、`base`、`draft`、`own_prefix` |
 
-`view.needs` 是能完整显示它的最低版本，空串表示不限。
+`view.needs` 是能完整显示它的最低版本，空串表示不限。`view.traced` 表示用到了光线追踪（透光的模型，或灯的追踪阴影），画廊据此显示角标。
 
 `view.layers` 从前到后列出除灯光以外的部件，`[0, 0]` 是候选框。`view.parts` 里这些部件带 `z`、`frontmost`、`backmost`。
 

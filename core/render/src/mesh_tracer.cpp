@@ -98,7 +98,7 @@ bool Pairs(std::vector<std::pair<float, int>>& hits, bool& from_front) {
 
 }  // namespace
 
-std::shared_ptr<const MeshTracer> MeshTracer::Build(const Mesh& mesh) {
+std::shared_ptr<const MeshTracer> MeshTracer::Build(const Mesh& mesh, bool shells) {
   auto out = std::make_shared<MeshTracer>();
   const size_t n = mesh.indices.size() / 3;
   out->face_.assign(n, 0);
@@ -107,7 +107,7 @@ std::shared_ptr<const MeshTracer> MeshTracer::Build(const Mesh& mesh) {
     const size_t from = mesh.parts[p].first_index / 3, to = std::min(n, from + mesh.parts[p].index_count / 3);
     for (size_t t = from; t < to; ++t) out->part_[t] = static_cast<uint16_t>(p);
   }
-  out->Inspect(mesh);
+  if (shells) out->Inspect(mesh);
 
   std::vector<Item> items;
   for (size_t t = 0; t < n; ++t) {
@@ -281,6 +281,49 @@ bool MeshTracer::Closest(const Vec3& o, const Vec3& d, int skip, Hit& out) const
     }
   }
   return out.tri >= 0;
+}
+
+float MeshTracer::Pass(const Vec3& o, const Vec3& d, const std::vector<float>& pass, int32_t& last) const noexcept {
+  const auto inverse = [](float v) { return std::fabs(v) > 1e-12f ? 1.0f / v : v < 0.0f ? -1e12f : 1e12f; };
+  const F4 ix = inverse(d.x), iy = inverse(d.y), iz = inverse(d.z), ox = o.x, oy = o.y, oz = o.z, dx = d.x, dy = d.y, dz = d.z;
+  int32_t stack[kStack];
+  int top = 0;
+  float left = 1.0f;
+  if (nodes_.empty()) return left;
+  stack[top++] = 0;
+  if (last >= 0 && static_cast<size_t>(last) < leaves_.size()) stack[top++] = ~last;
+  while (top > 0) {
+    const int32_t at = stack[--top];
+    if (at >= 0) {
+      const Node& n = nodes_[static_cast<size_t>(at)];
+      const F4 x0 = (F4::Load(n.lo[0].data()) - ox) * ix, x1 = (F4::Load(n.hi[0].data()) - ox) * ix;
+      const F4 y0 = (F4::Load(n.lo[1].data()) - oy) * iy, y1 = (F4::Load(n.hi[1].data()) - oy) * iy;
+      const F4 z0 = (F4::Load(n.lo[2].data()) - oz) * iz, z1 = (F4::Load(n.hi[2].data()) - oz) * iz;
+      const F4 in = Max(Max(Min(x0, x1), Min(y0, y1)), Max(Min(z0, z1), 0.0f));
+      const F4 past = Min(Min(Max(x0, x1), Max(y0, y1)), Min(Max(z0, z1), 1.0f));
+      float miss[4];
+      SelectGt(in, past, 1.0f, 0.0f).Store(miss);
+      for (size_t i = 0; i < 4; ++i) if (miss[i] == 0.0f && n.child[i] != kNone && top < kStack) stack[top++] = n.child[i];
+      continue;
+    }
+    const Leaf& l = leaves_[static_cast<size_t>(~at)];
+    const F4 e1x = F4::Load(l.e1[0].data()), e1y = F4::Load(l.e1[1].data()), e1z = F4::Load(l.e1[2].data());
+    const F4 e2x = F4::Load(l.e2[0].data()), e2y = F4::Load(l.e2[1].data()), e2z = F4::Load(l.e2[2].data());
+    const F4 px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+    const F4 det = e1x * px + e1y * py + e1z * pz;
+    const F4 inv = F4(1.0f) / SelectGt(Abs(det), 1e-14f, det, kFar);
+    const F4 sx = ox - F4::Load(l.a[0].data()), sy = oy - F4::Load(l.a[1].data()), sz = oz - F4::Load(l.a[2].data());
+    const F4 u = (sx * px + sy * py + sz * pz) * inv;
+    const F4 qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
+    const F4 v = (dx * qx + dy * qy + dz * qz) * inv, t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+    const F4 hit = Min(Min(Min(u, v), F4(1.0f) - u - v) + 1e-6f, Min(t - 1e-5f, F4(1.0f) - t));
+    if (!AnyGt(hit, 0.0f)) continue;
+    float hits[4];
+    hit.Store(hits);
+    for (size_t i = 0; i < 4; ++i) if (hits[i] > 0.0f && l.tri[i] >= 0) left = std::min(left, pass[part_[static_cast<size_t>(l.tri[i])]]);
+    if (left <= 0.0f) return last = ~at, 0.0f;
+  }
+  return left;
 }
 
 // 查清每个面是不是围成了实心、正面朝哪边。先按共用的边把面连成片，朝向理顺；

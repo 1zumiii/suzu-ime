@@ -41,6 +41,8 @@ struct TexCoord {
 struct SurfaceMaps;  // 一种材质的贴图，见 src/surface_maps.h
 struct SheetRoom;
 struct ModelSheet;
+struct ShadowGround;
+class RayShadows;    // 光线追踪的阴影，见 src/ray_shadow.h
 
 LinearColor ToLinear(Rgba c) noexcept;
 
@@ -287,6 +289,7 @@ struct SceneLight {
   float half_w = 0.0f, half_h = 0.0f;  // 都为 0 时是点光源
   LinearColor color{};                 // 已乘强度；1 表示正下方白色表面恰好为 1
   bool selected = false;               // 跟着选中的候选
+  float shadow = 0.0f;                 // 模型挡住它时暗多少，0 为不追踪
 };
 
 // 模型、流星带着走的小灯：照亮附近的形状，流星的还照亮模型，不产生投影
@@ -414,13 +417,15 @@ class SceneRenderer {
     std::vector<float> flat;               // 不受光的比例，预乘 alpha
     std::vector<float> metal, mirror;      // 金属的比例、正对着时的反射率，预乘 alpha。场景没有环境时为空
     std::vector<int32_t> top;              // 最上层形状的下标，模型为 elements.size()
-    void Reset(size_t count, bool reflects);
+    std::vector<float> deep;              // 离候选框表面多高，像素。没有灯要追踪阴影时为空
+    void Reset(size_t count, bool reflects, bool raised = false);
     void Clear(size_t from, size_t to);
     // 模型盖上来之前要留底的通道
     template <class Fn>
     void EachChannel(Fn&& fn) {
       for (std::vector<float>* v : {&r, &g, &b, &nx, &ny, &rough, &alpha, &flat}) fn(*v);
       if (!metal.empty()) fn(metal), fn(mirror);
+      if (!deep.empty()) fn(deep);
     }
   };
   // 一个像素上的材质，写进 Surface 之前
@@ -462,7 +467,7 @@ class SceneRenderer {
     return std::any_of(all.begin(), all.end(), [=](const Box& b) { return x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1; });
   }
   void Cover(int x, int y, float k, const LinearColor& base, float nx, float ny, const Finish& finish,
-             int top, bool on_top) noexcept;
+             int top, bool on_top, float deep = 0.0f) noexcept;
   Emitter& AddEmitter(float height, int x0, int y0, int x1, int y1);
   void Spread(const Scene& s);
   void Resolve(const Scene& s, Box area);
@@ -630,6 +635,9 @@ class SceneRenderer {
   std::vector<float> coverage_;
   std::vector<std::pair<int, int>> spans_;  // 光环在每一行碰到的列
   int samples_ = 3;                         // 网格每轴超采样数
+  std::shared_ptr<RayShadows> rays_;       // 没有灯要追踪阴影时为空
+  PixelArea TraceShadows(const Scene& s);
+  ShadowGround Shaded(const Scene& s) const noexcept;
   std::shared_ptr<SheetRoom> sheets_;      // 铺好的贴图，没动过就接着用，没有贴图时为空
   PixelPainter pixel_;
   PixelInk ink_;

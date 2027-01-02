@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "ray_shadow.h"
 #include "scene_crew.h"
 #include "scene_environment.h"
 #include "scene_glow.h"
@@ -64,13 +65,14 @@ RectF SceneRingBounds(const SceneRing& r, bool turning) noexcept {
   return RectF{box.left - pad, box.top - pad, box.right + pad, box.bottom + pad};
 }
 
-void SceneRenderer::Surface::Reset(size_t count, bool reflects) {
+void SceneRenderer::Surface::Reset(size_t count, bool reflects, bool raised) {
   for (std::vector<float>* v : {&r, &g, &b, &nx, &ny, &rough, &alpha, &flat}) v->assign(count, 0.0f);
   nz.resize(count);
   inv_alpha.resize(count);
   top.assign(count, -1);
   metal.assign(reflects ? count : 0, 0.0f);
   mirror.assign(reflects ? count : 0, 0.0f);
+  deep.assign(raised ? count : 0, 0.0f);
 }
 
 void SceneRenderer::Surface::Clear(size_t from, size_t to) {
@@ -88,7 +90,7 @@ SceneRenderer::Emitter& SceneRenderer::AddEmitter(float height, int x0, int y0, 
 }
 
 void SceneRenderer::Cover(int x, int y, float k, const LinearColor& base, float nx, float ny,
-                          const Finish& finish, int top, bool on_top) noexcept {
+                          const Finish& finish, int top, bool on_top, float deep) noexcept {
   Surface& s = surface_;
   const size_t p = SurfaceAt(x, y);
   const float keep = 1.0f - k;
@@ -105,6 +107,7 @@ void SceneRenderer::Cover(int x, int y, float k, const LinearColor& base, float 
     s.mirror[p] = s.mirror[p] * keep + finish.mirror * k;
   }
   if (on_top) s.top[p] = top;
+  if (on_top && !s.deep.empty()) s.deep[p] = deep;
   for (Emitter& e : emitters_) {
     if (!e.Contains(x, y)) continue;
     LinearColor& c = e.At(x, y);
@@ -155,6 +158,7 @@ void SceneRenderer::RasterElement(const Scene& s, int index, Box area) {
     std::fill(surface_.rough.data() + (row + fx0), surface_.rough.data() + (row + fx1), m.roughness);
     std::fill(surface_.alpha.data() + (row + fx0), surface_.alpha.data() + (row + fx1), 1.0f);
     std::fill(surface_.top.data() + (row + fx0), surface_.top.data() + (row + fx1), index);
+    if (!surface_.deep.empty()) std::fill(surface_.deep.data() + (row + fx0), surface_.deep.data() + (row + fx1), 0.0f);
     std::fill(surface_.flat.data() + (row + fx0), surface_.flat.data() + (row + fx1), m.lit ? 0.0f : 1.0f);
     if (reflects) {
       std::fill(surface_.metal.data() + (row + fx0), surface_.metal.data() + (row + fx1), finish.metal);
@@ -343,7 +347,7 @@ SceneRenderer::Box SceneRenderer::SolidBox(const Scene& s) const {
 void SceneRenderer::Bake(const Scene& s) {
   solid_ = SolidBox(s);
   stride_ = solid_.x1 - solid_.x0;
-  surface_.Reset(static_cast<size_t>(stride_) * static_cast<size_t>(solid_.y1 - solid_.y0), s.environment.intensity > 0.0f);
+  surface_.Reset(static_cast<size_t>(stride_) * static_cast<size_t>(solid_.y1 - solid_.y0), s.environment.intensity > 0.0f, RayShadows::Wanted(s));
   Lay(s, solid_);
 }
 
@@ -620,6 +624,17 @@ void SceneRenderer::SetThreads(int n) {
   threads_ = n;
 }
 
+// 灯被模型挡住多少，变了的范围要重新打光
+SceneRenderer::Box SceneRenderer::TraceShadows(const Scene& s) {
+  if (!RayShadows::Wanted(s)) return rays_ = nullptr, Box{};
+  const bool first = rays_ == nullptr;
+  if (first) rays_ = std::make_shared<RayShadows>();
+  return rays_->Trace(s, Shaded(s), first ? Box{0, 0, s.width, s.height} : changed_, crew_.get());
+}
+ShadowGround SceneRenderer::Shaded(const Scene& s) const noexcept {
+  return ShadowGround{solid_, stride_, static_cast<int>(s.elements.size()), surface_.top.data(), surface_.alpha.data(), surface_.nx.data(), surface_.ny.data(), surface_.deep.data()};
+}
+
 // 定下这一帧画哪一块，返回是不是只画一部分
 bool SceneRenderer::Frame(const Scene& s, const std::vector<uint8_t>& out) {
   const Box whole{0, 0, (s.width + 3) / 4 * 4, s.height}, asked = asked_;
@@ -661,7 +676,7 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
   const bool same = valid_ && order == order_ && s.width == baked_.width && s.height == baked_.height &&
                     s.glare == baked_.glare && s.contact == baked_.contact && s.bloom_unit == baked_.bloom_unit &&
                     (Same(s.environment, baked_.environment) || std::max(s.environment.intensity, baked_.environment.intensity) <= 0.0f) && Same(s.ambient, baked_.ambient) &&
-                    s.elements.size() == baked_.elements.size() && s.models.size() == baked_.models.size();
+                    RayShadows::Wanted(s) == !surface_.deep.empty() && s.elements.size() == baked_.elements.size() && s.models.size() == baked_.models.size();
   order_ = std::move(order);
   const bool still = same && Same(s.elements, baked_.elements) && (!(s.contact > 0.0f) || SameHeights(s.elements, baked_.elements));
   changed_ = Box{};
@@ -677,8 +692,10 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
 
   // 只有环境光时亮度不会超过底色，不需要压缩亮部，颜色与指定的完全相同
   const bool exact = s.lights.empty() && emitters_.empty() && s.glows.empty() && !(s.environment.intensity > 0.0f) && std::max({s.ambient.r, s.ambient.g, s.ambient.b}) <= 1.0f;
+  Box darker = TraceShadows(s);
+  darker.Add(changed_);
   if (const Box whole{0, 0, (s.width + 3) / 4 * 4, s.height}; !Settled(s, exact)) Settle(s, whole, exact);
-  else if (!changed_.Empty()) Settle(s, changed_, exact);
+  else if (!darker.Empty()) Settle(s, darker, exact);
 
   const bool part = Frame(s, out);
   peak_ = 0.0f;

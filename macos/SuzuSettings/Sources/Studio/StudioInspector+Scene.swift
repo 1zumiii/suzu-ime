@@ -139,6 +139,7 @@ extension AppearanceForm {
                 partAxis("宽", .x, .lightWidth, 0...400, step: 10, unit: "pt"),
                 partAxis("高", .y, .lightHeight, 0...400, step: 10, unit: "pt"),
             ])
+            partRow(String(localized: "光追阴影"), .shadow, 0...100, step: 5, unit: "%")
         case .model:
             VectorRow(title: String(localized: "旋转"), axes: [
                 partAxis("X", .x, .tilt, -90...90, step: 1, unit: "°"),

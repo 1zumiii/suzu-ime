@@ -499,10 +499,10 @@ class ThemeReader {
       const std::string at = "lights[" + std::to_string(i) + "]";
       SceneThemeLight l{};
       bool hidden = false;
-      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "size", "color", "intensity", "motion", "pulse", "when", "selected", "ease", "follow", "on", "states", "next"}) || !Label(v, at, hidden) || !Anchor(v, at, l.anchor) ||
+      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "size", "color", "intensity", "shadow", "motion", "pulse", "when", "selected", "ease", "follow", "on", "states", "next"}) || !Label(v, at, hidden) || !Anchor(v, at, l.anchor) ||
           !LoadPartProps(v, at, l.props, error_) || !LoadPartStates(v, at, 0, l.props, error_) ||
           !Nums<3>(v, at, "position", {{{-4, 5}, {-4, 5}, {1, 1000}}}, {&l.u, &l.v, &l.z}, true) ||
-          !Nums<2>(v, at, "size", {{{0, 2000}, {0, 2000}}}, {&l.width, &l.height}) || !Light(v, at, l.color) ||
+          !Nums<2>(v, at, "size", {{{0, 2000}, {0, 2000}}}, {&l.width, &l.height}) || !Light(v, at, l.color) || !Num(v, at, "shadow", 0, 1, l.shadow) ||
           !Motion(v, at, 4, l.motion) || !Pulse(v, at, l.pulse)) {
         return false;
       }

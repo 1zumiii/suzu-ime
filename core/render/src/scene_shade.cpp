@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "ray_shadow.h"
 #include "scene_crew.h"
 #include "scene_glow.h"
 #include "scene_internal.h"
@@ -14,7 +15,7 @@ namespace suzu::render {
 namespace {
 
 bool Same(const SceneLight& a, const SceneLight& b) noexcept {
-  return a.position.x == b.position.x && a.position.y == b.position.y && a.position.z == b.position.z && a.half_w == b.half_w && a.half_h == b.half_h && render::Same(a.color, b.color);
+  return a.position.x == b.position.x && a.position.y == b.position.y && a.position.z == b.position.z && a.half_w == b.half_w && a.half_h == b.half_h && a.shadow == b.shadow && render::Same(a.color, b.color);
 }
 bool Casts(const SceneElement& e) noexcept { return e.elevation > 0.0f && !e.shadow.on; }
 
@@ -193,6 +194,7 @@ void SceneRenderer::Settle(const Scene& s, Box area, bool exact) {
         for (int x = drop.x0; x < drop.x1; ++x) drop_row[x - all.x0] += cast[static_cast<size_t>(x)] * share;
       }
       if (!has_solid) continue;
+      if (rays_ != nullptr) for (size_t j = 0; j < n_li; ++j) rays_->Row(j, y, solid.x0, solid.x1, &lit[j * wide]);
 
       const float* noise = NoiseRow(y + 5);
       beams.clear();

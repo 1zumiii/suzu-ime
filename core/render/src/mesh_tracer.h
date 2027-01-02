@@ -24,12 +24,16 @@ class MeshTracer {
     float t = 0.0f, u = 0.0f, v = 0.0f;  // u、v 为第二、三个顶点的权重
     int tri = -1;
   };
-  static std::shared_ptr<const MeshTracer> Build(const Mesh& mesh);
+  // shells 为假时不查哪些面围成实心，只用来挡光时够了
+  static std::shared_ptr<const MeshTracer> Build(const Mesh& mesh, bool shells = true);
   // 三角形没变，只是顶点挪了位置
   std::shared_ptr<const MeshTracer> Moved(const Mesh& mesh) const;
 
   // 从 o 沿 d 往前最近的面，不算 skip。d 不必是单位长，t 按它的长度算
   bool Closest(const Vec3& o, const Vec3& d, int skip, Hit& out) const noexcept;
+  // 从 o 走到 o + d 的一路上还剩多少光。pass 为模型每部分透过的比例，碰到全挡住的就停。
+  // last 记着上次挡住的是哪一片，先试它，相邻的光线多半也被它挡住
+  float Pass(const Vec3& o, const Vec3& d, const std::vector<float>& pass, int32_t& last) const noexcept;
   size_t Count() const noexcept { return face_.size(); }
   bool Solid(int tri) const noexcept { return (face_[static_cast<size_t>(tri)] & 1) != 0; }      // 与别的面围成实心
   bool Flipped(int tri) const noexcept { return (face_[static_cast<size_t>(tri)] & 2) != 0; }    // 顶点顺序算出的法线朝里
