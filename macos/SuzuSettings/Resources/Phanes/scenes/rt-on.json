@@ -1,0 +1,563 @@
+{
+ "version": 1,
+ "name": "天界仪轨 满血版",
+ "template": "card_grid",
+ "materials": {
+  "rail": {
+   "base": "#1B2145",
+   "opacity": 0.9,
+   "roughness": 0.3,
+   "thickness": 3,
+   "reflect": 0.3
+  },
+  "card": {
+   "base": "#232B57",
+   "roughness": 0.28,
+   "thickness": 4,
+   "reflect": 0.3,
+   "gradient": {
+    "base": "#141A36",
+    "angle": 25
+   }
+  },
+  "lit_card": {
+   "base": "#3A2F86",
+   "roughness": 0.3,
+   "thickness": 6,
+   "metal": 1,
+   "reflect": 0.35,
+   "emission": {
+    "color": "#C9904A",
+    "intensity": 0.03
+   },
+   "gradient": {
+    "base": "#7A4B3C",
+    "angle": 20
+   }
+  }
+ },
+ "slots": {
+  "header": {
+   "material": "rail",
+   "shape": "chamfer",
+   "outline": {
+    "width": 0.9,
+    "opacity": 0.45,
+    "colors": [
+     "#FBE3A7",
+     "#8A744A"
+    ],
+    "angle": 90
+   }
+  },
+  "item": {
+   "material": "card",
+   "shape": "chamfer",
+   "elevation": 2,
+   "outline": {
+    "width": 0.9,
+    "opacity": 0.38,
+    "colors": [
+     "#F4F7FF",
+     "#8F9AC4"
+    ],
+    "angle": 90
+   },
+   "glass": {
+    "thickness": 5,
+    "bend": 0.3,
+    "dispersion": 0.5,
+    "shine": 0.7,
+    "soft": 0.12
+   }
+  },
+  "selected": {
+   "material": "lit_card",
+   "shape": "chamfer",
+   "elevation": 5,
+   "lift": 3.5,
+   "outline": {
+    "width": 1.5,
+    "opacity": 1,
+    "colors": [
+     "#FCE3AE",
+     "#E3B96C",
+     "#84602F",
+     "#C2954F"
+    ],
+    "angle": 90,
+    "bloom": 1,
+    "speed": 36
+   },
+   "glass": {
+    "thickness": 5,
+    "bend": 0.3,
+    "dispersion": 0.5,
+    "shine": 0.8,
+    "soft": 0.1,
+    "tint": 0.05,
+    "color": "#FFD58A"
+   },
+   "surface": {
+    "sweep": {
+     "strength": 0.22,
+     "width": 0.16,
+     "angle": 24,
+     "color": "#FFE9BE",
+     "period": 5
+    }
+   }
+  }
+ },
+ "halos": [
+  {
+   "name": "深蓝光晕",
+   "position": [
+    0.5,
+    0.52
+   ],
+   "size": [
+    1.16,
+    1.44
+   ],
+   "color": "#0D1229",
+   "opacity": 0.8
+  },
+  {
+   "name": "紫色光晕",
+   "position": [
+    0.5,
+    0.4
+   ],
+   "size": [
+    0.72,
+    0.9
+   ],
+   "color": "#9D8ED1",
+   "opacity": 0.16
+  },
+  {
+   "name": "晶体背光",
+   "position": [
+    0.5,
+    0
+   ],
+   "offset": [
+    0,
+    -7
+   ],
+   "diameter": 22,
+   "color": "#9A82FF",
+   "opacity": 0.9,
+   "z": -8
+  }
+ ],
+ "rings": [
+  {
+   "name": "紫色外环",
+   "position": [
+    0.5,
+    0.52
+   ],
+   "size": [
+    1.2,
+    1.37
+   ],
+   "tilt": 2.3,
+   "width": 1,
+   "color": "#9D8ED1",
+   "opacity": [
+    0.5,
+    0.42
+   ],
+   "depth": 0.5,
+   "shadow": 0.5
+  },
+  {
+   "name": "金色轨道",
+   "position": [
+    0.5,
+    0.52
+   ],
+   "size": [
+    1.12,
+    1.16
+   ],
+   "tilt": -8,
+   "width": 1.35,
+   "color": "#E5C687",
+   "opacity": [
+    0.55,
+    0.48
+   ],
+   "depth": 0.5,
+   "shadow": 0.9
+  },
+  {
+   "name": "细刻度",
+   "position": [
+    0.5,
+    0.52
+   ],
+   "size": [
+    1.12,
+    1.16
+   ],
+   "tilt": -8,
+   "width": 0.85,
+   "color": "#E5C687",
+   "opacity": [
+    0.28,
+    0.4
+   ],
+   "depth": 0.5,
+   "count": 36,
+   "ticks": 4,
+   "speed": 10
+  },
+  {
+   "name": "粗刻度",
+   "position": [
+    0.5,
+    0.52
+   ],
+   "size": [
+    1.12,
+    1.16
+   ],
+   "tilt": -8,
+   "width": 1.25,
+   "color": "#FBE3A7",
+   "opacity": [
+    0.48,
+    0.68
+   ],
+   "depth": 0.5,
+   "count": 6,
+   "ticks": 9,
+   "speed": 10
+  },
+  {
+   "name": "金色流星",
+   "position": [
+    0.5,
+    0.52
+   ],
+   "size": [
+    1.12,
+    1.16
+   ],
+   "tilt": -8,
+   "width": 4.4,
+   "color": "#FBE3A7",
+   "opacity": [
+    0.95,
+    0.8
+   ],
+   "depth": 0.5,
+   "start": -90,
+   "arc": 34,
+   "trail": true,
+   "glow": 2.5,
+   "bloom": 1.2,
+   "speed": 60,
+   "light": {
+    "color": "#F2CE86",
+    "intensity": 1.6,
+    "height": 12
+   }
+  },
+  {
+   "name": "紫色流星",
+   "position": [
+    0.5,
+    0.52
+   ],
+   "size": [
+    1.12,
+    1.16
+   ],
+   "tilt": -8,
+   "width": 4.4,
+   "color": "#9D8ED1",
+   "opacity": [
+    0.95,
+    0.8
+   ],
+   "depth": 0.5,
+   "start": -90,
+   "arc": 34,
+   "trail": true,
+   "glow": 2.5,
+   "bloom": 1.2,
+   "speed": -60,
+   "light": {
+    "color": "#8F6BF2",
+    "intensity": 1.8,
+    "height": 10
+   }
+  }
+ ],
+ "models": [
+  {
+   "name": "轨道后半圈",
+   "file": "orrery_orbit_back.glb",
+   "z": 3,
+   "size": 54,
+   "rotation": [
+    72,
+    0,
+    -12
+   ],
+   "position": [
+    0.5,
+    0
+   ],
+   "offset": [
+    0,
+    -7
+   ]
+  },
+  {
+   "name": "棱镜",
+   "file": "orrery_prism.glb",
+   "size": 36,
+   "rotation": [
+    14,
+    0,
+    0
+   ],
+   "spin": [
+    0,
+    42,
+    0
+   ],
+   "react": 90,
+   "motion": {
+    "amplitude": [
+     0,
+     2.2
+    ],
+    "period": 3.9
+   },
+   "refract": {
+    "dispersion": 0.3
+   },
+   "bloom": 5,
+   "shadow": 0.3,
+   "light": {
+    "color": "#FBE3A7",
+    "intensity": 4,
+    "height": 13,
+    "pulse": {
+     "amount": 0.4,
+     "period": 6,
+     "phase": 90
+    }
+   },
+   "on": {
+    "select": {
+     "bright": 1.5,
+     "scale": 1.08,
+     "rise": 0.08,
+     "fall": 0.5
+    }
+   },
+   "position": [
+    0.5,
+    0
+   ],
+   "offset": [
+    0,
+    -7
+   ],
+   "z": 12
+  },
+  {
+   "name": "轨道前半圈",
+   "file": "orrery_orbit_front.glb",
+   "z": 21,
+   "size": 54,
+   "rotation": [
+    72,
+    0,
+    -12
+   ],
+   "position": [
+    0.5,
+    0
+   ],
+   "offset": [
+    0,
+    -7
+   ]
+  },
+  {
+   "name": "卫星",
+   "file": "orrery_moon.glb",
+   "size": 6,
+   "z": 12,
+   "motion": {
+    "amplitude": [
+     25.88,
+     9.69
+    ],
+    "period": 6,
+    "phase": [
+     93.8,
+     34.5
+    ],
+    "z": 8,
+    "phase_z": 0
+   },
+   "position": [
+    0.5,
+    0
+   ],
+   "offset": [
+    0,
+    -7
+   ]
+  }
+ ],
+ "lights": [
+  {
+   "name": "主灯",
+   "position": [
+    0.15,
+    -3,
+    110
+   ],
+   "size": [
+    40,
+    0
+   ],
+   "color": "#E9EDFF",
+   "intensity": 0.8
+  }
+ ],
+ "ambient": {
+  "color": "#DDE2FF",
+  "intensity": 0.48
+ },
+ "text": {
+  "text": "#E8ECF8",
+  "selected": "#FFF7E0",
+  "preedit": "#E8ECF8",
+  "label": "#BDB0E6",
+  "comment": "#B4A8D8",
+  "marker": "#FFF4D6",
+  "badge": "#FFF4D6"
+ },
+ "hdr": {
+  "strength": 0.6
+ },
+ "environment": {
+  "intensity": 1,
+  "sky": "#8D8FC8",
+  "ground": "#2A1A30",
+  "window": "#FFD9A0",
+  "turn": -35,
+  "size": 1.1,
+  "soft": 0.15
+ },
+ "transitions": {
+  "select": {
+   "style": "glow",
+   "rise": 0.08,
+   "fade": 0.28,
+   "pulse": {
+    "duration": 0.35,
+    "outline_bloom": 2,
+    "glow": 0.04,
+    "scale": 0.02
+   }
+  }
+ },
+ "particles": [
+  {
+   "name": "星屑",
+   "shape": "star",
+   "from": "edge",
+   "outward": true,
+   "direction": 0,
+   "spread": 80,
+   "rate": 8,
+   "burst": {
+    "type": 3,
+    "page": 12
+   },
+   "life": [
+    1.2,
+    2.3
+   ],
+   "speed": [
+    2,
+    9
+   ],
+   "size": [
+    3,
+    9
+   ],
+   "scale": [
+    0.5,
+    1
+   ],
+   "twinkle": 0.7,
+   "vary": true,
+   "colors": [
+    "#FFD98A",
+    "#A9B6FF",
+    "#C9A6FF"
+   ],
+   "fade": [
+    0.25,
+    0.5
+   ],
+   "bloom": 0.5,
+   "z": -6
+  },
+  {
+   "name": "换选火花",
+   "anchor": "selected",
+   "shape": "spark",
+   "from": "edge",
+   "outward": true,
+   "direction": 0,
+   "spread": 90,
+   "burst": {
+    "select": 12,
+    "page": 10
+   },
+   "life": [
+    0.3,
+    0.6
+   ],
+   "speed": [
+    30,
+    100
+   ],
+   "gravity": 40,
+   "drag": 4,
+   "size": [
+    1.2,
+    2.2
+   ],
+   "scale": [
+    1,
+    0.4
+   ],
+   "trail": 0.07,
+   "colors": [
+    "#FFF3CE",
+    "#FFCF78",
+    "#B98AF5"
+   ],
+   "fade": [
+    0,
+    0.4
+   ],
+   "bloom": 1.6
+  }
+ ]
+}

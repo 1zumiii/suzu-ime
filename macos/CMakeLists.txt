@@ -278,6 +278,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Migration/MigrationView.swift
   SuzuSettings/Sources/Setup/SetupGuideView.swift
   SuzuSettings/Sources/Setup/FeatureSpotlight.swift
+  SuzuSettings/Sources/Setup/PhanesShowcase.swift
   Shared/Sources/FeatureSpotlightRecord.swift)
 
 set(_core_include "${CMAKE_CURRENT_SOURCE_DIR}/../input-core/include")
@@ -411,6 +412,7 @@ add_custom_command(TARGET SuzuSettings POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_theme_features}" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/theme-features.md"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_theme_format}" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/theme-format.md"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_theme_edit}" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/theme-edit.md"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${_settings_res}/Phanes" "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/Phanes"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/zh-Hans.lproj"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_settings_strings}"
     "$<TARGET_BUNDLE_CONTENT_DIR:SuzuSettings>/Resources/zh-Hans.lproj/")

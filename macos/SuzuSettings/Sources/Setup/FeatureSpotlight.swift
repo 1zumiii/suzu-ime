@@ -17,21 +17,20 @@ struct FeatureSpotlight {
     let confirm: String
     /// 点确认后前往的页面，以及到达前要做的准备
     let section: SettingsSection
-    let prepare: (PleromaStore) -> Void
+    var prepare: (PleromaStore) -> Void = { _ in }
 
     static var current: FeatureSpotlight {
         FeatureSpotlight(
-            title: String(localized: "Henosis · 汇流"),
-            message: String(localized: "在双模型协同的基础上，借助 Ennoia 进一步优化候选排序。"),
+            title: String(localized: "光线追踪，落于方寸"),
+            message: String(localized: "渲染引擎 Phanes 全面升级，方寸绘境同步迎来全新编辑器。"),
             points: [
-                .init(symbol: "text.quote", text: String(localized: "联系前文，同音词选得更准")),
-                .init(symbol: "lock", text: String(localized: "模型在本机运行，前文只留在内存里")),
-                .init(symbol: "arrow.down.circle", text: String(localized: "用到时再下载模型，随时可以换回其他模式"))
+                .init(symbol: "cube.transparent", text: String(localized: "光线追踪折射与色散，呈现宝石、玻璃与水滴的质感")),
+                .init(symbol: "sparkles", text: String(localized: "新增粒子与高动态范围，光影更具层次")),
+                .init(symbol: "rectangle.split.3x1", text: String(localized: "整窗编辑，大纲、画布与属性各归其位"))
             ],
-            hero: AnyView(HenosisCelestialArt(tier: .henosis)),
-            confirm: String(localized: "前往模型与推理"),
-            section: .models,
-            prepare: { $0.wantsHenosis = true }
+            hero: AnyView(PhanesShowcase()),
+            confirm: String(localized: "打开方寸绘境"),
+            section: .appearance
         )
     }
 }
@@ -44,8 +43,8 @@ struct FeatureSpotlightView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .bottomLeading) {
-                StudioLook.card
                 spotlight.hero
+                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("新功能")
                         .font(.pageCallout.weight(.semibold))
@@ -55,7 +54,8 @@ struct FeatureSpotlightView: View {
                 }
                 .padding(24)
             }
-            .frame(height: 190)
+            .environment(\.colorScheme, .dark)
+            .frame(height: 270)
             .clipped()
             Divider()
             VStack(alignment: .leading, spacing: 16) {

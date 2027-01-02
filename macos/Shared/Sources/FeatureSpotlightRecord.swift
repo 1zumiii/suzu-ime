@@ -4,7 +4,7 @@ import Foundation
 /// 设置程序与安装工具共用：安装包升级时据此决定要不要打开一次设置（见 suzu-input-source finish）
 enum FeatureSpotlightRecord {
     /// 这一版要介绍的功能。换成新编号，所有老用户会再看到一次，内容在 FeatureSpotlight.current。没有要介绍的就设为 nil
-    static let current: String? = "henosis"
+    static let current: String? = "phanes"
     private static let marker = ".spotlight-seen"
 
     static func needsShow(userDataDir: URL) -> Bool {

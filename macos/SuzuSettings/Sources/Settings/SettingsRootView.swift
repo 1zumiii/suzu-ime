@@ -81,6 +81,7 @@ struct SettingsRootView: View {
     @State private var showGuide = false
     @State private var didCheckGuide = false
     @State private var showSpotlight = false
+    @State private var afterSpotlight: SettingsSection?     // 介绍关掉以后去哪一页
     @State private var wipe: DotWipe?
     @State private var aperture: ApertureSweep?
     @State private var toastClearance: CGFloat = 0
@@ -330,11 +331,14 @@ struct SettingsRootView: View {
                 store.showUpdateSheet = true
             }
         }
-        .sheet(isPresented: $showSpotlight) {
+        .sheet(isPresented: $showSpotlight, onDismiss: {
+            if let next = afterSpotlight { go(to: next) }
+            afterSpotlight = nil
+        }) {
             let spotlight = FeatureSpotlight.current
             FeatureSpotlightView(spotlight: spotlight, dismiss: { showSpotlight = false }) {
                 spotlight.prepare(pleroma)
-                selection = spotlight.section
+                afterSpotlight = spotlight.section
                 showSpotlight = false
             }
             .font(.pageBody)
