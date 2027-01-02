@@ -12,134 +12,59 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 自定义标题栏 -->
-        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="16,0,16,0">
+        <!-- 左侧导航加右侧内容，照 Mac 的 SettingsRootView。两栏的底色都铺到窗口顶上，标题栏浮在上面 -->
+        <Grid x:Name="NavView" Grid.RowSpan="2">
+            <Grid.Resources>
+                <ResourceDictionary Source="Views/ControlLook.xaml" />
+            </Grid.Resources>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="196" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <StackPanel x:Name="TitleText" Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Image Source="ms-appx:///Assets/suzu.png" Width="16" Height="16" AutomationProperties.AccessibilityView="Raw" />
-                <TextBlock Text="Suzu 输入法设置" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-            </StackPanel>
-            <Border
-                x:Name="TitleBadge"
-                Grid.Column="1"
-                Margin="12,0,0,0"
-                Padding="8,2"
-                CornerRadius="10"
-                VerticalAlignment="Center"
-                Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                <TextBlock Text="{x:Bind ViewModel.ConnectionBadge, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            </Border>
-        </Grid>
 
-        <!-- 主导航壳 -->
-        <NavigationView
-            x:Name="NavView"
-            Grid.Row="1"
-            IsBackButtonVisible="Collapsed"
-            IsSettingsVisible="False"
-            PaneDisplayMode="Left"
-            OpenPaneLength="220"
-            SelectionChanged="OnNavSelectionChanged">
-            <NavigationView.MenuItems>
-                <NavigationViewItemHeader Content="输入体验" />
-                <NavigationViewItem x:Name="NavAppearance" Content="方寸绘境" Tag="appearance">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE790;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="NavGallery" Content="方寸画廊" Tag="gallery">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xF0E2;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="NavFeatures" Content="输入功能" Tag="features">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE765;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="NavShortcuts" Content="快捷键" Tag="shortcuts">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE92E;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="NavMapping" Content="个人词汇系统" Tag="mapping">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE8AB;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="NavWorkshop" Content="造词工坊" Tag="workshop">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE771;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-
-                <NavigationViewItem x:Name="NavDicts" Content="词库" Tag="dicts">
-                    <!-- 白霜词库有新版本时的标记，更新按钮在词库页 -->
-                    <NavigationViewItem.InfoBadge>
-                        <InfoBadge
-                            Style="{ThemeResource AttentionDotInfoBadgeStyle}"
-                            Background="{ThemeResource SystemFillColorCautionBrush}"
-                            Visibility="{x:Bind ViewModel.HasDictUpdateBadge, Mode=OneWay}"
-                            ToolTipService.ToolTip="词库有更新" />
-                    </NavigationViewItem.InfoBadge>
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE82D;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-
-                <NavigationViewItemHeader Content="本地 AI" />
-                <NavigationViewItem x:Name="NavAi" Content="AI 与排序" Tag="ai">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE945;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="NavModels" Content="模型与推理" Tag="models">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE950;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-
-                <NavigationViewItemHeader Content="维护" />
-                <NavigationViewItem x:Name="NavMigration" Content="同步与迁移" Tag="migration">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE8B5;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="NavStatus" Content="高级与诊断" Tag="status">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE9D9;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="NavAbout" Content="关于" Tag="about">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE946;" />
-                    </NavigationViewItem.Icon>
-                    <!-- 有新版本时的标记，详情在关于页 -->
-                    <NavigationViewItem.InfoBadge>
-                        <InfoBadge
-                            Style="{ThemeResource AttentionDotInfoBadgeStyle}"
-                            Background="{ThemeResource SystemFillColorCautionBrush}"
-                            Visibility="{x:Bind ViewModel.HasUpdateBadge, Mode=OneWay}"
-                            ToolTipService.ToolTip="{x:Bind ViewModel.UpdateBadgeVersion, Mode=OneWay}" />
-                    </NavigationViewItem.InfoBadge>
-                </NavigationViewItem>
-            </NavigationView.MenuItems>
-            <!-- 照 Mac 侧栏底部：有新版本时的直达按钮 + 使用引导按钮 + 浅色/深色切换按钮。窄窗口收起侧栏时只留切换按钮。 -->
-            <NavigationView.PaneFooter>
-                <StackPanel x:Name="PaneFooterRoot" Padding="12,8,12,12" Spacing="8">
+            <Grid Padding="0,40,0,0" Background="{ThemeResource StudioBarBrush}" BorderBrush="{ThemeResource StudioDividerBrush}" BorderThickness="0,0,1,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Padding="10,10" Spacing="14" AutomationProperties.Name="导航">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="输入体验" Style="{StaticResource NavGroupTitleStyle}" />
+                            <ui:NavRow x:Name="NavAppearance" Content="方寸绘境 · Studio" Tag="appearance" Glyph="&#xE790;" Style="{StaticResource NavRowStyle}" Checked="OnNavChecked" />
+                            <ui:NavRow x:Name="NavGallery" Content="方寸画廊" Tag="gallery" Glyph="&#xF0E2;" Style="{StaticResource NavRowStyle}" Checked="OnNavChecked" />
+                            <ui:NavRow x:Name="NavFeatures" Content="输入功能" Tag="features" Glyph="&#xE765;" Style="{StaticResource NavRowStyle}" Checked="OnNavChecked" />
+                            <ui:NavRow x:Name="NavShortcuts" Content="快捷键" Tag="shortcuts" Glyph="&#xE92E;" Style="{StaticResource NavRowStyle}" Checked="OnNavChecked" />
+                            <ui:NavRow x:Name="NavMapping" Content="个人词汇系统" Tag="mapping" Glyph="&#xE8AB;" Style="{StaticResource NavRowStyle}" Checked="OnNavChecked" />
+                            <ui:NavRow x:Name="NavWorkshop" Content="造词工坊" Tag="workshop" Glyph="&#xE771;" Style="{StaticResource NavRowStyle}" Checked="OnNavChecked" />
+                            <ui:NavRow x:Name="NavDicts" Content="词库" Tag="dicts" Glyph="&#xE82D;" Style="{StaticResource NavRowStyle}" Checked="OnNavChecked"
+                                       HintVisibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasDictUpdateBadge), Mode=OneWay}" HintText="词库有更新" />
+                        </StackPanel>
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="本地 AI" Style="{StaticResource NavGroupTitleStyle}" />
+                            <ui:NavRow x:Name="NavAi" Content="AI 与排序" Tag="ai" Glyph="&#xE945;" Style="{StaticResource NavRowStyle}" Checked="OnNavChecked" />
+                            <ui:NavRow x:Name="NavModels" Content="模型与推理" Tag="models" Glyph="&#xE950;" Style="{StaticResource NavRowStyle}" Checked="OnNavChecked" />
+                        </StackPanel>
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="维护" Style="{StaticResource NavGroupTitleStyle}" />
+                            <ui:NavRow x:Name="NavMigration" Content="同步与迁移" Tag="migration" Glyph="&#xE8B5;" Style="{StaticResource NavRowStyle}" Checked="OnNavChecked" />
+                            <ui:NavRow x:Name="NavStatus" Content="高级与诊断" Tag="status" Glyph="&#xE9D9;" Style="{StaticResource NavRowStyle}" Checked="OnNavChecked" />
+                            <ui:NavRow x:Name="NavAbout" Content="关于" Tag="about" Glyph="&#xE946;" Style="{StaticResource NavRowStyle}" Checked="OnNavChecked"
+                                       HintVisibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasUpdateBadge), Mode=OneWay}" HintText="有新版本" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+                <!-- 有新版本时的直达按钮、使用引导、浅色/深色切换 -->
+                <StackPanel Grid.Row="1" Padding="12" Spacing="8" BorderBrush="{ThemeResource StudioDividerBrush}" BorderThickness="0,1,0,0">
                     <Button x:Name="UpdateBannerButton"
                             Style="{StaticResource AccentButtonStyle}"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Left"
-                            Height="36"
+                            Height="32"
                             Visibility="{x:Bind ViewModel.HasUpdateBadge, Mode=OneWay}"
                             Click="OnUpdateBannerClick"
                             AutomationProperties.Name="{x:Bind ViewModel.UpdateBannerText, Mode=OneWay}">
-                        <StackPanel Orientation="Horizontal" Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon Glyph="&#xE896;" FontSize="14" />
                             <TextBlock Text="{x:Bind ViewModel.UpdateBannerText, Mode=OneWay}" VerticalAlignment="Center" />
                         </StackPanel>
@@ -150,73 +75,123 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Button x:Name="GuideButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                Height="36" Click="OnGuideClick" AutomationProperties.Name="使用引导">
-                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                Height="32" Click="OnGuideClick" AutomationProperties.Name="使用引导">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE897;" FontSize="14" />
                                 <TextBlock Text="使用引导" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="ThemeButton" Grid.Column="1" Width="36" Height="36" Padding="0"
+                        <Button x:Name="ThemeButton" Grid.Column="1" Width="32" Height="32" Padding="0" CornerRadius="16"
                                 Click="OnThemeToggleClick">
                             <FontIcon x:Name="ThemeGlyph" FontSize="14" />
                         </Button>
                     </Grid>
                 </StackPanel>
-            </NavigationView.PaneFooter>
+            </Grid>
 
-            <Grid>
-            <!-- 星图底纹（照 Mac），只铺内容区 -->
-            <ui:SyzygyBackdrop x:Name="Backdrop" />
-            <ScrollViewer x:Name="PageScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <!-- 外层不限宽撑满视口，避免 WinUI 3 ScrollViewer 直接包 MaxWidth 子元素时在缩放窗口后算错水平偏移。 -->
-                <Grid HorizontalAlignment="Stretch">
-                <Grid x:Name="ContentGrid" MaxWidth="1000" HorizontalAlignment="Stretch" Padding="36,20,36,40" RowSpacing="12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-                    <Grid x:Name="PageHeaderGrid" Margin="0,0,0,4">
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="40" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <!-- 星图底纹（照 Mac），只铺内容区 -->
+                <ui:SyzygyBackdrop x:Name="Backdrop" Grid.RowSpan="3" />
+
+                <!-- 页头固定不动，和下面的内容栏一样宽：最宽 960，两侧各留 24 -->
+                <Grid Grid.Row="1" BorderBrush="{ThemeResource StudioDividerBrush}" BorderThickness="0,0,0,1">
+                    <Grid MaxWidth="1008" Padding="24,16" ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="2">
+                        <Grid Width="42" Height="42" CornerRadius="10">
+                            <Border Background="{ThemeResource StudioAccentBrush}" Opacity="0.12" />
+                            <FontIcon x:Name="PageGlyph" FontSize="18" Foreground="{ThemeResource StudioAccentBrush}" />
+                        </Grid>
+                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                             <TextBlock
-                                x:Name="PageTitleBlock"
-                                FontSize="26"
+                                FontSize="18"
                                 FontWeight="SemiBold"
-                                AutomationProperties.HeadingLevel="Level1"><Run Text="{x:Bind ViewModel.PageTitle, Mode=OneWay}" /><Run Text="{x:Bind ui:UiConverters.TitleNote(ViewModel.PageTitleNote), Mode=OneWay}" FontSize="18" FontWeight="Normal" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></TextBlock>
+                                TextTrimming="CharacterEllipsis"
+                                AutomationProperties.HeadingLevel="Level1"><Run Text="{x:Bind ViewModel.PageTitle, Mode=OneWay}" /><Run Text="{x:Bind ui:UiConverters.TitleNote(ViewModel.PageTitleNote), Mode=OneWay}" FontSize="16" FontWeight="Normal" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /></TextBlock>
                             <TextBlock
-                                x:Name="PageSubtitleBlock"
                                 Text="{x:Bind ViewModel.PageSubtitle, Mode=OneWay}"
                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasPageSubtitle), Mode=OneWay}"
-                                FontSize="13"
+                                FontSize="12"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                 TextWrapping="Wrap" />
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <ProgressRing Width="20" Height="20" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsBusy), Mode=OneWay}" />
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsBusy), Mode=OneWay}" />
                             <Button Content="刷新" Command="{x:Bind ViewModel.RefreshCommand}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowRefresh), Mode=OneWay}" />
+                            <Button Content="管理模型" Click="OnManageModelsClick" Visibility="{x:Bind ui:UiConverters.OnPage(ViewModel.CurrentTag, 'ai'), Mode=OneWay}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind ui:UiConverters.OnPage(ViewModel.CurrentTag, 'models'), Mode=OneWay}">
+                                <TextBlock Text="启用 AI 排序" Margin="4,0,0,0" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <ToggleSwitch IsOn="{x:Bind Models.AiEnabled, Mode=TwoWay}" AutomationProperties.Name="启用 AI 排序" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind ui:UiConverters.OnPage(ViewModel.CurrentTag, 'gallery'), Mode=OneWay}">
+                                <Button Style="{StaticResource AccentButtonStyle}" Click="OnOpenStudioClick" AutomationProperties.Name="打开方寸绘境">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE790;" FontSize="13" />
+                                        <TextBlock Text="打开方寸绘境" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource SubtleButtonStyle}" Padding="7" Click="OnGallerySourceClick"
+                                        ToolTipService.ToolTip="下载源" AutomationProperties.Name="下载源">
+                                    <FontIcon Glyph="&#xE713;" FontSize="14" Foreground="{ThemeResource StudioAccentBrush}" />
+                                </Button>
+                            </StackPanel>
                         </StackPanel>
                     </Grid>
-
-                    <InfoBar
-                        Grid.Row="1"
-                        IsOpen="{x:Bind ViewModel.IsFeedbackOpen, Mode=TwoWay}"
-                        IsClosable="True"
-                        Severity="{x:Bind ui:UiConverters.ToInfoBarSeverity(ViewModel.FeedbackSeverity), Mode=OneWay}"
-                        Title="{x:Bind ViewModel.FeedbackTitle, Mode=OneWay}"
-                        Message="{x:Bind ViewModel.FeedbackMessage, Mode=OneWay}" />
-
-                    <Frame x:Name="ContentFrame" Grid.Row="2" />
-
                 </Grid>
-                </Grid>
-            </ScrollViewer>
 
+                <ScrollViewer x:Name="PageScroller" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <!-- 外层不限宽撑满视口，避免 WinUI 3 ScrollViewer 直接包 MaxWidth 子元素时在缩放窗口后算错水平偏移。 -->
+                    <Grid HorizontalAlignment="Stretch">
+                        <Grid x:Name="ContentGrid" MaxWidth="1008" HorizontalAlignment="Stretch" Padding="24,0,24,20">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <InfoBar
+                                Margin="0,20,0,0"
+                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsFeedbackOpen), Mode=OneWay}"
+                                IsOpen="{x:Bind ViewModel.IsFeedbackOpen, Mode=TwoWay}"
+                                IsClosable="True"
+                                Severity="{x:Bind ui:UiConverters.ToInfoBarSeverity(ViewModel.FeedbackSeverity), Mode=OneWay}"
+                                Title="{x:Bind ViewModel.FeedbackTitle, Mode=OneWay}"
+                                Message="{x:Bind ViewModel.FeedbackMessage, Mode=OneWay}" />
+                            <Frame x:Name="ContentFrame" Grid.Row="1" />
+                        </Grid>
+                    </Grid>
+                </ScrollViewer>
             </Grid>
-        </NavigationView>
+        </Grid>
+
+        <!-- 自定义标题栏 -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="16,0,16,0" Background="Transparent">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel x:Name="TitleText" Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Image Source="ms-appx:///Assets/suzu.png" Width="16" Height="16" AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock Text="Suzu 设置" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
+            <Border
+                x:Name="TitleBadge"
+                Grid.Column="1"
+                Margin="8,0,0,0"
+                Padding="7,1"
+                CornerRadius="9"
+                VerticalAlignment="Center"
+                Background="{ThemeResource StudioBadgeBrush}">
+                <TextBlock Text="{x:Bind ViewModel.ConnectionBadge, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Border>
+        </Grid>
 
         <!-- 方寸绘境占满整个窗口，盖住导航和标题栏；顶栏由它自己画 -->
         <Grid x:Name="StudioHost" Grid.RowSpan="2" Visibility="Collapsed">

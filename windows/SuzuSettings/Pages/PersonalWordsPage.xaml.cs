@@ -75,6 +75,15 @@ public sealed partial class PersonalWordsPage : Page
         ErrorLabel.Visibility = UiConverters.ToVisibility(vm.HasError);
     }
 
+    /// <summary>窄窗口时按钮换到数字下面，免得数字的说明被截断。</summary>
+    private void OnFiguresSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        bool narrow = e.NewSize.Width < 540;
+        Grid.SetRow(ManageButton, narrow ? 1 : 0);
+        Grid.SetColumn(ManageButton, narrow ? 0 : 1);
+        Grid.SetColumnSpan(Figures, narrow ? 2 : 1);
+    }
+
     private async void OnManageClick(object sender, RoutedEventArgs e) => await OpenAsync(LearnedRange.Any);
 
     private async void OnDayClick(object? sender, int day) => await OpenAsync(new LearnedRange.OneDay(day));

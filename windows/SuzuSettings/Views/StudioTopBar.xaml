@@ -15,10 +15,10 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Button x:Name="BackButton" Style="{StaticResource StudioPlainButtonStyle}" Padding="6,0" Foreground="{ThemeResource StudioAccentBrush}"
-                        Click="Back_Click" AutomationProperties.Name="返回设置" ToolTipService.ToolTip="返回设置主界面">
+                        Click="Back_Click" AutomationProperties.Name="离开方寸绘境">
                     <StackPanel Orientation="Horizontal" Spacing="5">
                         <FontIcon Glyph="&#xE76B;" FontSize="11" />
-                        <TextBlock Text="设置" FontSize="12.5" FontWeight="Medium" />
+                        <TextBlock Text="离开方寸绘境" FontSize="12.5" FontWeight="Medium" />
                     </StackPanel>
                 </Button>
                 <Border Grid.Column="1" Width="1" Height="15" Background="{ThemeResource StudioDividerBrush}" />

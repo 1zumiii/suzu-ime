@@ -97,7 +97,7 @@ public sealed partial class MigrationPage : Page
         if (vm == null) return;
         SyncState s = vm.State;
 
-        SyncHost.Children.Add(SectionTitle("设备同步", first: true));
+        SyncHost.Children.Add(SectionTitle("设备同步"));
         if (!vm.Available)
         {
             SyncHost.Children.Add(Card(Caption(vm.Error)));
@@ -127,14 +127,19 @@ public sealed partial class MigrationPage : Page
             empty.Margin = new Thickness(0, 10, 0, 10);
             SyncHost.Children.Add(Card(empty));
         }
-        foreach (SyncPeer p in s.Peers) SyncHost.Children.Add(PeerCard(vm, p));
+        for (int i = 0; i < s.Peers.Count; i++)
+        {
+            UIElement card = PeerCard(vm, s.Peers[i]);
+            if (i > 0) ((FrameworkElement)card).Margin = new Thickness(0, 10, 0, 0);
+            SyncHost.Children.Add(card);
+        }
 
         // 附近的设备
         SyncHost.Children.Add(SectionTitle("附近的设备"));
         SyncHost.Children.Add(NearbyCard(vm, s));
         if (!s.NearbyOn) return;
         var foot = Caption("两台设备都要使用 3.0 或更高版本，并打开同步页面。");
-        foot.Margin = new Thickness(2, 0, 0, 0);
+        foot.Margin = new Thickness(16, 10, 16, 0);
         SyncHost.Children.Add(foot);
     }
 
@@ -256,7 +261,11 @@ public sealed partial class MigrationPage : Page
     {
         var root = new StackPanel { Spacing = 0 };
         root.Children.Add(ToggleRow("发现附近的设备", "通过蓝牙连接，不需要网络。关闭后本机不会被发现", s.NearbyOn, on => vm.SetNearbyAsync(on), padTop: false));
-        if (!s.NearbyOn) return Card(root);
+        if (!s.NearbyOn)
+        {
+            ((Grid)root.Children[0]).Padding = new Thickness(0);
+            return Card(root);
+        }
         root.Children.Add(Divider(new Thickness(0, 0, 0, 8)));
         var paired = s.Peers.Select(p => p.Id).ToHashSet();
         var others = s.Nearby.Where(n => !paired.Contains(n.Id)).ToList();
@@ -423,10 +432,9 @@ public sealed partial class MigrationPage : Page
         Foreground = Brush("TextFillColorSecondaryBrush"),
     };
 
-    private static TextBlock SectionTitle(string text, bool first = false)
+    private static TextBlock SectionTitle(string text)
     {
         var t = new TextBlock { Text = text, Style = (Style)Application.Current.Resources["SectionTitleStyle"] };
-        if (first) t.Margin = new Thickness(0, 0, 0, 8);
         return t;
     }
 
@@ -439,7 +447,7 @@ public sealed partial class MigrationPage : Page
     private static Border Divider(Thickness? margin = null) => new()
     {
         Height = 1,
-        Background = Brush("DividerStrokeColorDefaultBrush"),
+        Background = Brush("SettingsLineBrush"),
         Margin = margin ?? new Thickness(0),
     };
 
@@ -465,7 +473,7 @@ public sealed partial class MigrationPage : Page
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = Brush("TextFillColorSecondaryBrush"),
-            Margin = new Thickness(0, 2, 0, 0),
+            Margin = new Thickness(0, 3, 0, 0),
         });
         var toggle = new ToggleSwitch { MinWidth = 0, OnContent = "", OffContent = "", IsOn = on };
         AutomationName(toggle, title);

@@ -595,6 +595,8 @@ public class DynamicSettingsViewModelTests
 
         Assert.Equal(new[] { "suzu_fuzzy/nl", "suzu_fuzzy/rl" }, vm.DisplayFields.Select(f => f.Path));
         Assert.All(vm.DisplayFields, f => Assert.False(((BoolFieldViewModel)f).HasInlineOptions));
+        // 同组的两行拼成一张卡片
+        Assert.Equal(new[] { (true, false), (false, true) }, vm.DisplayFields.Select(f => (f.StartsCard, f.EndsCard)));
     }
 
     private void SeedFields()

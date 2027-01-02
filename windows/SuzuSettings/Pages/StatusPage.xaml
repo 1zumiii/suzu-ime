@@ -3,8 +3,8 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!-- 对齐 Mac 端“高级与诊断”：网络线路 + 运行状态 + 设置备份 + 维护工具。 -->
-    <StackPanel Spacing="10">
-        <Grid Margin="0,0,0,0">
+    <StackPanel Margin="0,-10,0,0">
+        <Grid Margin="16,26,16,6">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -15,203 +15,224 @@
                 <Button Content="重新探测" IsEnabled="{x:Bind ViewModel.CanProbeRoutes, Mode=OneWay}" Command="{x:Bind ViewModel.ProbeRoutesCommand}" />
             </StackPanel>
         </Grid>
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <StackPanel Spacing="12">
-                <Grid ColumnSpacing="16">
+        <Border Style="{StaticResource SettingsGroupStyle}">
+            <StackPanel>
+                <Grid Style="{StaticResource SettingsFirstRowStyle}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="资源与更新线路" Style="{StaticResource CardTitleStyle}" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.ResourceRouteHint, Mode=OneWay}"
-                            Visibility="{x:Bind ViewModel.HasResourceRouteHint, Mode=OneWay}"
-                            Style="{StaticResource CardDescriptionStyle}" />
+                        <TextBlock Text="{x:Bind ViewModel.ResourceRouteHint, Mode=OneWay}" Visibility="{x:Bind ViewModel.HasResourceRouteHint, Mode=OneWay}"
+                                   Style="{StaticResource CardDescriptionStyle}" />
                     </StackPanel>
-                    <ComboBox
-                        Grid.Column="1"
-                        MinWidth="168"
-                        ItemsSource="{x:Bind ViewModel.ResourceRouteOptions}"
-                        SelectedIndex="{x:Bind ViewModel.SelectedResourceRouteIndex, Mode=TwoWay}"
-                        AutomationProperties.Name="资源与更新线路" />
+                    <ComboBox Grid.Column="1" MinWidth="168" VerticalAlignment="Center" ItemsSource="{x:Bind ViewModel.ResourceRouteOptions}"
+                              SelectedIndex="{x:Bind ViewModel.SelectedResourceRouteIndex, Mode=TwoWay}" AutomationProperties.Name="资源与更新线路" />
                 </Grid>
-
-                <Grid ColumnSpacing="16">
+                <Grid Style="{StaticResource SettingsRowStyle}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="模型下载线路" Style="{StaticResource CardTitleStyle}" />
-                        <TextBlock
-                            Text="{x:Bind ViewModel.ModelRouteHint, Mode=OneWay}"
-                            Visibility="{x:Bind ViewModel.HasModelRouteHint, Mode=OneWay}"
-                            Style="{StaticResource CardDescriptionStyle}" />
+                        <TextBlock Text="{x:Bind ViewModel.ModelRouteHint, Mode=OneWay}" Visibility="{x:Bind ViewModel.HasModelRouteHint, Mode=OneWay}"
+                                   Style="{StaticResource CardDescriptionStyle}" />
                     </StackPanel>
-                    <ComboBox
-                        Grid.Column="1"
-                        MinWidth="168"
-                        ItemsSource="{x:Bind ViewModel.ModelRouteOptions}"
-                        SelectedIndex="{x:Bind ViewModel.SelectedModelRouteIndex, Mode=TwoWay}"
-                        AutomationProperties.Name="模型下载线路" />
+                    <ComboBox Grid.Column="1" MinWidth="168" VerticalAlignment="Center" ItemsSource="{x:Bind ViewModel.ModelRouteOptions}"
+                              SelectedIndex="{x:Bind ViewModel.SelectedModelRouteIndex, Mode=TwoWay}" AutomationProperties.Name="模型下载线路" />
                 </Grid>
-
-                <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-
-                <Grid RowSpacing="10" ColumnSpacing="12">
+                <Grid Style="{StaticResource SettingsRowStyle}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <Border x:Name="GitHubDot" Grid.Row="0" Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center" />
-                    <StackPanel Grid.Row="0" Grid.Column="1">
+                    <Border x:Name="GitHubDot" Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1">
                         <TextBlock Text="GitHub" />
                         <TextBlock Text="github.com" Style="{StaticResource CardDescriptionStyle}" />
                     </StackPanel>
-                    <TextBlock x:Name="GitHubStatus" Grid.Row="0" Grid.Column="2" Text="{x:Bind ViewModel.GitHubStatusText, Mode=OneWay}" VerticalAlignment="Center" />
-
-                    <Border x:Name="CloudflareDot" Grid.Row="1" Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center" />
-                    <StackPanel Grid.Row="1" Grid.Column="1">
+                    <TextBlock x:Name="GitHubStatus" Grid.Column="2" Text="{x:Bind ViewModel.GitHubStatusText, Mode=OneWay}" VerticalAlignment="Center" />
+                </Grid>
+                <Grid Style="{StaticResource SettingsRowStyle}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border x:Name="CloudflareDot" Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1">
                         <TextBlock Text="Cloudflare 镜像" />
                         <TextBlock Text="download.suzu-ime.com" Style="{StaticResource CardDescriptionStyle}" />
                     </StackPanel>
-                    <TextBlock x:Name="CloudflareStatus" Grid.Row="1" Grid.Column="2" Text="{x:Bind ViewModel.CloudflareStatusText, Mode=OneWay}" VerticalAlignment="Center" />
-
-                    <Border x:Name="EdgeOneDot" Grid.Row="2" Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center" />
-                    <StackPanel Grid.Row="2" Grid.Column="1">
+                    <TextBlock x:Name="CloudflareStatus" Grid.Column="2" Text="{x:Bind ViewModel.CloudflareStatusText, Mode=OneWay}" VerticalAlignment="Center" />
+                </Grid>
+                <Grid Style="{StaticResource SettingsRowStyle}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border x:Name="EdgeOneDot" Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1">
                         <TextBlock Text="EdgeOne 镜像" />
                         <TextBlock Text="mirror.suzu-ime.com" Style="{StaticResource CardDescriptionStyle}" />
                     </StackPanel>
-                    <TextBlock x:Name="EdgeOneStatus" Grid.Row="2" Grid.Column="2" Text="{x:Bind ViewModel.EdgeOneStatusText, Mode=OneWay}" VerticalAlignment="Center" />
-
-                    <Border x:Name="HuggingFaceDot" Grid.Row="3" Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center" />
-                    <StackPanel Grid.Row="3" Grid.Column="1">
+                    <TextBlock x:Name="EdgeOneStatus" Grid.Column="2" Text="{x:Bind ViewModel.EdgeOneStatusText, Mode=OneWay}" VerticalAlignment="Center" />
+                </Grid>
+                <Grid Style="{StaticResource SettingsRowStyle}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border x:Name="HuggingFaceDot" Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1">
                         <TextBlock Text="Hugging Face" />
                         <TextBlock Text="huggingface.co" Style="{StaticResource CardDescriptionStyle}" />
                     </StackPanel>
-                    <TextBlock x:Name="HuggingFaceStatus" Grid.Row="3" Grid.Column="2" Text="{x:Bind ViewModel.HuggingFaceStatusText, Mode=OneWay}" VerticalAlignment="Center" />
-
-                    <Border x:Name="HfMirrorDot" Grid.Row="4" Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center" />
-                    <StackPanel Grid.Row="4" Grid.Column="1">
+                    <TextBlock x:Name="HuggingFaceStatus" Grid.Column="2" Text="{x:Bind ViewModel.HuggingFaceStatusText, Mode=OneWay}" VerticalAlignment="Center" />
+                </Grid>
+                <Grid Style="{StaticResource SettingsRowStyle}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border x:Name="HfMirrorDot" Width="8" Height="8" CornerRadius="4" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1">
                         <TextBlock Text="HF-Mirror" />
                         <TextBlock Text="hf-mirror.com" Style="{StaticResource CardDescriptionStyle}" />
                     </StackPanel>
-                    <TextBlock x:Name="HfMirrorStatus" Grid.Row="4" Grid.Column="2" Text="{x:Bind ViewModel.HfMirrorStatusText, Mode=OneWay}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="HfMirrorStatus" Grid.Column="2" Text="{x:Bind ViewModel.HfMirrorStatusText, Mode=OneWay}" VerticalAlignment="Center" />
                 </Grid>
-
-                <TextBlock
-                    Text="所选线路不可用时自动切换。"
-                    Style="{StaticResource CardDescriptionStyle}" />
             </StackPanel>
         </Border>
+        <TextBlock Text="所选线路不可用时自动切换。" Style="{StaticResource FootnoteStyle}" />
 
         <TextBlock Text="运行状态" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <Grid RowSpacing="10" ColumnSpacing="16">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="120" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0" Text="输入引擎" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Bind ViewModel.CoreText, Mode=OneWay}" />
-                <TextBlock Grid.Row="1" Text="输入配置" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Bind ViewModel.DeployText, Mode=OneWay}" />
-                <TextBlock Grid.Row="2" Text="AI 排序" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.AiText, Mode=OneWay}" />
-                <TextBlock Grid.Row="3" Text="推理模式" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Row="3" Grid.Column="1" Text="{x:Bind ViewModel.InferenceText, Mode=OneWay}" TextWrapping="Wrap" />
-                <TextBlock Grid.Row="4" Text="数据目录" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.DirsText, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-            </Grid>
+        <Border Style="{StaticResource SettingsGroupStyle}">
+            <StackPanel>
+                <Grid Style="{StaticResource SettingsFirstRowStyle}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="输入引擎" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.CoreText, Mode=OneWay}" TextAlignment="Right" TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+                <Grid Style="{StaticResource SettingsRowStyle}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="输入配置" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.DeployText, Mode=OneWay}" TextAlignment="Right" TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+                <Grid Style="{StaticResource SettingsRowStyle}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="AI 排序" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.AiText, Mode=OneWay}" TextAlignment="Right" TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+                <Grid Style="{StaticResource SettingsRowStyle}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="推理模式" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.InferenceText, Mode=OneWay}" TextAlignment="Right" TextWrapping="Wrap"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+                <Grid Style="{StaticResource SettingsRowStyle}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="数据目录" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.DirsText, Mode=OneWay}" TextAlignment="Right" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+            </StackPanel>
         </Border>
 
         <TextBlock Text="设置备份" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <Grid ColumnSpacing="16">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="导出或导入设置" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock
-                        Text="包含输入设置、快捷键、候选映射和外观，不含词库、个人习惯和模型。"
-                        Style="{StaticResource CardDescriptionStyle}" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <Button Content="导出设置…" Command="{x:Bind ViewModel.ExportSettingsCommand}" />
-                    <Button Content="导入设置…" Command="{x:Bind ViewModel.ImportSettingsCommand}" />
-                </StackPanel>
-            </Grid>
+        <Border Style="{StaticResource SettingsGroupStyle}">
+            <StackPanel>
+                <Grid Style="{StaticResource SettingsFirstRowStyle}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="导出或导入设置" Style="{StaticResource CardTitleStyle}" />
+                        <TextBlock Text="包含输入设置、快捷键、候选映射和外观，不含词库、个人习惯和模型。" Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Content="导出设置…" Command="{x:Bind ViewModel.ExportSettingsCommand}" />
+                        <Button Content="导入设置…" Command="{x:Bind ViewModel.ImportSettingsCommand}" />
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
         </Border>
 
         <TextBlock Text="维护工具" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <Grid ColumnSpacing="16">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="词库索引" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock Text="重建后，已学的词和设置会保留。" Style="{StaticResource CardDescriptionStyle}" />
-                </StackPanel>
-                <Button Grid.Column="1" Content="重建索引" Command="{x:Bind ViewModel.RebuildIndexCommand}" VerticalAlignment="Center" />
-            </Grid>
-        </Border>
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <Grid ColumnSpacing="16">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="诊断日志" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock
-                        Text="反馈问题时附上。会列出用过的程序名，不含输入内容和词库。"
-                        Style="{StaticResource CardDescriptionStyle}" />
-                </StackPanel>
-                <Button Grid.Column="1" Content="导出…" Command="{x:Bind ViewModel.ExportDiagnosticsCommand}" VerticalAlignment="Center" />
-            </Grid>
-        </Border>
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Content="同步用户数据" Command="{x:Bind ViewModel.SyncCommand}" />
-                <Button Content="打开数据目录" Command="{x:Bind ViewModel.OpenUserDirCommand}" />
-                <Button Content="打开日志目录" Command="{x:Bind ViewModel.OpenLogsDirCommand}" />
+        <Border Style="{StaticResource SettingsGroupStyle}">
+            <StackPanel>
+                <Grid Style="{StaticResource SettingsFirstRowStyle}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="词库索引" Style="{StaticResource CardTitleStyle}" />
+                        <TextBlock Text="重建后，已学的词和设置会保留。" Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Content="重建索引" Command="{x:Bind ViewModel.RebuildIndexCommand}" />
+                    </StackPanel>
+                </Grid>
+                <Grid Style="{StaticResource SettingsRowStyle}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="诊断日志" Style="{StaticResource CardTitleStyle}" />
+                        <TextBlock Text="反馈问题时附上。会列出用过的程序名，不含输入内容和词库。" Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Content="导出…" Command="{x:Bind ViewModel.ExportDiagnosticsCommand}" />
+                    </StackPanel>
+                </Grid>
+                <Grid Style="{StaticResource SettingsRowStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="同步用户数据" Command="{x:Bind ViewModel.SyncCommand}" />
+                        <Button Content="打开数据目录" Command="{x:Bind ViewModel.OpenUserDirCommand}" />
+                        <Button Content="打开日志目录" Command="{x:Bind ViewModel.OpenLogsDirCommand}" />
+                    </StackPanel>
+                </Grid>
+                <Grid Style="{StaticResource SettingsRowStyle}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="卸载 Suzu" Style="{StaticResource CardTitleStyle}" />
+                        <TextBlock Text="词库、模型和设置会保留在本机。" Style="{StaticResource CardDescriptionStyle}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Content="卸载…" Command="{x:Bind ViewModel.UninstallCommand}" />
+                    </StackPanel>
+                </Grid>
             </StackPanel>
-        </Border>
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <Grid ColumnSpacing="16">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="卸载 Suzu" Style="{StaticResource CardTitleStyle}" />
-                    <TextBlock
-                        Text="词库、模型和设置会保留在本机。"
-                        Style="{StaticResource CardDescriptionStyle}" />
-                </StackPanel>
-                <Button Grid.Column="1" Content="卸载…" Command="{x:Bind ViewModel.UninstallCommand}" VerticalAlignment="Center" />
-            </Grid>
         </Border>
     </StackPanel>
 </Page>

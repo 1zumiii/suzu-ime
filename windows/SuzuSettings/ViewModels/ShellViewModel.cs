@@ -32,7 +32,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     private string _connectionBadge = "连接服务中…";
 
     [ObservableProperty]
-    private string _pageTitle = "方寸绘境";
+    private string _pageTitle = "方寸画廊";
 
     /// <summary>标题同行的小字（个人词汇系统的“Mneme”）。</summary>
     [ObservableProperty]
@@ -49,7 +49,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowRefresh))]
-    private string _currentTag = "appearance";
+    private string _currentTag = "gallery";
 
     /// <summary>这些页面的内容自动同步，不需要“刷新”；服务离线时仍然显示，好让用户连上后重试。</summary>
     private static readonly HashSet<string> NoRefreshTags = new(StringComparer.Ordinal) { "features", "shortcuts", "mapping", "workshop", "migration", "about" };
@@ -241,7 +241,7 @@ public sealed partial class ShellViewModel : ObservableObject, IFeedbackService,
     /// <summary>切换到指定分区：取消上一个页面尚未完成的加载，再激活新页面。</summary>
     public async Task SelectSectionAsync(string? tag)
     {
-        string key = string.IsNullOrEmpty(tag) ? "appearance" : tag;
+        string key = string.IsNullOrEmpty(tag) ? "gallery" : tag;
         CurrentTag = key;
         if (!_sections.TryGetValue(key, out NavSection? section))
         {

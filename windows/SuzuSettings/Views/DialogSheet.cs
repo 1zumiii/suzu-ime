@@ -51,6 +51,7 @@ public static class DialogSheet
             return;
         }
         state = new HookState { FooterLeft = footerLeft };
+        dialog.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("ms-appx:///Views/ControlLook.xaml") });
         Hooks.Add(dialog, state);
         dialog.Opened += (_, _) => RestyleTemplate(dialog, state.FooterLeft);
         EditorFocus.Attach(dialog);

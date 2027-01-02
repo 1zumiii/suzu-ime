@@ -6,7 +6,7 @@ namespace SuzuSettings.Services;
 
 /// <summary>
 /// 主题色与卡片底色，只有深浅两套，与推理模式无关（同 Mac）：深色为 Syzygy 紫，浅色为官网钴蓝与暖纸底。
-/// 卡片半透明，透出内容区的星图底纹（<see cref="Views.SyzygyBackdrop"/>）。
+/// 卡片不透明，内容区的星图底纹（<see cref="Views.SyzygyBackdrop"/>）只从卡片之间露出来。
 /// 改的是 WinUI 框架字典与 App.xaml 主题字典里已有画刷实例的颜色，控件经 ThemeResource 拿到的就是它们。
 /// </summary>
 public static class SyzygyTheme
@@ -106,16 +106,16 @@ public static class SyzygyTheme
 
     private static readonly Color WhiteOnAccent = Rgb(255, 255, 255);
 
-    // 浅色同步官网暖纸钴蓝（#4F80CF + 暖白卡片 #FFFEFB@84% + 暖米窗底 #F0EEE8），深色为紫蓝星图
+    // 浅色同步官网暖纸钴蓝（#4F80CF + 暖白卡片 #FFFEFB + 暖米窗底 #F0EEE8），深色为紫蓝星图
     private static readonly Palette LightPalette = new()
     {
         Accent = Rgb(0x4F, 0x80, 0xCF), Hover = Rgb(0x5F, 0x8D, 0xD6), Pressed = Rgb(0x3D, 0x6C, 0xB8), OnAccent = WhiteOnAccent,
-        Text1 = Rgb(0x38, 0x64, 0xAB), Text2 = Rgb(0x2D, 0x54, 0x94), Text3 = Rgb(0x4F, 0x80, 0xCF), Card = Rgb(0xFF, 0xFE, 0xFB, 0xD6), Window = Rgb(0xF0, 0xEE, 0xE8, 0xF2),
+        Text1 = Rgb(0x38, 0x64, 0xAB), Text2 = Rgb(0x2D, 0x54, 0x94), Text3 = Rgb(0x4F, 0x80, 0xCF), Card = Rgb(0xFF, 0xFE, 0xFB), Window = Rgb(0xF0, 0xEE, 0xE8, 0xF2),
     };
     private static readonly Palette DarkPalette = new()
     {
         Accent = Rgb(0x9B, 0x7B, 0xF7), Hover = Rgb(0xA8, 0x8B, 0xF8), Pressed = Rgb(0x8D, 0x6B, 0xEF), OnAccent = WhiteOnAccent,
-        Text1 = Rgb(0xB8, 0xA1, 0xFA), Text2 = Rgb(0xC9, 0xB8, 0xFB), Text3 = Rgb(0xA6, 0x8B, 0xF8), Card = Rgb(0x2B, 0x2B, 0x2B, 0xA3), Window = Rgb(0, 0, 0, 0),
+        Text1 = Rgb(0xB8, 0xA1, 0xFA), Text2 = Rgb(0xC9, 0xB8, 0xFB), Text3 = Rgb(0xA6, 0x8B, 0xF8), Card = Rgb(0x22, 0x22, 0x2B), Window = Rgb(0, 0, 0, 0),
     };
 
     private static readonly Brushes LightBrushes = new();

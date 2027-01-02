@@ -8,9 +8,6 @@
       主页面只有数字和图表，不露出学到的词；词汇在 LearnedWordsDialog 里看和管理。
     -->
     <Page.Resources>
-        <Style x:Key="WordsCardStyle" TargetType="Border" BasedOn="{StaticResource SettingsCardStyle}">
-            <Setter Property="CornerRadius" Value="12" />
-        </Style>
         <Style x:Key="FigureLabelStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -22,7 +19,7 @@
         </Style>
     </Page.Resources>
 
-    <StackPanel Spacing="14">
+    <StackPanel Spacing="14" Margin="0,16,0,0">
         <Border Style="{StaticResource SegmentTrackStyle}" HorizontalAlignment="Left">
             <StackPanel Orientation="Horizontal" Spacing="2">
                 <RadioButton x:Name="LearnedTab" Content="自动学习" GroupName="PersonalWordsTabs" IsChecked="True"
@@ -33,7 +30,7 @@
         </Border>
 
         <StackPanel x:Name="LearnedPanel" Spacing="14">
-            <Border Style="{StaticResource WordsCardStyle}"
+            <Border Style="{StaticResource SettingsCardStyle}"
                     Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasSwitch), Mode=OneWay, FallbackValue=Collapsed}">
                 <StackPanel Spacing="6">
                     <Grid ColumnSpacing="16">
@@ -57,14 +54,18 @@
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource WordsCardStyle}" Padding="18">
+            <Border Style="{StaticResource SettingsCardStyle}" Padding="18">
                 <StackPanel Spacing="18">
-                    <Grid ColumnSpacing="16">
+                    <Grid ColumnSpacing="16" RowSpacing="14" SizeChanged="OnFiguresSizeChanged">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="20">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <StackPanel x:Name="Figures" Orientation="Horizontal" Spacing="20">
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock x:Name="TotalText" Text="0" FontSize="30" FontWeight="SemiBold" />
                                 <TextBlock Text="已学习词汇" Style="{StaticResource FigureLabelStyle}" />
@@ -79,7 +80,7 @@
                                 <TextBlock Text="最近 7 天学习次数" Style="{StaticResource FigureLabelStyle}" />
                             </StackPanel>
                         </StackPanel>
-                        <Button Grid.Column="1" VerticalAlignment="Center" Click="OnManageClick">
+                        <Button x:Name="ManageButton" Grid.Column="1" VerticalAlignment="Center" Click="OnManageClick">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <TextBlock Text="查看与管理词汇" />
                                 <FontIcon Glyph="&#xE76C;" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -97,7 +98,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <Border Style="{StaticResource WordsCardStyle}" Padding="16,13">
+                <Border Style="{StaticResource SettingsCardStyle}" Padding="16,13">
                     <StackPanel Spacing="4">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xECAD;" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
@@ -110,8 +111,8 @@
                 <!-- 这天还有词可看时才能点 -->
                 <Button x:Name="PeakCard" Grid.Column="1" Padding="16,13" CornerRadius="12" Click="OnPeakClick"
                         HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                        Background="{ThemeResource StudioCardBrush}"
+                        BorderBrush="{ThemeResource StudioDividerBrush}">
                     <StackPanel Spacing="4">
                         <Grid>
                             <StackPanel Orientation="Horizontal" Spacing="6">
@@ -125,7 +126,7 @@
                         <TextBlock x:Name="PeakDetail" Style="{StaticResource FigureLabelStyle}" />
                     </StackPanel>
                 </Button>
-                <Border Grid.Column="2" Style="{StaticResource WordsCardStyle}" Padding="16,13">
+                <Border Grid.Column="2" Style="{StaticResource SettingsCardStyle}" Padding="16,13">
                     <StackPanel Spacing="4">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE9D2;" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />

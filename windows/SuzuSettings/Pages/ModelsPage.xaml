@@ -7,18 +7,12 @@
     xmlns:vm="using:SuzuSettings.ViewModels">
     <!--
       对齐 Mac 端模型页（macos/SuzuSettings/Sources/Models/ModelSettingsView.swift、HenosisCardView.swift）：
-      AI 排序开关 → 推理模式三档 → 一张随模式变化的卡片 → 语法模型 → 存储（模型管理）。
+      推理模式三档（AI 排序开关在页头） → 一张随模式变化的卡片 → 语法模型 → 存储（模型管理）。
     -->
     <Page.Resources>
         <ResourceDictionary>
-        <Style x:Key="CaptionErrorStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
-        </Style>
         <Style x:Key="SyzygyComboBoxStyle" TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
-            <Setter Property="MinHeight" Value="32" />
-            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Background" Value="{ThemeResource PleromaControlBrush}" />
             <Setter Property="BorderBrush" Value="{ThemeResource PleromaCardStrokeBrush}" />
             <Setter Property="BorderThickness" Value="1" />
@@ -64,35 +58,16 @@
         <Style x:Key="CardButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-            <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
-            <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="Padding" Value="18,14" />
+            <Setter Property="Background" Value="{ThemeResource StudioCardBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource StudioDividerBrush}" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="16,13" />
         </Style>
         </ResourceDictionary>
     </Page.Resources>
 
     <Grid>
-        <StackPanel Spacing="4">
-            <!-- ================= AI 排序 ================= -->
-            <TextBlock Text="AI 排序" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" AutomationProperties.HeadingLevel="Level2" />
-
-            <Border Style="{StaticResource SettingsCardStyle}">
-                <Grid ColumnSpacing="12">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <FontIcon Glyph="&#xE945;" FontSize="18" VerticalAlignment="Center"
-                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                    <TextBlock Grid.Column="1" Text="启用 AI 排序" Style="{StaticResource CardTitleStyle}" VerticalAlignment="Center" />
-                    <ToggleSwitch Grid.Column="2" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center"
-                                  IsOn="{x:Bind ViewModel.AiEnabled, Mode=TwoWay}"
-                                  AutomationProperties.Name="启用 AI 排序" />
-                </Grid>
-            </Border>
-
+        <StackPanel Margin="0,20,0,0">
             <Border Style="{StaticResource SettingsCardStyle}" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasPleroma)}">
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
@@ -101,8 +76,9 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <FontIcon Glyph="&#xE9F5;" FontSize="18" VerticalAlignment="Center"
-                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <Border Style="{StaticResource RowIconBoxStyle}">
+                        <FontIcon Glyph="&#xE9F5;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                         <TextBlock Text="推理模式" Style="{StaticResource CardTitleStyle}" />
                         <TextBlock Text="根据输入需求选择不同的模型协作方式。" Style="{StaticResource CardDescriptionStyle}" />
@@ -126,10 +102,10 @@
                                             IsEnabled="{x:Bind ViewModel.AiEnabled, Mode=OneWay}" />
                 </Grid>
             </Border>
-            <TextBlock Text="{x:Bind ViewModel.PleromaError, Mode=OneWay}" Style="{StaticResource CaptionErrorStyle}" Margin="2,4,0,0"
+            <TextBlock Text="{x:Bind ViewModel.PleromaError, Mode=OneWay}" Style="{StaticResource FootnoteErrorStyle}"
                        IsTextSelectionEnabled="True"
                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasPleromaError), Mode=OneWay}" />
-            <TextBlock Text="{x:Bind ViewModel.LoadError, Mode=OneWay}" Style="{StaticResource CaptionErrorStyle}" Margin="2,4,0,0"
+            <TextBlock Text="{x:Bind ViewModel.LoadError, Mode=OneWay}" Style="{StaticResource FootnoteErrorStyle}"
                        IsTextSelectionEnabled="True"
                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasLoadError), Mode=OneWay}" />
 
@@ -269,7 +245,12 @@
 
                             <Border CornerRadius="10" Padding="12,9" BorderThickness="1"
                                     Background="{ThemeResource TierTrayBrush}" BorderBrush="{ThemeResource TierTrayStrokeBrush}">
-                                <Grid>
+                                <Grid x:Name="Slots" SizeChanged="OnSlotsSizeChanged">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -314,7 +295,7 @@
                                         </Grid.ColumnDefinitions>
                                         <ui:RefinerModelGlyph VerticalAlignment="Center" Foreground="{ThemeResource HenosisGoldTextBrush}" />
                                         <TextBlock Grid.Column="1" Text="精排" Style="{StaticResource SlotLabelStyle}" />
-                                        <Border Grid.Column="2" Height="32" CornerRadius="4" Padding="12,0" BorderThickness="1"
+                                        <Border Grid.Column="2" Height="28" CornerRadius="6" Padding="10,0" BorderThickness="1"
                                                 Background="{ThemeResource PleromaControlBrush}" BorderBrush="{ThemeResource PleromaCardStrokeBrush}">
                                             <TextBlock Text="{x:Bind ViewModel.EnnoiaName, Mode=OneWay}" VerticalAlignment="Center" />
                                         </Border>
@@ -328,7 +309,7 @@
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Text="{x:Bind ViewModel.WeightRatioText, Mode=OneWay}" MinWidth="42" Style="{StaticResource SlotLabelStyle}" />
                                         <Slider Grid.Column="1" Minimum="0" Maximum="100" StepFrequency="5" SmallChange="5" LargeChange="10" VerticalAlignment="Center"
-                                                IsThumbToolTipEnabled="False" Value="{x:Bind ViewModel.WeightPercent, Mode=TwoWay}"
+                                                Style="{StaticResource StudioSliderStyle}" Value="{x:Bind ViewModel.WeightPercent, Mode=TwoWay}"
                                                 AutomationProperties.Name="基础模型的权重" />
                                         <Button Grid.Column="2" Style="{StaticResource SubtleButtonStyle}" Padding="6" VerticalAlignment="Center"
                                                 Command="{x:Bind ViewModel.ResetWeightCommand}" ToolTipService.ToolTip="恢复默认配比" AutomationProperties.Name="恢复默认配比"
@@ -418,7 +399,7 @@
 
             <!-- ================= 语音输入（安装包带了语音进程才显示） ================= -->
             <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasVoice), Mode=OneWay}">
-                <TextBlock Text="语音输入" Style="{StaticResource SectionTitleStyle}" Margin="0,20,0,6" AutomationProperties.HeadingLevel="Level2" />
+                <TextBlock Text="语音输入" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
                 <Border Style="{StaticResource SettingsCardStyle}">
                     <StackPanel Spacing="10">
                         <Grid ColumnSpacing="12">
@@ -427,8 +408,9 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <FontIcon Glyph="&#xE720;" FontSize="18" VerticalAlignment="Center"
-                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <Border Style="{StaticResource RowIconBoxStyle}">
+                        <FontIcon Glyph="&#xE720;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock Text="千言万语" Style="{StaticResource CardTitleStyle}" />
                                 <TextBlock Text="{x:Bind ViewModel.Voice.Detail, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" />
@@ -447,7 +429,7 @@
                             <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.Voice.PercentText, Mode=OneWay}" FontSize="12"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </Grid>
-                        <TextBlock Text="{x:Bind ViewModel.Voice.Error, Mode=OneWay}" Style="{StaticResource CaptionErrorStyle}"
+                        <TextBlock Text="{x:Bind ViewModel.Voice.Error, Mode=OneWay}" Style="{StaticResource FootnoteErrorStyle}" Margin="0"
                                    Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Voice.HasError), Mode=OneWay}" />
                         <Button Content="{x:Bind ViewModel.Voice.DownloadText, Mode=OneWay}" Command="{x:Bind ViewModel.Voice.DownloadCommand}"
                                 Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Voice.ShowDownload), Mode=OneWay}" />
@@ -480,7 +462,7 @@
 
             <!-- ================= 语法模型（不再提供下载，装了才显示） ================= -->
             <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.GrammarInstalled), Mode=OneWay}">
-                <TextBlock Text="语法模型" Style="{StaticResource SectionTitleStyle}" Margin="0,20,0,6" AutomationProperties.HeadingLevel="Level2" />
+                <TextBlock Text="语法模型" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
 
                 <!-- 黄色提示：已无收益，可保留或移除 -->
                 <Border Style="{StaticResource SettingsCardStyle}" Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
@@ -491,7 +473,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <FontIcon Glyph="&#xE8D2;" FontSize="18" VerticalAlignment="Center"
+                        <FontIcon Glyph="&#xE8D2;" FontSize="14" Width="30" VerticalAlignment="Center"
                                   Foreground="{ThemeResource SystemFillColorCautionBrush}" />
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock Text="万象 LTS 简体中文" Style="{StaticResource CardTitleStyle}" />
@@ -514,7 +496,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <FontIcon Glyph="&#xE8D2;" FontSize="18" VerticalAlignment="Center"
+                        <FontIcon Glyph="&#xE8D2;" FontSize="14" Width="30" VerticalAlignment="Center"
                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock Text="万象 LTS 简体中文" Style="{StaticResource CardTitleStyle}" />
@@ -549,7 +531,7 @@
             </StackPanel>
 
             <!-- ================= 存储 ================= -->
-            <TextBlock Text="存储" Style="{StaticResource SectionTitleStyle}" Margin="0,20,0,6" AutomationProperties.HeadingLevel="Level2" />
+            <TextBlock Text="存储" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
             <Button Style="{StaticResource CardButtonStyle}" Click="OnManageClick">
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
@@ -557,7 +539,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <FontIcon Glyph="&#xE8FD;" FontSize="18" VerticalAlignment="Center"
+                    <FontIcon Glyph="&#xE8FD;" FontSize="14" Width="30" VerticalAlignment="Center"
                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <TextBlock Grid.Column="1" Text="管理已下载的模型" Style="{StaticResource CardTitleStyle}" VerticalAlignment="Center" />
                     <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" VerticalAlignment="Center"
@@ -571,14 +553,14 @@
             <ContentDialog.Resources>
                 <x:Double x:Key="ContentDialogMaxWidth">640</x:Double>
             </ContentDialog.Resources>
-            <StackPanel Spacing="4" MinWidth="480">
+            <StackPanel Spacing="8" MinWidth="480">
                 <ItemsRepeater ItemsSource="{x:Bind ViewModel.Items, Mode=OneWay}">
                     <ItemsRepeater.Layout>
-                        <StackLayout Orientation="Vertical" Spacing="4" />
+                        <StackLayout Orientation="Vertical" Spacing="8" />
                     </ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:ModelItemViewModel">
-                            <Border Style="{StaticResource SettingsCardStyle}" Padding="14,10">
+                            <Border Style="{StaticResource SettingsCardStyle}">
                                 <StackPanel Spacing="8">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
@@ -631,11 +613,11 @@
                 </ItemsRepeater>
                 <ItemsRepeater ItemsSource="{x:Bind ViewModel.ManagerLibraryRows, Mode=OneWay}">
                     <ItemsRepeater.Layout>
-                        <StackLayout Orientation="Vertical" Spacing="4" />
+                        <StackLayout Orientation="Vertical" Spacing="8" />
                     </ItemsRepeater.Layout>
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:LibraryRowViewModel">
-                            <Border Style="{StaticResource SettingsCardStyle}" Padding="14,10">
+                            <Border Style="{StaticResource SettingsCardStyle}">
                                 <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -673,7 +655,7 @@
                         </DataTemplate>
                     </ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
-                <Border Style="{StaticResource SettingsCardStyle}" Padding="14,10"
+                <Border Style="{StaticResource SettingsCardStyle}"
                         Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.Voice.HasFiles), Mode=OneWay, FallbackValue=Collapsed}">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>

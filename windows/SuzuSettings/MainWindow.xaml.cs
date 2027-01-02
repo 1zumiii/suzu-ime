@@ -53,7 +53,7 @@ public sealed partial class MainWindow : Window
         InitTheme();
         StartStartupAnimation();
         // 启动就进绘境时不先露一下导航栏
-        if (string.IsNullOrEmpty(Program.StartPage)) NavView.Visibility = Visibility.Collapsed;
+        if (Program.StartPage == "appearance") NavView.Visibility = Visibility.Collapsed;
         Closed += (_, _) =>
         {
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -76,6 +76,9 @@ public sealed partial class MainWindow : Window
         EditorFocus.LeaveOnBlank(e, Content, StudioFrame.Content is AppearancePage studio ? studio.Rest : PageScroller);
 
     public ShellViewModel ViewModel { get; }
+
+    /// <summary>“模型与推理”页头上的开关用。</summary>
+    public ModelsViewModel? Models => ViewModel.PageFor("models") as ModelsViewModel;
 
     public IntPtr WindowHandle => WindowNative.GetWindowHandle(this);
 
@@ -136,7 +139,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await ViewModel.InitializeAsync();
-            if (!SelectPage(Program.StartPage)) NavView.SelectedItem = NavAppearance;
+            if (!SelectPage(Program.StartPage)) NavGallery.IsChecked = true;   // 平时先进画廊，同 Mac
             if (Program.PreviewUpdate)
             {
                 ShowUpdatePreview();
@@ -190,12 +193,15 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
+    private DispatcherQueueTimer? _overlayTimer;
+
     private void DismissStartupOverlay()
     {
         if (_startupDismissed) return;
         _startupDismissed = true;
         StartupOverlay.Opacity = 0;
-        var timer = DispatcherQueue.CreateTimer();
+        // 存进字段：只放局部变量会被回收，Tick 不来，动画就一直在透明的遮罩里转
+        DispatcherQueueTimer timer = _overlayTimer = DispatcherQueue.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(260);
         timer.IsRepeating = false;
         timer.Tick += (_, _) =>
@@ -236,20 +242,25 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrEmpty(tag)) return false;
         if (tag == "guide")
         {
-            NavView.SelectedItem ??= NavAppearance;
+            if (!NavRows.Any(r => r.IsChecked == true)) NavGallery.IsChecked = true;
             _ = ShowGuideAsync();
             return true;
         }
-        foreach (object o in NavView.MenuItems.Concat(NavView.FooterMenuItems))
-        {
-            if (o is NavigationViewItem item && item.Tag?.ToString() == tag)
-            {
-                NavView.SelectedItem = item;
-                return true;
-            }
-        }
-        return false;
+        if (NavRows.FirstOrDefault(r => r.Tag?.ToString() == tag) is not { } row) return false;
+        row.IsChecked = true;
+        return true;
     }
+
+    private NavRow[] NavRows => new[]
+    {
+        NavAppearance, NavGallery, NavFeatures, NavShortcuts, NavMapping, NavWorkshop, NavDicts, NavAi, NavModels, NavMigration, NavStatus, NavAbout,
+    };
+
+    private void OnManageModelsClick(object sender, RoutedEventArgs e) => SelectPage("models");
+
+    private void OnOpenStudioClick(object sender, RoutedEventArgs e) => SelectPage("appearance");
+
+    private void OnGallerySourceClick(object sender, RoutedEventArgs e) => (ContentFrame.Content as GalleryPage)?.ChooseSource();
 
     private void OnGuideClick(object sender, RoutedEventArgs e) => _ = ShowGuideAsync();
 
@@ -261,16 +272,6 @@ public sealed partial class MainWindow : Window
     {
         ThemeRoot.RequestedTheme = ToElementTheme(_themeState.Load() ?? SettingsThemeState.Dark);
         ThemeRoot.ActualThemeChanged += (_, _) => UpdateThemeChrome();
-        NavView.PaneOpening += (_, _) =>
-        {
-            GuideButton.Visibility = Visibility.Visible;
-            UpdateBannerButton.Visibility = ViewModel.HasUpdateBadge ? Visibility.Visible : Visibility.Collapsed;
-        };
-        NavView.PaneClosing += (_, _) =>
-        {
-            GuideButton.Visibility = Visibility.Collapsed;
-            UpdateBannerButton.Visibility = Visibility.Collapsed;
-        };
         UpdateThemeChrome();
     }
 
@@ -296,7 +297,7 @@ public sealed partial class MainWindow : Window
             && root.ActualWidth > 0 && root.ActualHeight > 0;
         if (!animate)
         {
-            ThemeRoot.RequestedTheme = ToElementTheme(mode);
+            ApplyTheme(mode);
             return;
         }
         // 盖住窗口用的是目标外观的底色
@@ -305,7 +306,15 @@ public sealed partial class MainWindow : Window
             : Windows.UI.Color.FromArgb(255, 246, 244, 239);
         double scale = root.XamlRoot?.RasterizationScale ?? 1.0;
         _wipe = DotWipe.Start(WipeLayer, root.ActualWidth, root.ActualHeight, scale, fill,
-            () => ThemeRoot.RequestedTheme = ToElementTheme(mode));
+            () => ApplyTheme(mode));
+    }
+
+    /// <summary>先记下新外观再切换：各页收到通知就会重建内容，那时要读到新的。</summary>
+    private void ApplyTheme(string mode)
+    {
+        ElementTheme theme = ToElementTheme(mode);
+        if (theme != ElementTheme.Default) ThemeBrushes.Current = theme;
+        ThemeRoot.RequestedTheme = theme;
     }
 
     private static ElementTheme ToElementTheme(string? mode) => mode switch
@@ -415,11 +424,12 @@ public sealed partial class MainWindow : Window
         return tcs.Task;
     }
 
-    private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    private void OnNavChecked(object sender, RoutedEventArgs e)
     {
-        if (args.SelectedItem is not NavigationViewItem item) return;
+        if (sender is not NavRow item) return;
+        PageGlyph.Glyph = item.Glyph;
         // 切页后整窗点不动时，最后几行能看出切到哪页、当时有没有对话框开着
-        Models.DiagnosticsLog.Write("nav", $"{item.Tag}｜{Services.PopupGuard.Describe(this)}");
+        DiagnosticsLog.Write("nav", $"{item.Tag}｜{Services.PopupGuard.Describe(this)}");
         Services.ClickWatch.Page = item.Tag?.ToString() ?? "";
         if (item != NavAppearance) _lastPage = item.Tag?.ToString() ?? _lastPage;
         _ = ViewModel.SelectSectionAsync(item.Tag?.ToString());

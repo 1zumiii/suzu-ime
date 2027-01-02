@@ -1,0 +1,42 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!--
+      系统控件在设置页面和弹窗里的样子，照 Mac：矮一点、圆角 6、输入框凹下去，编辑时描边变亮。
+      要合并到页面或弹窗自己的 Resources 里才有用，放进 App.xaml 时控件模板仍取框架自己的值。高对比度沿用系统颜色。
+    -->
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="TextControlBackground" Color="#F7F5F0" />
+            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#F7F5F0" />
+            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#F7F5F0" />
+            <SolidColorBrush x:Key="TextControlBorderBrush" Color="#2458524A" />
+            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#2458524A" />
+            <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#B34F80CF" />
+            <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="#FFFEFB" />
+            <SolidColorBrush x:Key="ExpanderContentBackground" Color="#FFFEFB" />
+            <SolidColorBrush x:Key="ExpanderHeaderBorderBrush" Color="#2458524A" />
+            <SolidColorBrush x:Key="ExpanderContentBorderBrush" Color="#2458524A" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+            <SolidColorBrush x:Key="TextControlBackground" Color="#14141A" />
+            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#14141A" />
+            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#14141A" />
+            <SolidColorBrush x:Key="TextControlBorderBrush" Color="#16FFFFFF" />
+            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#16FFFFFF" />
+            <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#B39B7BF7" />
+            <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="#22222B" />
+            <SolidColorBrush x:Key="ExpanderContentBackground" Color="#22222B" />
+            <SolidColorBrush x:Key="ExpanderHeaderBorderBrush" Color="#16FFFFFF" />
+            <SolidColorBrush x:Key="ExpanderContentBorderBrush" Color="#16FFFFFF" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <CornerRadius x:Key="ControlCornerRadius">6</CornerRadius>
+    <Thickness x:Key="ButtonPadding">11,3,11,4</Thickness>
+    <x:Double x:Key="ComboBoxMinHeight">28</x:Double>
+    <Thickness x:Key="ComboBoxPadding">10,3,0,5</Thickness>
+    <x:Double x:Key="TextControlThemeMinHeight">28</x:Double>
+    <Thickness x:Key="TextControlThemePadding">8,3,6,4</Thickness>
+    <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+</ResourceDictionary>

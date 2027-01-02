@@ -25,14 +25,17 @@
 
         <!-- 输入工具：触发词键帽紧跟标题，右侧用状态胶囊切换开关 -->
         <DataTemplate x:Key="ToolFieldTemplate" x:DataType="vm:BoolFieldViewModel">
-            <StackPanel Spacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsShown), Mode=OneWay}">
+            <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(IsShown), Mode=OneWay}">
                 <TextBlock
                     Text="{x:Bind GroupHeader}"
                     Style="{StaticResource SectionTitleStyle}"
                     AutomationProperties.HeadingLevel="Level2"
                     Visibility="{x:Bind ui:UiConverters.ToVisibility(HasGroupHeader)}" />
-                <Border Style="{StaticResource SettingsCardStyle}">
-                    <StackPanel Spacing="6">
+                <Border Background="{ThemeResource StudioCardBrush}" BorderBrush="{ThemeResource StudioDividerBrush}"
+                        BorderThickness="{x:Bind ui:UiConverters.CardEdge(StartsCard, EndsCard), Mode=OneWay}"
+                        CornerRadius="{x:Bind ui:UiConverters.CardCorner(StartsCard, EndsCard), Mode=OneWay}">
+                    <StackPanel Spacing="6" Margin="16,0" Padding="0,13" BorderBrush="{ThemeResource SettingsLineBrush}"
+                                BorderThickness="{x:Bind ui:UiConverters.RowLine(StartsCard), Mode=OneWay}">
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -94,17 +97,19 @@
 
         <!-- 开关型字段 -->
         <DataTemplate x:Key="BoolFieldTemplate" x:DataType="vm:BoolFieldViewModel">
-            <StackPanel Spacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsShown), Mode=OneWay}">
+            <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(IsShown), Mode=OneWay}">
                 <TextBlock
                     Text="{x:Bind GroupHeader}"
                     Style="{StaticResource SectionTitleStyle}"
                     AutomationProperties.HeadingLevel="Level2"
                     Visibility="{x:Bind ui:UiConverters.ToVisibility(HasGroupHeader)}" />
                 <!-- 实验功能：卡片左侧叠一条 4 px 橙色竖条，外层圆角把它裁成圆角 -->
-                <Border CornerRadius="8">
+                <Border Background="{ThemeResource StudioCardBrush}" BorderBrush="{ThemeResource StudioDividerBrush}"
+                        BorderThickness="{x:Bind ui:UiConverters.CardEdge(StartsCard, EndsCard), Mode=OneWay}"
+                        CornerRadius="{x:Bind ui:UiConverters.CardCorner(StartsCard, EndsCard), Mode=OneWay}">
                 <Grid>
-                <Border Style="{StaticResource SettingsCardStyle}">
-                    <StackPanel Spacing="6">
+                    <StackPanel Spacing="6" Margin="16,0" Padding="0,13" BorderBrush="{ThemeResource SettingsLineBrush}"
+                                BorderThickness="{x:Bind ui:UiConverters.RowLine(StartsCard), Mode=OneWay}">
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -133,11 +138,7 @@
                         <StackPanel
                             Spacing="8"
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(HasInlineOptions)}">
-                            <Rectangle
-                                Height="1"
-                                Margin="0,6,0,0"
-                                HorizontalAlignment="Stretch"
-                                Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            <Rectangle Height="1" Margin="0,6,0,0" Fill="{ThemeResource SettingsLineBrush}" />
                             <ItemsRepeater ItemsSource="{x:Bind InlineOptions}">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Orientation="Horizontal" Spacing="24" />
@@ -161,7 +162,6 @@
                             TextWrapping="Wrap"
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(HasError), Mode=OneWay}" />
                     </StackPanel>
-                </Border>
                 <Rectangle Width="4" HorizontalAlignment="Left" IsHitTestVisible="False" Fill="{x:Bind ui:UiConverters.AccentBrush(IsExperimental)}" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsExperimental)}" />
                 </Grid>
                 </Border>
@@ -170,17 +170,19 @@
 
         <!-- 数值型字段（整数或浮点） -->
         <DataTemplate x:Key="NumberFieldTemplate" x:DataType="vm:NumberFieldViewModel">
-            <StackPanel Spacing="8">
+            <StackPanel>
                 <TextBlock
                     Text="{x:Bind GroupHeader}"
                     Style="{StaticResource SectionTitleStyle}"
                     AutomationProperties.HeadingLevel="Level2"
                     Visibility="{x:Bind ui:UiConverters.ToVisibility(HasGroupHeader)}" />
                 <!-- 实验功能：卡片左侧叠一条 4 px 橙色竖条，外层圆角把它裁成圆角 -->
-                <Border CornerRadius="8">
+                <Border Background="{ThemeResource StudioCardBrush}" BorderBrush="{ThemeResource StudioDividerBrush}"
+                        BorderThickness="{x:Bind ui:UiConverters.CardEdge(StartsCard, EndsCard), Mode=OneWay}"
+                        CornerRadius="{x:Bind ui:UiConverters.CardCorner(StartsCard, EndsCard), Mode=OneWay}">
                 <Grid>
-                <Border Style="{StaticResource SettingsCardStyle}">
-                    <StackPanel Spacing="6">
+                    <StackPanel Spacing="6" Margin="16,0" Padding="0,13" BorderBrush="{ThemeResource SettingsLineBrush}"
+                                BorderThickness="{x:Bind ui:UiConverters.RowLine(StartsCard), Mode=OneWay}">
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -214,7 +216,6 @@
                             TextWrapping="Wrap"
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(HasError), Mode=OneWay}" />
                     </StackPanel>
-                </Border>
                 <Rectangle Width="4" HorizontalAlignment="Left" IsHitTestVisible="False" Fill="{x:Bind ui:UiConverters.AccentBrush(IsExperimental)}" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsExperimental)}" />
                 </Grid>
                 </Border>
@@ -223,17 +224,19 @@
 
         <!-- 下拉框字段：值是选项下标 -->
         <DataTemplate x:Key="ChoiceFieldTemplate" x:DataType="vm:ChoiceFieldViewModel">
-            <StackPanel Spacing="8">
+            <StackPanel>
                 <TextBlock
                     Text="{x:Bind GroupHeader}"
                     Style="{StaticResource SectionTitleStyle}"
                     AutomationProperties.HeadingLevel="Level2"
                     Visibility="{x:Bind ui:UiConverters.ToVisibility(HasGroupHeader)}" />
                 <!-- 实验功能：卡片左侧叠一条 4 px 橙色竖条，外层圆角把它裁成圆角 -->
-                <Border CornerRadius="8">
+                <Border Background="{ThemeResource StudioCardBrush}" BorderBrush="{ThemeResource StudioDividerBrush}"
+                        BorderThickness="{x:Bind ui:UiConverters.CardEdge(StartsCard, EndsCard), Mode=OneWay}"
+                        CornerRadius="{x:Bind ui:UiConverters.CardCorner(StartsCard, EndsCard), Mode=OneWay}">
                 <Grid>
-                <Border Style="{StaticResource SettingsCardStyle}">
-                    <StackPanel Spacing="6">
+                    <StackPanel Spacing="6" Margin="16,0" Padding="0,13" BorderBrush="{ThemeResource SettingsLineBrush}"
+                                BorderThickness="{x:Bind ui:UiConverters.RowLine(StartsCard), Mode=OneWay}">
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -263,7 +266,6 @@
                             TextWrapping="Wrap"
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(HasError), Mode=OneWay}" />
                     </StackPanel>
-                </Border>
                 <Rectangle Width="4" HorizontalAlignment="Left" IsHitTestVisible="False" Fill="{x:Bind ui:UiConverters.AccentBrush(IsExperimental)}" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsExperimental)}" />
                 </Grid>
                 </Border>
@@ -272,17 +274,19 @@
 
         <!-- 快捷键字段：点“录制”后按下组合键 -->
         <DataTemplate x:Key="KeyFieldTemplate" x:DataType="vm:KeyFieldViewModel">
-            <StackPanel Spacing="8">
+            <StackPanel>
                 <TextBlock
                     Text="{x:Bind GroupHeader}"
                     Style="{StaticResource SectionTitleStyle}"
                     AutomationProperties.HeadingLevel="Level2"
                     Visibility="{x:Bind ui:UiConverters.ToVisibility(HasGroupHeader)}" />
                 <!-- 实验功能：卡片左侧叠一条 4 px 橙色竖条，外层圆角把它裁成圆角 -->
-                <Border CornerRadius="8">
+                <Border Background="{ThemeResource StudioCardBrush}" BorderBrush="{ThemeResource StudioDividerBrush}"
+                        BorderThickness="{x:Bind ui:UiConverters.CardEdge(StartsCard, EndsCard), Mode=OneWay}"
+                        CornerRadius="{x:Bind ui:UiConverters.CardCorner(StartsCard, EndsCard), Mode=OneWay}">
                 <Grid>
-                <Border Style="{StaticResource SettingsCardStyle}">
-                    <StackPanel Spacing="6">
+                    <StackPanel Spacing="6" Margin="16,0" Padding="0,13" BorderBrush="{ThemeResource SettingsLineBrush}"
+                                BorderThickness="{x:Bind ui:UiConverters.RowLine(StartsCard), Mode=OneWay}">
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -344,7 +348,6 @@
                             TextWrapping="Wrap"
                             Visibility="{x:Bind ui:UiConverters.ToVisibility(HasError), Mode=OneWay}" />
                     </StackPanel>
-                </Border>
                 <Rectangle Width="4" HorizontalAlignment="Left" IsHitTestVisible="False" Fill="{x:Bind ui:UiConverters.AccentBrush(IsExperimental)}" Visibility="{x:Bind ui:UiConverters.ToVisibility(IsExperimental)}" />
                 </Grid>
                 </Border>
@@ -353,14 +356,17 @@
 
         <!-- 输入方式，两级下拉框：第一级全拼、双拼、形码（装有形码方案时才有），第二级具体方案，还没换上时有提示 -->
         <DataTemplate x:Key="ShuangpinFieldTemplate" x:DataType="vm:ChoiceFieldViewModel">
-            <StackPanel Spacing="8">
+            <StackPanel>
                 <TextBlock
                     Text="{x:Bind GroupHeader}"
                     Style="{StaticResource SectionTitleStyle}"
                     AutomationProperties.HeadingLevel="Level2"
                     Visibility="{x:Bind ui:UiConverters.ToVisibility(HasGroupHeader)}" />
-                <Border Style="{StaticResource SettingsCardStyle}">
-                    <StackPanel Spacing="8">
+                <Border Background="{ThemeResource StudioCardBrush}" BorderBrush="{ThemeResource StudioDividerBrush}"
+                        BorderThickness="{x:Bind ui:UiConverters.CardEdge(StartsCard, EndsCard), Mode=OneWay}"
+                        CornerRadius="{x:Bind ui:UiConverters.CardCorner(StartsCard, EndsCard), Mode=OneWay}">
+                    <StackPanel Spacing="8" Margin="16,0" Padding="0,13" BorderBrush="{ThemeResource SettingsLineBrush}"
+                                BorderThickness="{x:Bind ui:UiConverters.RowLine(StartsCard), Mode=OneWay}">
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -419,10 +425,11 @@
             ShuangpinTemplate="{StaticResource ShuangpinFieldTemplate}" />
     </Page.Resources>
 
-    <StackPanel Spacing="10">
+    <StackPanel Margin="0,-10,0,0">
         <!-- 仅在“AI 与排序”模式下显示 -->
         <Border
             Style="{StaticResource SettingsCardStyle}"
+            Margin="0,30,0,0"
             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowAiHeader)}">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -453,7 +460,7 @@
         <Border
             Style="{StaticResource SettingsCardStyle}"
             Padding="0"
-            CornerRadius="4"
+            Margin="0,10,0,0"
             Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowAiHeader)}">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -500,6 +507,8 @@
 
         <!-- 读取失败：留在本页，在这里说明，不影响导航 -->
         <InfoBar
+            Margin="0,20,0,0"
+            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasLoadError), Mode=OneWay}"
             IsOpen="{x:Bind ViewModel.HasLoadError, Mode=OneWay}"
             IsClosable="False"
             Severity="Warning"
@@ -510,7 +519,7 @@
         </InfoBar>
 
         <!-- 候选窗大小（“输入功能”页），存在本机，不经过设置服务 -->
-        <StackPanel Spacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasEnglish), Mode=OneWay}">
+        <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasEnglish), Mode=OneWay}">
             <TextBlock Text="候选窗" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
             <Border Style="{StaticResource SettingsCardStyle}">
                 <Grid ColumnSpacing="16">
@@ -524,6 +533,7 @@
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <Slider
+                            Style="{StaticResource StudioSliderStyle}"
                             Width="180"
                             Minimum="70"
                             Maximum="150"
@@ -550,51 +560,34 @@
             </Border>
         </StackPanel>
 
-        <!-- 骨架屏：还没有任何数据时占位，卡片样式与下面的设置项一致，数据到了直接替换，页面不跳动 -->
-        <StackPanel
-            Spacing="8"
-            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowSkeleton), Mode=OneWay}"
-            AutomationProperties.Name="正在读取设置">
-            <Border Style="{StaticResource SettingsCardStyle}">
-                <Grid ColumnSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Spacing="8" VerticalAlignment="Center">
-                        <Rectangle Width="160" Height="14" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
-                        <Rectangle Width="320" Height="12" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorTertiaryBrush}" />
-                    </StackPanel>
-                    <Rectangle Grid.Column="1" Width="40" Height="20" RadiusX="10" RadiusY="10" VerticalAlignment="Center" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
-                </Grid>
-            </Border>
-            <Border Style="{StaticResource SettingsCardStyle}">
-                <Grid ColumnSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Spacing="8" VerticalAlignment="Center">
-                        <Rectangle Width="120" Height="14" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
-                        <Rectangle Width="260" Height="12" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorTertiaryBrush}" />
-                    </StackPanel>
-                    <Rectangle Grid.Column="1" Width="40" Height="20" RadiusX="10" RadiusY="10" VerticalAlignment="Center" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
-                </Grid>
-            </Border>
-            <Border Style="{StaticResource SettingsCardStyle}">
-                <Grid ColumnSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Spacing="8" VerticalAlignment="Center">
-                        <Rectangle Width="180" Height="14" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
-                        <Rectangle Width="300" Height="12" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorTertiaryBrush}" />
-                    </StackPanel>
-                    <Rectangle Grid.Column="1" Width="120" Height="32" RadiusX="4" RadiusY="4" VerticalAlignment="Center" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
-                </Grid>
-            </Border>
-        </StackPanel>
+        <!-- 骨架屏：还没有任何数据时占位，样式与下面的设置项一致，数据到了直接替换 -->
+        <Border Style="{StaticResource SettingsGroupStyle}" Margin="0,30,0,0"
+                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.ShowSkeleton), Mode=OneWay}"
+                AutomationProperties.Name="正在读取设置">
+            <StackPanel>
+                <Grid Style="{StaticResource SettingsFirstRowStyle}">
+                        <StackPanel Spacing="7">
+                            <Rectangle Width="160" Height="13" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
+                            <Rectangle Width="300" Height="11" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorTertiaryBrush}" />
+                        </StackPanel>
+                        <Rectangle Width="30" Height="17" RadiusX="6" RadiusY="6" HorizontalAlignment="Right" VerticalAlignment="Center" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
+                    </Grid>
+                <Grid Style="{StaticResource SettingsRowStyle}">
+                        <StackPanel Spacing="7">
+                            <Rectangle Width="120" Height="13" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
+                            <Rectangle Width="260" Height="11" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorTertiaryBrush}" />
+                        </StackPanel>
+                        <Rectangle Width="30" Height="17" RadiusX="6" RadiusY="6" HorizontalAlignment="Right" VerticalAlignment="Center" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
+                    </Grid>
+                <Grid Style="{StaticResource SettingsRowStyle}">
+                        <StackPanel Spacing="7">
+                            <Rectangle Width="180" Height="13" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
+                            <Rectangle Width="280" Height="11" RadiusX="4" RadiusY="4" HorizontalAlignment="Left" Fill="{ThemeResource ControlFillColorTertiaryBrush}" />
+                        </StackPanel>
+                        <Rectangle Width="120" Height="26" RadiusX="6" RadiusY="6" HorizontalAlignment="Right" VerticalAlignment="Center" Fill="{ThemeResource ControlFillColorSecondaryBrush}" />
+                    </Grid>
+            </StackPanel>
+        </Border>
 
         <!-- 不用 ItemsRepeater：它会把滚出视野的卡片回收给别的字段，数值框先换上新范围、
              把旧值夹到边界再双向写回，导致没碰过的设置被改掉（issue #8）。字段只有几十个，不需要虚拟化。 -->
@@ -604,16 +597,17 @@
             IsTabStop="False">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
-                    <StackPanel Orientation="Vertical" Spacing="8" />
+                    <StackPanel Orientation="Vertical" />
                 </ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
         </ItemsControl>
 
         <!-- 停在英文时的辅助开关（“输入功能”页），存在本机，不经过设置服务 -->
-        <StackPanel Spacing="8" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasEnglish), Mode=OneWay}">
+        <StackPanel Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.HasEnglish), Mode=OneWay}">
             <TextBlock Text="英文状态" Style="{StaticResource SectionTitleStyle}" AutomationProperties.HeadingLevel="Level2" />
-            <Border Style="{StaticResource SettingsCardStyle}">
-                <Grid ColumnSpacing="16">
+            <Border Style="{StaticResource SettingsGroupStyle}">
+                <StackPanel>
+                <Grid Style="{StaticResource SettingsFirstRowStyle}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -631,9 +625,7 @@
                         IsOn="{x:Bind ViewModel.English.EnglishFocusHint, Mode=TwoWay}"
                         AutomationProperties.Name="切框英文提示" />
                 </Grid>
-            </Border>
-            <Border Style="{StaticResource SettingsCardStyle}">
-                <Grid ColumnSpacing="16">
+                <Grid Style="{StaticResource SettingsRowStyle}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -651,6 +643,7 @@
                         IsOn="{x:Bind ViewModel.English.EnglishIdleRevert, Mode=TwoWay}"
                         AutomationProperties.Name="英文闲置自动切回中文" />
                 </Grid>
+                </StackPanel>
             </Border>
         </StackPanel>
 
@@ -659,11 +652,11 @@
             ItemsSource="{x:Bind ViewModel.ReferenceGroups, Mode=OneWay}"
             Visibility="{x:Bind ViewModel.HasReference, Mode=OneWay}">
             <ItemsRepeater.Layout>
-                <StackLayout Orientation="Vertical" Spacing="8" />
+                <StackLayout Orientation="Vertical" />
             </ItemsRepeater.Layout>
             <ItemsRepeater.ItemTemplate>
                 <DataTemplate x:DataType="models:ShortcutRefGroup">
-                    <StackPanel Spacing="8" Margin="0,8,0,0">
+                    <StackPanel>
                         <TextBlock
                             Text="{x:Bind Title}"
                             Style="{StaticResource SectionTitleStyle}"
@@ -671,7 +664,7 @@
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <ItemsRepeater ItemsSource="{x:Bind Items}">
                                 <ItemsRepeater.Layout>
-                                    <StackLayout Orientation="Vertical" Spacing="10" />
+                                    <StackLayout Orientation="Vertical" Spacing="14" />
                                 </ItemsRepeater.Layout>
                                 <ItemsRepeater.ItemTemplate>
                                     <DataTemplate x:DataType="models:ShortcutRef">

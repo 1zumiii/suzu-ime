@@ -8,29 +8,31 @@
     DragLeave="Page_DragLeave"
     Drop="Page_Drop">
     <Grid>
-        <StackPanel Spacing="14">
-            <!-- 筛选栏与操作按钮 -->
-            <Grid ColumnSpacing="8">
+        <StackPanel Spacing="14" Margin="0,16,0,0">
+            <!-- 筛选栏与操作按钮，窄窗口时按钮换到下一行 -->
+            <Grid x:Name="Toolbar" ColumnSpacing="8" RowSpacing="8" SizeChanged="Toolbar_SizeChanged">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel x:Name="FilterBar" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" />
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <Button x:Name="SourceButton"
-                            Padding="8,5"
-                            ToolTipService.ToolTip="下载源"
-                            AutomationProperties.Name="下载源"
-                            Click="Source_Click">
-                        <FontIcon Glyph="&#xE713;" FontSize="14" />
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <ui:WrapRow x:Name="FilterBar" VerticalAlignment="Center" />
+                <StackPanel x:Name="ToolbarButtons" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button x:Name="SaveCurrentButton" Click="SaveCurrent_Click" AutomationProperties.Name="另存为我的主题">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE896;" FontSize="12" />
+                            <TextBlock Text="另存为我的主题" />
+                        </StackPanel>
                     </Button>
-                    <Button x:Name="SaveCurrentButton"
-                            Content="另存为我的主题"
-                            Click="SaveCurrent_Click" />
-                    <Button x:Name="ImportButton"
-                            Content="导入主题包"
-                            Style="{StaticResource AccentButtonStyle}"
-                            Click="Import_Click" />
+                    <Button x:Name="ImportButton" Click="Import_Click" AutomationProperties.Name="导入主题包">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE710;" FontSize="12" />
+                            <TextBlock Text="导入主题包" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </Grid>
 
@@ -55,8 +57,8 @@
                     <FontIcon Glyph="&#xF0E2;" FontSize="32"
                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                               HorizontalAlignment="Center" />
-                    <TextBlock x:Name="EmptyTitle" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                    <TextBlock x:Name="EmptySubtitle" FontSize="13"
+                    <TextBlock x:Name="EmptyTitle" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                    <TextBlock x:Name="EmptySubtitle" FontSize="12"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextWrapping="Wrap" HorizontalAlignment="Center" />
                     <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,4,0,0">

@@ -35,6 +35,13 @@ public abstract partial class SettingFieldViewModel : ObservableObject
     public string GroupHeader { get; }
     public bool HasGroupHeader => GroupHeader.Length > 0;
 
+    /// <summary>同组的字段拼成一张卡片：这一段是不是卡片的第一行、最后一行。</summary>
+    [ObservableProperty]
+    private bool _startsCard = true;
+
+    [ObservableProperty]
+    private bool _endsCard = true;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
     private string _errorMessage = "";

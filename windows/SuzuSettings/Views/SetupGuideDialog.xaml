@@ -40,8 +40,8 @@
         <!-- 卡片里的分隔线，左侧与文字对齐 -->
         <Style x:Key="RowDividerStyle" TargetType="Border">
             <Setter Property="Height" Value="1" />
-            <Setter Property="Margin" Value="16,0,0,0" />
-            <Setter Property="Background" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="Margin" Value="16,0" />
+            <Setter Property="Background" Value="{ThemeResource SettingsLineBrush}" />
         </Style>
         <!-- 组合预设的一项：缺模型的带下载图标（同模型页） -->
         <DataTemplate x:Key="GuidePresetChoiceTemplate" x:DataType="vm:PresetChoice">
@@ -67,8 +67,8 @@
         </Grid.ColumnDefinitions>
 
         <!-- ================= 左侧：欢迎与步骤 ================= -->
-        <Border Padding="18,20,12,18" CornerRadius="8" BorderThickness="1"
-                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+        <Border Padding="18,20,12,18" CornerRadius="12" BorderThickness="1"
+                Background="{ThemeResource StudioBarBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
             <StackPanel>
                 <Image Source="ms-appx:///Assets/suzu.png" Width="48" Height="48" HorizontalAlignment="Left"
@@ -82,7 +82,7 @@
                             Command="{x:Bind ViewModel.GoToStepCommand}" CommandParameter="0"
                             AutomationProperties.Name="{x:Bind ViewModel.InputStepName, Mode=OneWay}">
                         <Grid>
-                            <Border CornerRadius="6" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.14"
+                            <Border CornerRadius="7" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.19"
                                     Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsInputStep), Mode=OneWay}" />
                             <Grid Padding="8,8,10,8" ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
@@ -117,7 +117,7 @@
                             Command="{x:Bind ViewModel.GoToStepCommand}" CommandParameter="1"
                             AutomationProperties.Name="{x:Bind ViewModel.SchemeStepName, Mode=OneWay}">
                         <Grid>
-                            <Border CornerRadius="6" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.14"
+                            <Border CornerRadius="7" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.19"
                                     Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsSchemeStep), Mode=OneWay}" />
                             <Grid Padding="8,8,10,8" ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
@@ -152,7 +152,7 @@
                             Command="{x:Bind ViewModel.GoToStepCommand}" CommandParameter="2"
                             AutomationProperties.Name="{x:Bind ViewModel.ModelStepName, Mode=OneWay}">
                         <Grid>
-                            <Border CornerRadius="6" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.14"
+                            <Border CornerRadius="7" Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.19"
                                     Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.IsModelStep), Mode=OneWay}" />
                             <Grid Padding="8,8,10,8" ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>

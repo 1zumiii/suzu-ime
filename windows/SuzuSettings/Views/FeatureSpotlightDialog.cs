@@ -39,13 +39,13 @@ public sealed class FeatureSpotlightDialog : ContentDialog
         Brush accent = ThemeBrushes.Get("PleromaAccentBrush", theme), secondary = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
         var hero = new Grid
         {
-            Height = 180, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1),
+            Height = 180, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1),
             Background = ThemeBrushes.Get("HenosisCardBrush", theme), BorderBrush = ThemeBrushes.Get("HenosisCardStrokeBrush", theme),
         };
         hero.Children.Add(new CelestialArt { Mode = spotlight.ArtMode });
         var heading = new StackPanel { Spacing = 4, Margin = new Thickness(20), VerticalAlignment = VerticalAlignment.Bottom };
         heading.Children.Add(new TextBlock { Text = "新功能", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = accent });
-        heading.Children.Add(new TextBlock { Text = spotlight.Title, FontSize = 26, FontWeight = FontWeights.SemiBold });
+        heading.Children.Add(new TextBlock { Text = spotlight.Title, FontSize = 23, FontWeight = FontWeights.SemiBold });
         hero.Children.Add(heading);
 
         var body = new StackPanel { Width = BodyWidth, Spacing = 16 };

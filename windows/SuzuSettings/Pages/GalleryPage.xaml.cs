@@ -123,7 +123,6 @@ public sealed partial class GalleryPage : Page
         bool busy = vm.IsBusy;
         SaveCurrentButton.IsEnabled = !busy;
         ImportButton.IsEnabled = !busy;
-        SourceButton.IsEnabled = !busy;
 
         RenderFilterBar(vm);
         RenderOnlineStatus(vm);
@@ -204,10 +203,8 @@ public sealed partial class GalleryPage : Page
     private void RenderFilterBar(GalleryViewModel vm)
     {
         FilterBar.Children.Clear();
-        Brush subtleBg = SubtleFillBrush;
-        Brush textPrimary = TextPrimaryBrush;
-        Brush textSecondary = TextSecondaryBrush;
-        Brush white = WhiteBrush;
+        SolidColorBrush accent = AccentBrush;
+        Brush textPrimary = TextPrimaryBrush, textSecondary = TextSecondaryBrush;
 
         foreach (var (filter, label) in Filters)
         {
@@ -218,31 +215,32 @@ public sealed partial class GalleryPage : Page
             else if (filter == GalleryFilter.Official && vm.Library != null)
                 count += vm.Online.Themes.Count(t => t.ClaimsOfficial && OnlineGallery.LocalItem(t, vm.Library) == null);
 
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
             row.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 13,
+                FontSize = 12,
                 FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal,
-                Foreground = selected ? white : textPrimary,
+                Foreground = selected ? accent : textPrimary,
             });
             row.Children.Add(new TextBlock
             {
                 Text = count.ToString(),
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = selected ? new SolidColorBrush(Windows.UI.Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF)) : textSecondary,
+                Foreground = selected ? accent : textSecondary,
             });
 
             var btn = new Button
             {
                 Content = row,
-                Padding = new Thickness(12, 4, 12, 4),
-                CornerRadius = new CornerRadius(14),
-                BorderThickness = new Thickness(0),
+                Style = (Style)Application.Current.Resources["StudioBarButtonStyle"],
+                Padding = new Thickness(12, 0, 12, 0),
+                CornerRadius = new CornerRadius(13),
+                Background = selected ? Tint(accent, 0x30) : ThemeBrushes.Get("StudioCardBrush", ThemeBrushes.ThemeOf(this)),
+                BorderBrush = selected ? Tint(accent, 0x80) : ThemeBrushes.Get("StudioDividerBrush", ThemeBrushes.ThemeOf(this)),
             };
-            if (selected) btn.Style = AccentButtonStyle;
-            else btn.Background = subtleBg;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(btn, $"{label} {count}");
             GalleryFilter captured = filter;
             btn.Click += (_, _) => vm.Filter = captured;
             FilterBar.Children.Add(btn);
@@ -312,18 +310,17 @@ public sealed partial class GalleryPage : Page
         if (!prepared) previewHost.Children.Add(MakeSkeleton());
         if (isActive)
         {
-            previewHost.Children.Add(MakeBadge("\uE73E", "当前使用", AccentBrush, WhiteBrush, HorizontalAlignment.Left));
+            previewHost.Children.Add(MakeBadge("", "当前使用", Tint(AccentBrush, 0xEB), WhiteBrush, HorizontalAlignment.Left));
         }
         if (isScene) previewHost.Children.Add(MakeSceneBadge());
         else if (prepared && media.Animated) previewHost.Children.Add(MakeMotionBadge());
 
         var favBtn = new Button
         {
-            Width = 28,
-            Height = 28,
+            Style = (Style)Application.Current.Resources["StudioPlainButtonStyle"],
+            Width = 24,
+            Height = 22,
             Padding = new Thickness(0),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderThickness = new Thickness(0),
             IsEnabled = !busy,
             Content = new FontIcon
             {
@@ -335,6 +332,7 @@ public sealed partial class GalleryPage : Page
             },
         };
         ToolTipService.SetToolTip(favBtn, item.Meta.Favorite ? "取消收藏" : "收藏");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(favBtn, item.Meta.Favorite ? "取消收藏" : "收藏");
         favBtn.Click += async (_, _) => await vm.ToggleFavoriteAsync(item);
 
         string sourceLabel = item.Meta.Source switch
@@ -350,7 +348,7 @@ public sealed partial class GalleryPage : Page
 
         if (update != null && vm.DownloadingId == update.Id)
         {
-            leftActions.Children.Insert(0, MakeDownloading());
+            leftActions.Children.Add(MakeDownloading());
         }
         else if (update != null)
         {
@@ -361,20 +359,20 @@ public sealed partial class GalleryPage : Page
             });
             ToolTipService.SetToolTip(updateBtn, $"在线画廊有新版本 {update.Version}");
             updateBtn.Click += async (_, _) => await vm.InstallOnlineAsync(update);
-            leftActions.Children.Insert(0, updateBtn);
+            leftActions.Children.Add(updateBtn);
         }
 
         var moreBtn = new Button
         {
+            Style = (Style)Application.Current.Resources["StudioPlainButtonStyle"],
             Width = 28,
-            Height = 28,
+            Height = 24,
             Padding = new Thickness(0),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderThickness = new Thickness(0),
             IsEnabled = !busy,
             Content = new FontIcon { Glyph = "\uE712", FontSize = 14, Foreground = TextSecondaryBrush },
         };
         ToolTipService.SetToolTip(moreBtn, "更多操作");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(moreBtn, "更多操作");
         var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {
@@ -393,31 +391,33 @@ public sealed partial class GalleryPage : Page
         };
         moreBtn.Flyout = menu;
 
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, VerticalAlignment = VerticalAlignment.Center };
-        tools.Children.Add(favBtn);
-        tools.Children.Add(moreBtn);
+        var corner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        corner.Children.Add(favBtn);
+        corner.Children.Add(MakePill(sourceLabel));
 
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(previewHost);
-        body.Children.Add(MakeInfoBlock(item.Meta.Name, MakeMetaLine(author, isOfficial,
-            isOfficial ? "官方主题" : "未验证作者身份", sourceLabel), tools, leftActions));
+        body.Children.Add(MakeCardRow(MakeNameLine(item.Meta.Name, author, isOfficial), corner, 22));
+        body.Children.Add(MakeCardRow(leftActions, moreBtn, 24));
 
         var card = new Border
         {
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(12),
             Padding = new Thickness(12),
             BorderThickness = new Thickness(isActive ? 1.5 : 1),
-            BorderBrush = CardBorderBrush(isActive),
-            Background = CardFillBrush,
+            BorderBrush = CardBorderBrush(isActive, false),
+            Background = CardFillBrush(false),
             Child = body,
             CanDrag = !busy,
             AllowDrop = true,
             Tag = item.Id,
         };
 
-        card.PointerEntered += (_, _) => preview.Play(true);
-        card.PointerExited += (_, _) => preview.Play(false);
-        card.PointerCanceled += (_, _) => preview.Play(false);
+        TrackHover(card, isActive, on =>
+        {
+            preview.Play(on);
+            applyBtn.Lit = on;
+        });
 
         // 拖拽排序：拖动中只改内存，松手写一次排序文件（G15），结束时清理 _draggingId（G7）
         card.DragStarting += (_, args) =>
@@ -478,6 +478,7 @@ public sealed partial class GalleryPage : Page
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
 
         // 下载中只显示进度，不出按钮
+        CardActionButton? main = null;
         bool downloading = vm.DownloadingId == theme.Id;
         if (downloading) actions.Children.Add(MakeDownloading());
         OnlineThemeStatus? status = downloading ? null : vm.StatusOf(theme);
@@ -486,13 +487,13 @@ public sealed partial class GalleryPage : Page
             case OnlineThemeStatus.NotInstalled:
                 var dlBtn = MakePrimaryButton("下载", !busy);
                 dlBtn.Click += async (_, _) => await vm.InstallOnlineAsync(theme);
-                actions.Children.Add(dlBtn);
+                actions.Children.Add(main = dlBtn);
                 break;
             case OnlineThemeStatus.UpdateAvailable u:
                 var upBtn = MakePrimaryButton("更新", !busy);
                 ToolTipService.SetToolTip(upBtn, $"本地版本 {u.From}");
                 upBtn.Click += async (_, _) => await vm.InstallOnlineAsync(theme);
-                actions.Children.Add(upBtn);
+                actions.Children.Add(main = upBtn);
                 break;
             case OnlineThemeStatus.Installed:
                 actions.Children.Add(new TextBlock
@@ -516,19 +517,26 @@ public sealed partial class GalleryPage : Page
 
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(previewHost);
-        body.Children.Add(MakeInfoBlock(theme.Name, MakeMetaLine(theme.Author, official,
-            official ? "官方主题" : "未验证作者身份",
-            $"v{theme.Version}", FormatSize(theme.PackageSize)), null, actions));
-
-        return new Border
+        body.Children.Add(MakeCardRow(MakeNameLine(theme.Name, theme.Author, official), MakePill("在线"), 22));
+        body.Children.Add(MakeCardRow(actions, new TextBlock
         {
-            CornerRadius = new CornerRadius(8),
+            Text = $"v{theme.Version} · {FormatSize(theme.PackageSize)}",
+            FontSize = 11,
+            Foreground = TextSecondaryBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+        }, 24));
+
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(12),
             Padding = new Thickness(12),
             BorderThickness = new Thickness(1),
-            BorderBrush = CardBorderBrush(false),
-            Background = CardFillBrush,
+            BorderBrush = CardBorderBrush(false, false),
+            Background = CardFillBrush(false),
             Child = body,
         };
+        TrackHover(card, false, on => { if (main != null) main.Lit = on; });
+        return card;
     }
 
     private async void LoadOnlinePreview(GalleryViewModel vm, GalleryCatalogTheme theme, GalleryMiniPreview preview, UIElement skeleton)
@@ -548,14 +556,14 @@ public sealed partial class GalleryPage : Page
 
     // ---------------------------------------------------------------- UI 辅助
 
-    /// <summary>卡片里的小按钮：对应 Mac 的 controlSize(.small)，字 12、高 26，圆角用 Windows 原生的 4。</summary>
+    /// <summary>卡片里的小按钮：对应 Mac 的 controlSize(.small)，字 12、高 24、圆角 6。</summary>
     private static T SmallButton<T>(T b) where T : Control
     {
         b.FontSize = 12;
-        b.Height = 26;
+        b.Height = 24;
         b.MinHeight = 0;
         b.Padding = new Thickness(10, 0, 10, 1);
-        b.CornerRadius = new CornerRadius(4);
+        b.CornerRadius = new CornerRadius(6);
         b.VerticalAlignment = VerticalAlignment.Center;
         return b;
     }
@@ -566,79 +574,6 @@ public sealed partial class GalleryPage : Page
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         row.Children.Add(new ProgressRing { IsActive = true, Width = 14, Height = 14, MinWidth = 0, MinHeight = 0 });
         row.Children.Add(new TextBlock { Text = "正在下载…", FontSize = 12, Foreground = TextSecondaryBrush, VerticalAlignment = VerticalAlignment.Center });
-        return row;
-    }
-
-    /// <summary>
-    /// 卡片文字区（两行）：
-    ///   名称 ………………………… 收藏 ⋯
-    ///   ✓ 作者 · 来源/版本 ……… [按钮]
-    /// 作者和来源、版本合成一行淡色小字，不再各自套胶囊；在线卡片靠“下载”按钮自明，不另挂“在线”标签。
-    /// </summary>
-    private Grid MakeInfoBlock(string name, UIElement meta, UIElement? tools, UIElement actions)
-    {
-        var grid = new Grid { RowSpacing = 4, ColumnSpacing = 8 };
-        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
-        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(new TextBlock
-        {
-            Text = name,
-            FontSize = 14,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = TextPrimaryBrush,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        if (tools is FrameworkElement t)
-        {
-            t.HorizontalAlignment = HorizontalAlignment.Right;
-            t.Margin = new Thickness(0, 0, -6, 0);   // 图标按钮自带内边距，往右收齐到卡片内容边
-            Grid.SetColumn(t, 1);
-            grid.Children.Add(t);
-        }
-        Grid.SetRow((FrameworkElement)meta, 1);
-        grid.Children.Add(meta);
-        Grid.SetRow((FrameworkElement)actions, 1);
-        Grid.SetColumn((FrameworkElement)actions, 1);
-        grid.Children.Add(actions);
-        return grid;
-    }
-
-    /// <summary>“✓ 作者 · 附加信息”：官方作者前是强调色的勾，其余是淡色人像。</summary>
-    private StackPanel MakeMetaLine(string author, bool official, string tooltip, params string[] extras)
-    {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        Brush secondary = TextSecondaryBrush;
-        var who = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
-        who.Children.Add(new FontIcon
-        {
-            Glyph = official ? "\uE930" : "\uE77B",
-            FontSize = 12,
-            Foreground = official ? AccentBrush : secondary,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        if (!string.IsNullOrEmpty(author))
-        {
-            who.Children.Add(new TextBlock
-            {
-                Text = author,
-                FontSize = 12,
-                Foreground = official ? TextPrimaryBrush : secondary,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 110,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-        }
-        ToolTipService.SetToolTip(who, tooltip);
-        row.Children.Add(who);
-        foreach (string extra in extras)
-        {
-            if (string.IsNullOrEmpty(extra)) continue;
-            row.Children.Add(new TextBlock { Text = "·", FontSize = 12, Foreground = secondary, VerticalAlignment = VerticalAlignment.Center });
-            row.Children.Add(new TextBlock { Text = extra, FontSize = 12, Foreground = secondary, VerticalAlignment = VerticalAlignment.Center });
-        }
         return row;
     }
 
@@ -677,9 +612,10 @@ public sealed partial class GalleryPage : Page
             await vm.SaveCurrentAsync(res.Name, res.Author);
     }
 
-    private async void Source_Click(object sender, RoutedEventArgs e)
+    /// <summary>页头上的“下载源”。</summary>
+    public async void ChooseSource()
     {
-        if (ViewModel is not { } vm) return;
+        if (ViewModel is not { IsBusy: false } vm) return;
         var (applied, url) = await GalleryDialogs.ShowSourceAsync(XamlRoot, vm.Online, vm.Online.Themes.Count, vm.OnlineError);
         if (applied) await vm.SetSourceAsync(url);
     }

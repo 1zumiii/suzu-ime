@@ -138,6 +138,27 @@ public sealed partial class ModelsPage : Page
         if (ViewModel?.Voice is { } voice) voice.IsRecording = false;
     }
 
+    /// <summary>窄窗口时基础、协同、精排各占一行，免得模型名被截断。</summary>
+    private void OnSlotsSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        bool narrow = e.NewSize.Width < 560;
+        if (narrow == (Slots.RowSpacing > 0)) return;
+        Slots.RowSpacing = narrow ? 8 : 0;
+        foreach (FrameworkElement child in Slots.Children.OfType<FrameworkElement>())
+        {
+            if (child is Microsoft.UI.Xaml.Shapes.Rectangle line)
+            {
+                line.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+                continue;
+            }
+            // 第 0、2、4 列各是一格
+            if (child.Tag is not int column) child.Tag = column = Grid.GetColumn(child);
+            Grid.SetRow(child, narrow ? column / 2 : 0);
+            Grid.SetColumn(child, narrow ? 0 : column);
+            Grid.SetColumnSpan(child, narrow ? 5 : 1);
+        }
+    }
+
     private async void OnManageClick(object sender, RoutedEventArgs e)
     {
         ViewModel?.ClearManagerMessage();

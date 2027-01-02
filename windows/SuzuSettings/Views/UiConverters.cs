@@ -17,6 +17,14 @@ public static class UiConverters
 
     public static bool Not(bool value) => !value;
 
+    /// <summary>页头右侧的按钮只在自己那页显示。</summary>
+    public static Visibility OnPage(string current, string tag) => ToVisibility(current == tag);
+
+    // 输入功能等页的字段各是一段，拼成一张卡片：首尾两段带圆角，中间的接在一起，段与段之间一条细线
+    public static CornerRadius CardCorner(bool first, bool last) => new(first ? 12 : 0, first ? 12 : 0, last ? 12 : 0, last ? 12 : 0);
+    public static Thickness CardEdge(bool first, bool last) => new(1, first ? 1 : 0, 1, last ? 1 : 0);
+    public static Thickness RowLine(bool first) => new(0, first ? 0 : 1, 0, 0);
+
     /// <summary>页面标题同行的小字，前面空一格。</summary>
     public static string TitleNote(string note) => note.Length > 0 ? "  " + note : "";
 

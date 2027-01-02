@@ -21,7 +21,7 @@ namespace SuzuSettings.Views;
 public sealed class GalleryMiniPreview : Grid
 {
     public const double PreviewHeight = 150;
-    public const double PreviewCornerRadius = 4;
+    public const double PreviewCornerRadius = 9;
     // 手绘的候选字是 11，放大到和引擎画的卡片一样大
     private const double ContentScale = CardFrame.TextSize / 11;
     private static readonly string[] Words = { "方寸", "画廊", "输入" };   // 与在线封面图相同
@@ -83,9 +83,10 @@ public sealed class GalleryMiniPreview : Grid
     public GalleryMiniPreview()
     {
         Height = PreviewHeight;
-        CornerRadius = new CornerRadius(PreviewCornerRadius);   // Windows 原生控件圆角，比 Mac 的 9 收一些
+        CornerRadius = new CornerRadius(PreviewCornerRadius);
         ApplyWellBackground();
         ActualThemeChanged += (_, _) => ApplyWellBackground();
+        Loaded += (_, _) => ApplyWellBackground();   // 建的时候还不在窗口里，外观可能正在切换
 
         // 单行紧凑候选条：1 方寸  2 画廊  3 输入（唯一决定候选框宽高的元素）
         _hiIndex = new TextBlock { Text = "1", FontSize = 8.5, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.85 };
@@ -726,7 +727,7 @@ public sealed class GalleryMiniPreview : Grid
     {
         bool dark = ThemeBrushes.IsDark(this);
         Background = new SolidColorBrush(dark
-            ? Color.FromArgb(0xFF, 0x24, 0x24, 0x29)
+            ? Color.FromArgb(0xFF, 0x13, 0x13, 0x18)
             : Color.FromArgb(0xFF, 0xE8, 0xE5, 0xDD));
     }
 }

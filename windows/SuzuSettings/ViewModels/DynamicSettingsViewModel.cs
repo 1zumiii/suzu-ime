@@ -361,6 +361,12 @@ public sealed partial class DynamicSettingsViewModel : PageViewModelBase
             shown.Add(f);
         }
         Flush();
+        for (int i = 0; i < shown.Count; i++)
+        {
+            shown[i].StartsCard = i == 0 || shown[i].HasGroupHeader || shown[i].Meta.Group != shown[i - 1].Meta.Group;
+            if (i > 0) shown[i - 1].EndsCard = shown[i].StartsCard;
+        }
+        if (shown.Count > 0) shown[^1].EndsCard = true;
         return shown;
     }
 
