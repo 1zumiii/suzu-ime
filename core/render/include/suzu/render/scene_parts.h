@@ -119,9 +119,10 @@ struct SceneThemeSurfaceFx {
 // 路线上的一点，相对矩形，单位与矩形相同；back 为真时正在往回走
 void AlongRoute(const SceneRoute& r, const RectF& rect, float scale, double t, float& x, float& y, bool& back) noexcept;
 
-// 把模型拉成指定的半宽半高（模型自己的单位）。目标比两头加起来还小时，整个按比例缩
+// 把模型拉成指定的半宽半高（模型自己的单位）。目标比两头加起来还小时，整个按比例缩。
+// lay 为真时贴图不跟着拉长，照原来的疏密接着铺
 bool Deformed(const SceneModel& m) noexcept;
-std::shared_ptr<const Mesh> StretchMesh(const Mesh& mesh, const SceneStretch& how, float half_w, float half_h);
+std::shared_ptr<const Mesh> StretchMesh(const Mesh& mesh, const SceneStretch& how, float half_w, float half_h, bool lay = false);
 void MeshHalf(const Mesh& mesh, float& half_w, float& half_h) noexcept;
 
 }  // namespace suzu::render

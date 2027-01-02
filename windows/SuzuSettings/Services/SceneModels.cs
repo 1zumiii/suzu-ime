@@ -16,7 +16,12 @@ public static partial class SceneModels
     /// <summary>引擎检查模型时给出的原因，换成用户能照着改的说法。</summary>
     public static string Explain(string reason) => reason switch
     {
-        _ when reason.Contains("texture") => "模型带有贴图，暂不支持。请在建模软件里改用纯色材质后再导出。",
+        _ when reason.Contains("transmission") => "透光材质暂不支持贴图。请去掉透光属性上的贴图后再导出。",
+        _ when reason.Contains("too large") => "贴图过大。请将贴图缩小到 2048 像素以内后再导出。",
+        _ when reason.Contains("embedded") => "贴图不在文件中。请在导出时选择将贴图一并打包。",
+        _ when reason.Contains("has no textures") => "文件中没有贴图。",
+        _ when reason.Contains("TEXCOORD") || reason.Contains("texture coordinate") => "模型缺少贴图坐标。请在建模软件里展开 UV 后再导出。",
+        _ when reason.Contains("texture") || reason.Contains("image") => "无法读取模型的贴图。请改用 PNG 或 JPEG 格式后再导出。",
         _ when reason.Contains("overlapping") => "模型里叠在一起的面太多，画起来会卡。请删掉内部和重复的面后再导出。",
         _ when reason.Contains("too many") || reason.Contains("out of bounds") => "模型太精细，最多支持 2 万个顶点和 2 万个三角面。请减面后再导出。",
         _ when reason.Contains("skinning") => "模型带有骨骼，暂不支持。请应用骨架修改器后再导出。",
@@ -56,8 +61,8 @@ public static partial class SceneModels
         }
     }
 
-    /// <summary>模型文件自带的透光属性；没写的是引擎的默认值。</summary>
-    public readonly record struct Glass(bool Transmits, double Amount, double Ior, double Dispersion, double Density, string Tint)
+    /// <summary>模型文件自带的透光属性，以及有没有贴图；没写的是引擎的默认值。</summary>
+    public readonly record struct Glass(bool Transmits, double Amount, double Ior, double Dispersion, double Density, string Tint, bool Textured = false)
     {
         public static readonly Glass None = new(false, 1, 1.5, 0, 0.6, "#FFFFFF");
     }
@@ -67,7 +72,7 @@ public static partial class SceneModels
     {
         public int Transmits;
         public float Amount, Ior, Dispersion, Density;
-        public byte R, G, B, Unused;
+        public byte R, G, B, Textured;
     }
 
     [DllImport("SuzuControl.dll", CallingConvention = CallingConvention.Cdecl)]
@@ -76,7 +81,7 @@ public static partial class SceneModels
     public static Glass ReadGlass(byte[] bytes)
     {
         if (suzu_win_control_model_glass(bytes, bytes.Length, out NativeGlass g) != 0) return Glass.None;
-        return new(g.Transmits != 0, Tidy(g.Amount), Tidy(g.Ior), Tidy(g.Dispersion), Tidy(g.Density), $"#{g.R:X2}{g.G:X2}{g.B:X2}");
+        return new(g.Transmits != 0, Tidy(g.Amount), Tidy(g.Ior), Tidy(g.Dispersion), Tidy(g.Density), $"#{g.R:X2}{g.G:X2}{g.B:X2}", g.Textured != 0);
 
         static double Tidy(float v) => Math.Round(v, 4);
     }

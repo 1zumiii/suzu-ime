@@ -51,10 +51,9 @@ public static class ScenePackage
         SceneDocument scene = SceneDocument.Parse(package.Id, package.Text) ?? throw new AppearanceArchive.InvalidArchiveException("主题包里的场景有误");
         string dir = Path.Combine(userDir, "scenes");
         if (scene.Owner == SceneOwner.Original && SameAsInstalled(userDir, scene, package)) return package.Id;
-        foreach (ScenePartId part in scene.Parts.Where(p => p.Kind == ScenePartKind.Model))
+        foreach (string name in scene.ModelFiles())
         {
-            string name = scene.String(part, "file", "");
-            if (package.Models.TryGetValue(name, out byte[]? bytes)) scene.SetString(part, "file", SceneModels.Save(dir, bytes));
+            if (package.Models.TryGetValue(name, out byte[]? bytes)) scene.RenameFile(name, SceneModels.Save(dir, bytes));
             else if (SceneThemes.FindAsset(userDir, name) == null) throw new AppearanceArchive.InvalidArchiveException("主题包缺少场景所需的模型");
         }
 

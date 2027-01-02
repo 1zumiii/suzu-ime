@@ -27,13 +27,13 @@
 
 ## 场景字段
 
-场景文件最大为 256 KB。`models[].file` 引用 glTF 2.0 二进制模型（`.glb`）。单个模型最大为 8 MB，最多包含 20,000 个顶点和 60,000 个索引。使用三角网格，不支持纹理贴图、骨骼和压缩扩展。引擎忽略模型内嵌的动画，可通过场景属性控制运动。
+场景文件最大为 256 KB。`models[].file` 引用 glTF 2.0 二进制模型（`.glb`）。单个模型最大为 8 MB，最多包含 20,000 个顶点和 60,000 个索引。使用三角网格，可带贴图，不支持骨骼和压缩扩展。引擎忽略模型内嵌的动画，可通过场景属性控制运动。
 
 | 键 | 内容 |
 |---|---|
 | `template` | 主题要求的排版模板：`classic`、`pill`、`card_grid` 或 `minimal_inline`。省略时使用用户的设置 |
 | `colors` | `theme`（默认）使用文件里的颜色；`user` 跟随用户的配色和深浅色。跟随时，`base` 只用于表示材质内部的明暗关系，`text` 可省略 |
-| `materials.<名称>` | `base`（必填）、`opacity`（0–1）、`roughness`（0 光滑，1 漫射）、`thickness`（0–40）、`grain`（0–1，磨砂或纸纹）、`metal`（0–1，上亮下暗的反光和横向拉丝）、`reflect`（0–1，像釉面一样映出模型和光环自带的灯；与 `metal` 同用时为抛光金属）、`lit`（光照响应，写 `false` 即不受光源影响，只显示底色和自发光，需要 3.3.0 及以上版本）、`emission`（`color`、`intensity`）、`gradient`（另一端的 `base`、`emission` 和方向 `angle`；要两种以上的颜色或自己排位置时写 `colors`（2–4 个看上去的颜色，第一个与 `base` 相同）和 `stops`（0–1，由小到大，省略时均匀排开），需要 3.4.0 及以上版本）、`dots`（可带 `color`，规则纹理：`shape` 为 `dot`（默认）、`square` 方格或 `hex` 蜂窝，`spacing`、`radius`、`strength`；画网时 `radius` 是线宽的一半。`layer` 为 `back`（默认，在文字后面提亮）或 `front`（只用于网，挡在文字和光的前面，`strength` 是遮掉多少光），`shape` 和 `layer` 需要 3.3.0 及以上版本） |
+| `materials.<名称>` | `base`（必填）、`opacity`（0–1）、`roughness`（0 光滑，1 漫射）、`thickness`（0–40）、`grain`（0–1，磨砂或纸纹）、`metal`（0–1，上亮下暗的反光和横向拉丝）、`reflect`（0–1，像釉面一样映出模型和光环自带的灯；与 `metal` 同用时为抛光金属）、`lit`（光照响应，写 `false` 即不受光源影响，只显示底色和自发光，需要 3.3.0 及以上版本）、`emission`（`color`、`intensity`）、`gradient`（另一端的 `base`、`emission` 和方向 `angle`；要两种以上的颜色或自己排位置时写 `colors`（2–4 个看上去的颜色，第一个与 `base` 相同）和 `stops`（0–1，由小到大，省略时均匀排开），需要 3.4.0 及以上版本）、`dots`（可带 `color`，规则纹理：`shape` 为 `dot`（默认）、`square` 方格或 `hex` 蜂窝，`spacing`、`radius`、`strength`；画网时 `radius` 是线宽的一半。`layer` 为 `back`（默认，在文字后面提亮）或 `front`（只用于网，挡在文字和光的前面，`strength` 是遮掉多少光），`shape` 和 `layer` 需要 3.3.0 及以上版本）、`texture`（铺贴图，见“贴图”） |
 | `slots.panel`、`slots.header`、`slots.item`、`slots.selected` | `material`（必填）、`shape`（`rounded` 或 `chamfer`）、`elevation`（决定投影）、`outline`。`header` 是拼音行的底板；`item` 仅在卡片模板中生效；`selected` 另有 `lift`（上浮距离，文字随之移动）。省略 `panel` 时没有整块底板 |
 | `slots.base` | 实体边框。`align`（`inside` 默认、`center`、`outside`，画在候选框的边的哪一侧）、`fill`（`true` 时同一种材质垫在候选卡片后面，填满卡片之间的缝，没有 `item` 时不起作用）、`corner`（外沿的圆角或切角，不写时按粗细自动）、`sides`（上、右、下、左的粗细，0–24，0 为没有）、`pager`（右边加宽，把翻页箭头包进去），其余同上。需要 3.3.0 及以上版本 |
 | `slots.pager` | 翻页箭头的底板，字段同 `slots.item`。需要 3.3.0 及以上版本 |
@@ -43,7 +43,7 @@
 | `slots.*.outline` | `width`、`opacity`、`colors`（1–4 个，沿渐变方向排列）、`stops`（每个颜色的位置，0–1，由小到大，个数与 `colors` 相同；省略时均匀排开，用到它时需要 3.4.0 及以上版本）、`angle`、`speed`（度/秒，颜色绕边缘流动）、`segments`、`align`（`inside` 默认、`center`、`outside`） |
 | `slots.*.outline.segments` | 分别指定四边和四角的描边，覆盖 `width`。`sides`（上、右、下、左的粗细）、`corners`（左上、右上、右下、左下的粗细）、`spans`（每条边占多长，0–1，默认 0.8，其余归两头的角）、`caps`（`flat` 或 `round`，断开处的形状）。需要 3.1.0 及以上版本，旧版会拒绝整个场景 |
 | `lights[]`（最多 4 盏） | `anchor`（见“部件的通用属性”，不能用 `item`）、`position`（`[u, v, 高度]`，u、v 为锚点矩形内的比例）、`size`、`color`、`intensity`、`motion`、`pulse` |
-| `models[]`（最多 8 个） | `file`、`anchor`、`position`（`[u, v]`）、`offset`（`[x, y]`，再平移的固定距离，不随面板大小变）、`size`（直径）、`rotation`、`spin`（度/秒）、`layer`（`front` 或 `back`）、`z`、`motion` |
+| `models[]`（最多 8 个） | `file`、`anchor`、`position`（`[u, v]`）、`offset`（`[x, y]`，再平移的固定距离，不随面板大小变）、`size`（直径）、`rotation`、`spin`（度/秒）、`layer`（`front` 或 `back`）、`z`、`motion`、`texture`（使用文件中的贴图，见“贴图”） |
 | `rings[]`（最多 8 个） | 椭圆环，上半圈在后，下半圈在前。`anchor`、`position`、`size`（均为锚点矩形的比例）、`tilt`、`width`、`color`（必填）、`opacity`（`[后, 前]`）、`count`（等分段数）、`start`、`arc`（每段的角度）、`trail`（渐隐拖尾）、`ticks`（大于 0 时改画此长度的刻度）、`glow`、`speed`、`z` |
 | `sprites[]`（最多 12 个） | 像素贴图，每格对应一个字符。`palette`（1–48 种颜色，键是一个字符）、`rows`（每行一个字符串，空格和 `.` 为透明）或 `frames`（1–64 帧，每帧写法同 `rows`，大小相同），最大 128×64 格；`fps`（帧率，0–30）、`unit`（像素格尺寸，0.25–20，默认 2）、`opacity`、`bloom`、`anchor`、`position`、`offset`、`z`（默认 5）、`motion`。需要 3.7.0 及以上版本 |
 | `particles[]`（最多 6 个） | 粒子，见“粒子”。需要 4.2.0 及以上版本 |
@@ -237,11 +237,39 @@
 
 ## 模型要求
 
-支持 glTF 2.0 二进制文件（`.glb`）中的三角网格、节点变换、底色、粗糙度、自发光和透光材质。文件不超过 8 MB，顶点不超过 20000 个，索引不超过 60000 个。
+支持 glTF 2.0 二进制文件（`.glb`）中的三角网格、节点变换、底色、粗糙度、自发光、透光材质和贴图。文件不超过 8 MB，顶点不超过 20000 个，索引不超过 60000 个。
 
-不支持贴图、骨骼、动画和压缩扩展。贴图、骨骼和压缩扩展会报错，动画会被忽略。金属度（`metallicFactor`）只在主题写了 `environment` 时起作用，没写按 glTF 的规定算全金属。可在场景的 `models[]` 中用 `shadow` 指定投影强度。
+不支持骨骼、动画和压缩扩展。骨骼和压缩扩展会报错，动画会被忽略。金属度（`metallicFactor`）只在主题写了 `environment` 时起作用，没写按 glTF 的规定算全金属。可在场景的 `models[]` 中用 `shadow` 指定投影强度。
 
 透光材质读取 `KHR_materials_transmission`、`KHR_materials_ior`、`KHR_materials_volume` 和 `KHR_materials_dispersion`，场景的 `models[]` 写了 `refract` 才会生效。在 Mac 版设置中导入带透光材质的模型时，会自动写上 `refract`。这些扩展带贴图时会报错。
+
+### 贴图
+
+模型和底板可以使用贴图，需要 4.2.0 及以上版本。支持底色、法线、粗糙度与金属度、环境遮蔽和自发光贴图，以及 `KHR_texture_transform` 和 `alphaMode`（`MASK` 镂空、`BLEND` 半透明）。缩小显示时自动取较小的一级（mipmap），纹理不会闪烁。
+
+图片须为 PNG 或 JPEG，内嵌在 `.glb` 中，并使用 `TEXCOORD_0`。单张边长不超过 4096 像素。一个模型的贴图合计超过 400 万像素时自动减半，一个场景合计不超过 1600 万像素。候选框较小，512 至 1024 像素通常足够。
+
+带贴图的模型必须在 `models[]` 中写 `texture`，用默认值时写 `{}`：
+
+| 键 | 说明 |
+| --- | --- |
+| `relief` | 凹凸的强度，0–4，默认 1 |
+| `tile` | 写 `true` 时，`stretch` 拉长的部分按原来的疏密接着铺，不拉伸贴图。贴图须首尾相接 |
+
+底板在 `materials.<名称>` 中写 `texture`。引擎取文件中第一种带贴图的材质，从底板左上角开始平铺，不使用模型的形状：
+
+| 键 | 说明 |
+| --- | --- |
+| `file` | 带贴图的 `.glb`，必填。可只含一个平面 |
+| `size` | 一张贴图铺多宽，8–4000 dp，默认 160 |
+| `offset` | 挪动 `[x, y]`，dp |
+| `relief` | 凹凸的强度，0–4，默认 1 |
+
+贴图的颜色与材质的 `base` 相乘，`base` 写 `#ffffff` 即保持原色。文件中有粗糙度与金属度贴图时，以贴图为准。金属度高、粗糙度低的部分会像镜面一样映出 `environment`。
+
+位置和形状不变的模型只取一次贴图，不影响打字和换选的速度。持续转动或变形的模型每一帧都要重新取，面积宜小。
+
+发光的选中项要照亮背后的模型时，加一盏 `anchor` 为 `selected` 的灯，颜色与选中项相同。
 
 在设置页导入的模型存放在用户目录的 `scenes/`，文件名为 `model-<内容指纹>.glb`。没有任何场景引用时，设置程序会在下次启动后清理；其他文件名的模型不会清理。
 

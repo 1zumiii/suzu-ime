@@ -35,22 +35,23 @@ bool Turns(const ScenePartProps& p) noexcept {
 }
 
 // 拉长后的网格按大小缓存：渲染器靠指针判断模型变没变，不能每帧换新的
-std::shared_ptr<const Mesh> Stretched(const std::shared_ptr<const Mesh>& mesh, const SceneStretch& how, float half_w, float half_h) {
+std::shared_ptr<const Mesh> Stretched(const std::shared_ptr<const Mesh>& mesh, const SceneStretch& how, float half_w, float half_h, bool lay) {
   struct Entry {
     std::shared_ptr<const Mesh> from, to;
     SceneStretch how{};
     float w = 0.0f, h = 0.0f;
+    bool lay = false;
   };
   constexpr size_t kKeep = 48;
   thread_local std::vector<Entry> cache;
   for (size_t i = 0; i < cache.size(); ++i) {
     const Entry& e = cache[i];
-    if (e.from != mesh || e.w != half_w || e.h != half_h || e.how.x != how.x || e.how.y != how.y || e.how.repeat != how.repeat || e.how.cut_x != how.cut_x || e.how.cut_y != how.cut_y) continue;
+    if (e.from != mesh || e.lay != lay || e.w != half_w || e.h != half_h || e.how.x != how.x || e.how.y != how.y || e.how.repeat != how.repeat || e.how.cut_x != how.cut_x || e.how.cut_y != how.cut_y) continue;
     std::rotate(cache.begin() + static_cast<std::ptrdiff_t>(i), cache.begin() + static_cast<std::ptrdiff_t>(i) + 1, cache.end());
     return cache.back().to;
   }
   if (cache.size() >= kKeep) cache.erase(cache.begin());
-  cache.push_back(Entry{mesh, StretchMesh(*mesh, how, half_w, half_h), how, half_w, half_h});
+  cache.push_back(Entry{mesh, StretchMesh(*mesh, how, half_w, half_h, lay), how, half_w, half_h, lay});
   return cache.back().to;
 }
 
@@ -203,7 +204,7 @@ void PartPlacer::Models(const SceneTheme& theme, Scene& out) const {
         float w = 0.0f, h = 0.0f;
         StretchedHalf(m, at.rect, s_, w, h);
         if (cell_ > 0.0f) Snap(o.x, w), Snap(o.y, h);
-        o.mesh = Stretched(m.mesh, m.props.stretch, w / o.radius, h / o.radius);
+        o.mesh = Stretched(m.mesh, m.props.stretch, w / o.radius, h / o.radius, m.texture_lay);
         o.tight = true;
       }
       o.radius *= at.pose.scale;
@@ -214,7 +215,7 @@ void PartPlacer::Models(const SceneTheme& theme, Scene& out) const {
       o.rotation = Vec3{turn(m.rotation.x + add.x, m.spin.x), turn(m.rotation.y + add.y + (back && m.props.route.flip ? 3.1415927f : 0.0f), m.spin.y), turn(m.rotation.z + add.z, m.spin.z)};
       o.z = m.z + Swing(m.motion, t_);
       const float pulse = Brightness(m.light.pulse, t_);
-      o.shadow = m.shadow * at.pose.opacity, o.lift = kModelLift * s_, o.gem = m.gem, o.refract = m.refract, o.lit = m.lit, o.react = m.react, o.bloom = m.bloom * pulse * at.pose.bright;
+      o.shadow = m.shadow * at.pose.opacity, o.lift = kModelLift * s_, o.gem = m.gem, o.relief = m.texture_relief, o.refract = m.refract, o.lit = m.lit, o.react = m.react, o.bloom = m.bloom * pulse * at.pose.bright;
       o.bright = at.pose.bright, o.opacity = at.pose.opacity, o.tint = at.pose.tint, o.glow = at.pose.glow;
       if (o.opacity <= 0.0f || o.radius <= 0.0f) continue;
       AddModelGlow(m.light, o, s_, pulse * at.pose.bright * at.pose.opacity, out.glows);

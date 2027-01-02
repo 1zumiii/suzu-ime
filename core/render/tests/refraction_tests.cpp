@@ -366,9 +366,9 @@ void TestFiles() {
   const auto glass = [&] { return suzu_render_model_glass(reinterpret_cast<const uint8_t*>(file.data()), file.size(), &g); };
   CHECK(check() == 1 && glass() == 1 && g.transmits == 1 && std::fabs(g.ior - 1.7f) < 1e-5f && std::fabs(g.density - 0.5f) < 1e-3f && g.tint[1] > g.tint[0]);
   file = Glb(ball, textured);
-  CHECK(!load(R"(,"refract":{})") && error.find("textures are not supported") != std::string::npos && check() == 0 && std::strstr(why, "texture") != nullptr);
+  CHECK(!load(R"(,"refract":{})") && error.find("textures on transmission are not supported") != std::string::npos && check() == 0 && std::strstr(why, "texture") != nullptr);
   file = Glb(ball, textured, "KHR_materials_transmission");
-  CHECK(!load("") && error.find("textures are not supported") != std::string::npos);
+  CHECK(!load("") && error.find("textures on transmission are not supported") != std::string::npos);
   file = Glb(ball, "", "KHR_materials_clearcoat");
   CHECK(!load("") && error.find("unsupported extension") != std::string::npos);
   file = Glb(ball, "");

@@ -493,7 +493,7 @@ int32_t suzu_win_control_model_glass(const uint8_t* data, int32_t size, SuzuCont
   try {
     SuzuRenderModelGlass g{};
     if (suzu_render_model_glass(data, static_cast<size_t>(size), &g) == 0) return SUZU_CONTROL_INVALID_ARGUMENT;
-    *out = {g.transmits, g.amount, g.ior, g.dispersion, g.density, {g.tint[0], g.tint[1], g.tint[2], 0}};
+    *out = {g.transmits, g.amount, g.ior, g.dispersion, g.density, {g.tint[0], g.tint[1], g.tint[2], g.textured}};
     return SUZU_CONTROL_OK;
   } catch (...) {
     return SUZU_CONTROL_INTERNAL_ERROR;

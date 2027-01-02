@@ -79,6 +79,8 @@ struct SceneThemeModel {
   SceneThemeGlow light{};
   float shadow = 0.0f;   // 投影浓度 [0, 1]
   float gem = 0.0f;
+  float texture_relief = 1.0f;  // 见 SceneModel::relief
+  bool texture_lay = false;     // 拉长时贴图照原来的疏密接着铺
   SceneRefract refract{};
   float bloom = 0.0f;
   float react = 0.0f;    // 弧度，见 SceneModel
@@ -200,9 +202,10 @@ bool LoadSceneTheme(std::string_view json, const SceneAssetLoader& loader,
                     SceneTheme& out, std::string& error);
 
 // 由外部工具建模的 .glb（glTF 2.0 二进制）。支持三角网格、节点变换、
-// baseColorFactor / roughnessFactor / emissiveFactor / KHR_materials_emissive_strength，
+// baseColorFactor / roughnessFactor / metallicFactor / emissiveFactor / KHR_materials_emissive_strength，
+// 内嵌的 PNG、JPEG 贴图（底色、法线、粗糙度与金属、遮蔽、自发光）和 KHR_texture_transform，
 // 以及透光的 KHR_materials_transmission、ior、volume、dispersion；
-// 贴图、骨骼、压缩扩展等不支持的内容会报错。
+// 透光属性的贴图、骨骼、压缩扩展等不支持的内容会报错。
 bool LoadGlbMesh(const uint8_t* data, size_t size, Mesh& out, std::string& error);
 
 struct CanvasMargins {

@@ -548,6 +548,7 @@ typedef struct SuzuRenderModelGlass {
   float dispersion;
   float density;
   uint8_t tint[3];
+  uint8_t textured;  // 文件里有贴图，场景的这个模型要写 "texture"
 } SuzuRenderModelGlass;
 
 // 读 .glb 的透光属性。文件能用返回 1，否则返回 0

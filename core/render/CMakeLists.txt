@@ -14,6 +14,9 @@ add_library(suzu_render_core STATIC
   src/c_api.cpp
   src/json_reader.cpp
   src/glb_loader.cpp
+  src/glb_textures.cpp
+  src/texture_map.cpp
+  src/surface_maps.cpp
   src/scene_theme.cpp
   src/scene_motion.cpp
   src/scene_parts.cpp
@@ -83,6 +86,7 @@ if(SUZU_RENDER_BUILD_TESTS)
     tests/scene_glow_tests.cpp
     tests/surroundings_tests.cpp
     tests/refraction_tests.cpp
+    tests/texture_tests.cpp
     tests/dynamic_range_tests.cpp
     tests/particle_tests.cpp
     tests/pixel_tests.cpp

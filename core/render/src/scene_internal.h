@@ -241,7 +241,7 @@ inline bool SameStops(const SurfaceMaterial& a, const SurfaceMaterial& b) noexce
   return true;
 }
 inline bool Same(const SurfaceMaterial& a, const SurfaceMaterial& b) noexcept {
-  if (!SameStops(a, b)) return false;
+  if (!SameStops(a, b) || a.maps != b.maps || a.map_size != b.map_size || a.map_x != b.map_x || a.map_y != b.map_y || a.map_relief != b.map_relief) return false;
   return a.gradient == b.gradient && a.gradient_angle == b.gradient_angle && Same(a.base_end, b.base_end) &&
          Same(a.emission_end, b.emission_end) && a.dot_spacing == b.dot_spacing && a.dot_radius == b.dot_radius &&
          a.dot_strength == b.dot_strength && a.texture == b.texture && a.texture_front == b.texture_front && a.dot_tint == b.dot_tint &&
@@ -265,7 +265,7 @@ inline bool Same(const SceneModel& a, const SceneModel& b) noexcept {
   return a.bright == b.bright && a.opacity == b.opacity && Same(a.tint, b.tint) && Same(a.glow, b.glow) && a.mesh == b.mesh && a.x == b.x && a.y == b.y && a.radius == b.radius &&
          a.rotation.x == b.rotation.x && a.rotation.y == b.rotation.y &&
          a.squash.x == b.squash.x && a.squash.y == b.squash.y && a.squash.z == b.squash.z && a.bend_x == b.bend_x && a.bend_z == b.bend_z && a.perspective == b.perspective &&
-         a.rotation.z == b.rotation.z && a.gem == b.gem && Same(a.refract, b.refract) && a.lit == b.lit;
+         a.rotation.z == b.rotation.z && a.gem == b.gem && a.relief == b.relief && Same(a.refract, b.refract) && a.lit == b.lit;
 }
 inline bool Same(const SceneHalo& a, const SceneHalo& b) noexcept {
   return a.x == b.x && a.y == b.y && a.rx == b.rx && a.ry == b.ry && a.opacity == b.opacity &&

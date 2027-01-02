@@ -140,11 +140,11 @@ struct SceneDocument: Sendable {
         return copy.text(indented: false)
     }
 
-    /// 用到的模型文件名，不重复
-    var modelFiles: [String] {
-        var seen = Set<String>()
-        return parts.filter { $0.kind == .model }.map { string($0, "file") }.filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
-    }
+    /// 用到的 .glb 文件名，不重复：模型，以及底板铺的贴图
+    var modelFiles: [String] { view["files"]?.items.compactMap(\.string) ?? [] }
+    mutating func renameFile(_ from: String, to: String) { apply("files.rename", ["from": .string(from), "to": .string(to)]) }
+    /// 给底板铺贴图，file 为带贴图的 .glb
+    mutating func setMap(_ slot: SceneSlot, file: String) { apply("material.map", slot: slot, ["file": .string(file)]) }
 
     // MARK: 修改
 
@@ -178,9 +178,9 @@ struct SceneDocument: Sendable {
     /// 新增一个灯光、光环或光晕，给一套在任何场景里都看得出来的默认值
     mutating func add(_ kind: ScenePartKind) -> ScenePartID? { apply("part.add", ["kind": .number(Double(kind.rawValue))]) }
 
-    /// 新增一个模型，悬在上边正中，慢慢自转。clear 为模型文件里有透光的材质
-    mutating func addModel(file: String, name: String, clear: Bool = false) -> ScenePartID? {
-        apply("part.add_model", ["file": .string(file), "name": .string(name), "refract": .bool(clear)])
+    /// 新增一个模型，悬在上边正中，慢慢自转。look 为模型文件自带的材质
+    mutating func addModel(file: String, name: String, look: SceneModels.Glass = .init()) -> ScenePartID? {
+        apply("part.add_model", ["file": .string(file), "name": .string(name), "refract": .bool(look.transmits), "texture": .bool(look.textured)])
     }
 
     /// 复制一个，往右错开一点，免得和原来的完全重合

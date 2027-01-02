@@ -17,13 +17,13 @@ public sealed partial class AppearanceViewModel
     }
 
     /// <summary>新增一个模型。file 是场景目录或安装目录里的 .glb 文件名。</summary>
-    public void AddModel(string file, string name, bool clear = false)
+    public void AddModel(string file, string name, SceneModels.Glass look = default)
     {
         double? ambient = null;
         AddPart(ScenePartKind.Model, s =>
         {
             LightUp(s, ref ambient);
-            return s.AddModel(file, name, clear);
+            return s.AddModel(file, name, look);
         });
         NoteLight(ambient);
     }
@@ -40,10 +40,10 @@ public sealed partial class AppearanceViewModel
                 Feedback.Show(FeedbackSeverity.Error, title, "文件太大，最多 8 MB。");
                 return;
             }
-            var (file, reason, clear) = await RunSkinJobAsync(() => Task.Run(() =>
+            var (file, reason, look) = await RunSkinJobAsync(() => Task.Run(() =>
             {
                 byte[] bytes = File.ReadAllBytes(path);
-                return check(bytes) is { } why ? ("", why, false) : (SceneModels.Save(dir, bytes), "", SceneModels.ReadGlass(bytes).Transmits);
+                return check(bytes) is { } why ? ("", why, default) : (SceneModels.Save(dir, bytes), "", SceneModels.ReadGlass(bytes));
             }));
             if (file.Length == 0)
             {
@@ -51,7 +51,7 @@ public sealed partial class AppearanceViewModel
                 return;
             }
             string name = Path.GetFileNameWithoutExtension(path).Trim();
-            AddModel(file, name.Length > 40 ? name[..40] : name, clear);
+            AddModel(file, name.Length > 40 ? name[..40] : name, look);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

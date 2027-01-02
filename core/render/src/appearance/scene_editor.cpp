@@ -114,11 +114,12 @@ class Scene {
   }
 
   // 悬在上边正中，慢慢自转
-  int AddModel(const std::string& file, const std::string& name, bool refract) {
+  int AddModel(const std::string& file, const std::string& name, bool refract, bool texture) {
     Value o = Object({{"file", String(file)}, {"position", Numbers({0.5, 0})}, {"offset", Numbers({0, -12})}, {"size", Number(36)},
                       {"rotation", Numbers({12, 0, 0})}, {"spin", Numbers({0, 40, 0})}});
     if (!name.empty()) Set(o, "name", String(name));
     if (refract) Set(o, "refract", Object());
+    if (texture) Set(o, "texture", Object());
     return Append(kModel, std::move(o));
   }
 
@@ -728,7 +729,7 @@ Value Scene::View() const {
                  {"ambient_color", String(light.empty() ? "#FFFFFF" : light)}, {"ambient", Number(ambient != nullptr ? NumberOf(ambient, "intensity", 1) : 0)},
                  {"glare", Number(NumberOf(&root_, "glare", 0))}, {"environment", EnvironmentView(root_)}, {"contact", Number(NumberOf(&root_, "contact", 0))}, {"lit", Bool(Count(kLight) > 0)}, {"part_lit", Bool(HasPartLight(root_))}, {"layout", LayoutView(root_)},
                  {"transitions", TransitionsView(root_)}, {"pour", PourView(root_)},
-                 {"slots", std::move(slots)}, {"parts", std::move(parts)}, {"layers", std::move(layers)},
+                 {"slots", std::move(slots)}, {"parts", std::move(parts)}, {"layers", std::move(layers)}, {"files", FilesOf(root_)},
                  // 用到了旧版不认识的键
                  {"needs", String(NeedsLightProps(root_) || NeedsRefraction(root_) ? kLightPropsSince : NeedsPartProps(root_) ? kPartPropsSince : NeedsSurroundings(root_) ? kSurroundingsSince : NeedsRecentScene(root_) ? kRecentSceneSince : (segmented || Deep() ? kStrokesSince : ""))}});
 }
@@ -828,7 +829,7 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
     };
     (*t)["part.add_model"] = [text](Scene& s, Value&, const Value& op, auto& added) {
       if (text(op, "file").empty()) return false;
-      added = {kModel, s.AddModel(text(op, "file"), text(op, "name"), FlagOf(&op, "refract"))};
+      added = {kModel, s.AddModel(text(op, "file"), text(op, "name"), FlagOf(&op, "refract"), FlagOf(&op, "texture"))};
       return true;
     };
     (*t)["part.duplicate"] = [part, text](Scene& s, Value&, const Value& op, auto& added) {
@@ -1065,6 +1066,7 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       else Set(*d, "color", String(hex));
       return true;
     });
+    on_material("material.map", [](Scene&, const std::string&, Value& m, const Value& op) { return SetMaterialMap(m, op); });
     on_material("material.dots_number", [text, num](Scene&, const std::string&, Value& m, const Value& op) {
       Value* d = FindObject(m, "dots");
       if (d != nullptr) Set(*d, text(op, "key"), Number(num(op)));
@@ -1072,6 +1074,7 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
     });
 
     // 整个场景
+    (*t)["files.rename"] = [text](Scene&, Value& root, const Value& op, auto&) { return RenameFile(root, text(op, "from"), text(op, "to")); };
     (*t)["name"] = [text](Scene&, Value& root, const Value& op, auto&) {
       Set(root, "name", String(text(op, "name")));
       return true;

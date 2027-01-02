@@ -815,7 +815,7 @@ int suzu_render_check_model(const uint8_t* data, size_t size, char* out_error, s
     std::string error = "empty file";
     if (data != nullptr && size > 0 && suzu::render::LoadGlbMesh(data, size, mesh, error)) {
       if (!mesh.glass_textured) return 1;
-      error = "textures are not supported";
+      error = "textures on transmission are not supported";
     }
     CopyError(error, out_error, error_capacity);
     return 0;
@@ -837,7 +837,7 @@ int suzu_render_model_glass(const uint8_t* data, size_t size, SuzuRenderModelGla
     const Mesh::Part& p = own != mesh.parts.end() ? *own : mesh.parts.front();
     SceneRefract plain{};
     plain.on = true;
-    out->transmits = mesh.Transmits() ? 1 : 0;
+    out->transmits = mesh.Transmits() ? 1 : 0, out->textured = mesh.coords.empty() ? 0 : 1;
     out->amount = ClearAmount(plain, mesh, p), out->ior = p.glass.ior, out->dispersion = p.glass.dispersion;
     out->density = p.glass.density >= 0.0f ? p.glass.density : kDensity;
     const LinearColor& tint = p.glass.on ? p.glass.tint : p.material.base;

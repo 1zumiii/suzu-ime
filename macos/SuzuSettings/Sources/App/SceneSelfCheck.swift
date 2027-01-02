@@ -109,6 +109,7 @@ enum SceneSelfCheck {
         try motion(root)
         try models(root)
         try MainActor.assumeIsolated { try refraction(root) }
+        try MainActor.assumeIsolated { try textures(root) }
         try blankAndMaterials(root)
         try nodes(root)
         try styles(root)

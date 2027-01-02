@@ -201,7 +201,7 @@ bool SceneRenderer::RenderSmall(const Scene& s, int cell, int& w, int& h, std::v
   };
   for (SceneElement& e : c.elements) {
     snap(e.rect), snap(e.clip), snap(e.hole);
-    for (float* v : {&e.corner, &e.clip_corner, &e.hole_left, &e.hole_right, &e.elevation, &e.material.thickness, &e.material.dot_spacing, &e.material.dot_radius, &e.shadow.blur, &e.shadow.spread,
+    for (float* v : {&e.corner, &e.clip_corner, &e.hole_left, &e.hole_right, &e.elevation, &e.material.thickness, &e.material.dot_spacing, &e.material.dot_radius, &e.material.map_size, &e.material.map_x, &e.material.map_y, &e.shadow.blur, &e.shadow.spread,
                      &e.shadow.dx, &e.shadow.dy, &e.glass.thickness}) *v *= k;
     for (float& v : e.corners) v *= k;
     const auto line = [&](float& v) { v = v > 0.0f ? std::max(1.0f, std::round(v * k)) : 0.0f; };

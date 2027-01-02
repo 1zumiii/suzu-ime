@@ -225,6 +225,12 @@ enum ThemeKitSelfCheck {
         _ = try call("new", ["theme": .string("透光")])
         let seen = try call("import", ["theme": .string("透光"), "file": .string(clear.path)])
         try check(!seen.failed && seen.text.contains("refract") && call("show", ["theme": .string("透光")]).text.contains("refract"), "导入透光的模型：\(seen.text)")
+        let wall = SceneJSON.string(try SceneSelfCheck.texturedModel(in: data).path), stone = SceneJSON.string("石墙")
+        _ = try call("new", ["theme": stone])
+        let laid = try call("import", ["theme": stone, "file": wall, "slot": .string("panel")]), stood = try call("import", ["theme": stone, "file": wall])
+        let built = try call("show", ["theme": stone]).text
+        try check(!laid.failed && !stood.failed && stood.text.contains("贴图") && built.components(separatedBy: "\"texture\"").count == 3, "导入贴图到底板和模型：\(laid.text)\(stood.text)")
+        try check(call("import", ["theme": stone, "file": .string(glb.path), "slot": .string("panel")]).text.contains("没有贴图") && call("import", ["theme": stone, "file": file, "slot": .string("panel")]).failed, "没有贴图的文件铺不了底板")
         let copy = SceneJSON.string("素材副本")
         try check(!call("new", ["theme": copy, "fromDraft": name]).failed, "复制带模型的草稿")
         let layers = try call("show", ["theme": copy, "view": .string("layers")])

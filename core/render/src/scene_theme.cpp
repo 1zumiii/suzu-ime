@@ -14,6 +14,7 @@
 #include "scene_glow.h"
 #include "scene_pager.h"
 #include "scene_parts_load.h"
+#include "surface_maps.h"
 
 namespace suzu::render {
 namespace {
@@ -23,6 +24,7 @@ constexpr float kDeg = 3.14159265f / 180.0f;
 constexpr size_t kMaxLights = 4;
 constexpr double kGlowBase = 0.35;  // 发光材质的底色压到光的颜色的几成，与编辑器的 Darker 相同
 constexpr size_t kMaxModels = 8;
+constexpr size_t kMaxTexels = size_t{16} << 20;  // 一个场景的贴图合计多少像素
 constexpr size_t kMaxRings = 8;
 constexpr size_t kMaxHalos = 8;
 
@@ -307,13 +309,46 @@ class ThemeReader {
     return true;
   }
 
+  // 主题可能来自第三方：只接受同目录下的普通文件名
+  bool LoadModel(const std::string& file, const std::string& at, bool traced, std::shared_ptr<const Mesh>& out) {
+    if (file.size() < 5 || file.substr(file.size() - 4) != ".glb" || file[0] == '.' ||
+        file.find_first_of("/\\:") != std::string::npos || file.find('\0') != std::string::npos) {
+      return Fail(at, "expected a plain .glb file name");
+    }
+    auto& cached = meshes_[{file, traced}];
+    if (cached == nullptr) {
+      std::vector<uint8_t> bytes;
+      if (!loader_ || !loader_(file, bytes)) return Fail(at, "cannot read '" + file + "'");
+      std::string why;
+      cached = SharedMesh(bytes, traced, why);
+      if (cached == nullptr) return Fail(at, file + ": " + why);
+      texels_ += cached->texels;
+      if (texels_ > kMaxTexels) return Fail(at, file + ": textures of this scene are too large, 1024 x 1024 is enough for most parts");
+    }
+    out = cached;
+    return true;
+  }
+
+  // 铺在底板上的贴图，取自 .glb 里第一种带贴图的材质
+  bool Texture(const Value& o, const std::string& where, SurfaceMaterial& m) {
+    const Value* v = o.Find("texture");
+    if (v == nullptr) return true;
+    const std::string at = where + ".texture";
+    std::string file;
+    std::shared_ptr<const Mesh> mesh;
+    m.map_size = 160.0f;
+    if (!Keys(*v, at, {"file", "size", "offset", "relief"}) || !Str(*v, at, "file", file, true) || !Num(*v, at, "size", 8, 4000, m.map_size) ||
+        !Nums<2>(*v, at, "offset", {{{-4000, 4000}, {-4000, 4000}}}, {&m.map_x, &m.map_y}) || !Num(*v, at, "relief", 0, 4, m.map_relief) || !LoadModel(file, at + ".file", false, mesh)) return false;
+    return UseSurfaceMaps(*mesh, m) || Fail(at + ".file", file + ": has no textures");
+  }
+
   bool Materials(const Value& root, bool user_colors) {
     const Value* all = root.Find("materials");
     if (all == nullptr || !all->Is(Value::Kind::kObject)) return Fail("materials", "expected object");
     for (const auto& [name, v] : all->object) {
       const std::string at = "materials." + name;
       SurfaceMaterial m{};
-      if (!Keys(v, at, {"base", "opacity", "roughness", "thickness", "grain", "metal", "reflect", "lit", "emission", "gradient", "dots"}) || !Flag(v, at, "lit", m.lit)) return false;
+      if (!Keys(v, at, {"base", "opacity", "roughness", "thickness", "grain", "metal", "reflect", "lit", "emission", "gradient", "dots", "texture"}) || !Flag(v, at, "lit", m.lit) || !Texture(v, at, m)) return false;
       const Value* base = v.Find("base");
       Rgba c{};
       if (base == nullptr) return Fail(at, "missing 'base'");
@@ -519,7 +554,7 @@ class ThemeReader {
       SceneThemeModel m{};
       std::string file;
       bool hidden = false, back = false;
-      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "z", "motion", "light", "shadow", "gem", "refract", "bloom", "lit", "react", "squash", "bend", "perspective", "when", "selected", "ease", "follow", "on", "route", "stretch", "states", "next"}) || !LoadPartStates(v, at, 0, m.props, error_) || !LoadPartProps(v, at, m.props, error_) || !LoadModelShape(v, at, m, error_) || !Deg(v, at, "react", m.react) || !Flag(v, at, "lit", m.lit) || !Num(v, at, "bloom", 0, 8, m.bloom) ||
+      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "z", "motion", "light", "shadow", "gem", "refract", "texture", "bloom", "lit", "react", "squash", "bend", "perspective", "when", "selected", "ease", "follow", "on", "route", "stretch", "states", "next"}) || !LoadPartStates(v, at, 0, m.props, error_) || !LoadPartProps(v, at, m.props, error_) || !LoadModelShape(v, at, m, error_) || !Deg(v, at, "react", m.react) || !Flag(v, at, "lit", m.lit) || !Num(v, at, "bloom", 0, 8, m.bloom) ||
           !Glow(v, at, m.light) || !Num(v, at, "shadow", 0, 1, m.shadow) || !Num(v, at, "gem", 0, 1, m.gem) || !LoadModelRefract(v, at, m.refract, error_) ||
           !Label(v, at, hidden) ||
           !Motion(v, at, 400, m.motion, true) ||
@@ -535,21 +570,13 @@ class ThemeReader {
       m.z = back ? kModelBackDepth : kModelFrontDepth;
       if (!Depth(v, at, m.z)) return false;  // 写了 z 就不看 layer
       for (Vec3* a : {&m.rotation, &m.spin}) *a = Vec3{a->x * kDeg, a->y * kDeg, a->z * kDeg};
-      // 主题可能来自第三方：只接受同目录下的普通文件名
-      if (file.size() < 5 || file.substr(file.size() - 4) != ".glb" || file[0] == '.' ||
-          file.find_first_of("/\\:") != std::string::npos || file.find('\0') != std::string::npos) {
-        return Fail(at + ".file", "expected a plain .glb file name");
+      if (!LoadModel(file, at + ".file", m.refract.on, m.mesh)) return false;
+      if (m.refract.on && m.mesh->glass_textured) return Fail(at + ".file", file + ": textures on transmission are not supported");
+      if (const Value* look = v.Find("texture")) {
+        if (!Keys(*look, at + ".texture", {"relief", "tile"}) || !Num(*look, at + ".texture", "relief", 0, 4, m.texture_relief) || !Flag(*look, at + ".texture", "tile", m.texture_lay)) return false;
+      } else if (m.mesh->texels > 0) {  // 旧版不认识贴图，写明了外观包才知道要多新的版本
+        return Fail(at, file + " has textures, add \"texture\": {}");
       }
-      auto& cached = meshes_[{file, m.refract.on}];
-      if (cached == nullptr) {
-        std::vector<uint8_t> bytes;
-        if (!loader_ || !loader_(file, bytes)) return Fail(at + ".file", "cannot read '" + file + "'");
-        std::string why;
-        cached = SharedMesh(bytes, m.refract.on, why);
-        if (cached == nullptr) return Fail(at + ".file", file + ": " + why);
-      }
-      if (m.refract.on && cached->glass_textured) return Fail(at + ".file", file + ": textures are not supported");
-      m.mesh = cached;
       m.source = static_cast<int>(i);
       if (!hidden) t.models.push_back(std::move(m));
     }
@@ -638,6 +665,7 @@ class ThemeReader {
   std::map<std::string, SurfaceMaterial> materials_;
   std::map<std::string, Rgba> main_colors_;
   std::map<std::pair<std::string, bool>, std::shared_ptr<const Mesh>> meshes_;  // 文件名，要不要折射
+  size_t texels_ = 0;
 };
 
 }  // namespace
@@ -764,6 +792,11 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
     e.material.thickness *= s;
     e.material.dot_spacing *= s;
     e.material.dot_radius *= s;
+    if (e.material.maps != nullptr) {
+      for (float* v : {&e.material.map_size, &e.material.map_x, &e.material.map_y}) *v *= s;
+      // 各块底板从候选框的左上角排起，纹理连成一片；选中框会滑动，从它自己的角上排
+      if (const RectF& panel = anchors.Of(SceneAnchor::kPanel); &slot != &theme.selected && anchors.Has(SceneAnchor::kPanel)) e.material.map_x += panel.left - rect.left, e.material.map_y += panel.top - rect.top;
+    }
     e.outline = slot.outline;
     e.glass = slot.glass, e.glass.thickness *= s, e.fx = slot.fx.At(s, elapsed_s);
     e.outline.width *= s;

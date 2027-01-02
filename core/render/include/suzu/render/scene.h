@@ -35,6 +35,13 @@ struct LinearColor {
   float r = 0.0f, g = 0.0f, b = 0.0f;
 };
 
+struct TexCoord {
+  float u = 0.0f, v = 0.0f;
+};
+struct SurfaceMaps;  // 一种材质的贴图，见 src/surface_maps.h
+struct SheetRoom;
+struct ModelSheet;
+
 LinearColor ToLinear(Rgba c) noexcept;
 
 // 盖在文字前面的玻璃上的一个像素：往哪里取样，盖住多少，染色多深，加多少光。八个数，四个一组转置着用
@@ -76,6 +83,9 @@ struct SurfaceMaterial {
   float dot_spacing = 0.0f, dot_radius = 0.0f, dot_strength = 0.0f;
   bool dot_tint = false;       // 纹理有自己的颜色：按 dot_strength 换成这个颜色，不再提亮或遮光
   Rgba dot_color{0, 0, 0, 255};
+  // 铺在参数化形状上的贴图，颜色乘上底色，为空时没有。一张横着占 map_size，从形状左上角再挪 map_x、map_y 的地方排起
+  std::shared_ptr<const SurfaceMaps> maps;
+  float map_size = 0.0f, map_x = 0.0f, map_y = 0.0f, map_relief = 1.0f;
 };
 
 // 沿形状内缘的描边，不受光照影响。颜色按过中心的线性渐变取，旋转 angle 即为流光
@@ -199,13 +209,16 @@ struct Mesh {
     uint32_t index_count = 0;
     SurfaceMaterial material{};
     Glass glass{};
+    std::shared_ptr<const SurfaceMaps> maps;
   };
   std::vector<Vec3> positions;
   std::vector<Vec3> normals;  // 为空时按三角面求法线
+  std::vector<TexCoord> coords;  // 贴图坐标，一处贴图也没有时为空
   std::vector<uint32_t> indices;
   std::vector<Part> parts;
   float surface = 0.0f;  // 归一化后所有面的面积之和，用来估计画一遍要涂多少像素；0 为不知道
   bool glass_textured = false;  // 透光属性带贴图，画不了
+  size_t texels = 0;            // 贴图合计多少像素
   std::shared_ptr<const MeshTracer> tracer;  // 有模型要折射时读主题时建好，共用这份网格的都用它
   bool Transmits() const noexcept { return std::any_of(parts.begin(), parts.end(), [](const Part& p) { return p.glass.on; }); }
 };
@@ -231,6 +244,7 @@ struct SceneModel {
   float perspective = 0.0f;          // [0, 1]：近大远小
   float z = kModelFrontDepth;        // 小于 0 时在所有形状之后（被遮住）
   float shadow = 0.0f, lift = 0.0f;  // 同 SceneRing
+  float relief = 1.0f;               // 贴图里的凹凸放大几倍
   float gem = 0.0f;                  // [0, 1]：像宝石，各切面随朝向明暗分明、颜色更浓，转到合适角度时闪光
   SceneRefract refract{};            // 透光的部分按模型自己的三角面追踪光线，不再用 gem
   bool lit = true;                   // 同 SurfaceMaterial
@@ -441,6 +455,12 @@ class SceneRenderer {
   bool RebakeModels(const Scene& s);
   void RasterElement(const Scene& s, int index, Box area);
   void RasterModel(const Scene& s, int index);
+  void RasterMapped(const Scene& s, int index);   // 有贴图的模型
+  std::shared_ptr<ModelSheet> LayModel(const Scene& s, const SceneModel& m, const std::vector<Box>& hidden, bool glows, float most);
+  static std::vector<Box> Solids(const Scene& s, size_t from);
+  static bool Within(const std::vector<Box>& all, int x, int y) noexcept {
+    return std::any_of(all.begin(), all.end(), [=](const Box& b) { return x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1; });
+  }
   void Cover(int x, int y, float k, const LinearColor& base, float nx, float ny, const Finish& finish,
              int top, bool on_top) noexcept;
   Emitter& AddEmitter(float height, int x0, int y0, int x1, int y1);
@@ -610,6 +630,7 @@ class SceneRenderer {
   std::vector<float> coverage_;
   std::vector<std::pair<int, int>> spans_;  // 光环在每一行碰到的列
   int samples_ = 3;                         // 网格每轴超采样数
+  std::shared_ptr<SheetRoom> sheets_;      // 铺好的贴图，没动过就接着用，没有贴图时为空
   PixelPainter pixel_;
   PixelInk ink_;
   std::unique_ptr<SceneRenderer> coarse_;   // 像素化时先在小画布上画

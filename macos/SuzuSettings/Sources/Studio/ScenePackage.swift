@@ -160,10 +160,9 @@ struct PackagedScene: Sendable {
     /// 模型存进用户目录，场景里换成存下的文件名
     private func localized(_ packed: SceneDocument, in userDataDir: URL) throws -> SceneDocument {
         var scene = packed
-        for part in scene.parts where part.kind == .model {
-            let name = scene.string(part, "file")
+        for name in packed.modelFiles {
             if let data = models[name] {
-                scene.set(part, "file", try SceneModels.save(data, in: SceneFiles.directory(in: userDataDir)))
+                scene.renameFile(name, to: try SceneModels.save(data, in: SceneFiles.directory(in: userDataDir)))
             } else if SceneFiles.find(name, in: SceneFiles.directories(userDataDir)) == nil {
                 throw Failure.missingModel
             }
@@ -231,7 +230,12 @@ enum SceneModels {
     /// 引擎给出的原因，换成用户能照着改的说法
     static func explain(_ reason: String) -> String {
         func has(_ words: String...) -> Bool { words.contains { reason.contains($0) } }
-        if has("texture") { return String(localized: "暂不支持带贴图的模型。请在建模软件中改用纯色材质后再导出。") }
+        if has("transmission") { return String(localized: "透光材质暂不支持贴图。请去掉透光属性上的贴图后再导出。") }
+        if has("too large") { return String(localized: "贴图过大。请将贴图缩小到 2048 像素以内后再导出。") }
+        if has("embedded") { return String(localized: "贴图不在文件中。请在导出时选择将贴图一并打包。") }
+        if has("has no textures") { return String(localized: "文件中没有贴图。") }
+        if has("TEXCOORD", "texture coordinate") { return String(localized: "模型缺少贴图坐标。请在建模软件中展开 UV 后再导出。") }
+        if has("texture", "image") { return String(localized: "无法读取模型的贴图。请改用 PNG 或 JPEG 格式后再导出。") }
         if has("overlapping") { return String(localized: "模型中重叠的面过多，可能导致渲染卡顿。请删除内部面和重复面后再导出。") }
         if has("too many", "out of bounds") { return String(localized: "模型超出复杂度限制（最多支持 2 万个顶点和 2 万个三角面）。请减面后再导出。") }
         if has("skinning") { return String(localized: "暂不支持带骨骼的模型。请应用骨架修改器后再导出。") }

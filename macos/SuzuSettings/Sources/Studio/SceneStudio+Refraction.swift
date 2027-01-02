@@ -4,7 +4,7 @@ import SwiftUI
 /// 模型的透光材质：几种现成的，和各项数值。没写的取模型文件自带的值，再没有时取引擎的默认值
 extension SceneModels {
     struct Glass {
-        var transmits = false
+        var transmits = false, textured = false
         var amount = 1.0, ior = 1.5, dispersion = 0.0, density = 0.6
         var tint = "#FFFFFF"
     }
@@ -13,7 +13,7 @@ extension SceneModels {
     static func glass(_ data: Data) -> Glass? {
         var g = SuzuRenderModelGlass()
         guard data.withUnsafeBytes({ suzu_render_model_glass($0.bindMemory(to: UInt8.self).baseAddress, $0.count, &g) }) != 0 else { return nil }
-        return Glass(transmits: g.transmits != 0, amount: Double(g.amount), ior: Double(g.ior), dispersion: Double(g.dispersion), density: Double(g.density),
+        return Glass(transmits: g.transmits != 0, textured: g.textured != 0, amount: Double(g.amount), ior: Double(g.ior), dispersion: Double(g.dispersion), density: Double(g.density),
                      tint: String(format: "#%02X%02X%02X", Int(g.tint.0), Int(g.tint.1), Int(g.tint.2)))
     }
 

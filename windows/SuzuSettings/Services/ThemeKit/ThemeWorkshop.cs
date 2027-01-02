@@ -183,26 +183,36 @@ public sealed partial class ThemeWorkshop(string userDir)
 
     /// <summary>
     /// 把本机的图片、动图和 .glb 放进主题，和绘境里的导入是同一套检查与换算。part 是已有贴图的序号，省略时新建；
-    /// state 是给这个贴图的哪个状态换画面。返回一句说明。
+    /// state 是给这个贴图的哪个状态换画面；slot 是把 .glb 里的贴图铺到哪块底板。返回一句说明。
     /// </summary>
-    public string Import(ThemeDraft draft, string path, string? name, int? part, string? state)
+    public string Import(ThemeDraft draft, string path, string? name, int? part, string? state, string? slot = null)
     {
         if (!Path.IsPathFullyQualified(path) || !File.Exists(path)) throw new ThemeFailure($"没有这个文件，file 要写完整路径：{path}");
         string title = (name ?? Path.GetFileNameWithoutExtension(path)).Trim();
         if (title.Length > 40) title = title[..40];
         SceneDocument scene = SceneDocument.Parse(draft.Scene.Id, draft.Scene.Text)!;
-        if (Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase))
+        bool isModel = Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase);
+        if (slot != null && !isModel) throw new ThemeFailure("底板的贴图也放在 .glb 里：做一个平面，材质带上贴图，导出后再导入");
+        if (isModel)
         {
             if (part != null || state != null) throw new ThemeFailure("模型只能新建，part 和 state 用于贴图");
             if (new FileInfo(path).Length > SceneModels.MaxBytes) throw new ThemeFailure($"模型超过 {SceneModels.MaxBytes >> 20} MB");
             byte[] bytes = File.ReadAllBytes(path);
             if (ThemeEngine.CheckModel(bytes) is { } why) throw new ThemeFailure(SceneModels.Explain(why));
             string file = SceneModels.Save(Path.Combine(draft.Folder, "scenes"), bytes);
-            bool clear = SceneModels.ReadGlass(bytes).Transmits;
-            ScenePartId model = scene.AddModel(file, title, clear);
+            SceneModels.Glass look = SceneModels.ReadGlass(bytes);
+            if (slot != null)
+            {
+                if (!look.Textured) throw new ThemeFailure(SceneModels.Explain("has no textures"));
+                if (!scene.HasSlot(slot)) throw new ThemeFailure($"没有这块底板：{slot}。先用 slot.enable 打开");
+                scene.SetMap(slot, file);
+                Replace(draft, scene.Text);
+                return $"已给 {slot} 铺上贴图，文件名 {file}。铺多大、多深用 material.map 的 size 和 relief 调";
+            }
+            ScenePartId model = scene.AddModel(file, title, look);
             if (model.Kind != ScenePartKind.Model) throw new ThemeFailure("模型放不进场景，数量可能已到上限");
             Replace(draft, scene.Text);
-            return $"已导入模型“{title}”，编号 [2, {model.Index}]，文件名 {file}{(clear ? "，已按文件里的透光材质启用 refract" : "")}";
+            return $"已导入模型“{title}”，编号 [2, {model.Index}]，文件名 {file}{(look.Transmits ? "，已按文件里的透光材质启用 refract" : "")}{(look.Textured ? "，已启用贴图" : "")}";
         }
         try
         {

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -14,7 +15,7 @@ namespace {
 
 constexpr std::initializer_list<std::string_view> kProps{"anchor", "when", "selected", "ease", "follow", "on", "route", "stretch", "states", "next"};
 constexpr std::initializer_list<std::string_view> kShared{"anchor", "when", "selected", "ease", "follow", "on", "states", "next"};  // 灯光、光环、光斑没有路线和伸缩
-constexpr std::initializer_list<std::string_view> kModelOwn{"squash", "bend", "perspective", "refract"};
+constexpr std::initializer_list<std::string_view> kModelOwn{"squash", "bend", "perspective", "refract", "texture"};
 constexpr std::initializer_list<std::string_view> kSpriteOwn{"unit", "fps", "palette", "rows", "frames"};
 constexpr std::initializer_list<std::string_view> kParticleOwn{"anchor", "when", "seed", "shape", "palette", "rows", "frames", "fps", "from", "side", "outward", "position", "offset", "span", "rate", "burst", "life", "speed", "direction", "spread", "gravity",
                                                               "drag", "sway", "size", "scale", "colors", "stops", "vary", "opacity", "fade", "twinkle", "spin", "tumble", "trail", "soft", "hollow", "bloom", "clear_text"};
@@ -106,7 +107,57 @@ bool NeedsLightProps(const Value& root) {
   return false;
 }
 
+// 每个引用 .glb 的地方：模型，以及铺了贴图的材质
+void EachFile(const Value& root, const std::function<void(const Value& file)>& f) {
+  const auto one = [&](const Value* owner) {
+    const Value* file = owner != nullptr ? owner->Find("file") : nullptr;
+    if (file != nullptr && file->Is(Value::Kind::kString) && !file->string.empty()) f(*file);
+  };
+  if (const Value* models = root.Find("models"); models != nullptr) for (const Value& m : models->array) one(&m);
+  if (const Value* materials = FindObject(&root, "materials"); materials != nullptr) for (const auto& m : materials->object) one(FindObject(&m.second, "texture"));
+}
+
+// 引用到的文件名，不重复，先模型后材质
+Value FilesOf(const Value& root) {
+  Value out = Array();
+  const auto low = [](std::string s) {
+    for (char& c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+  };
+  EachFile(root, [&](const Value& file) {
+    if (std::none_of(out.array.begin(), out.array.end(), [&](const Value& have) { return low(have.string) == low(file.string); })) out.array.push_back(file);
+  });
+  return out;
+}
+
+bool RenameFile(Value& root, std::string_view from, std::string_view to) {
+  if (from.empty() || to.empty()) return false;
+  EachFile(root, [&](const Value& file) { if (file.string == from) const_cast<Value&>(file).string = to; });
+  return true;
+}
+
+// 给底板铺贴图。file 为空即去掉；第一次铺时底色换成白，贴图才是原来的颜色
+bool SetMaterialMap(Value& material, const Value& op) {
+  const Value* file = op.Find("file");
+  Value* own = FindObject(material, "texture");
+  if (file != nullptr && file->string.empty()) return Remove(material, "texture"), true;
+  if (own == nullptr) {
+    if (file == nullptr) return false;
+    Set(material, "base", String("#FFFFFF")), Remove(material, "gradient");
+    own = &Set(material, "texture", Object());
+  }
+  for (const char* key : {"file", "size", "offset", "relief"}) if (const Value* v = op.Find(key); v != nullptr) Set(*own, key, *v);
+  return true;
+}
+
+bool NeedsTextures(const Value& root) {
+  const Value *models = root.Find("models"), *materials = FindObject(&root, "materials");
+  return (models != nullptr && std::any_of(models->array.begin(), models->array.end(), [](const Value& m) { return m.Find("texture") != nullptr; })) ||
+         (materials != nullptr && std::any_of(materials->object.begin(), materials->object.end(), [](const auto& m) { return m.second.Find("texture") != nullptr; }));
+}
+
 bool NeedsRefraction(const Value& root) {
+  if (NeedsTextures(root)) return true;
   const Value* particles = root.Find("particles");
   if (root.Find("hdr") != nullptr || (particles != nullptr && !particles->array.empty())) return true;
   const Value *models = root.Find("models"), *slots = FindObject(&root, "slots");

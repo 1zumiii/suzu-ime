@@ -61,13 +61,14 @@ struct ThemeCommand {
             try w.edit(&d, ops: ops)
             return Reply(text: "已做完 \(ops.count) 步")
         },
-        Tool(name: "import", about: "导入本机图片、动图或 .glb 模型。图片转为像素贴图，最大 128 × 64 像素", options: [
+        Tool(name: "import", about: "导入本机图片、动图或 .glb 模型。图片转为像素贴图，最大 128 × 64 像素。模型可带底色、法线、粗糙度和金属度贴图", options: [
             theme, Option(name: "file", about: "文件的完整路径。png、gif、webp、bmp、tiff 或 glb", required: true), Option(name: "name", about: "部件名，省略时用文件名"),
-            Option(name: "part", about: "要替换的贴图索引，以字符串传入，从 0 开始。省略时新建贴图"), Option(name: "state", about: "指定要替换画面的状态名，须同时提供 part")]) { w, a in
+            Option(name: "part", about: "要替换的贴图索引，以字符串传入，从 0 开始。省略时新建贴图"), Option(name: "state", about: "指定要替换画面的状态名，须同时提供 part"),
+            Option(name: "slot", about: "把 .glb 里的贴图铺到这块底板（如 panel），不新增模型")]) { w, a in
             var d = try w.open(string(a, "theme"))
             let part = a["part"].flatMap { $0.string.flatMap { Int($0) } ?? $0.double.flatMap { Int(exactly: $0) } }
             guard part != nil || a["part"] == nil else { throw ThemeWorkshop.Failure("part 要是一个整数") }
-            return Reply(text: try w.importFile(&d, string(a, "file"), name: a["name"]?.string, part: part, state: a["state"]?.string))
+            return Reply(text: try w.importFile(&d, string(a, "file"), name: a["name"]?.string, part: part, state: a["state"]?.string, slot: a["slot"]?.string))
         },
         Tool(name: "set", about: "调整字号、间距和文字样式。候选文字、序号、注释、AI 标记和翻页箭头可分别设置", options: [
             theme, Option(name: "values", about: "例：{\"fontSize\":18,\"highlightTextGlowSize\":4}。值为 null 即恢复默认。见 guide settings", kind: .object, required: true)]) { w, a in

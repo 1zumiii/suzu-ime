@@ -155,9 +155,13 @@ public sealed partial class SceneDocument
         return copy.ToJsonString();
     }
 
-    /// <summary>用到的模型文件名，不重复。</summary>
-    public IReadOnlyList<string> ModelFiles() => Parts.Where(p => p.Kind == ScenePartKind.Model)
-        .Select(p => String(p, "file", "")).Where(f => f.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    /// <summary>用到的 .glb 文件名，不重复：模型，以及底板铺的贴图。</summary>
+    public IReadOnlyList<string> ModelFiles() => (_view["files"] as JsonArray)?.Select(f => TextOf(f) ?? "").Where(f => f.Length > 0).ToList() ?? new List<string>();
+
+    public void RenameFile(string from, string to) => Apply("files.rename", ("from", from), ("to", to));
+
+    /// <summary>给底板铺贴图，file 为带贴图的 .glb。</summary>
+    public void SetMap(string slot, string file) => Apply("material.map", ("slot", slot), ("file", file));
 
     // ---------------------------------------------------------------- 修改
 
@@ -194,8 +198,9 @@ public sealed partial class SceneDocument
     /// <summary>新增一个灯光、光环、光晕或贴图，给一套在任何场景里都看得出来的默认值。</summary>
     public ScenePartId Add(ScenePartKind kind) => Apply("part.add", ("kind", (int)kind));
 
-    /// <summary>新增一个模型，悬在上边正中，慢慢自转。clear 为模型文件里有透光的材质。</summary>
-    public ScenePartId AddModel(string file, string name, bool clear = false) => Apply("part.add_model", ("file", file), ("name", name), ("refract", clear));
+    /// <summary>新增一个模型，悬在上边正中，慢慢自转。look 为模型文件自带的材质。</summary>
+    public ScenePartId AddModel(string file, string name, SceneModels.Glass look = default) =>
+        Apply("part.add_model", ("file", file), ("name", name), ("refract", look.Transmits), ("texture", look.Textured));
 
     /// <summary>新增一组粒子，preset 见引擎的 particle_presets.cpp。</summary>
     public ScenePartId AddParticles(string preset, string name)

@@ -157,6 +157,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/App/SceneSelfCheck+Packages.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Rebuild.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Parts.swift
+  SuzuSettings/Sources/App/SceneSelfCheck+Textures.swift
   SuzuSettings/Sources/App/SceneSelfCheck+States.swift
   SuzuSettings/Sources/App/InspectorLayoutCheck.swift
   SuzuSettings/Sources/Bridge/SettingsBridge.swift

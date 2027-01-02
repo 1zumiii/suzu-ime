@@ -241,7 +241,7 @@ SUZU_WIN_CONTROL_API int32_t suzu_win_control_check_model(
 typedef struct SuzuControlModelGlass {
   int32_t transmits;   // some material lets light through
   float amount, ior, dispersion, density;
-  uint8_t tint[4];     // r, g, b, unused
+  uint8_t tint[4];     // r, g, b, then 1 when the file has textures
 } SuzuControlModelGlass;
 
 SUZU_WIN_CONTROL_API int32_t suzu_win_control_model_glass(const uint8_t* data, int32_t size, SuzuControlModelGlass* out);

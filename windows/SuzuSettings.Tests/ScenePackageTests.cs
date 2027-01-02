@@ -94,6 +94,30 @@ public sealed class ScenePackageTests : IDisposable
         Assert.Empty(a.Files("my-*.json"));
     }
 
+    /// <summary>只铺在底板上、没有模型用到的文件，也要打进包、装得下来、清理时留着。</summary>
+    [Fact]
+    public async Task Surface_textures_travel_with_the_scene()
+    {
+        const string stone = """
+            { "version": 1, "name": "石", "materials": { "a": { "base": "#ffffff", "texture": { "file": "wall.glb", "size": 80 } } }, "slots": { "panel": { "material": "a" } } }
+            """;
+        Machine a = await StartAsync("author");
+        File.WriteAllText(Path.Combine(a.Scenes, "my-stone-000001.json"), stone);
+        File.WriteAllBytes(Path.Combine(a.Scenes, "wall.glb"), new byte[] { 7, 7, 7 });
+        await a.Vm.ActivateAsync(CancellationToken.None);
+        a.Vm.SceneIndex = a.Vm.SceneChoices.ToList().IndexOf("石");
+        Assert.Equal(new[] { "wall.glb" }, a.Current().ModelFiles());
+        string zip = Path.Combine(_root, "stone.zip");
+        await a.Vm.ExportThemeAsync(zip);
+
+        Machine b = await StartAsync("friend");
+        await b.Vm.ImportThemeAsync(zip);
+        Assert.StartsWith("model-", Assert.Single(b.Files("*.glb")));
+        Assert.Equal(b.Files("*.glb"), b.Current().ModelFiles());
+        SceneModels.Prune(b.Scenes, Array.Empty<string>());
+        Assert.Single(b.Files("*.glb"));
+    }
+
     [Fact]
     public async Task Gallery_copy_survives_deleting_the_scene()
     {

@@ -265,14 +265,26 @@ struct Axis {
   bool Inside(float v) const noexcept { return on && v > a && v < b; }
 };
 
+// 沿着一个三角形的面走，贴图坐标往哪边变、变多快
+struct Slope { Vec3 u{}, v{}; };
+Slope SlopeOf(const Mesh& mesh, const uint32_t* id) noexcept {
+  const Vec3 e1 = mesh.positions[id[1]] - mesh.positions[id[0]], e2 = mesh.positions[id[2]] - mesh.positions[id[0]];
+  const float a = Dot(e1, e1), b = Dot(e1, e2), c = Dot(e2, e2), det = a * c - b * b;
+  if (!(det > 1e-14f)) return Slope{};
+  const Vec3 p = (e1 * c - e2 * b) * (1.0f / det), q = (e2 * a - e1 * b) * (1.0f / det);
+  const TexCoord &t = mesh.coords[id[0]], &t1 = mesh.coords[id[1]], &t2 = mesh.coords[id[2]];
+  return Slope{p * (t1.u - t.u) + q * (t2.u - t.u), p * (t1.v - t.v) + q * (t2.v - t.v)};
+}
+
 }  // namespace
 
-std::shared_ptr<const Mesh> StretchMesh(const Mesh& mesh, const SceneStretch& how, float half_w, float half_h) {
+std::shared_ptr<const Mesh> StretchMesh(const Mesh& mesh, const SceneStretch& how, float half_w, float half_h, bool lay) {
   float w = 0.0f, h = 0.0f;
   MeshHalf(mesh, w, h);
   const Axis x(how.x, w, half_w, how.cut_x), y(how.y, h, half_h, how.cut_y);
   auto out = std::make_shared<Mesh>();
-  out->parts = mesh.parts;
+  out->parts = mesh.parts, out->texels = mesh.texels;
+  const bool mapped = !mesh.coords.empty();
   out->surface = mesh.surface * std::max(1.0f, half_w / std::max(1e-3f, w)) * std::max(1.0f, half_h / std::max(1e-3f, h));
   // 只横着重复：整个落在中段里的三角形照原样多排几份，其余的照常拉长
   const float span = x.b - x.a, room = span * x.mid;
@@ -286,6 +298,7 @@ std::shared_ptr<const Mesh> StretchMesh(const Mesh& mesh, const SceneStretch& ho
       const uint32_t id[3] = {mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]};
       const bool tiled = copies >= 0 && within(mesh.positions[id[0]].x) && within(mesh.positions[id[1]].x) && within(mesh.positions[id[2]].x);
       const int n = tiled ? copies : 1;
+      const Slope slope = mapped && lay ? SlopeOf(mesh, id) : Slope{};
       for (int c = 0; c < n; ++c) {
         const float step = tiled ? room / static_cast<float>(copies) : 0.0f;
         for (const uint32_t v : id) {
@@ -293,6 +306,11 @@ std::shared_ptr<const Mesh> StretchMesh(const Mesh& mesh, const SceneStretch& ho
           const float px = tiled ? x.a - x.grow + (p.x - x.a) * step / span + step * static_cast<float>(c) : x.At(p.x);
           out->indices.push_back(static_cast<uint32_t>(out->positions.size()));
           out->positions.push_back(Vec3{px, y.At(p.y), p.z});
+          if (mapped) {  // 顶点挪了多远，贴图就接着铺多远
+            const Vec3 moved = out->positions.back() - p;
+            const TexCoord& t = mesh.coords[v];
+            out->coords.push_back(TexCoord{t.u + Dot(slope.u, moved), t.v + Dot(slope.v, moved)});
+          }
           if (mesh.normals.empty()) continue;
           Vec3 q = mesh.normals[v];
           if (!tiled && x.Inside(p.x)) q.x /= std::max(0.05f, x.mid);

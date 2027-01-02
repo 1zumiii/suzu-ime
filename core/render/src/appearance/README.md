@@ -71,7 +71,7 @@
 | --- | --- |
 | `part.set` | `part`、`key`、`value`；`null` 或 `false` 即删掉这个键 |
 | `part.set_item` | `part`、`key`、`index`、`value`、`defaults` |
-| `part.put`、`slot.put`、`scene.put` | `part`；`slot`；无。另加 `path`（一到四个键，由外到里）、`value`，`null` 即删掉。改数组里的一个数时再给 `index`、`defaults`。只收通用属性：部件的 `anchor`、`when`、`selected`、`ease`、`follow`、`on`、`route`、`stretch`、`states`、`next`（`states` 和 `next` 分别写入完整数组。`route` 和 `stretch` 仅适用于模型和贴图），模型自己的 `squash`、`bend`、`perspective`、`refract`，贴图自己的 `unit`、`fps`、`palette`、`rows`、`frames`，粒子除 `name`、`hidden`、`z` 外的全部键，底板的 `surface`，场景的 `pixelate`、`hdr` |
+| `part.put`、`slot.put`、`scene.put` | `part`；`slot`；无。另加 `path`（一到四个键，由外到里）、`value`，`null` 即删掉。改数组里的一个数时再给 `index`、`defaults`。只收通用属性：部件的 `anchor`、`when`、`selected`、`ease`、`follow`、`on`、`route`、`stretch`、`states`、`next`（`states` 和 `next` 分别写入完整数组。`route` 和 `stretch` 仅适用于模型和贴图），模型自己的 `squash`、`bend`、`perspective`、`refract`、`texture`，贴图自己的 `unit`、`fps`、`palette`、`rows`、`frames`，粒子除 `name`、`hidden`、`z` 外的全部键，底板的 `surface`，场景的 `pixelate`、`hdr` |
 | `part.move` | `part`、`x`、`y`、`w`、`h`，另可加 `snap`：离正中不到这么远时吸附过去，默认 3 |
 | `part.center` | `part`、`axis` |
 | `part.depth` | `part`、`value`：前后位置，灯光没有 |
@@ -80,7 +80,7 @@
 | `part.animate` | `part`、`group`（`pulse`、`motion`）、`on` |
 | `part.animate_number` | `part`、`group`、`key`、`value`、`index` |
 | `part.light`、`part.light_color`、`part.light_number`、`part.light_pulse`、`part.light_pulse_number` | 模型和光环自带的灯：`part`、`on`；`color`；`key`、`value`；`on`；`key`、`value` |
-| `part.add`、`part.add_model` | `kind`，粒子可再给 `preset`（默认 `sparks`）；`file`、`name`、`refract`（`true` 即启用透光，模型文件里有透光材质时写上） |
+| `part.add`、`part.add_model` | `kind`，粒子可再给 `preset`（默认 `sparks`）；`file`、`name`、`refract`（`true` 即启用透光，模型文件里有透光材质时写上）、`texture`（`true` 即使用贴图，模型文件带贴图时必须写上） |
 | `part.preset` | `part`、`preset`：粒子换成一组现成的参数，`sparks`（火花）、`stardust`（星屑）、`bubbles`（气泡）、`snow`（飘雪）、`petals`（花瓣）。名字、前后、显示时机和种子不变 |
 | `part.duplicate`、`part.delete` | `part`、`suffix`；`part` |
 | `main_light` | `name`。已经有灯时不动 |
@@ -97,6 +97,8 @@
 | `material.number`、`material.color` | `slot`、`key`、`value`；`color` |
 | `material.glow`、`material.glow_color` | `slot`、`value`；`color` |
 | `material.gradient`、`material.gradient_color`、`material.gradient_angle` | `slot`、`on`、`color`；`color`；`value` |
+| `material.map` | 给底板铺贴图：`slot`、`file`（带贴图的 `.glb`，空字符串即去掉），另可给 `size`、`offset`、`relief`。第一次铺上时底色改为白色，并去掉渐变，之后用 `material.color` 染色 |
+| `files.rename` | `from`、`to`：把模型和底板贴图引用的文件名换掉。用到的文件名见 `show` 里的 `files` |
 | `material.lit`、`part.lit` | 受不受光：`slot`、`on`；`part`（仅模型）、`on` |
 | `material.dots_color` | `slot`、`color`。纹理的颜色，空字符串为不着色 |
 | `material.dots`、`material.texture`、`material.texture_layer`、`material.dots_number` | `slot`、`on`；`shape`（`none`、`dot`、`square`、`hex`）；`layer`（`back`、`front`）；`key`、`value` |

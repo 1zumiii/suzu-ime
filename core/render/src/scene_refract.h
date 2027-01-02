@@ -21,6 +21,7 @@ struct SceneRenderer::MeshTile {
   std::vector<Sample> at;
   std::vector<char> hit;     // 每个像素里有没有东西
   std::vector<float> clear;  // 每个像素里透光的部分占多少
+  std::vector<Vec3> screen;  // 有贴图时留着顶点在屏幕上的位置，以采样点计
 };
 
 inline constexpr float kDensity = 0.6f;  // 没写浓度时，用底色染色

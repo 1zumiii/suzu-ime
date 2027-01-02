@@ -13,6 +13,7 @@
 #include "scene_refract.h"
 #include "scene_surface.h"
 #include "scene_texture.h"
+#include "surface_maps.h"
 
 namespace suzu::render {
 
@@ -137,7 +138,11 @@ void SceneRenderer::RasterElement(const Scene& s, int index, Box area) {
 
   // 避开圆角的中段，到边缘的距离与倒角只由所在行决定：整行算一次，直接铺满
   const float inset = std::max({bevel, std::clamp(e.corner, 0.0f, half_short), e.clip_corner}) + 1.0f;
-  const bool flat = e.hole.Empty() && !crown.sideways && light == nullptr && emitters_.empty() && m.opacity >= 1.0f;
+  const auto edge = [](float v) { return static_cast<int>(std::floor(v)); };
+  if (m.maps != nullptr && sheets_ == nullptr) sheets_ = std::make_shared<SheetRoom>();
+  SlabMap slab(e, edge(e.rect.left) - 1, edge(e.rect.top) - 1, edge(e.rect.right) + 2, edge(e.rect.bottom) + 2, sheets_.get());
+  const std::vector<Box> hidden = slab ? Solids(s, static_cast<size_t>(index) + 1) : std::vector<Box>{};
+  const bool flat = !slab && e.hole.Empty() && !crown.sideways && light == nullptr && emitters_.empty() && m.opacity >= 1.0f;
   const int fx0 = std::clamp(static_cast<int>(std::ceil(e.rect.left + inset)), x0, x1);
   const int fx1 = std::clamp(static_cast<int>(std::floor(e.rect.right - inset)), fx0, x1);
   const float normal_grain = m.grain * 0.05f, base_grain = m.grain * 0.06f;
@@ -190,7 +195,7 @@ void SceneRenderer::RasterElement(const Scene& s, int index, Box area) {
     const float *n0 = NoiseRow(y), *n1 = NoiseRow(y + 71);
     const float to_top = y + 0.5f - e.rect.top, to_bottom = e.rect.bottom - (y + 0.5f);
     const float depth = std::min(to_top, to_bottom);
-    if (m.metal > 0.0f && !reflects) {
+    if (m.metal > 0.0f && !reflects && !slab.Finished()) {
       const float t = to_top / e.rect.Height(), streak = m.reflect > 0.0f ? 0.4f * n1[7] : n1[7];
       from = Metal(m.base, m.metal, t, streak);
       to_end = Metal(m.base_end, m.metal, t, streak);
@@ -229,11 +234,21 @@ void SceneRenderer::RasterElement(const Scene& s, int index, Box area) {
         const float g = 1.0f + n * base_grain;
         base = LinearColor{base.r * g, base.g * g, base.b * g};
       }
+      Finish own = finish;
+      LinearColor inner{1.0f, 1.0f, 1.0f};
+      if (slab && !Within(hidden, x, y)) {  // 上面盖得严实的地方不必取
+        const SlabMap::Look skin = slab.At(x, y);
+        base = LinearColor{base.r * skin.base.r, base.g * skin.base.g, base.b * skin.base.b}, inner = skin.emission;
+        nx += skin.nx, ny += skin.ny, own.rough = skin.rough;
+        if (slab.Finished()) own.metal = skin.metal, own.mirror = std::max(finish.mirror, skin.metal * (1.0f - skin.rough));
+        if (slab.Finished() && !reflects && skin.metal > 0.0f) base = Metal(base, skin.metal, to_top / e.rect.Height(), 0.4f * n1[7]);
+      }
       // 谁在最上面只看形状盖住多少，与材质透明多少无关：半透明的底板也不该被自己的投影压暗
-      Cover(x, y, k, base, nx, ny, finish, index, shape > 0.5f);
+      Cover(x, y, k, base, nx, ny, own, index, shape > 0.5f);
       // 中心的发光路径更长，略亮于边缘
       if (light != nullptr) {
-        AddScaled(light->At(x, y), many ? StopColor(m.stop_glow, m.stop_at, m.stops, at) : m.gradient ? Mix(m.emission, m.emission_end, at) : m.emission,
+        const LinearColor glow = many ? StopColor(m.stop_glow, m.stop_at, m.stops, at) : m.gradient ? Mix(m.emission, m.emission_end, at) : m.emission;
+        AddScaled(light->At(x, y), LinearColor{glow.r * inner.r, glow.g * inner.g, glow.b * inner.b},
                   k * (0.7f + 0.3f * Sat(-d / half_short)));
       }
     }
@@ -278,77 +293,6 @@ void SceneRenderer::RasterElement(const Scene& s, int index, Box area) {
   }
 }
 
-void SceneRenderer::RasterModel(const Scene& s, int index) {
-  const SceneModel& model = s.models[static_cast<size_t>(index)];
-  model_cover_[static_cast<size_t>(index)] = ModelCover{};
-  if (model.mesh == nullptr) return;
-  const Mesh& mesh = *model.mesh;
-  const int samples = samples_;
-  MeshTile local;
-  const std::vector<char> clear = ClearParts(model);  // 透光的部分这里只记下来，打完光再画
-  const std::shared_ptr<MeshTile> kept = clear.empty() ? nullptr : std::make_shared<MeshTile>();
-  MeshTile& raster = kept != nullptr ? *kept : local;
-  if (!RasterMesh(s, model, samples, raster, kept != nullptr ? mesh.tracer.get() : nullptr, crew_.get())) return;
-  const auto [x0, y0, x1, y1] = raster.box;
-  const std::vector<MeshTile::Sample>& tile = raster.at;
-  const int tw = (x1 - x0) * samples;
-
-  const bool glows = Glows(model);
-  if (glows && kept != nullptr) AddEmitter(std::max(2.0f, model.radius), x0, y0, x1, y1).seen = false;
-  Emitter* light = glows ? &AddEmitter(std::max(2.0f, model.radius), x0, y0, x1, y1) : nullptr;
-  Emitter* unseen = glows && kept != nullptr ? light - 1 : nullptr;
-  const int top = model.z < 0.0f ? -1 : static_cast<int>(s.elements.size());
-  ModelCover& covered = model_cover_[static_cast<size_t>(index)];
-  covered = ModelCover{Box{x0, y0, x1, y1}, {}, kept};
-  if (kept != nullptr) kept->clear.assign(static_cast<size_t>(x1 - x0) * (y1 - y0), 0.0f);
-  if (std::count(clear.begin(), clear.end(), char{1}) < static_cast<std::ptrdiff_t>(mesh.parts.size())) covered.k.assign(static_cast<size_t>(x1 - x0) * (y1 - y0), 0.0f);
-  Rows(crew_.get(), y0, y1, [&, x0 = x0, y0 = y0, x1 = x1](int first, int last) {
-    for (int y = first; y < last; ++y) {
-      for (int x = x0; x < x1; ++x) {
-        const size_t at = static_cast<size_t>(y - y0) * (x1 - x0) + (x - x0);
-        if (raster.hit[at] == 0) continue;
-        LinearColor base{}, glow{}, inner{};
-        float nx = 0.0f, ny = 0.0f, rough = 0.0f, metal = 0.0f, k = 0.0f, through = 0.0f;
-        int hits = 0;
-        for (int sy = 0; sy < samples; ++sy) {
-          for (int sx = 0; sx < samples; ++sx) {
-            const MeshTile::Sample& t = tile[static_cast<size_t>((y - y0) * samples + sy) * tw +
-                                   (x - x0) * samples + sx];
-            if (t.part < 0) continue;
-            const SurfaceMaterial& m = mesh.parts[static_cast<size_t>(t.part)].material;
-            const float lit = m.opacity * model.bright;
-            if (!clear.empty() && clear[static_cast<size_t>(t.part)]) {
-              through += m.opacity;
-              AddScaled(inner, m.emission, lit), AddScaled(inner, model.glow, m.opacity);
-              continue;
-            }
-            AddScaled(base, model.gem > 0.0f ? Facet(m.base, model.gem, t.nx, t.ny) : m.base, lit);
-            AddScaled(glow, m.emission, lit);
-            AddScaled(glow, model.glow, m.opacity);
-            nx += t.nx * m.opacity;
-            ny += t.ny * m.opacity;
-            rough += m.roughness * m.opacity;
-            metal += m.metal * m.opacity;
-            k += m.opacity;
-            ++hits;
-          }
-        }
-        if (through > 0.0f) {
-          kept->clear[at] = through * model.opacity / static_cast<float>(samples * samples);
-          if (unseen != nullptr) AddScaled(unseen->At(x, y), inner, model.opacity / static_cast<float>(samples * samples));
-        }
-        if (k <= 0.0f) continue;
-        const float inv = 1.0f / k;
-        const float cover = k * model.opacity / static_cast<float>(samples * samples);
-        covered.k[at] = cover;
-        Cover(x, y, cover, LinearColor{base.r * inv * model.tint.r, base.g * inv * model.tint.g, base.b * inv * model.tint.b}, nx * inv, ny * inv,
-              Finish{rough * inv, metal * inv, kGlaze + kGemMirror * model.gem, model.lit}, top, hits * 2 > samples * samples);
-        if (light != nullptr) AddScaled(light->At(x, y), glow, model.opacity / static_cast<float>(samples * samples));
-      }
-    }
-  });
-}
-
 SceneRenderer::Order SceneRenderer::Sort(const Scene& s) {
   Order o;
   const size_t n = s.models.size();
@@ -369,6 +313,21 @@ SceneRenderer::Order SceneRenderer::Sort(const Scene& s) {
 SceneRenderer::Box SceneRenderer::Fit(const RectF& r, const Scene& s) noexcept {
   return Box{std::clamp(static_cast<int>(std::floor(r.left)), 0, s.width) / 4 * 4, std::clamp(static_cast<int>(std::floor(r.top)), 0, s.height),
              (std::clamp(static_cast<int>(std::ceil(r.right)), 0, s.width) + 3) / 4 * 4, std::clamp(static_cast<int>(std::ceil(r.bottom)), 0, s.height)};
+}
+
+// 从第 from 个形状起，哪些地方盖得严严实实，底下的东西一点也看不到
+std::vector<SceneRenderer::Box> SceneRenderer::Solids(const Scene& s, size_t from) {
+  std::vector<Box> out;
+  for (size_t i = from; i < s.elements.size(); ++i) {
+    const SceneElement& e = s.elements[i];
+    if (e.material.opacity < 1.0f || e.presence < 1.0f || !e.hole.Empty() || !e.clip.Empty()) continue;
+    const float c = std::max(0.0f, e.corner) + 1.0f;
+    for (const auto& [dx, dy] : {std::pair<float, float>{1.0f, c}, {c, 1.0f}}) {
+      const Box b{static_cast<int>(std::ceil(e.rect.left + dx)), static_cast<int>(std::ceil(e.rect.top + dy)), static_cast<int>(std::floor(e.rect.right - dx)), static_cast<int>(std::floor(e.rect.bottom - dy))};
+      if (!b.Empty()) out.push_back(b);
+    }
+  }
+  return out;
 }
 
 // 所有形状和模型碰得到的范围。模型四周多留一些，轻微浮动时不必重来

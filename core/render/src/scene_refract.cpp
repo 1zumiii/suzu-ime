@@ -14,6 +14,7 @@
 #include "scene_environment.h"
 #include "scene_glow.h"
 #include "scene_linear.h"
+#include "surface_maps.h"
 
 namespace suzu::render {
 namespace {
@@ -80,7 +81,11 @@ struct Look {
 Look LookOf(const SceneModel& m, const Mesh::Part& part) noexcept {
   const SceneRefract& r = m.refract;
   const Mesh::Glass& own = part.glass;
-  const SurfaceMaterial& mat = part.material;
+  SurfaceMaterial mat = part.material;
+  if (part.maps != nullptr) {  // 光线拐了几次弯才看到的，用整张贴图的平均颜色
+    const LinearColor mean = part.maps->Mean();
+    mat.base = LinearColor{mat.base.r * mean.r, mat.base.g * mean.g, mat.base.b * mean.b};
+  }
   Look o;
   o.amount = ClearAmount(r, *m.mesh, part), o.opacity = mat.opacity, o.metal = mat.metal;
   // 本来不透光的材质，粗糙度说的是漫反射，不能拿来当磨砂

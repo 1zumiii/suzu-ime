@@ -5,10 +5,12 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "glb_textures.h"
 #include "json_reader.h"
 #include "suzu/render/scene_theme.h"
 
@@ -21,7 +23,7 @@ constexpr size_t kMaxFile = 8u << 20;
 constexpr size_t kMaxVertices = 20000;
 constexpr size_t kMaxIndices = 60000;
 constexpr int kMaxNodeDepth = 32;
-constexpr std::array<std::string_view, 5> kExtensions{"KHR_materials_emissive_strength", "KHR_materials_transmission", "KHR_materials_ior", "KHR_materials_volume", "KHR_materials_dispersion"};
+constexpr std::array<std::string_view, 6> kExtensions{"KHR_materials_emissive_strength", "KHR_texture_transform", "KHR_materials_transmission", "KHR_materials_ior", "KHR_materials_volume", "KHR_materials_dispersion"};
 // 归一化到单位球后，所有面的面积之和、最长边之和。球面的面积约 12.6；超出很多说明大量面叠在一起，
 // 每帧要反复画同一块地方
 constexpr double kMaxSurface = 64.0, kMaxEdges = 4000.0;
@@ -66,7 +68,7 @@ class GlbReader {
     if (const Value* req = root_.Find("extensionsRequired")) {
       for (const Value& e : req->array) {
         if (std::find(kExtensions.begin(), kExtensions.end(), e.string) == kExtensions.end()) return Fail("unsupported extension " + e.string);
-        needs_glass_ = needs_glass_ || e.string != kExtensions[0];
+        needs_glass_ = needs_glass_ || (e.string != kExtensions[0] && e.string != kExtensions[1]);
       }
     }
     size_t scene = 0;
@@ -140,6 +142,26 @@ class GlbReader {
     return true;
   }
 
+  // 贴图坐标：浮点，或者按 0 到 1 存成整数
+  bool ReadCoords(const Value* index, std::vector<TexCoord>& out) {
+    size_t i = 0, count = 0, comp = 0, stride = 0;
+    const uint8_t* p = nullptr;
+    if (!Index(index, i) || !Accessor(i, "VEC2", 2, count, comp, p, stride)) return Fail("bad texture coordinates");
+    if (comp == 5125) return Fail("bad texture coordinates");
+    out.resize(count);
+    for (size_t k = 0; k < count; ++k) {
+      float f[2];
+      for (size_t c = 0; c < 2; ++c) {
+        const uint8_t* q = p + k * stride + c * (comp == 5126 ? 4 : comp == 5123 ? 2 : 1);
+        if (const uint32_t bits = comp == 5126 ? U32(q) : 0; comp == 5126) std::memcpy(&f[c], &bits, 4);
+        else f[c] = comp == 5123 ? static_cast<float>(q[0] | (q[1] << 8)) / 65535.0f : static_cast<float>(q[0]) / 255.0f;
+        if (!std::isfinite(f[c]) || std::fabs(f[c]) > 1e4f) return Fail("bad texture coordinates");
+      }
+      out[k] = TexCoord{f[0], f[1]};
+    }
+    return true;
+  }
+
   bool ReadVec3(const Value* index, std::vector<Vec3>& out) {
     size_t i = 0, count = 0, comp = 0, stride = 0;
     const uint8_t* p = nullptr;
@@ -163,7 +185,7 @@ class GlbReader {
   bool Glass(const Value& ext, const LinearColor& base, Mesh::Glass& g) {
     const Value *clear = ext.Find("KHR_materials_transmission"), *volume = ext.Find("KHR_materials_volume");
     if ((clear != nullptr && clear->Find("transmissionTexture") != nullptr) || (volume != nullptr && volume->Find("thicknessTexture") != nullptr)) {
-      if (needs_glass_) return Fail("textures are not supported");
+      if (needs_glass_) return Fail("textures on transmission are not supported");
       out_.glass_textured = true;
     }
     const auto number = [](const Value* from, const char* key, double none, double lo, double hi) {
@@ -186,7 +208,8 @@ class GlbReader {
     return true;
   }
 
-  bool Material(const Value* index, SurfaceMaterial& m, Mesh::Glass& glass) {
+  bool Material(const Value* index, Mesh::Part& part) {
+    SurfaceMaterial& m = part.material;
     m.base = LinearColor{0.8f, 0.8f, 0.8f};
     if (index == nullptr) return true;
     size_t i = 0;
@@ -197,14 +220,10 @@ class GlbReader {
     std::array<double, 3> emissive{0, 0, 0};
     double rough = 1.0, metal = 0.0, strength = 1.0;
     if (const Value* pbr = v->Find("pbrMetallicRoughness")) {
-      if (pbr->Find("baseColorTexture") || pbr->Find("metallicRoughnessTexture")) return Fail("textures are not supported");
       Numbers(pbr->Find("baseColorFactor"), base);
       if (const Value* r = pbr->Find("roughnessFactor")) rough = r->number;
       const Value* k = pbr->Find("metallicFactor");
       metal = k != nullptr ? k->number : 1.0;  // glTF 规定没写就是金属
-    }
-    if (v->Find("normalTexture") || v->Find("emissiveTexture") || v->Find("occlusionTexture")) {
-      return Fail("textures are not supported");
     }
     Numbers(v->Find("emissiveFactor"), emissive);
     if (const Value* ext = v->Find("extensions")) {
@@ -219,8 +238,16 @@ class GlbReader {
     m.metal = sat(metal);
     const float k = static_cast<float>(strength);
     m.emission = LinearColor{sat(emissive[0]) * k, sat(emissive[1]) * k, sat(emissive[2]) * k};
+    std::shared_ptr<const SurfaceMaps>& maps = materials_[i];
+    if (maps == nullptr) {
+      const auto read = std::make_shared<SurfaceMaps>();
+      if (!textures_.Read(*v, bin_, bin_size_, *read)) return false;
+      read->tint = m.base, read->rough = m.roughness, read->metal = m.metal;
+      if (read->Any()) maps = read;
+    }
+    part.maps = maps;
     const Value* ext = v->Find("extensions");
-    return ext == nullptr || Glass(*ext, m.base, glass);
+    return ext == nullptr || Glass(*ext, m.base, part.glass);
   }
 
   bool Primitive(const Value& prim, const Mat4& m) {
@@ -253,7 +280,13 @@ class GlbReader {
     if (out_.indices.size() + idx.size() > kMaxIndices) return Fail("too many triangles");
 
     Mesh::Part part{};
-    if (!Material(prim.Find("material"), part.material, part.glass)) return false;
+    if (!Material(prim.Find("material"), part)) return false;
+    std::vector<TexCoord> coords(pos.size());
+    if (part.maps != nullptr) {
+      if (attr->Find("TEXCOORD_0") == nullptr) return Fail("textured parts need TEXCOORD_0");
+      if (!ReadCoords(attr->Find("TEXCOORD_0"), coords)) return false;
+      if (coords.size() != pos.size()) return Fail("texture coordinate count mismatch");
+    }
     part.first_index = static_cast<uint32_t>(out_.indices.size());
     part.index_count = static_cast<uint32_t>(idx.size());
     const uint32_t first = static_cast<uint32_t>(out_.positions.size());
@@ -262,14 +295,16 @@ class GlbReader {
     if (nrm.empty()) {
       if (out_.positions.size() + idx.size() > kMaxVertices) return Fail("too many vertices");
       std::vector<Vec3> flat;
+      std::vector<TexCoord> spread;
       for (size_t k = 0; k < idx.size(); k += 3) {
         const Vec3 a = pos[idx[k]], b = pos[idx[k + 1]], c = pos[idx[k + 2]];
         const Vec3 u{b.x - a.x, b.y - a.y, b.z - a.z}, v{c.x - a.x, c.y - a.y, c.z - a.z};
         const Vec3 n{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
         flat.insert(flat.end(), {a, b, c});
         nrm.insert(nrm.end(), {n, n, n});
+        spread.insert(spread.end(), {coords[idx[k]], coords[idx[k + 1]], coords[idx[k + 2]]});
       }
-      pos = std::move(flat);
+      pos = std::move(flat), coords = std::move(spread);
       for (size_t k = 0; k < idx.size(); ++k) idx[k] = static_cast<uint32_t>(k);
     }
 
@@ -294,6 +329,7 @@ class GlbReader {
       out_.normals.push_back(Vec3{static_cast<float>(t[0] * inv), static_cast<float>(t[1] * inv),
                                   static_cast<float>(t[2] * inv)});
     }
+    out_.coords.insert(out_.coords.end(), coords.begin(), coords.end());
     for (uint32_t k : idx) out_.indices.push_back(first + k);
     out_.parts.push_back(part);
     return true;
@@ -339,6 +375,8 @@ class GlbReader {
   // 平移到包围盒中心并缩放进单位球，主题里的 size 就是直径
   bool Normalize() {
     if (out_.indices.empty()) return Fail("no triangles");
+    out_.texels = textures_.Fit();
+    if (out_.texels == 0) out_.coords.clear();
     Vec3 lo = out_.positions[0], hi = lo;
     for (const Vec3& v : out_.positions) {
       if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) return Fail("bad transform");
@@ -372,6 +410,8 @@ class GlbReader {
   Mesh& out_;
   std::string& error_;
   Value root_;
+  GlbTextures textures_{root_, error_};
+  std::map<size_t, std::shared_ptr<const SurfaceMaps>> materials_;  // 几个部分用同一种材质时共用
   const uint8_t* bin_ = nullptr;
   size_t bin_size_ = 0;
   int visited_ = 0;
