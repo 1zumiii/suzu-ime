@@ -101,7 +101,7 @@ inline constexpr double kSceneKeep = 30.0;
 class SceneReactions {
  public:
   void Reset() noexcept;
-  void Suspend() noexcept;  // 候选窗收起，见 kSceneKeep
+  void Suspend(double now = -1.0) noexcept;  // 候选窗收起，见 kSceneKeep。now 为收起的时刻，不给时按最后一帧算
   // reduced 为真时直接到位、不演动作。tail 是主题里最长的一次变化，返回是否还在变
   bool Step(const DisplayList& list, double now, float speed, float tail, bool reduced, const SceneTheme* states = nullptr,
             uint64_t theme = 0);
@@ -169,7 +169,7 @@ class SceneMotionState {
   std::shared_ptr<SceneClearance> clearance;
 
   void Reset() noexcept;
-  void Suspend() noexcept;      // 候选窗收起：部件的状态和朝向先留着，见 kSceneKeep
+  void Suspend(double now = -1.0) noexcept;  // 候选窗收起：部件的状态和朝向先留着，参数同上
   void ResetSelect() noexcept;  // 只清掉选中框的过渡
   // 推进一步，计算当前帧的选中框位置/亮度、残辉列表、亮一下强度与是否仍在过渡中
   bool Step(const DisplayList& list, const SceneTheme& theme, float dpi_scale, double elapsed_s,

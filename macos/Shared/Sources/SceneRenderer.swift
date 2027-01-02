@@ -89,9 +89,9 @@ final class SceneRenderer: @unchecked Sendable {
         return make(pixels, out.pbgra_size, depth: 8, CGColorSpace.sRGB, CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
     }
 
-    /// 候选框收起后调用。很快又弹出时部件接着上次的状态，隔久了才重新演“出现”
-    func restart() {
-        queue.async { [self] in if let canvas { suzu_render_scene_canvas_restart(canvas) } }
+    /// 候选框收起后调用。很快又弹出时部件接着上次的状态，隔久了才重新演“出现”。now 与 draw 的 elapsed 同一个起点
+    func restart(at now: CFTimeInterval) {
+        queue.async { [self] in if let canvas { suzu_render_scene_canvas_restart(canvas, now) } }
     }
 
     /// 编辑主题时让一个部件停在某个状态，state 为 -1 即放开。参数见 suzu_render_scene_canvas_hold_state

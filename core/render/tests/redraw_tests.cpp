@@ -162,6 +162,54 @@ void TestDrag() {
   CHECK(resized <= 2);
 }
 
+// 模型在底板里挪到边上：留的一圈会超出底板，也不能越界，画出来的与重新画的一样。后面有没有发光的模型都走得到
+void TestModelAtEdge() {
+  SceneTheme theme;
+  CHECK(Load(fs::path(SUZU_RENDER_THEMES) / "celestial_orrery.json", theme) && !theme.models.empty());
+  if (theme.models.empty()) return;
+  for (const bool glowing : {false, true}) {
+    for (const auto& [dx, dy] : {std::pair{0.0f, 1.0f}, {0.0f, -1.0f}, {1.0f, 0.0f}, {-1.0f, 0.0f}}) {
+      Scene s;
+      s.width = 200, s.height = 200, s.ambient = LinearColor{1.0f, 1.0f, 1.0f};
+      SceneElement plate;
+      plate.rect = RectF{40.0f, 40.0f, 160.0f, 160.0f};
+      s.elements = {plate};
+      SceneModel m;
+      m.mesh = theme.models[0].mesh, m.x = m.y = 100.0f, m.radius = 20.0f, m.z = 10.0f;
+      if (glowing) s.models = {m}, s.models[0].z = 5.0f, s.models[0].glow = LinearColor{2.0f, 2.0f, 2.0f};
+      s.models.push_back(m);
+      SceneRenderer going;
+      Shot a, f;
+      for (int i = 0; i <= 60; i += 2) {
+        s.models.back().x = 100.0f + dx * static_cast<float>(i), s.models.back().y = 100.0f + dy * static_cast<float>(i);
+        a.Draw(going, s);
+        SceneRenderer fresh;
+        f.Draw(fresh, s);
+        CHECK(a == f);
+      }
+    }
+  }
+}
+
+// 普通和线性两种画布来回换，光斑不能取到另一种画布上一次留下的颜色
+void TestHaloFormats() {
+  Scene s;
+  s.width = 120, s.height = 80;
+  SceneHalo h;
+  h.x = 60.0f, h.y = 40.0f, h.rx = 40.0f, h.ry = 30.0f, h.z = -50.0f;
+  SceneRenderer going;
+  Shot a, f;
+  const auto draw = [&](bool linear, Rgba color) {
+    h.color = color, s.halos = {h}, s.linear = linear;
+    a.Draw(going, s);
+    SceneRenderer fresh;
+    f.Draw(fresh, s);
+    CHECK(a == f);
+  };
+  const Rgba red{255, 0, 0, 255}, blue{0, 0, 255, 255};
+  draw(false, red), draw(true, blue), draw(false, blue), draw(true, red);
+}
+
 }  // namespace
 
 void RunRedrawTests() {
@@ -173,4 +221,6 @@ void RunRedrawTests() {
   TestTheme(fs::path(SUZU_RENDER_THEMES) / "celestial_orrery.json", 2.0f);
   TestStretched();
   TestDrag();
+  TestModelAtEdge();
+  TestHaloFormats();
 }

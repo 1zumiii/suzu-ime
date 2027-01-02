@@ -242,6 +242,7 @@ ID2D1LinearGradientBrush* CreateLinearGradientBrush(
 
 CandidateRenderer::~CandidateRenderer() {
   Destroy();
+  if (scene_canvas_ != nullptr) scene_canvas_->motion.Suspend(AnimationElapsed());
   shared_->scenes.Return(std::move(scene_canvas_));
 }
 
@@ -532,11 +533,11 @@ void CandidateRenderer::CurrentBackgrounds(suzu::render::Rgba& panel, suzu::rend
 void CandidateRenderer::Update(const protocol::SnapshotResponse& snapshot) {
   if (!EnsureCreated()) return;
   // 提示和收起之后很快又弹出，部件接着上次的状态，隔久了才重新演“出现”
-  if (toast_mode_ && scene_canvas_ != nullptr) scene_canvas_->motion.Suspend();
+  if (toast_mode_ && scene_canvas_ != nullptr) scene_canvas_->motion.Suspend(AnimationElapsed());
   toast_mode_ = false;
   ReloadAppearanceIfNeeded();
   if (!appearance_.show_preedit && snapshot.candidates.empty()) {
-    if (scene_canvas_ != nullptr) scene_canvas_->motion.Suspend();
+    if (scene_canvas_ != nullptr) scene_canvas_->motion.Suspend(AnimationElapsed());
     render::Publish(*surface_, {request_}, nullptr);
     published_ = true;
     return;
@@ -608,7 +609,7 @@ void CandidateRenderer::ShowToast(uint32_t kind) {
   SyncScene(user_dir_);
   if (!EnsureTextFormat(dpi_)) return;
   ReleaseTextCache();
-  if (scene_canvas_ != nullptr) scene_canvas_->motion.Suspend();
+  if (scene_canvas_ != nullptr) scene_canvas_->motion.Suspend(AnimationElapsed());
   toast_mode_ = true;
   toast_chinese_ = kind == 1;
   toast_voice_ = kind == 3;

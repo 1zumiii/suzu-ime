@@ -258,10 +258,11 @@ void SceneRenderer::DrawOverlays(const Scene& s, float glow, std::vector<P>& out
     for (const SceneHalo& h : key) box.Add(Fit(RectF{h.x - h.rx, h.y - h.ry, h.x + h.rx + 1.0f, h.y + h.ry + 1.0f}, s));
     box.x1 = std::min(box.x1, s.width);
     const size_t wide = static_cast<size_t>(std::max(0, box.x1 - box.x0)), size = wide * static_cast<size_t>(std::max(0, box.y1 - box.y0)) * kSpan<P>;
-    if (layer.size() != size || !(box == halo_box_) || !Same(key, halo_key_)) {
+    constexpr bool wide_pixels = std::is_same_v<P, float>;
+    if (halo_wide_ != wide_pixels || layer.size() != size || !(box == halo_box_) || !Same(key, halo_key_)) {
       layer.assign(size, P{});
       for (const SceneHalo& h : key) DrawHalo(h, box, box, Overlay{}, layer);
-      halo_key_ = key, halo_box_ = box;
+      halo_key_ = key, halo_box_ = box, halo_wide_ = wide_pixels;
     }
     const Box part = box.Meet(near_view_);
     if (!part.Empty()) touched_.Add(part);

@@ -605,6 +605,7 @@ class SceneRenderer {
   // 不动的光斑合成好的一层
   Canvases halo_layer_;
   Box halo_box_;  // 这一层的范围
+  bool halo_wide_ = false;  // 这一层画在线性画布上，换了格式要重画
   std::vector<SceneHalo> halo_key_;
   std::vector<float> coverage_;
   std::vector<std::pair<int, int>> spans_;  // 光环在每一行碰到的列

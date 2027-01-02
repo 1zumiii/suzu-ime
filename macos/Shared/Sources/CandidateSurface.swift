@@ -242,7 +242,7 @@ final class CandidateSurface: NSView {
         layoutResult = nil
         scrollX = 0
         typesetter?.forget()
-        renderer.restart()
+        renderer.restart(at: elapsed)
         withoutActions { content.contents = nil; sceneLayer.contents = nil }
         if allowsExtended { headroom.ask(false); showsExtended = false }
         elements = []
@@ -318,13 +318,16 @@ final class CandidateSurface: NSView {
     private static let viewPadding: CGFloat = 12
 
     private var sceneSettling = false
+    private var staleHeadroom = false     // 正在画的时候余量变了，画完再补一帧
+    private var reduced: Bool { holdsStill || !animates }     // 只画一帧的缩略图直接画动作做完的样子
+    private var elapsed: CFTimeInterval { reduced ? 0 : CACurrentMediaTime() - epoch }     // 静止时每次都画同一刻，打字时不会跳
     private var timerInterval: TimeInterval = 0
 
     private func submit(_ job: Job) {
         guard !busy else { pending = job; return }
         busy = true
-        let reduced = holdsStill || !animates     // 只画一帧的缩略图直接画动作做完的样子
-        let elapsed = reduced ? 0 : CACurrentMediaTime() - epoch     // 静止时每次都画同一刻，打字时不会跳
+        staleHeadroom = false
+        let reduced = self.reduced, elapsed = self.elapsed
         let margin = Int(Self.sceneMargin * job.layout.scale), backdrop = blursBehind
         if allowsExtended, headroom.onChange == nil { headroom.onChange = { [weak self] in self?.redrawScene() } }
         let room = allowsExtended ? headroom.step(job.scene, still: reduced) : 1
@@ -376,6 +379,7 @@ final class CandidateSurface: NSView {
             pending = nil
             if next.generation == generation { submit(next) }
         }
+        if staleHeadroom, !busy { redrawScene() }
     }
 
     private func updateTimer() {
@@ -398,7 +402,9 @@ final class CandidateSurface: NSView {
 
     /// 屏幕的余量变了。会动的画面下一帧自然用上
     private func redrawScene() {
-        guard timer == nil, page != nil, sceneLayer.contents != nil, scene?.hdr ?? 0 > 0 else { return }
+        guard timer == nil, page != nil, sceneLayer.contents != nil, scene?.hdr ?? 0 > 0 else { staleHeadroom = false; return }
+        if busy { staleHeadroom = true; return }
+        nextTick = 0     // 放慢的是动画，这一帧不能省
         tick()
     }
 

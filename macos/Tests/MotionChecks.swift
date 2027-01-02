@@ -48,6 +48,23 @@ extension FrontendChecks {
         try check(surface.isAnimating, "The scene moves again")
         surface.clear()
 
+        // 高光：屏幕给了余量就跟上；画面静止很久后再按键，亮度不变；光没了才还
+        var pace = HeadroomPace()
+        try check(pace.step(room: 2, now: 10, still: true) == 1, "No headroom before asking")
+        pace.saw(lit: true, now: 10)
+        pace.ask(true)
+        try check(pace.moving(room: 2, now: 10) && !pace.moving(room: 1, now: 10), "Headroom already there is picked up")
+        try check(pace.step(room: 2, now: 10.1, still: true) == 2 && !pace.moving(room: 2, now: 10.1), "Headroom is reached")
+        pace.saw(lit: true, now: 10.1)
+        for still in [true, false] {
+            try check(pace.step(room: 2, now: 60, still: still) == 2, "A long pause keeps the highlights")
+            pace.saw(lit: true, now: 60)
+        }
+        pace.saw(lit: false, now: 61)
+        try check(pace.step(room: 2, now: 61.5, still: false) == 2, "Highlights linger")
+        pace.saw(lit: false, now: 61.5)
+        try check(pace.moving(room: 2, now: 62.1) && pace.step(room: 2, now: 62.1, still: true) == 1, "Headroom is given back")
+
         // 普通主题：背景图滚动、挂件动图
         var s = AppearanceSettings()
         s.decorationsEnabled = true; s.backgroundScroll = true; s.backgroundImage = "a"; s.widgetImage = "b"

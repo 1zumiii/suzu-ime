@@ -329,6 +329,12 @@ void TestStates() {
   CHECK(state() == 0);       // 隔久了从头来过
   draw(299.0);
   CHECK(state() == 0);
+  // 静止的画面只画过一帧，看了 40 秒才收起，从收起时算起
+  const auto stare = [&](double back) { motion.Reset(), draw(300.0), motion.Suspend(340.0), motion.Suspend(360.0), draw(back, 0, "再见"); };
+  stare(345.0);
+  CHECK(state() == 2);
+  stare(341.0 + kSceneKeep);
+  CHECK(state() == 0);
   // 一直在打字就不会睡着，停下来满 3 秒才睡。中间收起再弹出也一样
   motion.Reset(), draw(400.0);
   for (int i = 1; i <= 12; ++i) {

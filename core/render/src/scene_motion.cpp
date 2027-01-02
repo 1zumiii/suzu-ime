@@ -206,12 +206,12 @@ void SceneMotionState::Reset() noexcept {
   reactions.Reset();
 }
 
-void SceneMotionState::Suspend() noexcept {
-  const double left = last_time_ >= 0.0 ? last_time_ : left_;
+void SceneMotionState::Suspend(double now) noexcept {
+  const double left = last_time_ >= 0.0 ? std::max(last_time_, now) : left_;
   const float turns = turns_to_;
   ResetSelect();
   turns_from_ = turns_ = turns_to_ = turns, left_ = left;
-  reactions.Suspend();
+  reactions.Suspend(now);
 }
 
 void SceneMotionState::ResetSelect() noexcept {

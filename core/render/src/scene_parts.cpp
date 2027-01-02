@@ -110,11 +110,11 @@ void SceneReactions::Hold(int kind, int source, int state) {
   states_->hold = SceneStates::Hold{kind, source, state};
 }
 
-void SceneReactions::Suspend() noexcept {
+void SceneReactions::Suspend(double at) noexcept {
   if (!ready_) return;
   auto states = std::move(states_);
   auto sparks = std::move(sparks_);
-  const double now = now_;
+  const double now = std::max(now_, at);  // 静止的画面早就不画了，最后一帧可能是很久以前
   const uint64_t theme = theme_;
   *this = SceneReactions{};
   if (sparks != nullptr) sparks->Rest();

@@ -371,8 +371,9 @@ void suzu_render_scene_canvas_set_backdrop(SuzuRenderSceneCanvas* canvas, int re
 void suzu_render_scene_canvas_set_headroom(SuzuRenderSceneCanvas* canvas, float headroom);
 // 系统要求减少动态效果时设为 1，换选过渡直接到位。默认为 0
 void suzu_render_scene_canvas_set_reduced_motion(SuzuRenderSceneCanvas* canvas, int reduced);
-// 候选窗收起后调用：下一次弹出时不从上次的选中处滑过来。30 秒内再弹出，部件接着上次的状态，更久才重新演“出现”
-void suzu_render_scene_canvas_restart(SuzuRenderSceneCanvas* canvas);
+// 候选窗收起后调用：下一次弹出时不从上次的选中处滑过来。30 秒内再弹出，部件接着上次的状态，更久才重新演“出现”。
+// now 为收起的时刻，与画每一帧时给的时间同一个起点
+void suzu_render_scene_canvas_restart(SuzuRenderSceneCanvas* canvas, double now);
 // 编辑主题时试看部件的动作：event 为 0 出现、1 换选、2 翻页、3 打字（只有状态机看），从下一次画起演
 void suzu_render_scene_canvas_play(SuzuRenderSceneCanvas* canvas, int event);
 // 编辑主题时让一个部件停在它的第 state 个状态，-1 为放开。part_kind 为 0 模型、1 贴图、2 光斑、3 光环、4 灯光，part_index 是它在主题文件列表里的序号

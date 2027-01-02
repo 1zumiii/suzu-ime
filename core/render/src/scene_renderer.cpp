@@ -476,6 +476,7 @@ void SceneRenderer::SaveBehindModels(const Scene& s) {
   for (size_t i = 0; i < s.models.size(); ++i) {
     if (order_.separate[i]) under_.Add(ModelBox(s, s.models[i], kModelRoom, 2.0f));
   }
+  under_ = under_.Meet(solid_);  // 模型挪到边上时，留的这圈会超出已有的表面
   if (under_.Empty()) return;
   under_surface_.clear();
   under_top_.clear();
