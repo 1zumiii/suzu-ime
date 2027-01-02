@@ -163,6 +163,38 @@ public sealed class SceneEditTests : IDisposable
     }
 
     [Fact]
+    public async Task Dragging_shows_on_the_canvas_first_and_counts_as_one_step()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.MovePart(Ring, 150, 90, 300, 60);   // 自带的先另存一份
+        await vm.PendingSave;
+        string before = vm.SceneDraft.Text;
+
+        vm.DragPart(Ring, 100, 90, 300, 60, 3);
+        vm.DragPart(Ring, 60, 90, 300, 60, 3);
+        Assert.Equal(before, vm.SceneDraft.Text);
+        Assert.NotEqual(before, vm.CanvasDraft.Text);
+
+        string moved = vm.CanvasDraft.Text;
+        vm.CommitDrag();
+        Assert.Equal(moved, vm.SceneDraft.Text);
+        Assert.Equal(moved, vm.CanvasDraft.Text);
+        await vm.PendingSave;
+        vm.UndoCommand.Execute(null);
+        Assert.Equal(before, vm.SceneDraft.Text);
+
+        // 吸附距离由画布给：差 2 时，3 会吸到正中，1 不会
+        vm.DragPart(Ring, 152, 90, 300, 60, 1);
+        vm.CommitDrag();
+        Assert.NotEqual(0.5, RingX());
+        vm.DragPart(Ring, 152, 90, 300, 60, 3);
+        vm.CommitDrag();
+        Assert.Equal(0.5, RingX());
+
+        double RingX() => SceneDocument.Parse(vm.SceneDraft.Id, vm.SceneDraft.Text)!.Number(Ring, "position", 0, 0);
+    }
+
+    [Fact]
     public async Task Hidden_parts_follow_the_eye_and_own_scenes_can_be_renamed_and_deleted()
     {
         AppearanceViewModel vm = await LoadAsync();

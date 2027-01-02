@@ -1484,6 +1484,7 @@ bool CandidateRenderer::RenderPreview(const AppearanceConfig& ap,
           (appearance_.theme == ThemeMode::kSystem && system_dark);
   skin_.BeginSync(appearance_, skin_user_dir, nullptr, 0, /*synchronous=*/true);
   SyncScene(skin_user_dir);
+  if (scene_canvas_ != nullptr) scene_canvas_->frame.roomy = preview_roomy_;
   preview_dir_ = skin_user_dir;
   reduced_motion_ = false;
 

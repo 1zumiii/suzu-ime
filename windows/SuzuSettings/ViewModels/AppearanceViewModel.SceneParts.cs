@@ -171,7 +171,38 @@ public sealed partial class AppearanceViewModel
     /// <summary>拖动部件，参数见 <see cref="SceneDocument.Move"/>。</summary>
     public void MovePart(ScenePartId part, double x, double y, double w, double h)
     {
-        EditSceneParts(part, (s, p) => s.Move(p, x, y, w, h));
+        EditScene(s => s.Move(MovedWith(s, part), x, y, w, h));
+        NotifyScenePart();
+    }
+
+    private IEnumerable<ScenePartId> MovedWith(SceneDocument s, ScenePartId part) => PartLinked ? s.Linked(part).Prepend(part) : new[] { part };
+
+    // 拖动中的场景和它是从哪一份改起的。大纲和属性栏跟着变一次要几十毫秒，所以先只给画布看，停手或松开才算数
+    private (SceneDocument Doc, string From)? _dragged;
+
+    /// <summary>画布按这份内容出图，含还没算数的拖动。</summary>
+    public (string Id, string Text) CanvasDraft => _dragged is { } d ? (d.Doc.Id, d.Doc.Text) : SceneDraft;
+
+    /// <summary>拖动部件，参数同 <see cref="MovePart"/>，先只影响 <see cref="CanvasDraft"/>，由 <see cref="CommitDrag"/> 算数。</summary>
+    public void DragPart(ScenePartId part, double x, double y, double w, double h, double snap)
+    {
+        if (!_loaded || !SceneEditable) return;
+        if (SceneStartable || _scene is not { } scene || scene.Owner == SceneOwner.Original)
+        {
+            MovePart(part, x, y, w, h);   // 自带的场景一改就另存一份，第一下直接改
+            return;
+        }
+        if (_dragged?.From != scene.Text) _dragged = (scene.Copy(), scene.Text);
+        SceneDocument doc = _dragged!.Value.Doc;
+        doc.Move(MovedWith(doc, part), x, y, w, h, snap);
+    }
+
+    /// <summary>把拖动的结果写进正在编辑的场景。拖动期间场景另外变过时以那边为准。</summary>
+    public void CommitDrag()
+    {
+        if (_dragged is not { } d) return;
+        _dragged = null;
+        if (_scene?.Id == d.Doc.Id && _scene.Text == d.From && d.Doc.Text != d.From) EditScene(s => s.Take(d.Doc));
         NotifyScenePart();
     }
 

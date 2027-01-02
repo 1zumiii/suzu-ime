@@ -283,6 +283,7 @@ public sealed class PreviewCanvas : UserControl
     {
         Animate(false);
         SetLoadingVisible(false);
+        EndDrag();
         if (ViewModel != null)
         {
             ViewModel.PropertyChanged -= OnViewModelChanged;
@@ -376,7 +377,7 @@ public sealed class PreviewCanvas : UserControl
         }
         uint dpi = _askedDpi = WantedDpi;
         string json = JsonSerializer.Serialize(AppearanceFormat.ToFlat(vm.ToSettings()));
-        var request = new NativePreviewRequest(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, vm.SceneDraft, _highlighted, _play, vm.StateHold, _withComment = EditsComment);
+        var request = new NativePreviewRequest(json, vm.UserDir, dpi, vm.SystemIsDark, vm.EffectivePageSize, vm.CanvasDraft, _highlighted, _play, vm.StateHold, _withComment = EditsComment);
         _play = -1;
         byte[]? spare = _spare;
         _spare = null;
@@ -452,6 +453,7 @@ public sealed class PreviewCanvas : UserControl
     {
         double now = ((RenderingEventArgs)e).RenderingTime.TotalMilliseconds;
         if (_rendering || now < _nextFrame - 4) return;   // 高刷新率的屏幕不必每次都画
+        if (Environment.TickCount64 - _draggedAt < 50) return;   // 拖动时每动一下都会画，动画顺带往前走，免得排在手前面
         _nextFrame = Math.Max(_nextFrame + 1000.0 / 60, now);
         Render();
     }
@@ -715,7 +717,11 @@ public sealed class PreviewCanvas : UserControl
         else
         {
             CanvasPart part = _drag.Part;
-            ViewModel?.MovePart(part.Id, (x - (part.AnchorX - _dragPanel.X)) / s, (y - (part.AnchorY - _dragPanel.Y)) / s, part.AnchorW / s, part.AnchorH / s);
+            ViewModel?.DragPart(part.Id, (x - (part.AnchorX - _dragPanel.X)) / s, (y - (part.AnchorY - _dragPanel.Y)) / s, part.AnchorW / s, part.AnchorH / s,
+                Math.Min(3, 3 / _view.Zoom));   // 按屏幕上的距离吸附，放大后不会粘住
+            _draggedAt = Environment.TickCount64;
+            HandOverLater();
+            QueueRender();
         }
         e.Handled = true;
     }
@@ -738,8 +744,27 @@ public sealed class PreviewCanvas : UserControl
         e.Handled = true;
     }
 
+    private DispatcherQueueTimer? _handOver;
+    private long _draggedAt = -1000;
+
+    /// <summary>停手一会，大纲和属性栏再跟上。</summary>
+    private void HandOverLater()
+    {
+        if (_handOver is null)
+        {
+            _handOver = DispatcherQueue.CreateTimer();
+            _handOver.IsRepeating = false;
+            _handOver.Interval = TimeSpan.FromMilliseconds(120);
+            _handOver.Tick += (_, _) => ViewModel?.CommitDrag();
+        }
+        _handOver.Stop();
+        _handOver.Start();
+    }
+
     private void EndDrag()
     {
+        _handOver?.Stop();
+        ViewModel?.CommitDrag();
         _panning = false;
         if (!_dragging)
         {

@@ -166,7 +166,12 @@ public sealed partial class SceneDocument
     {
         var step = new JsonObject { ["op"] = op };
         foreach (var (key, value) in args) step[key] = value;
-        JsonObject? reply = AppearanceCore.TryCall("scene.edit", new() { ["scene"] = Text, ["ops"] = new JsonArray(step) }, out string error);
+        return Run(new[] { step });
+    }
+
+    private ScenePartId Run(IEnumerable<JsonObject> steps)
+    {
+        JsonObject? reply = AppearanceCore.TryCall("scene.edit", new() { ["scene"] = Text, ["ops"] = new JsonArray(steps.ToArray<JsonNode?>()) }, out string error);
         if (reply == null)
         {
             Trace.TraceWarning($"场景没有改动：{error}");
@@ -262,10 +267,20 @@ public sealed partial class SceneDocument
     /// <summary>
     /// 把部件的中心移到 (x, y)：相对它所跟随的矩形左上角，w、h 是矩形大小，单位都是 dp。靠近正中时吸附过去。
     /// </summary>
-    public void Move(ScenePartId part, double x, double y, double w, double h)
+    public void Move(ScenePartId part, double x, double y, double w, double h) => Move(new[] { part }, x, y, w, h);
+
+    /// <summary>几个部件一次移到同一处，只重读一遍。离正中不到 snap 时吸附过去。</summary>
+    public void Move(IEnumerable<ScenePartId> parts, double x, double y, double w, double h, double snap = 3)
     {
-        if (w > 0 && h > 0) Apply("part.move", ("part", Id2(part)), ("x", x), ("y", y), ("w", w), ("h", h));
+        if (!(w > 0 && h > 0)) return;
+        Run(parts.Select(p => new JsonObject { ["op"] = "part.move", ["part"] = Id2(p), ["x"] = x, ["y"] = y, ["w"] = w, ["h"] = h, ["snap"] = snap }));
     }
+
+    /// <summary>编号和内容都一样的另一份，改它不影响这一份。</summary>
+    public SceneDocument Copy() => new(Id, Text, _view);
+
+    /// <summary>换成 other 的内容。</summary>
+    public void Take(SceneDocument other) => Read(other.Text, other._view);
 
     /// <summary>对齐到所跟随矩形的正中：axis 0 水平，1 垂直。</summary>
     public void Center(ScenePartId part, int axis) => Apply("part.center", ("part", Id2(part)), ("axis", axis));

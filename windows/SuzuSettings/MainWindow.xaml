@@ -309,5 +309,7 @@
 
         <!-- 浅色/深色切换的半色调擦除（DotWipe），盖住整个窗口，不挡鼠标 -->
         <Canvas x:Name="WipeLayer" Grid.RowSpan="2" IsHitTestVisible="False" Visibility="Collapsed" />
+        <!-- 进出方寸绘境的过场（ApertureWipe） -->
+        <Grid x:Name="ApertureLayer" Grid.RowSpan="2" IsHitTestVisible="False" Visibility="Collapsed" />
     </Grid>
 </Window>

@@ -62,6 +62,7 @@ public sealed partial class MainWindow : Window
             // 关窗口不会触发 OnNavigatedFrom。换成空白页，让当前页停掉定时器和后台出图，
             // 否则晚到的回调会去改已销毁的控件，进程随之崩溃。
             Leave(ContentFrame);
+            _aperture?.Finish(runChange: false);
             Leave(StudioFrame);
         };
         Activated += OnFirstActivated;
@@ -221,14 +222,14 @@ public sealed partial class MainWindow : Window
     /// <summary>--preview-update：切到“关于”，用内置说明打开更新弹窗。</summary>
     public void ShowUpdatePreview()
     {
-        SelectPage("about");
+        SelectPageNow("about");
         (ViewModel.PageFor("about") as AboutViewModel)?.ShowUpdatePreview();
     }
 
     /// <summary>从侧栏更新胶囊或 --show-update 入口切到“关于”并直接弹出更新说明。</summary>
     public void ShowUpdateFromEntry()
     {
-        SelectPage("about");
+        SelectPageNow("about");
         if (ViewModel.PageFor("about") is AboutViewModel about)
         {
             about.BindUpdateState();
@@ -249,6 +250,13 @@ public sealed partial class MainWindow : Window
         if (NavRows.FirstOrDefault(r => r.Tag?.ToString() == tag) is not { } row) return false;
         row.IsChecked = true;
         return true;
+    }
+
+    private void SelectPageNow(string tag)
+    {
+        _plain = true;
+        SelectPage(tag);
+        _plain = false;
     }
 
     private NavRow[] NavRows => new[]
@@ -427,12 +435,35 @@ public sealed partial class MainWindow : Window
     private void OnNavChecked(object sender, RoutedEventArgs e)
     {
         if (sender is not NavRow item) return;
+        // 过场途中又换了一页：马上收起，还没换的那一页不再打开
+        _aperture?.Finish(runChange: false);
+        _aperture = null;
+        bool studio = item == NavAppearance;
+        bool crossing = studio != (ViewModel.CurrentPage is AppearanceViewModel);
+        if (!crossing || _plain || ViewModel.CurrentPage is null || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+        {
+            OpenSection(item);
+            return;
+        }
+        _wipe?.Cancel();
+        _wipe = null;
+        _aperture = ApertureWipe.Start(ApertureLayer, ThemeRoot.ActualTheme == ElementTheme.Dark, back: !studio, () => OpenSection(item, entrance: false));
+    }
+
+    private ApertureWipe? _aperture;
+    private bool _plain;             // 换页后马上要用新页面，不放过场
+    private bool _entrance = true;   // 新页面要不要播进场动画
+
+    private void OpenSection(NavRow item, bool entrance = true)
+    {
         PageGlyph.Glyph = item.Glyph;
         // 切页后整窗点不动时，最后几行能看出切到哪页、当时有没有对话框开着
         DiagnosticsLog.Write("nav", $"{item.Tag}｜{Services.PopupGuard.Describe(this)}");
         Services.ClickWatch.Page = item.Tag?.ToString() ?? "";
         if (item != NavAppearance) _lastPage = item.Tag?.ToString() ?? _lastPage;
+        _entrance = entrance;
         _ = ViewModel.SelectSectionAsync(item.Tag?.ToString());
+        _entrance = true;
     }
 
     private DispatcherQueueTimer? _toastTimer;
@@ -550,7 +581,7 @@ public sealed partial class MainWindow : Window
         {
             if (content is AppearancePage opened) opened.ExitRequested += () => SelectPage(_lastPage);
             DismissStartupOverlay();
-            PlayEntrance(content, studio ? 0 : 140);
+            if (_entrance) PlayEntrance(content, studio ? 0 : 140);
         }
     }
 

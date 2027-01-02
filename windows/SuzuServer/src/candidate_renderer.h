@@ -84,6 +84,8 @@ class CandidateRenderer {
   // 编辑主题时用，对之后的预览起作用。见 SceneReactions::Play 和 Hold
   void PlayPreview(int event) { preview_play_ = event; }
   void HoldPreview(int kind, int index, int state) { preview_hold_ = {kind, index, state}; }
+  // 图的四周多留一些，拖动部件时大小不常变，不必整张重画
+  void SetPreviewRoomy(bool on) { preview_roomy_ = on; }
 
   // 设置页实时预览同源离屏渲染：直接复用同一套 DisplayList + Direct2D/DirectWrite + CandidateSkin。
   bool RenderPreview(const AppearanceConfig& ap,
@@ -293,6 +295,7 @@ class CandidateRenderer {
   double preview_time_ = -1.0;  // 不小于 0 时代替实际时间
   bool preview_restart_ = false;
   int preview_play_ = -1;
+  bool preview_roomy_ = false;
   suzu::render::SceneStates::Hold preview_hold_{};
   bool anim_timer_ = false;
   UINT anim_ms_ = 0;        // 定时器正按场景动画的这个固定间隔走，0 为没有

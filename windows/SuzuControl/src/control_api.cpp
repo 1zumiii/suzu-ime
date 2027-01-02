@@ -586,6 +586,7 @@ int32_t RenderPreview(const char* appearance_json_utf8, const char* user_dir_utf
     }
 
     g_tl_preview_renderer->SetPreviewTime(sample != nullptr ? sample->seconds : -1.0, sample != nullptr && sample->restart != 0);
+    g_tl_preview_renderer->SetPreviewRoomy(sample == nullptr);   // 编辑画布才要，画廊卡片和缩略图照原样
     g_tl_preview_renderer->PlayPreview(std::exchange(g_tl_preview_play, -1));
     g_tl_preview_renderer->HoldPreview(g_tl_preview_hold.kind, g_tl_preview_hold.source, g_tl_preview_hold.state);
     suzu::win::tip::CandidateRenderer::PreviewOutput pv{};
