@@ -44,8 +44,10 @@ final class SceneRenderer: @unchecked Sendable {
         }
     }
 
-    /// 只能在 async 的工作里调用。headroom 为屏幕现在最亮到白色的几倍，截图、缩略图和导出用 1
-    func draw(_ list: RenderList, scene: SceneTheme, scale: CGFloat, elapsed: Double, backdrop: Bool = false, reducedMotion: Bool = false, headroom: CGFloat = 1) -> Image? {
+    /// 只能在 async 的工作里调用。headroom 为屏幕现在最亮到白色的几倍，截图、缩略图和导出用 1。
+    /// view 不为空时只重画这一块（像素，y 向下，原点同候选框），其余留着上一帧的样子；threads 为几个线程一起画，画出来的都一样
+    func draw(_ list: RenderList, scene: SceneTheme, scale: CGFloat, elapsed: Double, backdrop: Bool = false, reducedMotion: Bool = false, headroom: CGFloat = 1,
+              view: CGRect? = nil, threads: Int = 1) -> Image? {
         if canvas == nil {
             canvas = suzu_render_scene_canvas_create()
             if ink != nil { giveInk() }
@@ -55,6 +57,11 @@ final class SceneRenderer: @unchecked Sendable {
         suzu_render_scene_canvas_set_backdrop(canvas, backdrop ? 1 : 0)
         suzu_render_scene_canvas_set_reduced_motion(canvas, reducedMotion ? 1 : 0)
         suzu_render_scene_canvas_set_headroom(canvas, Float(headroom))
+        suzu_render_scene_canvas_set_threads(canvas, Int32(threads))
+        if let view {
+            var part = SuzuRenderRectF(left: Float(view.minX), top: Float(view.minY), right: Float(view.maxX), bottom: Float(view.maxY))
+            suzu_render_scene_canvas_set_view(canvas, &part)
+        }
         var out = SuzuRenderSceneImage()
         out.struct_size = UInt32(MemoryLayout<SuzuRenderSceneImage>.size)
         guard suzu_render_scene_draw(canvas, list.handle, scene.handle, Float(scale), elapsed, Self.maxPixels, &out) != 0,

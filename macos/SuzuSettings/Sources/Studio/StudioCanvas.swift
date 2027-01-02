@@ -90,6 +90,7 @@ final class StudioCanvasView: NSView {
         marks.owner = self
         surface.onPresent = { [weak self] in self?.present($0) }
         surface.allowsExtended = true
+        surface.favorsSmoothness = true
         surface.onExtendedChange = { [weak self] on in DispatchQueue.main.async { self?.studio.showsHDR = on } }
         surface.onSceneChange = { [weak self] r in
             let failed = r.failed && r.theme == nil
@@ -217,6 +218,7 @@ final class StudioCanvasView: NSView {
             sharpen()
         }
         holder.place(origin: origin, zoom: viewport.zoom, frame: presented)
+        surface.visible = CGRect(x: -origin.x / viewport.zoom, y: -origin.y / viewport.zoom, width: bounds.width / viewport.zoom, height: bounds.height / viewport.zoom)
         grid.shift = viewport.offset
         shown = regions.map { $0.target.isLight ? keepVisible($0) : $0 }
         drawMarks()

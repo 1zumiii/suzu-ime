@@ -43,6 +43,10 @@ final class CandidateSurface: NSView {
     var isAnimating: Bool { timer != nil }
     /// 场景想要时，在底板后面垫一层系统的背景模糊。只有直接浮在别的窗口上的候选窗用得上
     var blursBehind = false
+    /// 绘境的画布用：图放得很大，几个线程一起画；这里没有人等着选字，画得慢时也不放慢动画
+    var favorsSmoothness = false
+    /// 画布放大后露在外面的一块（pt，y 向下，原点同候选框）。动画的下一帧只重画这里，为空时画整张
+    var visible: CGRect?
     /// 高光可以比白色更亮，候选窗和画布用。缩略图保持普通范围
     var allowsExtended = false
     /// 屏幕正在以扩展范围显示这一帧
@@ -303,6 +307,10 @@ final class CandidateSurface: NSView {
     /// 被抬高的选中文字会超出候选框，内容图四周多留一圈
     private static let sceneMargin: CGFloat = 24
 
+    /// 绘境画布用几个线程画，最多四个，给界面留一半核心
+    private static let editorThreads = min(4, max(1, ProcessInfo.processInfo.activeProcessorCount / 2))
+    private static let viewPadding: CGFloat = 12
+
     private var sceneSettling = false
     private var timerInterval: TimeInterval = 0
 
@@ -314,16 +322,20 @@ final class CandidateSurface: NSView {
         let margin = Int(Self.sceneMargin * job.layout.scale), backdrop = blursBehind
         if allowsExtended, headroom.onChange == nil { headroom.onChange = { [weak self] in self?.redrawScene() } }
         let room = allowsExtended ? headroom.step(job.scene, still: reduced) : 1
+        let smooth = favorsSmoothness, threads = smooth ? Self.editorThreads : 1
+        // 换了内容要画整张；一直在动的场景只画看得见的，四周多画一点，平移画布时下一帧就补上。会停下来的不行：停下之后没有下一帧
+        let view = job.drawsContent || !job.scene.animated ? nil : visible.map { $0.insetBy(dx: -Self.viewPadding, dy: -Self.viewPadding).applying(CGAffineTransform(scaleX: job.layout.scale, y: job.layout.scale)) }
         renderer.async { [renderer, weak self] in
             let ink = job.drawsContent ? job.layout.ink(scene: job.scene, margin: margin) : nil
             if job.drawsContent { renderer.setInk(ink) }
             let begin = CACurrentMediaTime()
-            let image = renderer.draw(job.layout.list, scene: job.scene, scale: job.layout.scale, elapsed: elapsed, backdrop: backdrop, reducedMotion: reduced, headroom: room)
+            let image = renderer.draw(job.layout.list, scene: job.scene, scale: job.layout.scale, elapsed: elapsed, backdrop: backdrop, reducedMotion: reduced, headroom: room,
+                                      view: view, threads: threads)
             let cost = CACurrentMediaTime() - begin
             let content = job.drawsContent && ink == nil ? job.layout.drawContent(scene: job.scene, margin: margin) : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self?.nextTick = Self.nextFrame(after: CACurrentMediaTime(), cost: cost)
+                    self?.nextTick = smooth ? 0 : Self.nextFrame(after: CACurrentMediaTime(), cost: cost)
                     self?.finish(job, image: image, content: content, margin: margin)
                 }
             }
