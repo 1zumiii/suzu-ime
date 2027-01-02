@@ -221,7 +221,7 @@ extension SceneSelfCheck {
         try same([vm.value(.glassThickness as Material), vm.value(.glassBend as Material), vm.value(.glassTint as Material)], [6, 0, 30], "玻璃读写")
         try same(vm.glassColor, "#AABBCC", "玻璃颜色")
         vm.set(.glassDispersion as Material, 40)
-        try check(vm.value(.glassDispersion as Material) == 40 && vm.scene!.minAppVersion == "4.1.1", "玻璃色散")
+        try check(vm.value(.glassDispersion as Material) == 40 && vm.scene!.minAppVersion == "4.2.0", "玻璃色散")
         vm.set(.glassDispersion as Material, 0)
         try same(vm.scene!.minAppVersion, "3.4.0", "没有色散时的最低版本")
         vm.setBoxEffect("glass", false)

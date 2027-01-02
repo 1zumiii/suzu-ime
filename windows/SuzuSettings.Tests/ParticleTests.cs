@@ -43,7 +43,7 @@ public sealed class ParticleTests : IDisposable
         foreach (var (id, name) in new[] { ("sparks", "火花"), ("stardust", "星屑"), ("bubbles", "气泡"), ("snow", "飘雪"), ("petals", "花瓣") })
         {
             vm.AddParticles(id);
-            Assert.Equal((ScenePartKind.Particles, name, "4.1.1"), (vm.PartKind, vm.PartName, Needs(vm)));
+            Assert.Equal((ScenePartKind.Particles, name, "4.2.0"), (vm.PartKind, vm.PartName, Needs(vm)));
             Assert.Equal(new[] { "变换", "外观", "发射", "运动" }, vm.InspectorCards.Where(c => c.Effect.Length == 0).Select(c => c.Title));
             Assert.Equal(new[] { 0, 0, 1, 1 }, vm.InspectorCards.Where(c => c.Effect.Length == 0).Select(vm.PageOf));
             // 每条滑块拉到两头，引擎都收
@@ -97,7 +97,7 @@ public sealed class ParticleTests : IDisposable
         Assert.False(vm.PartClear);
         Assert.NotNull(Row(vm, "宝石质感"));
         vm.AddEffect("refract");
-        Assert.Equal((true, "gem", "4.1.1"), (vm.PartClear, vm.PartClearPreset, Needs(vm)));
+        Assert.Equal((true, "gem", "4.2.0"), (vm.PartClear, vm.PartClearPreset, Needs(vm)));
         Assert.DoesNotContain(vm.ElementFields, f => f.Label == "宝石质感" && f.Available?.Invoke() != false);
         foreach (string id in new[] { "glass", "ice", "own", "gem", "water" })
         {
@@ -123,7 +123,7 @@ public sealed class ParticleTests : IDisposable
         AppearanceViewModel vm = await LoadAsync();
         vm.Select(new(CanvasElement.Scene));
         vm.AddEffect("hdr");
-        Assert.Equal((50.0, "4.1.1"), (vm.SceneHdrStrength, Needs(vm)));
+        Assert.Equal((50.0, "4.2.0"), (vm.SceneHdrStrength, Needs(vm)));
         vm.SceneHdrStrength = 0;              // 调到 0 还在，移除才没有
         Assert.Equal(EffectState.Own, vm.EffectOf("hdr"));
         Loads(vm);
@@ -136,7 +136,7 @@ public sealed class ParticleTests : IDisposable
         Assert.DoesNotContain(vm.ElementFields, f => f.Label == "色散强度" && f.Available?.Invoke() != false);
         vm.GlassBend = 50;
         Row(vm, "色散强度").Set(40.0);
-        Assert.Equal((40.0, "4.1.1"), (vm.GlassDispersion, Needs(vm)));
+        Assert.Equal((40.0, "4.2.0"), (vm.GlassDispersion, Needs(vm)));
         Loads(vm);
     }
 

@@ -81,7 +81,7 @@ extension SceneSelfCheck {
                 try check(vm.hasAddOn(e), "\(kind.title)加上 \(e.id)")
                 if kind != .model { try sound("\(kind.title)加上 \(e.id)") }
             }
-            if kind == .light || kind == .ring { try check(vm.scene?.minAppVersion == "4.1.1", "\(kind.title)的最低版本") }
+            if kind == .light || kind == .ring { try check(vm.scene?.minAppVersion == "4.2.0", "\(kind.title)的最低版本") }
         }
         m.save()
     }

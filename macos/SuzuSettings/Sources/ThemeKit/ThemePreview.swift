@@ -78,7 +78,20 @@ final class PixelBoard {
 
 /// 把工作间里的主题画成图，和候选窗用同一套排版、文字和渲染。时间由调用方给，同样的输入每次画出来都一样
 struct ThemePreview {
-    enum View: String, CaseIterable { case sheet, still, `switch`, idle, states, detail }
+    enum View: String, CaseIterable { case sheet, still, `switch`, idle, states, detail, event }
+    enum Event: String, CaseIterable {
+        case appear, select, page, type
+
+        // 与 suzu_render_scene_canvas_play 的编号一致
+        var cue: (code: Int32, title: String) {
+            switch self {
+            case .appear: return (0, "弹出")
+            case .select: return (1, "换选")
+            case .page: return (2, "翻页")
+            case .type: return (3, "打字")
+            }
+        }
+    }
 
     static let words = ["方寸", "绘境", "长一点的候选", "字"]
     /// 导出动画给人看时用的候选
@@ -156,6 +169,15 @@ struct ThemePreview {
         /// 停在一个状态上，之后画的都是它
         func hold(_ p: ScenePartID, _ state: Int) {
             renderer.hold(kind: p.kind.holdKind, index: Int32(p.index), state: Int32(state))
+            waitForRenderer()
+        }
+
+        func play(_ event: Event) {
+            renderer.play(event.cue.code)
+            waitForRenderer()
+        }
+
+        private func waitForRenderer() {
             let done = DispatchSemaphore(value: 0)
             renderer.async { done.signal() }
             done.wait()
@@ -193,7 +215,8 @@ struct ThemePreview {
     }
 
     /// 画好的拼图，以及量出来的尺寸、对比度和耗时
-    func picture(_ view: View, words: [String] = Self.words, background: NSColor? = nil, times: [Int]? = nil) throws -> (image: CGImage, notes: [String]) {
+    func picture(_ view: View, words: [String] = Self.words, background: NSColor? = nil, times: [Int]? = nil, event: Event? = nil) throws -> (image: CGImage, notes: [String]) {
+        guard (view == .event) == (event != nil) else { throw ThemeWorkshop.Failure("view 为 event 时必须指定 event，其他模式不接受 event") }
         let main = background ?? Self.dark, scale: CGFloat = 2
         var rows: [[Tile]] = [], notes: [String] = []
         func still(_ words: [String], _ i: Int, pinyin: String? = nil, _ scale: CGFloat = 2) throws -> Frame {
@@ -217,6 +240,18 @@ struct ThemePreview {
             rows += stride(from: 0, to: shots.count, by: 2).map { Array(shots[$0..<min($0 + 2, shots.count)]) }
             if turns && times == nil { rows += try rests(words, main) }
             if let ms = reel.milliseconds { notes.append(String(format: "一帧平均 %.1f 毫秒", ms) + (ms > 8 ? "，偏慢，减少会动的发光模型或缩小光晕" : "")) }
+        }
+        if let event {
+            let l = try layout(words, 0, scale: scale), reel = Reel(scene)
+            _ = try reel.show(l, at: Self.start)
+            reel.play(event)
+            let marks = times ?? [0, 60, 120, 240, 480, 1000]
+            var shots: [Tile] = []
+            for ms in Set(stride(from: 0, through: marks.last!, by: 20)).union(marks).sorted() {
+                let frame = try autoreleasepool { try reel.show(l, at: Self.start + 0.02 + Double(ms) / 1000) }
+                if marks.contains(ms) { shots.append(tile(frame, "\(event.cue.title)后 \(ms) 毫秒", main)) }
+            }
+            rows += stride(from: 0, to: shots.count, by: 2).map { Array(shots[$0..<min($0 + 2, shots.count)]) }
         }
         if view == .sheet || view == .idle {
             if scene.animated {

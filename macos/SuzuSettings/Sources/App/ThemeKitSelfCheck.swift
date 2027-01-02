@@ -103,6 +103,20 @@ enum ThemeKitSelfCheck {
         let marks = SceneJSON.array([.number(0), .number(85), .number(240)])
         try check(call("preview", ["theme": copy, "timesMs": marks]).failed, "综合预览不接受时间点")
         try check(call("preview", ["theme": copy, "view": .string("switch"), "timesMs": marks]).image != nil, "自定义换选时间点")
+        try check(call("preview", ["theme": copy, "view": .string("event")]).failed, "缺少事件")
+        try check(call("preview", ["theme": copy, "event": .string("other")]).failed, "未知事件")
+        try check(call("preview", ["theme": copy, "view": .string("idle"), "event": .string("type")]).failed, "待机不能触发事件")
+        let burst = SceneJSON.parse(#"[{"op":"part.add","kind":6,"preset":"sparks"},{"op":"part.put","part":[6,0],"path":["burst","appear"],"value":24}]"#)!
+        try check(!call("edit", ["theme": copy, "ops": burst]).failed, "仅在事件发生时喷发")
+        for event in ["appear", "type", "select", "page"] {
+            let preview = try call("preview", ["theme": copy, "event": .string(event), "timesMs": marks])
+            try check(preview.image != nil && preview.text.contains("event-\(event).png"), "预览\(event)")
+            let disable = SceneJSON.parse(#"[{"op":"part.put","part":[6,0],"path":["burst","\#(event)"],"value":0}]"#)!
+            try check(!call("edit", ["theme": copy, "ops": disable]).failed, "关闭\(event)")
+            let quiet = try call("preview", ["theme": copy, "view": .string("event"), "event": .string(event), "timesMs": marks])
+            try check(quiet.image != nil && quiet.image != preview.image, "\(event) 触发粒子")
+        }
+        try check(!call("edit", ["theme": copy, "ops": SceneJSON.parse(#"[{"op":"part.delete","part":[6,0]}]"#)!]).failed, "移除喷发粒子")
         let motion = SceneJSON.parse(#"[{"op":"part.add_model","file":"crystal.glb","name":"test"},{"op":"part.set","part":[2,0],"key":"spin","value":[0,90,0]}]"#)!
         try check(!call("edit", ["theme": copy, "ops": motion]).failed, "添加旋转模型")
         try check(call("preview", ["theme": copy, "view": .string("idle"), "timesMs": marks]).image != nil, "自定义待机时间点")

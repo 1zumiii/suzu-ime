@@ -7,7 +7,11 @@ namespace SuzuSettings.Services.ThemeKit;
 /// <summary>把工作间里的主题画成图，与 Mac 的 ThemePreview.swift 对应。</summary>
 public sealed class ThemePreview
 {
-    public static readonly string[] Views = { "sheet", "still", "switch", "idle", "states", "detail" };
+    public static readonly string[] Views = { "sheet", "still", "switch", "idle", "states", "detail", "event" };
+    internal static readonly Dictionary<string, (int Code, string Title)> Events = new()
+    {
+        ["appear"] = (0, "弹出"), ["select"] = (1, "换选"), ["page"] = (2, "翻页"), ["type"] = (3, "打字")
+    };
     public static readonly string[] Words = { "方寸", "绘境", "长一点的候选", "字" };
     /// <summary>动图里用的候选。和画廊封面图统一。</summary>
     public static readonly string[] ShowWords = { "方寸", "绘境", "灯光", "材质", "动画" };
@@ -80,8 +84,9 @@ public sealed class ThemePreview
     private sealed record Tile(PixelBoard Board, string Title);
 
     /// <summary>画好的拼图，以及量出来的尺寸、对比度和耗时。</summary>
-    public (PixelBoard Image, IReadOnlyList<string> Notes) Picture(string view, IReadOnlyList<string>? words = null, (byte, byte, byte)? background = null, int[]? times = null)
+    public (PixelBoard Image, IReadOnlyList<string> Notes) Picture(string view, IReadOnlyList<string>? words = null, (byte, byte, byte)? background = null, int[]? times = null, string? cue = null)
     {
+        if ((view == "event") != (cue != null)) throw new ThemeFailure("view 为 event 时必须指定 event，其他模式不接受 event");
         static IEnumerable<int> Ticks(int[] marks) =>
             Enumerable.Range(0, marks[^1] / 20 + 1).Select(i => i * 20).Union(marks).Order();
         IReadOnlyList<string> list = words ?? Words;
@@ -115,6 +120,20 @@ public sealed class ThemePreview
             if (_turns && times == null) rows.AddRange(Rests(list, main));
             double cost = watch.Elapsed.TotalMilliseconds / count;
             notes.Add($"一帧平均 {cost:0.0} 毫秒" + (cost > SlowFrame ? "，偏慢，减少会动的发光模型或缩小光晕" : ""));
+        }
+        if (cue != null)
+        {
+            if (!Events.TryGetValue(cue, out var trigger)) throw new ThemeFailure("没有这种事件");
+            int[] marks = times ?? new[] { 0, 60, 120, 240, 480, 1000 };
+            var shots = new List<Tile>();
+            Draw(list, 0, Begin);
+            ThemeEngine.Play(trigger.Code);
+            foreach (int ms in Ticks(marks))
+            {
+                ThemeFrame frame = Draw(list, 0, Begin + 0.02 + ms / 1000.0, restart: false);
+                if (marks.Contains(ms)) shots.Add(One(frame, $"{trigger.Title}后 {ms} 毫秒"));
+            }
+            rows.AddRange(shots.Chunk(2));
         }
         if (view is "sheet" or "idle")
         {

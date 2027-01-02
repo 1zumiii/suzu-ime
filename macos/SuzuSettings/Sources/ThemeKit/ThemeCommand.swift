@@ -77,13 +77,15 @@ struct ThemeCommand {
             return Reply(text: (["已改 \(values.count) 项"] + notes).joined(separator: "\n"))
         },
         Tool(name: "preview", about: "渲染预览图。sheet 和 still 同时报告尺寸和文字对比度", options: [
-            theme, Option(name: "view", about: "sheet 综合预览（默认，不含逐状态预览），still 静态对照，switch 换选过程（至少两个候选），idle 待机动画，states 各状态，detail 局部放大", choices: ThemePreview.View.allCases.map(\.rawValue)),
-            words, background, Option(name: "timesMs", about: "仅用于 idle 和 switch。指定 1 至 8 个递增的整数毫秒数，范围 0 至 10000，如 [0,85,240]", kind: .array)]) { w, a in
+            theme, Option(name: "view", about: "sheet 综合预览（默认，不含逐状态预览），still 静态对照，switch 换选过程（至少两个候选），idle 待机动画，states 各状态，detail 局部放大，event 事件预览（需指定 event）", choices: ThemePreview.View.allCases.map(\.rawValue)),
+            Option(name: "event", about: "触发一次 appear 弹出、type 打字、select 换选或 page 翻页。指定后可省略 view，候选保持不变", choices: ThemePreview.Event.allCases.map(\.rawValue)),
+            words, background, Option(name: "timesMs", about: "用于 idle、switch 和 event。指定 1 至 8 个递增的整数毫秒数，范围 0 至 10000，如 [0,85,240]", kind: .array)]) { w, a in
             let d = try w.open(string(a, "theme"))
-            guard let view = ThemePreview.View(rawValue: a["view"]?.string ?? "sheet") else { throw ThemeWorkshop.Failure("没有这种 view") }
-            let shot = try ThemePreview(d).picture(view, words: try list(a) ?? ThemePreview.words, background: try color(a), times: try times(a, view))
+            let event = a["event"]?.string.flatMap(ThemePreview.Event.init(rawValue:))
+            guard let view = ThemePreview.View(rawValue: a["view"]?.string ?? (event == nil ? "sheet" : "event")) else { throw ThemeWorkshop.Failure("没有这种 view") }
+            let shot = try ThemePreview(d).picture(view, words: try list(a) ?? ThemePreview.words, background: try color(a), times: try times(a, view), event: event)
             guard let png = ThemePreview.png(shot.image) else { throw ThemeWorkshop.Failure("图存不下来") }
-            let file = try output(d, "\(view.rawValue).png")
+            let file = try output(d, (event.map { "event-\($0.rawValue)" } ?? view.rawValue) + ".png")
             try png.write(to: file, options: .atomic)
             return Reply(text: (["图在 \(file.path)"] + shot.notes).joined(separator: "\n"), image: png)
         },
@@ -116,7 +118,7 @@ struct ThemeCommand {
 
     private static func times(_ args: SceneJSON, _ view: ThemePreview.View) throws -> [Int]? {
         guard let input = args["timesMs"] else { return nil }
-        guard view == .idle || view == .switch else { throw ThemeWorkshop.Failure("timesMs 仅用于 idle 和 switch") }
+        guard view == .idle || view == .switch || view == .event else { throw ThemeWorkshop.Failure("timesMs 仅用于 idle、switch 和 event") }
         let values = input.items.compactMap { $0.double.flatMap { Int(exactly: $0) } }
         guard (1...8).contains(input.items.count), values.count == input.items.count,
               values.allSatisfy({ (0...10000).contains($0) }), zip(values, values.dropFirst()).allSatisfy({ $0 < $1 }) else {

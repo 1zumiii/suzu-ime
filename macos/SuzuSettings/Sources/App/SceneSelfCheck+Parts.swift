@@ -51,13 +51,13 @@ extension SceneSelfCheck {
         try sound("移除之后")
         vm.usesHDR = true
         vm.hdrStrength = 80
-        try check(vm.hdrStrength == 80 && vm.scene?.minAppVersion == "4.1.1", "高动态范围")
+        try check(vm.hdrStrength == 80 && vm.scene?.minAppVersion == "4.2.0", "高动态范围")
         try sound("高动态范围")
         vm.usesHDR = false
         try check(!vm.usesHDR && vm.scene?.minAppVersion == "3.7.0", "移除高动态范围")
         for p in ParticlePreset.allCases {
             vm.addParticles(p)
-            try check(vm.part?.kind == .particles && vm.partName == p.title && vm.scene?.minAppVersion == "4.1.1", "添加粒子 \(p.title)")
+            try check(vm.part?.kind == .particles && vm.partName == p.title && vm.scene?.minAppVersion == "4.2.0", "添加粒子 \(p.title)")
             try sound("粒子 \(p.title)")
         }
         let seed = vm.number(["seed"], 1)
@@ -108,10 +108,10 @@ extension SceneSelfCheck {
         let m = try Machine(root), vm = m.studio
         vm.newScene()
         vm.addModel(file: "crystal.glb", name: "晶体")
-        try check(!vm.clearPart && vm.prop(["refract"]) == nil && vm.scene?.minAppVersion != "4.1.1", "自带的模型默认不透光")
+        try check(!vm.clearPart && vm.prop(["refract"]) == nil && vm.scene?.minAppVersion != "4.2.0", "自带的模型默认不透光")
         guard let addOn = vm.addOns.first(where: { $0.id == "refract" }) else { throw Failure(detail: "模型没有透光材质", line: #line) }
         vm.setAddOn(addOn, true)
-        try check(vm.clearPart && vm.clearPreset == .gem && vm.scene?.minAppVersion == "4.1.1" && vm.modelGlass.tint != "#FFFFFF", "加上透光材质")
+        try check(vm.clearPart && vm.clearPreset == .gem && vm.scene?.minAppVersion == "4.2.0" && vm.modelGlass.tint != "#FFFFFF", "加上透光材质")
         for preset in SceneStudio.ClearPreset.allCases {
             vm.clearPreset = preset
             try check(vm.clearPreset == preset, "透光预设 \(preset)")

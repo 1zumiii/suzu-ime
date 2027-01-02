@@ -86,15 +86,17 @@ public static class ThemeCommand
         }),
         new("preview", "渲染预览图。sheet 和 still 同时报告尺寸和文字对比度", new[]
         {
-            Theme, new Option("view", "sheet 综合预览（默认，不含逐状态预览），still 静态对照，switch 换选过程（至少两个候选），idle 待机动画，states 各状态，detail 局部放大", Choices: ThemePreview.Views),
-            WordList, Background, new Option("timesMs", "仅用于 idle 和 switch。指定 1 至 8 个递增的整数毫秒数，范围 0 至 10000，如 [0,85,240]", "array"),
+            Theme, new Option("view", "sheet 综合预览（默认，不含逐状态预览），still 静态对照，switch 换选过程（至少两个候选），idle 待机动画，states 各状态，detail 局部放大，event 事件预览（需指定 event）", Choices: ThemePreview.Views),
+            new Option("event", "触发一次 appear 弹出、type 打字、select 换选或 page 翻页。指定后可省略 view，候选保持不变", Choices: ThemePreview.Events.Keys.ToArray()),
+            WordList, Background, new Option("timesMs", "用于 idle、switch 和 event。指定 1 至 8 个递增的整数毫秒数，范围 0 至 10000，如 [0,85,240]", "array"),
         }, (w, a) =>
         {
             ThemeDraft d = w.Open(Text(a, "theme"));
-            string view = Maybe(a, "view") ?? "sheet";
-            var (image, notes) = new ThemePreview(d).Picture(view, Words(a), Color(a), Times(a, view));
+            string? cue = Maybe(a, "event");
+            string view = Maybe(a, "view") ?? (cue == null ? "sheet" : "event");
+            var (image, notes) = new ThemePreview(d).Picture(view, Words(a), Color(a), Times(a, view), cue);
             byte[] png = PngWriter.Encode(image);
-            string file = Output(d, view + ".png");
+            string file = Output(d, (cue == null ? view : "event-" + cue) + ".png");
             File.WriteAllBytes(file, png);
             return new(string.Join("\n", notes.Prepend($"图在 {file}")), png);
         }),
@@ -137,7 +139,7 @@ public static class ThemeCommand
     private static int[]? Times(JsonObject args, string view)
     {
         if (!args.ContainsKey("timesMs")) return null;
-        if (view is not ("idle" or "switch")) throw new ThemeFailure("timesMs 仅用于 idle 和 switch");
+        if (view is not ("idle" or "switch" or "event")) throw new ThemeFailure("timesMs 仅用于 idle、switch 和 event");
         const string message = "timesMs 需要 1 至 8 个严格递增的整数，范围为 0 至 10000 毫秒";
         if (args["timesMs"] is not JsonArray { Count: >= 1 and <= 8 } input) throw new ThemeFailure(message);
         var values = new int[input.Count];

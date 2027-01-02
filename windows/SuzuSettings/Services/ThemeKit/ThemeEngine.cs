@@ -61,11 +61,15 @@ public static class ThemeEngine
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     private static extern void suzu_win_control_preview_hold_state(int partKind, int partIndex, int state);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void suzu_win_control_preview_play(int cue);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     private static extern int suzu_win_control_check_model(byte[] data, int size, byte[] error, int capacity);
 
     /// <summary>之后画的都让这个部件停在这个状态，-1 放开。</summary>
     public static void Hold(ScenePartId part, int state) =>
         suzu_win_control_preview_hold_state(part.Kind.HoldKind(), part.Index, state);
+
+    public static void Play(int cue) => suzu_win_control_preview_play(cue);
 
     /// <summary>引擎能用这个 .glb 时返回 null，否则是原因（英文，见 SceneModels.Explain）。</summary>
     public static string? CheckModel(byte[] bytes)

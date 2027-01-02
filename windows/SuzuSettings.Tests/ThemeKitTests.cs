@@ -235,6 +235,26 @@ public sealed class ThemeKitTests : IDisposable
     }
 
     [Fact]
+    public void Preview_triggers_each_burst_without_idle_animation()
+    {
+        ThemeAccess.Allow(true, _dir);
+        Ok("new", """{"theme":"自检"}""");
+        Refused("preview", """{"theme":"自检","view":"event"}""");
+        Refused("preview", """{"theme":"自检","event":"other"}""");
+        Refused("preview", """{"theme":"自检","view":"idle","event":"type"}""");
+        Ok("edit", """{"theme":"自检","ops":[{"op":"part.add","kind":6,"preset":"sparks"},{"op":"part.put","part":[6,0],"path":["burst","appear"],"value":24}]}""");
+        foreach (string cue in new[] { "appear", "type", "select", "page" })
+        {
+            byte[] active = Call("preview", $$"""{"theme":"自检","event":"{{cue}}","timesMs":[0,85,240]}""").Image!;
+            Assert.NotEmpty(active);
+            Ok("edit", $$"""{"theme":"自检","ops":[{"op":"part.put","part":[6,0],"path":["burst","{{cue}}"],"value":0}]}""");
+            byte[] quiet = Call("preview", $$"""{"theme":"自检","view":"event","event":"{{cue}}","timesMs":[0,85,240]}""").Image!;
+            Assert.NotEmpty(quiet);
+            Assert.False(active.SequenceEqual(quiet), cue);
+        }
+    }
+
+    [Fact]
     public async Task Previews_are_readable_and_repeatable()
     {
         ThemeAccess.Allow(true, _dir);
