@@ -20,6 +20,7 @@
 #include "ipc_session_client.h"
 #include "key_flow.h"
 #include "key_lag.h"
+#include "mode_button.h"
 #include "voice_hold.h"
 
 namespace suzu::win::tip {
@@ -35,9 +36,10 @@ class TextService final : public ITfTextInputProcessorEx,
                           public ITfThreadMgrEventSink,
                           public ITfCompositionSink,
                           public ITfTextLayoutSink,
-                          public ITfTextEditSink {
+                          public ITfTextEditSink,
+                          private ModeButton::Actions {
  public:
-  TextService();
+  explicit TextService(std::wstring pipe_override = {});
   ~TextService();
 
   // IUnknown
@@ -157,7 +159,8 @@ class TextService final : public ITfTextInputProcessorEx,
   void PushHostContext(ITfContext* context);
   // 服务掉线后重新连上（或被重新拉起）时：按服务端当前状态校正中英文镜像，
   // 重发光标前文，并在需要时放掉已经失效的组合。连接正常时只做一次不收发数据的存活检测。
-  void RestoreServerSession(ITfContext* context, bool may_edit);
+  void RestoreServerSession(ITfContext* context, bool may_edit,
+                            bool sync_uncertain = true);
   // 服务卡住或重启，组字接不下去了：把已打的拼音留成普通文字，不清掉。
   void KeepUnfinishedInput(ITfContext* context);
   // 测试阶段已声明吞掉的字符键，服务却没接住：自己把字符写进文档。只认测试结果的宿主
@@ -236,8 +239,18 @@ class TextService final : public ITfTextInputProcessorEx,
   // OnTestKeyUp 与 OnKeyUp 共用：单按 Shift 在先到的回调里切换中英文，返回是否吞掉。
   bool HandleKeyUp(ITfContext* context, WPARAM wparam, LPARAM lparam,
                    bool is_test);
-  // 把 Shift 按下+松开发给 Rime，按需画中/英提示。返回 Rime 是否处理了这个键。
-  bool SendModifierTap(ITfContext* context, const KeyStateInput& ks);
+  HRESULT ToggleInputMode() noexcept override;
+  HRESULT ShowInputMenu(POINT pt, const RECT* area) noexcept override;
+  bool CanUseIndicatorOnContext(ITfContext* context);
+  bool IsMenuInputBusy() const noexcept;
+  void CancelActiveMenuIfTracking() noexcept;
+  HWND ResolvePopupMenuOwner(ITfContext* context) const noexcept;
+  void SetSecureFocus(bool secure);
+  void SyncMode(bool composing, bool ascii);
+  // 把切换键的按下和松开发给 Rime，按需画中/英提示。
+  bool SendModifierTap(ITfContext* context,
+                       const KeyStateInput& ks,
+                       bool* out_switched = nullptr);
   void ShowModeToast(ITfContext* context, const protocol::SnapshotResponse& release, bool prev_ascii);
   // Caps Lock 按下：OnTestKeyDown 与 OnKeyDown 共用，先到的发给 Rime，返回是否吞掉。
   bool HandleCapsDown(ITfContext* context, const KeyStateInput& ks, LPARAM lparam);
@@ -270,7 +283,11 @@ class TextService final : public ITfTextInputProcessorEx,
   bool has_valid_anchor_ = false;
   IpcSessionClient ipc_client_;
   CandidateUi candidate_window_;
+  Microsoft::WRL::ComPtr<ModeButton> mode_button_;
   KeyFlow key_flow_;
+  bool menu_open_ = false;
+  bool menu_tracking_ = false;
+  bool menu_state_uncertain_ = false;
   bool focus_secure_ = false;
 #ifdef SUZU_TIP_DIAG
   // 诊断：本次按键回调在哪一道判断提前返回（pass 表示没有提前返回）。

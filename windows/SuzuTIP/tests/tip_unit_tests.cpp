@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -542,6 +543,7 @@ struct FakeServer {
   std::atomic<bool> activate_ascii{false};   // 新会话 Activate 回报的中英文状态
   std::atomic<bool> english_prefs{false};      // 快照带上两个英文状态开关
   std::atomic<int> command_error{0};          // 非 0 时 Command 回这个错误码
+  std::atomic<int> menu_delay_ms{0};          // >0 时延迟回复菜单请求（模拟队列超时）
   std::atomic<uint64_t> caps{suzu::win::protocol::kCapPing | suzu::win::protocol::kCapInputSession};
   std::mutex log_mu;
   std::vector<std::string> log;               // 按到达顺序记 cmd:<arg>、ctx:<text>、key
@@ -558,15 +560,23 @@ struct FakeServer {
   }
   suzu::win::transport::PipeServer server{4};
   std::thread thread;
+  bool started_ok = false;
 
   explicit FakeServer(std::wstring name) : pipe(std::move(name)) {
-    std::atomic<bool> ready{false};
-    thread = std::thread([this, &ready]() {
-      server.Run(pipe, [this](suzu::win::transport::PipeConnection& conn) { Serve(conn); },
-                 [&ready]() { ready = true; });
+    auto prom = std::make_shared<std::promise<bool>>();
+    auto fut = prom->get_future();
+    auto signaled = std::make_shared<std::atomic<bool>>(false);
+    thread = std::thread([this, prom, signaled]() {
+      server.Run(
+          pipe,
+          [this](suzu::win::transport::PipeConnection& conn) { Serve(conn); },
+          [prom, signaled]() {
+            if (!signaled->exchange(true)) prom->set_value(true);
+          });
+      if (!signaled->exchange(true)) prom->set_value(false);
     });
-    for (int i = 0; i < 200 && !ready; ++i) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (fut.wait_for(std::chrono::seconds(3)) == std::future_status::ready) {
+      started_ok = fut.get();
     }
   }
 
@@ -586,10 +596,60 @@ struct FakeServer {
       if (type == MessageType::kHelloRequest) {
         HelloResponse r;
         r.negotiated_minor = kProtocolMinorV1;
-        r.capabilities = caps.load();
+        HelloRequest hello;
+        if (DecodeHelloRequest(f.payload, hello) != ErrorCode::kOk) return;
+        r.capabilities = caps.load() & hello.capabilities;
         r.server_instance_id = "fake";
         EncodeHelloResponse(r, out);
         conn.SendFrame(static_cast<uint16_t>(MessageType::kHelloResponse), f.header.request_id, out, 1000);
+      } else if (type == MessageType::kGetInputMenuStateRequest) {
+        GetInputMenuStateRequest req;
+        if (DecodeGetInputMenuStateRequest(f.payload, req) != ErrorCode::kOk) {
+          Log("bad menu state req");
+          ErrorResponse err{ErrorCode::kMalformedPayload, "bad"};
+          EncodeErrorResponse(err, out);
+          conn.SendFrame(static_cast<uint16_t>(MessageType::kErrorResponse), f.header.request_id, out, 1000);
+        } else if (req.session_id != 7) {
+          Log("menu state wrong sid");
+          ErrorResponse err{ErrorCode::kSessionNotFound, "wrong sid"};
+          EncodeErrorResponse(err, out);
+          conn.SendFrame(static_cast<uint16_t>(MessageType::kErrorResponse), f.header.request_id, out, 1000);
+        } else {
+          Log("menu_state");
+          const int delay = menu_delay_ms.load();
+          if (delay > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+          InputMenuStateResponse resp;
+          resp.has_session = true;
+          resp.ascii_mode = activate_ascii.load();
+          resp.traditionalization = false;
+          resp.ascii_punct = true;
+          resp.ai_state = InputMenuAiState::kReady;
+          resp.allowed_actions = kMenuAllowInputOptions | kMenuAllowAiControl | kMenuAllowOpenSettings;
+          EncodeInputMenuStateResponse(resp, out);
+          conn.SendFrame(static_cast<uint16_t>(MessageType::kInputMenuStateResponse), f.header.request_id, out, 1000);
+        }
+      } else if (type == MessageType::kExecuteInputMenuCommandRequest) {
+        ExecuteInputMenuCommandRequest req;
+        if (DecodeExecuteInputMenuCommandRequest(f.payload, req) != ErrorCode::kOk) {
+          Log("bad menu cmd req");
+          ErrorResponse err{ErrorCode::kMalformedPayload, "bad"};
+          EncodeErrorResponse(err, out);
+          conn.SendFrame(static_cast<uint16_t>(MessageType::kErrorResponse), f.header.request_id, out, 1000);
+        } else if (req.session_id != 7 || !IsInputOptionMenuCommand(req.command)) {
+          Log("menu cmd rejected");
+          ErrorResponse err{ErrorCode::kUnauthorized, "rejected"};
+          EncodeErrorResponse(err, out);
+          conn.SendFrame(static_cast<uint16_t>(MessageType::kErrorResponse), f.header.request_id, out, 1000);
+        } else {
+          Log("menu_cmd:" + std::to_string(static_cast<uint16_t>(req.command)));
+          const int delay = menu_delay_ms.load();
+          if (delay > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+          const bool ascii = req.command == InputMenuCommand::kSetAsciiModeOn;
+          activate_ascii.store(ascii);
+          ExecuteInputMenuCommandResponse resp{InputMenuExecStatus::kApplied, true, ascii, false};
+          EncodeExecuteInputMenuCommandResponse(resp, out);
+          conn.SendFrame(static_cast<uint16_t>(MessageType::kExecuteInputMenuCommandResponse), f.header.request_id, out, 1000);
+        }
       } else if (type == MessageType::kCreateSessionRequest) {
         EncodeCreateSessionResponse(CreateSessionResponse{7}, out);
         conn.SendFrame(static_cast<uint16_t>(MessageType::kCreateSessionResponse), f.header.request_id, out, 1000);
@@ -1058,6 +1118,209 @@ void TestKeyLag() {
 }
 
 // 晚到时间随按键送出；旧服务不认，不发。
+void TestInputMenuNegotiation() {
+  using namespace suzu::win::protocol;
+  const std::wstring pipe =
+      L"\\\\.\\pipe\\Suzu.TipUnitTest." + std::to_wstring(GetCurrentProcessId()) + L".menu";
+  FakeServer fake(pipe);
+
+  // 1. Normal test process is Medium/High-IL (not restricted for desktop menu).
+  EXPECT(!IpcSessionClient::IsCurrentProcessRestrictedForDesktopMenu());
+
+  // 2. Old server (without kCapInputMenuState): query fails safely without dropping input pipe.
+  {
+    IpcSessionClient client(pipe);
+    InputMenuStateResponse state{};
+    // Disconnected client must NOT implicitly reconnect inside GetInputMenuState.
+    EXPECT(!client.GetInputMenuState(state));
+    EXPECT(!client.IsConnected() && fake.TakeLog().empty());
+    EXPECT(client.RestoreIfLost());
+    SnapshotResponse rebuilt;
+    bool has = false;
+    EXPECT(client.TakeRebuilt(rebuilt, has));
+    EXPECT(!client.GetInputMenuState(state));
+    EXPECT(client.IsConnected() && fake.TakeLog().empty());
+    ExecuteInputMenuCommandResponse resp{};
+    EXPECT(!client.ExecuteInputMenuCommand(InputMenuCommand::kSetAsciiModeOn, resp));
+    EXPECT(client.IsConnected());
+  }
+
+  // 3. New server with kCapInputMenuState: secure mode blocks everything.
+  static std::atomic<int> g_allow_fg_calls{0};
+  struct AllowFgHookGuard {
+    AllowFgHookGuard() {
+      g_allow_fg_calls.store(0);
+      IpcSessionClient::SetAllowForegroundHookForTest(
+          []() noexcept { g_allow_fg_calls.fetch_add(1); });
+    }
+    ~AllowFgHookGuard() {
+      IpcSessionClient::SetAllowForegroundHookForTest(nullptr);
+    }
+  } fg_hook_guard;
+
+  EXPECT(IpcSessionClient::ShouldAllowForegroundForCommand(
+      InputMenuCommand::kOpenSettings));
+  EXPECT(IpcSessionClient::ShouldAllowForegroundForCommand(
+      InputMenuCommand::kOpenUserDir));
+  EXPECT(!IpcSessionClient::ShouldAllowForegroundForCommand(
+      InputMenuCommand::kSetAsciiModeOn));
+  EXPECT(!IpcSessionClient::ShouldAllowForegroundForCommand(
+      InputMenuCommand::kSetAiEnabledOn));
+  EXPECT(!IpcSessionClient::ShouldAllowForegroundForCommand(
+      InputMenuCommand::kRestoreAi));
+  EXPECT(!IpcSessionClient::ShouldAllowForegroundForCommand(
+      InputMenuCommand::kSyncUserData));
+
+  fake.caps = kCapPing | kCapInputSession | kCapInputMenuState;
+  IpcSessionClient client(pipe);
+  client.SetSecureMode(true);
+  InputMenuStateResponse state{};
+  ExecuteInputMenuCommandResponse resp{};
+  EXPECT(!client.GetInputMenuState(state));
+  EXPECT(!client.IsConnected());
+  EXPECT(!client.ExecuteInputMenuCommand(InputMenuCommand::kSetAsciiModeOn, resp));
+  EXPECT(!client.ExecuteInputMenuCommand(InputMenuCommand::kOpenSettings, resp));
+  EXPECT(g_allow_fg_calls.load() == 0);
+  client.SetSecureMode(false);
+
+  // 4. Query state + execute input option command on input pipe (explicit session connect first).
+  EXPECT(client.RestoreIfLost());
+  {
+    SnapshotResponse rebuilt;
+    bool has = false;
+    EXPECT(client.TakeRebuilt(rebuilt, has));
+  }
+  EXPECT(client.GetInputMenuState(state));
+  EXPECT(state.has_session && state.ascii_punct && state.ai_state == InputMenuAiState::kReady);
+  EXPECT(client.ExecuteInputMenuCommand(InputMenuCommand::kSetAsciiModeOn, resp));
+  EXPECT(resp.status == InputMenuExecStatus::kApplied && resp.has_ascii_mode && resp.ascii_mode);
+  EXPECT(fake.TakeLog() == (std::vector<std::string>{"menu_state", "menu_cmd:1"}));
+  EXPECT(g_allow_fg_calls.load() == 0);
+
+  // 5. Desktop command with missing .Menu pipe fails cleanly WITHOUT breaking input pipe.
+  EXPECT(!client.ExecuteInputMenuCommand(InputMenuCommand::kOpenSettings, resp));
+  EXPECT(client.IsConnected());
+  EXPECT(g_allow_fg_calls.load() == 0);
+
+  // 6. Desktop command routes through dedicated .Menu pipe (ChannelKind::kMenu).
+  {
+    suzu::win::transport::PipeServer menu_server(4);
+    auto menu_prom = std::make_shared<std::promise<bool>>();
+    auto menu_fut = menu_prom->get_future();
+    auto menu_sig = std::make_shared<std::atomic<bool>>(false);
+    std::atomic<int> menu_cmds{0};
+    std::atomic<bool> rejected_input_cmd{false};
+    std::thread menu_thread([&]() {
+      menu_server.Run(
+          pipe + L".Menu",
+          [&](suzu::win::transport::PipeConnection& conn) {
+            Frame f;
+            while (conn.RecvFrame(f, 2000) == suzu::win::transport::TransportStatus::kOk) {
+              const auto type = static_cast<MessageType>(f.header.message_type);
+              std::vector<uint8_t> out;
+              if (type == MessageType::kHelloRequest) {
+                HelloRequest h;
+                if (DecodeHelloRequest(f.payload, h) != ErrorCode::kOk ||
+                    h.channel != ChannelKind::kMenu) {
+                  EncodeErrorResponse({ErrorCode::kUnauthorized, "bad channel"}, out);
+                  conn.SendFrame(static_cast<uint16_t>(MessageType::kErrorResponse),
+                                 f.header.request_id, out, 1000);
+                  continue;
+                }
+                HelloResponse hr{kProtocolMajorV1, kProtocolMinorV1,
+                                 h.capabilities & (kCapPing | kCapDesktopMenu), "menu"};
+                EncodeHelloResponse(hr, out);
+                conn.SendFrame(static_cast<uint16_t>(MessageType::kHelloResponse),
+                               f.header.request_id, out, 1000);
+              } else if (type == MessageType::kExecuteInputMenuCommandRequest) {
+                ExecuteInputMenuCommandRequest req;
+                if (DecodeExecuteInputMenuCommandRequest(f.payload, req) != ErrorCode::kOk ||
+                    !IsDesktopMenuCommand(req.command)) {
+                  rejected_input_cmd.store(true);
+                  EncodeErrorResponse({ErrorCode::kUnauthorized, "bad cmd"}, out);
+                  conn.SendFrame(static_cast<uint16_t>(MessageType::kErrorResponse),
+                                 f.header.request_id, out, 1000);
+                  continue;
+                }
+                menu_cmds.fetch_add(1);
+                ExecuteInputMenuCommandResponse mr{InputMenuExecStatus::kQueued, false, false, false};
+                EncodeExecuteInputMenuCommandResponse(mr, out);
+                conn.SendFrame(static_cast<uint16_t>(MessageType::kExecuteInputMenuCommandResponse),
+                               f.header.request_id, out, 1000);
+              }
+            }
+          },
+          [menu_prom, menu_sig]() {
+            if (!menu_sig->exchange(true)) menu_prom->set_value(true);
+          });
+      if (!menu_sig->exchange(true)) menu_prom->set_value(false);
+    });
+    const bool menu_ready =
+        menu_fut.wait_for(std::chrono::seconds(3)) == std::future_status::ready &&
+        menu_fut.get();
+    EXPECT(menu_ready);
+    EXPECT(client.ExecuteInputMenuCommand(InputMenuCommand::kOpenSettings, resp));
+    EXPECT(resp.status == InputMenuExecStatus::kQueued && menu_cmds.load() == 1);
+    EXPECT(g_allow_fg_calls.load() == 1);
+    EXPECT(client.ExecuteInputMenuCommand(InputMenuCommand::kOpenUserDir, resp));
+    EXPECT(resp.status == InputMenuExecStatus::kQueued && menu_cmds.load() == 2);
+    EXPECT(g_allow_fg_calls.load() == 2);
+    EXPECT(client.ExecuteInputMenuCommand(InputMenuCommand::kSyncUserData, resp));
+    EXPECT(resp.status == InputMenuExecStatus::kQueued && menu_cmds.load() == 3);
+    EXPECT(g_allow_fg_calls.load() == 2);
+    EXPECT(client.ExecuteInputMenuCommand(InputMenuCommand::kSetAiEnabledOn, resp));
+    EXPECT(resp.status == InputMenuExecStatus::kQueued && menu_cmds.load() == 4);
+    EXPECT(g_allow_fg_calls.load() == 2);
+    menu_server.RequestStop();
+    menu_thread.join();
+  }
+
+  // 7. Delayed server response triggers prompt timeout and disconnects without retrying.
+  {
+    auto wait_restore = [&client]() {
+      const ULONGLONG deadline = GetTickCount64() + 1500;
+      while (!client.RestoreIfLost()) {
+        if (GetTickCount64() >= deadline) return false;
+        Sleep(20);
+      }
+      return true;
+    };
+    fake.menu_delay_ms.store(350);
+    EXPECT(!client.GetInputMenuState(state, 100));
+    EXPECT(!client.IsConnected());
+    EXPECT(fake.TakeLog() == std::vector<std::string>{"menu_state"});
+    EXPECT(wait_restore());
+    SnapshotResponse rebuilt;
+    bool has = false;
+    EXPECT(client.TakeRebuilt(rebuilt, has));
+    EXPECT(!client.ExecuteInputMenuCommand(InputMenuCommand::kSetAsciiModeOff, resp));
+    EXPECT(!client.IsConnected());
+    EXPECT(fake.TakeLog() == std::vector<std::string>{"menu_cmd:2"});
+    fake.menu_delay_ms.store(0);
+    EXPECT(wait_restore());
+    EXPECT(client.TakeRebuilt(rebuilt, has));
+  }
+
+  // 8. Pipe startup failure reports started_ok=false promptly without hanging.
+  {
+    const std::wstring blocked_pipe = pipe + L".blocked";
+    HANDLE blocker = CreateNamedPipeW(
+        blocked_pipe.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 0, nullptr);
+    EXPECT(blocker != INVALID_HANDLE_VALUE);
+    FakeServer failed_srv(blocked_pipe);
+    EXPECT(!failed_srv.started_ok);
+    if (blocker != INVALID_HANDLE_VALUE) CloseHandle(blocker);
+  }
+
+  // 9. Switching back to secure mode blocks further queries and input still works otherwise.
+  client.SetSecureMode(true);
+  EXPECT(!client.GetInputMenuState(state) && fake.TakeLog().empty());
+  client.SetSecureMode(false);
+  SnapshotResponse snap;
+  EXPECT(client.ProcessKey('a', 0, snap));
+}
+
 void TestClientSendsLateness() {
   using namespace suzu::win::protocol;
   using Log = std::vector<std::string>;
@@ -1079,6 +1342,7 @@ void TestClientSendsLateness() {
 int main() {
   TestKeyLag();
   TestClientSendsLateness();
+  TestInputMenuNegotiation();
   TestKeyTranslator();
   TestKeyFlowTestIsPure();
   TestKeyFlowModifiersAreNeverEaten();

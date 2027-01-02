@@ -4,12 +4,14 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <string>
 #include <utility>
 
 #include <inputscope.h>
 
+#include <suzu/win/menu/input_menu.h>
 #include <suzu/win/transport/pipe_endpoint.h>
 
 #include "cursor_swap.h"
@@ -364,6 +366,89 @@ bool IsCurrentProcessAppContainer() noexcept {
   return ok && is_ac != 0;
 }
 
+constexpr wchar_t kPopupMenuOwnerClass[] = L"SuzuTipPopupMenuOwner";
+std::mutex g_popup_menu_class_mu;
+ATOM g_popup_menu_class_atom = 0;
+
+HINSTANCE ResolveCurrentModuleInstance() noexcept {
+  HMODULE mod = nullptr;
+  if (GetModuleHandleExW(
+          GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+          reinterpret_cast<LPCWSTR>(&ResolveCurrentModuleInstance), &mod) &&
+      mod != nullptr) {
+    return mod;
+  }
+  return GetModuleHandleW(nullptr);
+}
+
+LRESULT CALLBACK PopupMenuOwnerWndProc(HWND hwnd,
+                                       UINT msg,
+                                       WPARAM wp,
+                                       LPARAM lp) noexcept {
+  if (msg == WM_SETCURSOR) {
+    SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+    return TRUE;
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+bool EnsurePopupMenuOwnerClassRegistered(HINSTANCE hinst) noexcept {
+  std::lock_guard<std::mutex> lock(g_popup_menu_class_mu);
+  if (g_popup_menu_class_atom != 0) {
+    return true;
+  }
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = &PopupMenuOwnerWndProc;
+  wc.hInstance = hinst;
+  wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+  wc.lpszClassName = kPopupMenuOwnerClass;
+  ATOM atom = RegisterClassExW(&wc);
+  if (atom == 0 && GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+    UnregisterClassW(kPopupMenuOwnerClass, hinst);
+    atom = RegisterClassExW(&wc);
+  }
+  g_popup_menu_class_atom = atom;
+  return g_popup_menu_class_atom != 0;
+}
+
+// 同线程不可见辅助窗口作为 TrackPopupMenuEx 的 owner，隔离宿主窗口的 WM_SETCURSOR。
+// 不使用 HWND_MESSAGE（否则外部点击无法收起菜单），也不调用 SetForegroundWindow（避免抢焦点）。
+class PopupMenuHostWindow {
+ public:
+  explicit PopupMenuHostWindow(HWND host_owner) noexcept {
+    if (!host_owner || !IsWindow(host_owner)) return;
+    HINSTANCE hinst = ResolveCurrentModuleInstance();
+    if (!EnsurePopupMenuOwnerClassRegistered(hinst)) return;
+    const DWORD this_thread = GetCurrentThreadId();
+    HWND root_owner = GetAncestor(host_owner, GA_ROOT);
+    HWND parent_owner =
+        (root_owner && IsWindow(root_owner) &&
+         GetWindowThreadProcessId(root_owner, nullptr) == this_thread)
+            ? root_owner
+            : host_owner;
+    hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                            kPopupMenuOwnerClass, L"", WS_POPUP, 0, 0, 0, 0,
+                            parent_owner, nullptr, hinst, nullptr);
+  }
+
+  ~PopupMenuHostWindow() {
+    if (hwnd_ != nullptr) {
+      DestroyWindow(hwnd_);
+      hwnd_ = nullptr;
+    }
+  }
+
+  PopupMenuHostWindow(const PopupMenuHostWindow&) = delete;
+  PopupMenuHostWindow& operator=(const PopupMenuHostWindow&) = delete;
+
+  HWND get() const noexcept { return hwnd_; }
+
+ private:
+  HWND hwnd_ = nullptr;
+};
+
 }  // namespace
 
 bool HostWindowRect(RECT& out) noexcept {
@@ -379,7 +464,8 @@ bool HostWindowRect(RECT& out) noexcept {
   return hwnd != nullptr && GetWindowRect(hwnd, &out) != FALSE;
 }
 
-TextService::TextService() = default;
+TextService::TextService(std::wstring pipe_override)
+    : ipc_client_(std::move(pipe_override)) {}
 
 TextService::~TextService() {
   Deactivate();
@@ -387,7 +473,8 @@ TextService::~TextService() {
 
 bool TextService::CanSwitch() const noexcept {
   return composition_ == nullptr && !key_flow_.composing() && swap_state_ == SwapState::kIdle &&
-         voice_state_ == VoiceState::kIdle && !voice_hold_.down() && !candidate_window_.Showing() && LiveEditSessions()->load() == 0;
+         voice_state_ == VoiceState::kIdle && !voice_hold_.down() && !candidate_window_.Showing() &&
+         !menu_open_ && LiveEditSessions()->load() == 0;
 }
 
 STDMETHODIMP TextService::QueryInterface(REFIID riid, void** ppv) {
@@ -445,6 +532,8 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* thread_mgr,
     thread_mgr_ = thread_mgr;
     thread_mgr_->AddRef();
     client_id_ = client_id;
+    const bool secure_mode = (flags & TF_TMAE_SECUREMODE) != 0;
+    ipc_client_.SetSecureMode(secure_mode);
     candidate_window_.Attach(thread_mgr, IsCurrentProcessAppContainer());
     key_flow_.SetConsoleHost((flags & TF_TMAE_CONSOLE) != 0);
 #ifdef SUZU_TIP_DIAG
@@ -465,6 +554,9 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* thread_mgr,
       return E_FAIL;
     }
     active_ = true;
+    Microsoft::WRL::ComPtr<ModeButton> button;
+    button.Attach(new (std::nothrow) ModeButton(this, secure_mode));
+    if (button && button->Attach(thread_mgr_)) mode_button_ = std::move(button);
     // 切到 Suzu 时光标可能已经在某个输入框里（包括密码框），TSF 不会再发
     // OnSetFocus，这里主动读一次。
     ITfDocumentMgr* dim = nullptr;
@@ -480,7 +572,9 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* thread_mgr,
 
 STDMETHODIMP TextService::Deactivate() {
   active_ = false;
+  CancelActiveMenuIfTracking();
   try {
+    if (auto button = std::move(mode_button_)) button->Detach();
     UnadviseSinks();
     VoiceStop(/*keep=*/true);
     StopVoiceTimer();
@@ -491,6 +585,7 @@ STDMETHODIMP TextService::Deactivate() {
     InputWatch::Stop();
     focus_secure_ = false;
     focus_info_known_ = false;
+    menu_state_uncertain_ = false;
     candidate_window_.Destroy();
     // Drop idle pipe connection on deactivate so inactive hosts don't hold slots.
     ipc_client_.AdvanceFocusGeneration();
@@ -599,6 +694,7 @@ void TextService::ResetInputState() {
   candidate_window_.Hide();
   key_flow_.Reset((GetKeyState(VK_SHIFT) & 0x8000) != 0);
   ctrl_tap_.Reset();
+  menu_state_uncertain_ = false;
   InputWatch::Stop();
 }
 
@@ -606,6 +702,7 @@ STDMETHODIMP TextService::OnSetFocus(BOOL foreground) {
   SUZU_DIAG("thread-focus foreground=%d shift_held=%d", foreground ? 1 : 0, (GetKeyState(VK_SHIFT) & 0x8000) ? 1 : 0);
   try {
     if (!foreground) {
+      CancelActiveMenuIfTracking();
       VoiceStop(/*keep=*/true);
       EndCompositionIfAny();
       ResetInputState();
@@ -887,7 +984,7 @@ bool TextService::SendKeyToServer(ITfContext* context, const KeyStateInput& ks,
     if (ipc_client_.IsConnected()) {
       key_flow_.OnCompositionTerminated();
     }
-    key_flow_.OnSnapshot(false, key_flow_.ascii_mode());
+    SyncMode(false, key_flow_.ascii_mode());
     return false;
   }
 
@@ -895,10 +992,10 @@ bool TextService::SendKeyToServer(ITfContext* context, const KeyStateInput& ks,
   if (!snap.handled && snap.composing && snap.commit_text.empty()) {
     const KeyFlow::RefusedChord refused = KeyFlow::OnRefusedChord(ks);
     if (refused != KeyFlow::RefusedChord::kKeep) {
-      key_flow_.OnSnapshot(true, snap.ascii_mode);
+      SyncMode(true, snap.ascii_mode);
       protocol::SnapshotResponse cleared;
       if (ipc_client_.SendCommand(kCmdClearComposition, 0, cleared)) {
-        key_flow_.OnSnapshot(false, cleared.ascii_mode);
+        SyncMode(false, cleared.ascii_mode);
       } else {
         key_flow_.OnCompositionTerminated();  // 下一个键之前再清
       }
@@ -908,7 +1005,7 @@ bool TextService::SendKeyToServer(ITfContext* context, const KeyStateInput& ks,
   }
 
   const bool prev_ascii = key_flow_.ascii_mode();
-  key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
+  SyncMode(snap.composing, snap.ascii_mode);
   if (snap.handled || !snap.commit_text.empty() || composition_ != nullptr) {
     ApplySnapshot(context, snap);
   }
@@ -1062,10 +1159,10 @@ bool TextService::SendCapsLock(ITfContext* context, int32_t modifiers) {
     if (ipc_client_.IsConnected()) {
       key_flow_.OnCompositionTerminated();
     }
-    key_flow_.OnSnapshot(false, key_flow_.ascii_mode());
+    SyncMode(false, key_flow_.ascii_mode());
     return false;
   }
-  key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
+  SyncMode(snap.composing, snap.ascii_mode);
   if (snap.handled || !snap.commit_text.empty() || composition_ != nullptr) {
     ApplySnapshot(context, snap);
   }
@@ -1075,7 +1172,268 @@ bool TextService::SendCapsLock(ITfContext* context, int32_t modifiers) {
   return snap.handled;
 }
 
-bool TextService::SendModifierTap(ITfContext* context, const KeyStateInput& ks) {
+void TextService::SyncMode(bool composing, bool ascii) {
+  key_flow_.OnSnapshot(composing, ascii);
+  if (auto button = mode_button_) button->Update(ascii);
+}
+
+void TextService::SetSecureFocus(bool secure) {
+  focus_secure_ = secure;
+  if (auto button = mode_button_) button->SetRestricted(secure);
+}
+
+bool TextService::IsMenuInputBusy() const noexcept {
+  return composition_ != nullptr || key_flow_.composing() ||
+         swap_state_ != SwapState::kIdle || voice_state_ != VoiceState::kIdle ||
+         voice_hold_.down();
+}
+
+void TextService::CancelActiveMenuIfTracking() noexcept {
+  if (menu_tracking_) {
+    EndMenu();
+  }
+}
+
+HWND TextService::ResolvePopupMenuOwner(ITfContext* context) const noexcept {
+  const DWORD this_thread = GetCurrentThreadId();
+  auto valid = [this_thread](HWND hwnd) noexcept {
+    return hwnd != nullptr && IsWindow(hwnd) &&
+           GetWindowThreadProcessId(hwnd, nullptr) == this_thread;
+  };
+
+  auto try_context_wnd = [&](ITfContext* ctx) noexcept -> HWND {
+    if (!ctx) return nullptr;
+    HWND hwnd = nullptr;
+    Microsoft::WRL::ComPtr<ITfContextView> view;
+    if (SUCCEEDED(ctx->GetActiveView(&view)) && view) {
+      if (FAILED(view->GetWnd(&hwnd))) hwnd = nullptr;
+    }
+    return valid(hwnd) ? hwnd : nullptr;
+  };
+
+  if (HWND hwnd = try_context_wnd(context)) return hwnd;
+  if (HWND hwnd = GetFocus(); valid(hwnd)) return hwnd;
+  if (HWND hwnd = GetForegroundWindow(); valid(hwnd)) return hwnd;
+  return nullptr;
+}
+
+bool TextService::CanUseIndicatorOnContext(ITfContext* context) {
+  if (!active_ || !context) return false;
+  if (IsKeyboardDisabled(context)) return false;
+  if (IsSecureFocus(context)) return false;
+  return focus_info_known_ && !focus_secure_ && !IsWin32PasswordFocus();
+}
+
+HRESULT TextService::ShowInputMenu(POINT pt, const RECT* area) noexcept {
+  Microsoft::WRL::ComPtr<TextService> keep_alive(this);
+  if (!active_ || !thread_mgr_ || menu_open_ || focus_secure_) return S_FALSE;
+
+  struct FlagGuard {
+    bool& flag;
+    explicit FlagGuard(bool& f) noexcept : flag(f) { flag = true; }
+    ~FlagGuard() { flag = false; }
+  };
+
+  FlagGuard open_guard(menu_open_);
+  try {
+    Microsoft::WRL::ComPtr<ITfDocumentMgr> doc;
+    Microsoft::WRL::ComPtr<ITfContext> context;
+    if (SUCCEEDED(thread_mgr_->GetFocus(&doc)) && doc) {
+      if (FAILED(doc->GetTop(&context))) context.Reset();
+    }
+
+    if (!CanUseIndicatorOnContext(context.Get())) return S_FALSE;
+
+    HWND host_owner = ResolvePopupMenuOwner(context.Get());
+    if (!host_owner) return S_FALSE;
+
+    const uint32_t gen_before = ipc_client_.focus_generation();
+    RestoreServerSession(context.Get(), /*may_edit=*/true,
+                         /*sync_uncertain=*/false);
+    if (!active_ || focus_secure_ || ipc_client_.focus_generation() != gen_before) {
+      return S_FALSE;
+    }
+
+    protocol::InputMenuStateResponse state{};
+    if (!ipc_client_.GetInputMenuState(state)) return S_FALSE;
+    if (!active_ || focus_secure_ || ipc_client_.focus_generation() != gen_before) {
+      return S_FALSE;
+    }
+    if (menu_state_uncertain_ && state.has_session) {
+      SyncMode(key_flow_.composing(), state.ascii_mode);
+      menu_state_uncertain_ = false;
+    }
+
+    const bool busy_input = IsMenuInputBusy();
+    const bool desktop_ok =
+        !IpcSessionClient::IsCurrentProcessRestrictedForDesktopMenu();
+
+    menu::InputMenuViewState view{};
+    view.has_session = state.has_session;
+    view.input_options_enabled =
+        state.has_session && !busy_input &&
+        (state.allowed_actions & protocol::kMenuAllowInputOptions) != 0;
+    view.ascii_mode = state.ascii_mode;
+    view.traditionalization = state.traditionalization;
+    view.ascii_punct = state.ascii_punct;
+    view.ai_state = state.ai_state;
+    view.allow_ai_control =
+        desktop_ok &&
+        (state.allowed_actions & protocol::kMenuAllowAiControl) != 0;
+    view.allow_open_settings =
+        desktop_ok &&
+        (state.allowed_actions & protocol::kMenuAllowOpenSettings) != 0;
+    view.allow_sync =
+        desktop_ok && (state.allowed_actions & protocol::kMenuAllowSync) != 0;
+    view.allow_open_user_dir =
+        desktop_ok &&
+        (state.allowed_actions & protocol::kMenuAllowOpenUserDir) != 0;
+
+    menu::UniqueMenu popup = menu::BuildInputMenu(view);
+    if (!popup) return E_FAIL;
+
+    TPMPARAMS params{};
+    TPMPARAMS* pparams = nullptr;
+    UINT flags = TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY;
+    if (area) {
+      params.cbSize = sizeof(params);
+      params.rcExclude = *area;
+      pparams = &params;
+      flags |= TPM_VERTICAL;
+    } else if (pt.x == 0 && pt.y == 0) {
+      GetCursorPos(&pt);
+    }
+
+    PopupMenuHostWindow menu_host(host_owner);
+    HWND track_owner = menu_host.get() ? menu_host.get() : host_owner;
+    UINT picked = 0;
+    {
+      FlagGuard tracking_guard(menu_tracking_);
+      picked = static_cast<UINT>(
+          TrackPopupMenuEx(popup.get(), flags, pt.x, pt.y, track_owner, pparams));
+    }
+    if (picked == 0) return S_OK;
+    if (!active_ || !thread_mgr_ || focus_secure_ ||
+        ipc_client_.focus_generation() != gen_before) {
+      return S_FALSE;
+    }
+
+    Microsoft::WRL::ComPtr<ITfDocumentMgr> post_doc;
+    Microsoft::WRL::ComPtr<ITfContext> post_ctx;
+    if (FAILED(thread_mgr_->GetFocus(&post_doc)) || !post_doc ||
+        FAILED(post_doc->GetTop(&post_ctx)) || post_ctx.Get() != context.Get() ||
+        !CanUseIndicatorOnContext(post_ctx.Get())) {
+      return S_FALSE;
+    }
+
+    const protocol::InputMenuCommand cmd = menu::CommandFromMenuId(picked);
+    if (cmd == protocol::InputMenuCommand::kNone) return S_FALSE;
+    if (protocol::IsInputOptionMenuCommand(cmd) && IsMenuInputBusy()) {
+      return S_FALSE;
+    }
+
+    protocol::ExecuteInputMenuCommandResponse resp{};
+    if (!ipc_client_.ExecuteInputMenuCommand(cmd, resp)) {
+      if (protocol::IsInputOptionMenuCommand(cmd)) {
+        menu_state_uncertain_ = true;
+      }
+      return S_FALSE;
+    }
+    if (resp.status == protocol::InputMenuExecStatus::kApplied &&
+        resp.has_ascii_mode) {
+      menu_state_uncertain_ = false;
+      SyncMode(resp.composing, resp.ascii_mode);
+    } else if (protocol::IsInputOptionMenuCommand(cmd) &&
+               resp.status != protocol::InputMenuExecStatus::kRejected) {
+      menu_state_uncertain_ = true;
+    }
+    return resp.status == protocol::InputMenuExecStatus::kRejected ? S_FALSE
+                                                                   : S_OK;
+  } catch (...) {
+    return E_FAIL;
+  }
+}
+
+HRESULT TextService::ToggleInputMode() noexcept {
+  Microsoft::WRL::ComPtr<TextService> keep_alive(this);
+  if (!active_ || !thread_mgr_ || menu_open_ || focus_secure_) return S_FALSE;
+  try {
+    Microsoft::WRL::ComPtr<ITfDocumentMgr> doc;
+    Microsoft::WRL::ComPtr<ITfContext> context;
+    if (FAILED(thread_mgr_->GetFocus(&doc)) || !doc ||
+        FAILED(doc->GetTop(&context)) || !context || !active_) return S_FALSE;
+    if (!CanUseIndicatorOnContext(context.Get())) return S_FALSE;
+    if (swap_state_ != SwapState::kIdle ||
+        voice_state_ != VoiceState::kIdle || voice_hold_.down()) {
+      return S_FALSE;
+    }
+
+    const uint32_t gen_before = ipc_client_.focus_generation();
+    RestoreServerSession(context.Get(), /*may_edit=*/true,
+                         /*sync_uncertain=*/false);
+    if (!active_ || focus_secure_ ||
+        ipc_client_.focus_generation() != gen_before ||
+        !ipc_client_.IsConnected()) {
+      return S_FALSE;
+    }
+
+    if (composition_ == nullptr && !key_flow_.composing() &&
+        ipc_client_.CanInputMenu()) {
+      protocol::InputMenuStateResponse state{};
+      if (!ipc_client_.GetInputMenuState(state)) return S_FALSE;
+      if (!active_ || focus_secure_ ||
+          ipc_client_.focus_generation() != gen_before) {
+        return S_FALSE;
+      }
+      if (!state.has_session ||
+          (state.allowed_actions & protocol::kMenuAllowInputOptions) == 0) {
+        return S_FALSE;
+      }
+      if (menu_state_uncertain_) {
+        SyncMode(key_flow_.composing(), state.ascii_mode);
+        menu_state_uncertain_ = false;
+      }
+      if (IsMenuInputBusy()) return S_FALSE;
+
+      const protocol::InputMenuCommand cmd =
+          state.ascii_mode ? protocol::InputMenuCommand::kSetAsciiModeOff
+                           : protocol::InputMenuCommand::kSetAsciiModeOn;
+      protocol::ExecuteInputMenuCommandResponse resp{};
+      if (!ipc_client_.ExecuteInputMenuCommand(cmd, resp)) {
+        menu_state_uncertain_ = true;
+        return S_FALSE;
+      }
+      if (resp.status == protocol::InputMenuExecStatus::kApplied &&
+          resp.has_ascii_mode) {
+        menu_state_uncertain_ = false;
+        const bool prev_ascii = state.ascii_mode;
+        SyncMode(resp.composing, resp.ascii_mode);
+        protocol::SnapshotResponse toast_snap{};
+        toast_snap.composing = resp.composing;
+        toast_snap.ascii_mode = resp.ascii_mode;
+        ShowModeToast(context.Get(), toast_snap, prev_ascii);
+        return S_OK;
+      }
+      if (resp.status != protocol::InputMenuExecStatus::kRejected) {
+        menu_state_uncertain_ = true;
+      }
+      return S_FALSE;
+    }
+
+    KeyStateInput tap{};
+    tap.vk = ipc_client_.ctrl_switch() ? VK_LCONTROL : VK_LSHIFT;
+    bool switched = false;
+    (void)SendModifierTap(context.Get(), tap, &switched);
+    return switched ? S_OK : S_FALSE;
+  } catch (...) {
+    return E_FAIL;
+  }
+}
+
+bool TextService::SendModifierTap(ITfContext* context,
+                                  const KeyStateInput& ks,
+                                  bool* out_switched) {
+  if (out_switched) *out_switched = false;
   // 服务刚重启时先校正镜像，下面的“模式是否变了”才按真实状态比较。
   RestoreServerSession(context, /*may_edit=*/true);
   NoteEnglishKey();
@@ -1094,7 +1452,11 @@ bool TextService::SendModifierTap(ITfContext* context, const KeyStateInput& ks) 
     return false;
   }
   const bool prev_ascii = key_flow_.ascii_mode();
-  key_flow_.OnSnapshot(release.composing, release.ascii_mode);
+  SyncMode(release.composing, release.ascii_mode);
+  if (out_switched) {
+    *out_switched = release.handled || (release.ascii_mode != prev_ascii) ||
+                    !release.commit_text.empty();
+  }
   SUZU_DIAG("shift-tap server press.handled=%d release.handled=%d ascii %d->%d composing=%d", press.handled ? 1 : 0,
             release.handled ? 1 : 0, prev_ascii ? 1 : 0, release.ascii_mode ? 1 : 0, release.composing ? 1 : 0);
   if (release.handled || !release.commit_text.empty() ||
@@ -1180,6 +1542,7 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
                                      ITfDocumentMgr* /*dim_prev_focus*/) {
   SUZU_DIAG("doc-focus has_dim=%d shift_held=%d", dim_focus ? 1 : 0, (GetKeyState(VK_SHIFT) & 0x8000) ? 1 : 0);
   try {
+    CancelActiveMenuIfTracking();
     VoiceStop(/*keep=*/true);
     // 先在原来的文档里结束组合，再切换：组合绑定在它所在的上下文上。
     EndCompositionIfAny();
@@ -1188,10 +1551,11 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
     has_valid_anchor_ = false;
     ipc_client_.AdvanceFocusGeneration();
     ResetHostTracking();
-    focus_secure_ = false;
     focus_info_known_ = false;
+    menu_state_uncertain_ = false;
 
     if (dim_focus == nullptr) {
+      SetSecureFocus(false);
       ipc_client_.ClearActivation();
       ipc_client_.Disconnect();
       return S_OK;
@@ -1210,12 +1574,12 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* dim_focus,
     // 浏览器等宿主此时常拿着文档锁，同步读会失败（TF_E_SYNCHRONOUS）。读不到时
     // 记为“未知”，第一次按键时在按键回调里再读（那里允许同步编辑会话）。
     const bool read_ok = ReadFocusInfo(context, before, secure);
-    focus_secure_ = secure;
+    SetSecureFocus(secure);
     focus_info_known_ = read_ok;
 
     protocol::SnapshotResponse snap;
     if (ipc_client_.Activate(CurrentHostAppId(), secure, snap)) {
-      key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
+      SyncMode(snap.composing, snap.ascii_mode);
       LoadVoiceConfig();
       if (!secure && read_ok) {
         ipc_client_.SetHostContext(kContextSourceTsf, false, before);
@@ -1542,7 +1906,7 @@ void TextService::PushHostContext(ITfContext* context) {
   if (!ReadFocusInfo(context, before, secure)) {
     return;
   }
-  focus_secure_ = secure;
+  SetSecureFocus(secure);
   // Push host context OUTSIDE the TSF edit lock.
   ipc_client_.SetHostContext(secure ? 0 : kContextSourceTsf, secure,
                              secure ? std::string() : before);
@@ -1559,10 +1923,21 @@ void TextService::KeepUnfinishedInput(ITfContext* context) {
   ApplySnapshot(context, keep);
 }
 
-void TextService::RestoreServerSession(ITfContext* context, bool may_edit) {
+void TextService::RestoreServerSession(ITfContext* context, bool may_edit,
+                                       bool sync_uncertain) {
   if (!ipc_client_.RestoreIfLost()) {
+    if (sync_uncertain && menu_state_uncertain_ && ipc_client_.IsConnected()) {
+      protocol::InputMenuStateResponse state{};
+      if (ipc_client_.GetInputMenuState(state)) {
+        menu_state_uncertain_ = false;
+        if (state.has_session) {
+          SyncMode(key_flow_.composing(), state.ascii_mode);
+        }
+      }
+    }
     return;
   }
+  menu_state_uncertain_ = false;
   protocol::SnapshotResponse snap;
   bool has_snap = false;
   if (!ipc_client_.TakeRebuilt(snap, has_snap)) {
@@ -1570,7 +1945,7 @@ void TextService::RestoreServerSession(ITfContext* context, bool may_edit) {
   }
   LoadVoiceConfig();
   if (has_snap) {
-    key_flow_.OnSnapshot(snap.composing, snap.ascii_mode);
+    SyncMode(snap.composing, snap.ascii_mode);
     // 新会话没有输入串：我们仍显示的旧组合已经对不上了。
     if (!snap.composing && composition_ != nullptr) {
       if (may_edit) {
@@ -1930,7 +2305,7 @@ void TextService::TrackHostEdit(ITfContext* context,
     bool secure = false;
     ReadContextBeforeCursorInEditSession(ec, context, before, secure);
     if (secure) {
-      focus_secure_ = true;
+      SetSecureFocus(true);
       ipc_client_.SetPendingHostContext(0, true, std::string());
     } else {
       ipc_client_.SetPendingHostContext(kContextSourceTsf, false, std::move(before));
@@ -1986,7 +2361,7 @@ void TextService::NoteEnglishKey() {
   if (ask) {
     StopEnglishTimer();
     protocol::SnapshotResponse snap;
-    if (ipc_client_.NoteEnglishKey(0, snap)) key_flow_.OnSnapshot(false, snap.ascii_mode);
+    if (ipc_client_.NoteEnglishKey(0, snap)) SyncMode(false, snap.ascii_mode);
   } else if (english_timer_ == 0) {
     t_english_owner = this;
     english_timer_ = SetTimer(nullptr, 0, kEnglishReportMs, EnglishTimerProc);
@@ -1999,7 +2374,7 @@ void TextService::OnEnglishTimer() {
     if (key_flow_.composing() || composition_ != nullptr || !key_flow_.ascii_mode()) return;
     protocol::SnapshotResponse snap;
     if (ipc_client_.NoteEnglishKey(static_cast<uint32_t>(GetTickCount64() - english_key_ms_), snap)) {
-      key_flow_.OnSnapshot(false, snap.ascii_mode);
+      SyncMode(false, snap.ascii_mode);
     }
   } catch (...) {
   }
@@ -2052,7 +2427,7 @@ void TextService::OnHintTimer() {
     if (!ready) return;
     protocol::SnapshotResponse snap;
     if (!ipc_client_.ClaimFocusHint(snap)) return;
-    key_flow_.OnSnapshot(false, snap.ascii_mode);
+    SyncMode(false, snap.ascii_mode);
     if (snap.handled) candidate_window_.ShowModeToast(/*ascii_mode=*/true, anchor, /*has_anchor=*/true);
   } catch (...) {
   }
@@ -2647,9 +3022,9 @@ bool TextService::IsSecureFocus(ITfContext* context) {
     bool secure = false;
     if (ReadFocusInfo(context, before, secure)) {
       focus_info_known_ = true;
-      focus_secure_ = secure;
+      SetSecureFocus(secure);
     } else {
-      focus_secure_ = IsWin32PasswordFocus();
+      SetSecureFocus(IsWin32PasswordFocus());
     }
   }
   return focus_secure_;

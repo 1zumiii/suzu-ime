@@ -69,6 +69,28 @@ bool IsCurrentProcessSandboxed() noexcept {
   return sandboxed;
 }
 
+bool ExchangeTemporary(PipeClient& pipe,
+                       MessageType req_type,
+                       uint32_t req_id,
+                       const std::vector<uint8_t>& payload,
+                       MessageType expected_reply,
+                       uint64_t deadline,
+                       Frame& out_reply) {
+  const uint64_t now0 = GetTickCount64();
+  const uint32_t send_ms =
+      now0 >= deadline ? 1u : static_cast<uint32_t>(deadline - now0);
+  if (pipe.SendFrame(static_cast<uint16_t>(req_type), req_id, payload,
+                     send_ms) != TransportStatus::kOk) {
+    return false;
+  }
+  const uint64_t now1 = GetTickCount64();
+  const uint32_t recv_ms =
+      now1 >= deadline ? 1u : static_cast<uint32_t>(deadline - now1);
+  return pipe.RecvFrame(out_reply, recv_ms) == TransportStatus::kOk &&
+         out_reply.header.request_id == req_id &&
+         out_reply.header.message_type == static_cast<uint16_t>(expected_reply);
+}
+
 bool IsCurrentProcessElevated() noexcept {
   HANDLE token = nullptr;
   if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
@@ -316,7 +338,7 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
   const TransportStatus conn_st = pipe_.Connect(target, kConnectTimeoutMs);
   if (conn_st != TransportStatus::kOk) {
     // 拒绝访问说明服务在跑、只是这个进程连不上，拉起新服务没有用。
-    if (conn_st != TransportStatus::kAccessDenied && pipe_override_.empty() &&
+    if (!secure_mode_ && conn_st != TransportStatus::kAccessDenied && pipe_override_.empty() &&
         TryAutoLaunchServer(now_ms)) {
       pipe_.Close();
       session_id_ = 0;
@@ -342,6 +364,7 @@ bool IpcSessionClient::EnsureSession(uint64_t now_ms, bool reactivate) {
   hello.min_minor = kProtocolMinorV1;
   hello.max_minor = kProtocolMinorV1;
   hello.capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit | kCapCatchUp | kCapVoice;
+  if (!secure_mode_) hello.capabilities |= kCapInputMenuState;
   hello.client_name = ClientName();
 
   std::vector<uint8_t> payload;
@@ -580,6 +603,164 @@ bool IpcSessionClient::Voice(VoiceAction action, VoiceResponse& out) {
 
 bool IpcSessionClient::NoteEnglishKey(uint32_t ms_ago, SnapshotResponse& out_snap) {
   return SendCommandNow(kCmdEnglishKey, static_cast<int32_t>(ms_ago), out_snap);
+}
+
+bool IpcSessionClient::IsCurrentProcessRestrictedForDesktopMenu() noexcept {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return true;  // fail-closed
+  }
+  DWORD is_ac = 0;
+  DWORD len = 0;
+  const bool got_ac =
+      GetTokenInformation(token, TokenIsAppContainer, &is_ac, sizeof(is_ac),
+                          &len) != FALSE;
+  alignas(TOKEN_MANDATORY_LABEL)
+      BYTE buf[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE]{};
+  DWORD il_size = 0;
+  const bool got_il =
+      GetTokenInformation(token, TokenIntegrityLevel, buf, sizeof(buf),
+                          &il_size) != FALSE;
+  CloseHandle(token);
+  if (!got_ac || is_ac != 0 || !got_il) {
+    return true;  // fail-closed
+  }
+  PSID sid = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buf)->Label.Sid;
+  if (!sid) return true;
+  const UCHAR count = *GetSidSubAuthorityCount(sid);
+  if (count == 0) return true;
+  const DWORD rid = *GetSidSubAuthority(sid, count - 1u);
+  return rid < SECURITY_MANDATORY_MEDIUM_RID;
+}
+
+namespace {
+std::atomic<IpcSessionClient::AllowForegroundFn> g_allow_foreground_hook{
+    nullptr};
+
+void GrantForegroundForDesktopLaunch() noexcept {
+  if (auto hook = g_allow_foreground_hook.load(std::memory_order_acquire)) {
+    hook();
+    return;
+  }
+  (void)::AllowSetForegroundWindow(ASFW_ANY);
+}
+}  // namespace
+
+bool IpcSessionClient::ShouldAllowForegroundForCommand(
+    InputMenuCommand cmd) noexcept {
+  return cmd == InputMenuCommand::kOpenSettings ||
+         cmd == InputMenuCommand::kOpenUserDir;
+}
+
+void IpcSessionClient::SetAllowForegroundHookForTest(
+    AllowForegroundFn fn) noexcept {
+  g_allow_foreground_hook.store(fn, std::memory_order_release);
+}
+
+bool IpcSessionClient::GetInputMenuState(InputMenuStateResponse& out,
+                                         uint32_t timeout_ms) {
+  out = {};
+  if (secure_mode_ || !IsConnected() ||
+      (server_caps_ & kCapInputMenuState) == 0) {
+    return false;
+  }
+  std::vector<uint8_t> payload;
+  if (EncodeGetInputMenuStateRequest(GetInputMenuStateRequest{session_id_},
+                                     payload) != ErrorCode::kOk) {
+    return false;
+  }
+  Frame reply;
+  return Exchange(MessageType::kGetInputMenuStateRequest, payload,
+                  MessageType::kInputMenuStateResponse, timeout_ms,
+                  reply) == ExchangeResult::kOk &&
+         DecodeInputMenuStateResponse(reply.payload, out) == ErrorCode::kOk;
+}
+
+bool IpcSessionClient::ExecuteInputMenuCommand(
+    InputMenuCommand cmd,
+    ExecuteInputMenuCommandResponse& out) {
+  out = {};
+  if (secure_mode_) return false;
+
+  if (IsInputOptionMenuCommand(cmd)) {
+    if (!IsConnected() || (server_caps_ & kCapInputMenuState) == 0) {
+      return false;
+    }
+    std::vector<uint8_t> payload;
+    if (EncodeExecuteInputMenuCommandRequest(
+            ExecuteInputMenuCommandRequest{session_id_, cmd}, payload) !=
+        ErrorCode::kOk) {
+      return false;
+    }
+    Frame reply;
+    return Exchange(MessageType::kExecuteInputMenuCommandRequest, payload,
+                    MessageType::kExecuteInputMenuCommandResponse,
+                    kKeyTimeoutMs, reply) == ExchangeResult::kOk &&
+           DecodeExecuteInputMenuCommandResponse(reply.payload, out) ==
+               ErrorCode::kOk;
+  }
+
+  if (IsDesktopMenuCommand(cmd)) {
+    if (IsCurrentProcessRestrictedForDesktopMenu()) {
+      return false;
+    }
+    const std::wstring base = pipe_override_.empty()
+                                  ? BuildDefaultInputPipeName()
+                                  : pipe_override_;
+    if (base.empty()) return false;
+    const std::wstring menu_pipe_name = base + L".Menu";
+
+    constexpr uint32_t kMenuConnectTimeoutMs = 50;
+    constexpr uint32_t kMenuTotalTimeoutMs = 300;
+    PipeClient menu_pipe;
+    if (menu_pipe.Connect(menu_pipe_name, kMenuConnectTimeoutMs, 0) !=
+        TransportStatus::kOk) {
+      return false;
+    }
+    const uint64_t deadline = NowMs() + kMenuTotalTimeoutMs;
+
+    HelloRequest hello;
+    hello.channel = ChannelKind::kMenu;
+    hello.client_arch = CurrentTipArch();
+    hello.protocol_major = kProtocolMajorV1;
+    hello.min_minor = kProtocolMinorV1;
+    hello.max_minor = kProtocolMinorV1;
+    hello.capabilities = kCapPing | kCapDesktopMenu;
+    hello.client_name = ClientName();
+
+    std::vector<uint8_t> payload;
+    Frame reply;
+    if (EncodeHelloRequest(hello, payload) != ErrorCode::kOk ||
+        !ExchangeTemporary(menu_pipe, MessageType::kHelloRequest, 1, payload,
+                           MessageType::kHelloResponse, deadline, reply)) {
+      return false;
+    }
+    HelloResponse hello_resp;
+    if (DecodeHelloResponse(reply.payload, hello_resp) != ErrorCode::kOk ||
+        (hello_resp.capabilities & kCapDesktopMenu) == 0) {
+      return false;
+    }
+
+    if (ShouldAllowForegroundForCommand(cmd)) {
+      GrantForegroundForDesktopLaunch();
+    }
+
+    payload.clear();
+    if (EncodeExecuteInputMenuCommandRequest(
+            ExecuteInputMenuCommandRequest{0, cmd}, payload) !=
+        ErrorCode::kOk ||
+        !ExchangeTemporary(menu_pipe,
+                           MessageType::kExecuteInputMenuCommandRequest, 2,
+                           payload,
+                           MessageType::kExecuteInputMenuCommandResponse,
+                           deadline, reply)) {
+      return false;
+    }
+    return DecodeExecuteInputMenuCommandResponse(reply.payload, out) ==
+           ErrorCode::kOk;
+  }
+
+  return false;
 }
 
 bool IpcSessionClient::ClaimFocusHint(SnapshotResponse& out_snap) {
