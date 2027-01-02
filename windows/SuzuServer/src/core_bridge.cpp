@@ -651,6 +651,62 @@ protocol::ErrorCode CoreBridge::SetHostContext(
   return MapStatus(api_->session_set_host_context(it->second, &ctx));
 }
 
+bool CoreBridge::ReadSessionOption(uint64_t session_id,
+                                   const char* option,
+                                   bool& out_value) const {
+  if (core_ == nullptr || api_ == nullptr || api_->session_get_option == nullptr ||
+      option == nullptr) {
+    return false;
+  }
+  auto it = sessions_.find(session_id);
+  if (it == sessions_.end() || it->second == nullptr) {
+    return false;
+  }
+  bool val = false;
+  if (api_->session_get_option(it->second, option, &val) != SUZU_OK) {
+    return false;
+  }
+  out_value = val;
+  return true;
+}
+
+protocol::ErrorCode CoreBridge::SetSessionOption(uint64_t session_id,
+                                                 const char* option,
+                                                 bool value,
+                                                 bool& out_ascii_mode,
+                                                 bool& out_composing) {
+  out_ascii_mode = false;
+  out_composing = false;
+  if (core_ == nullptr || api_ == nullptr || api_->session_set_option == nullptr ||
+      option == nullptr) {
+    return protocol::ErrorCode::kServerNotReady;
+  }
+  auto it = sessions_.find(session_id);
+  if (it == sessions_.end() || it->second == nullptr) {
+    return protocol::ErrorCode::kSessionNotFound;
+  }
+  const SuzuSnapshot* snap = nullptr;
+  const SuzuStatus st =
+      api_->session_set_option(it->second, option, value, &snap);
+  if (st != SUZU_OK) {
+    if (snap) api_->snapshot_release(snap);
+    return MapStatus(st);
+  }
+  if (snap) {
+    out_ascii_mode = snap->ascii_mode;
+    out_composing = snap->composing;
+    api_->snapshot_release(snap);
+  } else if (api_->session_get_option != nullptr) {
+    (void)api_->session_get_option(it->second, "ascii_mode", &out_ascii_mode);
+  }
+  if (std::strcmp(option, "ascii_mode") == 0) {
+    protocol::SnapshotResponse now;
+    now.ascii_mode = out_ascii_mode;
+    NoteEnglish(session_id, true, now);
+  }
+  return protocol::ErrorCode::kOk;
+}
+
 bool CoreBridge::ReadActiveOption(const char* option, bool& out_value) const {
   if (core_ == nullptr || api_ == nullptr || api_->session_get_option == nullptr ||
       option == nullptr || sessions_.empty()) {
@@ -673,13 +729,7 @@ bool CoreBridge::ReadActiveOption(const char* option, bool& out_value) const {
 bool CoreBridge::ToggleOptionAllSessions(const char* option) {
   bool cur = false;
   ReadActiveOption(option, cur);
-  if (!SetOptionAllSessions(option, !cur)) return false;
-  if (std::strcmp(option, "ascii_mode") == 0) {
-    protocol::SnapshotResponse now;
-    now.ascii_mode = !cur;
-    NoteEnglish(last_active_session_id_, true, now);
-  }
-  return true;
+  return SetOptionAllSessions(option, !cur);
 }
 
 bool CoreBridge::SetOptionAllSessions(const char* option, bool value) {
@@ -692,6 +742,11 @@ bool CoreBridge::SetOptionAllSessions(const char* option, bool value) {
     const SuzuSnapshot* snap = nullptr;
     api_->session_set_option(kv.second, option, value, &snap);
     if (snap) api_->snapshot_release(snap);
+  }
+  if (std::strcmp(option, "ascii_mode") == 0) {
+    protocol::SnapshotResponse now;
+    now.ascii_mode = value;
+    NoteEnglish(last_active_session_id_, true, now);
   }
   return true;
 }
@@ -726,9 +781,10 @@ void CoreBridge::RevertEnglishIfIdle() {
   if (!english_idle_.Expired(now)) return;
   LoadEnglishPrefs();  // 这期间可能已经关掉
   if (!english_idle_.Expired(now)) return;
-  SetOptionAllSessions("ascii_mode", false);
-  protocol::SnapshotResponse chinese;
-  NoteEnglish(last_active_session_id_, true, chinese);
+  if (!SetOptionAllSessions("ascii_mode", false)) {
+    protocol::SnapshotResponse chinese;
+    NoteEnglish(last_active_session_id_, true, chinese);
+  }
 }
 
 void CoreBridge::NoteEnglish(uint64_t session_id, bool switched, protocol::SnapshotResponse& snap) {

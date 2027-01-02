@@ -1,15 +1,20 @@
 // SuzuServer 的小单测：更新提醒读版本号、缺字扫描写清单、安装期间暂停自启、外观配置校验、候选框图片
 #include <windows.h>
+#include <shellapi.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
+#include <utility>
 
 #include <suzu/win/skin/skin_codec.h>
 
@@ -18,11 +23,14 @@
 #include "default_theme.h"
 #include "english_state.h"
 #include "device_sync_util.h"
+#include "core_queue.h"
 #include "glyph_scan.h"
+#include "input_menu_service.h"
 #include "offline_auto.h"
 #include "offline_host.h"
 #include "server_lifecycle.h"
 #include "skin_store.h"
+#include "suzu_core.h"
 #include "update_check.h"
 #include "util/json_lite.h"
 
@@ -34,6 +42,246 @@ void Check(bool ok, const char* what) {
   if (!ok) {
     std::fprintf(stderr, "FAIL: %s\n", what);
     g_failures++;
+  }
+}
+
+void TestInputMenuService() {
+  using namespace suzu::win::protocol;
+  using namespace suzu::win::server;
+
+  uint64_t now = 1000;
+  std::atomic<bool> desktop_ready{false};
+  int set_session_calls = 0;
+  int set_all_calls = 0;
+  int ai_enable_calls = 0;
+  bool last_ai_enable = false;
+  int sync_calls = 0;
+  int launch_settings_calls = 0;
+  int launch_user_dir_calls = 0;
+  RestoreAiResult restore_result = RestoreAiResult::kRestored;
+  int restore_calls = 0;
+  std::string last_option;
+  bool last_value = false;
+  uint64_t last_session = 0;
+
+  InputMenuBackend backend{};
+  backend.query_session_state = [](uint64_t sid, MenuSessionState& out) {
+    out.has_session = (sid == 7);
+    out.ascii_mode = true;
+    out.traditionalization = false;
+    out.ascii_punct = true;
+    out.ai = {true, SUZU_AI_TRIPPED, SUZU_TRIP_STALLED};
+    return true;
+  };
+  backend.query_active_state = [](MenuSessionState& out) {
+    out.has_session = true;
+    out.ascii_mode = false;
+    out.ai = {true, SUZU_AI_READY, 0};
+    return true;
+  };
+  backend.set_session_option = [&](uint64_t sid, const char* opt, bool val) {
+    ++set_session_calls;
+    last_session = sid;
+    last_option = opt;
+    last_value = val;
+    return MenuOptionResult{ErrorCode::kOk,
+                            std::strcmp(opt, "ascii_mode") == 0 ? val : false,
+                            true};
+  };
+  backend.set_all_sessions_option = [&](const char* opt, bool val) {
+    ++set_all_calls;
+    last_option = opt;
+    last_value = val;
+    return true;
+  };
+  backend.enqueue_set_ai_enabled = [&](bool enable) {
+    ++ai_enable_calls;
+    last_ai_enable = enable;
+    return true;
+  };
+  backend.restore_ai_if_tripped = [&]() {
+    ++restore_calls;
+    return restore_result;
+  };
+  backend.enqueue_sync_user_data = [&]() {
+    ++sync_calls;
+    return true;
+  };
+  backend.launch_settings = [&]() {
+    ++launch_settings_calls;
+    return true;
+  };
+  backend.launch_user_dir = [&]() {
+    ++launch_user_dir_calls;
+    return true;
+  };
+  backend.clock_ms = [&]() { return now; };
+
+  // Readonly + no external launch + desktop pipe not ready.
+  {
+    InputMenuService svc(backend, InputMenuConfig{false, false, &desktop_ready});
+    InputMenuStateResponse state{};
+    Check(svc.QueryInputMenuState(7, state) == ErrorCode::kOk, "query state ok");
+    Check(state.has_session && state.ascii_mode && state.ascii_punct, "state flags copied");
+    Check(state.ai_state == InputMenuAiState::kTrippedStalled, "stalled AI mapped");
+    Check(state.allowed_actions == kMenuAllowInputOptions,
+          "only input options allowed when desktop pipe down");
+
+    ExecuteInputMenuCommandResponse resp{};
+    Check(svc.ExecuteInputCommand(7, InputMenuCommand::kSetAiEnabledOff, resp) ==
+              ErrorCode::kUnauthorized,
+          "desktop command rejected on input path");
+    Check(svc.ExecuteDesktopCommand(InputMenuCommand::kSetAsciiModeOn, resp) ==
+              ErrorCode::kUnauthorized,
+          "input command rejected on desktop path");
+    Check(svc.ExecuteDesktopCommand(InputMenuCommand::kSyncUserData, resp) == ErrorCode::kOk &&
+              resp.status == InputMenuExecStatus::kRejected && sync_calls == 0,
+          "readonly instance rejects sync");
+    Check(svc.ExecuteDesktopCommand(InputMenuCommand::kOpenSettings, resp) == ErrorCode::kOk &&
+              resp.status == InputMenuExecStatus::kRejected && launch_settings_calls == 0,
+          "external launch disabled rejects settings");
+  }
+
+  // Writer + external launch + desktop pipe ready.
+  desktop_ready.store(true);
+  {
+    InputMenuService svc(backend, InputMenuConfig{true, true, &desktop_ready});
+    InputMenuStateResponse state{};
+    Check(svc.QueryInputMenuState(7, state) == ErrorCode::kOk, "query desktop ready ok");
+    Check(state.allowed_actions == kMenuAllowAllMask, "all actions allowed on writer desktop");
+
+    ExecuteInputMenuCommandResponse resp{};
+    Check(svc.ExecuteInputCommand(7, InputMenuCommand::kSetAsciiModeOn, resp) == ErrorCode::kOk &&
+              resp.status == InputMenuExecStatus::kApplied && resp.has_ascii_mode &&
+              resp.ascii_mode && resp.composing && last_session == 7 &&
+              last_option == "ascii_mode" && last_value && set_session_calls == 1,
+          "input command targets single session and returns state");
+
+    // AI toggle is queued asynchronously and rate-limited.
+    Check(svc.ExecuteDesktopCommand(InputMenuCommand::kSetAiEnabledOff, resp) == ErrorCode::kOk &&
+              resp.status == InputMenuExecStatus::kQueued && ai_enable_calls == 1 && !last_ai_enable,
+          "AI toggle queued");
+    Check(svc.ExecuteDesktopCommand(InputMenuCommand::kSetAiEnabledOn, resp) == ErrorCode::kOk &&
+              resp.status == InputMenuExecStatus::kRejected && ai_enable_calls == 1,
+          "AI toggle cooldown blocks burst");
+    now += InputMenuService::kAiCooldownMs;
+    restore_result = RestoreAiResult::kRejected;
+    Check(svc.ExecuteDesktopCommand(InputMenuCommand::kRestoreAi, resp) == ErrorCode::kOk &&
+              resp.status == InputMenuExecStatus::kRejected && restore_calls == 1,
+          "stalled/non-tripped restore rejected");
+    now += InputMenuService::kAiCooldownMs;
+    restore_result = RestoreAiResult::kRestored;
+    Check(svc.ExecuteDesktopCommand(InputMenuCommand::kRestoreAi, resp) == ErrorCode::kOk &&
+              resp.status == InputMenuExecStatus::kApplied && restore_calls == 2,
+          "tripped restore applied");
+
+    // Sync & launch cooldowns.
+    Check(svc.ExecuteDesktopCommand(InputMenuCommand::kSyncUserData, resp) == ErrorCode::kOk &&
+              resp.status == InputMenuExecStatus::kQueued && sync_calls == 1,
+          "sync queued");
+    Check(svc.ExecuteDesktopCommand(InputMenuCommand::kSyncUserData, resp) == ErrorCode::kOk &&
+              resp.status == InputMenuExecStatus::kRejected && sync_calls == 1,
+          "sync cooldown active");
+    Check(svc.ExecuteDesktopCommand(InputMenuCommand::kOpenSettings, resp) == ErrorCode::kOk &&
+              resp.status == InputMenuExecStatus::kQueued && launch_settings_calls == 1,
+          "open settings queued");
+    Check(svc.ExecuteDesktopCommand(InputMenuCommand::kOpenUserDir, resp) == ErrorCode::kOk &&
+              resp.status == InputMenuExecStatus::kQueued && launch_user_dir_calls == 1,
+          "open user dir queued");
+
+    // Tray command uses SetOptionAllSessions for input options.
+    svc.ExecuteTrayCommand(InputMenuCommand::kSetTraditionalOn);
+    Check(set_all_calls == 1 && last_option == "traditionalization" && last_value,
+          "tray input option updates all sessions");
+    const auto tray_view = svc.QueryTrayMenuState();
+    Check(tray_view.has_session && tray_view.input_options_enabled &&
+              tray_view.ai_state == InputMenuAiState::kReady &&
+              tray_view.allow_ai_control && tray_view.allow_open_settings &&
+              tray_view.allow_sync && tray_view.allow_open_user_dir,
+          "tray view state populated");
+
+    // Launch submission failure must report kRejected (never kQueued).
+    now += InputMenuService::kLaunchCooldownMs;
+    InputMenuBackend fail_backend = backend;
+    fail_backend.launch_settings = []() { return false; };
+    InputMenuService fail_svc(fail_backend, InputMenuConfig{true, true, &desktop_ready});
+    Check(fail_svc.ExecuteDesktopCommand(InputMenuCommand::kOpenSettings, resp) == ErrorCode::kOk &&
+              resp.status == InputMenuExecStatus::kRejected,
+          "launch submission failure reports kRejected");
+  }
+
+  // CoreQueue stall/timeout via production RunBoundedOnQueue:
+  // Case A: task times out before starting -> skipped via abandoned flag.
+  // Case B: task already started when timeout fires -> returns false promptly,
+  // finishes cleanly in background after unblock, and queue stays healthy.
+  {
+    CoreQueue q(8);
+    q.Start();
+    {
+      auto entered = std::make_shared<std::promise<void>>();
+      auto entered_fut = entered->get_future();
+      auto release = std::make_shared<std::promise<void>>();
+      auto release_fut = release->get_future().share();
+      Check(q.Enqueue([entered, release_fut]() {
+        entered->set_value();
+        release_fut.wait_for(std::chrono::seconds(2));
+      }, "blocker"), "blocker enqueued");
+      Check(entered_fut.wait_for(std::chrono::seconds(1)) == std::future_status::ready,
+            "blocker started");
+
+      auto skipped_ran = std::make_shared<std::atomic<bool>>(false);
+      bool result = false;
+      const bool ok = RunBoundedOnQueue(
+          q, "menu.query_session", std::chrono::milliseconds(60),
+          [skipped_ran]() {
+            skipped_ran->store(true, std::memory_order_release);
+            return true;
+          },
+          result);
+      Check(!ok, "blocked RunBoundedOnQueue times out promptly before start");
+
+      release->set_value();
+      bool followup = false;
+      const bool followup_ok = RunBoundedOnQueue(
+          q, "followup_a", std::chrono::seconds(1), []() { return true; }, followup);
+      Check(followup_ok && followup, "queue recovers after Case A unblock");
+      Check(!skipped_ran->load(std::memory_order_acquire),
+            "timed-out unstarted RunBoundedOnQueue task was skipped");
+    }
+
+    {
+      auto started = std::make_shared<std::promise<void>>();
+      auto started_fut = started->get_future();
+      auto release = std::make_shared<std::promise<void>>();
+      auto release_fut = release->get_future().share();
+      auto finished = std::make_shared<std::promise<void>>();
+      auto finished_fut = finished->get_future();
+      auto started_once = std::make_shared<std::atomic<bool>>(false);
+      auto finished_once = std::make_shared<std::atomic<bool>>(false);
+
+      bool result = false;
+      const bool ok = RunBoundedOnQueue(
+          q, "menu.set_option", std::chrono::milliseconds(60),
+          [started, release_fut, finished, started_once, finished_once]() {
+            if (!started_once->exchange(true)) started->set_value();
+            release_fut.wait_for(std::chrono::seconds(2));
+            if (!finished_once->exchange(true)) finished->set_value();
+            return true;
+          },
+          result);
+      Check(started_fut.wait_for(std::chrono::seconds(1)) == std::future_status::ready,
+            "in-flight task started");
+      Check(!ok, "in-flight RunBoundedOnQueue times out promptly after start");
+
+      release->set_value();
+      Check(finished_fut.wait_for(std::chrono::seconds(1)) == std::future_status::ready,
+            "in-flight task finishes cleanly after unblock");
+      bool followup = false;
+      const bool followup_ok = RunBoundedOnQueue(
+          q, "followup_b", std::chrono::seconds(1), []() { return true; }, followup);
+      Check(followup_ok && followup, "queue recovers after Case B unblock");
+    }
+    q.Stop();
   }
 }
 
@@ -701,6 +949,7 @@ int wmain(int argc, wchar_t** argv) {
   const std::filesystem::path scratch =
       argc > 1 ? std::filesystem::path(argv[1]) : std::filesystem::temp_directory_path() / L"suzu-server-tests";
   TestEnglishState();
+  TestInputMenuService();
   TestRefusedChordRule();
   TestReadNotifiedVersion();
   TestGlyphScan(scratch / L"glyph");

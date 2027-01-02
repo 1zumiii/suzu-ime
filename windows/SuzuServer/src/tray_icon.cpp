@@ -11,8 +11,9 @@
 #include <string>
 #include <utility>
 
+#include <suzu/win/menu/input_menu.h>
+
 #include "resource_ids.h"
-#include "suzu_core.h"
 
 namespace suzu::win::server {
 
@@ -24,16 +25,6 @@ constexpr UINT kTrayIconId = 1;
 // lparam 是 new 出来的 std::pair<std::wstring, std::wstring>（标题、正文），窗口过程负责释放
 constexpr UINT kWmShowNotification = WM_APP + 102;
 constexpr UINT kWmAsciiMode = WM_APP + 103;  // wparam 非零为英文
-
-constexpr UINT kCmdOpenSettings = 1001;
-constexpr UINT kCmdSync = 1003;
-constexpr UINT kCmdOpenUserDir = 1004;
-constexpr UINT kCmdToggleAsciiMode = 1006;
-constexpr UINT kCmdToggleTraditionalization = 1007;
-constexpr UINT kCmdToggleAsciiPunct = 1008;
-constexpr UINT kCmdToggleAi = 1009;
-constexpr UINT kCmdRestoreAi = 1010;
-constexpr UINT kCmdAiStatusLabel = 1011;
 
 struct TrayState {
   TrayCallbacks* callbacks = nullptr;
@@ -139,74 +130,28 @@ void AddTrayIcon(HWND hwnd, TrayState* st) {
   }
 }
 
-const wchar_t* AiStatusLabel(const TrayMenuState& ms) noexcept {
-  if (!ms.has_ai_status) return L"AI 重排：未就绪";
-  switch (ms.ai_state) {
-    case SUZU_AI_READY:
-      return L"AI 重排：已就绪";
-    case SUZU_AI_LOADING:
-      return L"AI 重排：加载中…";
-    case SUZU_AI_DISABLED:
-      return L"AI 重排：已关闭";
-    case SUZU_AI_BUSY:
-      return L"AI 重排：已暂停";
-    case SUZU_AI_TRIPPED:
-      return ms.trip_reason == SUZU_TRIP_STALLED ? L"AI 重排：推理无响应"
-                                                 : L"AI 重排：出错，已暂停";
-    case SUZU_AI_NO_MODEL:
-    default:
-      return L"AI 重排：未加载";
-  }
-}
-
 void ShowContextMenu(HWND hwnd, TrayState* st) {
-  HMENU menu = CreatePopupMenu();
-  if (!menu) return;
-
-  TrayMenuState ms{};
+  menu::InputMenuViewState ms{};
   if (st && st->callbacks && st->callbacks->query_menu_state) {
     ms = st->callbacks->query_menu_state();
   }
-
-  const UINT sess_flags = MF_STRING | (ms.has_session ? 0u : MF_GRAYED);
-  AppendMenuW(menu, sess_flags, kCmdToggleAsciiMode,
-              ms.ascii_mode ? L"切换为中文输入" : L"切换为英文输入");
-  AppendMenuW(menu, sess_flags, kCmdToggleTraditionalization,
-              ms.traditionalization ? L"切换为简体中文" : L"切换为繁体中文");
-  AppendMenuW(menu, sess_flags, kCmdToggleAsciiPunct,
-              ms.ascii_punct ? L"切换为中文标点" : L"切换为英文标点");
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-
-  AppendMenuW(menu, MF_STRING | MF_GRAYED, kCmdAiStatusLabel,
-              AiStatusLabel(ms));
-  if (ms.has_ai_status) {
-    if (ms.ai_state == SUZU_AI_TRIPPED) {
-      const bool stalled = ms.trip_reason == SUZU_TRIP_STALLED;
-      AppendMenuW(menu, MF_STRING | (stalled ? MF_GRAYED : 0u), kCmdRestoreAi,
-                  stalled ? L"AI 推理无响应" : L"恢复 AI 重排");
-    } else {
-      const bool disabled = ms.ai_state == SUZU_AI_DISABLED;
-      AppendMenuW(menu, MF_STRING, kCmdToggleAi,
-                  disabled ? L"开启 AI 重排" : L"关闭 AI 重排");
-    }
-  }
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-
-  AppendMenuW(menu, MF_STRING, kCmdOpenSettings, L"打开 Suzu 设置…");
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING, kCmdSync, L"同步用户词库");
-  AppendMenuW(menu, MF_STRING, kCmdOpenUserDir, L"打开用户数据目录");
-  // 不提供“退出服务”：TIP 下次按键会自动拉起服务，退不掉，反而让人以为输入法关了。
-  // 关机、注销走 on_session_end，安装与卸载由 SuzuSetup stop 结束服务。
-  SetMenuDefaultItem(menu, kCmdOpenSettings, FALSE);
+  menu::UniqueMenu menu = menu::BuildInputMenu(ms);
+  if (!menu) return;
 
   POINT pt{};
   GetCursorPos(&pt);
   SetForegroundWindow(hwnd);
-  TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd,
-                 nullptr);
+  const UINT picked = TrackPopupMenu(
+      menu.get(), TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+      pt.x, pt.y, 0, hwnd, nullptr);
   PostMessageW(hwnd, WM_NULL, 0, 0);
-  DestroyMenu(menu);
+  if (picked == 0 || !st || !st->callbacks || !st->callbacks->on_menu_command) {
+    return;
+  }
+  const protocol::InputMenuCommand cmd = menu::CommandFromMenuId(picked);
+  if (cmd != protocol::InputMenuCommand::kNone) {
+    st->callbacks->on_menu_command(cmd);
+  }
 }
 
 LRESULT CALLBACK TrayWndProc(HWND hwnd,
@@ -274,42 +219,6 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd,
       }
       return 0;
     }
-    case WM_COMMAND: {
-      if (!st || !st->callbacks) return 0;
-      switch (LOWORD(wparam)) {
-        case kCmdToggleAsciiMode:
-          if (st->callbacks->on_toggle_ascii_mode) {
-            st->callbacks->on_toggle_ascii_mode();
-          }
-          break;
-        case kCmdToggleTraditionalization:
-          if (st->callbacks->on_toggle_traditionalization) {
-            st->callbacks->on_toggle_traditionalization();
-          }
-          break;
-        case kCmdToggleAsciiPunct:
-          if (st->callbacks->on_toggle_ascii_punct) {
-            st->callbacks->on_toggle_ascii_punct();
-          }
-          break;
-        case kCmdToggleAi:
-          if (st->callbacks->on_toggle_ai) st->callbacks->on_toggle_ai();
-          break;
-        case kCmdRestoreAi:
-          if (st->callbacks->on_restore_ai) st->callbacks->on_restore_ai();
-          break;
-        case kCmdOpenSettings:
-          if (st->callbacks->on_open_settings) st->callbacks->on_open_settings();
-          break;
-        case kCmdSync:
-          if (st->callbacks->on_sync) st->callbacks->on_sync();
-          break;
-        case kCmdOpenUserDir:
-          if (st->callbacks->on_open_user_dir) st->callbacks->on_open_user_dir();
-          break;
-      }
-      return 0;
-    }
     case WM_QUERYENDSESSION:
       return TRUE;
     case WM_ENDSESSION:
@@ -343,6 +252,7 @@ TrayIcon::~TrayIcon() { Stop(); }
 
 void TrayIcon::Start(TrayCallbacks callbacks) {
   if (started_) return;
+  stop_requested_.store(false);
   callbacks_ = std::move(callbacks);
   started_ = true;
   thread_ = std::thread(&TrayIcon::ThreadProc, this);
@@ -406,6 +316,7 @@ void TrayIcon::ThreadProc() {
   }
   hwnd_.store(hwnd);
   if (stop_requested_.load()) {
+    hwnd_.store(nullptr);
     DestroyWindow(hwnd);
     UnregisterClassW(kTrayWndClass, hinst);
     return;

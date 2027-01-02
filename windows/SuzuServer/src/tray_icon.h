@@ -5,29 +5,16 @@
 #include <string>
 #include <thread>
 
-namespace suzu::win::server {
+#include <suzu/win/menu/menu_state.h>
+#include <suzu/win/protocol/messages.h>
 
-struct TrayMenuState {
-  bool has_session = false;
-  bool ascii_mode = false;
-  bool traditionalization = false;
-  bool ascii_punct = false;
-  bool has_ai_status = false;
-  int ai_state = 0;      // SuzuAiState
-  int trip_reason = 0;   // SuzuTripReason
-};
+namespace suzu::win::server {
 
 struct TrayCallbacks {
   // 托盘右键弹菜单前同步查询当前输入状态与 AI 状态（可为空；内部应有超时保护，不卡托盘线程）
-  std::function<TrayMenuState()> query_menu_state;
-  std::function<void()> on_toggle_ascii_mode;
-  std::function<void()> on_toggle_traditionalization;
-  std::function<void()> on_toggle_ascii_punct;
-  std::function<void()> on_toggle_ai;
-  std::function<void()> on_restore_ai;
+  std::function<menu::InputMenuViewState()> query_menu_state;
+  std::function<void(protocol::InputMenuCommand)> on_menu_command;
   std::function<void()> on_open_settings;
-  std::function<void()> on_sync;
-  std::function<void()> on_open_user_dir;
   // 系统关机或注销（WM_ENDSESSION）时在托盘线程上调用。返回后系统随时可能结束进程，
   // 回调里要先做最要紧的事（标记计划退出），再等服务收尾。
   std::function<void()> on_session_end;
@@ -36,7 +23,7 @@ struct TrayCallbacks {
 };
 
 // Lightweight Win32 notification-area (system tray) icon running on its own
-// message thread so users can open SuzuSettings, sync, or exit cleanly.
+// message thread so users can open SuzuSettings, sync, or toggle options.
 class TrayIcon {
  public:
   TrayIcon() = default;
