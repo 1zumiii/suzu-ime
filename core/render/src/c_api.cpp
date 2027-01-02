@@ -865,6 +865,21 @@ int suzu_render_pixel_has_color(const uint8_t* cells, int32_t width, int32_t hei
   }
 }
 
+int32_t suzu_render_pixel_mark(int32_t kind, float side, float line, float cell, const uint8_t ink[3], uint8_t* out, size_t out_capacity) {
+  if (ink == nullptr || out == nullptr || kind < 0 || kind > 2 || !(side > 0.0f) || !(line > 0.0f) || !(cell >= 1.0f)) return 0;
+  try {
+    namespace pixel = suzu::render::pixel_text;
+    constexpr suzu::render::MarkerKind kinds[] = {suzu::render::MarkerKind::kNested, suzu::render::MarkerKind::kPetals, suzu::render::MarkerKind::kCombo};
+    const float fine = pixel::MarkCell(side, cell);
+    const pixel::Block mark = pixel::Enlarge(pixel::Mark(kinds[kind], side / fine, line / fine, {ink[0], ink[1], ink[2]}), fine);
+    if (mark.pixels.empty() || mark.pixels.size() > out_capacity) return 0;
+    std::copy(mark.pixels.begin(), mark.pixels.end(), out);
+    return mark.width;
+  } catch (...) {
+    return 0;
+  }
+}
+
 int suzu_render_pixel_text(const uint8_t* cells, int32_t width, int32_t height, const uint8_t* fine, int32_t fine_scale,
                            const uint8_t ink[3], int local, float cell, uint8_t* out, size_t out_capacity) {
   if (cells == nullptr || ink == nullptr || out == nullptr || width <= 0 || height <= 0 || !(cell > 0.0f)) return 0;

@@ -141,6 +141,8 @@ void Refine(Block& b, const Block& fine, int n, const Ink& ink) {
   }
 }
 
+float MarkCell(float side, float cell) { return std::min(cell, std::max(1.0f, std::round(side / 11.0f))); }
+
 Block Mark(MarkerKind kind, float side, float line, const Ink& ink) {
   const int r = std::clamp(static_cast<int>(std::lround((side - 1.0f) * 0.5f)), 2, 64), n = r * 2 + 1;
   const int thick = std::clamp(static_cast<int>(std::lround(line)), 1, std::max(1, r - 2));

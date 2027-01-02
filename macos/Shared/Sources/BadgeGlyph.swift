@@ -7,7 +7,7 @@ enum BadgeGlyph {
     /// 注释里相邻的 ❖ 与 ◇（中间可有空格，◇ 后可跟表示“暗标记”的 U+FE0E），或单独的一个。◈ 与 ◇ 同样处理
     private static let pattern = try! NSRegularExpression(pattern: "❖\\s*[◇◈]\u{FE0E}?|[◇◈]\u{FE0E}?|❖")
 
-    enum Mark { case nested, petals, combo }
+    enum Mark: Int32 { case nested, petals, combo }     // 次序同 suzu_render_pixel_mark
 
     /// 把注释转成带组合标记的富文本，并按外观设置移动标记：offset.x 加大标记前的间距，offset.y 为正时上移
     /// base 是标记按哪个字号画，不写就跟着注释；scale 再放大或缩小它，标记的中心高度保持不变；
@@ -163,8 +163,9 @@ enum BadgeGlyph {
     /// 与字体里的 ◇ 同大小、同位置的标记
     static func attachment(_ mark: Mark, font: NSFont, color: NSColor, stroke: CGFloat) -> NSAttributedString {
         let box = diamondBox(font: font)
-        let att = NSTextAttachment()
-        att.image = image(mark, size: box.size, color: color, thin: max(1, font.pointSize * 0.055), stroke: stroke)
+        let att = BadgeAttachment(), thin = max(1, font.pointSize * 0.055)
+        (att.mark, att.line) = (mark, min(thin * stroke, min(box.width, box.height) * 0.3))
+        att.image = image(mark, size: box.size, color: color, thin: thin, stroke: stroke)
         att.bounds = box
         let s = NSMutableAttributedString(attachment: att)
         s.addAttributes([.font: font, .foregroundColor: color], range: NSRange(location: 0, length: s.length))
@@ -231,4 +232,10 @@ enum BadgeGlyph {
         p.close()
         return p
     }
+}
+
+/// 画好的标记，另外记着是哪一种、线多粗（pt），像素主题要照着它重画
+final class BadgeAttachment: NSTextAttachment {
+    var mark = BadgeGlyph.Mark.nested
+    var line: CGFloat = 1
 }

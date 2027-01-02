@@ -29,6 +29,7 @@ extension CandidateLayout {
         // 差一点就是整数个像素的取整，边缘全是硬的
         if cell.rounded() >= 1, abs(cell.rounded() / cell - 1) < 0.06 { cell = cell.rounded() }
         guard cell >= 1 else { return nil }
+        if let mark = self.mark(string, cell: cell) { return mark }
 
         let box = string.boundingRect(with: .zero, options: []), pad = 3
         let left = pad + Int((max(0, -box.minX) / unit).rounded(.up)), below = pad + Int((max(0, -box.minY) / unit).rounded(.up))
@@ -53,6 +54,26 @@ extension CandidateLayout {
         // 图从上往下排，放大后不满一个像素的零头留在下面
         let top = CGFloat(up - below) * cell
         return (image, CGRect(x: (-CGFloat(left) * cell).rounded(), y: top.rounded() - CGFloat(big.height), width: CGFloat(big.width), height: CGFloat(big.height)))
+    }
+
+    /// 整段就是一个 AI 标记时，直接按格子画。缩小画好的菱形，线和缝会粘在一起
+    private func mark(_ s: NSAttributedString, cell: CGFloat) -> (image: CGImage, box: CGRect)? {
+        guard s.length == 1, let att = s.attribute(.attachment, at: 0, effectiveRange: nil) as? BadgeAttachment,
+              let color = (s.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?.usingColorSpace(.sRGB) else { return nil }
+        let side = min(att.bounds.width, att.bounds.height) * scale, most = Int((side + cell * 2).rounded(.up)), alpha = color.alphaComponent
+        let ink = [color.blueComponent, color.greenComponent, color.redComponent].map { UInt8(($0 * 255).rounded()) }
+        var cells = [UInt8](repeating: 0, count: most * most * 4)
+        let n = Int(suzu_render_pixel_mark(att.mark.rawValue, Float(side), Float(att.line * scale), Float(cell), ink, &cells, cells.count))
+        guard n > 0, let b = PixelBuffer(width: n, height: n) else { return nil }
+        for y in 0..<n {
+            for x in 0..<n {
+                for i in 0..<4 { b.data[y * b.context.bytesPerRow + x * 4 + i] = UInt8((CGFloat(cells[(y * n + x) * 4 + i]) * alpha).rounded()) }
+            }
+        }
+        guard let image = b.context.makeImage() else { return nil }
+        let lift = s.attribute(.baselineOffset, at: 0, effectiveRange: nil) as? CGFloat ?? 0
+        let middle = CGPoint(x: att.bounds.midX * scale, y: (att.bounds.midY + lift) * scale)
+        return (image, CGRect(x: (middle.x - CGFloat(n) / 2).rounded(), y: (middle.y - CGFloat(n) / 2).rounded(), width: CGFloat(n), height: CGFloat(n)))
     }
 
     /// 换成格数那么大的字号来写，字形就只由格数决定

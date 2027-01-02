@@ -40,6 +40,8 @@ void Refine(Block& b, const Block& fine, int n, const Ink& ink);
 
 // AI 标记直接按格子画，上下左右都对称。把画好的菱形缩成格子，线和缝会粘在一起。
 // side 和 line 是边长和线宽，单位是格；边长取成单数，正中才有一格
+// 标记小，跟文字用一样大的格子画不出里外两层。按 11 格左右分，每格取整数个像素，不比文字的格子 cell 粗
+float MarkCell(float side, float cell);
 Block Mark(MarkerKind kind, float side, float line, const Ink& ink);
 
 // 逐格放大。格子边界落在像素中间时，那个像素按两边各占多少混色，每一笔仍一样粗

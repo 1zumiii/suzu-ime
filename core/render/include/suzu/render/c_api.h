@@ -295,6 +295,10 @@ int suzu_render_pixel_text(const uint8_t* cells, int32_t width, int32_t height,
                            const uint8_t* fine, int32_t fine_scale,
                            const uint8_t ink[3], int local, float cell,
                            uint8_t* out, size_t out_capacity);
+// 像素主题里的 AI 标记，直接按格子画。kind：0 空心菱形套实心小菱形，1 四瓣，2 空心菱形套四瓣。
+// side 和 line 是边长和线宽，像素；cell 是候选文字一格多大，标记的格子不会更粗。
+// 输出是正方形，返回边长（像素）；out 放不下或参数不对时返回 0。边长不超过 side + 2 * cell
+int32_t suzu_render_pixel_mark(int32_t kind, float side, float line, float cell, const uint8_t ink[3], uint8_t* out, size_t out_capacity);
 
 // ---- 场景主题 ----
 //

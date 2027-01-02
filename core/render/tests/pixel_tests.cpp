@@ -129,6 +129,12 @@ void TestMark() {
   std::string both = nested;   // 两个模型都参与的：里面四瓣，正中空着
   both[4 * 10 + 4] = '.';
   CHECK(draw(MarkerKind::kCombo, 9.3f, 0.9f) == both);
+  // C 接口：22 像素分成 11 格，每格 2 像素；放不下就不写
+  const uint8_t ink[3] = {1, 2, 3};
+  std::vector<uint8_t> out(30 * 30 * 4);
+  CHECK(suzu_render_pixel_mark(0, 22.0f, 2.0f, 6.0f, ink, out.data(), out.size()) == 22);
+  CHECK(out[10 * 4 + 3] == 255 && out[10 * 4] == 1 && out[3] == 0);
+  CHECK(suzu_render_pixel_mark(0, 22.0f, 2.0f, 6.0f, ink, out.data(), 100) == 0 && suzu_render_pixel_mark(3, 22.0f, 2.0f, 6.0f, ink, out.data(), out.size()) == 0);
   for (float side : {1.0f, 5.0f, 7.0f, 12.0f, 20.0f}) {
     for (float line : {0.2f, 1.0f, 3.0f, 9.0f}) {
       for (MarkerKind kind : {MarkerKind::kNested, MarkerKind::kPetals, MarkerKind::kCombo}) CHECK(draw(kind, side, line).find("#.") != std::string::npos);

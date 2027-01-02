@@ -127,8 +127,7 @@ bool CandidateRenderer::MakeBlocks(const suzu::render::DrawCommand& cmd, suzu::r
   const pixel::Ink ink{color.b, color.g, color.r};
   if (drawn_marker) {
     const float side = std::min(cmd.rect.Width(), cmd.rect.Height());
-    // 标记小，跟文字用一样大的格子画不出里外两层。按 11 格左右分，每格取整数个像素，不比文字的粗
-    const float fine = std::min(cell, std::max(1.0f, std::round(side / 11.0f)));
+    const float fine = pixel::MarkCell(side, cell);
     const pixel::Block mark = pixel::Mark(cmd.marker_kind, side / fine, MarkerStroke(side) / fine, ink);
     out.x = out.y = static_cast<int>(std::lround((side - static_cast<float>(mark.width) * fine) * 0.5f));
     out.image = pixel::Enlarge(mark, fine);
