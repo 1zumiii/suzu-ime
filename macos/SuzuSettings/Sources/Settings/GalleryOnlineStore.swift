@@ -47,12 +47,14 @@ struct GalleryCatalog: Decodable, Sendable {
         let previews: Previews
         /// 有动图或背景滚动（由画廊脚本按包内图片判断）
         let animated: Bool
+        /// 场景用到了光线追踪。旧索引没有这一项
+        let traced: Bool
         /// 包内外观设置（不含图片），用来不下载就画出卡片预览；解不开时用默认外观
         let appearance: AppearanceSettings?
 
         enum CodingKeys: String, CodingKey {
             case id, name, author, version, minAppVersion, tags, description, package, packageDigest, contentDigest, signature
-            case previews, appearance, animated, publishedAt
+            case previews, appearance, animated, traced, publishedAt
         }
 
         init(from decoder: Decoder) throws {
@@ -72,6 +74,7 @@ struct GalleryCatalog: Decodable, Sendable {
             previews = try c.decodeIfPresent(Previews.self, forKey: .previews) ?? Previews(background: nil, widget: nil, frameTop: nil)
             appearance = (try? c.decodeIfPresent(AppearanceSettings.self, forKey: .appearance))?.clamped()
             animated = try c.decodeIfPresent(Bool.self, forKey: .animated) ?? false
+            traced = try c.decodeIfPresent(Bool.self, forKey: .traced) ?? false
         }
 
         /// 上架那天的零点（UTC），没写或写错时是最早的时间

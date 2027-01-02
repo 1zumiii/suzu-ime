@@ -126,6 +126,14 @@ struct SceneDocument: Sendable {
     /// 用到了旧版不认识的内容时，能完整显示它的最低版本；没有时为空
     var minAppVersion: String { view["needs"]?.string ?? "" }
 
+    /// 用到了光线追踪：透光的模型，或者灯的追踪阴影
+    var traced: Bool { view["traced"]?.bool ?? false }
+    static func traced(_ id: String, in userDataDir: URL) -> Bool {
+        guard !id.isEmpty, let file = SceneFiles.find(id + ".json", in: SceneFiles.directories(userDataDir)),
+              let raw = SceneFiles.read(file, limit: SceneFiles.maxThemeBytes) else { return false }
+        return SceneDocument(id: id, text: String(decoding: raw, as: UTF8.self))?.traced ?? false
+    }
+
     /// 不与已有的重复的名称，重名时加序号
     static func uniqueName(_ name: String, taken: [String]) -> String {
         var free = name, n = 2

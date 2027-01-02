@@ -312,7 +312,7 @@ public sealed partial class GalleryPage : Page
         {
             previewHost.Children.Add(MakeBadge("", "当前使用", Tint(AccentBrush, 0xEB), WhiteBrush, HorizontalAlignment.Left));
         }
-        if (isScene) previewHost.Children.Add(MakeSceneBadge());
+        if (isScene && prepared) previewHost.Children.Add(MakeSceneBadge(media.Traced));
         else if (prepared && media.Animated) previewHost.Children.Add(MakeMotionBadge());
 
         var favBtn = new Button
@@ -472,7 +472,7 @@ public sealed partial class GalleryPage : Page
         Border skeleton = MakeSkeleton();
         previewHost.Children.Add(skeleton);
         LoadOnlinePreview(vm, theme, preview, skeleton);
-        if (isScene) previewHost.Children.Add(MakeSceneBadge());
+        if (isScene) previewHost.Children.Add(MakeSceneBadge(theme.Traced));
         else if (theme.Animated) previewHost.Children.Add(MakeMotionBadge());
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };

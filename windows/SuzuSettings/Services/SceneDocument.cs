@@ -139,6 +139,9 @@ public sealed partial class SceneDocument
     /// <summary>用到了旧版不认识的内容时，能完整显示它的最低版本；没有时为空。</summary>
     public string MinAppVersion => _view["needs"]!.GetValue<string>();
 
+    /// <summary>用到了光线追踪：透光的模型，或者灯的追踪阴影。</summary>
+    public bool Traced => _view["traced"]?.GetValue<bool>() == true;
+
     /// <summary>不与已有的重复的名称，重名时加序号。</summary>
     public static string UniqueName(string name, IReadOnlyCollection<string> taken)
     {

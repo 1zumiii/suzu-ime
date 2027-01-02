@@ -157,7 +157,7 @@ struct OnlineThemeCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 9))
                 .overlay(alignment: .topTrailing) {
                     if theme.usesScene {
-                        GalleryKindBadge(kind: .scene).padding(8)
+                        GalleryKindBadge(kind: theme.traced ? .traced : .scene).padding(8)
                     } else if theme.animated && !loading {
                         GalleryKindBadge(kind: .motion).padding(8)
                     }
@@ -249,26 +249,38 @@ struct OnlineThemeCard: View {
     }
 }
 
-/// 卡片预览右上角的标记：“动态”是外观里有动图或背景滚动，“实时渲染”是场景主题。两者都有时只标实时渲染，与 Windows 相同。
+/// 卡片预览右上角的标记：“动态”是外观里有动图或背景滚动，“实时渲染”是场景主题，“光线追踪”是用到光线追踪的场景主题。
+/// 只标最高的一种，与 Windows 相同。
 /// 样式与卡片上的来源小标签一致，压在预览上用半透明底
 struct GalleryKindBadge: View {
-    enum Kind { case motion, scene }
+    enum Kind {
+        case motion, scene, traced
+        var symbol: String { switch self { case .motion: "sparkles"; case .scene: "bolt.fill"; case .traced: "rays" } }
+        var title: LocalizedStringKey { switch self { case .motion: "动态"; case .scene: "实时渲染"; case .traced: "光线追踪" } }
+        var help: LocalizedStringKey {
+            switch self {
+            case .motion: "包含动图或滚动背景"
+            case .scene: "光影和动画由渲染引擎实时绘制"
+            case .traced: "折射和阴影由光线追踪实时计算"
+            }
+        }
+    }
     let kind: Kind
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let isDark = colorScheme == .dark
         HStack(spacing: 3) {
-            Image(systemName: kind == .scene ? "bolt.fill" : "sparkles")
+            Image(systemName: kind.symbol)
                 .font(.system(size: 9.5, weight: .semibold))
-            Text(kind == .scene ? "实时渲染" : "动态")
+            Text(kind.title)
                 .font(.pageCaption)
         }
         .foregroundStyle(isDark ? Color.white.opacity(0.78) : Color.primary.opacity(0.82))
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .background(Capsule().fill(Color.white.opacity(isDark ? 0.10 : 0.82)))
-        .help(kind == .scene ? "光影和动画由渲染引擎实时绘制" : "包含动图或滚动背景")
+        .help(kind.help)
         .accessibilityElement(children: .combine)
     }
 }

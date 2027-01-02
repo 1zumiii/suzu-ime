@@ -164,8 +164,10 @@ public sealed partial class GalleryPage
     /// <summary>“动态”：外观里有动图或滚动背景。浅色白底深字，深色半透明黑底白字。</summary>
     private Border MakeMotionBadge() => MakeKindBadge("\uE768", "动态", "包含动图或滚动背景");
 
-    /// <summary>“实时渲染”：底板、光影和动画由渲染引擎现画。</summary>
-    private Border MakeSceneBadge() => MakeKindBadge("\uE945", "实时渲染", "光影和动画由渲染引擎实时绘制");
+    /// <summary>“实时渲染”：底板、光影和动画由渲染引擎现画。用到光线追踪的改标“光线追踪”。</summary>
+    private Border MakeSceneBadge(bool traced) => traced
+        ? MakeKindBadge("\uE706", "光线追踪", "折射和阴影由光线追踪实时计算")
+        : MakeKindBadge("\uE945", "实时渲染", "光影和动画由渲染引擎实时绘制");
 
     private Border MakeKindBadge(string glyph, string text, string tip)
     {

@@ -45,6 +45,19 @@ public static class SceneThemes
             : Dirs(userDir).Where(d => d.Length > 0).Select(d => Path.Combine(d, id + ".json"))
                 .FirstOrDefault(f => File.Exists(f) && new FileInfo(f).Length <= MaxBytes);
 
+    /// <summary>这个场景用到了光线追踪。文件不在或读不了时为 false。</summary>
+    public static bool IsTraced(string? userDir, string id)
+    {
+        try
+        {
+            return Find(userDir, id) is { } file && SceneDocument.Parse(id, File.ReadAllText(file))?.Traced == true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>主题引用的模型在哪里；没有时返回 null。</summary>
     public static string? FindAsset(string? userDir, string name) =>
         name.Length == 0 || !AppearanceSchema.IsValidFileName(name) ? null

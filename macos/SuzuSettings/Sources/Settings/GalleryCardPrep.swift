@@ -258,6 +258,7 @@ extension ThemeLibraryStore {
             }
             if complete {
                 media.animated = rec.animated
+                media.traced = SceneDocument.traced(s.sceneTheme, in: item.folderURL)
                 return media
             }
             media = GalleryPreviewMedia(frame: frame)
@@ -275,6 +276,7 @@ extension ThemeLibraryStore {
             }
         }
         media.animated = ThemeMotion.isAnimated(s, in: item.folderURL)
+        media.traced = SceneDocument.traced(s.sceneTheme, in: item.folderURL)
         if let data = try? JSONEncoder().encode(ThumbRecord(sources: stamps, animated: media.animated)) {
             try? data.write(to: recordURL, options: .atomic)
         }

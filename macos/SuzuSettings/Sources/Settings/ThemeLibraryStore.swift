@@ -129,6 +129,8 @@ struct GalleryPreviewMedia {
     var scene: CGImage?
     /// 有动图或背景滚动：卡片右上角标“动态”
     var animated = false
+    /// 场景用到了光线追踪：卡片右上角标“光线追踪”
+    var traced = false
 }
 
 @MainActor

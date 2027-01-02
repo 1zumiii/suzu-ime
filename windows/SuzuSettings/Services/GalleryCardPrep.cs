@@ -7,11 +7,11 @@ using Windows.Storage.Streams;
 namespace SuzuSettings.Services;
 
 /// <summary>
-/// 画廊卡片要显示的图：.thumbs\ 里的小图路径（没有这张图时为空串）和“动态”标记。
+/// 画廊卡片要显示的图：.thumbs\ 里的小图路径（没有这张图时为空串）和“动态”“光线追踪”标记。
 /// </summary>
-public sealed record GalleryPreviewMedia(string Background, string Widget, string FrameTop, bool Animated)
+public sealed record GalleryPreviewMedia(string Background, string Widget, string FrameTop, bool Animated, bool Traced)
 {
-    public static readonly GalleryPreviewMedia Empty = new("", "", "", false);
+    public static readonly GalleryPreviewMedia Empty = new("", "", "", false, false);
 }
 
 // 画廊卡片数据：在后台准备，界面线程只读缓存（照 Mac GalleryCardPrep.swift）。
@@ -158,11 +158,12 @@ public sealed partial class ThemeLibrary
         string dir = Path.Combine(item.Folder, ThumbsDirName);
         string recordPath = Path.Combine(dir, ThumbsRecordName);
         string RolePath(string role) => Path.Combine(dir, role + ".png");
+        bool traced = SceneThemes.IsTraced(item.Folder, item.Settings.Extras.Text("scene_theme"));
         GalleryPreviewMedia Media(bool animated) => new(
             sources.ContainsKey("background") ? RolePath("background") : "",
             sources.ContainsKey("widget") ? RolePath("widget") : "",
             sources.ContainsKey("frameTop") ? RolePath("frameTop") : "",
-            animated);
+            animated, traced);
 
         try
         {
@@ -205,7 +206,7 @@ public sealed partial class ThemeLibrary
             made.ContainsKey("background") ? RolePath("background") : "",
             made.ContainsKey("widget") ? RolePath("widget") : "",
             made.ContainsKey("frameTop") ? RolePath("frameTop") : "",
-            animated);
+            animated, traced);
     }
 
     private static string Stamp(string path)
