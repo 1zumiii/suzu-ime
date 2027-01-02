@@ -365,7 +365,14 @@ public sealed class PreviewCanvas : UserControl
     private bool _withComment;
     private bool EditsComment => ViewModel?.SelectedElement == CanvasElement.Comment;
 
-    private uint WantedDpi => (uint)Math.Max(96, Math.Round(96.0 * (XamlRoot?.RasterizationScale ?? 1.0) * _view.RenderScale));
+    private uint WantedDpi
+    {
+        get
+        {
+            double raster = XamlRoot?.RasterizationScale ?? 1.0;
+            return (uint)Math.Max(96, Math.Round(96.0 * raster * _view.RenderScaleFor(raster)));
+        }
+    }
 
     private void Render()
     {

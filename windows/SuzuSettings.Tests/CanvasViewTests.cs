@@ -14,7 +14,7 @@ public class CanvasViewTests
     /// <summary>候选框左边缘在画布上的位置和它显示出来的宽度。</summary>
     private static (double X, double W) Shown(CanvasView v, double w, double h)
     {
-        double scale = 1.25 * v.RenderScale;
+        double scale = 1.25 * v.RenderScaleFor(1.25);
         var (left, _, unit) = Place(v, w, h, scale);
         return (left + Panel(scale).X * unit, Panel(scale).W * unit);
     }
@@ -30,10 +30,23 @@ public class CanvasViewTests
             v.SetZoom(z);
             Assert.Equal(500 * z, Shown(v, 420, 300).W, 3);
             Assert.Equal(z, v.Zoom);
-            Assert.InRange(v.RenderScale, 1, 2);
+            Assert.InRange(1.25 * v.RenderScaleFor(1.25), 1.25, 4);
         }
         v.Fit();
         Assert.Equal(420 * 0.84, Shown(v, 420, 300).W, 3);
+    }
+
+    [Theory]
+    [InlineData(1.0, 4.0)]
+    [InlineData(1.25, 3.2)]
+    [InlineData(1.5, 4.0 / 1.5)]
+    [InlineData(2.0, 2.0)]
+    public void High_zoom_stays_sharp_up_to_4x_physical_pixels(double raster, double expectedScale)
+    {
+        var v = new CanvasView();
+        v.SetZoom(4);
+        Assert.Equal(expectedScale, v.RenderScaleFor(raster), 6);
+        Assert.Equal(4.0, raster * v.RenderScaleFor(raster), 6);
     }
 
     [Theory]

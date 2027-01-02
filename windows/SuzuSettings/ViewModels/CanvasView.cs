@@ -13,7 +13,8 @@ public sealed class CanvasView
     private const double FitWhole = 0.92;  // 连同两边伸出去的装置，最多占这么多
     private const double FitGap = 72;      // 上下各留这么高，避开画布上的工具栏和按钮
     private const double FitEdge = 24;     // 上下伸出去的装置离画布边缘至少这么远
-    private const double Sharp = 2;        // 最多按两倍出图，适合窗口也不放得更大
+    private const double FitMax = 2;       // 适合窗口最多放大两倍
+    private const double SharpPixels = 4;  // 物理总倍率最多四倍（与 Mac Retina 2×2 一致）
 
     public bool IsFit { get; private set; } = true;
     public double Zoom { get; private set; } = 1;
@@ -26,14 +27,17 @@ public sealed class CanvasView
     public double OffsetY { get; private set; }
 
     /// <summary>
-    /// 引擎按几倍出图：跟着缩放走，文字才清楚；最多两倍，再大就拉伸，免得动画跟不上。
+    /// 引擎按几倍出图：跟着缩放走，文字才清楚；物理总倍率最多四倍，再大就拉伸，免得动画跟不上。
     /// 按 0.25 一档，连续缩放时不必每一下都换尺寸。
     /// </summary>
-    public double RenderScale => IsFit ? _fitScale : Step(Zoom);
+    public double RenderScale => RenderScaleFor(1);
+
+    public double RenderScaleFor(double raster) =>
+        IsFit ? _fitScale : Step(Zoom, Math.Clamp(SharpPixels / Math.Max(raster, 0.5), 1, Max));
 
     private double _fitScale = 1;
 
-    private static double Step(double zoom) => Math.Clamp(Math.Ceiling(zoom * 4 - 1e-6) / 4, 1, Sharp);
+    private static double Step(double zoom, double cap = FitMax) => Math.Clamp(Math.Ceiling(zoom * 4 - 1e-6) / 4, 1, cap);
 
     public void Fit() => IsFit = true;
 
@@ -72,7 +76,7 @@ public sealed class CanvasView
             CanvasReach r = panel.Reach;
             double across = Math.Min(width * FitWidth / panel.W, width * FitWhole / (r.Left + panel.W + r.Right));
             double down = Math.Min(Math.Max(40, height - FitGap * 2) / panel.H, Math.Max(40, height - FitEdge * 2) / (r.Top + panel.H + r.Bottom));
-            Zoom = Math.Min(Sharp, Math.Min(across, down) * panel.Scale);
+            Zoom = Math.Min(FitMax, Math.Min(across, down) * panel.Scale);
             OffsetX = (r.Left - r.Right) / 2 * Zoom / panel.Scale;
             OffsetY = (r.Top - r.Bottom) / 2 * Zoom / panel.Scale;
             // 换出图倍数后候选框的像素数会取整，倍数随之微动；在档位边上不来回换
