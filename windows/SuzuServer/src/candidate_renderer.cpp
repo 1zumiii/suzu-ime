@@ -693,6 +693,10 @@ void CandidateRenderer::RefreshDarkMode() noexcept {
           (appearance_.theme == ThemeMode::kSystem && IsSystemDarkMode());
 }
 
+float CandidateRenderer::MarkerStroke(float side) const noexcept {
+  return std::min(std::max(1.0f * scale_, side / kMarkerSide * 0.075f) * appearance_.badge_stroke, side * 0.3f);
+}
+
 void CandidateRenderer::DrawMarker(ID2D1RenderTarget* rt, const suzu::render::DrawCommand& cmd,
                                    float ox, float oy,
                                    ID2D1SolidColorBrush* brush) {
@@ -701,7 +705,7 @@ void CandidateRenderer::DrawMarker(ID2D1RenderTarget* rt, const suzu::render::Dr
   if (side <= 0.0f) return;
   const float em = side / kMarkerSide;
   const float thin = std::max(1.0f * scale_, em * 0.075f);   // 默认的线宽
-  const float stroke = std::min(thin * appearance_.badge_stroke, side * 0.3f);
+  const float stroke = MarkerStroke(side);
   const float cx = (cmd.rect.left + ox) + side * 0.5f;
   const float cy = (cmd.rect.top + oy) + side * 0.5f;
   const float outer = side * 0.5f - stroke * 0.71f;   // 尖角沿对角线伸出 √2/2 倍线宽，留够才不会被裁平

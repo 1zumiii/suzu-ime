@@ -141,6 +141,26 @@ void Refine(Block& b, const Block& fine, int n, const Ink& ink) {
   }
 }
 
+Block Mark(MarkerKind kind, float side, float line, const Ink& ink) {
+  const int r = std::clamp(static_cast<int>(std::lround((side - 1.0f) * 0.5f)), 2, 64), n = r * 2 + 1;
+  const int thick = std::clamp(static_cast<int>(std::lround(line)), 1, std::max(1, r - 2));
+  // 外框里空两圈，格子少时正中只剩一点，不然正常大小看着像网格。四瓣至少各占一格
+  const int inside = std::max(kind == MarkerKind::kCombo ? 1 : 0, std::min(r * 45 / 100, r - thick - 2));
+  Block b{n, n, std::vector<uint8_t>(static_cast<size_t>(n) * n * 4)};
+  for (int y = -r; y <= r; ++y) {
+    for (int x = -r; x <= r; ++x) {
+      const int away = std::abs(x) + std::abs(y);
+      const bool cut = std::abs(x) == std::abs(y);  // 四瓣之间的缝
+      const bool ring = away <= r && away > r - thick;
+      if (!(kind == MarkerKind::kPetals ? away <= r && !cut : ring || (away <= inside && !(kind == MarkerKind::kCombo && cut)))) continue;
+      uint8_t* p = &b.pixels[(static_cast<size_t>(y + r) * n + (x + r)) * 4];
+      std::copy(ink.begin(), ink.end(), p);
+      p[3] = 255;
+    }
+  }
+  return b;
+}
+
 Block Enlarge(const Block& from, float cell) {
   Block to;
   if (from.width <= 0 || from.height <= 0 || !(cell > 0.0f)) return to;

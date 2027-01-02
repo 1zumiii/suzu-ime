@@ -108,7 +108,7 @@ bool CandidateRenderer::MakeBlocks(const suzu::render::DrawCommand& cmd, suzu::r
   const bool drawn_marker = cmd.kind == suzu::render::DrawOpKind::kDrawMarker && cmd.marker_kind != suzu::render::MarkerKind::kCustom;
   const TextRole role = cmd.kind == suzu::render::DrawOpKind::kDrawMarker ? TextRole::kComment : cmd.text_role;
   const bool arrow = !drawn_marker && role == TextRole::kPager;
-  // 箭头只有几笔、标记是图形，与候选文字用一样大的格子
+  // 箭头只有几笔，与候选文字用一样大的格子；标记的格子也不比候选文字的粗
   TextRole body = role;
   float body_px = cmd.font_size_px;
   if (arrow || drawn_marker) {
@@ -124,45 +124,50 @@ bool CandidateRenderer::MakeBlocks(const suzu::render::DrawCommand& cmd, suzu::r
   const float cell = pixel::CellSize(unit);
   if (cell <= 0.0f) return false;
 
+  const pixel::Ink ink{color.b, color.g, color.r};
+  if (drawn_marker) {
+    const float side = std::min(cmd.rect.Width(), cmd.rect.Height());
+    // 标记小，跟文字用一样大的格子画不出里外两层。按 11 格左右分，每格取整数个像素，不比文字的粗
+    const float fine = std::min(cell, std::max(1.0f, std::round(side / 11.0f)));
+    const pixel::Block mark = pixel::Mark(cmd.marker_kind, side / fine, MarkerStroke(side) / fine, ink);
+    out.x = out.y = static_cast<int>(std::lround((side - static_cast<float>(mark.width) * fine) * 0.5f));
+    out.image = pixel::Enlarge(mark, fine);
+    return true;
+  }
+
   IDWriteTextLayout* layout = nullptr;
   float ox = kPad, oy = kPad;  // 排版的左上角在小画布里的位置
   int w = 0, h = 0;
-  if (drawn_marker) {
-    w = kPad * 2 + static_cast<int>(std::ceil(cmd.rect.Width() / unit));
-    h = kPad * 2 + static_cast<int>(std::ceil(cmd.rect.Height() / unit));
-    out.x = out.y = -static_cast<int>(std::lround(kPad * cell));
-  } else {
-    const CachedLayout* big = FindOrCreateLayout(render_session_.CurrentList().TextOf(cmd), role, cmd.font_size_px, cmd.font_weight);
-    DWRITE_LINE_METRICS line{};
-    UINT32 lines = 0;
-    if (big == nullptr || big->layout == nullptr || FAILED(big->layout->GetLineMetrics(&line, 1, &lines)) || lines == 0) return false;
-    std::wstring wide;
-    transport::Utf8ToWide(std::string(render_session_.CurrentList().TextOf(cmd)), wide);
-    suzu::render::TextMetrics m{};
-    layout = BuildDWriteLayout(wide, role, cmd.font_size_px / unit, cmd.font_weight, m, unit);
-    if (layout == nullptr) return false;
-    if (!arrow) AlignToCells(layout, static_cast<UINT32>(wide.size()), appearance_.role_letter_spacing[static_cast<size_t>(role)] * scale_ / unit);
-    DWRITE_TEXT_METRICS tm{};
-    DWRITE_OVERHANG_METRICS ink{};
-    if (FAILED(layout->GetMetrics(&tm)) || FAILED(layout->GetOverhangMetrics(&ink))) {
-      layout->Release();
-      return false;
-    }
-    const float left = -ink.left, right = layout->GetMaxWidth() + ink.right;
-    const float top = -ink.top, bottom = layout->GetMaxHeight() + ink.bottom;
-    const int base = kPad + static_cast<int>(std::ceil(std::max(0.0f, m.baseline - top)));  // 基线落在第几行
-    ox = static_cast<float>(kPad) + std::ceil(std::max(0.0f, -left));
-    w = static_cast<int>(ox) + kPad + static_cast<int>(std::ceil(std::max({0.0f, right, tm.width})));
-    h = base + kPad + static_cast<int>(std::ceil(std::max(0.0f, bottom - m.baseline)));
-    oy = static_cast<float>(base) - m.baseline;
-    // 小图的基线对着原来的基线
-    out.x = -static_cast<int>(std::lround(ox * cell));
-    out.y = static_cast<int>(std::lround(line.baseline) - std::lround(static_cast<float>(base) * cell));
-    if (arrow) {  // 尖和上下正中都落在格子上，左右两个才对称
-      const float tip = wide == L"\u2039" ? left : right, mid = m.baseline - (top + bottom) * 0.5f;
-      ox += std::round(tip) - tip;
-      oy -= std::floor(mid) + 0.5f - mid;
-    }
+  const CachedLayout* big = FindOrCreateLayout(render_session_.CurrentList().TextOf(cmd), role, cmd.font_size_px, cmd.font_weight);
+  DWRITE_LINE_METRICS line{};
+  UINT32 lines = 0;
+  if (big == nullptr || big->layout == nullptr || FAILED(big->layout->GetLineMetrics(&line, 1, &lines)) || lines == 0) return false;
+  std::wstring wide;
+  transport::Utf8ToWide(std::string(render_session_.CurrentList().TextOf(cmd)), wide);
+  suzu::render::TextMetrics m{};
+  layout = BuildDWriteLayout(wide, role, cmd.font_size_px / unit, cmd.font_weight, m, unit);
+  if (layout == nullptr) return false;
+  if (!arrow) AlignToCells(layout, static_cast<UINT32>(wide.size()), appearance_.role_letter_spacing[static_cast<size_t>(role)] * scale_ / unit);
+  DWRITE_TEXT_METRICS tm{};
+  DWRITE_OVERHANG_METRICS over{};
+  if (FAILED(layout->GetMetrics(&tm)) || FAILED(layout->GetOverhangMetrics(&over))) {
+    layout->Release();
+    return false;
+  }
+  const float left = -over.left, right = layout->GetMaxWidth() + over.right;
+  const float top = -over.top, bottom = layout->GetMaxHeight() + over.bottom;
+  const int base = kPad + static_cast<int>(std::ceil(std::max(0.0f, m.baseline - top)));  // 基线落在第几行
+  ox = static_cast<float>(kPad) + std::ceil(std::max(0.0f, -left));
+  w = static_cast<int>(ox) + kPad + static_cast<int>(std::ceil(std::max({0.0f, right, tm.width})));
+  h = base + kPad + static_cast<int>(std::ceil(std::max(0.0f, bottom - m.baseline)));
+  oy = static_cast<float>(base) - m.baseline;
+  // 小图的基线对着原来的基线
+  out.x = -static_cast<int>(std::lround(ox * cell));
+  out.y = static_cast<int>(std::lround(line.baseline) - std::lround(static_cast<float>(base) * cell));
+  if (arrow) {  // 尖和上下正中都落在格子上，左右两个才对称
+    const float tip = wide == L"\u2039" ? left : right, mid = m.baseline - (top + bottom) * 0.5f;
+    ox += std::round(tip) - tip;
+    oy -= std::floor(mid) + 0.5f - mid;
   }
 
   // 每格画成 n×n 个像素
@@ -176,16 +181,9 @@ bool CandidateRenderer::MakeBlocks(const suzu::render::DrawCommand& cmd, suzu::r
     const D2D1::Matrix3x2F finer = D2D1::Matrix3x2F::Scale(static_cast<float>(n), static_cast<float>(n));
     pixel_rt_->BeginDraw();
     pixel_rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
-    if (drawn_marker) {
-      pixel_rt_->SetTransform(D2D1::Matrix3x2F::Scale(1.0f / unit, 1.0f / unit) * D2D1::Matrix3x2F::Translation(ox, oy) * finer);
-      suzu::render::DrawCommand solid = cmd;
-      solid.opacity = 1.0f;
-      DrawMarker(pixel_rt_, solid, -cmd.rect.left, -cmd.rect.top, brush);
-    } else {
-      pixel_rt_->SetTransform(finer);
-      pixel_rt_->DrawTextLayout(D2D1::Point2F(ox, oy), layout, brush,
-                                static_cast<D2D1_DRAW_TEXT_OPTIONS>(D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_NO_SNAP));
-    }
+    pixel_rt_->SetTransform(finer);
+    pixel_rt_->DrawTextLayout(D2D1::Point2F(ox, oy), layout, brush,
+                              static_cast<D2D1_DRAW_TEXT_OPTIONS>(D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_NO_SNAP));
     const bool drawn = SUCCEEDED(pixel_rt_->EndDraw());
     GdiFlush();
     brush->Release();
@@ -198,16 +196,15 @@ bool CandidateRenderer::MakeBlocks(const suzu::render::DrawCommand& cmd, suzu::r
     return true;
   };
   constexpr int kFine = 8;
-  const pixel::Ink ink{color.b, color.g, color.r};
   pixel::Block cells, fine;
   const bool ok = draw(1, cells);
-  if (ok && !drawn_marker && pixel::HasColor(cells, ink)) draw(kFine, fine);
+  if (ok && pixel::HasColor(cells, ink)) draw(kFine, fine);
   SafeRelease(layout);
   if (!ok) {
     ReleasePixelTarget();
     return false;
   }
-  pixel::Harden(cells, !drawn_marker && GridOf(role) <= 0.0f, ink);
+  pixel::Harden(cells, GridOf(role) <= 0.0f, ink);
   if (!fine.pixels.empty()) pixel::Refine(cells, fine, kFine, ink);
   out.image = pixel::Enlarge(cells, cell);
   return true;

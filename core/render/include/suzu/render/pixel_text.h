@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include "suzu/render/display_list.h"
+
 namespace suzu::render::pixel_text {
 
 // 预乘的四通道图，从上往下。透明度在第四个，前三个的顺序不限，与 ink 一致即可
@@ -35,6 +37,10 @@ void Harden(Block& b, bool local, const Ink& ink);
 // 每个 emoji 在格子里摆正，左右、上下的边缘一样，圆的不会有一边像被切掉。边缘半透明，不定成有或没有
 // 在 Harden 之后调
 void Refine(Block& b, const Block& fine, int n, const Ink& ink);
+
+// AI 标记直接按格子画，上下左右都对称。把画好的菱形缩成格子，线和缝会粘在一起。
+// side 和 line 是边长和线宽，单位是格；边长取成单数，正中才有一格
+Block Mark(MarkerKind kind, float side, float line, const Ink& ink);
 
 // 逐格放大。格子边界落在像素中间时，那个像素按两边各占多少混色，每一笔仍一样粗
 Block Enlarge(const Block& from, float cell);

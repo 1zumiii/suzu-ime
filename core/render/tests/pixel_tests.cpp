@@ -98,6 +98,44 @@ void TestPour() {
 
 namespace {
 
+void TestMark() {
+  // 9 格：外框一格粗，空两圈，正中一个小菱形；不够单数的取成单数，四个方向都对称
+  const auto draw = [](MarkerKind kind, float side, float line) {
+    const pixel_text::Block b = pixel_text::Mark(kind, side, line, {1, 2, 3});
+    std::string s;
+    for (int y = 0; y < b.height; ++y) {
+      for (int x = 0; x < b.width; ++x) {
+        const auto on = [&](int u, int v) { return b.pixels[(static_cast<size_t>(v) * b.width + u) * 4 + 3] != 0; };
+        CHECK(on(x, y) == on(b.width - 1 - x, y) && on(x, y) == on(x, b.height - 1 - y) && on(x, y) == on(y, x));
+        s += on(x, y) ? '#' : '.';
+      }
+      s += '\n';
+    }
+    return s;
+  };
+  const std::string nested =
+      "....#....\n"
+      "...#.#...\n"
+      "..#...#..\n"
+      ".#..#..#.\n"
+      "#..###..#\n"
+      ".#..#..#.\n"
+      "..#...#..\n"
+      "...#.#...\n"
+      "....#....\n";
+  CHECK(draw(MarkerKind::kNested, 9.3f, 0.9f) == nested);
+  CHECK(draw(MarkerKind::kHollow, 8.4f, 0.9f) == nested);
+  CHECK(draw(MarkerKind::kNested, 7.2f, 0.9f) == "...#...\n..#.#..\n.#...#.\n#..#..#\n.#...#.\n..#.#..\n...#...\n");
+  std::string both = nested;   // 两个模型都参与的：里面四瓣，正中空着
+  both[4 * 10 + 4] = '.';
+  CHECK(draw(MarkerKind::kCombo, 9.3f, 0.9f) == both);
+  for (float side : {1.0f, 5.0f, 7.0f, 12.0f, 20.0f}) {
+    for (float line : {0.2f, 1.0f, 3.0f, 9.0f}) {
+      for (MarkerKind kind : {MarkerKind::kNested, MarkerKind::kPetals, MarkerKind::kCombo}) CHECK(draw(kind, side, line).find("#.") != std::string::npos);
+    }
+  }
+}
+
 // 像素字：格数、每格多大、定成有或没有、放大
 void TestText() {
   namespace pixel = pixel_text;
@@ -166,6 +204,7 @@ void TestEmoji() {
 
 void RunPixelTests() {
   TestText();
+  TestMark();
   TestEmoji();
   TestFire();
   TestPour();

@@ -179,6 +179,7 @@ class CandidateRenderer {
                                        suzu::render::TextMetrics& out_metrics,
                                        float shrink = 1.0f);  // 字号已经除过它，字间距照着除
   void EnsureRefLineMetrics();
+  float MarkerStroke(float side) const noexcept;
   void DrawMarker(ID2D1RenderTarget* rt, const suzu::render::DrawCommand& cmd, float ox, float oy,
                   ID2D1SolidColorBrush* brush);
 
