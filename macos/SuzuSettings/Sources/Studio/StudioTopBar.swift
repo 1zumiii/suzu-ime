@@ -27,8 +27,9 @@ struct StudioTopBar: View {
         TopBarLayout {
             HStack(spacing: 8) {
                 Button(action: onExit) {
-                    Label("设置", systemImage: "chevron.left")
+                    Label("离开方寸绘境", systemImage: "chevron.left")
                         .font(.system(size: 12.5, weight: .medium))
+                        .fixedSize()
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(SyzygyTheme.accent)

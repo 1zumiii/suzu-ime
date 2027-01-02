@@ -164,7 +164,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/SettingsBackup.swift
   SuzuSettings/Sources/Settings/SettingsRootView.swift
   SuzuSettings/Sources/Settings/DotWipe.swift
-  SuzuSettings/Sources/Settings/BrushWipe.swift
+  SuzuSettings/Sources/Settings/ApertureWipe.swift
   SuzuSettings/Sources/Settings/PageFont.swift
   SuzuSettings/Sources/Settings/SlimScroller.swift
   SuzuSettings/Sources/Settings/ReleaseNotes.swift

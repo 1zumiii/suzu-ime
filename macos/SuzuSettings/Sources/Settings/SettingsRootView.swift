@@ -19,7 +19,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .appearance: return String(localized: "方寸绘境")
+        case .appearance: return String(localized: "方寸绘境 · Studio")
         case .gallery: return String(localized: "方寸画廊")
         case .inputFeatures: return String(localized: "输入功能")
         case .shortcuts: return String(localized: "快捷键与工具")
@@ -82,7 +82,7 @@ struct SettingsRootView: View {
     @State private var didCheckGuide = false
     @State private var showSpotlight = false
     @State private var wipe: DotWipe?
-    @State private var brush: BrushSweep?
+    @State private var aperture: ApertureSweep?
     @State private var toastClearance: CGFloat = 0
     @State private var wipeTask: Task<Void, Never>?
     @State private var wipeChange: (() -> Void)?     // 盖满之后要做的事，还没做
@@ -267,7 +267,7 @@ struct SettingsRootView: View {
             }
         }
         .overlay {
-            if let brush { WindowBrush(sweep: brush).allowsHitTesting(false).accessibilityHidden(true) }
+            if let aperture { WindowAperture(sweep: aperture).allowsHitTesting(false).accessibilityHidden(true) }
         }
         .tint(SyzygyTheme.accent)
         .onChange(of: selection) { old, next in
@@ -361,7 +361,7 @@ struct SettingsRootView: View {
         } change: { SyzygyTheme.applyAppAppearance(mode: mode) }
     }
 
-    /// 进出绘境时整页重建，要停顿一下，让刷子刷过去遮着换
+    /// 进出绘境时整页重建，要停顿一下，用方寸取景过场遮着换
     private func go(to section: SettingsSection) {
         guard section != selection, wipeChange == nil else { return }
         guard section == .appearance || selection == .appearance else {
@@ -369,10 +369,10 @@ struct SettingsRootView: View {
             return
         }
         finishWipe()
-        var sweep = BrushSweep(dark: isEffectiveDark, back: section != .appearance)
-        runWipe(cover: sweep.covering, settle: 0.1, leave: sweep.leaving) {
+        var sweep = ApertureSweep(dark: isEffectiveDark, back: section != .appearance)
+        runWipe(cover: sweep.covering, settle: sweep.holding, leave: sweep.leaving) {
             sweep.leaves = $0
-            brush = sweep
+            aperture = sweep
         } change: { selection = section }
     }
 
@@ -390,7 +390,7 @@ struct SettingsRootView: View {
                 try await Task.sleep(for: .seconds(settle))
                 show(true)
                 try await Task.sleep(for: .seconds(leave + 0.03))
-                (wipe, brush) = (nil, nil)
+                (wipe, aperture) = (nil, nil)
                 wipeTask = nil
             } catch {
                 // 新的切换或窗口关闭已接管
@@ -402,7 +402,7 @@ struct SettingsRootView: View {
         guard let wipeTask else { return }
         wipeTask.cancel()
         self.wipeTask = nil
-        (wipe, brush) = (nil, nil)
+        (wipe, aperture) = (nil, nil)
         let change = wipeChange
         wipeChange = nil
         change?()
