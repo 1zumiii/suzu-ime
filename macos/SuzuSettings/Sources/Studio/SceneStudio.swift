@@ -437,8 +437,12 @@ final class SceneStudio {
     }
 
     /// 拖动部件，参数见 SceneDocument.move
-    func movePart(_ p: ScenePartID, to at: CGPoint, in size: CGSize) {
-        editParts(p) { $0.move($1, x: at.x, y: at.y, w: size.width, h: size.height) }
+    func movePart(_ p: ScenePartID, to at: CGPoint, in size: CGSize, snap: Double = 3) {
+        edit { movePart(p, in: &$0, to: at, size, snap: snap) }
+    }
+    /// 同上，只改 s，不动正在编辑的场景
+    func movePart(_ p: ScenePartID, in s: inout SceneDocument, to at: CGPoint, _ size: CGSize, snap: Double) {
+        s.move([p] + (linked ? s.linked(p) : []), x: at.x, y: at.y, w: size.width, h: size.height, snap: snap)
     }
 
     /// 部件上能调的数值，都按界面上的单位读写

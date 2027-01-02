@@ -205,6 +205,10 @@ bool LoadSceneTheme(std::string_view json, const SceneAssetLoader& loader,
 // 贴图、骨骼、压缩扩展等不支持的内容会报错。
 bool LoadGlbMesh(const uint8_t* data, size_t size, Mesh& out, std::string& error);
 
+struct CanvasMargins {
+  int left = 0, top = 0, right = 0, bottom = 0;
+};
+
 struct SceneFrame {
   Scene scene;
   int origin_x = 0, origin_y = 0;  // DisplayList 画布原点在场景画布中的位置
@@ -213,6 +217,8 @@ struct SceneFrame {
   int panel = -1;                  // 底板在 elements 里的下标，没有时为 -1
   int selected = -1;               // 选中框，同上
   bool settling = false;           // 换选过渡仍在进行，到位前需继续重画
+  bool roomy = false;              // 由调用方设，BuildScene 不改：四周多留一些，部件小幅挪动时画布大小不变，不必整张重画
+  CanvasMargins kept{};            // roomy 时上一次的留边
 };
 
 // 平台已在底板后面垫好模糊的背景时，在 BuildScene 之后调用，让底板按主题的 frost 变透。
@@ -223,9 +229,6 @@ void ShowBackdrop(const SceneTheme& theme, SceneFrame& frame) noexcept;
 bool BuildScene(const DisplayList& list, const SceneTheme& theme, float dpi_scale,
                 double elapsed_s, SceneFrame& out, size_t max_pixels = 0, const SceneReactions* react = nullptr);
 
-struct CanvasMargins {
-  int left = 0, top = 0, right = 0, bottom = 0;
-};
 // 把 width × height 四周的留边按同一比例收到总像素不超过 max_pixels、边长不超过 8192，返回有没有动过
 bool FitMargins(int width, int height, size_t max_pixels, CanvasMargins& m) noexcept;
 

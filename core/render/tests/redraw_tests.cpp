@@ -132,6 +132,36 @@ void TestStretched() {
   }
 }
 
+// 绘境里拖动模型：每一步都重读主题再画。同一个模型文件还认得出，画出来的与重新画的一样，画布也不是每步都换大小
+void TestDrag() {
+  const fs::path path = fs::path(SUZU_RENDER_THEMES) / "celestial_orrery.json";
+  SceneMotionState motion;
+  SceneFrame frame;
+  frame.roomy = true;
+  SceneRenderer going;
+  Shot a, f;
+  SceneTheme last;
+  CHECK(Load(path, last) && !last.models.empty());
+  int resized = 0, width = 0, height = 0;
+  for (int i = 0; i < 24; ++i) {
+    SceneTheme theme;
+    CHECK(Load(path, theme) && theme.models.size() == last.models.size());
+    for (size_t k = 0; k < theme.models.size(); ++k) {
+      CHECK(theme.models[k].mesh == last.models[k].mesh);
+      theme.models[k].offset_x += static_cast<float>(i) * 1.5f, theme.models[k].offset_y -= static_cast<float>(i < 12 ? i : 24 - i);
+    }
+    CHECK(BuildSceneWithMotion(Layout(theme, 0, 1.0f), theme, 1.0f, 2.0 + i * 0.03, motion, false, frame));
+    resized += i > 0 && (frame.scene.width != width || frame.scene.height != height);
+    width = frame.scene.width, height = frame.scene.height;
+    a.Draw(going, frame.scene);
+    SceneRenderer fresh;
+    f.Draw(fresh, frame.scene);
+    CHECK(a == f);
+    last = std::move(theme);
+  }
+  CHECK(resized <= 2);
+}
+
 }  // namespace
 
 void RunRedrawTests() {
@@ -142,4 +172,5 @@ void RunRedrawTests() {
   }
   TestTheme(fs::path(SUZU_RENDER_THEMES) / "celestial_orrery.json", 2.0f);
   TestStretched();
+  TestDrag();
 }

@@ -8,7 +8,7 @@
 #include <initializer_list>
 
 #include "json_reader.h"
-#include "mesh_tracer.h"
+#include "mesh_pool.h"
 #include "pixel_theme.h"
 #include "scene_anchor.h"
 #include "scene_glow.h"
@@ -540,17 +540,15 @@ class ThemeReader {
           file.find_first_of("/\\:") != std::string::npos || file.find('\0') != std::string::npos) {
         return Fail(at + ".file", "expected a plain .glb file name");
       }
-      auto& cached = meshes_[file];
+      auto& cached = meshes_[{file, m.refract.on}];
       if (cached == nullptr) {
         std::vector<uint8_t> bytes;
         if (!loader_ || !loader_(file, bytes)) return Fail(at + ".file", "cannot read '" + file + "'");
-        auto mesh = std::make_shared<Mesh>();
         std::string why;
-        if (!LoadGlbMesh(bytes.data(), bytes.size(), *mesh, why)) return Fail(at + ".file", file + ": " + why);
-        cached = std::move(mesh);
+        cached = SharedMesh(bytes, m.refract.on, why);
+        if (cached == nullptr) return Fail(at + ".file", file + ": " + why);
       }
       if (m.refract.on && cached->glass_textured) return Fail(at + ".file", file + ": textures are not supported");
-      if (m.refract.on && cached->tracer == nullptr) cached->tracer = MeshTracer::Build(*cached);
       m.mesh = cached;
       m.source = static_cast<int>(i);
       if (!hidden) t.models.push_back(std::move(m));
@@ -639,7 +637,7 @@ class ThemeReader {
   std::string& error_;
   std::map<std::string, SurfaceMaterial> materials_;
   std::map<std::string, Rgba> main_colors_;
-  std::map<std::string, std::shared_ptr<Mesh>> meshes_;
+  std::map<std::pair<std::string, bool>, std::shared_ptr<const Mesh>> meshes_;  // 文件名，要不要折射
 };
 
 }  // namespace
@@ -733,9 +731,19 @@ std::vector<ScenePart> CollectSceneParts(const DisplayList& list, const SceneThe
   return out;
 }
 
+// 留边按 step 一档往上取。上次的还够用、又没有多出太多时照旧，来回拖动也不换大小
+static CanvasMargins Roomy(CanvasMargins need, const CanvasMargins& kept, int step) noexcept {
+  const auto side = [step](int& v, int last) { v = last >= v && last - v <= 2 * step ? last : (v + step) / step * step; };
+  side(need.left, kept.left), side(need.top, kept.top), side(need.right, kept.right), side(need.bottom, kept.bottom);
+  return need;
+}
+
 bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, double elapsed_s, SceneFrame& out,
                 size_t max_pixels, const SceneReactions* react) {
+  const bool roomy = out.roomy;
+  const CanvasMargins kept = out.kept;
   out = SceneFrame{};
+  out.roomy = roomy;
   if (!(s > 0.0f) || list.canvas_w <= 0 || list.canvas_h <= 0) return false;
   Scene& sc = out.scene;
   sc.ambient = theme.ambient;
@@ -854,6 +862,7 @@ bool BuildScene(const DisplayList& list, const SceneTheme& theme, float s, doubl
   CanvasMargins edge{static_cast<int>(std::ceil(-box.left)), static_cast<int>(std::ceil(-box.top)),
                      static_cast<int>(std::ceil(box.right)) - list.canvas_w, static_cast<int>(std::ceil(box.bottom)) - list.canvas_h};
   if (cell > 1) for (int* v : {&edge.left, &edge.top}) *v = (*v + cell - 1) / cell * cell;  // 格子从候选框的原点排起
+  else if (roomy) edge = out.kept = Roomy(edge, kept, std::max(8, static_cast<int>(16.0f * s)));
   if (max_pixels > 0) out.clipped = FitMargins(list.canvas_w, list.canvas_h, max_pixels, edge);
   out.origin_x = edge.left;
   out.origin_y = edge.top;

@@ -173,7 +173,7 @@ extension AppearanceForm {
             label: axis == 0 ? "X" : "Y",
             tone: axis == 0 ? .x : .y,
             value: { Binding(get: { studio.place(axis, unit) }, set: { studio.setPlace(axis, unit, $0) }) },
-            range: unit == .distance ? -500...500 : ring ? -100...200 : 1...99,
+            range: unit == .distance ? -200...200 : ring ? -100...200 : 1...99,
             step: unit == .distance ? 1 : 0.5,
             unit: unit == .distance ? "pt" : "%"
         )

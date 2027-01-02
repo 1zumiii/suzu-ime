@@ -336,6 +336,9 @@ void TestPartEdits() {
   CHECK(d.Do(R"({"op":"part.move","part":[4,0],"x":51,"y":19,"w":100,"h":40})"));
   root = Json(d.text);
   CHECK(root.Find("halos")->array[0].Find("offset") == nullptr && root.Find("halos")->array[0].Find("position")->array[0].number == 0.5);
+  CHECK(d.Do(R"({"op":"part.move","part":[4,0],"x":51,"y":19,"w":100,"h":40,"snap":0.5})"));  // 放大时吸附得近一些
+  root = Json(d.text);
+  CHECK(root.Find("halos")->array[0].Find("position")->array[0].number == 0.51);
   CHECK(d.Do(R"({"op":"part.animate_number","part":[4,0],"group":"motion","key":"amplitude","index":0,"value":3},{"op":"part.animate","part":[4,0],"group":"pulse","on":true})") && d.Loads());
   CHECK(d.Do(R"({"op":"part.set","part":[4,0],"key":"hidden","value":false},{"op":"part.delete","part":[3,0]})") && d.view.Find("parts")->array.size() == 2);
   CHECK(d.Do(R"({"op":"outline.left_bar","slot":"panel"})") && d.Loads());

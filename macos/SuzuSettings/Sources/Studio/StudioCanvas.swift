@@ -107,14 +107,18 @@ final class StudioCanvasView: NSView {
 
     func update(appearance: AppearanceSettings, draft: Data?, dark: Bool, highlighted: Int, decorations: CandidateSurface.Decorations) {
         grid.dark = dark
+        let draft = live?.doc.data ?? draft     // 拖到一半的还没告诉外面
         let same = applied.map {
-            $0.appearance == appearance && $0.draft == draft && $0.decorations.background === decorations.background
+            $0.appearance == appearance && $0.decorations.background === decorations.background
                 && $0.decorations.widget?.frames.first === decorations.widget?.frames.first
                 && $0.decorations.frame.mapValues(ObjectIdentifier.init) == decorations.frame.mapValues(ObjectIdentifier.init)
         } ?? false
         let switched = highlighted != previewHighlighted
         previewHighlighted = highlighted
-        if !same {
+        if same, draft != applied?.draft, draft != nil, applied?.draft != nil {
+            show(draft)
+            if switched { redraw() }
+        } else if !same || draft != applied?.draft {
             applied = (appearance, draft, decorations)
             surface.apply(appearance, decorations: decorations, userDataDir: store.userDataDir, draft: draft)
             redraw()
@@ -122,6 +126,12 @@ final class StudioCanvasView: NSView {
             redraw()
         }
         drawMarks()
+    }
+
+    /// 只改了场景时用，不按旧的先画一遍
+    private func show(_ draft: Data?) {
+        applied?.draft = draft
+        surface.edit(draft)
     }
 
     private var held: StateHold?
@@ -296,6 +306,11 @@ final class StudioCanvasView: NSView {
         var click: CanvasTarget?     // 按下后没有拖动，松开时改选这个
     }
     private var drag: Drag?
+    /// 拖动中的场景和它是从哪一份改起的。图层列表和属性栏跟着变一次要几十毫秒，只先画在画布上，停手或松开才交出去
+    private var live: (doc: SceneDocument, from: String)?
+    private var handOver: DispatchWorkItem?
+    private static let handOverAfter = 0.12
+    private static let snap = 3.0                // 离正中几个屏幕点以内吸附
     private var pan: CGPoint?
     private var pressedAt = CGPoint(x: -100, y: -100)
     private var pressedTime = 0.0
@@ -368,7 +383,7 @@ final class StudioCanvasView: NSView {
         drag = d
         let q = toCanvas(p), x = q.x - d.grab.x, y = q.y - d.grab.y
         if let part = d.region.part {
-            studio.movePart(part.id, to: CGPoint(x: x - part.anchor.minX, y: y - part.anchor.minY), in: part.anchor.size)
+            movePart(part, to: CGPoint(x: x - part.anchor.minX, y: y - part.anchor.minY))
         } else if let k = d.target.offsetKeys {
             let range = AppearanceSettings.textOffsetRange   // 标记的上下平移范围小一些，由 badgeShiftY 收好
             store.updateAppearance {
@@ -386,7 +401,31 @@ final class StudioCanvasView: NSView {
         }
     }
 
+    private func movePart(_ part: CanvasPart, to at: CGPoint) {
+        let snap = min(Self.snap, Self.snap / viewport.zoom)
+        // 自带的场景一改就另存一份，第一下直接交出去
+        guard studio.editable, let scene = studio.scene, scene.owner != .original else {
+            return studio.movePart(part.id, to: at, in: part.anchor.size, snap: snap)
+        }
+        if live?.from != scene.text { live = (scene, scene.text) }
+        studio.movePart(part.id, in: &live!.doc, to: at, part.anchor.size, snap: snap)
+        if let data = live?.doc.data, data != applied?.draft { show(data) }
+        handOver?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.commitLive() }
+        handOver = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.handOverAfter, execute: item)
+    }
+
+    private func commitLive() {
+        handOver?.cancel()
+        handOver = nil
+        guard let live else { return }
+        self.live = nil
+        if studio.scene?.text == live.from { studio.edit { $0 = live.doc } }
+    }
+
     fileprivate func release() {
+        commitLive()
         let click = drag?.click
         drag = nil
         pan = nil

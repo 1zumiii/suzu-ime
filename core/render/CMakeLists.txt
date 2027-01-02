@@ -31,6 +31,7 @@ add_library(suzu_render_core STATIC
   src/scene_shade.cpp
   src/scene_mesh_raster.cpp
   src/mesh_tracer.cpp
+  src/mesh_pool.cpp
   src/scene_refract.cpp
   src/scene_overlays.cpp
   src/scene_adjust.cpp

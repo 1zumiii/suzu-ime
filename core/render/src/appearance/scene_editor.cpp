@@ -152,10 +152,10 @@ class Scene {
 
   // 中心移到 (x, y)：相对它所跟随的矩形左上角，w、h 是矩形大小，y 向下，单位都是 dp。
   // 模型和光晕在矩形外时贴着最近的边、按固定距离离开，候选框变长变短都不会走样；在矩形里按比例。靠近正中时吸附过去
-  static void Move(int kind, Value& part, double x, double y, double w, double h) {
+  static void Move(int kind, Value& part, double x, double y, double w, double h, double snap) {
     if (!(w > 0 && h > 0)) return;
-    if (std::fabs(x - w / 2) < 3) x = w / 2;
-    if (std::fabs(y - h / 2) < 3) y = h / 2;
+    if (std::fabs(x - w / 2) < snap) x = w / 2;
+    if (std::fabs(y - h / 2) < snap) y = h / 2;
     double u = x / w, v = y / h;
     if (kind == kLight) {
       Set(part, "position", Numbers({Ratio(u, -4, 5), Ratio(v, -4, 5), Item(&part, "position", 2, 60)}));
@@ -779,7 +779,7 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
     on_part("part.preset", [text](int kind, Value& p, const Value& op) { return kind == kParticles && UseParticlePreset(p, text(op, "preset")); });
     (*t)["scene.put"] = [](Scene&, Value& root, const Value& op, auto&) { return PutScene(root, op); };
     on_part("part.move", [num](int kind, Value& p, const Value& op) {
-      Scene::Move(kind, p, num(op, "x"), num(op, "y"), num(op, "w"), num(op, "h"));
+      Scene::Move(kind, p, num(op, "x"), num(op, "y"), num(op, "w"), num(op, "h"), NumberOf(&op, "snap", 3));
       return true;
     });
     on_part("part.center", [num](int kind, Value& p, const Value& op) {

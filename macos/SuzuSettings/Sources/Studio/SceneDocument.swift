@@ -154,7 +154,12 @@ struct SceneDocument: Sendable {
         var step = SceneJSON.fields(args)
         step["op"] = .string(op)
         if let slot { step["slot"] = .string(slot.rawValue) }
-        guard let reply = AppearanceCore.call("scene.edit", ["scene": .string(text), "ops": .array([step])]),
+        return run([step])
+    }
+
+    @discardableResult
+    private mutating func run(_ steps: [SceneJSON]) -> ScenePartID? {
+        guard let reply = AppearanceCore.call("scene.edit", ["scene": .string(text), "ops": .array(steps)]),
               let next = reply["scene"]?.string, let root = SceneJSON.parse(next), let view = reply["view"] else { return nil }
         (text, self.root, self.view, parts, layers) = (next, root, view, Self.parts(view), Self.layers(view))
         return reply["added"].flatMap(Self.id)
@@ -222,11 +227,15 @@ struct SceneDocument: Sendable {
 
     func isHidden(_ p: ScenePartID) -> Bool { flag(p, "hidden") }
 
-    /// 把部件的中心移到 (x, y)：相对它所跟随的矩形左上角，w、h 是矩形大小，y 向下，单位都是 pt。靠近正中时吸附过去
-    mutating func move(_ part: ScenePartID, x: Double, y: Double, w: Double, h: Double) {
+    /// 把几个部件的中心一起移到 (x, y)：相对它们所跟随的矩形左上角，w、h 是矩形大小，y 向下，单位都是 pt。离正中不到 snap 时吸附过去
+    mutating func move(_ parts: [ScenePartID], x: Double, y: Double, w: Double, h: Double, snap: Double = 3) {
         guard w > 0, h > 0 else { return }
-        apply("part.move", ["part": Self.ref(part), "x": .number(x), "y": .number(y), "w": .number(w), "h": .number(h)])
+        run(parts.map {
+            .fields(["op": .string("part.move"), "part": Self.ref($0), "x": .number(x), "y": .number(y), "w": .number(w), "h": .number(h), "snap": .number(snap)])
+        })
     }
+
+    mutating func move(_ part: ScenePartID, x: Double, y: Double, w: Double, h: Double) { move([part], x: x, y: y, w: w, h: h) }
 
     /// 将部件在水平(0)或垂直(1)方向对齐到锚点中心
     mutating func centerPart(_ p: ScenePartID, axis: Int) { apply("part.center", ["part": Self.ref(p), "axis": .number(Double(axis))]) }

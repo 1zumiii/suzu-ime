@@ -626,6 +626,10 @@ void suzu_render_scene_canvas_set_threads(SuzuRenderSceneCanvas* canvas, int32_t
   }
 }
 
+void suzu_render_scene_canvas_set_roomy(SuzuRenderSceneCanvas* canvas, int roomy) {
+  if (canvas != nullptr) canvas->frame.roomy = roomy != 0;
+}
+
 void suzu_render_scene_canvas_set_view(SuzuRenderSceneCanvas* canvas, const SuzuRenderRectF* view) {
   if (canvas != nullptr) canvas->view = view == nullptr ? suzu::render::RectF{} : suzu::render::RectF{view->left, view->top, view->right, view->bottom};
 }

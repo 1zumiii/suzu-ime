@@ -160,6 +160,12 @@ final class CandidateSurface: NSView {
         if page != nil || message != nil { refresh() }
     }
 
+    /// 只改了正在编辑的场景。等读好了再画，不按旧的先画一遍
+    func edit(_ next: Data?) {
+        draft = next
+        reloadScene()
+    }
+
     /// 查一次场景文件有没有变，变了就重读
     func reloadScene() {
         if settings.sceneTheme.isEmpty, sceneResult.theme == nil, !sceneResult.failed { return }
@@ -330,12 +336,13 @@ final class CandidateSurface: NSView {
             if job.drawsContent { renderer.setInk(ink) }
             let begin = CACurrentMediaTime()
             let image = renderer.draw(job.layout.list, scene: job.scene, scale: job.layout.scale, elapsed: elapsed, backdrop: backdrop, reducedMotion: reduced, headroom: room,
-                                      view: view, threads: threads)
+                                      view: view, threads: threads, roomy: smooth)
             let cost = CACurrentMediaTime() - begin
             let content = job.drawsContent && ink == nil ? job.layout.drawContent(scene: job.scene, margin: margin) : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self?.nextTick = smooth ? 0 : Self.nextFrame(after: CACurrentMediaTime(), cost: cost)
+                    // 正在拖动或调参数时每一帧都是新内容，动画顺带往前走，不另外画，免得排在手前面
+                    self?.nextTick = smooth ? (job.drawsContent ? CACurrentMediaTime() + 0.05 : 0) : Self.nextFrame(after: CACurrentMediaTime(), cost: cost)
                     self?.finish(job, image: image, content: content, margin: margin)
                 }
             }
