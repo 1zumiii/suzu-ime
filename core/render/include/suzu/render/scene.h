@@ -37,6 +37,19 @@ struct LinearColor {
 
 LinearColor ToLinear(Rgba c) noexcept;
 
+// 盖在文字前面的玻璃上的一个像素：往哪里取样，盖住多少，染色多深，加多少光。八个数，四个一组转置着用
+struct GlassPixel {
+  float dx = 0.0f, dy = 0.0f, cover = 0.0f, tint = 0.0f;
+  float split = 0.0f;  // 红比绿少偏、蓝比绿多偏的比例
+  LinearColor light{};
+};
+
+// 模糊时反复使用的缓冲，免得每帧都向系统要内存
+struct BlurRoom {
+  std::vector<LinearColor> back;
+  std::vector<float> sum;
+};
+
 enum class SurfaceTexture : uint8_t { kDots = 0, kSquare = 1, kHex = 2 };
 
 struct SurfaceMaterial {
@@ -393,7 +406,25 @@ class SceneRenderer {
     }
   };
 
-  struct Box { int x0 = 0, y0 = 0, x1 = 0, y1 = 0; };
+  struct Box {
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    bool Empty() const noexcept { return x1 <= x0 || y1 <= y0; }
+    bool operator==(const Box& o) const noexcept { return x0 == o.x0 && y0 == o.y0 && x1 == o.x1 && y1 == o.y1; }
+    bool Holds(const Box& o) const noexcept { return o.Empty() || (o.x0 >= x0 && o.y0 >= y0 && o.x1 <= x1 && o.y1 <= y1); }
+    void Add(const Box& o) noexcept {
+      if (o.Empty()) return;
+      if (Empty()) *this = o;
+      x0 = o.x0 < x0 ? o.x0 : x0, y0 = o.y0 < y0 ? o.y0 : y0, x1 = o.x1 > x1 ? o.x1 : x1, y1 = o.y1 > y1 ? o.y1 : y1;
+    }
+  };
+  static Box Fit(const RectF& r, const Scene& s) noexcept;
+  Box SolidBox(const Scene& s) const;
+  // 模型画出来占哪些像素，左右对齐到 4 的倍数。grow 为放大几倍，pad 为再加几个像素
+  static Box ModelBox(const Scene& s, const SceneModel& m, float grow = 1.0f, float pad = 0.0f);
+  // surface_ 只留形状和模型碰得到的一块，周围大片的空白不占内存也不参与计算
+  size_t SurfaceRow(int y) const noexcept { return static_cast<size_t>(y - solid_.y0) * static_cast<size_t>(stride_) - static_cast<size_t>(solid_.x0); }  // 加上 x 就是下标
+  size_t SurfaceAt(int x, int y) const noexcept { return SurfaceRow(y) + static_cast<size_t>(x); }
+  int TopAt(int x, int y) const noexcept { return x >= solid_.x0 && x < solid_.x1 && y >= solid_.y0 && y < solid_.y1 ? surface_.top[SurfaceAt(x, y)] : -1; }
   void Bake(const Scene& s);
   bool RebakePart(const Scene& s);
   void RasterElement(const Scene& s, int index, Box area);
@@ -433,7 +464,7 @@ class SceneRenderer {
   template <class P>
   void DrawRing(const Scene& s, const SceneRing& r, float glow, bool front, const Overlay& how, std::vector<P>& out);
   template <class P>
-  static void DrawHalo(const SceneHalo& h, int w, int ht, const Overlay& how, std::vector<P>& out);
+  void DrawHalo(const SceneHalo& h, const Box& view, const Overlay& how, std::vector<P>& out);
   template <class P, class C>
   static void Blend(const Overlay& how, size_t at, P* o, const C& c, float k, float bias) noexcept;
   template <class P>
@@ -447,6 +478,9 @@ class SceneRenderer {
   void Develop(const Scene& s, std::vector<uint8_t>& out);  // 线性画布换成成图
   void CastSoftShadows(const Scene& s);
   void CoverRow(const Scene& s, int y, std::vector<float>& row, bool clear = false) const;  // clear：连透光的部分一起算
+  bool Settled(const Scene& s, bool exact) const noexcept;
+  void Settle(const Scene& s, Box area, bool exact);
+  void Shade(const Scene& s, bool exact, bool blooms, std::vector<uint8_t>& image);
   bool StartBloom(const Scene& s);
   void AddBright(int x, int y, const LinearColor& c, float k) noexcept;
   void AddBrightModel(int x, int y, const LinearColor& lit, float k) noexcept;
@@ -457,18 +491,13 @@ class SceneRenderer {
 
   // 一层玻璃算好的样子：每个像素从哪里取样、加多少光
   struct GlassShell {
-    struct Pixel {
-      float dx = 0.0f, dy = 0.0f, cover = 0.0f, tint = 0.0f;
-      float split = 0.0f;  // 红比绿少偏、蓝比绿多偏的比例
-      LinearColor light{};
-    };
     // 算它时的外形、玻璃、环境和画布，都没变就接着用
     SceneElement from{};
     SceneEnvironment env{};
     int width = 0, height = 0;
     float unit = 0.0f;
     Box box;
-    std::vector<Pixel> at;
+    std::vector<GlassPixel> at;
   };
   static void ShapeGlass(const Scene& s, const SceneElement& e, GlassShell& shell);
   static bool StillFits(const Scene& s, const SceneElement& e, const GlassShell& shell) noexcept;
@@ -504,11 +533,49 @@ class SceneRenderer {
   std::vector<LinearColor> soft_shadow_;  // 模型与光环的投影，1/4 分辨率，只用 r；没有时为空
   std::vector<LinearColor> bright_;       // 发亮的地方，1/4 分辨率，线性；没有泛光时为空
   int bright_w_ = 0;
+  // 泛光用的缓冲，每帧反复使用
+  struct BloomRoom {
+    BlurRoom room;
+    std::vector<LinearColor> sum, half, wide, one;
+    std::vector<float> line, source;
+    std::vector<char> lit;
+    bool any = false;
+  };
+  BloomRoom bloom_;
   bool valid_ = false;
   bool rebaked_ = false;
-  int stride_ = 0;
+  Box solid_;       // surface_ 的范围，左右边界是 4 的倍数
+  int stride_ = 0;  // solid_ 的宽
   Surface surface_;
   std::vector<float> steady_r_, steady_g_, steady_b_;  // 自发光 + 环境光 + 自发光照到的表面
+  // 打好光的颜色、投影和换好的 8 位底图，灯和形状都没动时接着用，见 scene_shade.cpp
+  struct Settling {
+    bool valid = false, exact = false, linear = false;
+    int width = 0, height = 0;
+    float see_through = 0.0f;
+    std::vector<SceneLight> lights;
+    std::vector<float> casts;  // 每个形状投影时离面多高，不投影的为 0
+  };
+  Settling settled_;
+  Box changed_;  // 这一帧表面变了的范围
+  std::vector<float> lit_r_, lit_g_, lit_b_, drop_;
+  Box drop_box_;  // drop_ 的范围
+  std::vector<uint8_t> plain_;
+  // 画布上每一行画过哪些列
+  struct Spans {
+    std::vector<std::pair<int, int>> rows;
+    void Reset(int height) { rows.assign(static_cast<size_t>(height), {0, 0}); }
+    void Add(int y, int x0, int x1) noexcept {
+      if (x1 <= x0 || static_cast<size_t>(y) >= rows.size()) return;
+      std::pair<int, int>& r = rows[static_cast<size_t>(y)];
+      if (r.second <= r.first) r = {x0, x1};
+      else r = {x0 < r.first ? x0 : r.first, x1 > r.second ? x1 : r.second};
+    }
+    void Add(const Box& b) noexcept {
+      for (int y = b.y0; y < b.y1; ++y) Add(y, b.x0, b.x1);
+    }
+  };
+  Spans touched_;
   std::vector<Emitter> emitters_;
   // 自发光扩散的结果（1/4 分辨率）和能照到的范围
   std::vector<LinearColor> irradiance_, glare_;
@@ -520,6 +587,7 @@ class SceneRenderer {
   std::vector<LinearColor> under_light_;
   // 不动的光斑合成好的一层
   Canvases halo_layer_;
+  Box halo_box_;  // 这一层的范围
   std::vector<SceneHalo> halo_key_;
   std::vector<float> coverage_;
   std::vector<std::pair<int, int>> spans_;  // 光环在每一行碰到的列
@@ -532,6 +600,7 @@ class SceneRenderer {
 
  public:
   void SetInk(PixelInk ink) {
+    ink.Measure();
     ink_ = ink;
     pixel_.SetInk(std::move(ink));
   }

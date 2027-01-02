@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "simd4.h"
 #include "suzu/render/image_ops.h"
 #include "suzu/render/scene.h"
 
@@ -30,13 +31,48 @@ inline void BoxPass(const LinearColor* src, LinearColor* dst, int n, int stride,
   }
 }
 
-inline std::vector<LinearColor> Blurred(const std::vector<LinearColor>& src, int w, int h, float sigma) {
-  std::vector<LinearColor> a = src, b(src.size());
+// 上下方向：整行整行地累加，不用一列一列地跳着读。每一列算出来的与 BoxPass 完全相同
+inline void BoxColumns(const float* src, float* dst, size_t row, int h, int r, std::vector<float>& sum) {
+  const float k = 1.0f / static_cast<float>(2 * r + 1);
+  const size_t whole = row / 4 * 4;
+  sum.assign(row, 0.0f);
+  const auto add = [&](const float* from, float sign) {
+    size_t i = 0;
+    for (; i < whole; i += 4) (F4::Load(&sum[i]) + F4::Load(from + i) * sign).Store(&sum[i]);
+    for (; i < row; ++i) sum[i] += from[i] * sign;
+  };
+  for (int y = 0; y <= std::min(r, h - 1); ++y) add(src + static_cast<size_t>(y) * row, 1.0f);
+  for (int y = 0; y < h; ++y) {
+    float* to = dst + static_cast<size_t>(y) * row;
+    size_t i = 0;
+    for (; i < whole; i += 4) (F4::Load(&sum[i]) * k).Store(to + i);
+    for (; i < row; ++i) to[i] = sum[i] * k;
+    if (y + r + 1 < h) add(src + static_cast<size_t>(y + r + 1) * row, 1.0f);
+    if (y - r >= 0) add(src + static_cast<size_t>(y - r) * row, -1.0f);
+  }
+}
+
+// 原地模糊
+inline void Blur(std::vector<LinearColor>& a, int w, int h, float sigma, BlurRoom& room) {
+  static_assert(sizeof(LinearColor) == 3 * sizeof(float));
+  const size_t wide = static_cast<size_t>(w);
   for (int r : BoxBlurRadii(sigma)) {
     if (r <= 0) continue;
-    for (int y = 0; y < h; ++y) BoxPass(&a[static_cast<size_t>(y) * w], &b[static_cast<size_t>(y) * w], w, 1, r);
-    for (int x = 0; x < w; ++x) BoxPass(&b[static_cast<size_t>(x)], &a[static_cast<size_t>(x)], h, w, r);
+    room.back.resize(a.size());
+    for (int y = 0; y < h; ++y) {
+      const LinearColor* from = &a[static_cast<size_t>(y) * wide];
+      LinearColor* to = &room.back[static_cast<size_t>(y) * wide];
+      // 整行都是空的，模糊了还是空的
+      if (std::none_of(from, from + w, [](const LinearColor& c) { return c.r != 0.0f || c.g != 0.0f || c.b != 0.0f; })) std::fill_n(to, w, LinearColor{});
+      else BoxPass(from, to, w, 1, r);
+    }
+    BoxColumns(&room.back[0].r, &a[0].r, wide * 3, h, r, room.sum);
   }
+}
+inline std::vector<LinearColor> Blurred(const std::vector<LinearColor>& src, int w, int h, float sigma) {
+  std::vector<LinearColor> a = src;
+  BlurRoom room;
+  Blur(a, w, h, sigma, room);
   return a;
 }
 
@@ -56,6 +92,7 @@ class LowRow {
     }
     row_[static_cast<size_t>(w_)] = row_[static_cast<size_t>(w_) - 1];
   }
+  const LinearColor& Cell(int i) const noexcept { return row_[static_cast<size_t>(i)]; }
   LinearColor At(int x) const noexcept {
     const float fx = std::clamp((x + 0.5f) / kLow - 0.5f, 0.0f, static_cast<float>(w_ - 1));
     const int x0 = static_cast<int>(fx);

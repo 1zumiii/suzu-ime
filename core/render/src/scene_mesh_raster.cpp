@@ -8,16 +8,37 @@
 
 namespace suzu::render {
 
+namespace {
+
+// 顶点离中心最远到哪，按半径算。没有变形的模型近似球形，都是 1
+void Extent(const SceneModel& model, const std::vector<Vec3>& pos, float& ex, float& ey) noexcept {
+  ex = ey = 1.0f;
+  if (!model.tight) return;
+  ex = ey = 0.0f;
+  for (const Vec3& v : pos) ex = std::max(ex, std::fabs(v.x)), ey = std::max(ey, std::fabs(v.y));
+}
+
+}  // namespace
+
+SceneRenderer::Box SceneRenderer::ModelBox(const Scene& s, const SceneModel& model, float grow, float pad) {
+  if (model.mesh == nullptr || !(model.radius > 0.0f)) return Box{};
+  float ex = 1.0f, ey = 1.0f;
+  if (model.tight) {
+    std::vector<Vec3> pos, nrm;
+    PoseVertices(*model.mesh, model, pos, nrm);
+    Extent(model, pos, ex, ey);
+  }
+  const float w = model.radius * ex * grow + pad, h = model.radius * ey * grow + pad;
+  return Fit(RectF{model.x - w, model.y - h, model.x + w, model.y + h}, s);
+}
+
 bool SceneRenderer::RasterMesh(const Scene& s, const SceneModel& model, int samples, MeshTile& out, const MeshTracer* shell) {
   if (model.mesh == nullptr || !(model.radius > 0.0f)) return false;
   const Mesh& mesh = *model.mesh;
   std::vector<Vec3> pos, nrm;
   PoseVertices(mesh, model, pos, nrm);
-  float ex = 1.0f, ey = 1.0f;  // 离中心最远到哪，按半径算
-  if (model.tight) {
-    ex = ey = 0.0f;
-    for (const Vec3& v : pos) ex = std::max(ex, std::fabs(v.x)), ey = std::max(ey, std::fabs(v.y));
-  }
+  float ex = 1.0f, ey = 1.0f;
+  Extent(model, pos, ex, ey);
   const int x0 = std::max(0, static_cast<int>(std::floor(model.x - model.radius * ex)));
   const int y0 = std::max(0, static_cast<int>(std::floor(model.y - model.radius * ey)));
   const int x1 = std::min(s.width, static_cast<int>(std::ceil(model.x + model.radius * ex)));

@@ -367,6 +367,7 @@ void SceneRenderer::DrawParticles(const Scene& s, const SceneParticles& g, bool 
     const int x0 = std::max(0, static_cast<int>(std::floor(p.x - rx))), x1 = std::min(s.width, static_cast<int>(std::ceil(p.x + rx)));
     const int y0 = std::max(0, static_cast<int>(std::floor(p.y - ry))), y1 = std::min(s.height, static_cast<int>(std::ceil(p.y + ry)));
     if (x0 >= x1 || y0 >= y1) continue;
+    touched_.Add(Box{x0, y0, x1, y1});
     if (inks.empty() || !picture || g.tint) {
       inks.clear(), palette.clear();
       const size_t n = picture ? g.art->palette.size() : 1;

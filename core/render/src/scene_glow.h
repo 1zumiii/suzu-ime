@@ -33,7 +33,12 @@ class NearLight {
   void Seek(int y);
   // 这一行里前面的模型盖住了多少，Seek 之后填。边缘的像素按露出来的比例打光
   std::vector<float>& Covered() noexcept { return covered_; }
-  bool Reaches(int x) const noexcept { return x >= x0_ && x < x1_; }
+  // 从 x 起的四个像素会不会变
+  bool Reaches(int x) const noexcept {
+    if (x + 4 > soft0_ && x < soft1_) return true;
+    for (const Span& s : here_) if (x + 4 > s.x0 && x < s.x1) return true;
+    return false;
+  }
   // 先压上软影，再加上小灯的光。只作用于形状，模型和没有形状的地方不变
   void Apply(int x, const Surface& f, F4& r, F4& g, F4& b) const noexcept {
     const F4 on = SelectGt(f.top, -0.5f, F4(1.0f) - F4::Load(&covered_[static_cast<size_t>(x)]), 0.0f);
@@ -134,7 +139,7 @@ class NearLight {
   bool shaded_ = false;
   std::vector<float> covered_;
   float py_ = 0.0f;
-  int x0_ = 0, x1_ = 0;
+  int soft0_ = 0, soft1_ = 0;  // 这一行有软影的列
 };
 
 }  // namespace suzu::render

@@ -85,6 +85,7 @@ void SceneRenderer::DrawSprite(const Scene& s, const SceneSprite& p, bool front,
   const float ox = p.angle == 0.0f ? std::round(p.x - p.half_w) + p.half_w : p.x, oy = p.angle == 0.0f ? std::round(p.y - p.half_h) + p.half_h : p.y;
   const int x0 = std::max(0, static_cast<int>(std::floor(ox - rx))), x1 = std::min(s.width, static_cast<int>(std::ceil(ox + rx)));
   const int y0 = std::max(0, static_cast<int>(std::floor(oy - ry))), y1 = std::min(s.height, static_cast<int>(std::ceil(oy + ry)));
+  touched_.Add(Box{x0, y0, x1, y1});
   for (int y = y0; y < y1; ++y) {
     for (int x = x0; x < x1; ++x) {
       const float dx = static_cast<float>(x) + 0.5f - ox, dy = static_cast<float>(y) + 0.5f - oy;

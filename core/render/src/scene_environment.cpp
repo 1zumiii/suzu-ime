@@ -22,7 +22,7 @@ void SceneRenderer::Reflect(const Scene& s, Box area) {
   const Surroundings around(s);
   const LinearColor sky = env.sky, ground = env.ground, win = env.window, amb = s.ambient;
   for (int y = area.y0; y < area.y1; ++y) {
-    const size_t row = static_cast<size_t>(y) * stride_;
+    const size_t row = SurfaceRow(y);
     for (int x = area.x0; x < area.x1; x += 4) {
       const size_t p = row + x;
       const F4 alpha = F4::Load(&f.alpha[p]);
@@ -74,7 +74,7 @@ void SceneRenderer::Occlude(const Scene& s, Box area) {
     const int y0 = std::max(area.y0, static_cast<int>(e.rect.top - reach)), y1 = std::min(area.y1, static_cast<int>(e.rect.bottom + reach) + 1);
     const F4 self = static_cast<float>(i);
     for (int y = y0; y < y1; ++y) {
-      const size_t row = static_cast<size_t>(y) * stride_;
+      const size_t row = SurfaceRow(y);
       for (int x = x0; x < x1; x += 4) {
         const size_t p = row + x;
         const F4 top = F4::FromInt(&f.top[p]);

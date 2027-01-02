@@ -649,6 +649,7 @@ void SceneRenderer::DrawRefraction(const Scene& s, int index, std::vector<P>& ou
   const float tint[3] = {m.tint.r * m.bright, m.tint.g * m.bright, m.tint.b * m.bright};
   const bool blooms = m.bloom > 0.0f && !under && bright_w_ > 0;
   std::array<int, 64> mine{};
+  touched_.Add(box);
   for (int y = box.y0; y < box.y1; ++y) {
     const float* noise = NoiseRow(y + 5);
     for (int x = box.x0; x < box.x1; ++x) {

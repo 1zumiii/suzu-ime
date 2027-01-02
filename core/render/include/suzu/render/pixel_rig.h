@@ -129,6 +129,8 @@ struct PixelInk {
   std::vector<uint8_t> dry, wet;
   int width = 0, height = 0, stride = 0;
   int margin = 0;  // 四周比排版画布多出多少像素
+  int left = 0, top = 0, right = -1, bottom = -1;  // 有墨迹的范围，right 小于 0 为还没量
+  void Measure() noexcept;
 };
 
 // 跨帧保存液面。换选当帧就灌过文字，之后的动画随时可以被下一次打断

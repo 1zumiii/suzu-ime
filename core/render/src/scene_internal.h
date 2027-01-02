@@ -17,6 +17,7 @@ namespace suzu::render {
 inline constexpr int kMaxSide = 8192;
 // 网格每轴超采样数：模型合计占的像素多时少取几个，免得每帧太久
 inline constexpr int kModelSamples = 3;
+inline constexpr float kModelRoom = 1.4f;  // 模型四周留多大，在这以内浮动不必重算整张图
 inline constexpr float kFineModelPixels = 200e3f, kFairModelPixels = 600e3f;
 // 一帧里所有光环加起来最多算多少次像素距离，超出时收窄柔光
 inline constexpr float kRingBudget = 16e6f;
@@ -61,15 +62,28 @@ inline const std::vector<float>& EncodeTable() {
   return table;
 }
 
-inline float DecodeSrgb(float v) noexcept {  // [0, 255]，在表里按比例取
+inline const std::array<float, 257>& DecodeSrgbTable() noexcept {
   static const std::array<float, 257> table = [] {
     std::array<float, 257> t{};
     for (int i = 0; i < 257; ++i) t[static_cast<size_t>(i)] = ToLinear(Rgba{static_cast<uint8_t>(std::min(i, 255)), 0, 0, 255}).r;
     return t;
   }();
+  return table;
+}
+inline float DecodeSrgb(float v) noexcept {  // [0, 255]，在表里按比例取
+  const std::array<float, 257>& table = DecodeSrgbTable();
   const float at = std::clamp(v, 0.0f, 255.0f);
   const size_t i = static_cast<size_t>(at);
   return table[i] + (table[i + 1] - table[i]) * (at - static_cast<float>(i));
+}
+
+inline F4 DecodeSrgb(F4 v) noexcept {  // 四个一起取
+  const F4 at = Clamp(v, 0.0f, 255.0f);
+  int32_t i[4];
+  at.StoreInt(i);
+  const float* t = DecodeSrgbTable().data();
+  const float a[4] = {t[i[0]], t[i[1]], t[i[2]], t[i[3]]}, b[4] = {t[i[0] + 1], t[i[1] + 1], t[i[2] + 1], t[i[3] + 1]};
+  return F4::Load(a) + (F4::Load(b) - F4::Load(a)) * (at - F4::FromInt(i));
 }
 
 inline F4 ToneMap(F4 v) noexcept {

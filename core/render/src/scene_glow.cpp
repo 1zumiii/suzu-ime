@@ -72,7 +72,7 @@ NearLight::NearLight(const Scene& s, const std::vector<LinearColor>& shadow)
 void NearLight::Seek(int y) {
   py_ = y + 0.5f;
   here_.clear();
-  x0_ = s_.width, x1_ = 0;
+  soft0_ = soft1_ = 0;
   for (const SceneGlow& g : s_.glows) {
     float x0 = g.position.x, x1 = x0, y0 = g.position.y, y1 = y0;
     for (int i = 0; i < g.tail_count; ++i) {
@@ -83,12 +83,13 @@ void NearLight::Seek(int y) {
     if (left <= 0.0f) continue;
     const float half = std::sqrt(left);
     here_.push_back(Span{&g, static_cast<int>(std::floor(x0 - half)), static_cast<int>(std::ceil(x1 + half)) + 1});
-    x0_ = std::min(x0_, here_.back().x0 - 4);
-    x1_ = std::max(x1_, here_.back().x1);
   }
   if (!shaded_) return;
   row_.Seek(y);
-  x0_ = 0, x1_ = s_.width;
+  int first = 0, last = LowSize(s_.width);
+  while (first < last && !(row_.Cell(first).r > 0.0f)) ++first;
+  while (last > first && !(row_.Cell(last - 1).r > 0.0f)) --last;
+  if (last > first) soft0_ = (first - 1) * kLow, soft1_ = (last + 1) * kLow;
 }
 
 void SceneRenderer::CoverRow(const Scene& s, int y, std::vector<float>& row, bool clear) const {

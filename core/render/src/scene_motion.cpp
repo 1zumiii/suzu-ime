@@ -618,6 +618,17 @@ bool BuildSceneWithMotion(const DisplayList& list, const SceneTheme& theme, floa
   return true;
 }
 
+void PixelInk::Measure() noexcept {
+  left = width, top = height, right = bottom = 0;
+  for (int y = 0; y < height; ++y) {
+    const uint8_t *d = &dry[static_cast<size_t>(y) * static_cast<size_t>(stride)], *w = &wet[static_cast<size_t>(y) * static_cast<size_t>(stride)];
+    for (int x = 0; x < width; ++x) {
+      if (d[x * 4 + 3] == 0 && w[x * 4 + 3] == 0) continue;
+      left = std::min(left, x), right = std::max(right, x + 1), top = std::min(top, y), bottom = y + 1;
+    }
+  }
+}
+
 template <class P>
 void CompositeSlideText(const SceneTextSlide& slide, const PixelInk& ink, int width, int height,
                         std::vector<P>& out) {
@@ -626,14 +637,19 @@ void CompositeSlideText(const SceneTextSlide& slide, const PixelInk& ink, int wi
     return;
   }
   const int m = ink.margin;
+  const bool known = ink.right >= 0;
+  int room = 0;
+  for (int i = 0; i < slide.spot_count; ++i) room = std::max({room, std::abs(slide.spots[static_cast<size_t>(i)].dx), std::abs(slide.spots[static_cast<size_t>(i)].dy)});
+  const int x0 = known ? std::max(0, ink.left - room) : 0, x1 = known ? std::min(ink.width, ink.right + room) : ink.width;
+  const int y0 = known ? std::max(0, ink.top - room) : 0, y1 = known ? std::min(ink.height, ink.bottom + room) : ink.height;
   static constexpr uint8_t kNone[4] = {0, 0, 0, 0};
   const bool shifted = std::any_of(slide.spots.begin(), slide.spots.begin() + slide.spot_count,
                                    [](const SceneTextSpot& s) { return s.dx != 0 || s.dy != 0; });
-  for (int y = 0; y < ink.height; ++y) {
+  for (int y = y0; y < y1; ++y) {
     const int oy = y - m + slide.origin_y;
     if (oy < 0 || oy >= height) continue;
     const float py = static_cast<float>(oy) + 0.5f;
-    for (int x = 0; x < ink.width; ++x) {
+    for (int x = x0; x < x1; ++x) {
       const int ox = x - m + slide.origin_x;
       if (ox < 0 || ox >= width) continue;
       const uint8_t *dry = nullptr, *wet = nullptr;

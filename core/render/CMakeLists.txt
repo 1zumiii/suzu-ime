@@ -28,6 +28,7 @@ add_library(suzu_render_core STATIC
   src/scene_pager.cpp
   src/scene_texture.cpp
   src/scene_renderer.cpp
+  src/scene_shade.cpp
   src/scene_mesh_raster.cpp
   src/mesh_tracer.cpp
   src/scene_refract.cpp
@@ -102,6 +103,21 @@ if(SUZU_RENDER_BUILD_TESTS)
     target_compile_options(suzu_render_headless PRIVATE /utf-8 /W4)
   else()
     target_compile_options(suzu_render_headless PRIVATE -Wall -Wextra)
+  endif()
+
+  # 场景计时，只编译，不算测试。看数字时要用 Release
+  add_executable(suzu_render_bench
+    tools/scene_bench.cpp
+  )
+  target_link_libraries(suzu_render_bench PRIVATE suzu_render_core)
+  target_compile_definitions(suzu_render_bench PRIVATE
+    SUZU_RENDER_THEMES="${CMAKE_CURRENT_SOURCE_DIR}/themes"
+    SUZU_RENDER_SCENES="${CMAKE_CURRENT_SOURCE_DIR}/tests/scenes"
+  )
+  if(MSVC)
+    target_compile_options(suzu_render_bench PRIVATE /utf-8 /W4)
+  else()
+    target_compile_options(suzu_render_bench PRIVATE -Wall -Wextra)
   endif()
 
   # Headless 像素级视觉回归测试集（入库参考图在 tests/golden/*.png）
