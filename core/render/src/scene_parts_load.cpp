@@ -309,6 +309,28 @@ bool LoadSurfaceFx(const Value& slot, const std::string& at, SceneThemeSurfaceFx
   return true;
 }
 
+bool LoadSceneGroups(const Value& root, std::string& error) {
+  const Value* groups = root.Find("groups");
+  std::vector<std::string> names;
+  if (groups != nullptr) {
+    if (!groups->Is(Value::Kind::kArray) || groups->array.size() > 32) return error = "groups: expected at most 32 names", false;
+    for (const Value& g : groups->array) {
+      if (!g.Is(Value::Kind::kString) || g.string.empty() || std::find(names.begin(), names.end(), g.string) != names.end()) return error = "groups: expected different names", false;
+      names.push_back(g.string);
+    }
+  }
+  for (const char* list : {"lights", "models", "rings", "halos", "sprites", "particles"}) {
+    const Value* all = root.Find(list);
+    for (size_t i = 0; all != nullptr && i < all->array.size(); ++i) {
+      const Value* g = all->array[i].Find("group");
+      if (g != nullptr && (!g->Is(Value::Kind::kString) || std::find(names.begin(), names.end(), g->string) == names.end())) {
+        return error = std::string(list) + "[" + std::to_string(i) + "].group: not listed in groups", false;
+      }
+    }
+  }
+  return true;
+}
+
 bool LoadSceneSprites(const Value& root, SceneTheme& theme, std::string& error) {
   const Value* all = root.Find("sprites");
   if (all == nullptr) return true;
@@ -317,7 +339,7 @@ bool LoadSceneSprites(const Value& root, SceneTheme& theme, std::string& error) 
     const Node n{&all->array[i], "sprites[" + std::to_string(i) + "]", error};
     SceneThemeSprite m{};
     bool hidden = false;
-    if (!n.Keys({"name", "hidden", "anchor", "position", "offset", "unit", "palette", "rows", "frames", "fps", "opacity", "bloom", "z", "motion", "when", "selected", "ease", "follow", "on",
+    if (!n.Keys({"name", "hidden", "group", "anchor", "position", "offset", "unit", "palette", "rows", "frames", "fps", "opacity", "bloom", "z", "motion", "when", "selected", "ease", "follow", "on",
                  "route", "stretch", "states", "next"})) return false;
     auto art = std::make_shared<SpriteArt>();
     if (const Value* name = n.v->Find("name"); name != nullptr && !name->Is(Value::Kind::kString)) return n.Bad("name", "expected string");
@@ -344,7 +366,7 @@ bool LoadSceneParticles(const Value& root, SceneTheme& theme, std::string& error
     int shape = 0, from = 0, side = 5;
     float seed = 1.0f, direction = -90.0f, spread = 360.0f;
     std::array<float, 2> spin{};
-    if (!n.Keys({"name", "hidden", "anchor", "when", "z", "seed", "shape", "palette", "rows", "frames", "fps", "from", "side", "outward", "position", "offset", "span", "rate", "burst", "life", "speed",
+    if (!n.Keys({"name", "hidden", "group", "anchor", "when", "z", "seed", "shape", "palette", "rows", "frames", "fps", "from", "side", "outward", "position", "offset", "span", "rate", "burst", "life", "speed",
                  "direction", "spread", "gravity", "drag", "sway", "size", "scale", "colors", "stops", "vary", "opacity", "fade", "twinkle", "spin", "tumble", "trail", "soft", "hollow", "bloom", "clear_text"})) return false;
     if (const Value* name = n.v->Find("name"); name != nullptr && !name->Is(Value::Kind::kString)) return n.Bad("name", "expected string");
     if (!n.Flag("hidden", hidden) || !n.Pick("when", {"always", "horizontal", "vertical"}, m.when) || !n.Num("z", -kMaxDepth, kMaxDepth, m.z) || !n.Num("seed", 0, 1000000, seed) ||

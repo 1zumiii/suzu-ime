@@ -96,6 +96,7 @@ bool SetSurfaceFx(Value& slot, std::string_view name, bool on) {
 }
 
 bool NeedsLightProps(const Value& root) {
+  if (root.Find("groups") != nullptr) return true;
   for (const char* list : {"lights", "rings"}) {
     const Value* all = root.Find(list);
     if (all == nullptr) continue;

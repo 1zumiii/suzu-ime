@@ -92,7 +92,7 @@ struct SceneDocument: Sendable {
     private static func layers(_ view: SceneJSON) -> [ScenePartID?] { view["layers"]?.items.map(id) ?? [] }
 
     /// [种类, 序号]；种类不是部件时为 nil
-    private static func id(_ pair: SceneJSON) -> ScenePartID? {
+    static func id(_ pair: SceneJSON) -> ScenePartID? {
         let v = pair.items.compactMap(\.double)
         guard v.count == 2, let kind = ScenePartKind(rawValue: Int32(v[0])) else { return nil }
         return ScenePartID(kind: kind, index: Int(v[1]))

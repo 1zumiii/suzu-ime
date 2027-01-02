@@ -153,6 +153,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/App/SkinSelfCheck.swift
   SuzuSettings/Sources/App/SceneSelfCheck.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Boards.swift
+  SuzuSettings/Sources/App/SceneSelfCheck+Groups.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Styles.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Packages.swift
   SuzuSettings/Sources/App/SceneSelfCheck+Rebuild.swift
@@ -171,6 +172,7 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Settings/ReleaseNotes.swift
   SuzuSettings/Sources/Settings/ReleaseNotesImages.swift
   SuzuSettings/Sources/Settings/Components.swift
+  SuzuSettings/Sources/Settings/NumberScrub.swift
   SuzuSettings/Sources/Settings/SettingsFormStyle.swift
   SuzuSettings/Sources/Settings/AppearanceView.swift
   SuzuSettings/Sources/Studio/SceneJSON.swift
@@ -193,6 +195,8 @@ set(SUZU_SETTINGS_SOURCES
   SuzuSettings/Sources/Studio/StudioView.swift
   SuzuSettings/Sources/Studio/StudioTopBar.swift
   SuzuSettings/Sources/Studio/StudioOutliner.swift
+  SuzuSettings/Sources/Studio/StudioOutliner+Parts.swift
+  SuzuSettings/Sources/Studio/SceneStudio+Groups.swift
   SuzuSettings/Sources/Studio/StudioVectorRows.swift
   SuzuSettings/Sources/Studio/StudioCards.swift
   SuzuSettings/Sources/Studio/ColorSwatch.swift

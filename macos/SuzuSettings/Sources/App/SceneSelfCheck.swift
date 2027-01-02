@@ -105,6 +105,7 @@ enum SceneSelfCheck {
         try firstEdit(root)
         try parts(root)
         try layers(root)
+        try MainActor.assumeIsolated { try groups(root) }
         try linkedRings(root, samples)
         try motion(root)
         try models(root)
@@ -350,13 +351,17 @@ enum SceneSelfCheck {
         let m = try Machine(root, scene: ("orbit", orbit)), vm = m.studio
         vm.select(.part(gem))
         func order() -> String { vm.structureGroups[3].items.map(\.name).joined(separator: " ") }
-        func drag(_ from: Int, _ to: Int) { vm.dropLayer(vm.structureGroups[3].items, from: from, to: to) }
+        func drag(_ from: Int, _ to: Int) {
+            let rows = vm.outlineRows
+            guard rows.indices.contains(from), let p = rows[from].part else { return }
+            vm.drop([p], to < rows.count ? .beside(rows[to].id, above: true) : .bottom)
+        }
         func can(_ title: String) -> Bool { vm.layerActions(.part(gem)).first { $0.title == title }!.enabled }
         func act(_ title: String) { vm.layerActions(.part(gem)).first { $0.title == title }!.run() }
         let original = "主灯 灯光 2 模型 光环 候选框"
         try check(order() == original && vm.value(.depth) == 5, "默认前后")
         try check(!vm.structureGroups[3].contains(.overall), "候选框那一行不算场景的元素")
-        for (from, to) in [(4, 0), (0, 5), (2, 2), (2, 3), (9, 0), (2, 9)] { drag(from, to) }
+        for (from, to) in [(4, 0), (0, 5), (2, 2), (2, 3), (9, 0)] { drag(from, to) }
         try check(!vm.canRestore && order() == original, "候选框、灯光拖不动，放回原处不算改动")
 
         drag(2, 5)

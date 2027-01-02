@@ -54,6 +54,7 @@ add_library(suzu_render_core STATIC
   src/appearance/schema.cpp
   src/appearance/scene_editor.cpp
   src/appearance/scene_editor_ext.cpp
+  src/appearance/scene_editor_groups.cpp
   src/appearance/scene_editor_parts.cpp
   src/appearance/particle_presets.cpp
 )
@@ -88,6 +89,7 @@ if(SUZU_RENDER_BUILD_TESTS)
     tests/surroundings_tests.cpp
     tests/refraction_tests.cpp
     tests/ray_shadow_tests.cpp
+    tests/group_tests.cpp
     tests/texture_tests.cpp
     tests/dynamic_range_tests.cpp
     tests/particle_tests.cpp

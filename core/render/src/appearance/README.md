@@ -42,6 +42,8 @@
 
 `view.layers` 从前到后列出除灯光以外的部件，`[0, 0]` 是候选框。`view.parts` 里这些部件带 `z`、`frontmost`、`backmost`。
 
+`view.outline` 是大纲里的每一行，界面照着画即可：`row` 为 `group`（组名 `group`、成员数 `count`）、`part`（`part`、所在的组 `group`）或 `box`（候选框）。灯光在上，其余从前到后。一组排在它最前面的部件那里，成员紧跟其后。空的组排在最上面。
+
 ### 编号
 
 编号就是不含扩展名的文件名。
@@ -77,6 +79,8 @@
 | `part.depth` | `part`、`value`：前后位置，灯光没有 |
 | `part.arrange` | `part`、`to`（`front`、`forward`、`backward`、`back`）：置顶、上移、下移、置底 |
 | `part.place` | `part`、`row`：移动到 `layers` 中的目标行，从 0 开始，0 表示最前方 |
+| `part.group` | `part`、`group`：归到这一组，没有时新建，空字符串为移出。另给 `near`（`[种类, 索引]`，候选框为 `[0, 0]`）和 `side`（`front`、`back`）时，顺带挪到它前面或后面。灯光只归类 |
+| `group.add`、`group.rename`、`group.remove` | `group`；`group`、`to`；`group`、`parts`（`true` 为连部件一起删，省略时只解散）。分组只用来收纳，不影响画面 |
 | `part.animate` | `part`、`group`（`pulse`、`motion`）、`on` |
 | `part.animate_number` | `part`、`group`、`key`、`value`、`index` |
 | `part.light`、`part.light_color`、`part.light_number`、`part.light_pulse`、`part.light_pulse_number` | 模型和光环自带的灯：`part`、`on`；`color`；`key`、`value`；`on`；`key`、`value` |

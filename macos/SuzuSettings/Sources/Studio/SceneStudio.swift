@@ -296,6 +296,10 @@ final class SceneStudio {
     /// 最近一次顺带放的主灯和前后的环境光，换回不需要灯的材质时据此还原
     @ObservationIgnored var autoLight: (scene: String, light: String, before: Double, after: Double)?
 
+    /// 大纲里展开着的部件分组，和按住 ⌘、⇧ 一起选中的部件
+    var openPartGroups: Set<String> = []
+    var markedParts: Set<ScenePartID> = []
+
     // MARK: 折叠的分组
 
     /// 属性栏里展开着的分组，按标题记

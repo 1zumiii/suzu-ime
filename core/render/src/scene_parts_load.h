@@ -16,6 +16,8 @@ bool LoadPartStates(const json::Value& part, const std::string& at, size_t frame
 bool LoadModelShape(const json::Value& part, const std::string& at, SceneThemeModel& m, std::string& error);
 bool LoadModelRefract(const json::Value& part, const std::string& at, SceneRefract& out, std::string& error);
 bool LoadSurfaceFx(const json::Value& slot, const std::string& at, SceneThemeSurfaceFx& out, std::string& error);
+// 编辑器里的分组：名字不重复，部件写的 group 都在其中。不影响画面
+bool LoadSceneGroups(const json::Value& root, std::string& error);
 bool LoadSceneSprites(const json::Value& root, SceneTheme& theme, std::string& error);
 bool LoadSceneParticles(const json::Value& root, SceneTheme& theme, std::string& error);
 bool LoadScenePixelate(const json::Value& root, SceneTheme& theme, std::string& error);

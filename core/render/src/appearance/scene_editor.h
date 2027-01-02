@@ -1,6 +1,8 @@
 #pragma once
 
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "json_edit.h"
 
@@ -68,6 +70,14 @@ bool PutPart(int kind, Value& part, const Value& op);
 bool PutSlot(Value& slot, const Value& op);
 bool PutScene(Value& root, const Value& op);
 Value NewSprite();
+// scene_editor_groups.cpp：部件的分组，只管归类，不影响画面
+std::string GroupOf(const Value* part);
+bool HasGroup(const Value& root, std::string_view name);
+bool AddGroup(Value& root, std::string_view name);
+bool RenameGroup(Value& root, std::string_view from, std::string_view to);
+bool RemoveGroup(Value& root, std::string_view name, bool parts);
+// 大纲里的每一行。front_to_back 为灯光以外的部件和候选框 (0, 0)
+Value OutlineView(const Value& root, const std::vector<std::pair<int, int>>& front_to_back);
 // particle_presets.cpp：换成一组现成的参数（sparks、stardust、bubbles、snow、petals），名字、前后、种子不变。没有这一组时返回 false
 bool UseParticlePreset(Value& part, std::string_view id);
 bool HasSurfaceFx(const Value* slot, std::string_view name);

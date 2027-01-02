@@ -9,11 +9,19 @@ struct StudioOutliner: View {
     @State private var query = ""
     @State private var collapsed: Set<CanvasTarget> = [.decor]
     @State private var hovered: CanvasTarget?
-    @FocusState private var focused: Bool
+    @FocusState var focused: Bool
+    // 部件分组，见 StudioOutliner+Parts.swift
+    @State var hoveredGroup: String?
+    @State var renaming: String?
+    @State var renameText = ""
+    @FocusState var renameFocus: Bool
+    @State var drag: OutlineDragState?
+    @GestureState var pressing = false
+    @State var frames = OutlineFrames()
 
-    private var cleanQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    var cleanQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
-    private func matches(_ item: StructureItem) -> Bool {
+    func matches(_ item: StructureItem) -> Bool {
         guard !cleanQuery.isEmpty else { return true }
         return item.name.lowercased().contains(cleanQuery) || item.detail.lowercased().contains(cleanQuery)
     }
@@ -59,92 +67,80 @@ struct StudioOutliner: View {
             .padding(.vertical, 7)
 
             ScrollViewReader { reader in
-                List {
-                    // 1. 环境与后期
-                    if let sceneGroup, matches(sceneGroup.head) || !cleanQuery.isEmpty {
-                        if matches(sceneGroup.head) {
-                            sectionHeader(String(localized: "环境与后期"), trailing: String(localized: "全局"))
-                            rowView(sceneGroup.head, badge: studio.sceneActive ? String(localized: "场景") : String(localized: "未启用"), tint: .orange)
-                                .id(sceneGroup.head.target)
+                // 不用 List：滚出去的行会被收走，正拖着的那一行也不例外
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // 1. 环境与后期
+                        if let sceneGroup, matches(sceneGroup.head) || !cleanQuery.isEmpty {
+                            if matches(sceneGroup.head) {
+                                sectionHeader(String(localized: "环境与后期"), trailing: String(localized: "全局"))
+                                rowView(sceneGroup.head, badge: studio.sceneActive ? String(localized: "场景") : String(localized: "未启用"), tint: .orange)
+                                    .id(sceneGroup.head.target)
+                            }
                         }
-                    }
 
-                    // 2. 场景实体（保留 Z=0 候选框分界线并支持原生拖拽改前后）
-                    if let sceneGroup {
-                        let visibleSceneItems = cleanQuery.isEmpty ? sceneGroup.items : sceneGroup.items.filter { !$0.isDivider && matches($0) }
-                        if !visibleSceneItems.isEmpty || cleanQuery.isEmpty {
-                            sectionHeader(String(localized: "场景部件"), trailing: String(localized: "前后顺序"))
-                            if visibleSceneItems.isEmpty {
+                        // 2. 场景实体（保留 Z=0 候选框分界线，可拖动改前后和分组）
+                        if let sceneGroup {
+                            let rows = partRows
+                            if !sceneGroup.items.isEmpty, !rows.isEmpty || cleanQuery.isEmpty {
+                                partsSection
+                            } else if cleanQuery.isEmpty {
+                                sectionHeader(String(localized: "场景部件"), trailing: nil)
                                 Text("点击右上角「+ 添加」加入灯光、光环、贴图或 3D 模型。")
                                     .font(.caption)
                                     .foregroundStyle(.tertiary)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
-                                    .listRowSeparator(.hidden)
-                                    .listRowBackground(Color.clear)
-                                    .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
-                            } else {
-                                ForEach(visibleSceneItems) { item in
-                                    if item.isDivider {
-                                        zPlaneDivider(item.name)
-                                            .listRowSeparator(.hidden)
-                                            .listRowBackground(Color.clear)
-                                            .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
-                                            .moveDisabled(true)
-                                    } else {
-                                        rowView(item, badge: partBadge(item.target), tint: partTint(item.target))
-                                            .id(item.target)
-                                            .moveDisabled(!cleanQuery.isEmpty || !item.canDrag || !studio.editable)
-                                    }
-                                }
-                                .onMove { from, to in
-                                    guard cleanQuery.isEmpty, let i = from.first else { return }
-                                    studio.dropLayer(sceneGroup.items, from: i, to: to)
-                                }
+                                    .modifier(OutlineRowStyle())
                             }
                         }
-                    }
 
-                    // 3. 候选框实体（可折叠树）
-                    let anyUIMatch = uiGroups.contains { matches($0.head) || $0.items.contains(where: matches) }
-                    if anyUIMatch {
-                        sectionHeader(String(localized: "候选框元素"), trailing: nil)
-                        ForEach(uiGroups) { group in
-                            let headMatch = matches(group.head)
-                            let kids = cleanQuery.isEmpty ? group.items : group.items.filter(matches)
-                            if headMatch || !kids.isEmpty {
-                                let isExpanded = !cleanQuery.isEmpty || !collapsed.contains(group.id)
-                                groupHeadRow(group.head, expanded: isExpanded, hasKids: !group.items.isEmpty) {
-                                    if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) }
-                                }
-                                .id(group.head.target)
-                                if isExpanded {
-                                    ForEach(kids) { kid in
-                                        rowView(kid, indent: 34, badge: uiBadge(kid.target), tint: nil)
-                                            .id(kid.target)
+                        // 3. 候选框实体（可折叠树）
+                        let anyUIMatch = uiGroups.contains { matches($0.head) || $0.items.contains(where: matches) }
+                        if anyUIMatch {
+                            sectionHeader(String(localized: "候选框元素"), trailing: nil)
+                            ForEach(uiGroups) { group in
+                                let headMatch = matches(group.head)
+                                let kids = cleanQuery.isEmpty ? group.items : group.items.filter(matches)
+                                if headMatch || !kids.isEmpty {
+                                    let isExpanded = !cleanQuery.isEmpty || !collapsed.contains(group.id)
+                                    groupHeadRow(group.head, expanded: isExpanded, hasKids: !group.items.isEmpty) {
+                                        if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) }
+                                    }
+                                    .id(group.head.target)
+                                    if isExpanded {
+                                        ForEach(kids) { kid in
+                                            rowView(kid, indent: 34, badge: uiBadge(kid.target), tint: nil)
+                                                .id(kid.target)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, 8)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .environment(\.defaultMinListRowHeight, 26)
                 .onChange(of: studio.selected) { _, next in
                     // 在画布上选中收起来的图层时展开所在的组。选中组名本身不算，不然收不起来
                     if let g = uiGroups.first(where: { $0.items.contains { $0.target == next } }) { collapsed.remove(g.id) }
+                    if let p = next.part, case let g = studio.group(of: p), !g.isEmpty { studio.openPartGroups.insert(g) }
+                    if next.part.map(studio.markedParts.contains) != true { studio.markedParts = [] }
                     withAnimation(.easeInOut(duration: 0.15)) { reader.scrollTo(next) }
                 }
+                .onChange(of: studio.scene?.parts) { studio.markedParts = [] }   // 增删后序号会变
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frames.list = $0 }
+                .onChange(of: pressing) { _, on in if !on { drag = nil } }   // 手势被打断时没有收尾
+                .task(id: drag != nil) { await scrollWhileDragging(reader) }
             }
             .focusable()
             .focused($focused)
             .focusEffectDisabled()
-            .onDeleteCommand { studio.deletePart() }
+            .onDeleteCommand { if studio.markedParts.count > 1 { studio.deleteParts(Array(studio.markedParts)) } else { studio.deletePart() } }
 
             Divider().opacity(0.6)
             HStack {
-                Text(studio.sceneActive ? "上下拖动可调整前后" : "添加部件后自动创建场景")
+                Text(studio.sceneActive ? "拖动可调整前后或放入分组" : "添加部件后自动创建场景")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
@@ -159,6 +155,7 @@ struct StudioOutliner: View {
             .frame(height: 28)
         }
         .background(StudioLook.panel)
+        .overlay { dragBadge }
     }
 
     private func sectionHeader(_ title: String, trailing: String?) -> some View {
@@ -176,13 +173,10 @@ struct StudioOutliner: View {
         .padding(.horizontal, 8)
         .padding(.top, 8)
         .padding(.bottom, 2)
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6))
-        .moveDisabled(true)
+        .modifier(OutlineRowStyle(gap: 0, side: 6))
     }
 
-    private func zPlaneDivider(_ name: String) -> some View {
+    func zPlaneDivider(_ name: String) -> some View {
         HStack(spacing: 6) {
             Rectangle().fill(SyzygyTheme.accent.opacity(0.4)).frame(height: 1)
             Text("\(name)")
@@ -228,14 +222,18 @@ struct StudioOutliner: View {
         }
         .onHover { over in hovered = over ? item.target : (hovered == item.target ? nil : hovered) }
         .contextMenu { OutlinerContextMenu(actions: studio.layerActions(item.target)) }
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
-        .moveDisabled(true)
+        .modifier(OutlineRowStyle())
     }
 
     private func rowView(_ item: StructureItem, indent: CGFloat = 0, badge: String?, tint: Color?) -> some View {
-        let isSelected = studio.selected == item.target
+        rowView(item, indent: indent, badge: badge, tint: tint, marked: false, tap: { studio.select(item.target); focused = true },
+                menu: { OutlinerContextMenu(actions: studio.layerActions(item.target)) })
+            .modifier(OutlineRowStyle())
+    }
+
+    func rowView<Menu: View>(_ item: StructureItem, indent: CGFloat, badge: String?, tint: Color?, marked: Bool,
+                             tap: @escaping () -> Void, @ViewBuilder menu: () -> Menu) -> some View {
+        let isSelected = studio.selected == item.target || marked
         let isHovered = hovered == item.target
         return rowContent(item, active: isSelected, badge: badge, tint: tint, emphasized: isSelected || isHovered)
             .padding(.leading, indent + 7)
@@ -244,12 +242,9 @@ struct StudioOutliner: View {
             .background(rowFill(selected: isSelected, hovered: isHovered), in: RoundedRectangle(cornerRadius: 6))
             .overlay(alignment: .leading) { selectionBar(isSelected) }
             .contentShape(Rectangle())
-            .onTapGesture { studio.select(item.target); focused = true }
+            .onTapGesture(perform: tap)
             .onHover { over in hovered = over ? item.target : (hovered == item.target ? nil : hovered) }
-            .contextMenu { OutlinerContextMenu(actions: studio.layerActions(item.target)) }
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+            .contextMenu(menuItems: menu)
     }
 
     private func rowContent(_ item: StructureItem, active: Bool, badge: String?, tint: Color?, emphasized: Bool) -> some View {
@@ -289,7 +284,7 @@ struct StudioOutliner: View {
         }
     }
 
-    private func rowFill(selected: Bool, hovered: Bool) -> AnyShapeStyle {
+    func rowFill(selected: Bool, hovered: Bool) -> AnyShapeStyle {
         selected ? AnyShapeStyle(SyzygyTheme.accent.opacity(0.19)) : hovered ? AnyShapeStyle(Color.primary.opacity(0.05)) : AnyShapeStyle(.clear)
     }
 
@@ -303,7 +298,7 @@ struct StudioOutliner: View {
         }
     }
 
-    private func partTint(_ target: CanvasTarget) -> Color? {
+    func partTint(_ target: CanvasTarget) -> Color? {
         guard let kind = target.part?.kind else { return nil }
         switch kind {
         case .light: return Color(red: 0.96, green: 0.73, blue: 0.39)
@@ -315,7 +310,7 @@ struct StudioOutliner: View {
         }
     }
 
-    private func partBadge(_ target: CanvasTarget) -> String? {
+    func partBadge(_ target: CanvasTarget) -> String? {
         guard let kind = target.part?.kind else { return nil }
         switch kind {
         case .light: return String(localized: "灯光")
@@ -409,7 +404,7 @@ struct StudioAddEntityMenu: View {
     }
 }
 
-private struct OutlinerContextMenu: View {
+struct OutlinerContextMenu: View {
     let actions: [LayerAction]
     var body: some View {
         ForEach(actions) { a in

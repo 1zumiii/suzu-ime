@@ -301,6 +301,22 @@ class Scene {
       if (r.kind != kNone && Depth(r.kind, Part(r.kind, r.index)) != r.z) SetDepth(r.kind, *Part(r.kind, r.index), r.z);
     }
   }
+  // 紧挨着 near 放，在它前面或后面。near 的种类为 kNone 即候选框。本来就挨着时不动
+  void Beside(int kind, int index, std::pair<int, int> near, bool front) {
+    std::vector<std::pair<int, int>> rows = Ordered();
+    const std::pair<int, int> me{kind, index};
+    const auto was = std::find(rows.begin(), rows.end(), me) - rows.begin();
+    rows.erase(rows.begin() + was);
+    const auto at = std::find(rows.begin(), rows.end(), near) - rows.begin() + (front ? 0 : 1);
+    if (at != was) Place(kind, index, static_cast<int>(at));
+  }
+  // 从前到后，含候选框 (0, 0)
+  std::vector<std::pair<int, int>> Ordered() const {
+    std::vector<std::pair<int, int>> out;
+    const std::vector<Row> rows = Rows();
+    for (auto r = rows.rbegin(); r != rows.rend(); ++r) out.emplace_back(r->kind, r->index);
+    return out;
+  }
   // 在列表里挪一行；到了头但还被光环绕着时，再挪一次就完全离开
   void Step(int kind, int index, int side) {
     const std::vector<Row> rows = Rows();
@@ -710,7 +726,7 @@ Value Scene::View() const {
       const Value* p = Part(k, i);
       Value linked = Array();
       for (const auto& [lk, li] : Linked(k, i)) linked.array.push_back(Numbers({static_cast<double>(lk), static_cast<double>(li)}));
-      Value o = Object({{"kind", Number(k)}, {"index", Number(i)}, {"name", String(Trim(StringOf(p, "name")))}, {"hidden", Bool(FlagOf(p, "hidden"))},
+      Value o = Object({{"kind", Number(k)}, {"index", Number(i)}, {"name", String(Trim(StringOf(p, "name")))}, {"hidden", Bool(FlagOf(p, "hidden"))}, {"group", String(GroupOf(p))},
                                     {"sparse", Bool(k == kRing && (NumberOf(p, "ticks", 0) > 0 || NumberOf(p, "arc", 360) < 360 || FlagOf(p, "trail")))},
                                     {"linked", std::move(linked)}});
       if (Layered(k)) {
@@ -729,7 +745,7 @@ Value Scene::View() const {
                  {"ambient_color", String(light.empty() ? "#FFFFFF" : light)}, {"ambient", Number(ambient != nullptr ? NumberOf(ambient, "intensity", 1) : 0)},
                  {"glare", Number(NumberOf(&root_, "glare", 0))}, {"environment", EnvironmentView(root_)}, {"contact", Number(NumberOf(&root_, "contact", 0))}, {"lit", Bool(Count(kLight) > 0)}, {"part_lit", Bool(HasPartLight(root_))}, {"layout", LayoutView(root_)},
                  {"transitions", TransitionsView(root_)}, {"pour", PourView(root_)},
-                 {"slots", std::move(slots)}, {"parts", std::move(parts)}, {"layers", std::move(layers)}, {"files", FilesOf(root_)},
+                 {"slots", std::move(slots)}, {"parts", std::move(parts)}, {"layers", std::move(layers)}, {"outline", OutlineView(root_, Ordered())}, {"files", FilesOf(root_)},
                  // 用到了旧版不认识的键
                  {"traced", Bool(Traced(root_))},
                  {"needs", String(NeedsLightProps(root_) || NeedsRefraction(root_) ? kLightPropsSince : NeedsPartProps(root_) ? kPartPropsSince : NeedsSurroundings(root_) ? kSurroundingsSince : NeedsRecentScene(root_) ? kRecentSceneSince : (segmented || Deep() ? kStrokesSince : ""))}});
@@ -824,6 +840,21 @@ const std::map<std::string, Edit, std::less<>>& Edits() {
       s.Place(kind, i, static_cast<int>(num(op, "row")));
       return true;
     };
+    // 分组。near 和 side 一起写时顺带挪到那个部件（或候选框）的前面或后面，灯光没有前后
+    auto near = [](const Value& op) { return std::pair<int, int>{static_cast<int>(Scene::Item(&op, "near", 0, -1)), static_cast<int>(Scene::Item(&op, "near", 1, 0))}; };
+    auto reachable = [](const Scene& s, std::pair<int, int> n) { return n == std::pair<int, int>{kNone, 0} || (Scene::Layered(n.first) && s.Part(n.first, n.second) != nullptr); };
+    (*t)["part.group"] = [part, text, near, reachable](Scene& s, Value& root, const Value& op, auto&) {
+      const std::pair<int, int> me = part(op), by = near(op);
+      const std::string name = Trim(text(op, "group"));
+      if (s.Part(me.first, me.second) == nullptr || (!name.empty() && !HasGroup(root, name) && !AddGroup(root, name))) return false;
+      if (Value* p = s.Part(me.first, me.second); name.empty()) Remove(*p, "group");
+      else Set(*p, "group", String(name));
+      if (Scene::Layered(me.first) && me != by && reachable(s, by)) s.Beside(me.first, me.second, by, text(op, "side") != "back");
+      return true;
+    };
+    (*t)["group.add"] = [text](Scene&, Value& root, const Value& op, auto&) { return AddGroup(root, Trim(text(op, "group"))); };
+    (*t)["group.rename"] = [text](Scene&, Value& root, const Value& op, auto&) { return RenameGroup(root, text(op, "group"), Trim(text(op, "to"))); };
+    (*t)["group.remove"] = [text](Scene&, Value& root, const Value& op, auto&) { return RemoveGroup(root, text(op, "group"), FlagOf(&op, "parts")); };
     (*t)["part.add"] = [num, text](Scene& s, Value&, const Value& op, auto& added) {
       added.first = static_cast<int>(num(op, "kind"));
       return s.Add(added.first, added.second, text(op, "preset"));

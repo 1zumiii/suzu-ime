@@ -49,7 +49,7 @@ class ThemeReader {
   bool Read(const Value& root, SceneTheme& t) {
     float version = 0.0f;
     if (!Keys(root, "theme", {"version", "name", "template", "colors", "materials", "slots", "lights", "models", "rings", "halos",
-                             "ambient", "glare", "frost", "text", "pixel", "layout", "transitions", "environment", "contact", "sprites", "particles", "pixelate", "hdr"}) || !Num(root, "theme", "frost", 0, 0.9f, t.frost) ||
+                             "ambient", "glare", "frost", "text", "pixel", "layout", "transitions", "environment", "contact", "sprites", "particles", "pixelate", "hdr", "groups"}) || !LoadSceneGroups(root, error_) || !Num(root, "theme", "frost", 0, 0.9f, t.frost) ||
         !Num(root, "theme", "version", 1, 1, version, true) || !Str(root, "theme", "name", t.name, true) ||
         !Template(root, t) || !Choice(root, "theme", "colors", "theme", "user", t.user_colors) ||
         !Num(root, "theme", "glare", 0, 1, t.glare) || !Num(root, "theme", "contact", 0, 1, t.contact) || !Pixel(root, t) || !LoadSceneTransitions(root, t.transitions, error_) || ((t.pixel == nullptr || root.Find("materials") != nullptr) && !Materials(root, t.user_colors)) || !Slots(root, t)) {
@@ -499,7 +499,7 @@ class ThemeReader {
       const std::string at = "lights[" + std::to_string(i) + "]";
       SceneThemeLight l{};
       bool hidden = false;
-      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "size", "color", "intensity", "shadow", "motion", "pulse", "when", "selected", "ease", "follow", "on", "states", "next"}) || !Label(v, at, hidden) || !Anchor(v, at, l.anchor) ||
+      if (!Keys(v, at, {"name", "hidden", "group", "anchor", "position", "size", "color", "intensity", "shadow", "motion", "pulse", "when", "selected", "ease", "follow", "on", "states", "next"}) || !Label(v, at, hidden) || !Anchor(v, at, l.anchor) ||
           !LoadPartProps(v, at, l.props, error_) || !LoadPartStates(v, at, 0, l.props, error_) ||
           !Nums<3>(v, at, "position", {{{-4, 5}, {-4, 5}, {1, 1000}}}, {&l.u, &l.v, &l.z}, true) ||
           !Nums<2>(v, at, "size", {{{0, 2000}, {0, 2000}}}, {&l.width, &l.height}) || !Light(v, at, l.color) || !Num(v, at, "shadow", 0, 1, l.shadow) ||
@@ -554,7 +554,7 @@ class ThemeReader {
       SceneThemeModel m{};
       std::string file;
       bool hidden = false, back = false;
-      if (!Keys(v, at, {"name", "hidden", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "z", "motion", "light", "shadow", "gem", "refract", "texture", "bloom", "lit", "react", "squash", "bend", "perspective", "when", "selected", "ease", "follow", "on", "route", "stretch", "states", "next"}) || !LoadPartStates(v, at, 0, m.props, error_) || !LoadPartProps(v, at, m.props, error_) || !LoadModelShape(v, at, m, error_) || !Deg(v, at, "react", m.react) || !Flag(v, at, "lit", m.lit) || !Num(v, at, "bloom", 0, 8, m.bloom) ||
+      if (!Keys(v, at, {"name", "hidden", "group", "file", "anchor", "position", "offset", "size", "rotation", "spin", "layer", "z", "motion", "light", "shadow", "gem", "refract", "texture", "bloom", "lit", "react", "squash", "bend", "perspective", "when", "selected", "ease", "follow", "on", "route", "stretch", "states", "next"}) || !LoadPartStates(v, at, 0, m.props, error_) || !LoadPartProps(v, at, m.props, error_) || !LoadModelShape(v, at, m, error_) || !Deg(v, at, "react", m.react) || !Flag(v, at, "lit", m.lit) || !Num(v, at, "bloom", 0, 8, m.bloom) ||
           !Glow(v, at, m.light) || !Num(v, at, "shadow", 0, 1, m.shadow) || !Num(v, at, "gem", 0, 1, m.gem) || !LoadModelRefract(v, at, m.refract, error_) ||
           !Label(v, at, hidden) ||
           !Motion(v, at, 400, m.motion, true) ||
@@ -598,7 +598,7 @@ class ThemeReader {
       SceneRing& r = o.ring;
       float width = 1.0f, height = 1.0f, count = 1.0f, arc = 360.0f;
       bool trail = false, hidden = false;
-      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "size", "tilt", "width", "color", "opacity", "count", "start", "arc", "trail",
+      if (!Keys(v, at, {"name", "hidden", "group", "anchor", "position", "size", "tilt", "width", "color", "opacity", "count", "start", "arc", "trail",
                         "ticks", "glow", "speed", "z", "light", "shadow", "bloom", "depth", "when", "selected", "ease", "follow", "on", "states", "next"}) || !LoadPartProps(v, at, o.props, error_) || !LoadPartStates(v, at, 0, o.props, error_) || !Num(v, at, "bloom", 0, 8, r.bloom) || !Num(v, at, "depth", 0, 1, r.depth) ||
           !Glow(v, at, o.light) || !Num(v, at, "shadow", 0, 1, o.shadow) ||
           !Label(v, at, hidden) || !Depth(v, at, o.z) ||
@@ -630,7 +630,7 @@ class ThemeReader {
       SceneThemeHalo h{};
       float width = 1.0f, height = 1.0f;
       bool hidden = false;
-      if (!Keys(v, at, {"name", "hidden", "anchor", "position", "offset", "size", "diameter", "color", "opacity", "z", "motion", "pulse", "when", "selected", "ease", "follow", "on", "states", "next"}) || !LoadPartStates(v, at, 0, h.props, error_) ||
+      if (!Keys(v, at, {"name", "hidden", "group", "anchor", "position", "offset", "size", "diameter", "color", "opacity", "z", "motion", "pulse", "when", "selected", "ease", "follow", "on", "states", "next"}) || !LoadPartStates(v, at, 0, h.props, error_) ||
           !LoadPartProps(v, at, h.props, error_) || !Label(v, at, hidden) || !Depth(v, at, h.z) ||
           !Anchor(v, at, h.anchor, true) || !Nums<2>(v, at, "position", {{{-1, 2}, {-1, 2}}}, {&h.u, &h.v}) ||
           !Nums<2>(v, at, "offset", {{{-200, 200}, {-200, 200}}}, {&h.offset_x, &h.offset_y}) ||

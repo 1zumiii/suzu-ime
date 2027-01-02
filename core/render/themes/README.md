@@ -85,6 +85,8 @@
 
 `lights`、`models`、`rings`、`halos`、`sprites`、`particles` 的每一项还可以写 `name`（设置页里显示的名称）和 `hidden`（为 `true` 时不画，仍会检查内容，也计入数量上限）。
 
+部件多时可以分组：根上的 `groups` 列出组名（最多 32 个，不重复），部件写 `group` 指明在哪一组。分组只在绘境的大纲里归类，不影响画面和前后顺序。需要 4.2.0 及以上版本。
+
 ## 部件的通用属性
 
 `anchor` 指定部件的定位基准：`panel` 整个候选框（默认）、`selected` 选中的候选、`item` 每个候选各画一个、`pager` 翻页箭头、`header` 拼音行。锚点不存在时不绘制部件。`item` 不能用于 `lights`。`item`、`pager`、`header` 以及下面的键都需要 3.7.0 及以上版本，其中 `lights` 和 `rings` 使用下面的键、`rings` 使用 `item` 需要 4.2.0 及以上版本，旧版会拒绝整个场景。

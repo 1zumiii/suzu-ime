@@ -36,7 +36,7 @@ bool UseParticlePreset(Value& part, std::string_view id) {
   Value next;
   std::string error;
   if (it == kPresets.end() || !render::json::Parse(it->second, next, error)) return false;
-  for (const char* key : {"name", "hidden", "when", "z", "seed"}) {
+  for (const char* key : {"name", "hidden", "group", "when", "z", "seed"}) {
     if (const Value* v = part.Find(key)) Set(next, key, *v);
   }
   part = std::move(next);

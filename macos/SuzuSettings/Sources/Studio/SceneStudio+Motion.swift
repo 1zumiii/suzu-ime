@@ -99,14 +99,6 @@ extension SceneStudio {
         return groups
     }
 
-    /// 在图层列表里把 items 的第 from 行拖到第 to 行之前：照新位置改前后。拖到灯光上面就是最前
-    func dropLayer(_ items: [StructureItem], from: Int, to: Int) {
-        guard editable, items.indices.contains(from), (0...items.count).contains(to), let p = items[from].target.part, items[from].canDrag else { return }
-        let row = items[..<to].enumerated().filter { $0.offset != from && ($0.element.canDrag || $0.element.isDivider) }.count
-        guard scene?.layers.firstIndex(of: p) != row else { return }
-        edit { $0.place(p, row: row) }
-    }
-
     func canMoveLayer(_ p: ScenePartID, _ to: LayerMove) -> Bool {
         editable && scene?.atEnd(p, front: to == .front || to == .forward) == false
     }
