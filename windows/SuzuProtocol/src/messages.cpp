@@ -10,7 +10,21 @@ namespace {
 
 bool IsValidChannel(uint8_t raw) noexcept {
   return raw == static_cast<uint8_t>(ChannelKind::kInput) ||
-         raw == static_cast<uint8_t>(ChannelKind::kControl);
+         raw == static_cast<uint8_t>(ChannelKind::kControl) ||
+         raw == static_cast<uint8_t>(ChannelKind::kMenu);
+}
+
+bool IsValidAiState(uint8_t raw) noexcept {
+  return raw <= static_cast<uint8_t>(InputMenuAiState::kTrippedStalled);
+}
+
+bool IsValidMenuCommand(uint16_t raw) noexcept {
+  return raw >= static_cast<uint16_t>(InputMenuCommand::kSetAsciiModeOn) &&
+         raw <= static_cast<uint16_t>(InputMenuCommand::kOpenUserDir);
+}
+
+bool IsValidMenuExecStatus(uint8_t raw) noexcept {
+  return raw <= static_cast<uint8_t>(InputMenuExecStatus::kRejected);
 }
 
 bool IsValidArch(uint8_t raw) noexcept {
@@ -36,9 +50,12 @@ ErrorCode NegotiateHello(const HelloRequest& request,
     return ErrorCode::kVersionMismatch;
   }
 
-  const uint64_t server_caps = (request.channel == ChannelKind::kControl)
-                                   ? policy.control_capabilities
-                                   : policy.input_capabilities;
+  const uint64_t server_caps =
+      (request.channel == ChannelKind::kControl)
+          ? policy.control_capabilities
+          : (request.channel == ChannelKind::kMenu)
+                ? policy.menu_capabilities
+                : policy.input_capabilities;
 
   out_response.protocol_major = policy.protocol_major;
   out_response.negotiated_minor = high;
@@ -692,6 +709,139 @@ ErrorCode DecodeControlResponse(const std::vector<uint8_t>& payload,
     return ErrorCode::kMalformedPayload;
   }
   out_msg = std::move(msg);
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeGetInputMenuStateRequest(const GetInputMenuStateRequest& msg,
+                                         std::vector<uint8_t>& out_payload) {
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU64(msg.session_id);
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeGetInputMenuStateRequest(const std::vector<uint8_t>& payload,
+                                         GetInputMenuStateRequest& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  GetInputMenuStateRequest msg;
+  if (!reader.ReadU64(msg.session_id) || reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  out_msg = msg;
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeInputMenuStateResponse(const InputMenuStateResponse& msg,
+                                       std::vector<uint8_t>& out_payload) {
+  if (!IsValidAiState(static_cast<uint8_t>(msg.ai_state)) ||
+      (msg.allowed_actions & ~kMenuAllowAllMask) != 0) {
+    out_payload.clear();
+    return ErrorCode::kMalformedPayload;
+  }
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  const uint8_t flags = (msg.has_session ? 1u << 0 : 0u) |
+                        (msg.ascii_mode ? 1u << 1 : 0u) |
+                        (msg.traditionalization ? 1u << 2 : 0u) |
+                        (msg.ascii_punct ? 1u << 3 : 0u);
+  writer.WriteU8(flags);
+  writer.WriteU8(static_cast<uint8_t>(msg.ai_state));
+  writer.WriteU32(msg.allowed_actions);
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeInputMenuStateResponse(const std::vector<uint8_t>& payload,
+                                       InputMenuStateResponse& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  uint8_t flags = 0;
+  uint8_t raw_ai = 0;
+  uint32_t allowed = 0;
+  if (!reader.ReadU8(flags) || !reader.ReadU8(raw_ai) ||
+      !reader.ReadU32(allowed) || reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  if ((flags & ~0x0Fu) != 0 || !IsValidAiState(raw_ai) ||
+      (allowed & ~kMenuAllowAllMask) != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  InputMenuStateResponse msg;
+  msg.has_session = (flags & (1u << 0)) != 0;
+  msg.ascii_mode = (flags & (1u << 1)) != 0;
+  msg.traditionalization = (flags & (1u << 2)) != 0;
+  msg.ascii_punct = (flags & (1u << 3)) != 0;
+  msg.ai_state = static_cast<InputMenuAiState>(raw_ai);
+  msg.allowed_actions = allowed;
+  out_msg = msg;
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeExecuteInputMenuCommandRequest(
+    const ExecuteInputMenuCommandRequest& msg,
+    std::vector<uint8_t>& out_payload) {
+  if (!IsValidMenuCommand(static_cast<uint16_t>(msg.command))) {
+    out_payload.clear();
+    return ErrorCode::kMalformedPayload;
+  }
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU64(msg.session_id);
+  writer.WriteU16(static_cast<uint16_t>(msg.command));
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeExecuteInputMenuCommandRequest(
+    const std::vector<uint8_t>& payload,
+    ExecuteInputMenuCommandRequest& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  uint64_t session_id = 0;
+  uint16_t raw_cmd = 0;
+  if (!reader.ReadU64(session_id) || !reader.ReadU16(raw_cmd) ||
+      reader.Remaining() != 0 || !IsValidMenuCommand(raw_cmd)) {
+    return ErrorCode::kMalformedPayload;
+  }
+  ExecuteInputMenuCommandRequest msg;
+  msg.session_id = session_id;
+  msg.command = static_cast<InputMenuCommand>(raw_cmd);
+  out_msg = msg;
+  return ErrorCode::kOk;
+}
+
+ErrorCode EncodeExecuteInputMenuCommandResponse(
+    const ExecuteInputMenuCommandResponse& msg,
+    std::vector<uint8_t>& out_payload) {
+  if (!IsValidMenuExecStatus(static_cast<uint8_t>(msg.status))) {
+    out_payload.clear();
+    return ErrorCode::kMalformedPayload;
+  }
+  out_payload.clear();
+  detail::WireWriter writer(out_payload);
+  writer.WriteU8(static_cast<uint8_t>(msg.status));
+  const uint8_t flags = (msg.has_ascii_mode ? 1u << 0 : 0u) |
+                        (msg.ascii_mode ? 1u << 1 : 0u) |
+                        (msg.composing ? 1u << 2 : 0u);
+  writer.WriteU8(flags);
+  return ErrorCode::kOk;
+}
+
+ErrorCode DecodeExecuteInputMenuCommandResponse(
+    const std::vector<uint8_t>& payload,
+    ExecuteInputMenuCommandResponse& out_msg) {
+  detail::WireReader reader(payload.data(), payload.size());
+  uint8_t raw_status = 0;
+  uint8_t flags = 0;
+  if (!reader.ReadU8(raw_status) || !reader.ReadU8(flags) ||
+      reader.Remaining() != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  if (!IsValidMenuExecStatus(raw_status) || (flags & ~0x07u) != 0) {
+    return ErrorCode::kMalformedPayload;
+  }
+  ExecuteInputMenuCommandResponse msg;
+  msg.status = static_cast<InputMenuExecStatus>(raw_status);
+  msg.has_ascii_mode = (flags & (1u << 0)) != 0;
+  msg.ascii_mode = (flags & (1u << 1)) != 0;
+  msg.composing = (flags & (1u << 2)) != 0;
+  out_msg = msg;
   return ErrorCode::kOk;
 }
 

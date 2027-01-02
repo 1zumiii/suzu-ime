@@ -16,6 +16,7 @@ inline constexpr uint16_t kProtocolMinorV2 = 2;
 enum class ChannelKind : uint8_t {
   kInput = 1,
   kControl = 2,
+  kMenu = 3,
 };
 
 enum class ClientArch : uint8_t {
@@ -41,6 +42,10 @@ inline constexpr uint64_t kCapPageCommit = 1ull << 5;
 inline constexpr uint64_t kCapCatchUp = 1ull << 6;
 // 语音输入：可发 kVoiceRequest。录音和识别都在服务里，TIP 只认按键、取文字。
 inline constexpr uint64_t kCapVoice = 1ull << 7;
+// 输入菜单状态查询与单会话输入选项命令（仅 kInput 通道）。
+inline constexpr uint64_t kCapInputMenuState = 1ull << 8;
+// 桌面菜单管理命令（仅非沙盒 kMenu 通道）。
+inline constexpr uint64_t kCapDesktopMenu = 1ull << 9;
 
 // 只由服务处理、不进核心的 Command。快照的 english_idle_revert 或 english_focus_hint 为真时才发，旧服务不会收到。
 // 停在英文时按了键，arg 是已过去的毫秒数。回复里的 ascii_mode 是现在的状态，闲置够久时已切回中文。
@@ -71,6 +76,7 @@ struct ServerVersionPolicy {
   uint16_t max_minor = kProtocolMinorV0;
   uint64_t input_capabilities = kCapPing;
   uint64_t control_capabilities = kCapPing | kCapControlStatus;
+  uint64_t menu_capabilities = kCapPing;
 };
 
 struct ErrorResponse {
@@ -227,6 +233,85 @@ struct ControlResponse {
   std::string result_json;
 };
 
+enum class InputMenuAiState : uint8_t {
+  kUnavailable = 0,
+  kNoModel = 1,
+  kLoading = 2,
+  kReady = 3,
+  kDisabled = 4,
+  kBusy = 5,
+  kTripped = 6,
+  kTrippedStalled = 7,
+};
+
+enum class InputMenuCommand : uint16_t {
+  kNone = 0,
+  kSetAsciiModeOn = 1,
+  kSetAsciiModeOff = 2,
+  kSetTraditionalOn = 3,
+  kSetTraditionalOff = 4,
+  kSetAsciiPunctOn = 5,
+  kSetAsciiPunctOff = 6,
+  kSetAiEnabledOn = 7,
+  kSetAiEnabledOff = 8,
+  kRestoreAi = 9,
+  kOpenSettings = 10,
+  kSyncUserData = 11,
+  kOpenUserDir = 12,
+};
+
+constexpr bool IsInputOptionMenuCommand(InputMenuCommand cmd) noexcept {
+  const uint16_t v = static_cast<uint16_t>(cmd);
+  return v >= static_cast<uint16_t>(InputMenuCommand::kSetAsciiModeOn) &&
+         v <= static_cast<uint16_t>(InputMenuCommand::kSetAsciiPunctOff);
+}
+
+constexpr bool IsDesktopMenuCommand(InputMenuCommand cmd) noexcept {
+  const uint16_t v = static_cast<uint16_t>(cmd);
+  return v >= static_cast<uint16_t>(InputMenuCommand::kSetAiEnabledOn) &&
+         v <= static_cast<uint16_t>(InputMenuCommand::kOpenUserDir);
+}
+
+enum class InputMenuExecStatus : uint8_t {
+  kApplied = 0,
+  kQueued = 1,
+  kRejected = 2,
+};
+
+inline constexpr uint32_t kMenuAllowInputOptions = 1u << 0;
+inline constexpr uint32_t kMenuAllowAiControl = 1u << 1;
+inline constexpr uint32_t kMenuAllowOpenSettings = 1u << 2;
+inline constexpr uint32_t kMenuAllowSync = 1u << 3;
+inline constexpr uint32_t kMenuAllowOpenUserDir = 1u << 4;
+inline constexpr uint32_t kMenuAllowAllMask =
+    kMenuAllowInputOptions | kMenuAllowAiControl | kMenuAllowOpenSettings |
+    kMenuAllowSync | kMenuAllowOpenUserDir;
+
+struct GetInputMenuStateRequest {
+  uint64_t session_id = 0;
+};
+
+struct InputMenuStateResponse {
+  bool has_session = false;
+  bool ascii_mode = false;
+  bool traditionalization = false;
+  bool ascii_punct = false;
+  InputMenuAiState ai_state = InputMenuAiState::kUnavailable;
+  uint32_t allowed_actions = 0;
+};
+
+struct ExecuteInputMenuCommandRequest {
+  uint64_t session_id = 0;
+  InputMenuCommand command = InputMenuCommand::kNone;
+};
+
+struct ExecuteInputMenuCommandResponse {
+  InputMenuExecStatus status = InputMenuExecStatus::kRejected;
+  bool has_ascii_mode = false;
+  bool ascii_mode = false;
+  bool composing = false;
+};
+
 ErrorCode NegotiateHello(const HelloRequest& request,
                          const ServerVersionPolicy& policy,
                          const std::string& server_instance_id,
@@ -326,5 +411,29 @@ ErrorCode EncodeControlResponse(const ControlResponse& msg,
                                 std::vector<uint8_t>& out_payload);
 ErrorCode DecodeControlResponse(const std::vector<uint8_t>& payload,
                                 ControlResponse& out_msg);
+
+ErrorCode EncodeGetInputMenuStateRequest(const GetInputMenuStateRequest& msg,
+                                         std::vector<uint8_t>& out_payload);
+ErrorCode DecodeGetInputMenuStateRequest(const std::vector<uint8_t>& payload,
+                                         GetInputMenuStateRequest& out_msg);
+
+ErrorCode EncodeInputMenuStateResponse(const InputMenuStateResponse& msg,
+                                       std::vector<uint8_t>& out_payload);
+ErrorCode DecodeInputMenuStateResponse(const std::vector<uint8_t>& payload,
+                                       InputMenuStateResponse& out_msg);
+
+ErrorCode EncodeExecuteInputMenuCommandRequest(
+    const ExecuteInputMenuCommandRequest& msg,
+    std::vector<uint8_t>& out_payload);
+ErrorCode DecodeExecuteInputMenuCommandRequest(
+    const std::vector<uint8_t>& payload,
+    ExecuteInputMenuCommandRequest& out_msg);
+
+ErrorCode EncodeExecuteInputMenuCommandResponse(
+    const ExecuteInputMenuCommandResponse& msg,
+    std::vector<uint8_t>& out_payload);
+ErrorCode DecodeExecuteInputMenuCommandResponse(
+    const std::vector<uint8_t>& payload,
+    ExecuteInputMenuCommandResponse& out_msg);
 
 }  // namespace suzu::win::protocol

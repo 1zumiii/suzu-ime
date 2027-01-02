@@ -20,6 +20,7 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../core/render"
                  "${CMAKE_CURRENT_BINARY_DIR}/suzu_render_core")
 
 add_subdirectory(SuzuProtocol)
+add_subdirectory(SuzuInputMenu)
 add_subdirectory(SuzuTransport)
 add_subdirectory(SuzuSkin)
 add_subdirectory(SuzuTIP)

@@ -42,6 +42,11 @@ enum class MessageType : uint16_t {
   // 语音输入（kCapVoice）
   kVoiceRequest = 0x010F,
   kVoiceResponse = 0x0110,
+  // 输入菜单状态查询与输入选项命令（kCapInputMenuState），桌面管理命令（kCapDesktopMenu）。
+  kGetInputMenuStateRequest = 0x0111,
+  kInputMenuStateResponse = 0x0112,
+  kExecuteInputMenuCommandRequest = 0x0113,
+  kExecuteInputMenuCommandResponse = 0x0114,
 
   // Control management messages (protocol v1.2+)
   kControlRequest = 0x0201,
@@ -75,6 +80,10 @@ constexpr bool IsKnownMessageType(uint16_t raw_type) noexcept {
     case MessageType::kCommitResultRequest:
     case MessageType::kVoiceRequest:
     case MessageType::kVoiceResponse:
+    case MessageType::kGetInputMenuStateRequest:
+    case MessageType::kInputMenuStateResponse:
+    case MessageType::kExecuteInputMenuCommandRequest:
+    case MessageType::kExecuteInputMenuCommandResponse:
     case MessageType::kRenderRequest:
     case MessageType::kRenderResponse:
     case MessageType::kControlRequest:
