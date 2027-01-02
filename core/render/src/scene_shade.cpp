@@ -94,6 +94,11 @@ void SceneRenderer::Settle(const Scene& s, Box area, bool exact) {
     Shadow at;
   };
   std::vector<Cast> casts;
+  // 一盏灯在一行里不变的部分
+  struct Beam {
+    F4 x0, x1, dy, dz, dy2, dz2, r, g, b;
+    const float* open;  // 没被挡住的比例
+  };
   Box all;
   for (size_t j = 0; j < n_cast; ++j) {
     for (size_t i = 0; i < s.elements.size(); ++i) {
@@ -131,6 +136,7 @@ void SceneRenderer::Settle(const Scene& s, Box area, bool exact) {
   const int y0 = std::min(solid.Empty() ? drop.y0 : solid.y0, drop.Empty() ? solid.y0 : drop.y0), y1 = std::max(solid.y1, drop.y1);
   Rows(crew_.get(), y0, y1, [&](int first, int last) {
     std::vector<float> lit(wide * n_cast), cast(wide);
+    std::vector<Beam> beams;
     for (int y = first; y < last; ++y) {
       const bool has_solid = !solid.Empty() && y >= solid.y0 && y < solid.y1, has_drop = !drop.Empty() && y >= drop.y0 && y < drop.y1;
       if (!has_solid && !has_drop) continue;
@@ -189,23 +195,32 @@ void SceneRenderer::Settle(const Scene& s, Box area, bool exact) {
       if (!has_solid) continue;
 
       const float* noise = NoiseRow(y + 5);
+      beams.clear();
+      for (size_t j = 0; j < n_li; ++j) {
+        const SceneLight& l = s.lights[j];
+        const float dy = std::clamp(py, l.position.y - l.half_h, l.position.y + l.half_h) - py, dz = std::max(1.0f, l.position.z);
+        beams.push_back(Beam{l.position.x - l.half_w, l.position.x + l.half_w, dy, dz, dy * dy, dz * dz, l.color.r, l.color.g, l.color.b, &lit[j * wide]});
+      }
+      // 这一行各通道的起点，加上 x 就是像素
+      const auto at = [row](const std::vector<float>& v) { return v.data() + row; };
+      const float *alphas = at(f.alpha), *nxs = at(f.nx), *nys = at(f.ny), *nzs = at(f.nz), *roughs = at(f.rough), *reds = at(f.r), *greens = at(f.g), *blues = at(f.b);
+      const float *steady[3] = {at(steady_r_), at(steady_g_), at(steady_b_)}, *inverse = at(f.inv_alpha);
+      float *to_r = lit_r_.data() + row, *to_g = lit_g_.data() + row, *to_b = lit_b_.data() + row;
+      const Beam *from = beams.data(), *till = from + beams.size();
       for (int x = solid.x0; x < solid.x1; x += 4) {
         const size_t p = row + static_cast<size_t>(x);
-        const F4 alpha = F4::Load(&f.alpha[p]);
+        const F4 alpha = F4::Load(alphas + x);
         if (!AnyGt(alpha, 0.0f)) continue;
-        F4 r = F4::Load(&steady_r_[p]), g = F4::Load(&steady_g_[p]), b = F4::Load(&steady_b_[p]);
-        const F4 nx = F4::Load(&f.nx[p]), ny = F4::Load(&f.ny[p]), nz = F4::Load(&f.nz[p]);
-        const F4 a2 = F4::Load(&f.rough[p]);
+        F4 r = F4::Load(steady[0] + x), g = F4::Load(steady[1] + x), b = F4::Load(steady[2] + x);
+        const F4 nx = F4::Load(nxs + x), ny = F4::Load(nys + x), nz = F4::Load(nzs + x);
+        const F4 a2 = F4::Load(roughs + x), base_r = F4::Load(reds + x), base_g = F4::Load(greens + x), base_b = F4::Load(blues + x);
         const float xs[4] = {x + 0.5f, x + 1.5f, x + 2.5f, x + 3.5f};
         const F4 px = F4::Load(xs);
-        for (size_t j = 0; j < n_li; ++j) {
-          const SceneLight& l = s.lights[j];
+        for (const Beam* l = from; l != till; ++l) {
           // 面光源取离该像素最近的一点作代表
-          const F4 dx = Clamp(px, l.position.x - l.half_w, l.position.x + l.half_w) - px;
-          const F4 dy = std::clamp(py, l.position.y - l.half_h, l.position.y + l.half_h) - py;
-          const F4 dz = std::max(1.0f, l.position.z);
-          const F4 inv_r = F4(1.0f) / Sqrt(dx * dx + dy * dy + dz * dz);
-          const F4 lx = dx * inv_r, ly = dy * inv_r, lz = dz * inv_r, lz1 = lz + 1.0f;
+          const F4 dx = Clamp(px, l->x0, l->x1) - px;
+          const F4 inv_r = F4(1.0f) / Sqrt(dx * dx + l->dy2 + l->dz2);
+          const F4 lx = dx * inv_r, ly = l->dy * inv_r, lz = l->dz * inv_r, lz1 = lz + 1.0f;
           const F4 nl = Max(nx * lx + ny * ly + nz * lz, 0.0f);
           const F4 inv_h = F4(1.0f) / Sqrt(lx * lx + ly * ly + lz1 * lz1);
           const F4 nh = Clamp((nx * lx + ny * ly + nz * lz1) * inv_h, 0.0f, 1.0f);
@@ -213,15 +228,15 @@ void SceneRenderer::Settle(const Scene& s, Box area, bool exact) {
           const F4 h = F4(1.0f) - Min(lz1 * inv_h, 1.0f);
           const F4 h2 = h * h;
           const F4 fresnel = F4(0.04f) + F4(0.96f) * h2 * h2 * h;
-          const F4 e = nl * lz * lz * F4::Load(&lit[j * wide + static_cast<size_t>(x)]);
+          const F4 e = nl * lz * lz * F4::Load(l->open + x);
           const F4 spec = e * a2 / (q * q) * fresnel * 0.25f * alpha;
-          r = r + F4(l.color.r) * (F4::Load(&f.r[p]) * e + spec);
-          g = g + F4(l.color.g) * (F4::Load(&f.g[p]) * e + spec);
-          b = b + F4(l.color.b) * (F4::Load(&f.b[p]) * e + spec);
+          r = r + l->r * (base_r * e + spec);
+          g = g + l->g * (base_g * e + spec);
+          b = b + l->b * (base_b * e + spec);
         }
-        r.Store(&lit_r_[p]), g.Store(&lit_g_[p]), b.Store(&lit_b_[p]);
+        r.Store(to_r + x), g.Store(to_g + x), b.Store(to_b + x);
         if (s.linear) continue;
-        out.Write(r, g, b, F4::Load(&f.inv_alpha[p]), alpha, out.Cover(alpha, dropped(x, y)), F4::Load(&noise[(x + 12) & (kNoiseSide - 1)]), &plain_[p * 4], 4);
+        out.Write(r, g, b, F4::Load(inverse + x), alpha, out.Cover(alpha, dropped(x, y)), F4::Load(&noise[(x + 12) & (kNoiseSide - 1)]), &plain_[p * 4], 4);
       }
     }
   });

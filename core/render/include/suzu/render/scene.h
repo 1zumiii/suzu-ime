@@ -436,7 +436,9 @@ class SceneRenderer {
   size_t SurfaceAt(int x, int y) const noexcept { return SurfaceRow(y) + static_cast<size_t>(x); }
   int TopAt(int x, int y) const noexcept { return x >= solid_.x0 && x < solid_.x1 && y >= solid_.y0 && y < solid_.y1 ? surface_.top[SurfaceAt(x, y)] : -1; }
   void Bake(const Scene& s);
+  void Lay(const Scene& s, const Box& area);
   bool RebakePart(const Scene& s);
+  bool RebakeModels(const Scene& s);
   void RasterElement(const Scene& s, int index, Box area);
   void RasterModel(const Scene& s, int index);
   void Cover(int x, int y, float k, const LinearColor& base, float nx, float ny, const Finish& finish,

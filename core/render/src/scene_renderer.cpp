@@ -385,22 +385,28 @@ void SceneRenderer::Bake(const Scene& s) {
   solid_ = SolidBox(s);
   stride_ = solid_.x1 - solid_.x0;
   surface_.Reset(static_cast<size_t>(stride_) * static_cast<size_t>(solid_.y1 - solid_.y0), s.environment.intensity > 0.0f);
+  Lay(s, solid_);
+}
+
+// 把形状和模型铺到 area 里，再算好与灯光无关的部分。area 里原来要是空的
+void SceneRenderer::Lay(const Scene& s, const Box& area) {
+  const Box clip{area.x0, area.y0, std::min(area.x1, s.width), area.y1};
   emitters_.clear();
   model_cover_.assign(s.models.size(), ModelCover{});
   for (int i : order_.models) {
     if (order_.behind[static_cast<size_t>(i)]) RasterModel(s, i);
   }
-  for (size_t i = 0; i < s.elements.size(); ++i) RasterElement(s, static_cast<int>(i), Box{0, 0, s.width, s.height});
+  for (size_t i = 0; i < s.elements.size(); ++i) RasterElement(s, static_cast<int>(i), clip);
   for (int i : order_.models) {
     if (!order_.behind[static_cast<size_t>(i)] && !order_.separate[static_cast<size_t>(i)]) RasterModel(s, i);
   }
   Spread(s);
-  Occlude(s, solid_);
+  Occlude(s, area);
   SaveBehindModels(s);
   for (int i : order_.models) {
     if (order_.separate[static_cast<size_t>(i)]) RasterModel(s, i);
   }
-  Resolve(s, solid_);
+  Resolve(s, area);
 }
 
 // 只有几个形状挪了位置，又没有模型和自发光牵连别处：重算它们原来和现在碰得到的一块。
@@ -431,6 +437,36 @@ bool SceneRenderer::RebakePart(const Scene& s) {
   Resolve(s, area);
   changed_ = area;
   changed_.Add(shaded);
+  return true;
+}
+
+// 自发光照到多远，像素
+int SpreadReach(float sigma, float height) noexcept {
+  int reach = 2;  // 双线性放大多取一格
+  for (int r : BoxBlurRadii(sigma * height / kLow)) reach += r;
+  return reach * kLow;
+}
+
+// 形状没动，只有模型换了姿态，而它们会发光，照到的地方也得跟着变：重算模型和光照得到的一块
+bool SceneRenderer::RebakeModels(const Scene& s) {
+  const auto shines = [](const SurfaceMaterial& m) { return Luma(m.emission) > 0.0f || Luma(m.emission_end) > 0.0f; };
+  if (std::any_of(s.elements.begin(), s.elements.end(), [&](const SceneElement& e) { return shines(e.material); })) return false;
+  Box area;
+  for (const Scene* from : {&s, static_cast<const Scene*>(&baked_)}) {
+    for (const SceneModel& m : from->models) {
+      const Box room = ModelBox(s, m, kModelRoom, 2.0f), own = ModelBox(s, m);
+      if (!solid_.Holds(own)) return false;
+      area.Add(room);
+      if (!Glows(m) || own.Empty()) continue;
+      const float height = std::max(2.0f, m.radius), reach = static_cast<float>(std::max(SpreadReach(kLambertSigma[0], height), s.glare > 0.0f ? SpreadReach(kGlareSigma, height) : 0));
+      area.Add(Fit(RectF{own.x0 - reach, own.y0 - reach, own.x1 + reach, own.y1 + reach}, s));
+    }
+  }
+  area = area.Meet(solid_);
+  if (area.Empty()) return false;
+  for (int y = area.y0; y < area.y1; ++y) surface_.Clear(SurfaceAt(area.x0, y), SurfaceAt(area.x1, y));
+  Lay(s, area);
+  changed_ = area;
   return true;
 }
 
@@ -522,9 +558,7 @@ void SceneRenderer::Spread(const Scene& s) {
     auto spread = [&](float sigma, float weight, std::vector<LinearColor>& into) {
       const auto b = Blurred(low, lw, lh, sigma * height / kLow);
       for (size_t i = 0; i < b.size(); ++i) AddScaled(into[i], b[i], weight);
-      int reach = 2;  // 双线性放大多取一格
-      for (int r : BoxBlurRadii(sigma * height / kLow)) reach += r;
-      reach *= kLow;
+      const int reach = SpreadReach(sigma, height);
       reach_x0 = std::min(reach_x0, std::max(0, static_cast<int>(box.left) - reach));
       reach_y0 = std::min(reach_y0, std::max(0, static_cast<int>(box.top) - reach));
       reach_x1 = std::max(reach_x1, std::min(s.width, static_cast<int>(box.right) + reach));
@@ -674,7 +708,7 @@ bool SceneRenderer::Render(const Scene& s, std::vector<uint8_t>& out) {
   rebaked_ = !still || !(Same(s.models, baked_.models) || RepaintModels(s));
   if (rebaked_) {
     valid_ = false;
-    if (still || !same || !RebakePart(s)) Bake(s), changed_ = Box{0, 0, (s.width + 3) / 4 * 4, s.height};
+    if (!same || !(still ? RebakeModels(s) : RebakePart(s))) Bake(s), changed_ = Box{0, 0, (s.width + 3) / 4 * 4, s.height};
     baked_ = s;
     valid_ = true;
   } else {
