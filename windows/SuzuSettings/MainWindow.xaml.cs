@@ -374,9 +374,6 @@ public sealed partial class MainWindow : Window
             _guideState.MarkShown();
             if (await AppDialog.ShowAsync(dialog, queue: true) != ContentDialogResult.Primary) return;
             SelectPage(FeatureSpotlight.Current.Page);
-            if (ViewModel.PageFor(FeatureSpotlight.Current.Page) is not ModelsViewModel models) return;
-            await models.ActivateAsync(CancellationToken.None);
-            models.ShowHenosis();
         }
         catch (Exception ex)
         {

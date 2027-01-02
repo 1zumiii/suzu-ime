@@ -6,8 +6,8 @@ namespace SuzuSettings.Services;
 /// </summary>
 public sealed class SetupGuideState
 {
-    /// <summary>1：联合推理；2：汇流。</summary>
-    public const int Revision = 2;
+    /// <summary>1：联合推理；2：汇流；3：满血版的 Phanes。</summary>
+    public const int Revision = 3;
 
     private readonly string _path;
 

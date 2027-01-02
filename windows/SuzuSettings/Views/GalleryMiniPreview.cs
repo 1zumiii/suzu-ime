@@ -370,7 +370,7 @@ public sealed class GalleryMiniPreview : Grid
         Canvas.SetTop(_sceneImage, Math.Round((top + (rest.Box.Y - f.Y / still.Scale) * scale) * px) / px);
     }
 
-    private static async Task NextScreenFrame(CancellationToken stopped)
+    internal static async Task NextScreenFrame(CancellationToken stopped)
     {
         var next = new TaskCompletionSource();
         void Tick(object? sender, object e) => next.TrySetResult();

@@ -26,6 +26,9 @@ public sealed class SerialThread
     /// <summary>排队，不等。</summary>
     public void Post(Action job) => _jobs.Add(job);
 
+    /// <summary>做完排着的事就结束线程，之后不能再排。</summary>
+    public void Finish() => _jobs.CompleteAdding();
+
     /// <summary>排队并等结果；出错时在调用处抛出。</summary>
     public T Run<T>(Func<T> job)
     {

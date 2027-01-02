@@ -283,14 +283,6 @@ public sealed partial class ModelsViewModel
             await WriteAsync(new Dictionary<string, object> { ["refine"] = true });
     }
 
-    /// <summary>从新功能介绍过来：组合推理已在用、只差 Ennoia 时直接展示汇流，用户点下载后启用。</summary>
-    public void ShowHenosis()
-    {
-        if (Refiner is not { Available: false } || _selection is not { Enabled: true, Mode: "fused" } sel) return;
-        _wantsHenosis = true;
-        ApplySelection(sel, full: false);
-    }
-
     /// <summary>单模型列表里额外列出的模型库通才（与下载模型同名的不重复列）。</summary>
     [ObservableProperty]
     private ObservableCollection<LibraryRowViewModel> _libraryRows = new();

@@ -355,7 +355,10 @@ thread_local suzu::render::SceneStates::Hold g_tl_preview_hold{};
 thread_local float g_tl_preview_pager_gap = 0.0f;
 thread_local suzu::win::render::Reach g_tl_preview_reach{};
 
+thread_local std::shared_ptr<suzu::win::tip::CandidateSkin::Cache>* g_tl_preview_cache = nullptr;  // 这个线程自己的缓存，没有就用共用的
+
 const std::shared_ptr<suzu::win::tip::CandidateSkin::Cache>& PreviewCache() {
+  if (g_tl_preview_cache != nullptr) return *g_tl_preview_cache;
   static const auto cache = std::make_shared<suzu::win::tip::CandidateSkin::Cache>();
   return cache;
 }
@@ -370,8 +373,17 @@ int32_t CopyOut(const std::vector<T>& from, T* out, int32_t capacity) {
 
 void suzu_win_control_release_preview(void) {
   delete std::exchange(g_tl_preview_renderer, nullptr);
+  delete std::exchange(g_tl_preview_cache, nullptr);
   g_tl_preview_regions.clear();
   g_tl_preview_parts.clear();
+}
+
+void suzu_win_control_own_preview_cache(void) {
+  if (g_tl_preview_cache != nullptr || g_tl_preview_renderer != nullptr) return;
+  try {
+    g_tl_preview_cache = new std::shared_ptr<suzu::win::tip::CandidateSkin::Cache>(std::make_shared<suzu::win::tip::CandidateSkin::Cache>());
+  } catch (...) {
+  }
 }
 
 int32_t suzu_win_control_preview_regions(SuzuControlPreviewRegion* out_regions, int32_t capacity) {

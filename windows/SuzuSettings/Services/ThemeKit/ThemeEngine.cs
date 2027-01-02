@@ -57,6 +57,8 @@ public static class ThemeEngine
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     private static extern void suzu_win_control_release_preview();
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void suzu_win_control_own_preview_cache();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     private static extern void suzu_win_control_preview_hold_state(int partKind, int partIndex, int state);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     private static extern int suzu_win_control_check_model(byte[] data, int size, byte[] error, int capacity);
@@ -128,6 +130,9 @@ public static class ThemeEngine
         suzu_win_control_set_scene_draft("", "");
         suzu_win_control_release_preview();
     }
+
+    /// <summary>这个线程单独缓存自己的场景，画第一张之前调用。几个线程同时画不同的场景时用。</summary>
+    internal static void UseOwnCache() => suzu_win_control_own_preview_cache();
 }
 
 /// <summary>做不了的操作，原因给 AI 或用户看。</summary>

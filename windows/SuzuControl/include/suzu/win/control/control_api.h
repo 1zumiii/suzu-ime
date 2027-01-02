@@ -97,6 +97,9 @@ SUZU_WIN_CONTROL_API void suzu_win_control_free_bytes(uint8_t* buf);
 // Frees this thread's preview renderer. A thread that rendered previews must call it before it exits;
 // otherwise the renderer is leaked.
 SUZU_WIN_CONTROL_API void suzu_win_control_release_preview(void);
+// 这个线程之后的预览用自己的一份场景和图片缓存。共用的那份只记得住一个场景，几个线程同时画不同的场景会逐帧重读文件。
+// 在这个线程画第一张之前调用，由 suzu_win_control_release_preview 一并释放。
+SUZU_WIN_CONTROL_API void suzu_win_control_own_preview_cache(void);
 
 // 共享外观配置：外观文件的键表、整理与转换，场景的编辑规则。method 与参数见 core/render/src/appearance/README.md，
 // 不连接服务。返回 JSON，用 suzu_win_control_free_string 释放；内存不足时返回空指针。

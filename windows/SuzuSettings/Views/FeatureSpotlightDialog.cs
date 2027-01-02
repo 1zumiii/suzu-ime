@@ -3,23 +3,22 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using SuzuSettings.Services;
-using SuzuSettings.ViewModels;
 
 namespace SuzuSettings.Views;
 
 /// <summary>升级后给老用户看一次的新功能介绍。介绍下一个功能时改 <see cref="Current"/>，再把 SetupGuideState.Revision 加一。</summary>
-public sealed record FeatureSpotlight(string Title, string Message, (string Glyph, string Text)[] Points, int ArtMode, string Confirm, string Page)
+public sealed record FeatureSpotlight(string Title, string Message, (string Glyph, string Text)[] Points, Func<UIElement> Art, string Confirm, string Page)
 {
     public static FeatureSpotlight Current { get; } = new(
-        "Henosis · 汇流",
-        "在双模型协同的基础上，借助 Ennoia 进一步优化候选排序。",
+        "光线追踪，落于方寸",
+        "渲染引擎 Phanes 全面升级，方寸绘境同步迎来全新编辑器。",
         new[]
         {
-            ("\uE8BD", "联系前文，同音词选得更准"),
-            ("\uE72E", "模型在本机运行，前文只留在内存里"),
-            ("\uE896", "用到时再下载模型，随时可以换回其他模式"),
+            ("\uE7B8", "光线追踪折射与色散，呈现宝石、玻璃与水滴的质感"),
+            ("\uE706", "新增粒子与高动态范围，光影更具层次"),
+            ("\uE8A9", "整窗编辑，大纲、画布与属性各归其位"),
         },
-        ModelsViewModel.HenosisMode, "前往模型与推理", "models");
+        () => new PhanesShowcase(Services.Offline.OfflineActions.DefaultUserDir), "打开方寸绘境", "appearance");
 }
 
 public sealed class FeatureSpotlightDialog : ContentDialog
@@ -36,16 +35,16 @@ public sealed class FeatureSpotlightDialog : ContentDialog
         CloseButtonText = "稍后";
         DefaultButton = ContentDialogButton.Primary;
 
-        Brush accent = ThemeBrushes.Get("PleromaAccentBrush", theme), secondary = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
+        Brush accent = ThemeBrushes.Get("PleromaAccentBrush", theme), heroAccent = ThemeBrushes.Get("PleromaAccentBrush", ElementTheme.Dark), secondary = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
         var hero = new Grid
         {
-            Height = 180, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1),
+            Height = 230, RequestedTheme = ElementTheme.Dark, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1),
             Background = ThemeBrushes.Get("HenosisCardBrush", theme), BorderBrush = ThemeBrushes.Get("HenosisCardStrokeBrush", theme),
         };
-        hero.Children.Add(new CelestialArt { Mode = spotlight.ArtMode });
+        hero.Children.Add(spotlight.Art());
         var heading = new StackPanel { Spacing = 4, Margin = new Thickness(20), VerticalAlignment = VerticalAlignment.Bottom };
-        heading.Children.Add(new TextBlock { Text = "新功能", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = accent });
-        heading.Children.Add(new TextBlock { Text = spotlight.Title, FontSize = 23, FontWeight = FontWeights.SemiBold });
+        heading.Children.Add(new TextBlock { Text = "新功能", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = heroAccent });
+        heading.Children.Add(new TextBlock { Text = spotlight.Title, FontSize = 23, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) });
         hero.Children.Add(heading);
 
         var body = new StackPanel { Width = BodyWidth, Spacing = 16 };
