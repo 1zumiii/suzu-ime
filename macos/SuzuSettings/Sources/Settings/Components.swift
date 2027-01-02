@@ -178,6 +178,12 @@ struct NumericField: View {
                     .studioField(focused: focused)
             }
         }
+            .overlay {
+                NumberScrub(range: range, step: step, editing: focused, begin: {
+                    apply()
+                    return Double(text) ?? value
+                }, change: commit)
+            }
             .focused($focused)
             .onSubmit(apply)
             .onChange(of: focused) { _, isFocused in

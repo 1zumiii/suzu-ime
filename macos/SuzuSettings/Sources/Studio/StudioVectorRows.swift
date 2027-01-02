@@ -129,7 +129,7 @@ extension SceneStudio {
     }
 }
 
-// MARK: - 紧凑多轴向量行（支持按住轴标签左右拖拽改值）
+// MARK: - 紧凑多轴向量行（按住轴标签左右拖、按住数字上下拖都能改值）
 
 struct VectorAxis {
     enum Tone { case x, y, z, neutral }
@@ -211,22 +211,33 @@ private struct VectorCell: View {
                         .onEnded { _ in drag = nil }
                 )
 
-            TextField(axis.label, text: $text)
-                .labelsHidden()
-                .textFieldStyle(.plain)
-                .font(.system(size: 11.5).monospacedDigit())
-                .multilineTextAlignment(.trailing)
-                .padding(.horizontal, 4)
-                .focused($focused)
-                .onSubmit { commit(source) }
-                .onChange(of: focused) { _, isFocused in if !isFocused { commit(source) } }
-                .onChange(of: v, initial: true) { _, next in text = NumericField.format(next, step: axis.step) }
+            HStack(spacing: 0) {
+                TextField(axis.label, text: $text)
+                    .labelsHidden()
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .multilineTextAlignment(.trailing)
+                    .padding(.horizontal, 4)
+                    .focused($focused)
+                    .onSubmit { commit(source) }
+                    .onChange(of: focused) { _, isFocused in if !isFocused { commit(source) } }
+                    .onChange(of: v, initial: true) { _, next in text = NumericField.format(next, step: axis.step) }
 
-            if showsUnit, !axis.unit.isEmpty {
-                Text(axis.unit)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .padding(.trailing, 4)
+                if showsUnit, !axis.unit.isEmpty {
+                    Text(axis.unit)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .padding(.trailing, 4)
+                }
+            }
+            .overlay {
+                NumberScrub(range: axis.range, step: axis.step, editing: focused, begin: {
+                    commit(source)
+                    return Double(text) ?? v
+                }, change: {
+                    keepEffect.run()
+                    source.wrappedValue = $0
+                })
             }
         }
         .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 24)
