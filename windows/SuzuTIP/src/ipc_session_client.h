@@ -11,7 +11,7 @@ namespace suzu::win::tip {
 
 // Manages the TIP's input-channel pipe connection, session lifecycle,
 // focus generation fencing, and exponential reconnect backoff.
-// Never spawns SuzuServer.exe and never replays unacknowledged keystrokes.
+// Never replays unacknowledged keystrokes.
 class IpcSessionClient {
  public:
   explicit IpcSessionClient(std::wstring pipe_override = {});
@@ -21,6 +21,7 @@ class IpcSessionClient {
   IpcSessionClient& operator=(const IpcSessionClient&) = delete;
 
   void Disconnect();
+  void SetSecureMode(bool secure) noexcept { secure_mode_ = secure; }
   bool IsConnected() const noexcept { return pipe_.IsConnected() && session_id_ != 0; }
   uint32_t AdvanceFocusGeneration() noexcept;
   uint32_t focus_generation() const noexcept { return focus_gen_; }
@@ -67,6 +68,26 @@ class IpcSessionClient {
   bool NoteEnglishKey(uint32_t ms_ago, protocol::SnapshotResponse& out_snap);
   // 焦点停在输入框里，问服务要不要提示“英”。
   bool ClaimFocusHint(protocol::SnapshotResponse& out_snap);
+
+  // 保守判定当前进程是否受限于沙盒（AppContainer、Low-IL 或令牌查询失败均返回 true）。
+  // 最终授权仍由服务端 .Menu 管道 DACL 与 Mandatory Label 强制执行。
+  static bool IsCurrentProcessRestrictedForDesktopMenu() noexcept;
+  // 桌面菜单命令是否会在后台启动或唤醒外部窗口（需要转交前台权限）。
+  static bool ShouldAllowForegroundForCommand(
+      protocol::InputMenuCommand cmd) noexcept;
+  using AllowForegroundFn = void (*)() noexcept;
+  static void SetAllowForegroundHookForTest(AllowForegroundFn fn) noexcept;
+
+  // 输入管道菜单状态查询与命令执行；桌面管理命令走短连接 .Menu 管道，失败不影响主输入连接。
+  // GetInputMenuState 不隐式重建会话，调用方须先完成 RestoreServerSession。
+  bool CanInputMenu() const noexcept {
+    return !secure_mode_ && (server_caps_ & protocol::kCapInputMenuState) != 0;
+  }
+  bool GetInputMenuState(protocol::InputMenuStateResponse& out,
+                         uint32_t timeout_ms = 200);
+  bool ExecuteInputMenuCommand(
+      protocol::InputMenuCommand cmd,
+      protocol::ExecuteInputMenuCommandResponse& out);
 
   bool SendCommand(int32_t command,
                    int32_t arg,
@@ -144,6 +165,7 @@ class IpcSessionClient {
   static uint64_t NowMs() noexcept;
 
   std::wstring pipe_override_;
+  bool secure_mode_ = false;
   transport::PipeClient pipe_;
   std::string server_instance_id_;
   bool english_focus_hint_ = false;

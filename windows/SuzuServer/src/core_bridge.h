@@ -182,6 +182,14 @@ class CoreBridge {
   SuzuCore* raw_core() const noexcept { return core_; }
 
   // 托盘菜单兜底开关（均须在 CoreQueue 工作线程上调用）：
+  // 读指定会话的开关值。
+  bool ReadSessionOption(uint64_t session_id, const char* option, bool& out_value) const;
+  // 仅修改指定会话的开关值（输入管道菜单命令使用）；若为 ascii_mode 同时更新英文状态监听。
+  protocol::ErrorCode SetSessionOption(uint64_t session_id,
+                                       const char* option,
+                                       bool value,
+                                       bool& out_ascii_mode,
+                                       bool& out_composing);
   // 读最近活跃会话的开关值；没有任何活跃会话时返回 false。
   bool ReadActiveOption(const char* option, bool& out_value) const;
   // 按最近活跃会话的当前值取反，并同步应用到全部活跃会话。

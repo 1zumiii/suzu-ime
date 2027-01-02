@@ -37,6 +37,7 @@
 #include "server_locks.h"
 #include "server_lifecycle.h"
 #include "server_util.h"
+#include "input_menu_service.h"
 #include "tray_icon.h"
 #include "tray_wiring.h"
 #include "device_sync.h"
@@ -175,7 +176,8 @@ void HandleConnection(PipeConnection& conn,
                       const ControlDispatcher& dispatcher,
                       const ServerVersionPolicy& policy,
                       const std::string& instance_id,
-                      bool stall_ping_for_test) {
+                      bool stall_ping_for_test,
+                      InputMenuService* menu_service = nullptr) {
   bool handshake_done = false;
   uint64_t client_caps = kCapNone;  // 握手协商出的能力
   std::string client_name;
@@ -214,11 +216,13 @@ void HandleConnection(PipeConnection& conn,
   // TIP 在输入框之间切换时会长期保持空闲连接。
   constexpr uint32_t kHandshakeRecvTimeoutMs = 5000;
   constexpr uint32_t kControlIdleTimeoutMs = 60000;
+  constexpr uint32_t kMenuIdleTimeoutMs = 10000;
   for (;;) {
     Frame frame;
     const uint32_t recv_timeout =
         !handshake_done ? kHandshakeRecvTimeoutMs
         : allowed_channel == ChannelKind::kControl ? kControlIdleTimeoutMs
+        : allowed_channel == ChannelKind::kMenu    ? kMenuIdleTimeoutMs
                                                    : INFINITE;
     const TransportStatus ts = conn.RecvFrame(frame, recv_timeout);
     if (ts != TransportStatus::kOk) {
@@ -416,6 +420,54 @@ void HandleConnection(PipeConnection& conn,
       continue;
     }
 
+    // Desktop menu channel only allows ping and whitelisted desktop menu commands.
+    if (allowed_channel == ChannelKind::kMenu) {
+      if (static_cast<MessageType>(msg_type) !=
+          MessageType::kExecuteInputMenuCommandRequest) {
+        SendError(conn, req_id, ErrorCode::kUnauthorized,
+                  "message not allowed on menu channel");
+        continue;
+      }
+      if ((client_caps & kCapDesktopMenu) == 0 || menu_service == nullptr) {
+        SendError(conn, req_id, ErrorCode::kUnauthorized,
+                  "desktop menu unavailable");
+        continue;
+      }
+      ExecuteInputMenuCommandRequest req;
+      if (DecodeExecuteInputMenuCommandRequest(frame.payload, req) !=
+          ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid menu command payload");
+        continue;
+      }
+      if (!IsDesktopMenuCommand(req.command)) {
+        SendError(conn, req_id, ErrorCode::kUnauthorized,
+                  "command not allowed on menu channel");
+        continue;
+      }
+      ExecuteInputMenuCommandResponse resp;
+      const ErrorCode ec =
+          menu_service->ExecuteDesktopCommand(req.command, resp);
+      if (ec != ErrorCode::kOk) {
+        SendError(conn, req_id, ec, "menu command failed");
+        continue;
+      }
+      std::vector<uint8_t> out_payload;
+      if (EncodeExecuteInputMenuCommandResponse(resp, out_payload) !=
+          ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kInternalError,
+                  "menu response encode failed");
+        continue;
+      }
+      if (conn.SendFrame(
+              static_cast<uint16_t>(
+                  MessageType::kExecuteInputMenuCommandResponse),
+              req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
     // All input-session operations are restricted to the Input channel.
     if (allowed_channel != ChannelKind::kInput) {
       SendError(conn, req_id, ErrorCode::kUnauthorized,
@@ -424,6 +476,91 @@ void HandleConnection(PipeConnection& conn,
     }
 
     const auto mtype = static_cast<MessageType>(msg_type);
+
+    if (mtype == MessageType::kGetInputMenuStateRequest) {
+      if ((client_caps & kCapInputMenuState) == 0 || menu_service == nullptr) {
+        SendError(conn, req_id, ErrorCode::kUnauthorized,
+                  "input menu unavailable");
+        continue;
+      }
+      GetInputMenuStateRequest req;
+      if (DecodeGetInputMenuStateRequest(frame.payload, req) !=
+          ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid menu state payload");
+        continue;
+      }
+      if (owned_sessions.count(req.session_id) == 0) {
+        SendError(conn, req_id, ErrorCode::kSessionNotFound,
+                  "session not owned by this connection");
+        continue;
+      }
+      InputMenuStateResponse resp;
+      const ErrorCode ec =
+          menu_service->QueryInputMenuState(req.session_id, resp);
+      if (ec != ErrorCode::kOk) {
+        SendError(conn, req_id, ec, "query menu state failed");
+        continue;
+      }
+      std::vector<uint8_t> out_payload;
+      if (EncodeInputMenuStateResponse(resp, out_payload) != ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kInternalError,
+                  "menu state encode failed");
+        continue;
+      }
+      if (conn.SendFrame(
+              static_cast<uint16_t>(MessageType::kInputMenuStateResponse),
+              req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
+
+    if (mtype == MessageType::kExecuteInputMenuCommandRequest) {
+      if ((client_caps & kCapInputMenuState) == 0 || menu_service == nullptr) {
+        SendError(conn, req_id, ErrorCode::kUnauthorized,
+                  "input menu unavailable");
+        continue;
+      }
+      ExecuteInputMenuCommandRequest req;
+      if (DecodeExecuteInputMenuCommandRequest(frame.payload, req) !=
+          ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kMalformedPayload,
+                  "invalid menu command payload");
+        continue;
+      }
+      if (owned_sessions.count(req.session_id) == 0) {
+        SendError(conn, req_id, ErrorCode::kSessionNotFound,
+                  "session not owned by this connection");
+        continue;
+      }
+      if (!IsInputOptionMenuCommand(req.command)) {
+        SendError(conn, req_id, ErrorCode::kUnauthorized,
+                  "command not allowed on input channel");
+        continue;
+      }
+      ExecuteInputMenuCommandResponse resp;
+      const ErrorCode ec =
+          menu_service->ExecuteInputCommand(req.session_id, req.command, resp);
+      if (ec != ErrorCode::kOk) {
+        SendError(conn, req_id, ec, "menu command failed");
+        continue;
+      }
+      std::vector<uint8_t> out_payload;
+      if (EncodeExecuteInputMenuCommandResponse(resp, out_payload) !=
+          ErrorCode::kOk) {
+        SendError(conn, req_id, ErrorCode::kInternalError,
+                  "menu response encode failed");
+        continue;
+      }
+      if (conn.SendFrame(
+              static_cast<uint16_t>(
+                  MessageType::kExecuteInputMenuCommandResponse),
+              req_id, out_payload, 2000) != TransportStatus::kOk) {
+        return;
+      }
+      continue;
+    }
 
     if (mtype == MessageType::kCreateSessionRequest) {
       uint64_t sid = 0;
@@ -923,7 +1060,8 @@ int RunServerMain(int argc, wchar_t** argv) {
   policy.protocol_major = kProtocolMajorV1;
   policy.min_minor = kProtocolMinorV0;
   policy.max_minor = kProtocolMinorV2;
-  policy.input_capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit | kCapCatchUp | kCapVoice;
+  policy.input_capabilities = kCapPing | kCapInputSession | kCapKeyHostEdit | kCapPageCommit | kCapCatchUp | kCapVoice | kCapInputMenuState;
+  policy.menu_capabilities = kCapPing | kCapDesktopMenu;
   policy.control_capabilities =
       kCapPing | kCapControlStatus | kCapControlManage;
 
@@ -1067,21 +1205,27 @@ int RunServerMain(int argc, wchar_t** argv) {
     }
   };
 
-  // Show a system tray icon (like Weasel) during normal desktop sessions so
-  // users can easily open SuzuSettings, deploy, sync, or exit. Disabled when
-  // running under automated tests (--stop-event / --no-tray).
+  const bool enable_tray = !disable_tray && stop_event_name.empty();
+  const bool allow_external_launch = stop_event_name.empty();
+  const std::wstring settings_exe =
+      (std::filesystem::path(server_dir) / L"settings" / L"SuzuSettings.exe")
+          .wstring();
+  std::atomic<bool> desktop_menu_ready{false};
+  InputMenuService menu_service(
+      MakeServerMenuBackend(core_queue, core_bridge, dispatcher, settings_exe,
+                            core_user_dir),
+      InputMenuConfig{is_writer, allow_external_launch, &desktop_menu_ready});
+
+  // Show a system tray icon during normal desktop sessions.
   UpdateCheckTimer update_timer;
   OfflineAutoSync offline_auto;
   g_shutdown_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-  if (!disable_tray && stop_event_name.empty()) {
-    const std::wstring settings_exe =
-        (std::filesystem::path(server_dir) / L"settings" / L"SuzuSettings.exe")
-            .wstring();
+  if (enable_tray) {
     // 关机、重启、注销：GUI 进程收不到控制台事件，只有托盘窗口能收到
     // WM_ENDSESSION。先标记计划退出（之后被系统结束也不算 AI 崩溃），
     // 再请服务正常退出并等它把用户词库写完，最多等 4 秒。
     tray_icon.Start(BuildTrayCallbacks(
-        core_queue, core_bridge, dispatcher, settings_exe, core_user_dir,
+        menu_service, settings_exe,
         [&core_bridge]() {
           ServerLog("stage=exit reason=session_end");
           core_bridge.MarkPlannedExit();
@@ -1129,15 +1273,42 @@ int RunServerMain(int argc, wchar_t** argv) {
     RunRenderService(render_server, input_pipe_name, dirs.rime, dirs.state + L"\\input_prefs.json");
   });
 
+  // 独立非沙盒桌面菜单管道：默认 owner-only（未标记即 Medium-IL），不放行 AC / Low-IL。
+  // 启动失败不阻塞主服务 ready_count，菜单状态查询会自动将桌面管理项置灰降级。
+  PipeServer menu_server(16);
+  const std::wstring menu_pipe_name = input_pipe_name + L".Menu";
+  std::thread menu_thread([&]() {
+    const TransportStatus menu_status = menu_server.Run(
+        menu_pipe_name,
+        [&core_queue, &core_bridge, &dispatcher, &menu_service, policy,
+         instance_id, stall_ping_for_test](PipeConnection& conn) {
+          HandleConnection(conn, ChannelKind::kMenu, core_queue, core_bridge,
+                           dispatcher, policy, instance_id,
+                           stall_ping_for_test, &menu_service);
+        },
+        [&desktop_menu_ready]() {
+          desktop_menu_ready.store(true, std::memory_order_release);
+        });
+    desktop_menu_ready.store(false, std::memory_order_release);
+    if (menu_status != TransportStatus::kOk) {
+      ServerLog("stage=menu_pipe status=degraded code=%.*s",
+                static_cast<int>(TransportStatusName(menu_status).size()),
+                TransportStatusName(menu_status).data());
+    }
+  });
+
   const TransportStatus input_status = input_server.Run(
       input_pipe_name,
-      [&core_queue, &core_bridge, &dispatcher, policy, instance_id,
+      [&core_queue, &core_bridge, &dispatcher, &menu_service, policy, instance_id,
        stall_ping_for_test](PipeConnection& conn) {
         HandleConnection(conn, ChannelKind::kInput, core_queue, core_bridge,
-                         dispatcher, policy, instance_id, stall_ping_for_test);
+                         dispatcher, policy, instance_id, stall_ping_for_test,
+                         &menu_service);
       },
       on_endpoint_ready);
 
+  menu_server.RequestStop();
+  menu_thread.join();
   render_server.RequestStop();
   render_thread.join();
   control_server.RequestStop();

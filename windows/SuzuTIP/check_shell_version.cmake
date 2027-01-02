@@ -3,13 +3,15 @@
 #   cmake -DDIR=<SuzuTIP> -P check_shell_version.cmake            核对
 #   cmake -DDIR=<SuzuTIP> -DUPDATE=ON -P check_shell_version.cmake  记下当前编号（发布过的编号不要改）
 set(all "")
-foreach(f core_api.h core_store.cpp core_store.h dll_main.cpp guids.h shell.rc shell_service.cpp shell_service.h
+foreach(f core_api.h core_store.cpp core_store.h dll_main.cpp guids.h icon_resources.h shell.rc shell_service.cpp shell_service.h
           suzu_tip.def)
   file(READ "${DIR}/src/${f}" text)
   string(REPLACE "\r\n" "\n" text "${text}")
   string(SHA256 one "${text}")
   string(APPEND all "${f} ${one}\n")
 endforeach()
+file(SHA256 "${DIR}/../../assets/branding/windows/app.ico" brand_hash)
+string(APPEND all "assets/branding/windows/app.ico ${brand_hash}\n")
 string(SHA256 now "${all}")
 file(READ "${DIR}/src/shell_version.h" text)
 string(REGEX MATCH "SUZU_TIP_SHELL_VERSION ([0-9]+)" _ "${text}")

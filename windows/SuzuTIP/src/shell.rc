@@ -1,5 +1,6 @@
 #include <winver.h>
 #include "shell_version.h"
+#include "icon_resources.h"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION SUZU_TIP_SHELL_VERSION,0,0,0
@@ -21,3 +22,5 @@ BEGIN
     VALUE "Translation", 0x0804, 1200
   END
 END
+
+IDI_SUZU_IME ICON "../../../assets/branding/windows/app.ico"

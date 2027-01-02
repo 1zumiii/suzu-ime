@@ -423,6 +423,142 @@ void TestPageCommandAndCommitResult() {
   EXPECT(IsKnownMessageType(static_cast<uint16_t>(MessageType::kCommitResultRequest)));
 }
 
+void TestInputMenuMessagesAndChannel() {
+  EXPECT(IsKnownMessageType(
+      static_cast<uint16_t>(MessageType::kGetInputMenuStateRequest)));
+  EXPECT(IsKnownMessageType(
+      static_cast<uint16_t>(MessageType::kInputMenuStateResponse)));
+  EXPECT(IsKnownMessageType(
+      static_cast<uint16_t>(MessageType::kExecuteInputMenuCommandRequest)));
+  EXPECT(IsKnownMessageType(
+      static_cast<uint16_t>(MessageType::kExecuteInputMenuCommandResponse)));
+
+  EXPECT(IsInputOptionMenuCommand(InputMenuCommand::kSetAsciiModeOn));
+  EXPECT(IsInputOptionMenuCommand(InputMenuCommand::kSetAsciiPunctOff));
+  EXPECT(!IsInputOptionMenuCommand(InputMenuCommand::kNone));
+  EXPECT(!IsInputOptionMenuCommand(InputMenuCommand::kSetAiEnabledOn));
+  EXPECT(IsDesktopMenuCommand(InputMenuCommand::kSetAiEnabledOn));
+  EXPECT(IsDesktopMenuCommand(InputMenuCommand::kOpenUserDir));
+  EXPECT(!IsDesktopMenuCommand(InputMenuCommand::kSetAsciiModeOff));
+
+  // ChannelKind::kMenu negotiation picks policy.menu_capabilities.
+  {
+    ServerVersionPolicy policy;
+    policy.protocol_major = kProtocolMajorV1;
+    policy.min_minor = kProtocolMinorV0;
+    policy.max_minor = kProtocolMinorV2;
+    policy.input_capabilities = kCapPing | kCapInputSession | kCapInputMenuState;
+    policy.control_capabilities = kCapPing | kCapControlManage;
+    policy.menu_capabilities = kCapPing | kCapDesktopMenu;
+
+    HelloRequest req;
+    req.channel = ChannelKind::kMenu;
+    req.protocol_major = kProtocolMajorV1;
+    req.min_minor = kProtocolMinorV1;
+    req.max_minor = kProtocolMinorV1;
+    req.capabilities = kCapPing | kCapDesktopMenu | kCapInputMenuState | kCapControlManage;
+    std::vector<uint8_t> buf;
+    EXPECT(EncodeHelloRequest(req, buf) == ErrorCode::kOk);
+    HelloRequest decoded;
+    EXPECT(DecodeHelloRequest(buf, decoded) == ErrorCode::kOk &&
+           decoded.channel == ChannelKind::kMenu);
+
+    HelloResponse resp;
+    EXPECT(NegotiateHello(decoded, policy, "menu-inst", resp) == ErrorCode::kOk);
+    EXPECT(resp.capabilities == (kCapPing | kCapDesktopMenu));
+  }
+
+  // GetInputMenuStateRequest round-trip + trailing/truncation.
+  {
+    GetInputMenuStateRequest req{42}, out{};
+    std::vector<uint8_t> buf;
+    EXPECT(EncodeGetInputMenuStateRequest(req, buf) == ErrorCode::kOk);
+    EXPECT(DecodeGetInputMenuStateRequest(buf, out) == ErrorCode::kOk &&
+           out.session_id == 42);
+    buf.push_back(0);
+    EXPECT(DecodeGetInputMenuStateRequest(buf, out) == ErrorCode::kMalformedPayload);
+    buf.resize(4);
+    EXPECT(DecodeGetInputMenuStateRequest(buf, out) == ErrorCode::kMalformedPayload);
+  }
+
+  // InputMenuStateResponse round-trip + invalid flags/enum/bits.
+  {
+    InputMenuStateResponse resp;
+    resp.has_session = true;
+    resp.ascii_mode = true;
+    resp.traditionalization = false;
+    resp.ascii_punct = true;
+    resp.ai_state = InputMenuAiState::kTrippedStalled;
+    resp.allowed_actions = kMenuAllowInputOptions | kMenuAllowOpenSettings;
+    std::vector<uint8_t> buf;
+    EXPECT(EncodeInputMenuStateResponse(resp, buf) == ErrorCode::kOk);
+    InputMenuStateResponse out;
+    EXPECT(DecodeInputMenuStateResponse(buf, out) == ErrorCode::kOk);
+    EXPECT(out.has_session && out.ascii_mode && !out.traditionalization &&
+           out.ascii_punct && out.ai_state == InputMenuAiState::kTrippedStalled &&
+           out.allowed_actions == resp.allowed_actions);
+    auto bad = buf;
+    bad[0] |= 0x80u;
+    EXPECT(DecodeInputMenuStateResponse(bad, out) == ErrorCode::kMalformedPayload);
+    bad = buf;
+    bad[1] = 99;
+    EXPECT(DecodeInputMenuStateResponse(bad, out) == ErrorCode::kMalformedPayload);
+    bad = buf;
+    bad[5] = 0x80u;
+    EXPECT(DecodeInputMenuStateResponse(bad, out) == ErrorCode::kMalformedPayload);
+    bad = buf;
+    bad.push_back(0);
+    EXPECT(DecodeInputMenuStateResponse(bad, out) == ErrorCode::kMalformedPayload);
+    bad = buf;
+    bad.pop_back();
+    EXPECT(DecodeInputMenuStateResponse(bad, out) == ErrorCode::kMalformedPayload);
+  }
+
+  // ExecuteInputMenuCommandRequest rejects kNone and out-of-range commands.
+  {
+    ExecuteInputMenuCommandRequest req{7, InputMenuCommand::kSetAsciiModeOff}, out{};
+    std::vector<uint8_t> buf;
+    EXPECT(EncodeExecuteInputMenuCommandRequest(req, buf) == ErrorCode::kOk);
+    EXPECT(DecodeExecuteInputMenuCommandRequest(buf, out) == ErrorCode::kOk &&
+           out.session_id == 7 && out.command == InputMenuCommand::kSetAsciiModeOff);
+    auto bad = buf;
+    bad[8] = 0;
+    bad[9] = 0;
+    EXPECT(DecodeExecuteInputMenuCommandRequest(bad, out) == ErrorCode::kMalformedPayload);
+    bad[8] = 99;
+    EXPECT(DecodeExecuteInputMenuCommandRequest(bad, out) == ErrorCode::kMalformedPayload);
+    EXPECT(EncodeExecuteInputMenuCommandRequest(
+               ExecuteInputMenuCommandRequest{1, InputMenuCommand::kNone}, buf) ==
+           ErrorCode::kMalformedPayload);
+    buf.clear();
+    EXPECT(EncodeExecuteInputMenuCommandRequest(req, buf) == ErrorCode::kOk);
+    buf.push_back(1);
+    EXPECT(DecodeExecuteInputMenuCommandRequest(buf, out) == ErrorCode::kMalformedPayload);
+  }
+
+  // ExecuteInputMenuCommandResponse round-trip + invalid status/flags.
+  {
+    ExecuteInputMenuCommandResponse resp{InputMenuExecStatus::kApplied, true, true, false}, out{};
+    std::vector<uint8_t> buf;
+    EXPECT(EncodeExecuteInputMenuCommandResponse(resp, buf) == ErrorCode::kOk);
+    EXPECT(DecodeExecuteInputMenuCommandResponse(buf, out) == ErrorCode::kOk &&
+           out.status == InputMenuExecStatus::kApplied && out.has_ascii_mode &&
+           out.ascii_mode && !out.composing);
+    auto bad = buf;
+    bad[0] = 5;
+    EXPECT(DecodeExecuteInputMenuCommandResponse(bad, out) == ErrorCode::kMalformedPayload);
+    bad = buf;
+    bad[1] |= 0x40u;
+    EXPECT(DecodeExecuteInputMenuCommandResponse(bad, out) == ErrorCode::kMalformedPayload);
+    bad = buf;
+    bad.push_back(0);
+    EXPECT(DecodeExecuteInputMenuCommandResponse(bad, out) == ErrorCode::kMalformedPayload);
+    bad = buf;
+    bad.pop_back();
+    EXPECT(DecodeExecuteInputMenuCommandResponse(bad, out) == ErrorCode::kMalformedPayload);
+  }
+}
+
 void TestControlMessagesRoundTrip() {
   {
     ControlRequest req{"settings.write", "{\"llm_rerank/max_candidates\":8}"};
@@ -456,6 +592,7 @@ int main() {
   TestErrorResponseRoundTrip();
   TestInputSessionMessagesRoundTrip();
   TestPageCommandAndCommitResult();
+  TestInputMenuMessagesAndChannel();
   TestControlMessagesRoundTrip();
 
   if (g_failures > 0) {

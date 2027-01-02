@@ -1,0 +1,4 @@
+#include "icon_resources.h"
+
+IDI_SUZU_MODE_ZH ICON "icons/mode-zh.ico"
+IDI_SUZU_MODE_EN ICON "icons/mode-en.ico"

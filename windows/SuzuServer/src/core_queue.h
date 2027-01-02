@@ -1,13 +1,17 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
 #include <functional>
+#include <future>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace suzu::win::server {
 
@@ -57,5 +61,36 @@ class CoreQueue {
   bool stopping_ = false;
   std::thread worker_;
 };
+
+template <typename T, typename Fn>
+bool RunBoundedOnQueue(CoreQueue& queue,
+                       const char* name,
+                       std::chrono::milliseconds timeout,
+                       Fn&& fn,
+                       T& out) {
+  auto prom = std::make_shared<std::promise<T>>();
+  auto fut = prom->get_future();
+  auto abandoned = std::make_shared<std::atomic<bool>>(false);
+  const bool queued = queue.Enqueue(
+      [prom, abandoned, fn = std::forward<Fn>(fn)]() mutable {
+        if (abandoned->load(std::memory_order_acquire)) return;
+        try {
+          prom->set_value(fn());
+        } catch (...) {
+        }
+      },
+      name);
+  if (!queued) return false;
+  if (fut.wait_for(timeout) != std::future_status::ready) {
+    abandoned->store(true, std::memory_order_release);
+    return false;
+  }
+  try {
+    out = fut.get();
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
 
 }  // namespace suzu::win::server

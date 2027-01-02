@@ -36,6 +36,7 @@ add_executable(SuzuServer WIN32
   src/server_locks.cpp
   src/server_lifecycle.cpp
   src/server_util.cpp
+  src/input_menu_service.cpp
   src/skin_store.cpp
   src/tray_icon.cpp
   src/tray_wiring.cpp
@@ -64,6 +65,7 @@ target_include_directories(SuzuServer
 target_link_libraries(SuzuServer
   PRIVATE
     suzu_renderer
+    suzu_win_input_menu
     suzu_win_pipe
     suzu_win_protocol
     suzu_win_skin
@@ -83,9 +85,12 @@ if(MSVC)
   target_compile_options(SuzuServer PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()
 
-# 服务进程里与界面、管道无关的小函数：更新提醒读状态文件、缺字扫描、外观配置校验、候选框图片导入
+# 服务进程的小单测：输入菜单、更新提醒、缺字扫描、外观配置、候选框图片导入
 add_executable(suzu_win_server_unit_tests
   tests/server_unit_tests.cpp
+  src/core_queue.cpp
+  src/input_menu_service.cpp
+  src/tray_icon.cpp
   src/update_check.cpp
   src/default_theme.cpp
   src/glyph_scan.cpp
@@ -104,7 +109,7 @@ target_include_directories(suzu_win_server_unit_tests
     "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../input-core/src"
 )
-target_link_libraries(suzu_win_server_unit_tests PRIVATE dwrite wtsapi32 suzu_win_pipe suzu_win_skin suzu_render_core)
+target_link_libraries(suzu_win_server_unit_tests PRIVATE advapi32 dwrite shell32 user32 wtsapi32 suzu_win_input_menu suzu_win_pipe suzu_win_skin suzu_render_core)
 if(MSVC)
   target_compile_options(suzu_win_server_unit_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()
@@ -112,3 +117,20 @@ add_test(NAME suzu_win_server_unit_tests COMMAND suzu_win_server_unit_tests "${C
 # 自动同步真的到点启动设置程序（由测试程序自己扮演），约 20 秒，需要有网络连接
 add_test(NAME suzu_win_offline_auto_test COMMAND suzu_win_server_unit_tests --offline-auto "${CMAKE_CURRENT_BINARY_DIR}/offline auto 同步")
 set_tests_properties(suzu_win_offline_auto_test PROPERTIES TIMEOUT 60)
+
+add_executable(suzu_win_server_menu_ipc_test
+  tests/menu_ipc_test.cpp
+)
+target_compile_features(suzu_win_server_menu_ipc_test PRIVATE cxx_std_17)
+target_link_libraries(suzu_win_server_menu_ipc_test
+  PRIVATE
+    suzu_win_pipe
+    suzu_win_protocol
+)
+if(MSVC)
+  target_compile_options(suzu_win_server_menu_ipc_test PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
+endif()
+add_dependencies(suzu_win_server_menu_ipc_test SuzuServer)
+add_test(NAME suzu_win_server_menu_ipc_test COMMAND suzu_win_server_menu_ipc_test
+         $<TARGET_FILE:SuzuServer> "${CMAKE_CURRENT_BINARY_DIR}/menu-ipc-scratch")
+set_tests_properties(suzu_win_server_menu_ipc_test PROPERTIES TIMEOUT 60)

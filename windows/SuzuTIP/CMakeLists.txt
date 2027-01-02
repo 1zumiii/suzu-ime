@@ -41,6 +41,8 @@ add_library(SuzuTipCore SHARED
   src/key_flow.cpp
   src/key_translator.cpp
   src/range_replace.cpp
+  src/mode_button.cpp
+  src/mode_icons.rc
   src/text_service.cpp
   src/text_service_voice.cpp
   src/voice_hold.cpp
@@ -60,6 +62,7 @@ target_include_directories(SuzuTipCore
 )
 target_link_libraries(SuzuTipCore
   PRIVATE
+    suzu_win_input_menu
     suzu_win_pipe
     suzu_win_protocol
     ole32
@@ -67,6 +70,8 @@ target_link_libraries(SuzuTipCore
     advapi32
     user32
     gdi32
+    oleaut32
+    uuid
 )
 
 if(MSVC)
@@ -95,6 +100,7 @@ target_include_directories(suzu_win_tip_unit_tests
 )
 target_link_libraries(suzu_win_tip_unit_tests
   PRIVATE
+    suzu_win_input_menu
     suzu_win_pipe
     suzu_win_protocol
 )
@@ -154,3 +160,64 @@ if(MSVC)
   target_compile_options(suzu_win_tip_skin_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
 endif()
 add_test(NAME suzu_win_tip_skin_tests COMMAND suzu_win_tip_skin_tests)
+
+if(MSVC)
+  add_executable(suzu_win_tip_mode_tests tests/mode_button_tests.cpp)
+  target_compile_definitions(suzu_win_tip_mode_tests PRIVATE UNICODE _UNICODE)
+  target_compile_features(suzu_win_tip_mode_tests PRIVATE cxx_std_17)
+  target_include_directories(suzu_win_tip_mode_tests PRIVATE src)
+  target_compile_options(suzu_win_tip_mode_tests PRIVATE /utf-8 /EHsc)
+  target_link_libraries(suzu_win_tip_mode_tests PRIVATE ole32 oleaut32 user32 gdi32 shell32 uuid)
+  add_dependencies(suzu_win_tip_mode_tests SuzuTIP SuzuTipCore)
+  add_test(NAME suzu_win_tip_mode_tests COMMAND suzu_win_tip_mode_tests
+           $<TARGET_FILE:SuzuTipCore> $<TARGET_FILE:SuzuTIP>)
+
+  add_executable(suzu_win_tip_mode_state_tests tests/mode_state_tests.cpp src/mode_button.cpp)
+  target_compile_features(suzu_win_tip_mode_state_tests PRIVATE cxx_std_17)
+  target_include_directories(suzu_win_tip_mode_state_tests PRIVATE src)
+  target_compile_options(suzu_win_tip_mode_state_tests PRIVATE /utf-8 /EHsc /W4)
+  target_link_libraries(suzu_win_tip_mode_state_tests PRIVATE oleaut32 user32 uuid)
+  add_test(NAME suzu_win_tip_mode_state_tests COMMAND suzu_win_tip_mode_state_tests)
+
+  add_executable(suzu_win_tip_menu_lifecycle_tests
+    tests/menu_lifecycle_tests.cpp
+    src/candidate_anchor.cpp
+    src/candidate_ui.cpp
+    src/candidate_window.cpp
+    src/ctrl_tap.cpp
+    src/cursor_swap.cpp
+    src/host_adapter.cpp
+    src/input_watch.cpp
+    src/ipc_session_client.cpp
+    src/key_flow.cpp
+    src/key_translator.cpp
+    src/range_replace.cpp
+    src/mode_button.cpp
+    src/text_service.cpp
+    src/text_service_voice.cpp
+    src/voice_hold.cpp
+  )
+  add_dependencies(suzu_win_tip_menu_lifecycle_tests suzu_tip_build_info)
+  target_compile_features(suzu_win_tip_menu_lifecycle_tests PRIVATE cxx_std_17)
+  target_include_directories(suzu_win_tip_menu_lifecycle_tests
+    PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/include"
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
+      "${CMAKE_CURRENT_BINARY_DIR}/gen"
+  )
+  target_compile_options(suzu_win_tip_menu_lifecycle_tests PRIVATE /utf-8 /Zc:preprocessor /EHsc /W4)
+  target_link_libraries(suzu_win_tip_menu_lifecycle_tests
+    PRIVATE
+      suzu_win_input_menu
+      suzu_win_pipe
+      suzu_win_protocol
+      ole32
+      oleaut32
+      advapi32
+      user32
+      gdi32
+      uuid
+  )
+  add_test(NAME suzu_win_tip_menu_lifecycle_tests COMMAND suzu_win_tip_menu_lifecycle_tests)
+  set_tests_properties(suzu_win_tip_menu_lifecycle_tests PROPERTIES TIMEOUT 30)
+endif()
