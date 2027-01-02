@@ -135,7 +135,7 @@ public sealed partial class GalleryViewModel : PageViewModelBase
         if (!_onlineLoaded) await LoadOnlineAsync(cancellationToken);
     }
 
-    /// <summary>只读本机已安装的外观，不联网。绘境的资源库用。</summary>
+    /// <summary>只读本机已安装的外观，不联网。绘境的主题库用。</summary>
     public Task LoadLocalAsync() => GuardedAsync(async () =>
     {
         if (await EnsureLibraryAsync(CancellationToken.None) is not ThemeLibrary lib) return;

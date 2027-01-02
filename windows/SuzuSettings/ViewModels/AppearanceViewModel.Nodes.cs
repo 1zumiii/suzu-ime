@@ -113,6 +113,7 @@ public sealed partial class AppearanceViewModel
         "breathe" => "呼吸",
         "sway" => "摆动",
         "turn" => "旋转动画",
+        "refract" => "透光材质",
         "react" => "旋转过渡",
         "soft_shadow" => "柔和阴影",
         "ring_glow" => "外发光",
@@ -124,6 +125,7 @@ public sealed partial class AppearanceViewModel
         "noise" => "噪点",
         "sweep" => "扫光",
         "pixelate" => "像素化",
+        "hdr" => "高动态范围",
         "selected_look" => "选中样式",
         "on_appear" => "出现动画",
         "on_select" => "切换动画",
@@ -312,6 +314,7 @@ public sealed partial class AppearanceViewModel
         f.Param = p.Id;
         f.Group = group;
         f.Advanced = p.Id is "letter_spacing" or "offset_x" or "offset_y";
+        if (p.Id is "offset_x" or "offset_y") f.Axis = p.Id == "offset_x" ? new("位置偏移", "X", AxisTone.X) : new("位置偏移", "Y", AxisTone.Y);
         return f;
     }
 

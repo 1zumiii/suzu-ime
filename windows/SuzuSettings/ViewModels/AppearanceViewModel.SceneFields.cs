@@ -17,9 +17,10 @@ public sealed partial class AppearanceViewModel
                 ("默认", ""), ("常规", "classic"), ("胶囊", "pill"), ("独立卡片", CardGrid), ("极简", "minimal_inline")),
             Tint("环境光颜色", () => SceneAmbientColor, SetSceneAmbientColor),
             Always("环境光强度", 0, 200, 5, "%", () => SceneAmbientPercent, v => SceneAmbientPercent = v),
+            Fine(Act("限制候选框的最小尺寸，避免缩得太小时与场景部件重叠。")),
             Least("最小行高", "item_height", 80),
             Least("最小候选间距", "item_gap", 40),
-            Least("最小条目内边距", "item_padding", 40),
+            Least("最小候选内边距", "item_padding", 40),
             Least("横排最小行距", "row_gap", 60),
             Least("竖排最小行距", "column_gap", 60),
             Least("翻页箭头向外偏移", "pager_shift", 40),
@@ -32,7 +33,7 @@ public sealed partial class AppearanceViewModel
             When(Always("动画速度", 0, 200, 5, "%", () => SceneSpeedPercent, v => SceneSpeedPercent = v), () => SceneMoves),
             When(Act("", new ElementButton("恢复场景原有配色", ResetSceneColors)), () => SceneRecolored),
         };
-        own.First(f => f.Advanced).Summary = () => own.Any(f => f.Advanced && f.Effect.Length == 0 && f.Get() is > 0.0 or true) ? "已设置" : "";
+        own.First(f => f.Group == least).Summary = () => own.Any(f => f.Advanced && f.Effect.Length == 0 && f.Get() is > 0.0 or true) ? "已设置" : "";
         foreach (ElementField f in own) f.Enabled = () => SceneEditable;
         foreach (ElementField f in own.Take(1).Concat(whole).Concat(own.Skip(1))) yield return When(f, () => SceneActive);
         ElementField remove = When(Act("", new ElementButton("移除场景", RemoveScene, () => CanChangeTheme)), () => T("scene_theme").Length > 0);
@@ -154,29 +155,30 @@ public sealed partial class AppearanceViewModel
         bool light = kind == ScenePartKind.Light, model = kind == ScenePartKind.Model, ring = kind == ScenePartKind.Ring, halo = kind == ScenePartKind.Halo, sprite = kind == ScenePartKind.Sprite, particles = kind == ScenePartKind.Particles;
         var all = new List<ElementField>
         {
-            new() { Title = "名称", Kind = ElementFieldKind.Text, Get = () => PartName, Set = v => PartName = (string)v },
-            Switch("显示", () => PartShown, v => PartShown = v),
         };
+        all.AddRange(AnchorFields(kind));
+        if (particles) all.AddRange(SourceFields());
+        if (!light) all.AddRange(PlaceFields(kind));
         if (!model && !sprite && !particles) all.Add(Tint("颜色", () => PartColor, SetPartColor));
         if (light)
         {
             all.Add(Always("亮度", 0, 300, 5, "%", () => PartStrength, v => PartStrength = v));
             all.Add(Always("Z 轴高度", 5, 500, 5, "px", () => PartHeight, v => PartHeight = v));
-            all.Add(Always("光源宽度", 0, 400, 10, "px", () => PartLightWidth, v => PartLightWidth = v));
-            all.Add(Always("光源高度", 0, 400, 10, "px", () => PartLightHeight, v => PartLightHeight = v));
+            all.Add(OnAxis("光源尺寸", "宽", AxisTone.X, Always("光源宽度", 0, 400, 10, "px", () => PartLightWidth, v => PartLightWidth = v)));
+            all.Add(OnAxis("光源尺寸", "高", AxisTone.Y, Always("光源高度", 0, 400, 10, "px", () => PartLightHeight, v => PartLightHeight = v)));
         }
         if (model)
         {
+            all.Add(OnAxis("旋转", "X", AxisTone.X, Always("X 轴旋转", -90, 90, 1, "°", () => PartTilt, v => PartTilt = v)));
+            all.Add(OnAxis("旋转", "Y", AxisTone.Y, Always("Y 轴旋转", -180, 180, 5, "°", () => PartYaw, v => PartYaw = v)));
+            all.Add(OnAxis("旋转", "Z", AxisTone.Z, Always("Z 轴旋转", -180, 180, 5, "°", () => PartRoll, v => PartRoll = v)));
             all.Add(Always("大小", 8, 128, 1, "px", () => PartSize, v => PartSize = v));
-            all.Add(Always("X 轴旋转", -90, 90, 1, "°", () => PartTilt, v => PartTilt = v));
-            all.Add(Always("Y 轴旋转", -180, 180, 5, "°", () => PartYaw, v => PartYaw = v));
-            all.Add(Always("Z 轴旋转", -180, 180, 5, "°", () => PartRoll, v => PartRoll = v));
         }
         if (halo) all.Add(When(Always("大小", 10, 300, 2, "px", () => PartDiameter, v => PartDiameter = v), () => PartFixedSize));
         if (ring || halo)
         {
-            all.Add(When(Always("宽度", 20, 250, 1, "%", () => PartScaleX, v => PartScaleX = v), () => PartProportional));
-            all.Add(When(Always("高度", 20, 250, 1, "%", () => PartScaleY, v => PartScaleY = v), () => PartProportional));
+            all.Add(OnAxis("尺寸比例", "宽", AxisTone.X, When(Always("宽度", 20, 250, 1, "%", () => PartScaleX, v => PartScaleX = v), () => PartProportional)));
+            all.Add(OnAxis("尺寸比例", "高", AxisTone.Y, When(Always("高度", 20, 250, 1, "%", () => PartScaleY, v => PartScaleY = v), () => PartProportional)));
         }
         if (ring)
         {
@@ -189,20 +191,23 @@ public sealed partial class AppearanceViewModel
             all.Add(Switch("固定尺寸", () => PartFixedSize, v => PartFixedSize = v, note: "关闭后，尺寸随候选框缩放。"));
         }
         if (sprite) all.AddRange(SpriteFields());
-        if (!light) all.Add(Always("Z 轴位置", -200, 200, 1, "px", () => PartDepth, v => PartDepth = v));
-        all.AddRange(AnchorFields(kind));
-        all.Add(Act("对齐", new("水平居中", () => CenterPart(0)), new("垂直居中", () => CenterPart(1))));
+        if (particles)
+        {
+            all.AddRange(ParticleFields());
+            foreach (ElementField f in all) f.Enabled = () => SceneEditable;
+            return all;
+        }
 
         int basic = all.Count;
         all.Add(new()
         {
-            Title = "联动重合图层", Kind = ElementFieldKind.Toggle, Note = () => PartLinkSummary, Available = () => PartHasLinks,
+            Title = "重合的图层一起调整", Kind = ElementFieldKind.Toggle, Note = () => PartLinkSummary, Available = () => PartHasLinks,
             Get = () => PartLinked, Set = v => PartLinked = (bool)v,
         });
         if (model)
         {
             all.Add(Switch("光照响应", () => PartLit, v => PartLit = v, note: LitNote));
-            all.Add(Always("宝石质感", 0, 100, 1, "%", () => PartGem, v => PartGem = v));
+            all.Add(When(Always("宝石质感", 0, 100, 1, "%", () => PartGem, v => PartGem = v), () => !PartClear));   // 透光后明暗来自折射
             all.AddRange(ModelShapeFields());
         }
         all.Add(WhenField());
@@ -228,6 +233,7 @@ public sealed partial class AppearanceViewModel
         IEnumerable<ElementField> all = Array.Empty<ElementField>();
         if (model || ring) all = all.Concat(EffectGroup("turn", Always("旋转速度", -180, 180, 1, "°/s", () => PartTurn, v => PartTurn = v)));
         if (model) all = all.Concat(EffectGroup("react", Always("每次转动", -360, 360, 5, "°", () => PartReact, v => PartReact = v)));
+        if (model) all = all.Concat(EffectGroup("refract", ClearFields().ToArray()));
         if (model || ring)
         {
             all = all.Concat(EffectGroup("soft_shadow", Always("强度", 0, 100, 1, "%", () => PartShadow, v => PartShadow = v)))
@@ -252,13 +258,13 @@ public sealed partial class AppearanceViewModel
             double x = light ? 100 : 300, step = light ? 5 : 1;
             string unit = light ? "%" : "px";
             all = all.Concat(EffectGroup("sway",
-                Always("左右摆幅", -x, x, step, unit, () => PartSwayX, v => PartSwayX = v),
-                Always("上下摆幅", -100, 100, step, unit, () => PartSwayY, v => PartSwayY = v),
-                When(Always("前后摆幅", -200, 200, 1, "px", () => PartSwayZ, v => PartSwayZ = v), () => PartSwaysByDistance),
+                OnAxis("振幅", "X", AxisTone.X, Always("左右摆幅", -x, x, step, unit, () => PartSwayX, v => PartSwayX = v)),
+                OnAxis("振幅", "Y", AxisTone.Y, Always("上下摆幅", -100, 100, step, unit, () => PartSwayY, v => PartSwayY = v)),
+                OnAxis("振幅", "Z", AxisTone.Z, When(Always("前后摆幅", -200, 200, 1, "px", () => PartSwayZ, v => PartSwayZ = v), () => PartSwaysByDistance)),
                 Always("摆动周期", 0.5, 20, 0.5, "s", () => PartSwayPeriod, v => PartSwayPeriod = v),
-                Fine(Always("X 轴相位", -180, 360, 5, "°", () => PartSwayPhaseX, v => PartSwayPhaseX = v)),
-                Fine(Always("Y 轴相位", -180, 360, 5, "°", () => PartSwayPhaseY, v => PartSwayPhaseY = v)),
-                Fine(When(Always("Z 轴相位", -180, 360, 5, "°", () => PartSwayPhaseZ, v => PartSwayPhaseZ = v), () => PartSwaysByDistance))));
+                Fine(OnAxis("相位", "X", AxisTone.X, Always("X 轴相位", -180, 360, 5, "°", () => PartSwayPhaseX, v => PartSwayPhaseX = v))),
+                Fine(OnAxis("相位", "Y", AxisTone.Y, Always("Y 轴相位", -180, 360, 5, "°", () => PartSwayPhaseY, v => PartSwayPhaseY = v))),
+                Fine(OnAxis("相位", "Z", AxisTone.Z, When(Always("Z 轴相位", -180, 360, 5, "°", () => PartSwayPhaseZ, v => PartSwayPhaseZ = v), () => PartSwaysByDistance)))));
         }
         if (model || ring)
         {

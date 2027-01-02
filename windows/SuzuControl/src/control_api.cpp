@@ -22,6 +22,7 @@
 #include <suzu/win/skin/skin_codec.h>
 
 #include "suzu/appearance/appearance.h"
+#include "suzu/render/c_api.h"
 
 namespace {
 
@@ -470,6 +471,18 @@ int32_t suzu_win_control_check_model(const uint8_t* data, int32_t size, char* ou
     std::memcpy(out_error, error.data(), n);
     out_error[n] = '\0';
     return SUZU_CONTROL_INVALID_ARGUMENT;
+  } catch (...) {
+    return SUZU_CONTROL_INTERNAL_ERROR;
+  }
+}
+
+int32_t suzu_win_control_model_glass(const uint8_t* data, int32_t size, SuzuControlModelGlass* out) {
+  if (data == nullptr || size <= 0 || out == nullptr) return SUZU_CONTROL_INVALID_ARGUMENT;
+  try {
+    SuzuRenderModelGlass g{};
+    if (suzu_render_model_glass(data, static_cast<size_t>(size), &g) == 0) return SUZU_CONTROL_INVALID_ARGUMENT;
+    *out = {g.transmits, g.amount, g.ior, g.dispersion, g.density, {g.tint[0], g.tint[1], g.tint[2], 0}};
+    return SUZU_CONTROL_OK;
   } catch (...) {
     return SUZU_CONTROL_INTERNAL_ERROR;
   }

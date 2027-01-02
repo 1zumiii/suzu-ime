@@ -5,7 +5,7 @@
     xmlns:ui="using:SuzuSettings.Views"
     xmlns:local="using:SuzuSettings.Pages"
     KeyboardAcceleratorPlacementMode="Hidden">
-    <!-- 方寸绘境：左上画布，左下场景结构等三个标签，右边是选中元素的设置。窗口窄时设置移到最下面（Root_SizeChanged）。 -->
+    <!-- 方寸绘境，占满整个窗口。各区之间只有 1 像素的线，大小由 AppearancePage.Arrange 按窗口定。 -->
     <Page.KeyboardAccelerators>
         <KeyboardAccelerator Key="Z" Modifiers="Control" Invoked="Undo_Invoked" />
         <KeyboardAccelerator Key="Y" Modifiers="Control" Invoked="Redo_Invoked" />
@@ -15,157 +15,95 @@
         <KeyboardAccelerator Key="Delete" Invoked="Delete_Invoked" />
         <KeyboardAccelerator Key="Back" Invoked="Delete_Invoked" />
     </Page.KeyboardAccelerators>
-    <Grid x:Name="Root" SizeChanged="Root_SizeChanged">
+    <Grid Background="{ThemeResource StudioPanelBrush}">
         <Grid.RowDefinitions>
-            <RowDefinition x:Name="CanvasRow" Height="*" MinHeight="170" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition x:Name="StudioRow" Height="*" MinHeight="120" />
-            <RowDefinition x:Name="InspectorRow" Height="0" />
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition x:Name="InspectorColumn" Width="340" />
-        </Grid.ColumnDefinitions>
+        <ui:StudioTopBar x:Name="TopBar" />
 
-        <Border Style="{StaticResource StudioPanelCardStyle}" Padding="0">
-            <Grid>
+        <Grid x:Name="Body" Grid.Row="1" SizeChanged="Body_SizeChanged">
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="MainRow" Height="*" />
+                <RowDefinition x:Name="InspectorRow" Height="0" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="OutlinerColumn" Width="244" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="InspectorColumn" Width="344" />
+            </Grid.ColumnDefinitions>
+
+            <local:AppearanceOutliner x:Name="Outliner" />
+            <ui:PaneSplitter x:Name="OutlinerSplitter" Grid.Column="1" SideBySide="True" AutomationProperties.Name="调整场景大纲宽度" />
+
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <ui:PreviewCanvas x:Name="Stage" ZoomChanged="Stage_ZoomChanged" />
-
-                <!-- 左上悬浮胶囊：撤销 / 重做 -->
-                <Border Style="{StaticResource StudioHudPillStyle}"
-                        HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,10,0,0">
-                    <StackPanel Orientation="Horizontal" Spacing="2">
-                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="7,5" MinWidth="0" MinHeight="0"
-                                Command="{x:Bind ViewModel.UndoCommand, Mode=OneWay}"
-                                AutomationProperties.Name="撤销" ToolTipService.ToolTip="撤销（Ctrl+Z）">
-                            <FontIcon Glyph="&#xE7A7;" FontSize="14" />
-                        </Button>
-                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="7,5" MinWidth="0" MinHeight="0"
-                                Command="{x:Bind ViewModel.RedoCommand, Mode=OneWay}"
-                                AutomationProperties.Name="重做" ToolTipService.ToolTip="重做（Ctrl+Y）">
-                            <FontIcon Glyph="&#xE7A6;" FontSize="14" />
-                        </Button>
-                    </StackPanel>
-                </Border>
-
-                <!-- 右上悬浮胶囊：缩放 / 适应 / 画布底色 / 外观操作 -->
-                <Border Style="{StaticResource StudioHudPillStyle}"
-                        HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0">
-                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                        <DropDownButton x:Name="ZoomButton" MinWidth="68" Padding="8,4,6,4" MinHeight="0" FontSize="12"
-                                        Background="Transparent" BorderThickness="0"
-                                        Content="适应" AutomationProperties.Name="画布缩放"
-                                        ToolTipService.ToolTip="画布缩放（滚轮）">
-                            <DropDownButton.Flyout>
-                                <MenuFlyout>
-                                    <MenuFlyoutItem Text="适应窗口" Tag="0" Click="Zoom_Click" KeyboardAcceleratorTextOverride="Ctrl+0" />
-                                    <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem Text="50%" Tag="0.5" Click="Zoom_Click" />
-                                    <MenuFlyoutItem Text="100%" Tag="1" Click="Zoom_Click" />
-                                    <MenuFlyoutItem Text="150%" Tag="1.5" Click="Zoom_Click" />
-                                    <MenuFlyoutItem Text="200%" Tag="2" Click="Zoom_Click" />
-                                    <MenuFlyoutItem Text="300%" Tag="3" Click="Zoom_Click" />
-                                    <MenuFlyoutItem Text="400%" Tag="4" Click="Zoom_Click" />
-                                </MenuFlyout>
-                            </DropDownButton.Flyout>
-                        </DropDownButton>
-                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="6,5" MinWidth="0" MinHeight="0"
-                                Tag="0" Click="Zoom_Click"
-                                AutomationProperties.Name="适应窗口" ToolTipService.ToolTip="适应窗口（Ctrl+0）">
-                            <FontIcon Glyph="&#xE9A6;" FontSize="13" />
-                        </Button>
-                        <Border Width="1" Height="16" Margin="4,0" Background="{ThemeResource StudioDividerBrush}" VerticalAlignment="Center" />
-                        <ComboBox x:Name="BackdropBox" MinWidth="92" Padding="8,4,6,4" MinHeight="26" FontSize="12"
-                                  Background="Transparent" BorderThickness="0" SelectedIndex="0"
-                                  AutomationProperties.Name="画布背景" ToolTipService.ToolTip="画布背景"
-                                  SelectionChanged="Backdrop_Changed">
-                            <ComboBoxItem Content="跟随系统" />
-                            <ComboBoxItem Content="浅色" />
-                            <ComboBoxItem Content="深色" />
-                        </ComboBox>
-                        <Border Width="1" Height="16" Margin="4,0" Background="{ThemeResource StudioDividerBrush}" VerticalAlignment="Center" />
-                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="8,4" MinWidth="0" MinHeight="0" FontSize="12"
-                                Content="MCP" Click="Mcp_Click"
-                                ToolTipService.ToolTip="让 AI 助手通过 MCP 设计主题。" />
-                        <Button Style="{StaticResource SubtleButtonStyle}" Padding="7,5" MinWidth="0" MinHeight="0"
-                                AutomationProperties.Name="主题操作" ToolTipService.ToolTip="主题操作"
-                                IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
-                            <FontIcon Glyph="&#xE712;" FontSize="14" />
-                            <Button.Flyout>
-                                <MenuFlyout Opening="ThemeMenu_Opening">
-                                    <MenuFlyoutItem x:Name="OpenGalleryItem" Text="去方寸画廊找主题" Click="OpenGallery_Click" />
-                                    <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem x:Name="SaveToGalleryItem" Text="另存为我的主题…" Click="SaveToGallery_Click" />
-                                    <MenuFlyoutItem Text="导入主题包…" Click="ImportTheme_Click" />
-                                    <MenuFlyoutItem Text="导出主题包…" Click="ExportTheme_Click" />
-                                    <MenuFlyoutItem Text="导出预览动画…" Click="ExportAnimation_Click" />
-                                    <MenuFlyoutItem x:Name="RestoreItem" Text="恢复换主题前的样子" Click="RestoreTheme_Click" />
-                                </MenuFlyout>
-                            </Button.Flyout>
-                        </Button>
-                    </StackPanel>
-                </Border>
-
-                <!-- 左下角极简操作提示胶囊 -->
-                <Border IsHitTestVisible="False"
-                        HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10,0,0,8"
-                        Padding="8,3" CornerRadius="6"
-                        Background="{ThemeResource StudioHudBrush}"
-                        BorderBrush="{ThemeResource StudioDividerBrush}"
-                        BorderThickness="1"
-                        Opacity="0.72">
-                    <TextBlock FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               Text="单击选中 · 再次单击选中下层 · 滚轮缩放 · 拖动平移" />
-                </Border>
-
-                <!-- 右下角：换选一次，看切换动画 -->
-                <Border Style="{StaticResource StudioHudPillStyle}"
-                        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,8"
-                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneActive), Mode=OneWay}">
-                    <Button Style="{StaticResource SubtleButtonStyle}" Padding="8,4" MinWidth="0" MinHeight="0" Click="NextCandidate_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE768;" FontSize="11" />
-                            <TextBlock Text="预览切换动画" FontSize="12" />
+                <Grid x:Name="StageTools">
+                    <ui:StageOverlay x:Name="Overlay" />
+                    <Border x:Name="ViewTools" SizeChanged="ViewTools_SizeChanged" Style="{StaticResource StudioHudPillStyle}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <Button Style="{StaticResource StudioPlainButtonStyle}" Height="22" Padding="7,0" FontSize="11.5"
+                                    AutomationProperties.Name="画布缩放" ToolTipService.ToolTip="画布缩放">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <TextBlock x:Name="ZoomText" Text="100%" />
+                                    <FontIcon Glyph="&#xE70D;" FontSize="8" />
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <MenuFlyout Placement="Bottom">
+                                        <MenuFlyoutItem Text="适应窗口" Tag="0" Click="Zoom_Click" KeyboardAcceleratorTextOverride="Ctrl+0" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="50%" Tag="0.5" Click="Zoom_Click" />
+                                        <MenuFlyoutItem Text="100%" Tag="1" Click="Zoom_Click" />
+                                        <MenuFlyoutItem Text="150%" Tag="1.5" Click="Zoom_Click" />
+                                        <MenuFlyoutItem Text="200%" Tag="2" Click="Zoom_Click" />
+                                        <MenuFlyoutItem Text="300%" Tag="3" Click="Zoom_Click" />
+                                        <MenuFlyoutItem Text="400%" Tag="4" Click="Zoom_Click" />
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                            <Border Width="1" Height="13" Background="{ThemeResource StudioDividerBrush}" />
+                            <Button Style="{StaticResource StudioPlainButtonStyle}" Height="22" Padding="7,0" FontSize="11.5" Content="适应" Tag="0" Click="Zoom_Click"
+                                    ToolTipService.ToolTip="适应窗口（Ctrl+0）" />
+                            <Border Width="1" Height="13" Background="{ThemeResource StudioDividerBrush}" />
+                            <Button Style="{StaticResource StudioPlainButtonStyle}" Height="22" Padding="7,0"
+                                    AutomationProperties.Name="画布背景" ToolTipService.ToolTip="画布背景（仅影响预览）">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <FontIcon Glyph="&#xF08C;" FontSize="12" />
+                                    <FontIcon Glyph="&#xE70D;" FontSize="8" />
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <MenuFlyout x:Name="BackdropMenu" Placement="Bottom">
+                                        <RadioMenuFlyoutItem Text="跟随系统" Tag="0" GroupName="StageBackdrop" Click="Backdrop_Click" />
+                                        <RadioMenuFlyoutItem Text="浅色" Tag="1" GroupName="StageBackdrop" Click="Backdrop_Click" />
+                                        <RadioMenuFlyoutItem Text="深色" Tag="2" GroupName="StageBackdrop" Click="Backdrop_Click" />
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
                         </StackPanel>
-                    </Button>
-                </Border>
+                    </Border>
+                </Grid>
+                <ui:PaneSplitter x:Name="DrawerSplitter" Grid.Row="1" AutomationProperties.Name="调整底部面板高度" />
+                <local:AppearanceStudioPanel x:Name="Studio" Grid.Row="2" />
             </Grid>
-        </Border>
 
-        <ui:PaneSplitter x:Name="Splitter" Grid.Row="1" AutomationProperties.Name="调整画布高度" />
-        <ui:PaneSplitter x:Name="SideSplitter" Grid.Column="1" Grid.RowSpan="3" SideBySide="True" AutomationProperties.Name="调整属性栏宽度" />
-
-        <Border Grid.Row="2" Style="{StaticResource StudioPanelCardStyle}" Padding="0">
-            <local:AppearanceStudioPanel x:Name="Studio" />
-        </Border>
-
-        <Border x:Name="InspectorCard" Grid.Column="2" Grid.RowSpan="3" Style="{StaticResource StudioPanelCardStyle}" Padding="0">
-            <Grid>
+            <ui:PaneSplitter x:Name="InspectorSplitter" Grid.Column="3" SideBySide="True" AutomationProperties.Name="调整属性栏宽度" />
+            <Grid x:Name="InspectorPane" Grid.Column="4" Background="{ThemeResource StudioPanelBrush}" BorderBrush="{ThemeResource StudioDividerBrush}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <Border Background="{ThemeResource StudioHeaderBrush}"
-                        BorderBrush="{ThemeResource StudioDividerBrush}"
-                        BorderThickness="0,0,0,1"
-                        CornerRadius="10,10,0,0"
-                        Padding="14,10,14,10">
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <FontIcon Glyph="&#xE9E9;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                        <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="当前图层"
-                                  ItemsSource="{x:Bind ViewModel.ElementNames, Mode=OneWay}"
-                                  SelectedIndex="{x:Bind ViewModel.SelectedElementIndex, Mode=TwoWay}" />
-                    </Grid>
-                </Border>
+                <ui:InspectorHeader x:Name="InspectorTitle" />
                 <ScrollViewer x:Name="InspectorScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <local:AppearanceInspector x:Name="Inspector" Margin="14,12,14,20" />
+                    <local:AppearanceInspector x:Name="Inspector" Margin="16,12,16,16" />
                 </ScrollViewer>
             </Grid>
-        </Border>
+        </Grid>
     </Grid>
 </Page>

@@ -11,20 +11,21 @@ using Windows.System;
 
 namespace SuzuSettings.Views;
 
-/// <summary>渐变条带：点空白处加色标，点色标选中，拖动挪位置；下面改选中那个的颜色或移除它。打开时一个都不选。</summary>
+/// <summary>渐变条带：点空白处加色标，点色标选中，拖动挪位置；下面改选中那个的颜色、位置或移除它。打开时一个都不选。</summary>
 public sealed class GradientBar : UserControl
 {
-    private const double Thumb = 16, Strip = 20, Tall = 30;
+    private const double Thumb = 16, Strip = 14, Tall = 24;
 
     private readonly Border _strip = new() { Height = Strip, CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
     private readonly Canvas _thumbs = new() { IsHitTestVisible = false };
     private readonly Grid _area = new() { Height = Tall, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly ColorSwatchButton _color = new() { Opaque = true };
-    private readonly TextBlock _hint = new() { Text = "点选色标后可修改颜色", FontSize = 12.5, Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-    private readonly Button _add = Small("\uE710", "添加色标"), _remove = Small("\uE74D", "移除色标");
+    private readonly TextBlock _hint = RowLook.Text();
+    private readonly SliderRow _at = new() { Title = "色标位置", Unit = "%" };
+    private readonly Button _add = new() { Content = "添加色标" }, _remove = new() { Content = "移除色标" };
     private IReadOnlyList<ColorStop> _stops = Array.Empty<ColorStop>();
     private int _selected = -1;
-    private bool _dragging;
+    private bool _dragging, _syncing;
 
     public GradientBar()
     {
@@ -37,6 +38,11 @@ public sealed class GradientBar : UserControl
         _area.PointerCaptureLost += (_, _) => _dragging = false;
         ToolTipService.SetToolTip(_area, "点空白处添加色标，拖动可移动");
         _color.ColorPicked += (_, hex) => Push(ColorRamp.Paint(_stops, _selected, hex[..7]), _selected);
+        _at.RegisterPropertyChangedCallback(SliderRow.ValueProperty, (_, _) =>
+        {
+            if (!_syncing && _selected >= 0) Push(ColorRamp.Move(_stops, _selected, _at.Value / 100), _selected);
+        });
+        _hint.Text = "点选色标后可修改颜色和位置";
         _add.Click += (_, _) =>
         {
             var (next, index) = ColorRamp.Add(_stops);
@@ -44,19 +50,10 @@ public sealed class GradientBar : UserControl
         };
         _remove.Click += (_, _) => RemoveSelected();
 
-        var row = new Grid { ColumnSpacing = 4 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(_hint);
-        row.Children.Add(_color);
-        Grid.SetColumn(_add, 1);
-        row.Children.Add(_add);
-        Grid.SetColumn(_remove, 2);
-        row.Children.Add(_remove);
-        var all = new StackPanel { Spacing = 6 };
-        all.Children.Add(_area);
-        all.Children.Add(row);
+        _color.Title = "色标颜色";
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right, Children = { _add, _remove } };
+        RowLook.Shrink(buttons);
+        var all = new StackPanel { Spacing = RowLook.Spacing, Children = { _area, _hint, _color, _at, buttons } };
         Content = all;
         IsTabStop = true;
         UseSystemFocusVisuals = true;
@@ -68,7 +65,6 @@ public sealed class GradientBar : UserControl
     {
         set
         {
-            _color.Title = value;
             AutomationProperties.SetName(this, value);
         }
     }
@@ -87,18 +83,6 @@ public sealed class GradientBar : UserControl
 
     public event EventHandler<IReadOnlyList<ColorStop>>? Changed;
 
-    private static Button Small(string glyph, string name)
-    {
-        var b = new Button
-        {
-            Content = new FontIcon { Glyph = glyph, FontSize = 12 }, Padding = new Thickness(8, 7, 8, 7), MinWidth = 0, MinHeight = 28,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTipService.SetToolTip(b, name);
-        AutomationProperties.SetName(b, name);
-        return b;
-    }
-
     private void Push(IReadOnlyList<ColorStop> next, int selected)
     {
         if (selected < 0) return;
@@ -110,7 +94,7 @@ public sealed class GradientBar : UserControl
 
     private void RemoveSelected()
     {
-        if (_selected >= 0 && _stops.Count > 1) Push(ColorRamp.Remove(_stops, _selected), Math.Max(0, _selected - 1));
+        if (_selected >= 0 && _stops.Count > 2) Push(ColorRamp.Remove(_stops, _selected), Math.Max(0, _selected - 1));
     }
 
     // 两头各让出半个游标，最边上的也点得到
@@ -184,21 +168,28 @@ public sealed class GradientBar : UserControl
             bool on = i == _selected;
             var thumb = new Border
             {
-                Width = Thumb, Height = Tall - 2, CornerRadius = new CornerRadius(5), Background = UiConverters.HexBrush(_stops[i].Hex),
-                BorderThickness = new Thickness(on ? 2.5 : 1.5),
-                BorderBrush = ThemeBrushes.Get(on ? "AccentFillColorDefaultBrush" : "TextFillColorSecondaryBrush", theme),
+                Width = Thumb, Height = Thumb, CornerRadius = new CornerRadius(Thumb / 2), Background = UiConverters.HexBrush(_stops[i].Hex),
+                BorderThickness = new Thickness(2),
+                BorderBrush = ThemeBrushes.Get(on ? "StudioAccentBrush" : "StudioThumbBrush", theme),
             };
-            Canvas.SetLeft(thumb, XOf(_stops[i].At) - Thumb / 2);
-            Canvas.SetTop(thumb, 1);
-            Canvas.SetZIndex(thumb, on ? 1 : 0);
-            _thumbs.Children.Add(thumb);
+            // 白圈外面再描一圈，浅色的渐变上也看得见
+            var ring = new Border { Child = thumb, CornerRadius = new CornerRadius(Thumb / 2 + 1), BorderThickness = new Thickness(1), BorderBrush = ThemeBrushes.Get("StudioTrackFillBrush", theme) };
+            Canvas.SetLeft(ring, XOf(_stops[i].At) - Thumb / 2 - 1);
+            Canvas.SetTop(ring, (Tall - Thumb) / 2 - 1);
+            Canvas.SetZIndex(ring, on ? 1 : 0);
+            _thumbs.Children.Add(ring);
         }
         bool picked = _selected >= 0;
-        _color.Visibility = picked ? Visibility.Visible : Visibility.Collapsed;
+        _color.Visibility = _at.Visibility = picked ? Visibility.Visible : Visibility.Collapsed;
         _hint.Visibility = picked ? Visibility.Collapsed : Visibility.Visible;
-        _hint.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
-        if (picked) _color.Hex = _stops[_selected].Hex;
+        if (picked)
+        {
+            _syncing = true;
+            _color.Hex = _stops[_selected].Hex;
+            _at.Value = Math.Round(_stops[_selected].At * 100);
+            _syncing = false;
+        }
         _add.IsEnabled = _stops.Count < ColorRamp.Most;
-        _remove.IsEnabled = picked && _stops.Count > 1;
+        _remove.IsEnabled = picked && _stops.Count > 2;
     }
 }

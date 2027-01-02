@@ -1,3 +1,4 @@
+using SuzuSettings.Services;
 using SuzuSettings.Models;
 using SuzuSettings.ViewModels;
 using Xunit;
@@ -31,12 +32,26 @@ public class CanvasTests
     {
         var vm = new AppearanceViewModel(_service, _feedback, new CountingBusy());
         // 每个元素都有一行；选中状态的底板、文字和边框贴图与平时的共用一行，没有场景就没有场景部件
-        CanvasElement[] shared = { CanvasElement.Highlight, CanvasElement.HighlightText, CanvasElement.Frame, CanvasElement.ScenePart };
+        CanvasElement[] shared = { CanvasElement.Highlight, CanvasElement.HighlightText, CanvasElement.Frame, CanvasElement.ScenePart, CanvasElement.Nothing };
         Assert.Equal(Enum.GetValues<CanvasElement>().Except(shared).OrderBy(e => e), vm.Structure.Select(i => i.Element).OrderBy(e => e));
-        Assert.Equal(new[] { "候选框", "候选词", "翻页", "场景", "装饰" }, vm.StructureGroups.Select(i => i.Name));
+        Assert.Equal(new[] { "候选框", "候选词", "翻页", "场景", "装饰" }, vm.Structure.Where(i => i.IsGroup).Select(i => i.Name));
         Assert.Equal(vm.ElementNames.Count, vm.ElementNames.Distinct().Count());
         vm.SelectedElementIndex = -1;   // 下拉框重建时会短暂给 -1
         Assert.Equal(CanvasElement.Overall, vm.SelectedElement);
+    }
+
+    [Fact]
+    public async Task Nothing_can_be_selected()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.NewScene();
+        vm.AddPart(ScenePartKind.Light);
+        Assert.Equal(("场景模式", $" · {vm.SceneRows.Count(i => !i.IsDivider)} 个部件 · 已选中：{vm.PartName}"), vm.StageStatus);
+        vm.Select(new(CanvasElement.Nothing));
+        Assert.Equal((-1, null), (vm.SelectedElementIndex, vm.SelectedLayer));
+        Assert.Empty(vm.ElementFields);
+        Assert.Equal(("", ""), (vm.AddEffectTitle, vm.NoEffectHint));
+        Assert.EndsWith(" · 未选中", vm.StageStatus.Detail);
     }
 
     /// <summary>候选词的底板和文字随状态换成另一个元素，图层里的行不变。</summary>

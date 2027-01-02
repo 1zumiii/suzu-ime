@@ -103,7 +103,7 @@ public class AppearanceSkinViewModelTests
         AppearanceViewModel vm = await LoadAsync("{}");
         vm.PickImage = () => Task.FromResult<string?>(@"C:\pics\sky.png");
         vm.SelectedElement = CanvasElement.Text;
-        vm.ElementFields.Single(f => f.Title == "填充").Set("image");
+        vm.ElementFields.First(f => f.Title == "填充").Set("image");
         await vm.ImportFillAsync("text_fill_image");
         Assert.Equal(("image", "widget-1.png"), (Saved.Text("text_fill"), Saved.Text("text_fill_image")));
         Assert.Equal(new[] { "widget-original-1.png", "widget-1.svg" }, _service.RemovedSkins);
@@ -446,7 +446,7 @@ public class AppearanceSkinViewModelTests
         Assert.True(angle.Available!());
         vm.SelectedElement = CanvasElement.Panel;
         vm.AddEffect("sheen");
-        Field(vm, CanvasElement.Overall, "版式").Set("pill");
+        Field(vm, CanvasElement.Overall, "布局").Set("pill");
         Assert.Equal(315.0, Angle(CanvasElement.Highlight));
         await vm.PendingSave;
         Assert.Equal(("#ABCDEF", 90.0, true, "pill"),
@@ -740,7 +740,7 @@ public class AppearanceSkinViewModelTests
     {
         AppearanceViewModel vm = await LoadAsync("""{"theme":"light"}""");
         vm.SelectedElement = CanvasElement.Item;
-        foreach (string title in new[] { "行高", "候选间距", "换行间距", "条目水平内边距", "左", "右" })
+        foreach (string title in new[] { "行高", "候选间距", "换行间距", "候选左右内边距", "左", "右" })
         {
             Assert.Contains(vm.ElementFields, f => f.Title == title);
         }

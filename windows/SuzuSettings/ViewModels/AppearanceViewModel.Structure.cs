@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using SuzuSettings.Services;
 
@@ -31,7 +30,7 @@ public sealed partial class StructureItem : ObservableObject
     public string Name { get; }
     public string Glyph { get; }
 
-    /// <summary>候选框、候选词、翻页、场景、装饰这一级，列在图层面板左栏；其余是它们的子元素，列在右栏。</summary>
+    /// <summary>候选框、候选词、翻页、场景、装饰这一级；其余是它们的子元素。</summary>
     public bool IsGroup { get; }
 
     /// <summary>场景部件里标出候选框在哪一层的那一行：不能选，也不能拖。</summary>
@@ -59,7 +58,7 @@ public sealed partial class StructureItem : ObservableObject
     public void Toggle() => _setShown?.Invoke(!Shown);
 }
 
-/// <summary>绘境画布下面的面板：场景结构、资源库、动画。</summary>
+/// <summary>绘境的场景大纲。</summary>
 public sealed partial class AppearanceViewModel
 {
     private IReadOnlyList<StructureItem>? _structure;
@@ -97,94 +96,37 @@ public sealed partial class AppearanceViewModel
         _ => role,
     };
 
-    // ---------------------------------------------------------------- 图层面板的两栏
+    // ---------------------------------------------------------------- 场景部件的前后
 
-    /// <summary>左栏：候选框、候选词、翻页、场景、装饰。</summary>
-    public IReadOnlyList<StructureItem> StructureGroups { get { SyncColumns(); return _groups; } }
+    private IReadOnlyList<StructureItem>? _sceneRows;
+    private int _boxRow = -1;
 
-    /// <summary>右栏：选中的那一组的子元素。</summary>
-    public IReadOnlyList<StructureItem> GroupItems { get { SyncColumns(); return _groupItems; } }
-
-    private IReadOnlyList<StructureItem> _groups = Array.Empty<StructureItem>(), _groupItems = Array.Empty<StructureItem>();
-    private IReadOnlyList<StructureItem>? _columnsOf, _toldItems;
-    private int _group = -1, _boxRow = -1;
-
-    /// <summary>选中的元素属于左栏第几组；选中子元素时，它所在的组仍然亮着。</summary>
-    public int SelectedGroupIndex
-    {
-        get { SyncColumns(); return _group; }
-        set
-        {
-            if (value >= 0 && value < StructureGroups.Count && value != _group) Select(_groups[value].Target);
-        }
-    }
-
-    /// <summary>选中的是右栏第几行；选中的是组本身时为 -1。</summary>
-    public int SelectedChildIndex
+    /// <summary>场景部件，灯光在上，其余从前到后，中间插一行标出候选框在哪一层。没有能分前后的部件时不插。</summary>
+    public IReadOnlyList<StructureItem> SceneRows
     {
         get
         {
-            CanvasTarget now = Selected;
-            for (int i = 0; i < GroupItems.Count; i++)
+            if (_sceneRows != null) return _sceneRows;
+            List<StructureItem> rows = Structure.Where(i => i.Role == CanvasElement.ScenePart).ToList();
+            if (rows.Any(i => i.CanDrag))
             {
-                if (!_groupItems[i].IsDivider && _groupItems[i].Target == now) return i;
+                int above = _scene!.Layers.TakeWhile(p => p.Kind != ScenePartKind.None).Count();
+                rows.Insert(rows.Count(i => !i.CanDrag) + above, new(CanvasElement.Overall, "候选框", "\uE737") { IsDivider = true });
             }
-            return -1;
+            return _sceneRows = rows;
         }
-        set
-        {
-            if (value >= 0 && value < GroupItems.Count && !_groupItems[value].IsDivider) Select(_groupItems[value].Target);
-        }
-    }
-
-    public bool GroupIsEmpty => GroupItems.Count == 0;
-
-    /// <summary>组没变就沿用原来的列表，免得每点一下都重置滚动位置。</summary>
-    private void SyncColumns()
-    {
-        IReadOnlyList<StructureItem> all = Structure;
-        int start = SelectedElementIndex, group = -1;
-        while (start > 0 && !all[start].IsGroup) start--;
-        for (int i = 0; i <= start; i++) if (all[i].IsGroup) group++;
-        if (all == _columnsOf && group == _group) return;
-        if (all != _columnsOf) _groups = all.Where(i => i.IsGroup).ToList();
-        _columnsOf = all;
-        _group = group;
-        var items = new ObservableCollection<StructureItem>(all.Skip(start + 1).TakeWhile(i => !i.IsGroup));
-        if (items.Any(i => i.CanDrag))
-        {
-            int above = _scene!.Layers.TakeWhile(p => p.Kind != ScenePartKind.None).Count();
-            items.Insert(items.Count(i => !i.CanDrag) + above, new(CanvasElement.Overall, "候选框", "\uE737") { IsDivider = true, Detail = "上方的在前，下方的在后" });
-        }
-        _groupItems = items;
     }
 
     /// <summary>场景部件可以上下拖动来改前后。</summary>
-    public bool CanReorderItems => SceneEditable && GroupItems.Any(i => i.CanDrag);
+    public bool CanReorderLayers => SceneEditable && SceneRows.Any(i => i.CanDrag);
 
-    /// <summary>界面已经把 item 在 <see cref="GroupItems"/> 里挪了位置：照新位置改前后。</summary>
-    public void DropLayer(StructureItem item)
+    /// <summary>把部件放到第 row 层。0 是最前，候选框那一行也算一层，灯光不算。</summary>
+    public void PlaceLayer(StructureItem item, int row)
     {
-        List<StructureItem> layers = GroupItems.Where(i => i.CanDrag || i.IsDivider).ToList();
-        int row = layers.IndexOf(item);
-        _columnsOf = null;   // 列表已经被界面改过，不管成没成都按场景重排
-        if (item.CanDrag && row >= 0 && CanReorderItems) ChangeLayers(s => s.Place(item.Part, row));
-        NotifySelection();
+        if (item.CanDrag && row >= 0 && CanReorderLayers) ChangeLayers(s => s.Place(item.Part, row));
     }
 
-    private void NotifySelection()
-    {
-        OnPropertyChanged(nameof(SelectedElementIndex));
-        if (GroupItems != _toldItems)   // 和上次通知界面的比：列表可能在通知之前就被读过、已经换新
-        {
-            _toldItems = _groupItems;
-            OnPropertyChanged(nameof(GroupItems));
-            OnPropertyChanged(nameof(GroupIsEmpty));
-            OnPropertyChanged(nameof(CanReorderItems));
-        }
-        OnPropertyChanged(nameof(SelectedGroupIndex));
-        OnPropertyChanged(nameof(SelectedChildIndex));
-    }
+    private void NotifySelection() => OnPropertyChanged(nameof(SelectedElementIndex));
 
     /// <summary>灯光在上，其余从前到后。</summary>
     private IEnumerable<ScenePartId> SceneParts => !SceneActive || _scene == null ? Array.Empty<ScenePartId>()
@@ -199,11 +141,11 @@ public sealed partial class AppearanceViewModel
         if (box == _boxRow && next.Select(Key).SequenceEqual(_structure.Select(Key))) return;
         _boxRow = box;
         _structure = next;
+        _sceneRows = null;
         _elementNames = null;
         RefreshStructure();
         OnPropertyChanged(nameof(Structure));
         OnPropertyChanged(nameof(ElementNames));
-        OnPropertyChanged(nameof(StructureGroups));
         NotifySelection();
 
         static (CanvasElement, ScenePartId, string) Key(StructureItem i) => (i.Role, i.Part, i.Name);

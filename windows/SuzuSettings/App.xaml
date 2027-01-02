@@ -6,6 +6,7 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+                <ResourceDictionary Source="Views/StudioControls.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
             <!-- Suzu 的固定强调色。Dark1/Light2 是 WinUI 浅色/深色控件的默认填色。 -->
@@ -78,15 +79,37 @@
                     <SolidColorBrush x:Key="WorkshopPreviewCardBrush" Color="#144F80CF" />
                     <SolidColorBrush x:Key="WorkshopNeutralChipBrush" Color="#0F000000" />
                     <!-- 方寸绘境 Studio 工作台层级画刷 -->
-                    <SolidColorBrush x:Key="StudioPanelBrush" Color="#EBFAF9F6" />
-                    <SolidColorBrush x:Key="StudioCanvasCardBrush" Color="#EFF2F0EA" />
+                    <SolidColorBrush x:Key="StudioPanelBrush" Color="#F6F4EF" />
+                    <SolidColorBrush x:Key="StudioBarBrush" Color="#F0EEE8" />
+                    <SolidColorBrush x:Key="StudioCardBrush" Color="#FFFEFB" />
+                    <SolidColorBrush x:Key="StudioCardHoverBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="StudioFieldBrush" Color="#F7F5F0" />
+                    <SolidColorBrush x:Key="StudioCanvasCardBrush" Color="#E8E5DD" />
                     <SolidColorBrush x:Key="StudioHeaderBrush" Color="#09000000" />
-                    <SolidColorBrush x:Key="StudioDividerBrush" Color="#16000000" />
+                    <SolidColorBrush x:Key="StudioDividerBrush" Color="#2458524A" />
+                    <SolidColorBrush x:Key="StudioAccentBrush" Color="#4F80CF" />
+                    <SolidColorBrush x:Key="StudioAccentDeepBrush" Color="#3D6CB8" />
+                    <SolidColorBrush x:Key="StudioAccentSoftBrush" Color="#304F80CF" />
+                    <SolidColorBrush x:Key="StudioAccentLineBrush" Color="#734F80CF" />
+                    <SolidColorBrush x:Key="StudioControlBrush" Color="#0F000000" />
+                    <SolidColorBrush x:Key="StudioControlHoverBrush" Color="#14000000" />
                     <SolidColorBrush x:Key="StudioHudBrush" Color="#F2FFFFFF" />
                     <SolidColorBrush x:Key="StudioHudStrokeBrush" Color="#22000000" />
-                    <SolidColorBrush x:Key="StudioBadgeBrush" Color="#0D000000" />
+                    <SolidColorBrush x:Key="StudioBadgeBrush" Color="#0E000000" />
                     <SolidColorBrush x:Key="StudioSceneCardBrush" Color="#08000000" />
-                    <SolidColorBrush x:Key="StudioSceneCardSelectedBrush" Color="#184F80CF" />
+                    <SolidColorBrush x:Key="StudioOnAccentBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="StudioWarmBrush" Color="#F5BA63" />
+                    <SolidColorBrush x:Key="StudioCoolBrush" Color="#57C7DE" />
+                    <SolidColorBrush x:Key="StudioAxisXBrush" Color="#F06B6B" />
+                    <SolidColorBrush x:Key="StudioAxisYBrush" Color="#57C270" />
+                    <SolidColorBrush x:Key="StudioAxisZBrush" Color="#5C9CF5" />
+                    <SolidColorBrush x:Key="StudioTrackBrush" Color="#1A000000" />
+                    <SolidColorBrush x:Key="StudioTrackFillBrush" Color="#66000000" />
+                    <SolidColorBrush x:Key="StudioThumbBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="StudioThumbStrokeBrush" Color="#38000000" />
+                    <SolidColorBrush x:Key="StudioSegmentBrush" Color="#26000000" />
+                    <SolidColorBrush x:Key="StudioOnSegmentBrush" Color="#E4000000" />
+                    <SolidColorBrush x:Key="StudioSelectionBrush" Color="#4F80CF" />
                     <!-- 方案 A 弹窗视觉画刷（浅色：暖纸白 + 官网钴蓝） -->
                     <LinearGradientBrush x:Key="DialogSurfaceBrush" StartPoint="0,0" EndPoint="0,1">
                         <GradientStop Color="#FCFFFEFB" Offset="0" />
@@ -169,15 +192,37 @@
                     <SolidColorBrush x:Key="WorkshopPreviewCardBrush" Color="#14855CF0" />
                     <SolidColorBrush x:Key="WorkshopNeutralChipBrush" Color="#14FFFFFF" />
                     <!-- 方寸绘境 Studio 工作台层级画刷 -->
-                    <SolidColorBrush x:Key="StudioPanelBrush" Color="#C81E1D26" />
-                    <SolidColorBrush x:Key="StudioCanvasCardBrush" Color="#D417161E" />
+                    <SolidColorBrush x:Key="StudioPanelBrush" Color="#191920" />
+                    <SolidColorBrush x:Key="StudioBarBrush" Color="#1D1D25" />
+                    <SolidColorBrush x:Key="StudioCardBrush" Color="#22222B" />
+                    <SolidColorBrush x:Key="StudioCardHoverBrush" Color="#282833" />
+                    <SolidColorBrush x:Key="StudioFieldBrush" Color="#14141A" />
+                    <SolidColorBrush x:Key="StudioCanvasCardBrush" Color="#131318" />
                     <SolidColorBrush x:Key="StudioHeaderBrush" Color="#0EFFFFFF" />
-                    <SolidColorBrush x:Key="StudioDividerBrush" Color="#18FFFFFF" />
-                    <SolidColorBrush x:Key="StudioHudBrush" Color="#EB252430" />
+                    <SolidColorBrush x:Key="StudioDividerBrush" Color="#16FFFFFF" />
+                    <SolidColorBrush x:Key="StudioAccentBrush" Color="#9B7BF7" />
+                    <SolidColorBrush x:Key="StudioAccentDeepBrush" Color="#613BC7" />
+                    <SolidColorBrush x:Key="StudioAccentSoftBrush" Color="#309B7BF7" />
+                    <SolidColorBrush x:Key="StudioAccentLineBrush" Color="#739B7BF7" />
+                    <SolidColorBrush x:Key="StudioControlBrush" Color="#0FFFFFFF" />
+                    <SolidColorBrush x:Key="StudioControlHoverBrush" Color="#16FFFFFF" />
+                    <SolidColorBrush x:Key="StudioHudBrush" Color="#EB1B1B22" />
                     <SolidColorBrush x:Key="StudioHudStrokeBrush" Color="#28FFFFFF" />
                     <SolidColorBrush x:Key="StudioBadgeBrush" Color="#14FFFFFF" />
                     <SolidColorBrush x:Key="StudioSceneCardBrush" Color="#0AFFFFFF" />
-                    <SolidColorBrush x:Key="StudioSceneCardSelectedBrush" Color="#287B57D8" />
+                    <SolidColorBrush x:Key="StudioOnAccentBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="StudioWarmBrush" Color="#F5BA63" />
+                    <SolidColorBrush x:Key="StudioCoolBrush" Color="#57C7DE" />
+                    <SolidColorBrush x:Key="StudioAxisXBrush" Color="#F06B6B" />
+                    <SolidColorBrush x:Key="StudioAxisYBrush" Color="#57C270" />
+                    <SolidColorBrush x:Key="StudioAxisZBrush" Color="#5C9CF5" />
+                    <SolidColorBrush x:Key="StudioTrackBrush" Color="#1FFFFFFF" />
+                    <SolidColorBrush x:Key="StudioTrackFillBrush" Color="#73FFFFFF" />
+                    <SolidColorBrush x:Key="StudioThumbBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="StudioThumbStrokeBrush" Color="#00FFFFFF" />
+                    <SolidColorBrush x:Key="StudioSegmentBrush" Color="#30FFFFFF" />
+                    <SolidColorBrush x:Key="StudioOnSegmentBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="StudioSelectionBrush" Color="#613BC7" />
                     <!-- 方案 A 弹窗视觉画刷（深色：暗紫玻璃质感） -->
                     <LinearGradientBrush x:Key="DialogSurfaceBrush" StartPoint="0,0" EndPoint="0,1">
                         <GradientStop Color="#F2242230" Offset="0" />
@@ -233,14 +278,36 @@
                     <SolidColorBrush x:Key="WorkshopPreviewCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="WorkshopNeutralChipBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="StudioPanelBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioBarBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioCardHoverBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioFieldBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="StudioCanvasCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="StudioHeaderBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="StudioDividerBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="StudioAccentBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="StudioAccentDeepBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="StudioAccentSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioAccentLineBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="StudioControlBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="StudioControlHoverBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="StudioHudBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="StudioHudStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="StudioBadgeBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="StudioSceneCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
-                    <SolidColorBrush x:Key="StudioSceneCardSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="StudioOnAccentBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+                    <SolidColorBrush x:Key="StudioWarmBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="StudioCoolBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="StudioAxisXBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="StudioAxisYBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="StudioAxisZBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="StudioTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
+                    <SolidColorBrush x:Key="StudioTrackFillBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="StudioThumbBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="StudioThumbStrokeBrush" Color="{ThemeResource SystemColorButtonTextColor}" />
+                    <SolidColorBrush x:Key="StudioSegmentBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="StudioOnSegmentBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+                    <SolidColorBrush x:Key="StudioSelectionBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="DialogSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="DialogBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="DialogFooterBrush" Color="{ThemeResource SystemColorWindowColor}" />
@@ -277,21 +344,103 @@
                 <Setter Property="Padding" Value="18,14" />
             </Style>
 
-            <!-- 方寸绘境 Studio 工作台面板卡片 -->
-            <Style x:Key="StudioPanelCardStyle" TargetType="Border">
-                <Setter Property="Background" Value="{ThemeResource StudioPanelBrush}" />
+            <!-- 绘境里的小按钮：26 高、圆角 6。底色和描边可以单独指定，文字按钮和图标按钮共用。 -->
+            <Style x:Key="StudioBarButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{ThemeResource StudioControlBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource StudioDividerBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Padding" Value="9,0" />
+                <Setter Property="Height" Value="26" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <Border x:Name="Hover" Background="{ThemeResource StudioControlHoverBrush}" Opacity="0" />
+                                <ContentPresenter x:Name="Presenter" Content="{TemplateBinding Content}" Padding="{TemplateBinding Padding}"
+                                                  Foreground="{TemplateBinding Foreground}" FontSize="{TemplateBinding FontSize}"
+                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="Center" />
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Hover.Opacity" Value="1" /></VisualState.Setters></VisualState>
+                                        <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Hover.Opacity" Value="1" /><Setter Target="Presenter.Opacity" Value="0.7" /></VisualState.Setters></VisualState>
+                                        <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value="0.4" /></VisualState.Setters></VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
-
-            <!-- 画布内悬浮胶囊工具栏 -->
+            <!-- 平时没有底色和描边 -->
+            <Style x:Key="StudioPlainButtonStyle" TargetType="Button" BasedOn="{StaticResource StudioBarButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Height" Value="24" />
+            </Style>
+            <!-- 点一下播一次的按钮：按下亮起，松手后 0.4 秒暗下去，不留选中的样子 -->
+            <Style x:Key="StudioTriggerButtonStyle" TargetType="Button" BasedOn="{StaticResource StudioBarButtonStyle}">
+                <Setter Property="Height" Value="24" />
+                <Setter Property="Padding" Value="10,0" />
+                <Setter Property="FontSize" Value="11.5" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <Border x:Name="Hover" Background="{ThemeResource StudioControlHoverBrush}" Opacity="0" />
+                                <Border x:Name="Glow" Background="{ThemeResource StudioAccentBrush}" Opacity="0" />
+                                <ContentPresenter x:Name="Presenter" Content="{TemplateBinding Content}" Padding="{TemplateBinding Padding}"
+                                                  Foreground="{TemplateBinding Foreground}" FontSize="{TemplateBinding FontSize}"
+                                                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualStateGroup.Transitions>
+                                            <VisualTransition From="Pressed" GeneratedDuration="0:0:0.4" />
+                                        </VisualStateGroup.Transitions>
+                                        <VisualState x:Name="Normal"><Storyboard><DoubleAnimation Storyboard.TargetName="Glow" Storyboard.TargetProperty="Opacity" To="0" Duration="0" /></Storyboard></VisualState>
+                                        <VisualState x:Name="PointerOver">
+                                            <Storyboard><DoubleAnimation Storyboard.TargetName="Glow" Storyboard.TargetProperty="Opacity" To="0" Duration="0" /></Storyboard>
+                                            <VisualState.Setters><Setter Target="Hover.Opacity" Value="1" /></VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <Storyboard><DoubleAnimation Storyboard.TargetName="Glow" Storyboard.TargetProperty="Opacity" To="1" Duration="0" /></Storyboard>
+                                            <VisualState.Setters><Setter Target="Presenter.Foreground" Value="White" /></VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Root.Opacity" Value="0.4" /></VisualState.Setters></VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <!-- 属性栏里的下拉框：24 高，宽度随内容 -->
+            <Style x:Key="StudioComboBoxStyle" TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+                <Setter Property="Background" Value="{ThemeResource StudioControlBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource StudioDividerBrush}" />
+                <Setter Property="CornerRadius" Value="5" />
+                <Setter Property="Padding" Value="8,1,0,2" />
+                <Setter Property="MinHeight" Value="24" />
+                <Setter Property="Height" Value="24" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="FontSize" Value="11.5" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
             <Style x:Key="StudioHudPillStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource StudioHudBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource StudioHudStrokeBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="Padding" Value="4" />
+                <Setter Property="CornerRadius" Value="7" />
+                <Setter Property="Padding" Value="3,0" />
+                <Setter Property="Height" Value="28" />
             </Style>
 
             <!-- 属性检查器分组标题 -->

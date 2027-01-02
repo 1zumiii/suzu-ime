@@ -1,0 +1,110 @@
+<UserControl
+    x:Class="SuzuSettings.Views.StageOverlay"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    SizeChanged="Self_SizeChanged">
+    <!-- 浮在画布上：左上两个开关，顶部居中是选中部件的常用操作，左下是现状，右下是操作提示。空的地方不挡画布。 -->
+    <UserControl.Resources>
+        <Style x:Key="PillToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="9,0" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="AllowFocusOnInteraction" Value="False" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Grid CornerRadius="7" Background="{ThemeResource StudioHudBrush}">
+                            <Border x:Name="On" Background="{ThemeResource StudioAccentSoftBrush}" Opacity="0" />
+                            <Border x:Name="Hover" Background="{ThemeResource StudioControlHoverBrush}" Opacity="0" />
+                            <Border x:Name="Line" CornerRadius="7" BorderThickness="1" BorderBrush="{ThemeResource StudioHudStrokeBrush}" />
+                            <ContentPresenter x:Name="Presenter" Content="{TemplateBinding Content}" Padding="{TemplateBinding Padding}" FontSize="{TemplateBinding FontSize}"
+                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalContentAlignment="Center" />
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Hover.Opacity" Value="1" /></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Hover.Opacity" Value="1" /></VisualState.Setters></VisualState>
+                                    <VisualState x:Name="Disabled" />
+                                    <VisualState x:Name="Checked">
+                                        <VisualState.Setters>
+                                            <Setter Target="On.Opacity" Value="1" />
+                                            <Setter Target="Line.BorderBrush" Value="{ThemeResource StudioAccentLineBrush}" />
+                                            <Setter Target="Presenter.Foreground" Value="{ThemeResource StudioAccentBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedPointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="On.Opacity" Value="1" />
+                                            <Setter Target="Hover.Opacity" Value="1" />
+                                            <Setter Target="Line.BorderBrush" Value="{ThemeResource StudioAccentLineBrush}" />
+                                            <Setter Target="Presenter.Foreground" Value="{ThemeResource StudioAccentBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedPressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="On.Opacity" Value="1" />
+                                            <Setter Target="Hover.Opacity" Value="1" />
+                                            <Setter Target="Line.BorderBrush" Value="{ThemeResource StudioAccentLineBrush}" />
+                                            <Setter Target="Presenter.Foreground" Value="{ThemeResource StudioAccentBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedDisabled" />
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="QuickButtonStyle" TargetType="Button" BasedOn="{StaticResource StudioPlainButtonStyle}">
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Padding" Value="7,0" />
+            <Setter Property="FontSize" Value="11.5" />
+            <!-- 点完焦点留在原处，删掉部件后不会跳进搜索框 -->
+            <Setter Property="AllowFocusOnInteraction" Value="False" />
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <StackPanel x:Name="Toggles" Orientation="Horizontal" Spacing="6" Margin="10" HorizontalAlignment="Left" VerticalAlignment="Top" SizeChanged="Self_SizeChanged">
+            <ToggleButton x:Name="GuidesToggle" Style="{StaticResource PillToggleStyle}" Click="Toggle_Click" AutomationProperties.Name="辅助线" ToolTipService.ToolTip="显示选中框和坐标轴">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                    <FontIcon Glyph="&#xE81D;" FontSize="11" />
+                    <TextBlock Text="辅助线" />
+                </StackPanel>
+            </ToggleButton>
+            <ToggleButton x:Name="LightsToggle" Style="{StaticResource PillToggleStyle}" Click="Toggle_Click" AutomationProperties.Name="灯光标记" ToolTipService.ToolTip="一直显示灯光的位置">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                    <FontIcon Glyph="&#xE706;" FontSize="11" />
+                    <TextBlock Text="灯光标记" />
+                </StackPanel>
+            </ToggleButton>
+        </StackPanel>
+
+        <Border x:Name="QuickBar" Style="{StaticResource StudioHudPillStyle}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="10"
+                Visibility="Collapsed" SizeChanged="Self_SizeChanged">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+                <Button x:Name="CopyButton" Style="{StaticResource QuickButtonStyle}" Content="复制" Click="Copy_Click" ToolTipService.ToolTip="复制（Ctrl+D）" />
+                <Button x:Name="UpButton" Style="{StaticResource QuickButtonStyle}" Content="上移" Click="Up_Click" ToolTipService.ToolTip="上移一层" />
+                <Button x:Name="DownButton" Style="{StaticResource QuickButtonStyle}" Content="下移" Click="Down_Click" ToolTipService.ToolTip="下移一层" />
+                <Button x:Name="HideButton" Style="{StaticResource QuickButtonStyle}" Content="隐藏" Click="Hide_Click" />
+                <Border Width="1" Height="13" Margin="2,0" Background="{ThemeResource StudioDividerBrush}" />
+                <Button Style="{StaticResource QuickButtonStyle}" Content="删除" Click="Delete_Click" ToolTipService.ToolTip="删除（Delete）"
+                        Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+            </StackPanel>
+        </Border>
+
+        <Grid VerticalAlignment="Bottom" Margin="10,8" ColumnSpacing="12" IsHitTestVisible="False">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Border HorizontalAlignment="Left" Padding="8,3,8,4" CornerRadius="6" BorderThickness="1"
+                    Background="{ThemeResource StudioHudBrush}" BorderBrush="{ThemeResource StudioHudStrokeBrush}">
+                <TextBlock FontSize="10.5" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Foreground="{ThemeResource TextFillColorTertiaryBrush}"><Run x:Name="ModeRun" FontWeight="Medium" Foreground="{ThemeResource TextFillColorSecondaryBrush}" /><Run x:Name="StatusRun" /></TextBlock>
+            </Border>
+            <TextBlock x:Name="Hint" Grid.Column="1" Text="单击选中 · 再次单击选下层 · 滚轮缩放 · 拖动空白处平移" FontSize="10.5" VerticalAlignment="Center"
+                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+        </Grid>
+    </Grid>
+</UserControl>

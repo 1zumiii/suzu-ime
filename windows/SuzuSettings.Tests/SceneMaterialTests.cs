@@ -333,6 +333,34 @@ public sealed class SceneMaterialTests : IDisposable
         Assert.Single(ColorRamp.Remove(vm.OutlineRamp, 0));   // 至少留一个
     }
 
+    /// <summary>每项属性恰好在一张卡片里；效果在第二页，换选别的元素回到第一页。</summary>
+    [Fact]
+    public async Task Inspector_deals_every_field_into_cards()
+    {
+        AppearanceViewModel vm = await LoadAsync();
+        vm.NewScene();
+        foreach (CanvasElement e in Enum.GetValues<CanvasElement>().Where(e => e != CanvasElement.ScenePart))
+        {
+            vm.Select(new(e));
+            Assert.Equal(vm.ElementFields.Count, vm.InspectorCards.SelectMany(c => c.All).Distinct().Count());
+            Assert.Equal(vm.InspectorCards.Count(c => c.Title.Length > 0), vm.InspectorCards.Where(c => c.Title.Length > 0).Select(c => c.Title).Distinct().Count());
+            Assert.Same(vm.InspectorCards, vm.InspectorCards);
+        }
+        vm.Select(new(CanvasElement.Panel));
+        Assert.Equal((0, "", ""), (vm.InspectorPage, vm.AddEffectTitle, vm.NoEffectHint));
+        foreach (string e in new[] { "glow", "gradient", "shadow", "outline", "texture", "sheen" }.Where(e => vm.EffectOf(e) == EffectState.Own)) vm.RemoveEffect(e);
+        vm.InspectorPage = 1;
+        Assert.Equal(("添加背景效果", "还没有添加效果。"), (vm.AddEffectTitle, vm.NoEffectHint));
+        vm.AddEffect("texture");
+        Assert.Equal((1, 1, ""), (vm.InspectorPage, vm.InspectorTabs!.Value.SecondCount, vm.NoEffectHint));
+        Assert.DoesNotContain("texture", vm.EffectsToAdd.SelectMany(g => g.Effects));
+        vm.Select(new(CanvasElement.Text));
+        Assert.Equal(0, vm.InspectorPage);
+        vm.InspectorPage = 1;
+        vm.Select(new(CanvasElement.HighlightText));   // 同一个元素的另一种状态，留在原来那页
+        Assert.Equal(1, vm.InspectorPage);
+    }
+
     /// <summary>用户选中图层就能改大小、颜色和粗细；光影、动画和特殊质感加上才占地方。</summary>
     [Fact]
     public async Task Basics_are_flat_and_effects_take_no_room_until_added()
@@ -377,7 +405,7 @@ public sealed class SceneMaterialTests : IDisposable
         }
         vm.Select(new(CanvasElement.Scene));
         foreach (string e in vm.Effects) vm.RemoveEffect(e);
-        Assert.Equal(new[] { "bloom", "contact", "environment", "pixelate" }, vm.Effects);
+        Assert.Equal(new[] { "bloom", "contact", "environment", "pixelate", "hdr" }, vm.Effects);
         Assert.False(Room());
     }
 
@@ -471,7 +499,7 @@ public sealed class SceneMaterialTests : IDisposable
     {
         AppearanceViewModel vm = await LoadAsync();
         vm.Select(new(CanvasElement.Panel));
-        ElementField corner = Field(vm, "四角独立设置", "右上");
+        ElementField corner = Field(vm, "单独圆角", "右上");
         Assert.True(corner.Following && (double)corner.Get() == vm.CornerRadius);
         corner.Set(30.0);
         Assert.Equal(30.0, AppearanceFormat.ToFlat(vm.ToSettings())["corner_top_right"]);
@@ -497,7 +525,7 @@ public sealed class SceneMaterialTests : IDisposable
         Dictionary<string, object> Now() => AppearanceFormat.ToFlat(vm.ToSettings());
         // 描边加上就看得见
         vm.AddEffect("outline");
-        Assert.Equal((EffectState.Own, 1.0, "#FFFFFF"), (vm.EffectOf("outline"), Line("描边宽度").Get(), Line("描边颜色").Get()));
+        Assert.Equal((EffectState.Own, 1.0, "#FFFFFF"), (vm.EffectOf("outline"), Line("描边宽度").Get(), Line("颜色").Get()));
         Dictionary<string, object> now = Now();
         Assert.Equal((2.5, true, "#FFFFFF", 1.0), (now["text_letter_spacing"], now["text_italic"], now["text_outline_color"], now["text_outline_width"]));
         vm.Select(new(CanvasElement.Label));
@@ -509,10 +537,10 @@ public sealed class SceneMaterialTests : IDisposable
         vm.FollowEffect("outline");
         Assert.Equal((1.0, EffectState.Inherited, "outside"), (Line("描边宽度").Get(), vm.EffectOf("outline"), Line("描边位置").Get()));
         vm.Select(new(CanvasElement.Text));
-        Line("描边填充").Set("ramp");
-        Line("描边不透明度").Set(50.0);
+        Line("填充").Set("ramp");
+        Line("不透明度").Set(50.0);
         Assert.Equal(("#FFFFFF@0,#808080@1", "#FFFFFF80"), (Now()["text_outline_ramp"], Now()["text_outline_color"]));
-        Line("描边填充").Set("solid");
+        Line("填充").Set("solid");
         Assert.Equal("", Now()["text_outline_ramp"]);
 
         // 填充：换成渐变从现在的颜色起，换回纯色后颜色还在

@@ -198,10 +198,11 @@ public sealed partial class ThemeWorkshop(string userDir)
             byte[] bytes = File.ReadAllBytes(path);
             if (ThemeEngine.CheckModel(bytes) is { } why) throw new ThemeFailure(SceneModels.Explain(why));
             string file = SceneModels.Save(Path.Combine(draft.Folder, "scenes"), bytes);
-            ScenePartId model = scene.AddModel(file, title);
+            bool clear = SceneModels.ReadGlass(bytes).Transmits;
+            ScenePartId model = scene.AddModel(file, title, clear);
             if (model.Kind != ScenePartKind.Model) throw new ThemeFailure("模型放不进场景，数量可能已到上限");
             Replace(draft, scene.Text);
-            return $"已导入模型“{title}”，编号 [2, {model.Index}]，文件名 {file}";
+            return $"已导入模型“{title}”，编号 [2, {model.Index}]，文件名 {file}{(clear ? "，已按文件里的透光材质启用 refract" : "")}";
         }
         try
         {

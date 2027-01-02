@@ -1,3 +1,4 @@
+using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
 using Xunit;
 
@@ -76,13 +77,38 @@ public class CanvasViewTests
         Assert.Equal(685 * 0.84 / 399, v.Zoom, 6);
     }
 
+    /// <summary>窗口变窄时先收起大纲，再窄就上下排；记住的大小不变，窗口宽回来就恢复。</summary>
     [Theory]
-    [InlineData(686, 805, true, 312)]    // 用户的窗口：按宽高比
-    [InlineData(686, 1200, true, 312)]   // 窗口变高，多出来的给下面的面板
-    [InlineData(1400, 805, true, 443)]   // 又宽又矮：面板仍有四成多
-    [InlineData(300, 300, false, 170)]
-    public void Canvas_keeps_its_shape_until_the_split_is_moved(double width, double room, bool beside, double height) =>
-        Assert.Equal(height, CanvasView.RestingHeight(width, room, beside), 0);
+    [InlineData(1320, 900, 244, true, 460, 380)]
+    [InlineData(1000, 900, 244, true, 416, 380)]
+    [InlineData(820, 900, 190, true, 290, 380)]
+    [InlineData(819, 900, 0, true, 460, 380)]
+    [InlineData(629, 300, 0, false, 629, 150)]
+    public void Studio_panes_give_way_to_the_stage(double width, double height, double outliner, bool side, double inspector, double drawer)
+    {
+        var layout = new StudioLayout { Inspector = 900, Drawer = 900, DrawerOpen = true };
+        Assert.Equal(new StudioPanes(outliner, side, inspector, drawer), layout.Arrange(width, height));
+        layout.DrawerOpen = false;
+        Assert.Equal((0, 900), (layout.Arrange(width, height).Drawer, layout.Inspector));
+    }
+
+    [Theory]
+    [InlineData("{\"Outliner\":224,\"Inspector\":328}", 244, 344)]
+    [InlineData("{\"Outliner\":260,\"Inspector\":300}", 260, 300)]
+    public void Old_default_widths_follow_the_new_ones(string saved, double outliner, double inspector)
+    {
+        string dir = Directory.CreateTempSubdirectory("suzu-layout-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "studio_layout.json"), saved);
+            StudioLayout layout = StudioLayout.Load(dir);
+            Assert.Equal((outliner, inspector), (layout.Outliner, layout.Inspector));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
 
     [Fact]
     public void Fit_settles_on_one_render_scale()
@@ -103,17 +129,17 @@ public class CanvasViewTests
     }
 
     [Fact]
-    public void Label_shows_a_number_only_after_zooming_by_hand()
+    public void Label_shows_the_zoom()
     {
         var v = new CanvasView();
         Shown(v, 856, 540);
-        Assert.Equal("适应", v.Label);
+        Assert.True(v.IsFit);
         v.ZoomBy(1.15, 0, 0);
         Assert.Equal("165%", v.Label);
         v.SetZoom(1);
         Assert.Equal("100%", v.Label);
         v.Fit();
-        Assert.Equal("适应", v.Label);
+        Assert.True(v.IsFit);
     }
 
     [Fact]

@@ -535,7 +535,7 @@ public sealed partial class AppearanceViewModel
         nameof(MaterialDetails), nameof(MaterialIndex), nameof(MaterialSmooth), nameof(MaterialThickness), nameof(MaterialGrain), nameof(MaterialMetal),
         nameof(MaterialGlow), nameof(MaterialGlows), nameof(MaterialGlowColor), nameof(MaterialCanGradient), nameof(MaterialHasGradient),
         nameof(MaterialGradientColor), nameof(MaterialGradientAngle), nameof(MaterialFill), nameof(HasHighlightBoard), nameof(ShadowIsOwn), nameof(OwnShadowColor), nameof(MaterialOpacity), nameof(ShapeChamfer), nameof(ShapeElevation), nameof(ShapeCanLift), nameof(ShapeLift),
-        nameof(MaterialReflect), nameof(ReflectNeedsLight), nameof(GlassThickness), nameof(GlassBend), nameof(GlassShine), nameof(GlassSoft), nameof(GlassTint), nameof(GlassColor),
+        nameof(MaterialReflect), nameof(ReflectNeedsLight), nameof(GlassThickness), nameof(GlassBend), nameof(GlassDispersion), nameof(GlassShine), nameof(GlassSoft), nameof(GlassTint), nameof(GlassColor),
         nameof(MaterialLit), nameof(MaterialTexture), nameof(TextureColor), nameof(OutlineBloom), nameof(OutlineAlign),
         nameof(BoardsEditable), nameof(HasPanelBoard), nameof(HasItemBoard), nameof(HasHeaderBoard), nameof(MaterialHasOwnColor), nameof(MaterialColor),
         nameof(DotSpacing), nameof(DotRadius), nameof(DotStrength), nameof(OutlineAngle), nameof(OutlineRamp),

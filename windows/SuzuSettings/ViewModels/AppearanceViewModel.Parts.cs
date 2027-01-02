@@ -155,8 +155,45 @@ public sealed partial class AppearanceViewModel
     {
         var where = new List<(string, string)> { ("候选框", "panel"), ("选中项", "selected"), ("拼音行", "header"), ("翻页箭头", "pager") };
         if (kind.PerCandidate()) where.Insert(2, ("每个候选", "item"));
-        yield return Pick("锚点", () => PartAnchor, v => PartAnchor = v, where.ToArray());
+        yield return new()
+        {
+            Title = "锚点", Kind = ElementFieldKind.Choice, Choices = where, Get = () => PartAnchor, Set = v => PartAnchor = (string)v,
+            Buttons = new ElementButton[] { new("水平居中", () => CenterPart(0), CenterAxis: 0), new("垂直居中", () => CenterPart(1), CenterAxis: 1) },
+        };
         if (kind.Reacts()) yield return When(PropRow("跟随时长", new[] { "follow" }, 0, 0, 2, 0.01, "s"), () => PartAnchor == "selected");
+    }
+
+    // 位置有两种记法：落在锚点范围里的按比例，贴着边、按固定距离离开的按距离。光环只有比例
+    private bool PlacedByRatio(int axis) =>
+        PartKind == ScenePartKind.Ring || (PartNumber("offset", 0, axis) == 0 && PartNumber("position", 0.5, axis) is > 0 and < 1);
+
+    private double PartPlace(int axis, bool ratio) => ratio ? Math.Round(PartNumber("position", 0.5, axis) * 1000) / 10 : PartNumber("offset", 0, axis);
+
+    /// <summary>联动的部件移动同样多。</summary>
+    private void SetPartPlace(int axis, bool ratio, double value)
+    {
+        string key = ratio ? "position" : "offset";
+        double fallback = ratio ? 0.5 : 0, by = (ratio ? value / 100 : value) - PartNumber(key, fallback, axis);
+        SetPart(!double.IsFinite(value) || value == PartPlace(axis, ratio),
+            (s, p) => s.SetNumber(p, key, axis, Math.Round(s.Number(p, key, fallback, axis) + by, 3), fallback, fallback), shared: true);
+    }
+
+    private IEnumerable<ElementField> PlaceFields(ScenePartKind kind)
+    {
+        bool ring = kind == ScenePartKind.Ring;
+        // 粒子沿整条边发射时，横竖的位置由边决定
+        bool Free() => kind != ScenePartKind.Particles || PropText(new[] { "from" }, "point") != "edge";
+        foreach (int axis in new[] { 0, 1 })
+        {
+            string name = axis == 0 ? "X" : "Y";
+            AxisTone tone = axis == 0 ? AxisTone.X : AxisTone.Y;
+            yield return OnAxis("位置", name, tone, When(Always($"{name} 轴位置", ring ? -100 : 1, ring ? 200 : 99, 0.5, "%",
+                () => PartPlace(axis, true), v => SetPartPlace(axis, true, v)), () => Free() && PlacedByRatio(axis)));
+            if (!ring)
+                yield return OnAxis("位置", name, tone, When(Always($"{name} 轴距离", -200, 200, 1, "px",
+                    () => PartPlace(axis, false), v => SetPartPlace(axis, false, v)), () => Free() && !PlacedByRatio(axis)));
+        }
+        yield return OnAxis("位置", "Z", AxisTone.Z, Always("Z 轴位置", -200, 200, 1, "px", () => PartDepth, v => PartDepth = v));
     }
 
     private ElementField WhenField() => PropPick("显示时机", At("when"), "always", ("始终", "always"), ("横排", "horizontal"), ("竖排", "vertical"));
@@ -178,13 +215,13 @@ public sealed partial class AppearanceViewModel
         double[] whole = { 1, 1, 1 }, none = { 0, 0 };
         if (kind.Shaped())
         {
-            yield return ItemRow("宽度缩放", Under(path, "squash"), 0, whole, 0.05, 3, 5, "%");
-            yield return ItemRow("高度缩放", Under(path, "squash"), 1, whole, 0.05, 3, 5, "%");
+            yield return OnAxis("各方向缩放", "宽", AxisTone.X, ItemRow("宽度缩放", Under(path, "squash"), 0, whole, 0.05, 3, 5, "%"));
+            yield return OnAxis("各方向缩放", "高", AxisTone.Y, ItemRow("高度缩放", Under(path, "squash"), 1, whole, 0.05, 3, 5, "%"));
         }
         if (kind != ScenePartKind.Model) yield break;
-        yield return ItemRow("厚度缩放", Under(path, "squash"), 2, whole, 0.05, 3, 5, "%");
-        yield return ItemRow("前后弯曲", Under(path, "bend"), 0, none, -180, 180, 1, "°");
-        yield return ItemRow("左右弯曲", Under(path, "bend"), 1, none, -180, 180, 1, "°");
+        yield return OnAxis("各方向缩放", "厚", AxisTone.Z, ItemRow("厚度缩放", Under(path, "squash"), 2, whole, 0.05, 3, 5, "%"));
+        yield return OnAxis("弯曲", "前", AxisTone.X, ItemRow("前后弯曲", Under(path, "bend"), 0, none, -180, 180, 1, "°"));
+        yield return OnAxis("弯曲", "侧", AxisTone.Y, ItemRow("左右弯曲", Under(path, "bend"), 1, none, -180, 180, 1, "°"));
     }
 
     // ---------------------------------------------------------------- 效果
@@ -211,12 +248,12 @@ public sealed partial class AppearanceViewModel
         IEnumerable<ElementField> all = EffectGroup("selected_look", PoseFields(At("selected"), kind)
             .Append(PropRow("过渡时长", new[] { "ease" }, 0.12, 0, 2, 0.01, "s"))
             .Concat(PoseDetails(At("selected"), kind)).ToArray());
-        foreach (var (id, action) in new[] { ("appear", 0), ("select", 1), ("page", 2) }) all = all.Concat(EffectGroup("on_" + id, ActionFields(id, action, kind).ToArray()));
+        foreach (string id in new[] { "appear", "select", "page" }) all = all.Concat(EffectGroup("on_" + id, ActionFields(id, kind).ToArray()));
         all = all.Concat(EffectGroup("states", StateFields(kind).ToArray()));
         return kind is not (ScenePartKind.Model or ScenePartKind.Sprite) ? all : all.Concat(EffectGroup("route", RouteFields().ToArray())).Concat(EffectGroup("stretch", StretchFields().ToArray()));
     }
 
-    private IEnumerable<ElementField> ActionFields(string id, int action, ScenePartKind kind)
+    private IEnumerable<ElementField> ActionFields(string id, ScenePartKind kind)
     {
         Func<string[]> path = At("on", id);
         bool appear = id == "appear";
@@ -225,9 +262,8 @@ public sealed partial class AppearanceViewModel
         yield return PropRow(appear ? "时长" : "恢复时长", Under(path, "fall"), () => 0.25, 0.01, 3, 0.01, "s");
         yield return Feel(Under(path, "feel"));
         if (!appear) yield return PropSwitch("反向切换时镜像", Under(path, "directional"), false);
-        yield return Act("", new ElementButton("播放", () => PlayAction(action)));
         yield return Fine(PropRow("延迟", Under(path, "delay"), () => 0, 0, 2, 0.01, "s"));
-        yield return Fine(When(PropRow("交错延迟", Under(path, "stagger"), () => 0, 0, 0.5, 0.01, "s"), () => PartAnchor == "item"));
+        yield return Fine(When(PropRow("依次延迟", Under(path, "stagger"), () => 0, 0, 0.5, 0.01, "s"), () => PartAnchor == "item"));
         foreach (ElementField f in PoseDetails(path, kind)) yield return f;
     }
 
@@ -235,15 +271,17 @@ public sealed partial class AppearanceViewModel
     private IEnumerable<ElementField> PoseFields(Func<string[]> path, ScenePartKind kind)
     {
         double[] move = { 0, 0 }, turn = { 0, 0, 0 };
-        yield return ItemRow("X 轴位移", Under(path, "move"), 0, move, -100, 100, 0.5, "px");
-        yield return ItemRow("Y 轴位移", Under(path, "move"), 1, move, -100, 100, 0.5, "px");
+        yield return OnAxis("位移", "X", AxisTone.X, ItemRow("X 轴位移", Under(path, "move"), 0, move, -100, 100, 0.5, "px"));
+        yield return OnAxis("位移", "Y", AxisTone.Y, ItemRow("Y 轴位移", Under(path, "move"), 1, move, -100, 100, 0.5, "px"));
         yield return PropRow("缩放", Under(path, "scale"), () => 1, 0, 3, 5, "%");
+        ElementField roll = ItemRow("Z 轴旋转", Under(path, "turn"), 2, turn, -360, 360, 1, "°");
         if (kind == ScenePartKind.Model)
         {
-            yield return ItemRow("X 轴旋转", Under(path, "turn"), 0, turn, -360, 360, 1, "°");
-            yield return ItemRow("Y 轴旋转", Under(path, "turn"), 1, turn, -360, 360, 1, "°");
+            yield return OnAxis("旋转", "X", AxisTone.X, ItemRow("X 轴旋转", Under(path, "turn"), 0, turn, -360, 360, 1, "°"));
+            yield return OnAxis("旋转", "Y", AxisTone.Y, ItemRow("Y 轴旋转", Under(path, "turn"), 1, turn, -360, 360, 1, "°"));
+            OnAxis("旋转", "Z", AxisTone.Z, roll);
         }
-        if (kind.Shaped()) yield return ItemRow("Z 轴旋转", Under(path, "turn"), 2, turn, -360, 360, 1, "°");
+        if (kind.Shaped()) yield return roll;
         yield return PropRow("亮度", Under(path, "bright"), () => 1, 0, 4, 5, "%");
     }
 

@@ -234,6 +234,15 @@ SUZU_WIN_CONTROL_API int32_t suzu_win_control_check_model(
     char* out_error,
     int32_t capacity);
 
+// Transmission of the materials in a .glb, as its file says; what it leaves out is the engine's default.
+typedef struct SuzuControlModelGlass {
+  int32_t transmits;   // some material lets light through
+  float amount, ior, dispersion, density;
+  uint8_t tint[4];     // r, g, b, unused
+} SuzuControlModelGlass;
+
+SUZU_WIN_CONTROL_API int32_t suzu_win_control_model_glass(const uint8_t* data, int32_t size, SuzuControlModelGlass* out);
+
 // WebDAV 同步（ime-303）：解出粘贴来的加入信息，得到 {"service","address","account","code"}，只有同步码时另外三项为空。
 // 认不出、不完整或抄错时返回 NULL。用 suzu_win_control_free_string 释放。
 // 搬运流程的 suzu_remote_* 也从本库导出，接口见 macos/SuzuSettings/Sources/Sync/RemoteBridge.h。

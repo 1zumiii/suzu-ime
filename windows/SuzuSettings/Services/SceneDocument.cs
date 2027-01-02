@@ -189,8 +189,19 @@ public sealed partial class SceneDocument
     /// <summary>新增一个灯光、光环、光晕或贴图，给一套在任何场景里都看得出来的默认值。</summary>
     public ScenePartId Add(ScenePartKind kind) => Apply("part.add", ("kind", (int)kind));
 
-    /// <summary>新增一个模型，悬在上边正中，慢慢自转。</summary>
-    public ScenePartId AddModel(string file, string name) => Apply("part.add_model", ("file", file), ("name", name));
+    /// <summary>新增一个模型，悬在上边正中，慢慢自转。clear 为模型文件里有透光的材质。</summary>
+    public ScenePartId AddModel(string file, string name, bool clear = false) => Apply("part.add_model", ("file", file), ("name", name), ("refract", clear));
+
+    /// <summary>新增一组粒子，preset 见引擎的 particle_presets.cpp。</summary>
+    public ScenePartId AddParticles(string preset, string name)
+    {
+        ScenePartId p = Apply("part.add", ("kind", (int)ScenePartKind.Particles), ("preset", preset));
+        if (p.Kind == ScenePartKind.Particles) SetString(p, "name", name);
+        return p;
+    }
+
+    /// <summary>粒子换成一组现成的参数，名字、前后和种子不变。</summary>
+    public void UsePreset(ScenePartId part, string preset) => Apply("part.preset", ("part", Id2(part)), ("preset", preset));
 
     /// <summary>复制一个，往右错开一点，免得和原来的完全重合。</summary>
     public ScenePartId Duplicate(ScenePartId part) => Apply("part.duplicate", ("part", Id2(part)), ("suffix", " 副本"));

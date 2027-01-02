@@ -17,13 +17,13 @@ public sealed partial class AppearanceViewModel
     }
 
     /// <summary>新增一个模型。file 是场景目录或安装目录里的 .glb 文件名。</summary>
-    public void AddModel(string file, string name)
+    public void AddModel(string file, string name, bool clear = false)
     {
         double? ambient = null;
         AddPart(ScenePartKind.Model, s =>
         {
             LightUp(s, ref ambient);
-            return s.AddModel(file, name);
+            return s.AddModel(file, name, clear);
         });
         NoteLight(ambient);
     }
@@ -40,10 +40,10 @@ public sealed partial class AppearanceViewModel
                 Feedback.Show(FeedbackSeverity.Error, title, "文件太大，最多 8 MB。");
                 return;
             }
-            var (file, reason) = await RunSkinJobAsync(() => Task.Run(() =>
+            var (file, reason, clear) = await RunSkinJobAsync(() => Task.Run(() =>
             {
                 byte[] bytes = File.ReadAllBytes(path);
-                return check(bytes) is { } why ? ("", why) : (SceneModels.Save(dir, bytes), "");
+                return check(bytes) is { } why ? ("", why, false) : (SceneModels.Save(dir, bytes), "", SceneModels.ReadGlass(bytes).Transmits);
             }));
             if (file.Length == 0)
             {
@@ -51,7 +51,7 @@ public sealed partial class AppearanceViewModel
                 return;
             }
             string name = Path.GetFileNameWithoutExtension(path).Trim();
-            AddModel(file, name.Length > 40 ? name[..40] : name);
+            AddModel(file, name.Length > 40 ? name[..40] : name, clear);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -91,7 +91,7 @@ public sealed partial class AppearanceViewModel
         if (SceneStartable) return true;   // 从当前的候选框起一份空白场景
         if (!SceneEditable)
         {
-            if (!SkinBusy) Feedback.Show(FeedbackSeverity.Informational, "这个场景打不开", "先在资源库里换一个主题，再往里添加。");
+            if (!SkinBusy) Feedback.Show(FeedbackSeverity.Informational, "这个场景打不开", "先在主题库里换一个主题，再往里添加。");
             return false;
         }
         int max = SceneDocument.Limit(kind);

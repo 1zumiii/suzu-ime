@@ -323,6 +323,6 @@ public sealed partial class AppearanceViewModel
         own.Add(Feel(Under(path, "feel")));
         own.AddRange(PoseDetails(path, kind));
         foreach (ElementField f in own) yield return When(f, Editing);
-        yield return Act("", new ElementButton("编辑状态机", () => StateMachineRequested?.Invoke()));
+        yield return Act("", new ElementButton("在底部面板编辑状态机", () => StateMachineRequested?.Invoke()));
     }
 }

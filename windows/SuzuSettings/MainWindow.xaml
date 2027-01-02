@@ -19,11 +19,12 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <StackPanel x:Name="TitleText" Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <Image Source="ms-appx:///Assets/suzu.png" Width="16" Height="16" AutomationProperties.AccessibilityView="Raw" />
                 <TextBlock Text="Suzu 输入法设置" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
             </StackPanel>
             <Border
+                x:Name="TitleBadge"
                 Grid.Column="1"
                 Margin="12,0,0,0"
                 Padding="8,2"
@@ -210,108 +211,126 @@
 
                     <Frame x:Name="ContentFrame" Grid.Row="2" />
 
-                    <!-- 首次打开设置页时的加载过渡：轨道微光环 + Suzu 菱形呼吸动画 -->
-                    <StackPanel x:Name="StartupOverlay"
-                                Grid.Row="2"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                Spacing="16"
-                                IsHitTestVisible="False">
-                        <StackPanel.OpacityTransition>
-                            <ScalarTransition Duration="0:0:0.24" />
-                        </StackPanel.OpacityTransition>
-                        <Grid Width="64" Height="64" HorizontalAlignment="Center">
-                            <Ellipse Width="64" Height="64"
-                                     Stroke="{ThemeResource StudioDividerBrush}"
-                                     StrokeThickness="1.5" />
-                            <Ellipse x:Name="StartupOuterOrbit"
-                                     Width="64" Height="64"
-                                     Stroke="{ThemeResource AccentFillColorDefaultBrush}"
-                                     StrokeThickness="2"
-                                     StrokeDashArray="10 14"
-                                     StrokeDashCap="Round"
-                                     Opacity="0.85" />
-                            <Ellipse x:Name="StartupInnerOrbit"
-                                     Width="44" Height="44"
-                                     Stroke="{ThemeResource AccentFillColorDefaultBrush}"
-                                     StrokeThickness="1.5"
-                                     StrokeDashArray="4 10"
-                                     StrokeDashCap="Round"
-                                     Opacity="0.45" />
-                            <Border x:Name="StartupDiamond"
-                                    Width="12" Height="12"
-                                    CornerRadius="2"
-                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center"
-                                    RenderTransformOrigin="0.5,0.5">
-                                <Border.RenderTransform>
-                                    <RotateTransform Angle="45" />
-                                </Border.RenderTransform>
-                            </Border>
-                        </Grid>
-                        <StackPanel Spacing="4" HorizontalAlignment="Center">
-                            <TextBlock Text="正在唤醒方寸绘境"
-                                       FontSize="13.5"
-                                       FontWeight="SemiBold"
-                                       HorizontalAlignment="Center" />
-                        </StackPanel>
-                    </StackPanel>
                 </Grid>
                 </Grid>
             </ScrollViewer>
 
-            <!-- 浮动通知（同 Mac AppToast）：内容区底部居中的胶囊，几秒后自动淡出；没有按钮时不挡鼠标 -->
-            <Border x:Name="ToastHost"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Bottom"
-                    Margin="24,0,24,40"
-                    MaxWidth="560"
-                    Padding="20,11,22,12"
-                    CornerRadius="22"
-                    Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
-                    BorderThickness="1"
-                    IsHitTestVisible="False"
-                    Opacity="0"
-                    Visibility="Collapsed"
-                    AutomationProperties.LiveSetting="Polite">
-                <Border.Shadow>
-                    <ThemeShadow />
-                </Border.Shadow>
-                <Border.OpacityTransition>
-                    <ScalarTransition Duration="0:0:0.22" />
-                </Border.OpacityTransition>
-                <Border.TranslationTransition>
-                    <Vector3Transition Duration="0:0:0.22" />
-                </Border.TranslationTransition>
-                <!-- 用 Grid 而不是横向 StackPanel：StackPanel 给文字无限宽，长句不换行，只会被截掉 -->
-                <Grid ColumnSpacing="9">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <FontIcon x:Name="ToastIcon" FontSize="16" VerticalAlignment="Center" />
-                    <TextBlock x:Name="ToastLabel"
-                               Grid.Column="1"
-                               FontSize="14"
-                               FontWeight="Medium"
-                               TextWrapping="Wrap"
-                               MaxLines="3"
-                               TextTrimming="CharacterEllipsis"
-                               VerticalAlignment="Center" />
-                    <HyperlinkButton x:Name="ToastButton"
-                                     Grid.Column="2"
-                                     Margin="0,-6"
-                                     Padding="8,4"
-                                     VerticalAlignment="Center"
-                                     Visibility="Collapsed"
-                                     Click="ToastButton_Click" />
-                </Grid>
-            </Border>
             </Grid>
         </NavigationView>
+
+        <!-- 方寸绘境占满整个窗口，盖住导航和标题栏；顶栏由它自己画 -->
+        <Grid x:Name="StudioHost" Grid.RowSpan="2" Visibility="Collapsed">
+            <Frame x:Name="StudioFrame" IsNavigationStackEnabled="False" />
+            <InfoBar Margin="16,52,16,0" MaxWidth="560" VerticalAlignment="Top"
+                     IsOpen="{x:Bind ViewModel.IsFeedbackOpen, Mode=TwoWay}"
+                     IsClosable="True"
+                     Severity="{x:Bind ui:UiConverters.ToInfoBarSeverity(ViewModel.FeedbackSeverity), Mode=OneWay}"
+                     Title="{x:Bind ViewModel.FeedbackTitle, Mode=OneWay}"
+                     Message="{x:Bind ViewModel.FeedbackMessage, Mode=OneWay}">
+                <InfoBar.ActionButton>
+                    <Button Content="刷新" Command="{x:Bind ViewModel.RefreshCommand}" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+        </Grid>
+
+        <!-- 首次打开设置页时的加载过渡：轨道微光环 + Suzu 菱形呼吸动画 -->
+        <StackPanel x:Name="StartupOverlay"
+                    Grid.RowSpan="2"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Spacing="16"
+                    IsHitTestVisible="False">
+            <StackPanel.OpacityTransition>
+                <ScalarTransition Duration="0:0:0.24" />
+            </StackPanel.OpacityTransition>
+            <Grid Width="64" Height="64" HorizontalAlignment="Center">
+                <Ellipse Width="64" Height="64"
+                         Stroke="{ThemeResource StudioDividerBrush}"
+                         StrokeThickness="1.5" />
+                <Ellipse x:Name="StartupOuterOrbit"
+                         Width="64" Height="64"
+                         Stroke="{ThemeResource AccentFillColorDefaultBrush}"
+                         StrokeThickness="2"
+                         StrokeDashArray="10 14"
+                         StrokeDashCap="Round"
+                         Opacity="0.85" />
+                <Ellipse x:Name="StartupInnerOrbit"
+                         Width="44" Height="44"
+                         Stroke="{ThemeResource AccentFillColorDefaultBrush}"
+                         StrokeThickness="1.5"
+                         StrokeDashArray="4 10"
+                         StrokeDashCap="Round"
+                         Opacity="0.45" />
+                <Border x:Name="StartupDiamond"
+                        Width="12" Height="12"
+                        CornerRadius="2"
+                        Background="{ThemeResource AccentFillColorDefaultBrush}"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        RenderTransformOrigin="0.5,0.5">
+                    <Border.RenderTransform>
+                        <RotateTransform Angle="45" />
+                    </Border.RenderTransform>
+                </Border>
+            </Grid>
+            <StackPanel Spacing="4" HorizontalAlignment="Center">
+                <TextBlock Text="正在唤醒方寸绘境"
+                           FontSize="13.5"
+                           FontWeight="SemiBold"
+                           HorizontalAlignment="Center" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- 浮动通知（同 Mac AppToast）：内容区底部居中的胶囊，几秒后自动淡出；没有按钮时不挡鼠标 -->
+        <Border x:Name="ToastHost"
+                Grid.RowSpan="2"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Margin="24,0,24,40"
+                MaxWidth="560"
+                Padding="20,11,22,12"
+                CornerRadius="22"
+                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
+                BorderThickness="1"
+                IsHitTestVisible="False"
+                Opacity="0"
+                Visibility="Collapsed"
+                AutomationProperties.LiveSetting="Polite">
+            <Border.Shadow>
+                <ThemeShadow />
+            </Border.Shadow>
+            <Border.OpacityTransition>
+                <ScalarTransition Duration="0:0:0.22" />
+            </Border.OpacityTransition>
+            <Border.TranslationTransition>
+                <Vector3Transition Duration="0:0:0.22" />
+            </Border.TranslationTransition>
+            <!-- 用 Grid 而不是横向 StackPanel：StackPanel 给文字无限宽，长句不换行，只会被截掉 -->
+            <Grid ColumnSpacing="9">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon x:Name="ToastIcon" FontSize="16" VerticalAlignment="Center" />
+                <TextBlock x:Name="ToastLabel"
+                           Grid.Column="1"
+                           FontSize="14"
+                           FontWeight="Medium"
+                           TextWrapping="Wrap"
+                           MaxLines="3"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+                <HyperlinkButton x:Name="ToastButton"
+                                 Grid.Column="2"
+                                 Margin="0,-6"
+                                 Padding="8,4"
+                                 VerticalAlignment="Center"
+                                 Visibility="Collapsed"
+                                 Click="ToastButton_Click" />
+            </Grid>
+        </Border>
 
         <!-- 浅色/深色切换的半色调擦除（DotWipe），盖住整个窗口，不挡鼠标 -->
         <Canvas x:Name="WipeLayer" Grid.RowSpan="2" IsHitTestVisible="False" Visibility="Collapsed" />

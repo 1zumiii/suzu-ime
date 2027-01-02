@@ -5,7 +5,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 namespace SuzuSettings.Views;
 
 /// <summary>
-/// 外观页的一项颜色：上面名称，下面色块和 #RRGGBB（带透明度时 #RRGGBBAA），点开是取色器。
+/// 外观页的一项颜色：左边名称，右边一格写着 #RRGGBB（带透明度时 #RRGGBBAA）和色块，点开是取色器。
 /// 改色时发出 <see cref="ColorPicked"/>。
 /// </summary>
 public sealed class ColorSwatchButton : UserControl
@@ -19,20 +19,20 @@ public sealed class ColorSwatchButton : UserControl
     public static readonly DependencyProperty HexProperty = DependencyProperty.Register(
         nameof(Hex), typeof(string), typeof(ColorSwatchButton), new PropertyMetadata("#000000", (d, _) => ((ColorSwatchButton)d).Refresh()));
 
-    private readonly TextBlock _title = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _title = RowLook.Label();
+    private readonly Button _button;
     private readonly Border _swatch = new()
     {
-        Width = 18,
-        Height = 18,
+        Width = 14,
+        Height = 14,
         CornerRadius = new CornerRadius(4),
         BorderThickness = new Thickness(1),
     };
     private readonly TextBlock _hexText = new()
     {
-        FontSize = 12,
+        FontSize = 11,
         FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
         VerticalAlignment = VerticalAlignment.Center,
-        MinWidth = 66,
     };
     private readonly ColorPicker _picker = new()
     {
@@ -51,7 +51,8 @@ public sealed class ColorSwatchButton : UserControl
     {
         _reset = ResetGlyph.Create(() => ResetClick?.Invoke(this, EventArgs.Empty));
         _swatch.BorderBrush = SuzuSettings.Services.ThemeBrushes.Get("CardStrokeColorDefaultBrush");
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var content = new Grid();
+        _swatch.HorizontalAlignment = HorizontalAlignment.Right;
         content.Children.Add(_swatch);
         content.Children.Add(_hexText);
         var grip = new FontIcon { Glyph = "\uE76F", FontSize = 14, HorizontalAlignment = HorizontalAlignment.Right };
@@ -78,24 +79,11 @@ public sealed class ColorSwatchButton : UserControl
         };
         var button = new Button
         {
-            Content = content,
-            Flyout = flyout,
-            Padding = new Thickness(7, 4, 9, 4),
-            MinHeight = 28,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Content = content, Flyout = flyout, Style = (Style)Application.Current.Resources["StudioPlainButtonStyle"], Height = 22, Padding = new Thickness(7, 0, 4, 0),
+            CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
-
-        var row = new Grid { ColumnSpacing = 10, MinHeight = 32 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(_title);
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        right.Children.Add(_reset);
-        right.Children.Add(button);
-        Grid.SetColumn(right, 1);
-        row.Children.Add(right);
-        Content = row;
+        _button = button;
+        Content = RowLook.Line(_title, RowLook.Field(button), _reset);
         ApplyBrushes();
         ActualThemeChanged += (_, _) => ApplyBrushes();
         Refresh();
@@ -104,7 +92,7 @@ public sealed class ColorSwatchButton : UserControl
     private void ApplyBrushes()
     {
         ElementTheme theme = SuzuSettings.Services.ThemeBrushes.ThemeOf(this);
-        _title.Foreground = SuzuSettings.Services.ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
+        _hexText.Foreground = SuzuSettings.Services.ThemeBrushes.Get(Following ? "TextFillColorTertiaryBrush" : "TextFillColorSecondaryBrush", theme);
         _swatch.BorderBrush = SuzuSettings.Services.ThemeBrushes.Get("StudioHudStrokeBrush", theme);
     }
 
@@ -165,7 +153,9 @@ public sealed class ColorSwatchButton : UserControl
     {
         _title.Text = _heading.Text = Title;
         _swatch.Background = UiConverters.HexBrush(Hex);
-        _hexText.Text = Following ? "跟随" : Hex;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(this, Title);
+        _hexText.Text = Hex.ToUpperInvariant();
+        ToolTipService.SetToolTip(_button, Following ? "跟随" : null);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_button, $"{Title}，{Hex}{(Following ? "，跟随" : "")}");
+        ApplyBrushes();
     }
 }

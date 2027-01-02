@@ -11,7 +11,7 @@ using SuzuSettings.ViewModels;
 namespace SuzuSettings.Views;
 
 /// <summary>
-/// 绘境的资源库：“我的主题”是自己存的，“主题包”是下载和导入的，不分静态、动态还是带 3D。
+/// 绘境的主题库，顶栏的快速切换也用它：“我的主题”是自己存的，“主题包”是下载和导入的，不分静态、动态还是带 3D。
 /// 点开“我的主题”后改的就是它，自动保存；主题包只读，改动放在临时画布（固定第一格），另存才成为一张卡片。
 /// </summary>
 public sealed class ThemePicker : UserControl
@@ -23,7 +23,7 @@ public sealed class ThemePicker : UserControl
         public required Border View { get; init; }
     }
 
-    private const double CardWidth = 220;
+    private const double WideCard = 220, CompactCard = 190;
 
     /// <summary>一组卡片，空着时显示一句说明。</summary>
     private sealed class Section
@@ -31,6 +31,8 @@ public sealed class ThemePicker : UserControl
         public readonly TextBlock Title = new() { FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         public readonly TextBlock Empty = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
         public readonly GridView List = new() { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true };
+
+        public double CardWidth = WideCard;
 
         public Section(string title, string empty)
         {
@@ -59,18 +61,34 @@ public sealed class ThemePicker : UserControl
     private bool _open, _built, _applying;
     private int _generation;
 
+    private readonly Grid _header = new();
+    private bool _compact;
+
+    /// <summary>顶栏弹层里用的样子：卡片小一号，不放另存按钮，也不显示空着的那一组。</summary>
+    public bool Compact
+    {
+        get => _compact;
+        set
+        {
+            _compact = value;
+            _mine.CardWidth = _packs.CardWidth = value ? CompactCard : WideCard;
+            _packs.Title.Text = value ? "主题包（只读）" : "主题包";
+            _divider.Visibility = _readOnly.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+            if (value) _header.Children.RemoveAt(1);
+        }
+    }
+
     public ThemePicker()
     {
         var save = new Button { Content = "另存为我的主题…", FontSize = 12, Padding = new Thickness(10, 4, 10, 4), MinHeight = 26, HorizontalAlignment = HorizontalAlignment.Right };
         save.Click += (_, _) => SaveRequested?.Invoke();
-        var header = new Grid();
-        header.Children.Add(_mine.Title);
-        header.Children.Add(save);
+        _header.Children.Add(_mine.Title);
+        _header.Children.Add(save);
         var packs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         packs.Children.Add(_packs.Title);
         packs.Children.Add(_readOnly);
         var root = new StackPanel { Spacing = 10 };
-        foreach (UIElement e in new UIElement[] { header, _mine.List, _divider, packs, _packs.Empty, _packs.List }) root.Children.Add(e);
+        foreach (UIElement e in new UIElement[] { _header, _mine.List, _divider, packs, _packs.Empty, _packs.List }) root.Children.Add(e);
         Content = root;
         foreach (Section s in new[] { _mine, _packs })
         {
@@ -87,6 +105,9 @@ public sealed class ThemePicker : UserControl
 
     /// <summary>点了“另存为我的主题”。</summary>
     public event Action? SaveRequested;
+
+    /// <summary>点了一张卡片，已经换上。</summary>
+    public event Action? Picked;
 
     public bool IsOpen
     {
@@ -148,6 +169,7 @@ public sealed class ThemePicker : UserControl
         try
         {
             await g.ApplyAsync(card.Item);
+            Picked?.Invoke();
         }
         finally
         {
@@ -225,7 +247,7 @@ public sealed class ThemePicker : UserControl
         {
             ElementTheme theme = ThemeBrushes.ThemeOf(this);
             Clear();
-            if (lib.Scratch == null) _mine.List.Items.Add(MakeEmptyScratch(theme));
+            if (lib.Scratch == null && !_compact) _mine.List.Items.Add(MakeEmptyScratch(theme));
             foreach (GalleryThemeItem item in items)
             {
                 Section section = item.Meta.Source == GalleryThemeSource.Custom ? _mine : _packs;
@@ -238,9 +260,11 @@ public sealed class ThemePicker : UserControl
             }
             _built = true;
             bool any = _packs.List.Items.Count > 0;
-            _mine.List.Visibility = Visibility.Visible;
+            bool own = _mine.List.Items.Count > 0;
+            _header.Visibility = _mine.List.Visibility = own ? Visibility.Visible : Visibility.Collapsed;
             _packs.List.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-            _packs.Empty.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+            _packs.Empty.Visibility = any || _compact ? Visibility.Collapsed : Visibility.Visible;
+            _packs.Title.Visibility = any || !_compact ? Visibility.Visible : Visibility.Collapsed;
             ShowImages();
             PrepareImages(g);
         }

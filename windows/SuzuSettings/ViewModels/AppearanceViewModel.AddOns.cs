@@ -51,11 +51,13 @@ public sealed partial class AppearanceViewModel
                 yield return Amount("contact", () => SceneContact, v => SceneContact = v, 50);
                 yield return Amount("environment", () => EnvironmentStrength, v => EnvironmentStrength = v, 100);
                 yield return new("pixelate", () => ScenePixelated, on => ScenePixelated = on);
+                yield return new("hdr", () => SceneHdr, on => SceneHdr = on);
                 break;
             case CanvasElement.ScenePart:
                 if (kind is ScenePartKind.Model or ScenePartKind.Ring)
                 {
                     yield return Amount("turn", () => PartTurn, v => PartTurn = v, 30);
+                    if (kind == ScenePartKind.Model) yield return new("refract", () => PartClear, on => PartClear = on);
                     if (kind == ScenePartKind.Model) yield return Amount("react", () => PartReact, v => PartReact = v, 90);
                     yield return Amount("soft_shadow", () => PartShadow, v => PartShadow = v, 50);
                     yield return Amount("bloom", () => PartBloom, v => PartBloom = v, 100);

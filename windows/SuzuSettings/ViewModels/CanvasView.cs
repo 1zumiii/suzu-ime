@@ -15,15 +15,11 @@ public sealed class CanvasView
     private const double FitEdge = 24;     // 上下伸出去的装置离画布边缘至少这么远
     private const double Sharp = 2;        // 最多按两倍出图，适合窗口也不放得更大
 
-    /// <summary>没拖过分隔条时画布多高：宽高比固定，窗口再高也不变高；窗口矮时让一部分给下面的面板。</summary>
-    public static double RestingHeight(double width, double room, bool inspectorBeside) =>
-        Math.Max(170, Math.Min(width / 2.2, room * (inspectorBeside ? 0.55 : 0.4)));
-
     public bool IsFit { get; private set; } = true;
     public double Zoom { get; private set; } = 1;
 
-    /// <summary>工具栏上显示的倍数。适合窗口时倍数随画布变，不显示数字。</summary>
-    public string Label => IsFit ? "适应" : $"{Math.Round(Zoom * 100)}%";
+    /// <summary>画布右上角显示的倍数。</summary>
+    public string Label => $"{Math.Round(Zoom * 100)}%";
 
     /// <summary>候选框中心相对画布中心的偏移。</summary>
     public double OffsetX { get; private set; }

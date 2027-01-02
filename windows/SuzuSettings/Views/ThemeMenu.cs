@@ -6,7 +6,7 @@ using SuzuSettings.ViewModels;
 namespace SuzuSettings.Views;
 
 /// <summary>
-/// 一个主题的菜单，资源库和画廊页共用。正在用的“我的主题”自动保存，只能恢复；没在用的可以拿画布上的样子更新。
+/// 一个主题的菜单，主题库和画廊页共用。正在用的“我的主题”自动保存，只能恢复；没在用的可以拿画布上的样子更新。
 /// 主题包只读，只能导出和删除。
 /// </summary>
 internal static class ThemeMenu

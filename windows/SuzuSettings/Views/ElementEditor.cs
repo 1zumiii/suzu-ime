@@ -2,80 +2,91 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using SuzuSettings.Models;
 using SuzuSettings.Services;
 using SuzuSettings.ViewModels;
 
 namespace SuzuSettings.Views;
 
-/// <summary>选中元素的属性，按 <see cref="AppearanceViewModel.ElementFields"/> 生成控件。</summary>
+/// <summary>选中元素的属性，按 <see cref="AppearanceViewModel.InspectorCards"/> 生成卡片。只建正在看的那一页，收起的到展开时才建。</summary>
 public sealed class ElementEditor : UserControl
 {
-    private sealed record Row(ElementField Field, FrameworkElement View, Control Input, Action Sync)
+    /// <summary>一组行。展开过才有控件。</summary>
+    private sealed class Rows
     {
-        public Row(ElementField field, Control view, Action sync) : this(field, view, view, sync) { }
+        public required Action<List<Action>> Make { get; init; }
+        public List<Action> Syncs { get; } = new();
+        public bool Built { get; set; }
     }
 
-    private readonly ToggleSwitch _shown = new() { MinWidth = 0, OnContent = "", OffContent = "" };
-    private readonly SettingRow _shownRow;
-    private readonly TextBlock _note = new() { FontSize = 12, Opacity = 0.85, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _footnote = new() { FontSize = 12, Opacity = 0.85, TextWrapping = TextWrapping.Wrap };
-    private readonly StackPanel _body = new() { Spacing = 11 };
-    /// <summary>重置整页，由属性栏放在最下面。</summary>
-    public Button ResetButton => _reset;
+    private sealed record Section(InspectorCard Card, StudioCard View, Rows Main, FoldGroup? Fold, Rows? Folded);
 
-    private readonly Button _reset = new() { Content = "全部重置", Padding = new Thickness(10, 4, 10, 4), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right };
-    /// <summary>状态切换和“添加效果”，排在最上面一行。</summary>
-    private readonly Grid _top = new() { ColumnSpacing = 8 };
-    private readonly SelectorBar _states = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly ToggleSwitch _shown = new();
+    private readonly StudioCard _shownCard, _noteCard, _hintCard;
+    private readonly TextBlock _note = RowLook.Text(), _hint = RowLook.Text(), _footnote = RowLook.Text(size: 10.5);
+    private readonly StackPanel _body = new() { Spacing = 8 };
+    private readonly Button _add;
+    private readonly TextBlock _addText = new() { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.Medium };
     private readonly MenuFlyout _addMenu = new();
-    private readonly Button _add = new()
-    {
-        Content = new FontIcon { Glyph = "\uE710", FontSize = 12 }, Padding = new Thickness(8, 7, 8, 7), MinWidth = 0,
-        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
-    };
-    private IReadOnlyList<string> _stateNames = Array.Empty<string>();
-    private readonly List<Row> _rows = new();
-    private readonly List<Action> _syncs = new();
-    private readonly List<(SettingGroup View, List<ElementField> Fields, string Key)> _groups = new();
+    private readonly List<Section> _sections = new();
 
-    /// <summary>换选别的元素再回来，分组展开与否和选中的边保持不变。</summary>
-    private readonly Dictionary<string, bool> _expanded = new();
+    /// <summary>换选别的元素再回来，选中的边保持不变。</summary>
     private readonly Dictionary<string, int> _selectedSide = new();
     private AppearanceViewModel? _vm;
-    private IReadOnlyList<ElementField>? _fields;
+    private IReadOnlyList<InspectorCard>? _cards;
+    private UIElement? _beforeLast;
+    private int _page;
     private bool _syncing, _queued;
 
     public ElementEditor()
     {
-        _shownRow = new SettingRow { Title = "显示", Control = _shown };
+        _shownCard = new StudioCard { Body = new SettingRow { Title = "显示", Control = _shown } };
+        _noteCard = new StudioCard { Body = _note };
+        _hintCard = new StudioCard { Body = _hint };
+        _footnote.Margin = new Thickness(4, 0, 4, 0);
         _shown.Toggled += (_, _) =>
         {
             if (!_syncing && _vm != null) _vm.SelectedShown = _shown.IsOn;
         };
-        _reset.Click += (_, _) => _vm?.ResetElement();
-        _states.SelectionChanged += (_, _) =>
+        _add = AddButton();
+        Content = new StackPanel { Spacing = 8, Children = { _shownCard, _noteCard, _body, _hintCard, _add, _footnote } };
+    }
+
+    /// <summary>排在“移除场景”这类最后一张卡片前面的内容。</summary>
+    public UIElement? BeforeLast
+    {
+        get => _beforeLast;
+        set
         {
-            if (!_syncing && _vm != null && _states.SelectedItem is { } item) _vm.StateIndex = _states.Items.IndexOf(item);
-        };
-        ToolTipService.SetToolTip(_add, "添加效果");
-        AutomationProperties.SetName(_add, "添加效果");
-        AutomationProperties.SetName(_states, "状态");
+            _beforeLast = value;
+            _cards = null;
+        }
+    }
+
+    /// <summary>虚线框的按钮，点开是还能加的效果。</summary>
+    private Button AddButton()
+    {
+        var plus = new FontIcon { Glyph = "\uE710", FontSize = 10 };
+        var dash = new Microsoft.UI.Xaml.Shapes.Rectangle { RadiusX = 8, RadiusY = 8, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 4, 3 } };
+        var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { plus, _addText } };
+        Button b = StudioCard.Plain(new Grid { Height = 30, Children = { dash, label } });
+        b.Height = 30;
+        b.Padding = new Thickness(0);
+        b.CornerRadius = new CornerRadius(8);
+        b.HorizontalAlignment = HorizontalAlignment.Stretch;
+        b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        void Apply()
+        {
+            ElementTheme theme = ThemeBrushes.ThemeOf(this);
+            plus.Foreground = _addText.Foreground = ThemeBrushes.Get("StudioAccentBrush", theme);
+            dash.Stroke = ThemeBrushes.Get("StudioAccentLineBrush", theme);
+        }
+        Apply();
+        ActualThemeChanged += (_, _) => Apply();
         _addMenu.Opening += (_, _) => FillAddMenu();
-        _add.Flyout = _addMenu;
-        _top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _top.Children.Add(_states);
-        Grid.SetColumn(_add, 1);
-        _top.Children.Add(_add);
-        var all = new StackPanel { Spacing = 11 };
-        all.Children.Add(_shownRow);
-        all.Children.Add(_note);
-        all.Children.Add(_top);
-        all.Children.Add(_body);
-        all.Children.Add(_footnote);
-        Content = all;
+        b.Flyout = _addMenu;
+        return b;
     }
 
     public void Attach(AppearanceViewModel? vm)
@@ -96,7 +107,7 @@ public sealed class ElementEditor : UserControl
     /// <summary>改一项会连着通知好几个属性，合成一次刷新。</summary>
     private void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(AppearanceViewModel.SelectedElement))
+        if (e.PropertyName is nameof(AppearanceViewModel.SelectedElement) or nameof(AppearanceViewModel.InspectorPage))
         {
             Sync();
             return;
@@ -113,64 +124,78 @@ public sealed class ElementEditor : UserControl
     {
         if (_vm is not { } vm) return;
         _syncing = true;
-        if (!ReferenceEquals(_fields, vm.ElementFields)) Build(_fields = vm.ElementFields);
-        Visibility = Shown(_fields!.Count > 0);
+        IReadOnlyList<InspectorCard> cards = vm.InspectorCards;
+        if (!ReferenceEquals(_cards, cards) || _page != vm.InspectorPage) Build(cards, _page = vm.InspectorPage);
+        Visibility = Shown(cards.Count > 0);
         bool shown = !vm.SelectedCanHide || vm.SelectedShown;
-        _shownRow.Visibility = Shown(vm.SelectedCanHide);
+        _shownCard.Visibility = Shown(vm.SelectedCanHide && _page == 0);
         _shown.IsOn = shown;
         _note.Text = vm.ElementNote;
-        _note.Visibility = Shown(_note.Text.Length > 0);
+        _noteCard.Visibility = Shown(_note.Text.Length > 0);
         _footnote.Text = vm.ElementFootnote;
-        _footnote.Visibility = Shown(_footnote.Text.Length > 0);
+        _footnote.Visibility = Shown(_footnote.Text.Length > 0 && _page == 0);
         _body.Visibility = Shown(shown);
-        SyncTop(vm, shown);
-        _reset.Visibility = Shown(shown && vm.ElementChanged);
-        foreach (Row r in _rows)
-        {
-            r.View.Visibility = Shown(Available(r.Field));
-            r.Input.IsEnabled = r.Field.Enabled?.Invoke() != false;
-            r.Sync();
-        }
-        foreach (Action sync in _syncs) sync();
-        foreach (var (view, fields, _) in _groups)
-        {
-            view.Visibility = Shown(fields.Any(Available));
-            view.Summary = fields[0].Summary is { } summary ? summary() : fields[0].Effect is { Length: > 0 } effect ? vm.EffectNote(effect) : fields.Any(f => f.Changed) ? "已修改" : "";
-        }
+        _hint.Text = vm.NoEffectHint;
+        _hintCard.Visibility = Shown(shown && _hint.Text.Length > 0);
+        _addText.Text = vm.AddEffectTitle;
+        _add.Visibility = Shown(shown && vm.EffectsToAdd.Count > 0);
+        foreach (Section s in _sections) Sync(vm, s);
         _syncing = false;
     }
 
-    private void SyncTop(AppearanceViewModel vm, bool shown)
+    private static void Sync(AppearanceViewModel vm, Section s)
     {
-        IReadOnlyList<string> names = vm.StateNames;
-        _top.Visibility = Shown(shown && (names.Count > 0 || vm.Effects.Count > 0));
-        _add.Visibility = Shown(vm.Effects.Count > 0);
-        _add.IsEnabled = vm.Effects.Any(e => vm.EffectOf(e) == EffectState.None);
-        _states.Visibility = Shown(names.Count > 0);
-        if (names.Count == 0) return;
-        if (!names.SequenceEqual(_stateNames))
+        InspectorCard card = s.Card;
+        StudioCard view = s.View;
+        EffectState state = card.Effect.Length > 0 ? vm.EffectOf(card.Effect) : EffectState.Own;
+        bool rows = card.Rows.Any(Available), fold = card.Fold.Any(Available);
+        view.Visibility = Shown(rows || fold || state == EffectState.Off);
+        if (view.Visibility == Visibility.Collapsed) return;
+        if (card.TitleNow is { } title) view.Title = title();
+        if (card.Effect.Length > 0)
         {
-            _stateNames = names;
-            _states.Items.Clear();
-            foreach (string name in names) _states.Items.Add(new SelectorBarItem { Text = name });
+            view.Note = state == EffectState.Off ? "已关闭" : vm.EffectNote(card.Effect);
+            view.CanRemove = state != EffectState.Off;
+            view.RemoveEnabled = card.All.First().Enabled?.Invoke() != false;
         }
-        _states.SelectedItem = _states.Items[vm.StateIndex];
+        if (!view.IsOpen) return;
+        Fill(s.Main);
+        if (s.Fold is not { } group) return;
+        group.Visibility = Shown(fold);
+        group.HasLine = rows;
+        group.Note = vm.FoldNote(card);
+        if (fold && group.IsOpen) Fill(s.Folded!);
+    }
+
+    private static void Fill(Rows rows)
+    {
+        if (!rows.Built)
+        {
+            rows.Built = true;
+            rows.Make(rows.Syncs);
+        }
+        foreach (Action sync in rows.Syncs) sync();
     }
 
     private void FillAddMenu()
     {
         _addMenu.Items.Clear();
         if (_vm is not { } vm) return;
-        foreach (string effect in vm.Effects.Where(e => vm.EffectOf(e) == EffectState.None))
+        foreach (EffectMenuGroup group in vm.EffectsToAdd)
         {
-            var item = new MenuFlyoutItem { Text = vm.EffectTitle(effect) };
-            item.Click += (_, _) =>
+            if (_addMenu.Items.Count > 0) _addMenu.Items.Add(new MenuFlyoutSeparator());
+            _addMenu.Items.Add(new MenuFlyoutItem { Text = group.Title, IsEnabled = false, FontSize = 11 });
+            foreach (string effect in group.Effects)
             {
-                _expanded[item.Text] = true;   // 加上就是要调
-                foreach (var (view, _, _) in _groups.Where(g => g.View.Title == item.Text)) view.IsExpanded = true;
-                vm.AddEffect(effect);
-            };
-            _addMenu.Items.Add(item);
+                string title = vm.EffectTitle(effect);
+                var item = new MenuFlyoutItem { Text = title };
+                item.Click += (_, _) =>
+                {
+                    StudioLayout.Shared.Groups.Remove("-" + title);   // 加上就是要调
+                    vm.AddEffect(effect);
+                };
+                _addMenu.Items.Add(item);
+            }
         }
     }
 
@@ -178,128 +203,98 @@ public sealed class ElementEditor : UserControl
 
     private static Visibility Shown(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
 
-    private void Build(IReadOnlyList<ElementField> fields)
+    // ---------------------------------------------------------------- 卡片
+
+    private void Build(IReadOnlyList<InspectorCard> cards, int page)
     {
-        foreach (var (view, _, key) in _groups) _expanded[key] = view.IsExpanded;
-        _rows.Clear();
-        _syncs.Clear();
-        _groups.Clear();
+        _cards = cards;
+        _sections.Clear();
         _body.Children.Clear();
-        string section = "";
-        foreach (List<ElementField> items in Blocks(fields, f => (f.Section, Box(f))))
+        foreach (InspectorCard card in cards.Where(c => _vm!.PageOf(c) == page))
+        {
+            if (card.Rows.Any(f => f.Last)) AddBeforeLast();
+            Section s = MakeSection(card);
+            _sections.Add(s);
+            _body.Children.Add(s.View);
+        }
+        if (page == 0) AddBeforeLast();
+    }
+
+    private void AddBeforeLast()
+    {
+        if (_beforeLast != null && !_body.Children.Contains(_beforeLast)) _body.Children.Add(_beforeLast);
+    }
+
+    private Section MakeSection(InspectorCard card)
+    {
+        var stack = new StackPanel { Spacing = RowLook.Spacing };
+        var main = new StackPanel { Spacing = RowLook.Spacing };
+        stack.Children.Add(main);
+        var view = new StudioCard { Title = card.Title, Glyph = card.Glyph, Tone = card.Tone, Body = stack, Bare = card.Bare, CanPlay = card.Action >= 0 };
+        view.PlayClick += (_, _) => _vm?.PlayAction(card.Action);
+        view.RemoveClick += (_, _) => _vm?.RemoveEffect(card.Effect);
+        view.Opened += (_, _) => Sync();
+        var rows = new Rows
+        {
+            Make = syncs =>
+            {
+                AddRows(main, card.Rows.Where(f => f.Kind != ElementFieldKind.Mark).ToList(), syncs);
+                if (card.Effect.Length > 0) AddFollowButton(main, card.Effect, syncs);
+                syncs.Add(() => main.Visibility = Shown(main.Children.Any(c => c.Visibility == Visibility.Visible)));
+            },
+        };
+        if (card.Fold.Count == 0) return new(card, view, rows, null, null);
+
+        var inside = new StackPanel { Spacing = RowLook.Spacing };
+        var fold = new FoldGroup { Title = card.FoldTitle, Key = card.FoldKey, Body = inside };
+        fold.Opened += (_, _) => Sync();
+        stack.Children.Add(fold);
+        var folded = new Rows { Make = syncs => AddRows(inside, card.Fold, syncs) };
+        return new(card, view, rows, fold, folded);
+    }
+
+    /// <summary>明确关掉以后，或者自己设过、去掉后会跟随别处时，可以恢复跟随。</summary>
+    private void AddFollowButton(Panel into, string effect, List<Action> syncs)
+    {
+        var follow = new Button { Content = "恢复跟随" };
+        follow.Click += (_, _) => _vm?.FollowEffect(effect);
+        var row = new SettingRow { Control = follow };
+        into.Children.Add(row);
+        syncs.Add(() => row.Visibility = Shown(_vm is { } vm && vm.EffectOf(effect) is var now && (now == EffectState.Off || (now == EffectState.Own && vm.EffectInherits(effect)))));
+    }
+
+    // ---------------------------------------------------------------- 行
+
+    private void AddRows(Panel into, IReadOnlyList<ElementField> fields, List<Action> syncs)
+    {
+        foreach (List<ElementField> items in Blocks(fields, f => f.Axis != null ? ("axis", f.Axis.Row) : f.Side >= 0 ? ("side", f.Group) : ("", "")))
         {
             ElementField first = items[0];
-            if (first.Section != section && (section = first.Section).Length > 0)
-                AddSectionTitle(first, fields.Where(f => f.Section == first.Section).ToList());
-            if (first.Kind == ElementFieldKind.Mark)
+            if (first.Axis != null)
             {
-                AddMark(first);
-                continue;
+                var row = new VectorRow(items);
+                into.Children.Add(row);
+                syncs.Add(row.Sync);
             }
-            string box = Box(first);
-            if (box.Length == 0)
+            else if (first.Side >= 0 && items.Count > 1) AddSides(into, items, syncs);
+            else
             {
-                AddRows(_body, items);
-                continue;
-            }
-            bool advanced = box == Advanced;
-            string key = advanced ? $"{_vm!.SelectedElement}/{box}" : box;
-            var into = new StackPanel { Spacing = 11 };
-            var view = new SettingGroup { Title = box, Body = into, IsExpanded = _expanded.GetValueOrDefault(key, !advanced) };
-            _groups.Add((view, items, key));
-            _body.Children.Add(view);
-            if (first.Effect.Length == 0)
-            {
-                AddRows(into, items, captions: advanced);
-                continue;
-            }
-            AddEffectControls(view, first.Effect);
-            AddRows(into, items.Where(f => !f.Advanced).ToList());
-            if (items.Where(f => f.Advanced).ToList() is { Count: > 0 } fine) AddFold(into, box, fine);
-            AddFollowButton(into, first.Effect);
-        }
-    }
-
-    private const string Advanced = "高级";
-
-    /// <summary>放在哪个可折叠的框里，空的直接平铺。</summary>
-    private static string Box(ElementField f) => f.Effect.Length == 0 && f.Advanced ? Advanced : f.Group;
-
-    /// <summary>一组控件；captions 为真时，组名写成一行小标题。</summary>
-    private void AddRows(Panel into, IReadOnlyList<ElementField> fields, bool captions = false)
-    {
-        string caption = "";
-        foreach (List<ElementField> items in Blocks(fields, f => (f.Group, IsSide(f))))
-        {
-            ElementField first = items[0];
-            if (captions && first.Group != caption && (caption = first.Group).Length > 0)
-            {
-                var title = new TextBlock { Text = caption, FontSize = 11.5, Opacity = 0.75, Margin = new Thickness(0, 4, 0, 0) };
-                List<ElementField> under = fields.Where(f => f.Group == first.Group).ToList();
-                into.Children.Add(title);
-                _syncs.Add(() => title.Visibility = Shown(under.Any(Available)));
-            }
-            if (items.Count > 1 && IsSide(first))
-            {
-                BuildSideGroup(into, first.Group, items);
-                continue;
-            }
-            foreach (Row r in items.Select(MakeRow))
-            {
-                _rows.Add(r);
-                into.Children.Add(r.View);
+                foreach (ElementField f in items)
+                {
+                    var (view, sync) = MakeRow(f);
+                    into.Children.Add(view);
+                    syncs.Add(() =>
+                    {
+                        bool on = Available(f);
+                        view.Visibility = Shown(on);
+                        if (!on) return;
+                        if (view is Control c) c.IsEnabled = f.Enabled?.Invoke() != false;
+                        sync();
+                    });
+                }
             }
         }
     }
-
-    /// <summary>效果里的“高级”：一行标题，点开才显示。</summary>
-    private void AddFold(Panel into, string effect, List<ElementField> fields)
-    {
-        string key = $"{effect}/{Advanced}";
-        var body = new StackPanel { Spacing = 11 };
-        var arrow = new FontIcon { FontSize = 10 };
-        var text = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new TextBlock { Text = Advanced, FontSize = 12 }, arrow } };
-        var toggle = new Button
-        {
-            Content = text, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(-6, 0, 0, 0), MinWidth = 0, BorderThickness = new Thickness(0),
-            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
-        };
-        void Refresh()
-        {
-            bool open = _expanded.GetValueOrDefault(key), any = fields.Any(Available);
-            arrow.Glyph = open ? "\uE70E" : "\uE70D";
-            AutomationProperties.SetName(toggle, $"{effect}高级，{(open ? "已展开" : "已收起")}");
-            toggle.Visibility = Shown(any);
-            body.Visibility = Shown(any && open);
-        }
-        toggle.Click += (_, _) =>
-        {
-            _expanded[key] = !_expanded.GetValueOrDefault(key);
-            Refresh();
-        };
-        AddRows(body, fields);
-        into.Children.Add(toggle);
-        into.Children.Add(body);
-        _syncs.Add(Refresh);
-    }
-
-    /// <summary>没有参数的效果：一行名字和“－”。</summary>
-    private void AddMark(ElementField f)
-    {
-        var remove = new Button { Content = new FontIcon { Glyph = "\uE738", FontSize = 11 }, Padding = new Thickness(6, 5, 6, 5), MinWidth = 0 };
-        AutomationProperties.SetName(remove, $"移除{f.Group}");
-        ToolTipService.SetToolTip(remove, $"移除{f.Group}");
-        remove.Click += (_, _) => _vm?.RemoveEffect(f.Effect);
-        var row = new SettingRow { Title = f.Group, Control = remove };
-        _body.Children.Add(row);
-        _syncs.Add(() =>
-        {
-            row.Visibility = Shown(Available(f));
-            remove.IsEnabled = f.Enabled?.Invoke() != false;
-        });
-    }
-
-    private static bool IsSide(ElementField f) => f.Side >= 0 && f.Kind == ElementFieldKind.Slider;
 
     /// <summary>按表里的顺序，相邻的同一类放在一起。</summary>
     private static IEnumerable<List<ElementField>> Blocks<T>(IReadOnlyList<ElementField> fields, Func<ElementField, T> key)
@@ -317,67 +312,35 @@ public sealed class ElementEditor : UserControl
         if (block.Count > 0) yield return block;
     }
 
-    /// <summary>一段的分隔线和标题，段里有东西可看时才显示。</summary>
-    private void AddSectionTitle(ElementField first, List<ElementField> fields)
+    /// <summary>分边、分角的几项合为一行图标加一条滑块，单独设过的带小圆点。</summary>
+    private void AddSides(Panel into, List<ElementField> items, List<Action> syncs)
     {
-        var title = new TextBlock { Style = (Style)Application.Current.Resources["InspectorSectionTitleStyle"], Margin = new Thickness(0, 8, 0, 0) };
-        _body.Children.Add(title);
-        _syncs.Add(() =>
-        {
-            title.Text = first.SectionNow?.Invoke() ?? first.Section;
-            title.Visibility = Shown(fields.Any(Available));
-        });
-    }
-
-    /// <summary>效果标题上的“－”，以及明确关掉以后留下的一行。</summary>
-    private void AddEffectControls(SettingGroup view, string effect)
-    {
-        view.CanRemove = true;
-        view.RemoveClick += (_, _) => _vm?.RemoveEffect(effect);
-        var follow = new Button { Content = "恢复跟随", Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
-        follow.Click += (_, _) => _vm?.FollowEffect(effect);
-        var off = new SettingRow { Title = view.Title, Description = "已关闭", Control = follow };
-        _body.Children.Add(off);
-        _syncs.Add(() => off.Visibility = Shown(_vm?.EffectOf(effect) == EffectState.Off));
-    }
-
-    private void AddFollowButton(Panel into, string effect)
-    {
-        var follow = new Button { Content = "恢复跟随", Padding = new Thickness(10, 4, 10, 4), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right };
-        follow.Click += (_, _) => _vm?.FollowEffect(effect);
-        into.Children.Add(follow);
-        _syncs.Add(() => follow.Visibility = Shown(_vm is { } vm && vm.EffectOf(effect) == EffectState.Own && vm.EffectInherits(effect)));
-    }
-
-    /// <summary>分边滑块合为一行 Word 风格图标选择条 + 单条滑块，保留跟随、重置和点击输入。</summary>
-    private void BuildSideGroup(Panel into, string groupKey, List<ElementField> items)
-    {
-        var bar = new SideSelectorBar();
-        bar.SetItems(items.Select(f => new SideSelectorBar.Item(f.Side, f.Title)).ToList());
-        bar.SelectedIndex = Math.Clamp(_selectedSide.GetValueOrDefault(groupKey, 0), 0, items.Count - 1);
-
         ElementField first = items[0];
-        var slider = new SliderRow { Minimum = first.Minimum, Maximum = first.Maximum, Step = first.Step, Unit = first.Unit };
+        string key = $"{_vm!.InspectorKey}/{first.Group}";
+        var bar = new SideSelectorBar();
+        bar.SetItems(items.Select(f => new SideSelectorBar.Item(f.Side, SideName(f))).ToList());
+        bar.SelectedIndex = Math.Clamp(_selectedSide.GetValueOrDefault(key), 0, items.Count - 1);
+        var slider = new SliderRow();
 
         void SyncGroup()
         {
-            ElementField current = items[bar.SelectedIndex];
-            slider.Title = current.Title;
-            slider.Minimum = current.Minimum;
-            slider.Maximum = current.Maximum;
-            slider.Step = current.Step;
-            slider.Unit = current.Unit;
-            slider.Value = (double)current.Get();
-            slider.Following = current.Following;
-            slider.CanReset = current.Changed;
-            bar.SyncStates(
-                i => items[i].Changed,
+            ElementField now = items[bar.SelectedIndex];
+            slider.Title = SideName(now);
+            slider.Minimum = now.Minimum;
+            slider.Maximum = now.Maximum;
+            slider.Step = now.Step;
+            slider.Unit = now.Unit;
+            slider.Value = (double)now.Get();
+            slider.Following = now.Following;
+            slider.CanReset = now.Changed && now.Reset != null;
+            slider.ResetFollows = now.Follows;
+            bar.SyncStates(i => items[i].IsSet != null ? items[i].Changed : (double)items[i].Get() > 0,
                 i => SliderValueFormat.Format((double)items[i].Get(), items[i].Step, items[i].Unit, items[i].Following));
         }
 
-        bar.SelectedChanged += (_, idx) =>
+        bar.SelectedChanged += (_, index) =>
         {
-            _selectedSide[groupKey] = idx;
+            _selectedSide[key] = index;
             _syncing = true;
             SyncGroup();
             _syncing = false;
@@ -388,18 +351,29 @@ public sealed class ElementEditor : UserControl
         });
         slider.ResetClick += (_, _) => items[bar.SelectedIndex].Reset?.Invoke();
 
-        var all = new StackPanel { Spacing = 11 };
+        var all = new StackPanel { Spacing = RowLook.Spacing };
+        if (first.Group.StartsWith("单独", StringComparison.Ordinal))
+        {
+            TextBlock caption = RowLook.Text(size: 10.5);
+            caption.Text = first.Group;
+            all.Children.Add(caption);
+        }
         all.Children.Add(bar);
         all.Children.Add(slider);
-        _syncs.Add(() =>
-        {
-            SyncGroup();
-            all.Visibility = Shown(items.Any(Available));
-        });
         into.Children.Add(all);
+        syncs.Add(() =>
+        {
+            bool on = items.Any(Available);
+            all.Visibility = Shown(on);
+            if (!on) return;
+            bar.IsEnabled = slider.IsEnabled = first.Enabled?.Invoke() != false;
+            SyncGroup();
+        });
+
+        static string SideName(ElementField f) => f.SideTitle.Length > 0 ? f.SideTitle : f.Title;
     }
 
-    private Row MakeRow(ElementField f)
+    private (FrameworkElement View, Action Sync) MakeRow(ElementField f)
     {
         void Push(object value)
         {
@@ -412,8 +386,9 @@ public sealed class ElementEditor : UserControl
                 var view = new ColorSwatchButton { Title = f.Title, ResetFollows = f.Follows, Opaque = f.Opaque };
                 view.ColorPicked += (_, hex) => Push(hex);
                 view.ResetClick += (_, _) => f.Reset?.Invoke();
-                return new(f, view, () =>
+                return (view, () =>
                 {
+                    view.Title = f.Label;
                     view.Hex = (string)f.Get();
                     view.Following = f.Following;
                     view.CanReset = f.Changed && f.Effect.Length == 0;   // 效果整组恢复或移除
@@ -421,30 +396,24 @@ public sealed class ElementEditor : UserControl
             }
             case ElementFieldKind.Toggle:
             {
-                var view = new ToggleSwitch { MinWidth = 0, OnContent = "", OffContent = "" };
+                var view = new ToggleSwitch();
                 view.Toggled += (_, _) => Push(view.IsOn);
                 return WithTitle(f, view, () => view.IsOn = (bool)f.Get());
             }
-            case ElementFieldKind.Font or ElementFieldKind.Choice:
+            case ElementFieldKind.Choice when f.Segmented:
             {
-                var box = new ComboBox();
-                IReadOnlyList<(string Name, string Value)> choices = Array.Empty<(string, string)>();
-                box.SelectionChanged += (_, _) =>
-                {
-                    if (box.SelectedIndex >= 0) Push(choices[box.SelectedIndex].Value);
-                };
-                return WithTitle(f, box, () =>
+                var view = new Segments();
+                if (f.Title.Length == 0) view.HorizontalAlignment = HorizontalAlignment.Stretch;   // 没有标题，占满一行
+                string[] names = f.Choices.Select(c => c.Name).ToArray();
+                view.Picked += i => Push(f.Choices[i].Value);
+                return WithTitle(f, view, () =>
                 {
                     string now = (string)f.Get();
-                    IReadOnlyList<(string Name, string Value)> next = f.Kind == ElementFieldKind.Font ? _vm!.FontsFor(f) : f.ChoicesNow?.Invoke() ?? f.Choices;
-                    if (!next.SequenceEqual(choices))
-                    {
-                        choices = next;
-                        box.ItemsSource = next.Select(c => c.Name).ToList();
-                    }
-                    box.SelectedIndex = choices.ToList().FindIndex(c => c.Value.Equals(now, StringComparison.OrdinalIgnoreCase));
+                    view.Show(names, f.Choices.ToList().FindIndex(c => c.Value == now));
                 });
             }
+            case ElementFieldKind.Font or ElementFieldKind.Choice:
+                return MakeChoice(f, Push);
             case ElementFieldKind.Text:
             {
                 var box = new TextBox { MaxLength = f.Longest };
@@ -455,7 +424,8 @@ public sealed class ElementEditor : UserControl
                 {
                     if (e.Key != Windows.System.VirtualKey.Enter) return;
                     e.Handled = true;
-                    FocusManager.TryMoveFocus(FocusNavigationDirection.Next, new FindNextElementOptions { SearchRoot = XamlRoot.Content });
+                    Push(box.Text);
+                    box.SelectAll();
                 };
                 return WithTitle(f, box, () =>
                 {
@@ -463,13 +433,19 @@ public sealed class ElementEditor : UserControl
                     if (now != shown || box.FocusState == FocusState.Unfocused) box.Text = shown = now;   // 正在输入时不回填
                 });
             }
+            case ElementFieldKind.Buttons when f.Buttons.Count == 0:
+            {
+                TextBlock text = RowLook.Text();
+                return (text, () => text.Text = f.Label);
+            }
             case ElementFieldKind.Buttons:
             {
-                var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
                 foreach (ElementButton b in f.Buttons)
                 {
-                    var button = new Button { Content = b.Name, Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
-                    button.Click += (_, _) => b.Run();
+                    var button = new Button { Content = b.Name };
+                    if (b.Menu is { } menu) AddMenu(button, menu);
+                    else button.Click += (_, _) => b.Run();
                     panel.Children.Add(button);
                 }
                 return WithTitle(f, panel, () =>
@@ -481,38 +457,123 @@ public sealed class ElementEditor : UserControl
             {
                 var view = new GradientBar { Title = f.Title };
                 view.Changed += (_, stops) => Push(stops);
-                return new(f, view, () => view.Stops = (IReadOnlyList<ColorStop>)f.Get());
+                return (view, () => view.Stops = (IReadOnlyList<ColorStop>)f.Get());
             }
             case ElementFieldKind.Stroke or ElementFieldKind.StrokePresets:
-                return new(f, new StrokeEditor(presets: f.Kind == ElementFieldKind.StrokePresets) { Model = f.Stroke }, () => { });
+                return (new StrokeEditor(presets: f.Kind == ElementFieldKind.StrokePresets) { Model = f.Stroke }, () => { });
             default:
-            {
-                var view = new SliderRow { Title = f.Title, Minimum = f.Minimum, Maximum = f.Maximum, Step = f.Step, Unit = f.Unit, ResetFollows = f.Follows };
-                view.RegisterPropertyChangedCallback(SliderRow.ValueProperty, (_, _) => Push(view.Value));
-                view.ResetClick += (_, _) => f.Reset?.Invoke();
-                var note = new TextBlock { FontSize = 11.5, Opacity = 0.85, TextWrapping = TextWrapping.Wrap };
-                var all = new StackPanel();
-                all.Children.Add(view);
-                all.Children.Add(note);
-                return new(f, all, view, () =>
-                {
-                    note.Text = f.Note?.Invoke() ?? "";
-                    note.Visibility = Shown(note.Text.Length > 0);
-                    view.Title = f.Label;
-                    if (f.MaximumNow is { } most) view.Maximum = most();
-                    view.Value = (double)f.Get();
-                    view.Following = f.Following;
-                    view.CanReset = f.Changed && f.Effect.Length == 0;   // 效果整组恢复或移除
-                });
-            }
+                return MakeSlider(f, Push);
         }
     }
 
+    private static void AddMenu(Button button, IReadOnlyList<ElementButton> items)
+    {
+        var flyout = new MenuFlyout();
+        foreach (ElementButton i in items)
+        {
+            var item = new MenuFlyoutItem { Text = i.Name };
+            item.Click += (_, _) => i.Run();
+            flyout.Items.Add(item);
+        }
+        string name = (string)button.Content;
+        button.Flyout = flyout;
+        button.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { new TextBlock { Text = name }, new FontIcon { Glyph = "\uE70D", FontSize = 8 } } };
+        AutomationProperties.SetName(button, name);
+    }
+
+    private (FrameworkElement, Action) MakeChoice(ElementField f, Action<object> push)
+    {
+        bool font = f.Kind == ElementFieldKind.Font;
+        var box = new ComboBox { HorizontalAlignment = font ? HorizontalAlignment.Stretch : HorizontalAlignment.Left };
+        IReadOnlyList<(string Name, string Value)> choices = Array.Empty<(string, string)>();
+        box.SelectionChanged += (_, _) =>
+        {
+            if (box.SelectedIndex >= 0) push(choices[box.SelectedIndex].Value);
+        };
+        FrameworkElement input = box;
+        if (f.Buttons.Count > 0)
+        {
+            RowLook.Shrink(box);
+            AutomationProperties.SetName(box, f.Title);
+            var line = new Grid { ColumnSpacing = 6 };
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            line.Children.Add(box);
+            foreach (ElementButton b in f.Buttons)
+            {
+                Button button = CenterButton(b);
+                Grid.SetColumn(button, line.ColumnDefinitions.Count);
+                line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                line.Children.Add(button);
+            }
+            input = new ContentControl { Content = line, IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        }
+        return WithTitle(f, input, () =>
+        {
+            string now = (string)f.Get();
+            IReadOnlyList<(string Name, string Value)> next = font ? _vm!.FontsFor(f) : f.ChoicesNow?.Invoke() ?? f.Choices;
+            if (!next.SequenceEqual(choices))
+            {
+                choices = next;
+                box.ItemsSource = next.Select(c => c.Name).ToList();
+            }
+            box.SelectedIndex = choices.ToList().FindIndex(c => c.Value.Equals(now, StringComparison.OrdinalIgnoreCase));
+        });
+    }
+
+    /// <summary>居中的图标：一条中线，穿过一长一短两块。</summary>
+    private static Button CenterButton(ElementButton b)
+    {
+        bool upright = b.CenterAxis == 0;
+        Microsoft.UI.Xaml.Shapes.Rectangle Bar(double along, double across, double at)
+        {
+            var bar = new Microsoft.UI.Xaml.Shapes.Rectangle
+            {
+                Width = upright ? along : across, Height = upright ? across : along, RadiusX = 1, RadiusY = 1,
+                Margin = upright ? new Thickness(0, at, 0, -at) : new Thickness(at, 0, -at, 0),
+            };
+            void Apply() => bar.Fill = ThemeBrushes.Get("TextFillColorSecondaryBrush", ThemeBrushes.ThemeOf(bar));
+            Apply();
+            bar.ActualThemeChanged += (_, _) => Apply();
+            return bar;
+        }
+        var button = new Button { Content = new Grid { Width = 14, Height = 14, Children = { Bar(1, 14, 0), Bar(12, 3, -3), Bar(7, 3, 3) } } };
+        RowLook.Shrink(button);
+        button.Width = 26;
+        button.Padding = new Thickness(0);
+        StudioCard.Tell(button, b.Name);
+        button.Click += (_, _) => b.Run();
+        return button;
+    }
+
+    private static (FrameworkElement, Action) MakeSlider(ElementField f, Action<object> push)
+    {
+        var view = new SliderRow { Title = f.Title, Minimum = f.Minimum, Maximum = f.Maximum, Step = f.Step, Unit = f.Unit, ResetFollows = f.Follows };
+        view.RegisterPropertyChangedCallback(SliderRow.ValueProperty, (_, _) => push(view.Value));
+        view.ResetClick += (_, _) => f.Reset?.Invoke();
+        TextBlock note = RowLook.Text(size: 10.5);
+        note.Visibility = Visibility.Collapsed;
+        var all = new ContentControl
+        {
+            IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Content = f.Note == null ? view : new StackPanel { Spacing = 2, Children = { view, note } },
+        };
+        return (all, () =>
+        {
+            note.Text = f.Note?.Invoke() ?? "";
+            note.Visibility = Shown(note.Text.Length > 0);
+            view.Title = f.Label;
+            if (f.MaximumNow is { } most) view.Maximum = most();
+            view.Value = (double)f.Get();
+            view.Following = f.Following;
+            view.CanReset = f.Changed && f.Effect.Length == 0;   // 效果整组恢复或移除
+        });
+    }
+
     /// <summary>标题、说明和一个控件。</summary>
-    private static Row WithTitle(ElementField f, FrameworkElement input, Action sync)
+    private static (FrameworkElement, Action) WithTitle(ElementField f, FrameworkElement input, Action sync)
     {
         var row = new SettingRow { Control = input };
-        return new(f, row, () =>
+        return (row, () =>
         {
             row.Title = f.Label;
             row.Description = f.Note?.Invoke() ?? "";

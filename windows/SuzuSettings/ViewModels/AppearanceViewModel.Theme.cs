@@ -151,7 +151,7 @@ public sealed partial class AppearanceViewModel
     private AppearanceSettings? _applied;
     private string _appliedScene = "";
 
-    /// <summary>画廊视图模型，供绘境资源库列出并直接套用已安装的外观包。</summary>
+    /// <summary>画廊视图模型，供绘境主题库列出并直接套用已安装的外观包。</summary>
     public GalleryViewModel? Gallery { get; set; }
 
     /// <summary>外观页右上角“保存到方寸画廊”由组合根注入到画廊视图模型。</summary>

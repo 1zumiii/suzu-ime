@@ -30,7 +30,7 @@ public sealed partial class SceneDocument
 
     private JsonObject? Glass(string slot) => Slot(slot)?["glass"] as JsonObject;
 
-    /// <summary>thickness、bend、shine、soft、tint。</summary>
+    /// <summary>thickness、bend、dispersion、shine、soft、tint。</summary>
     public double GlassNumber(string slot, string key) => Real(Glass(slot)?[key], -1) ?? 0;
     public void SetGlassNumber(string slot, string key, double value) => Apply("slot.glass", ("slot", slot), ("key", key), ("value", value));
     public string GlassColor(string slot) => Glass(slot)?["color"]?.GetValue<string>() ?? "#FFFFFF";

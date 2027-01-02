@@ -16,7 +16,7 @@ public sealed partial class AppearanceViewModel
     /// <summary>改过、还没写进文件的场景：编号到内容。随外观一起保存。</summary>
     private readonly Dictionary<string, string> _unsavedScenes = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>这次打开后新建、另存出来的。撤销到那之前时一并删掉，不在资源库里留下没用过的场景。</summary>
+    /// <summary>这次打开后新建、另存出来的。撤销到那之前时一并删掉，不在主题库里留下没用过的场景。</summary>
     private readonly HashSet<string> _createdScenes = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _droppedScenes = new(StringComparer.OrdinalIgnoreCase);
 
@@ -132,7 +132,7 @@ public sealed partial class AppearanceViewModel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // 删不掉只是资源库里多一项，用户可以再删
+            // 删不掉只是主题库里多一项，用户可以再删
         }
     }
 

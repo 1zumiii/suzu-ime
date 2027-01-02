@@ -89,7 +89,25 @@ public sealed partial class AppearanceViewModel
             Always("窗光大小", 20, 300, 5, "%", () => WindowSize, v => WindowSize = v),
             Always("柔和度", 0, 100, 1, "%", () => EnvironmentSoft, v => EnvironmentSoft = v),
         }.Select(f => When(f, () => ReflectsEnvironment))).ToArray()))
-        .Concat(PixelFields());
+        .Concat(PixelFields())
+        .Concat(EffectGroup("hdr", new ElementField
+        {
+            Title = "高光强度", Maximum = 100, Step = 5, Unit = "%", Note = () => "Windows 暂按普通亮度显示，在 Mac 的 HDR 屏幕上高光更亮。",
+            Get = () => SceneHdrStrength, Set = v => SceneHdrStrength = (double)v,
+        }));
+
+    /// <summary>高动态范围：在线性浮点里合成，屏幕有余量时高光可以比白色更亮。</summary>
+    public bool SceneHdr
+    {
+        get => _scene?.SceneProp("hdr") != null;
+        set => SetSurroundings(value == SceneHdr, s => s.SetSceneProp(new[] { "hdr" }, value ? new System.Text.Json.Nodes.JsonObject { ["strength"] = 0.5 } : null));
+    }
+
+    public double SceneHdrStrength
+    {
+        get => Math.Round((SceneDocument.NumberOf(_scene?.SceneProp("hdr", "strength")) ?? 0.5) * 100);
+        set => SetSurroundings(!SceneHdr || double.IsNaN(value) || value == SceneHdrStrength, s => s.SetSceneProp(new[] { "hdr", "strength" }, Math.Round(value) / 100));
+    }
 
     // ---------------------------------------------------------------- 玻璃覆层
 
@@ -116,6 +134,13 @@ public sealed partial class AppearanceViewModel
     {
         get => Glass("bend", 100);
         set => SetGlass(GlassBend, value, "bend", 100);
+    }
+
+    /// <summary>折弯的边上红蓝分开多少，不折弯时看不出来。</summary>
+    public double GlassDispersion
+    {
+        get => Glass("dispersion", 100);
+        set => SetGlass(GlassDispersion, value, "dispersion", 100);
     }
 
     public double GlassShine
@@ -162,6 +187,7 @@ public sealed partial class AppearanceViewModel
     private IEnumerable<ElementField> GlassFields() => EffectGroup("glass",
         Always("厚度", 1, 40, 0.5, "px", () => GlassThickness, v => GlassThickness = v),
         Always("折射强度", 0, 100, 1, "%", () => GlassBend, v => GlassBend = v),
+        When(Always("色散强度", 0, 100, 1, "%", () => GlassDispersion, v => GlassDispersion = v), () => GlassBend > 0),
         Always("反射强度", 0, 400, 5, "%", () => GlassShine, v => GlassShine = v),
         Always("柔和度", 0, 100, 1, "%", () => GlassSoft, v => GlassSoft = v),
         Always("染色强度", 0, 100, 1, "%", () => GlassTint, v => GlassTint = v),

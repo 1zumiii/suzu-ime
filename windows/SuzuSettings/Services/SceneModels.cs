@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
@@ -51,6 +53,47 @@ public static partial class SceneModels
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+        }
+    }
+
+    /// <summary>模型文件自带的透光属性；没写的是引擎的默认值。</summary>
+    public readonly record struct Glass(bool Transmits, double Amount, double Ior, double Dispersion, double Density, string Tint)
+    {
+        public static readonly Glass None = new(false, 1, 1.5, 0, 0.6, "#FFFFFF");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeGlass
+    {
+        public int Transmits;
+        public float Amount, Ior, Dispersion, Density;
+        public byte R, G, B, Unused;
+    }
+
+    [DllImport("SuzuControl.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int suzu_win_control_model_glass(byte[] data, int size, out NativeGlass result);
+
+    public static Glass ReadGlass(byte[] bytes)
+    {
+        if (suzu_win_control_model_glass(bytes, bytes.Length, out NativeGlass g) != 0) return Glass.None;
+        return new(g.Transmits != 0, Tidy(g.Amount), Tidy(g.Ior), Tidy(g.Dispersion), Tidy(g.Density), $"#{g.R:X2}{g.G:X2}{g.B:X2}");
+
+        static double Tidy(float v) => Math.Round(v, 4);
+    }
+
+    private static readonly ConcurrentDictionary<(string Path, long Size, DateTime Time), Glass> KnownGlass = new();
+
+    /// <summary>场景里用的一个模型。界面刷新时会反复问，读过的记着，文件变了再读。</summary>
+    public static Glass GlassOf(string? userDir, string file)
+    {
+        try
+        {
+            if (SceneThemes.FindAsset(userDir, file) is not { } path || new FileInfo(path) is not { Length: <= MaxBytes } info) return Glass.None;
+            return KnownGlass.GetOrAdd((path, info.Length, info.LastWriteTimeUtc), k => ReadGlass(File.ReadAllBytes(k.Path)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Glass.None;
         }
     }
 

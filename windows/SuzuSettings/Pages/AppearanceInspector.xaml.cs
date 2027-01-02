@@ -13,7 +13,6 @@ public sealed partial class AppearanceInspector : UserControl
     public AppearanceInspector()
     {
         InitializeComponent();
-        ResetHost.Child = Element.ResetButton;
     }
 
     public AppearanceViewModel? ViewModel { get; private set; }
@@ -23,9 +22,6 @@ public sealed partial class AppearanceInspector : UserControl
         Array.IndexOf(names.Split(' '), selected.ToString()) >= 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public static Visibility ShowIf(CanvasElement selected, bool on, string names) => on ? Show(selected, names) : Visibility.Collapsed;
-
-    /// <summary>候选框有独立控件排在前面，隔开一点。</summary>
-    public static Thickness EditorMargin(CanvasElement selected) => new(0, selected == CanvasElement.Overall ? 11 : 0, 0, 0);
 
     /// <summary>页面导航进来时接上视图模型，离开时停掉 x:Bind 的监听（见 AppearancePage.OnNavigatedFrom）。</summary>
     public void Attach(AppearanceViewModel? viewModel)

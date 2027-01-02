@@ -31,6 +31,7 @@ public enum CanvasElement
     Background,
     Widget,
     Frame,
+    Nothing,   // 没有选中
 }
 
 /// <summary>选中或点到的是哪一个。Part 只在 Element 为 ScenePart 时有意义。</summary>

@@ -195,17 +195,17 @@ public sealed partial class AppearanceViewModel
             Get = () => StrokeWidth, Set = v => { if ((double)v != StrokeWidth) SetGroup("outline", ("width", v)); },
             IsSet = () => own.Any(p => IsSet(p.Key)), Reset = () => ClearEffect("outline", off: false),
         };
-        yield return FirstColor("描边颜色", Ramp, () => GroupColor("outline")[..7], v => SetGroupColor("outline", v, c => SetStroke("color", c)),
+        yield return FirstColor("颜色", Ramp, () => GroupColor("outline")[..7], v => SetGroupColor("outline", v, c => SetStroke("color", c)),
             () => StrokeRamp, v => SetStroke("ramp", ColorRamp.Write(v)));
-        yield return Always("描边不透明度", 0, 100, 1, "%", () => Opacity(GroupColor("outline")), v => SetStroke("color", WithOpacity(GroupColor("outline"), v)));
-        yield return Fine(Pick("描边位置", () => T(GroupKey("outline", "position")), v => SetStroke("position", v), ("外部", "outside"), ("居中", "center"), ("内部", "inside")));
-        yield return Fine(Pick("描边填充", () => Ramp() ? "ramp" : "solid", v =>
+        yield return Always("不透明度", 0, 100, 1, "%", () => Opacity(GroupColor("outline")), v => SetStroke("color", WithOpacity(GroupColor("outline"), v)));
+        yield return Fine(Segments(Pick("描边位置", () => T(GroupKey("outline", "position")), v => SetStroke("position", v), ("外部", "outside"), ("居中", "center"), ("内部", "inside"))));
+        yield return Fine(Segments(Pick("填充", () => Ramp() ? "ramp" : "solid", v =>
         {
             string from = GroupColor("outline")[..7];
             SetStroke("ramp", v == "ramp" ? ColorRamp.Write(new ColorStop[] { new(0, from), new(1, Contrast(from)) }) : "");
-        }, ("纯色", "solid"), ("渐变", "ramp")));
-        yield return Fine(RampField("描边色标", Ramp, () => StrokeRamp, v => SetStroke("ramp", ColorRamp.Write(v))));
-        yield return Fine(When(GroupSlider("outline", "angle", "描边渐变角度"), Ramp));
+        }, ("纯色", "solid"), ("渐变", "ramp"))));
+        yield return Fine(RampField("色标颜色", Ramp, () => StrokeRamp, v => SetStroke("ramp", ColorRamp.Write(v))));
+        yield return Fine(When(GroupSlider("outline", "angle", "渐变角度"), Ramp));
     }
 
     /// <summary>描边的颜色一直能改：纯色时就是它，渐变时改的是第一个色标。</summary>
@@ -233,8 +233,8 @@ public sealed partial class AppearanceViewModel
             yield break;
         }
         yield return Always("不透明度", 0, 100, 1, "%", () => Opacity(GroupColor(group)), v => SetGroup(group, ("color", WithOpacity(GroupColor(group), v))));
-        yield return GroupSlider(group, "x", "X 轴偏移");
-        yield return GroupSlider(group, "y", "Y 轴偏移");
+        yield return Shift("X", GroupSlider(group, "x", "X 轴偏移"));
+        yield return Shift("Y", GroupSlider(group, "y", "Y 轴偏移"));
         yield return GroupSlider(group, "blur", "模糊");
     }
 }

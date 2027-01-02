@@ -1,0 +1,174 @@
+<UserControl
+    x:Class="SuzuSettings.Pages.AppearanceOutliner"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="using:SuzuSettings.Views"
+    xmlns:local="using:SuzuSettings.Pages">
+    <!-- 绘境左侧的场景大纲：环境与后期、场景部件（可拖动改前后）、候选框元素三段。 -->
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#304F80CF" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#3C4F80CF" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#3C4F80CF" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="#4F80CF" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPointerOverBrush" Color="#4F80CF" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPressedBrush" Color="#4F80CF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#309B7BF7" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#3C9B7BF7" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#3C9B7BF7" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="#9B7BF7" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPointerOverBrush" Color="#9B7BF7" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorPressedBrush" Color="#9B7BF7" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast" />
+            </ResourceDictionary.ThemeDictionaries>
+            <!-- 段标题和分界线是停用的行，只是不让选，不能变淡 -->
+            <x:Double x:Key="ListViewItemDisabledThemeOpacity">1</x:Double>
+
+            <DataTemplate x:Key="SectionRow" x:DataType="ui:OutlineRow">
+                <Grid Padding="4,8,4,2">
+                    <TextBlock Text="{x:Bind Name}" FontSize="10.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <TextBlock Text="{x:Bind Trailing}" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Bottom" Opacity="0.7"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                </Grid>
+            </DataTemplate>
+            <DataTemplate x:Key="DividerRow" x:DataType="ui:OutlineRow">
+                <Grid ColumnSpacing="6" Padding="4,3" Background="Transparent" ToolTipService.ToolTip="这条线上面的显示在候选框前面，下面的显示在候选框后面。">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Height="1" Background="{ThemeResource StudioAccentLineBrush}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="10" FontWeight="Medium" Foreground="{ThemeResource StudioAccentBrush}" />
+                    <Border Grid.Column="2" Height="1" Background="{ThemeResource StudioAccentLineBrush}" VerticalAlignment="Center" />
+                </Grid>
+            </DataTemplate>
+            <DataTemplate x:Key="HintRow" x:DataType="ui:OutlineRow">
+                <TextBlock Text="{x:Bind Name}" FontSize="11.5" TextWrapping="Wrap" Margin="4,4" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </DataTemplate>
+            <DataTemplate x:Key="LayerRow" x:DataType="ui:OutlineRow">
+                <Grid Height="26" Background="Transparent" PointerEntered="Row_PointerEntered" PointerExited="Row_PointerExited"
+                      GotFocus="Row_GotFocus" LostFocus="Row_LostFocus" Tag="{x:Bind}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button Style="{StaticResource StudioPlainButtonStyle}" Width="20" Height="22" Padding="0" Margin="2,0,0,0"
+                            Visibility="{x:Bind ui:UiConverters.ToVisibility(HasKids)}" IsTabStop="False" Click="Expand_Click" Tag="{x:Bind}"
+                            AutomationProperties.Name="{x:Bind local:AppearanceOutliner.ExpandName(Expanded), Mode=OneWay}">
+                        <FontIcon Glyph="{x:Bind local:AppearanceOutliner.Chevron(Expanded), Mode=OneWay}" FontSize="8" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    </Button>
+                    <FontIcon Grid.Column="1" Width="16" Margin="{x:Bind local:AppearanceOutliner.IconMargin(Indent, HasKids)}" Glyph="{x:Bind Glyph}" FontSize="12"
+                              Foreground="{x:Bind IconBrush, Mode=OneWay}" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind Name}" FontSize="12" Margin="6,0,4,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               FontWeight="{x:Bind local:AppearanceOutliner.Weight(IsGroup, Selected), Mode=OneWay}"
+                               Opacity="{x:Bind local:AppearanceOutliner.Dim(Shown), Mode=OneWay}" />
+                    <Border Grid.Column="3" CornerRadius="4" Padding="5,1" Margin="0,0,2,0" VerticalAlignment="Center" Background="{ThemeResource StudioBadgeBrush}"
+                            Visibility="{x:Bind local:AppearanceOutliner.HasText(Badge), Mode=OneWay}">
+                        <TextBlock Text="{x:Bind Badge, Mode=OneWay}" FontSize="10" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    </Border>
+                    <Button Grid.Column="4" Style="{StaticResource StudioPlainButtonStyle}" Width="22" Height="22" Padding="0" Margin="0,0,4,0"
+                            Click="Eye_Click" Tag="{x:Bind}" Visibility="{x:Bind ui:UiConverters.ToVisibility(CanHide)}"
+                            Opacity="{x:Bind local:AppearanceOutliner.EyeOpacity(Shown, Selected, Hovered), Mode=OneWay}"
+                            AutomationProperties.Name="{x:Bind EyeName, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind EyeName, Mode=OneWay}">
+                        <FontIcon Glyph="{x:Bind local:AppearanceOutliner.Eye(Shown), Mode=OneWay}" FontSize="12" />
+                    </Button>
+                </Grid>
+            </DataTemplate>
+            <local:OutlineTemplates x:Key="Rows" Section="{StaticResource SectionRow}" Divider="{StaticResource DividerRow}"
+                                    Hint="{StaticResource HintRow}" Layer="{StaticResource LayerRow}" />
+            <Style x:Key="RowStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <Grid Background="{ThemeResource StudioPanelBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="36" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="28" />
+        </Grid.RowDefinitions>
+        <Border Padding="16,0,12,0" BorderBrush="{ThemeResource StudioDividerBrush}" BorderThickness="0,0,0,1">
+            <Grid>
+                <TextBlock Text="场景大纲" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button x:Name="AddButton" Style="{StaticResource StudioBarButtonStyle}" Height="22" Padding="8,0" CornerRadius="5" HorizontalAlignment="Right"
+                        Background="{ThemeResource StudioAccentSoftBrush}" BorderBrush="{ThemeResource StudioAccentLineBrush}" Foreground="{ThemeResource StudioAccentBrush}"
+                        AutomationProperties.Name="添加" ToolTipService.ToolTip="添加部件或装饰">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE710;" FontSize="10" />
+                        <TextBlock Text="添加" FontSize="11.5" FontWeight="Medium" />
+                    </StackPanel>
+                    <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                            <MenuFlyoutItem Text="光源与光效" IsEnabled="False" FontSize="12" />
+                            <MenuFlyoutItem Text="灯光" Tag="Light" Click="AddPart_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xEA80;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem Text="光环" Tag="Ring" Click="AddPart_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xEA3A;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutItem Text="光晕" Tag="Halo" Click="AddPart_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xEA3B;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                            <MenuFlyoutSubItem Text="粒子">
+                                <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xF4A5;" /></MenuFlyoutSubItem.Icon>
+                                <MenuFlyoutItem Text="火花" Tag="sparks" Click="AddParticles_Click" />
+                                <MenuFlyoutItem Text="星屑" Tag="stardust" Click="AddParticles_Click" />
+                                <MenuFlyoutItem Text="气泡" Tag="bubbles" Click="AddParticles_Click" />
+                                <MenuFlyoutItem Text="飘雪" Tag="snow" Click="AddParticles_Click" />
+                                <MenuFlyoutItem Text="花瓣" Tag="petals" Click="AddParticles_Click" />
+                            </MenuFlyoutSubItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="3D 模型与贴图" IsEnabled="False" FontSize="12" />
+                            <MenuFlyoutSubItem Text="3D 模型">
+                                <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE7B8;" /></MenuFlyoutSubItem.Icon>
+                                <MenuFlyoutItem Text="金色晶体" Tag="crystal.glb" Click="AddModel_Click" />
+                                <MenuFlyoutItem Text="紫色宝石" Tag="faceted_gem.glb" Click="AddModel_Click" />
+                                <MenuFlyoutSeparator />
+                                <MenuFlyoutItem Text="导入 .glb…" Click="ImportModel_Click" />
+                            </MenuFlyoutSubItem>
+                            <MenuFlyoutSubItem Text="贴图">
+                                <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE91B;" /></MenuFlyoutSubItem.Icon>
+                                <MenuFlyoutItem Text="像素星星" Tag="Sprite" Click="AddPart_Click" />
+                                <MenuFlyoutItem Text="导入图片…" Click="ImportSprite_Click" />
+                            </MenuFlyoutSubItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="装饰图片" IsEnabled="False" FontSize="12" />
+                            <MenuFlyoutItem Text="背景图片…" Tag="Background" Click="Add_Click" />
+                            <MenuFlyoutItem Text="挂件…" Tag="Widget" Click="Add_Click" />
+                            <MenuFlyoutItem Text="边框贴图…" Tag="Frame" Click="Add_Click" />
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+            </Grid>
+        </Border>
+        <TextBox x:Name="Search" Grid.Row="1" Margin="12,8" MinHeight="26" Padding="8,3,6,3" FontSize="11.5" CornerRadius="5"
+                 PlaceholderText="搜索图层…" AutomationProperties.Name="搜索图层" TextChanged="Search_TextChanged" />
+        <ListView x:Name="List" Grid.Row="2" Padding="12,0,12,8" SelectionMode="Extended" IsItemClickEnabled="True" AutomationProperties.Name="场景大纲"
+                  ItemContainerStyle="{StaticResource RowStyle}" ItemTemplateSelector="{StaticResource Rows}"
+                  SelectionChanged="List_SelectionChanged" ItemClick="List_ItemClick" KeyDown="List_KeyDown"
+                  ContextRequested="List_ContextRequested" ContainerContentChanging="List_ContainerChanging"
+                  DragItemsStarting="List_DragStarting" DragItemsCompleted="List_DragCompleted">
+            <ListView.ItemContainerTransitions>
+                <TransitionCollection />
+            </ListView.ItemContainerTransitions>
+        </ListView>
+        <Border Grid.Row="3" Padding="16,0" BorderBrush="{ThemeResource StudioDividerBrush}" BorderThickness="0,1,0,0">
+            <Grid ColumnSpacing="4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="FootNote" FontSize="10.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                <TextBlock x:Name="FootCount" Grid.Column="1" FontSize="10.5" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

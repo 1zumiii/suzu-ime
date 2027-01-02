@@ -61,6 +61,7 @@
     <Compile Include="..\SuzuSettings\Services\InputPrefs.cs" Link="Linked\Services\InputPrefs.cs" />
     <Compile Include="..\SuzuSettings\Services\VoiceModels.cs" Link="Linked\Services\VoiceModels.cs" />
     <Compile Include="..\SuzuSettings\Services\SettingsThemeState.cs" Link="Linked\Services\SettingsThemeState.cs" />
+    <Compile Include="..\SuzuSettings\Services\StudioLayout.cs" Link="Linked\Services\StudioLayout.cs" />
     <Compile Include="..\SuzuSettings\Services\ThemeVerification.cs" Link="Linked\Services\ThemeVerification.cs" />
     <Compile Include="..\SuzuSettings\Services\GalleryThemeMeta.cs" Link="Linked\Services\GalleryThemeMeta.cs" />
     <Compile Include="..\SuzuSettings\Services\ThemeLibrary.cs" Link="Linked\Services\ThemeLibrary.cs" />

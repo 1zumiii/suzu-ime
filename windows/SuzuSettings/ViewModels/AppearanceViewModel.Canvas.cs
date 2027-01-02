@@ -59,7 +59,18 @@ public sealed partial class AppearanceViewModel
         NotifyScenePart();
     }
 
-    /// <summary>选中的是 <see cref="Structure"/> 的第几行。</summary>
+    /// <summary>画布左下角的一行：场景里有几个部件，选中了什么。</summary>
+    public (string Mode, string Detail) StageStatus
+    {
+        get
+        {
+            int parts = SceneRows.Count(i => !i.IsDivider);
+            string chosen = SelectedParts.Count > 1 ? $"已选中 {SelectedParts.Count} 个图层" : SelectedLayer is { } layer ? "已选中：" + layer.Name : "未选中";
+            return (SceneActive ? "场景模式" : "普通模式", (parts > 0 ? $" · {parts} 个部件" : "") + " · " + chosen);
+        }
+    }
+
+    /// <summary>选中的是 <see cref="Structure"/> 的第几行，没有选中时为 -1。</summary>
     public int SelectedElementIndex
     {
         get
@@ -69,7 +80,7 @@ public sealed partial class AppearanceViewModel
             {
                 if (Structure[i].Target == now) return i;
             }
-            return 0;
+            return SelectedElement == CanvasElement.Nothing ? -1 : 0;
         }
         set
         {

@@ -31,6 +31,9 @@ public sealed partial class MainWindow : Window
     private readonly SetupGuideState _guideState = new();
     private readonly SettingsThemeState _themeState = new();
 
+    /// <summary>从绘境返回时去哪一页：进绘境之前的那页，一打开就是绘境时去画廊（同 Mac）。</summary>
+    private string _lastPage = "gallery";
+
     public MainWindow(ShellViewModel viewModel)
     {
         ViewModel = viewModel;
@@ -49,6 +52,8 @@ public sealed partial class MainWindow : Window
         ConfigureWindowSize();
         InitTheme();
         StartStartupAnimation();
+        // 启动就进绘境时不先露一下导航栏
+        if (string.IsNullOrEmpty(Program.StartPage)) NavView.Visibility = Visibility.Collapsed;
         Closed += (_, _) =>
         {
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -56,7 +61,8 @@ public sealed partial class MainWindow : Window
             _toastTimer?.Stop();
             // 关窗口不会触发 OnNavigatedFrom。换成空白页，让当前页停掉定时器和后台出图，
             // 否则晚到的回调会去改已销毁的控件，进程随之崩溃。
-            ContentFrame.Navigate(typeof(Page), null, new SuppressNavigationTransitionInfo());
+            Leave(ContentFrame);
+            Leave(StudioFrame);
         };
         Activated += OnFirstActivated;
         Activated += (_, e) =>
@@ -66,7 +72,8 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    private void OnShellPointerPressed(object sender, PointerRoutedEventArgs e) => EditorFocus.LeaveOnBlank(e, Content, PageScroller);
+    private void OnShellPointerPressed(object sender, PointerRoutedEventArgs e) =>
+        EditorFocus.LeaveOnBlank(e, Content, StudioFrame.Content is AppearancePage studio ? studio.Rest : PageScroller);
 
     public ShellViewModel ViewModel { get; }
 
@@ -89,16 +96,22 @@ public sealed partial class MainWindow : Window
             }
             uint dpi = GetDpiForWindow(WindowHandle);
             double scale = dpi >= 48 ? dpi / 96.0 : 1.0;
+            if (appWindow.Presenter is OverlappedPresenter presenter)
+            {
+                presenter.PreferredMinimumWidth = (int)Math.Round(720 * scale);
+                presenter.PreferredMinimumHeight = (int)Math.Round(520 * scale);
+            }
 
             int width = (int)Math.Round(1320 * scale);
-            int height = (int)Math.Round(946 * scale);
+            int height = (int)Math.Round(850 * scale);   // 与 Mac 的 1180 × 760 同比例
 
             DisplayArea? displayArea = DisplayArea.GetFromWindowId(windowId, DisplayAreaFallback.Primary);
             if (displayArea != null)
             {
                 RectInt32 wa = displayArea.WorkArea;
-                width = Math.Min(width, (int)(wa.Width * 0.9));
-                height = Math.Min(height, (int)(wa.Height * 0.9));
+                double fit = Math.Min(1, Math.Min(wa.Width * 0.9 / width, wa.Height * 0.9 / height));   // 放不下时按比例缩
+                width = (int)(width * fit);
+                height = (int)(height * fit);
                 appWindow.Resize(new SizeInt32(width, height));
                 int x = wa.X + (wa.Width - width) / 2;
                 int y = wa.Y + (wa.Height - height) / 2;
@@ -141,6 +154,7 @@ public sealed partial class MainWindow : Window
         {
             ErrorLog.Write(nameof(MainWindow), ex);
             ViewModel.Show(FeedbackSeverity.Error, "操作未能完成", ErrorLog.FirstLine(ex.Message));
+            if (StudioHost.Visibility == Visibility.Collapsed) NavView.Visibility = Visibility.Visible;
             DismissStartupOverlay();
         }
     }
@@ -389,15 +403,15 @@ public sealed partial class MainWindow : Window
 
     private Task<XamlRoot> LoadedXamlRootAsync()
     {
-        if (NavView.XamlRoot is { } ready) return Task.FromResult(ready);
-        if (NavView.IsLoaded && Content?.XamlRoot is { } content) return Task.FromResult(content);
+        // 用窗口的根，不用导航栏：绘境里导航栏是收起的
+        if (ThemeRoot.XamlRoot is { } ready) return Task.FromResult(ready);
         var tcs = new TaskCompletionSource<XamlRoot>();
         void OnLoaded(object sender, RoutedEventArgs e)
         {
-            NavView.Loaded -= OnLoaded;
-            tcs.TrySetResult(NavView.XamlRoot);
+            ThemeRoot.Loaded -= OnLoaded;
+            tcs.TrySetResult(ThemeRoot.XamlRoot);
         }
-        NavView.Loaded += OnLoaded;
+        ThemeRoot.Loaded += OnLoaded;
         return tcs.Task;
     }
 
@@ -407,6 +421,7 @@ public sealed partial class MainWindow : Window
         // 切页后整窗点不动时，最后几行能看出切到哪页、当时有没有对话框开着
         Models.DiagnosticsLog.Write("nav", $"{item.Tag}｜{Services.PopupGuard.Describe(this)}");
         Services.ClickWatch.Page = item.Tag?.ToString() ?? "";
+        if (item != NavAppearance) _lastPage = item.Tag?.ToString() ?? _lastPage;
         _ = ViewModel.SelectSectionAsync(item.Tag?.ToString());
     }
 
@@ -516,25 +531,37 @@ public sealed partial class MainWindow : Window
         // 只淡入，在不同类型之间从下往上滑入，指定 EntranceNavigationTransitionInfo 也一样。
         // 所以关掉 Frame 的动画，每次切页都对新页面播同一个进场动画。
         if (pageType == null) return;
-        bool selfScroll = pageType == typeof(AppearancePage);
-        PageScroller.VerticalScrollMode = selfScroll ? ScrollMode.Disabled : ScrollMode.Enabled;
-        PageScroller.VerticalScrollBarVisibility = selfScroll ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
-        ContentGrid.MaxWidth = selfScroll ? 1680 : 1000;   // 绘境左边是画布、右边是属性栏，用足宽度
-        ContentGrid.Padding = selfScroll ? new Thickness(24, 12, 24, 14) : new Thickness(36, 20, 36, 40);
-        ContentGrid.RowSpacing = selfScroll ? 8 : 12;
-        PageTitleBlock.FontSize = selfScroll ? 22 : 26;
-        PageHeaderGrid.Margin = selfScroll ? new Thickness(0, 0, 0, 0) : new Thickness(0, 0, 0, 4);
-        if (!selfScroll) PageScroller.ChangeView(null, 0, null, disableAnimation: true);
-        if (ContentFrame.Navigate(pageType, page, new SuppressNavigationTransitionInfo()) &&
-            ContentFrame.Content is UIElement content)
+        bool studio = pageType == typeof(AppearancePage);
+        (Frame to, Frame from) = studio ? (StudioFrame, ContentFrame) : (ContentFrame, StudioFrame);
+        Leave(from);
+        ShowStudio(studio);
+        if (!studio) PageScroller.ChangeView(null, 0, null, disableAnimation: true);
+        if (to.Navigate(pageType, page, new SuppressNavigationTransitionInfo()) && to.Content is UIElement content)
         {
+            if (content is AppearancePage opened) opened.ExitRequested += () => SelectPage(_lastPage);
             DismissStartupOverlay();
-            PlayEntrance(content);
+            PlayEntrance(content, studio ? 0 : 140);
         }
     }
 
-    /// <summary>进场动画：从下方 140 px 滑入并淡入，曲线与系统的页面进场动画相近。</summary>
-    private static void PlayEntrance(UIElement element)
+    /// <summary>换成空白页，让原来那页走 OnNavigatedFrom，停掉监听、定时器和出图。</summary>
+    private static void Leave(Frame frame)
+    {
+        if (frame.Content is not null && frame.Content.GetType() != typeof(Page)) frame.Navigate(typeof(Page), null, new SuppressNavigationTransitionInfo());
+    }
+
+    /// <summary>
+    /// 绘境占满窗口，导航栏、页头和标题文字都收起。标题栏本身留在原处：拖窗口的范围由它定，
+    /// 绘境顶栏的按钮另外登记成可点的区域（见 <see cref="StudioTopBar"/>）。
+    /// </summary>
+    private void ShowStudio(bool on)
+    {
+        StudioHost.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        NavView.Visibility = TitleText.Visibility = TitleBadge.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>进场动画：从下方 rise 像素处滑入并淡入，曲线与系统的页面进场动画相近。</summary>
+    private static void PlayEntrance(UIElement element, float rise)
     {
         ElementCompositionPreview.SetIsTranslationEnabled(element, true);
         Visual visual = ElementCompositionPreview.GetElementVisual(element);
@@ -543,7 +570,7 @@ public sealed partial class MainWindow : Window
             compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1.0f));
 
         Vector3KeyFrameAnimation slide = compositor.CreateVector3KeyFrameAnimation();
-        slide.InsertKeyFrame(0f, new Vector3(0, 140, 0));
+        slide.InsertKeyFrame(0f, new Vector3(0, rise, 0));
         slide.InsertKeyFrame(1f, Vector3.Zero, decelerate);
         slide.Duration = TimeSpan.FromMilliseconds(300);
 

@@ -21,8 +21,8 @@ namespace SuzuSettings.Views;
 
 /// <summary>
 /// 绘境画布：中间是与候选窗同一套引擎画出的候选框，点哪个元素就选中哪个，挂件可以直接拖。
-/// 同一处再点一次选中下面一层；点空白处选中“候选窗”。场景里的灯光、模型、光环和光晕也能点选和拖动，
-/// 灯光没有形状，选中场景或它的部件时在画布上显示标记。
+/// 同一处再点一次选中下面一层；点空白处取消选中。场景里的灯光、模型、光环和光晕也能点选和拖动，
+/// 灯光没有形状，选中场景或它的部件时在画布上显示标记，也可以设成一直显示。
 /// 滚轮缩放；拖动空白处（或按住中键）平移，触控板双指滑动平移、捏合缩放。
 /// </summary>
 public sealed class PreviewCanvas : UserControl
@@ -64,7 +64,7 @@ public sealed class PreviewCanvas : UserControl
         VerticalAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed,
     };
-    private readonly Border _surface = new() { CornerRadius = new CornerRadius(10) };
+    private readonly Border _surface = new();
 
     private bool _loadingPulseActive;
 
@@ -187,6 +187,9 @@ public sealed class PreviewCanvas : UserControl
             ApplyBackdrop();
         }
     }
+
+    /// <summary>画布现在是深底。</summary>
+    public bool OnDark => _backdrop == 2 || (_backdrop == 0 && ThemeBrushes.IsDark(this));
 
     private void BuildLoadingState()
     {
@@ -312,8 +315,6 @@ public sealed class PreviewCanvas : UserControl
                 break;   // 示例要加上或去掉文字注释
             // 只影响属性栏和结构列表；部件真的改了会另外通知 SceneDraft
             case nameof(AppearanceViewModel.SelectedElement) or nameof(AppearanceViewModel.Structure) or nameof(AppearanceViewModel.ElementNames)
-                or nameof(AppearanceViewModel.StructureGroups) or nameof(AppearanceViewModel.GroupItems) or nameof(AppearanceViewModel.GroupIsEmpty) or nameof(AppearanceViewModel.CanReorderItems)
-                or nameof(AppearanceViewModel.SelectedGroupIndex) or nameof(AppearanceViewModel.SelectedChildIndex)
                 or nameof(AppearanceViewModel.ItemActive) or nameof(AppearanceViewModel.PagerDisabled) or nameof(AppearanceViewModel.Border) or nameof(AppearanceViewModel.ElementFields)
                 or nameof(AppearanceViewModel.ShownPagerGap):
             case { } name when name.StartsWith("Part", StringComparison.Ordinal):
@@ -324,18 +325,10 @@ public sealed class PreviewCanvas : UserControl
 
     private void ApplyBackdrop()
     {
-        ElementTheme theme = ThemeBrushes.ThemeOf(this);
-        var light = new SolidColorBrush(Color.FromArgb(0xFF, 0xE8, 0xE5, 0xDD));
-        _surface.Background = _backdrop switch
-        {
-            1 => light,
-            2 => new SolidColorBrush(Color.FromArgb(0xFF, 0x1A, 0x1A, 0x22)),
-            _ => ThemeBrushes.IsDark(this)
-                ? ThemeBrushes.Get("StudioCanvasCardBrush", theme)
-                : light,
-        };
-        bool onLight = _backdrop == 1 || (_backdrop == 0 && !ThemeBrushes.IsDark(this));
-        _dots.Fill = new SolidColorBrush(onLight ? Color.FromArgb(0x1C, 0, 0, 0) : Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF));
+        ElementTheme theme = OnDark ? ElementTheme.Dark : ElementTheme.Light;   // 画布上的字跟着底色走
+        _surface.Background = new SolidColorBrush(OnDark ? Color.FromArgb(0xFF, 0x11, 0x11, 0x16) : Color.FromArgb(0xFF, 0xE8, 0xE5, 0xDD));
+        _dots.Fill = new SolidColorBrush(OnDark ? Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1C, 0, 0, 0));
+        _unavailable.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
         _loadingSkeleton.Background = ThemeBrushes.Get("StudioBadgeBrush", theme);
         _loadingSkeleton.BorderBrush = ThemeBrushes.Get("StudioDividerBrush", theme);
         _loadingText.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
@@ -510,88 +503,51 @@ public sealed class PreviewCanvas : UserControl
         {
             foreach (CanvasRegion r in _regions)
             {
-                if (r.IsLight) AddLight(r, vm.PartColorOf(r.Part.Id));
+                if (r.IsLight) CanvasMarks.AddLight(_marks, ToStage(r.X, r.Y, r.W, r.H), vm.PartColorOf(r.Part.Id));
             }
         }
+        if (!_showGuides) return;
         bool? now = vm.NodeState;
         if (_hover is { } hover && (hover.Target != vm.Selected || (hover.State != null && hover.State != now))) Outline(hover.Target, hover.State, selected: false);
         Outline(vm.Selected, now, selected: true);
     }
 
-    private bool LightsVisible => ViewModel?.SelectedElement is CanvasElement.Scene or CanvasElement.ScenePart;
+    private bool LightsVisible => _pinLights || ViewModel?.SelectedElement is CanvasElement.Scene or CanvasElement.ScenePart;
 
-    /// <summary>灯光标记：灯的颜色的圆点，中间一个灯泡。</summary>
-    private void AddLight(CanvasRegion r, string hex)
+    private bool _showGuides = true, _pinLights;
+
+    /// <summary>选中框、坐标轴这些线画不画，和灯光标记是不是一直显示。</summary>
+    public void SetOverlays(bool guides, bool lights)
     {
-        double size = r.W * _unit;
-        var mark = new Grid { Width = size, Height = size };
-        mark.Children.Add(new Ellipse
-        {
-            Fill = UiConverters.HexBrush(hex),
-            Stroke = new SolidColorBrush(Color.FromArgb(0x90, 0, 0, 0)),
-            StrokeThickness = 1.5,
-        });
-        mark.Children.Add(new FontIcon { Glyph = "\uEA80", FontSize = size * 0.55, Foreground = new SolidColorBrush(Color.FromArgb(0xB0, 0, 0, 0)) });
-        Canvas.SetLeft(mark, _left + r.X * _unit);
-        Canvas.SetTop(mark, _top + r.Y * _unit);
-        _marks.Children.Add(mark);
+        (_showGuides, _pinLights) = (guides, lights);
+        DrawMarks();
     }
 
-    /// <summary>只框正在调的那种状态。</summary>
+    /// <summary>Esc 取消选中。</summary>
+    protected override void OnKeyDown(KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Escape && !_dragging && ViewModel is { SelectedElement: not CanvasElement.Nothing } vm)
+        {
+            vm.Select(new(CanvasElement.Nothing));
+            e.Handled = true;
+        }
+        base.OnKeyDown(e);
+    }
+
+    /// <summary>只框正在调的那种状态。选中的场景部件画坐标轴和到锚点的连线，其余画四角。</summary>
     private void Outline(CanvasTarget target, bool? state, bool selected)
     {
-        Brush accent = ThemeBrushes.Get("AccentFillColorDefaultBrush", ThemeBrushes.ThemeOf(this));
-        double opacity = selected ? 0.88 : 0.52;
         foreach (CanvasRegion r in _regions)
         {
-            if (r.Target == target && (r.State == null || state == null || r.State == state)) AddCornerBrackets(r, accent, selected ? 1.5 : 1.15, opacity);
+            if (r.Target != target || (r.State != null && state != null && r.State != state)) continue;
+            Rect at = ToStage(r.X, r.Y, r.W, r.H);
+            if (selected && r.Element == CanvasElement.ScenePart && !r.IsLight)
+                CanvasMarks.AddGizmo(_marks, at, ToStage(r.Part.AnchorX + r.Part.AnchorW / 2, r.Part.AnchorY + r.Part.AnchorH / 2, 0, 0));
+            else CanvasMarks.AddCorners(_marks, at, r.Element, r.Part.Tilt, selected);
         }
     }
 
-    /// <summary>外扩四角 L 形取景框，不遮挡元素自己的边缘、投影和光环的细线。</summary>
-    private void AddCornerBrackets(CanvasRegion r, Brush stroke, double thickness, double opacity)
-    {
-        double pad = r.Element switch
-        {
-            CanvasElement.Panel or CanvasElement.Background => 7,
-            CanvasElement.Highlight or CanvasElement.Card => 4,
-            _ => 3,   // 文字之间挨得近
-        };
-        double w = r.W * _unit + pad * 2, h = r.H * _unit + pad * 2;
-        double shortSide = Math.Min(w, h);
-        double arm = Math.Min(Math.Clamp(shortSide * 0.22, 6, 11), shortSide * 0.35);   // 很小的元素也留出缺口
-        var geo = new PathGeometry();
-        void Corner(Point a, Point m, Point b)
-        {
-            var fig = new PathFigure { StartPoint = a, IsClosed = false };
-            fig.Segments.Add(new LineSegment { Point = m });
-            fig.Segments.Add(new LineSegment { Point = b });
-            geo.Figures.Add(fig);
-        }
-        Corner(new Point(0, arm), new Point(0, 0), new Point(arm, 0));
-        Corner(new Point(w - arm, 0), new Point(w, 0), new Point(w, arm));
-        Corner(new Point(w, h - arm), new Point(w, h), new Point(w - arm, h));
-        Corner(new Point(arm, h), new Point(0, h), new Point(0, h - arm));
-
-        var path = new Microsoft.UI.Xaml.Shapes.Path
-        {
-            Width = w,
-            Height = h,
-            Data = geo,
-            Stroke = stroke,
-            StrokeThickness = thickness,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round,
-            Opacity = opacity,
-            // 光环的四角跟着它倾斜
-            RenderTransformOrigin = new Point(0.5, 0.5),
-            RenderTransform = new RotateTransform { Angle = r.Part.Tilt * 180 / Math.PI },
-        };
-        Canvas.SetLeft(path, _left + r.X * _unit - pad);
-        Canvas.SetTop(path, _top + r.Y * _unit - pad);
-        _marks.Children.Add(path);
-    }
+    private Rect ToStage(double x, double y, double w, double h) => new(_left + x * _unit, _top + y * _unit, w * _unit, h * _unit);
 
     // ---------------------------------------------------------------- 点选和拖动
 
@@ -604,7 +560,7 @@ public sealed class PreviewCanvas : UserControl
         // 点到部件时，再往下一层是整个场景；候选框以外的投影也算场景
         if (hits.Any(h => h.Element == CanvasElement.ScenePart) || (hits.Count == 0 && ViewModel?.SceneActive == true && Painted(px)))
             hits.Add(new(CanvasElement.Scene));
-        if (hits.Count == 0) hits.Add(new(CanvasElement.Overall));
+        if (hits.Count == 0) hits.Add(new(CanvasElement.Nothing));
         return hits;
     }
 
@@ -801,7 +757,7 @@ public sealed class PreviewCanvas : UserControl
         ProtectedCursor = InputSystemCursor.Create(over?.Target.Element switch
         {
             CanvasElement.Widget or CanvasElement.ScenePart => InputSystemCursorShape.SizeAll,
-            null or CanvasElement.Overall => InputSystemCursorShape.Arrow,
+            null or CanvasElement.Nothing => InputSystemCursorShape.Arrow,
             _ => InputSystemCursorShape.Hand,
         });
         DrawMarks();

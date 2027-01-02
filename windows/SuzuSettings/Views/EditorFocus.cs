@@ -14,7 +14,7 @@ public static class EditorFocus
     private static bool IsEditor(object? o) => o is TextBox or NumberBox or PasswordBox or RichEditBox;
 
     /// <summary>点在 root 里的空白处时，把焦点从输入框移到 rest。</summary>
-    public static void LeaveOnBlank(PointerRoutedEventArgs e, UIElement root, ScrollViewer rest)
+    public static void LeaveOnBlank(PointerRoutedEventArgs e, UIElement root, Control rest)
     {
         if (root.XamlRoot == null || !e.GetCurrentPoint(null).Properties.IsLeftButtonPressed ||
             !IsEditor(FocusManager.GetFocusedElement(root.XamlRoot))) return;

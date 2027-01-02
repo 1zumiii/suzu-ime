@@ -4,7 +4,7 @@ using SuzuSettings.Services;
 
 namespace SuzuSettings.ViewModels;
 
-/// <summary>资源库和下拉框里的一个场景。改过的只读场景仍是一项，DraftId 是那份修改的编号。</summary>
+/// <summary>主题库和下拉框里的一个场景。改过的只读场景仍是一项，DraftId 是那份修改的编号。</summary>
 public sealed record SceneEntry(string Id, string Name, string? DraftId, bool CanDelete)
 {
     public string Label => DraftId == null ? Name : Name + " · 已修改";
@@ -93,7 +93,7 @@ public sealed partial class AppearanceViewModel
     public bool SceneFollowsColors => SceneActive && CurrentScene?.FollowsUserColors == true;
     public bool SceneOwnsColors => SceneActive && !SceneFollowsColors;
     public bool SceneKeepsColors => !SceneOwnsColors;
-    public string PresetHint => SceneOwnsColors ? "会改配色、圆角和间距，并移除场景效果。" : "会改配色、圆角和间距。";
+    public string PresetHint => SceneOwnsColors ? "将更改配色、圆角和间距，并移除场景效果。" : "将更改配色、圆角和间距。";
 
     /// <summary>用户改过场景的颜色，可以恢复。</summary>
     public bool SceneRecolored => SceneOwnsColors && F("scene_custom_colors");

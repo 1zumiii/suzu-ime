@@ -21,8 +21,8 @@ public sealed class StrokeEditor : UserControl
     /// <summary>图标条的顺序：全部 | 上 右 下 左 | 左上 右上 右下 左下。值对应 <see cref="StrokeModel.Cells"/> 下标。</summary>
     private static readonly int[] BarOrder = { 4, 1, 5, 7, 3, 0, 2, 8, 6 };
 
-    private readonly ToggleSwitch _segmented = new() { MinWidth = 0, OnContent = "", OffContent = "" };
-    private readonly ToggleSwitch _round = new() { MinWidth = 0, OnContent = "", OffContent = "" };
+    private readonly ToggleSwitch _segmented = new();
+    private readonly ToggleSwitch _round = new();
     private readonly Button[] _cells = new Button[StrokeModel.Cells.Count];
     private readonly Shape[] _glyphs = new Shape[StrokeModel.Cells.Count];
     private readonly Border[] _frames = new Border[StrokeModel.Cells.Count];
@@ -30,7 +30,7 @@ public sealed class StrokeEditor : UserControl
     private readonly Border _barTrack;
     private readonly SliderRow _width = new() { Minimum = 0, Maximum = 8, Step = 0.25, Unit = "px" };
     private readonly SliderRow _span = new() { Title = "长度", Minimum = 0, Maximum = 100, Step = 5, Unit = "%" };
-    private readonly StackPanel _details = new() { Spacing = 11 };
+    private readonly StackPanel _details = new() { Spacing = RowLook.Spacing };
     private bool _syncing;
 
     /// <summary>presets 为真时只有一行快捷样式，否则是各边各角的细调。</summary>
@@ -53,10 +53,10 @@ public sealed class StrokeEditor : UserControl
             {
                 Content = label,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(4, 4, 4, 4),
+                Padding = new Thickness(0),
                 MinWidth = 0,
-                FontSize = 11.5,
             };
+            RowLook.Shrink(btn);
             ToolTipService.SetToolTip(btn, tip);
             AutomationProperties.SetName(btn, tip);
             btn.Click += (_, _) =>
@@ -88,7 +88,7 @@ public sealed class StrokeEditor : UserControl
                 VerticalAlignment = VerticalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Height = 30,
+                Height = 26,
                 Padding = new Thickness(0),
                 MinWidth = 0,
                 MinHeight = 0,
@@ -110,7 +110,7 @@ public sealed class StrokeEditor : UserControl
             Child = bar,
             CornerRadius = new CornerRadius(7),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(3),
+            Padding = new Thickness(2),
         };
 
         _details.Children.Add(_barTrack);
@@ -118,11 +118,11 @@ public sealed class StrokeEditor : UserControl
         _details.Children.Add(_span);
         _details.Children.Add(new SettingRow { Title = "圆头端点", Control = _round });
 
-        var all = new StackPanel { Spacing = 11 };
+        var all = new StackPanel { Spacing = RowLook.Spacing };
         if (presets) all.Children.Add(shortcuts);
         else
         {
-            all.Children.Add(new SettingRow { Title = "独立设置边角", Control = _segmented });
+            all.Children.Add(new SettingRow { Title = "独立设置边与角", Control = _segmented });
             all.Children.Add(_details);
         }
         Content = all;
@@ -263,7 +263,7 @@ public sealed class StrokeEditor : UserControl
         _span.Value = m.Span;
 
         ElementTheme theme = ThemeBrushes.ThemeOf(this);
-        Brush accent = ThemeBrushes.Get("AccentFillColorDefaultBrush", theme);
+        Brush accent = ThemeBrushes.Get("StudioAccentBrush", theme);
         Brush active = ThemeBrushes.Get("TextFillColorPrimaryBrush", theme);
         Brush secondary = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
         Brush divider = ThemeBrushes.Get("StudioDividerBrush", theme);

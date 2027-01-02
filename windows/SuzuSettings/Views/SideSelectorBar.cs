@@ -15,7 +15,7 @@ namespace SuzuSettings.Views;
 /// </summary>
 public sealed class SideSelectorBar : UserControl
 {
-    /// <summary>Side：0 上，1 右，2 下，3 左。</summary>
+    /// <summary>Side：0 上，1 右，2 下，3 左；4 左上，5 右上，6 右下，7 左下。</summary>
     public sealed record Item(int Side, string Name);
 
     private readonly List<Item> _items = new();
@@ -36,7 +36,7 @@ public sealed class SideSelectorBar : UserControl
             Child = _bar,
             CornerRadius = new CornerRadius(7),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(3),
+            Padding = new Thickness(2),
         };
         Content = _track;
         ActualThemeChanged += (_, _) => RefreshVisuals();
@@ -79,7 +79,7 @@ public sealed class SideSelectorBar : UserControl
                 VerticalAlignment = VerticalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Height = 30,
+                Height = 26,
                 Padding = new Thickness(0),
                 MinWidth = 0,
                 MinHeight = 0,
@@ -109,7 +109,7 @@ public sealed class SideSelectorBar : UserControl
     private void RefreshVisuals()
     {
         ElementTheme theme = ThemeBrushes.ThemeOf(this);
-        Brush accent = ThemeBrushes.Get("AccentFillColorDefaultBrush", theme);
+        Brush accent = ThemeBrushes.Get("StudioAccentBrush", theme);
         Brush active = ThemeBrushes.Get("TextFillColorPrimaryBrush", theme);
         Brush secondary = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
         Brush divider = ThemeBrushes.Get("StudioDividerBrush", theme);
@@ -154,15 +154,19 @@ public sealed class SideSelectorBar : UserControl
             Opacity = 0.3,
         };
 
-        (Point a, Point b) = side switch
+        Point[] line = side switch
         {
-            0 => (new Point(2, 1), new Point(12, 1)),
-            1 => (new Point(13, 2), new Point(13, 12)),
-            2 => (new Point(2, 13), new Point(12, 13)),
-            _ => (new Point(1, 2), new Point(1, 12)),
+            0 => new Point[] { new(2, 1), new(12, 1) },
+            1 => new Point[] { new(13, 2), new(13, 12) },
+            2 => new Point[] { new(2, 13), new(12, 13) },
+            3 => new Point[] { new(1, 2), new(1, 12) },
+            4 => new Point[] { new(1, 7), new(1, 1), new(7, 1) },
+            5 => new Point[] { new(7, 1), new(13, 1), new(13, 7) },
+            6 => new Point[] { new(13, 7), new(13, 13), new(7, 13) },
+            _ => new Point[] { new(7, 13), new(1, 13), new(1, 7) },
         };
-        var fig = new PathFigure { StartPoint = a, IsClosed = false };
-        fig.Segments.Add(new LineSegment { Point = b });
+        var fig = new PathFigure { StartPoint = line[0], IsClosed = false };
+        foreach (Point p in line.Skip(1)) fig.Segments.Add(new LineSegment { Point = p });
         var geo = new PathGeometry();
         geo.Figures.Add(fig);
         glyph = new ShapePath

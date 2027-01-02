@@ -1,17 +1,100 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Markup;
-using SuzuSettings.Models;
 using SuzuSettings.Services;
-using Windows.System;
 
 namespace SuzuSettings.Views;
 
+/// <summary>属性栏里一行的尺寸和小号控件的样式，各种行共用。</summary>
+internal static class RowLook
+{
+    /// <summary>标题占的宽度，五个字以内的都对得齐；再长就把右边往后推。</summary>
+    public const double LabelWidth = 64, Height = 24, Gap = 8, Spacing = 7;
+
+    public static TextBlock Label()
+    {
+        var text = new TextBlock { FontSize = 11.5, MinWidth = LabelWidth, MaxWidth = 140, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        Paint(text, "TextFillColorSecondaryBrush");
+        return text;
+    }
+
+    public static TextBlock Text(string key = "TextFillColorSecondaryBrush", double size = 11.5)
+    {
+        var text = new TextBlock { FontSize = size, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        Paint(text, key);
+        return text;
+    }
+
+    private static void Paint(TextBlock text, string key)
+    {
+        void Apply() => text.Foreground = ThemeBrushes.Get(key, ThemeBrushes.ThemeOf(text));
+        Apply();
+        text.ActualThemeChanged += (_, _) => Apply();
+    }
+
+    /// <summary>标题在左，控件占满右边，后面还可以排几个定宽的。</summary>
+    public static Grid Line(TextBlock title, FrameworkElement control, params FrameworkElement[] after)
+    {
+        var line = new Grid { MinHeight = Height };
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        line.Children.Add(title);
+        title.Margin = new Thickness(0, 0, Gap, 0);
+        Grid.SetColumn(control, 1);
+        line.Children.Add(control);
+        foreach (FrameworkElement e in after)
+        {
+            Grid.SetColumn(e, line.ColumnDefinitions.Count);
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            line.Children.Add(e);
+        }
+        return line;
+    }
+
+    /// <summary>换成小号的样子。一排按钮逐个换。</summary>
+    public static void Shrink(object? control)
+    {
+        switch (control)
+        {
+            case ToggleSwitch: Use("StudioToggleStyle"); break;
+            case ComboBox: Use("StudioComboBoxStyle"); break;
+            case TextBox: Use("StudioFieldTextStyle"); break;
+            case Button b:
+                Use("StudioBarButtonStyle");
+                b.Height = Height;
+                b.FontSize = 11.5;
+                break;
+            case Panel p:
+                foreach (UIElement child in p.Children) Shrink(child);
+                break;
+        }
+
+        void Use(string key) => ((FrameworkElement)control!).Style = (Style)Application.Current.Resources[key];
+    }
+
+    /// <summary>输入框外面的格子。</summary>
+    public static Border Field(FrameworkElement inside)
+    {
+        var box = new Border { Child = inside, Height = Height, CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1) };
+        bool focused = false;
+        void Apply()
+        {
+            ElementTheme theme = ThemeBrushes.ThemeOf(box);
+            box.Background = ThemeBrushes.Get("StudioFieldBrush", theme);
+            box.BorderBrush = ThemeBrushes.Get(focused ? "StudioAccentBrush" : "StudioDividerBrush", theme);
+        }
+        Apply();
+        box.ActualThemeChanged += (_, _) => Apply();
+        inside.GotFocus += (_, _) => { focused = true; Apply(); };
+        inside.LostFocus += (_, _) => { focused = false; Apply(); };
+        return box;
+    }
+}
+
 /// <summary>
-/// 属性栏里的一项：标题（可带一行说明）和控件。下拉框、数值框和文本框放在标题下面、占满宽度，
-/// 开关和按钮放在标题右边。
+/// 属性栏里的一项：标题和控件排成一行，可以带一行说明。下拉框、输入框接在标题后面，开关靠右；
+/// 按钮有标题时靠右，没有时靠左。
 /// </summary>
 [ContentProperty(Name = nameof(Control))]
 public sealed class SettingRow : UserControl
@@ -25,27 +108,24 @@ public sealed class SettingRow : UserControl
     public static readonly DependencyProperty ControlProperty = DependencyProperty.Register(
         nameof(Control), typeof(object), typeof(SettingRow), new PropertyMetadata(null, (d, _) => ((SettingRow)d).PlaceControl()));
 
-    private readonly TextBlock _title = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _description = new() { FontSize = 11.5, Opacity = 0.85, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _title = RowLook.Text();
+    private readonly TextBlock _description = RowLook.Text("TextFillColorTertiaryBrush", 10.5);
     private readonly ContentPresenter _right = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly Grid _grid = new() { ColumnSpacing = 12 };
+    private readonly StackPanel _left = new() { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+    private readonly Grid _grid = new() { MinHeight = RowLook.Height };
+    private bool _inline;
 
     public SettingRow()
     {
-        var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
-        left.Children.Add(_title);
-        left.Children.Add(_description);
-        _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _grid.Children.Add(left);
+        _left.Children.Add(_title);
+        _left.Children.Add(_description);
+        _grid.ColumnDefinitions.Add(new ColumnDefinition());
+        _grid.ColumnDefinitions.Add(new ColumnDefinition());
+        Grid.SetColumn(_right, 1);
+        _grid.Children.Add(_left);
         _grid.Children.Add(_right);
         PlaceControl();
         Content = _grid;
-        ApplyBrushes();
-        ActualThemeChanged += (_, _) => ApplyBrushes();
-        Refresh();
     }
 
     public string Title
@@ -68,185 +148,78 @@ public sealed class SettingRow : UserControl
 
     private void PlaceControl()
     {
-        bool below = Control is ComboBox or NumberBox or TextBox;
-        if (below)
-        {
-            var field = (FrameworkElement)Control!;
-            field.Width = double.NaN;
-            field.HorizontalAlignment = HorizontalAlignment.Stretch;
-        }
-        _right.Content = Control;
+        RowLook.Shrink(Control);
+        _inline = Control is not (null or ToggleSwitch or Button or StackPanel);
+        _right.Content = Control is TextBox box ? RowLook.Field(Pad(box)) : Control;
         _right.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        _grid.RowSpacing = below ? 5 : 0;
-        _grid.MinHeight = below ? 0 : 32;
-        Grid.SetRow(_right, below ? 1 : 0);
-        Grid.SetColumn(_right, below ? 0 : 1);
-        Grid.SetColumnSpan(_right, below ? 2 : 1);
         Refresh();
-    }
 
-    private void ApplyBrushes()
-    {
-        ElementTheme theme = ThemeBrushes.ThemeOf(this);
-        _title.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
-        _description.Foreground = ThemeBrushes.Get("TextFillColorTertiaryBrush", theme);
+        static TextBox Pad(TextBox box)
+        {
+            box.Padding = new Thickness(7, 0, 7, 0);
+            return box;
+        }
     }
 
     private void Refresh()
     {
+        bool inline = _inline || Title.Length == 0;
+        _grid.ColumnDefinitions[0].Width = inline ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+        _grid.ColumnDefinitions[1].Width = inline ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+        _title.MinWidth = _inline ? RowLook.LabelWidth : 0;
+        _left.Visibility = Title.Length > 0 || Description.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _left.Margin = new Thickness(0, 0, RowLook.Gap, 0);
         _title.Text = Title;
         _description.Text = Description;
         _description.Visibility = Description.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (_right.Content is UIElement e) AutomationProperties.SetName(e, Title);
+        if (Control is ToggleSwitch or ComboBox or TextBox or Segments) AutomationProperties.SetName((UIElement)Control, Title);
     }
 }
 
 /// <summary>
-/// 一项滑块：上面是标题和当前值（带单位），下面是滑块。<see cref="Value"/> 可以 TwoWay 绑定到视图模型，
-/// 视图模型按范围和步长收好后再回传。
+/// 标题、滑块和数字框排成一行。<see cref="Value"/> 可以 TwoWay 绑定到视图模型，视图模型按范围和步长收好后再回传。
+/// 能往两边拉的从 0 开始填色，看得出往哪边偏。
 /// </summary>
 public sealed class SliderRow : UserControl
 {
-    public static readonly DependencyProperty TitleProperty = DependencyProperty.Register(
-        nameof(Title), typeof(string), typeof(SliderRow), new PropertyMetadata("", (d, _) => ((SliderRow)d).Refresh()));
+    public static readonly DependencyProperty TitleProperty = Register(nameof(Title), typeof(string), "");
+    public static readonly DependencyProperty ValueProperty = Register(nameof(Value), typeof(double), 0.0);
+    public static readonly DependencyProperty MinimumProperty = Register(nameof(Minimum), typeof(double), 0.0);
+    public static readonly DependencyProperty MaximumProperty = Register(nameof(Maximum), typeof(double), 100.0);
+    public static readonly DependencyProperty StepProperty = Register(nameof(Step), typeof(double), 1.0);
+    public static readonly DependencyProperty UnitProperty = Register(nameof(Unit), typeof(string), "");
 
-    public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
-        nameof(Value), typeof(double), typeof(SliderRow), new PropertyMetadata(0.0, (d, _) => ((SliderRow)d).Refresh()));
+    private static DependencyProperty Register(string name, Type type, object standard) =>
+        DependencyProperty.Register(name, type, typeof(SliderRow), new PropertyMetadata(standard, (d, _) => ((SliderRow)d).Refresh()));
 
-    public static readonly DependencyProperty MinimumProperty = DependencyProperty.Register(
-        nameof(Minimum), typeof(double), typeof(SliderRow), new PropertyMetadata(0.0, (d, _) => ((SliderRow)d).Refresh()));
+    private const double ThumbWidth = 15;
 
-    public static readonly DependencyProperty MaximumProperty = DependencyProperty.Register(
-        nameof(Maximum), typeof(double), typeof(SliderRow), new PropertyMetadata(100.0, (d, _) => ((SliderRow)d).Refresh()));
-
-    public static readonly DependencyProperty StepProperty = DependencyProperty.Register(
-        nameof(Step), typeof(double), typeof(SliderRow), new PropertyMetadata(1.0, (d, _) => ((SliderRow)d).Refresh()));
-
-    public static readonly DependencyProperty UnitProperty = DependencyProperty.Register(
-        nameof(Unit), typeof(string), typeof(SliderRow), new PropertyMetadata("", (d, _) => ((SliderRow)d).Refresh()));
-
-    private readonly TextBlock _title = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-    private readonly Slider _slider = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, -2, 0, -4) };
-    private readonly TextBlock _value = new()
-    {
-        FontSize = 11.5,
-        FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas, Segoe UI Variable Text"),
-        VerticalAlignment = VerticalAlignment.Center,
-        TextAlignment = TextAlignment.Right,
-    };
-    private readonly Button _valueButton = new()
-    {
-        CornerRadius = new CornerRadius(4),
-        Padding = new Thickness(6, 2, 6, 2),
-        MinWidth = 0,
-        MinHeight = 0,
-        BorderThickness = new Thickness(0),
-        VerticalAlignment = VerticalAlignment.Center,
-    };
-    private readonly TextBox _editor = new()
-    {
-        FontSize = 11.5,
-        FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas, Segoe UI Variable Text"),
-        MinWidth = 62,
-        MaxWidth = 84,
-        MinHeight = 24,
-        Padding = new Thickness(6, 2, 6, 2),
-        TextAlignment = TextAlignment.Right,
-        VerticalAlignment = VerticalAlignment.Center,
-        Visibility = Visibility.Collapsed,
-    };
+    private readonly TextBlock _title = RowLook.Label();
+    private readonly Slider _slider = new() { Style = (Style)Application.Current.Resources["StudioSliderStyle"], HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly Border _center = new() { Height = 4, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+    private readonly Grid _track = new();
+    private readonly NumberCell _number = new() { Width = 58, Margin = new Thickness(RowLook.Gap, 0, 0, 0) };
     private readonly Button _reset;
-    private bool _syncing, _editing;
-    private string _editFrom = "";
+    private bool _syncing;
 
     public SliderRow()
     {
         _reset = ResetGlyph.Create(() => ResetClick?.Invoke(this, EventArgs.Empty));
         _slider.ValueChanged += (_, e) =>
         {
-            if (_syncing) return;
-            Value = e.NewValue;
+            if (!_syncing) Value = e.NewValue;
         };
-        _valueButton.Content = _value;
-        _valueButton.Click += (_, _) => BeginEdit();
-        ToolTipService.SetToolTip(_valueButton, "点击输入数值");
-        _editor.KeyDown += Editor_KeyDown;
-        _editor.LostFocus += (_, _) => CommitEdit();
-        var grid = new Grid { ColumnSpacing = 8 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        grid.Children.Add(_title);
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        right.Children.Add(_reset);
-        right.Children.Add(_valueButton);
-        right.Children.Add(_editor);
-        Grid.SetColumn(right, 1);
-        grid.Children.Add(right);
-        Grid.SetRow(_slider, 1);
-        Grid.SetColumnSpan(_slider, 2);
-        grid.Children.Add(_slider);
-        Content = grid;
+        _number.Changed += v => Value = v;
+        _track.Children.Add(_center);
+        _track.Children.Add(_slider);
+        _track.SizeChanged += (_, _) => FillFromZero();
+        Content = RowLook.Line(_title, _track, _reset, _number);
         ApplyBrushes();
         ActualThemeChanged += (_, _) => ApplyBrushes();
         Refresh();
     }
 
-    private void BeginEdit()
-    {
-        if (_editing || !IsEnabled) return;
-        _editing = true;
-        _editor.Text = _editFrom = SliderValueFormat.FormatNumber(Value, Step);
-        _valueButton.Visibility = Visibility.Collapsed;
-        _editor.Visibility = Visibility.Visible;
-        _editor.Focus(FocusState.Programmatic);
-        _editor.SelectAll();
-    }
-
-    private void Editor_KeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == VirtualKey.Enter)
-        {
-            e.Handled = true;
-            CommitEdit();
-            _valueButton.Focus(FocusState.Programmatic);
-        }
-        else if (e.Key == VirtualKey.Escape)
-        {
-            e.Handled = true;
-            CancelEdit();
-            _valueButton.Focus(FocusState.Programmatic);
-        }
-    }
-
-    private void CommitEdit()
-    {
-        if (!_editing) return;
-        string text = _editor.Text;
-        CancelEdit();
-        // 只是点进来看了一眼，不能因为取整改掉原来的值
-        if (text != _editFrom && SliderValueFormat.TryParse(text, Minimum, Maximum, out double parsed))
-        {
-            if (Math.Abs(parsed - Value) > 1e-9) Value = parsed;
-            else Refresh();
-        }
-    }
-
-    private void CancelEdit()
-    {
-        _editing = false;
-        _editor.Visibility = Visibility.Collapsed;
-        _valueButton.Visibility = Visibility.Visible;
-    }
-
-    private void ApplyBrushes()
-    {
-        ElementTheme theme = ThemeBrushes.ThemeOf(this);
-        _title.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush", theme);
-        _value.Foreground = ThemeBrushes.Get("TextFillColorPrimaryBrush", theme);
-        _valueButton.Background = ThemeBrushes.Get("StudioBadgeBrush", theme);
-    }
+    private void ApplyBrushes() => _center.Background = ThemeBrushes.Get("StudioTrackFillBrush", ThemeBrushes.ThemeOf(this));
 
     public string Title
     {
@@ -278,37 +251,23 @@ public sealed class SliderRow : UserControl
         set => SetValue(StepProperty, value);
     }
 
-    /// <summary>没有单独设，用的是别处的值。</summary>
-    public bool Following
-    {
-        get => _following;
-        set
-        {
-            if (_following == value) return;
-            _following = value;
-            Refresh();
-        }
-    }
-    private bool _following;
-
-    public bool CanReset
-    {
-        set => _reset.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    public bool ResetFollows
-    {
-        set => ResetGlyph.SetFollows(_reset, value);
-    }
-
-    public event EventHandler? ResetClick;
-
     /// <summary>单位，例如 px、%、×。</summary>
     public string Unit
     {
         get => (string)GetValue(UnitProperty);
         set => SetValue(UnitProperty, value);
     }
+
+    /// <summary>没有单独设，用的是别处的值。</summary>
+    public bool Following { set => _number.Following = value; }
+
+    public bool CanReset { set => _reset.Visibility = value ? Visibility.Visible : Visibility.Collapsed; }
+
+    public bool ResetFollows { set => ResetGlyph.SetFollows(_reset, value); }
+
+    public event EventHandler? ResetClick;
+
+    private bool TwoWay => Minimum < 0 && Maximum > 0;
 
     private void Refresh()
     {
@@ -319,34 +278,45 @@ public sealed class SliderRow : UserControl
         _slider.SmallChange = Step;
         _slider.Value = Math.Clamp(Value, Minimum, Math.Max(Minimum, Maximum));
         _syncing = false;
+        if (TwoWay) _slider.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        else _slider.ClearValue(ForegroundProperty);
+        FillFromZero();
         _title.Text = Title;
-        string formatted = SliderValueFormat.Format(Value, Step, Unit, Following);
-        _value.Text = formatted;
+        _number.Minimum = Minimum;
+        _number.Maximum = Maximum;
+        _number.Step = Step;
+        _number.Unit = Unit;
+        _number.Label = Title + "数值";
+        _number.Show(Value);
         AutomationProperties.SetName(_slider, Title);
-        AutomationProperties.SetName(_valueButton, $"{Title}，{formatted}，点击输入数值");
-        AutomationProperties.SetName(_editor, $"{Title}数值");
+    }
+
+    private void FillFromZero()
+    {
+        _center.Visibility = TwoWay ? Visibility.Visible : Visibility.Collapsed;
+        double room = _track.ActualWidth - ThumbWidth;
+        if (!TwoWay || room <= 0) return;
+        double At(double v) => ThumbWidth / 2 + (Math.Clamp(v, Minimum, Maximum) - Minimum) / (Maximum - Minimum) * room;
+        double zero = At(0), now = At(Value);
+        _center.Margin = new Thickness(Math.Min(zero, now), 0, 0, 0);
+        _center.Width = Math.Abs(now - zero);
     }
 }
 
-/// <summary>属性名后面的小重置按钮，只在单独设过时出现。</summary>
+/// <summary>小重置按钮，只在单独设过时出现。</summary>
 internal static class ResetGlyph
 {
     /// <summary>重置后会跟着别处变的，提示写清楚。</summary>
-    public static void SetFollows(Button b, bool follows)
-    {
-        string name = follows ? "恢复跟随" : "重置";
-        ToolTipService.SetToolTip(b, name);
-        AutomationProperties.SetName(b, name);
-    }
+    public static void SetFollows(Button b, bool follows) => StudioCard.Tell(b, follows ? "恢复跟随" : "重置");
 
     public static Button Create(Action click)
     {
-        var b = new Button
-        {
-            Content = new FontIcon { Glyph = "\uE7A7", FontSize = 10 }, Padding = new Thickness(5, 3, 5, 3), MinWidth = 0, MinHeight = 0,
-            BorderThickness = new Thickness(0), Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed,
-        };
+        Button b = StudioCard.Plain(new FontIcon { Glyph = "\uE7A7", FontSize = 9 });
+        b.Width = 18;
+        b.Height = 20;
+        b.Padding = new Thickness(0);
+        b.Margin = new Thickness(4, 0, -4, 0);
+        b.Visibility = Visibility.Collapsed;
         b.Click += (_, _) => click();
         SetFollows(b, false);
         return b;

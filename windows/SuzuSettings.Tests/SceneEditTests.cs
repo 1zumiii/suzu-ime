@@ -86,14 +86,12 @@ public sealed class SceneEditTests : IDisposable
     }
 
     [Fact]
-    public async Task Structure_lists_parts_in_two_columns_and_follows_the_selection()
+    public async Task Structure_lists_parts_and_follows_the_selection()
     {
         AppearanceViewModel vm = await LoadAsync();
         int scene = vm.ElementNames.ToList().IndexOf("场景");
         Assert.Equal(new[] { "场景", "主灯", "灯光 2", "模型", "光环", "装饰" }, vm.ElementNames.Skip(scene).Take(6));
-        Assert.Equal(new[] { "候选框", "候选词", "翻页", "场景", "装饰" }, vm.StructureGroups.Select(i => i.Name));
-        Assert.Equal((0, -1), (vm.SelectedGroupIndex, vm.SelectedChildIndex));
-        Assert.Equal("背景", vm.GroupItems[0].Name);
+        Assert.Equal(new[] { "候选框", "候选词", "翻页", "场景", "装饰" }, vm.Structure.Where(i => i.IsGroup).Select(i => i.Name));
 
         vm.SelectedElementIndex = scene + 3;
         Assert.Equal(new CanvasTarget(CanvasElement.ScenePart, Gem), vm.Selected);
@@ -107,22 +105,16 @@ public sealed class SceneEditTests : IDisposable
         vm.PartScaleX = 150;
         Assert.Equal(30, vm.PartLightWidth);
 
-        vm.SelectedGroupIndex = 0;
-        Assert.Equal(CanvasElement.Overall, vm.SelectedElement);
-        vm.Select(new(CanvasElement.ScenePart, Ring));   // 在画布上点到，左栏跟着换到场景
-        Assert.Equal((scene + 4, 3, 3), (vm.SelectedElementIndex, vm.SelectedGroupIndex, vm.SelectedChildIndex));
-        IReadOnlyList<StructureItem> parts = vm.GroupItems;
+        vm.Select(new(CanvasElement.ScenePart, Ring));
+        Assert.Equal(scene + 4, vm.SelectedElementIndex);
+        IReadOnlyList<StructureItem> parts = vm.SceneRows;
         Assert.Equal(new[] { "主灯", "灯光 2", "模型", "光环", "候选框" }, parts.Select(i => i.Name));
-        vm.SelectedChildIndex = 0;
-        Assert.Same(parts, vm.GroupItems);   // 同一组里换着选，不重建列表
-        vm.SelectedChildIndex = -1;          // 换列表时会短暂给 -1
-        Assert.Equal((3, 0), (vm.SelectedGroupIndex, vm.SelectedChildIndex));
-        vm.Select(vm.StructureGroups[3].Target);   // 再点组名，回到组本身
-        Assert.Equal((CanvasElement.Scene, 3, -1), (vm.SelectedElement, vm.SelectedGroupIndex, vm.SelectedChildIndex));
+        vm.Select(parts[0].Target);
+        Assert.Same(parts, vm.SceneRows);   // 换着选，不重建列表
 
         vm.SceneIndex = 0;
         Assert.Equal(CanvasElement.Scene, vm.SelectedElement);
-        Assert.True(vm.GroupIsEmpty);
+        Assert.Empty(vm.SceneRows);
         Assert.Equal("装饰", vm.ElementNames[scene + 1]);
     }
 
@@ -332,24 +324,23 @@ public sealed class SceneEditTests : IDisposable
     {
         AppearanceViewModel vm = await LoadAsync();
         vm.Select(new(CanvasElement.ScenePart, Gem));
-        string Order() => string.Join(" ", vm.GroupItems.Select(i => i.Name));
-        // 界面拖动：先在列表里挪好，再通知
+        string Order() => string.Join(" ", vm.SceneRows.Select(i => i.Name));
+        // from、to 是大纲里的第几行；两个灯光排在最上面，不算层
         void Drag(int from, int to)
         {
-            var list = (System.Collections.ObjectModel.ObservableCollection<StructureItem>)vm.GroupItems;
+            List<StructureItem> list = vm.SceneRows.ToList();
             StructureItem item = list[from];
             list.RemoveAt(from);
             list.Insert(to, item);
-            vm.DropLayer(item);
+            vm.PlaceLayer(item, list.TakeWhile(i => i != item).Count(i => i.CanDrag || i.IsDivider));
         }
 
-        Assert.True(vm.CanReorderItems && vm.PartHasDepth);
+        Assert.True(vm.CanReorderLayers && vm.PartHasDepth);
         Assert.Equal(("主灯 灯光 2 模型 光环 候选框", 5), (Order(), vm.PartDepth));
         Drag(2, 4);   // 越过候选框
         Assert.Equal("主灯 灯光 2 光环 候选框 模型", Order());
         Assert.True(vm.PartDepth < 0);
         Assert.Equal(new CanvasTarget(CanvasElement.ScenePart, Gem), vm.Selected);
-        Assert.Equal(4, vm.SelectedChildIndex);
         Drag(4, 0);   // 放到灯光上面：收到最前
         Assert.Equal("主灯 灯光 2 模型 光环 候选框", Order());
         Assert.False(vm.CanMoveLayer(Gem, LayerMove.Forward));
@@ -373,12 +364,10 @@ public sealed class SceneEditTests : IDisposable
         vm.PartSwayPhaseZ = 90;
         Assert.Equal((200, 60, 90), (vm.PartSwayX, vm.PartSwayZ, vm.PartSwayPhaseZ));
 
-        // 灯光没有前后；其他组不能拖
+        // 灯光没有前后
         vm.Select(new(CanvasElement.ScenePart, Main));
         vm.PartDepth = 9;
         Assert.True(!vm.PartHasDepth && vm.PartDepth == 0 && !vm.CanMoveLayer(Main, LayerMove.Front));
-        vm.SelectedGroupIndex = 0;
-        Assert.False(vm.CanReorderItems);
         while (vm.UndoCommand.CanExecute(null)) vm.UndoCommand.Execute(null);
         vm.Select(new(CanvasElement.ScenePart, Gem));
         Assert.Equal(("主灯 灯光 2 模型 光环 候选框", 5), (Order(), vm.PartDepth));
@@ -409,19 +398,12 @@ public sealed class SceneEditTests : IDisposable
     {
         AppearanceViewModel vm = await LoadAsync();
         int before = vm.Structure.Count;
-        IReadOnlyList<StructureItem> shown = vm.GroupItems;   // 像界面绑定那样，收到通知才重新读
-        vm.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(vm.StructureGroups)) _ = vm.StructureGroups;
-            if (e.PropertyName == nameof(vm.GroupItems)) shown = vm.GroupItems;
-        };
         foreach (ScenePartKind kind in new[] { ScenePartKind.Light, ScenePartKind.Ring, ScenePartKind.Halo })
         {
             vm.AddPart(kind);
             Assert.Equal(kind, vm.PartKind);
             Assert.Equal(vm.Selected, vm.Structure[vm.SelectedElementIndex].Target);
-            Assert.Same(vm.GroupItems, shown);
-            Assert.Equal(vm.Selected, shown[vm.SelectedChildIndex].Target);
+            Assert.Contains(vm.SceneRows, i => i.Target == vm.Selected);
             await vm.PendingSave;
         }
         vm.AddModel("crystal.glb", "金色晶体");

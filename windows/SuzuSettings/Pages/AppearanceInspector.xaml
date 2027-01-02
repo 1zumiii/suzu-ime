@@ -5,99 +5,66 @@
     xmlns:ui="using:SuzuSettings.Views"
     xmlns:models="using:SuzuSettings.Models"
     xmlns:local="using:SuzuSettings.Pages">
-    <!-- 绘境右侧的属性栏，只显示选中元素的。大多由 ElementEditor 生成；背景图片、小挂件、边缘装饰在 AppearanceDecorForm。 -->
-    <StackPanel>
+    <!-- 绘境右侧的属性栏，只显示选中元素的。大多由 ElementEditor 生成；小挂件、边缘装饰在 AppearanceDecorForm。 -->
+    <StackPanel Spacing="8">
         <ContentControl IsTabStop="False" HorizontalContentAlignment="Stretch"
                         IsEnabled="{x:Bind ViewModel.CanChangeTheme, Mode=OneWay}">
-            <StackPanel>
+            <StackPanel Spacing="8">
                 <!-- 顺带加了主灯，说一声，可以去掉 -->
-                <Border Style="{StaticResource SettingsCardStyle}" Padding="12,8" Margin="0,0,0,11"
-                        Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.LightAdded), Mode=OneWay}">
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="{x:Bind ViewModel.LightNotice, Mode=OneWay}" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center" />
-                        <Button Grid.Column="1" Content="撤销" Padding="10,4" FontSize="12" Click="RemoveLight_Click" />
-                    </Grid>
-                </Border>
-
-                <!-- 候选窗 -->
-                <StackPanel Spacing="11" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Overall'), Mode=OneWay}">
-                    <ui:SettingRow Title="配色" Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneInactive), Mode=OneWay}">
-                        <ComboBox SelectedIndex="{x:Bind ViewModel.ThemeIndex, Mode=TwoWay}">
-                            <ComboBoxItem Content="跟随系统" />
-                            <ComboBoxItem Content="浅色" />
-                            <ComboBoxItem Content="深色" />
-                            <ComboBoxItem Content="自定义" />
-                        </ComboBox>
+                <ui:StudioCard Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.LightAdded), Mode=OneWay}">
+                    <ui:SettingRow Title="{x:Bind ViewModel.LightNotice, Mode=OneWay}">
+                        <Button Content="撤销" Click="RemoveLight_Click" />
                     </ui:SettingRow>
-                    <ui:SettingRow Title="字体">
-                        <ComboBox ItemsSource="{x:Bind ViewModel.FontChoices, Mode=OneWay}"
-                                  SelectedItem="{x:Bind ViewModel.SelectedFontChoice, Mode=TwoWay}" />
-                    </ui:SettingRow>
-                    <ui:SettingRow Title="排列方向">
-                        <ComboBox SelectedIndex="{x:Bind ViewModel.LayoutIndex, Mode=TwoWay}">
-                            <ComboBoxItem Content="横排" />
-                            <ComboBoxItem Content="竖排" />
-                        </ComboBox>
-                    </ui:SettingRow>
-                    <ui:SettingRow Title="每页候选数">
-                        <NumberBox Minimum="3" Maximum="9" SpinButtonPlacementMode="Inline"
-                                   Value="{x:Bind ViewModel.PageSizeInput, Mode=TwoWay}" />
-                    </ui:SettingRow>
-                </StackPanel>
+                </ui:StudioCard>
 
-                <!-- 场景 -->
-                <StackPanel Spacing="11" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Scene'), Mode=OneWay}">
-                    <TextBlock Text="场景文件缺失或无效，已按普通样式显示。" TextWrapping="Wrap"
-                               Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                               Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneFailed), Mode=OneWay}" />
-                </StackPanel>
+                <ui:StudioCard Visibility="{x:Bind local:AppearanceInspector.ShowIf(ViewModel.SelectedElement, ViewModel.SceneFailed, 'Scene'), Mode=OneWay}">
+                    <TextBlock Text="场景文件缺失或无效，已按普通样式显示。" TextWrapping="Wrap" FontSize="11.5"
+                               Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                </ui:StudioCard>
 
-                <!-- 选中元素的属性，按 ElementFields 生成 -->
-                <ui:ElementEditor x:Name="Element" Margin="{x:Bind local:AppearanceInspector.EditorMargin(ViewModel.SelectedElement), Mode=OneWay}" />
+                <ui:ElementEditor x:Name="Element">
+                    <ui:ElementEditor.BeforeLast>
+                        <!-- 换掉主题后，自己做过的场景还在，从这里找回 -->
+                        <ui:StudioCard Visibility="{x:Bind local:AppearanceInspector.ShowIf(ViewModel.SelectedElement, ViewModel.HasOtherScenes, 'Scene'), Mode=OneWay}">
+                            <ui:FoldGroup Title="历史场景" Key="历史场景" HasLine="False">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ui:SettingRow Title="场景效果">
+                                        <ComboBox ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
+                                                  SelectedIndex="{x:Bind ViewModel.SceneIndex, Mode=TwoWay}" />
+                                    </ui:SettingRow>
+                                    <Button Grid.Column="1" Style="{StaticResource StudioBarButtonStyle}" Height="24" Width="26" Padding="0" AutomationProperties.Name="场景操作" ToolTipService.ToolTip="场景操作"
+                                            Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneHasMenu), Mode=OneWay}">
+                                        <FontIcon Glyph="&#xE712;" FontSize="12" />
+                                        <Button.Flyout>
+                                            <MenuFlyout Opening="SceneMenu_Opening" />
+                                        </Button.Flyout>
+                                    </Button>
+                                </Grid>
+                            </ui:FoldGroup>
+                        </ui:StudioCard>
+                    </ui:ElementEditor.BeforeLast>
+                </ui:ElementEditor>
 
-                <ui:SettingGroup Title="配色预设" Margin="0,11,0,0" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Overall'), Mode=OneWay}">
-                    <StackPanel Spacing="10">
-                        <TextBlock Text="{x:Bind ViewModel.PresetHint, Mode=OneWay}" Style="{StaticResource CardDescriptionStyle}" TextWrapping="Wrap" />
+                <StackPanel Spacing="6" Visibility="{x:Bind local:AppearanceInspector.Show(ViewModel.SelectedElement, 'Overall'), Mode=OneWay}">
+                    <ui:StudioCard Title="配色预设" Glyph="&#xE790;" Tone="Cool">
                         <ItemsRepeater ItemsSource="{x:Bind ViewModel.Presets, Mode=OneWay}">
                             <ItemsRepeater.Layout>
                                 <UniformGridLayout MinItemWidth="110" MinColumnSpacing="8" MinRowSpacing="8" ItemsStretch="Fill" />
                             </ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="models:AppearancePreset">
-                                    <Button Content="{x:Bind Name}" FontSize="12.5" Padding="10,6" Click="Preset_Click" Tag="{x:Bind}" HorizontalAlignment="Stretch" />
+                                    <Button Content="{x:Bind Name}" Style="{StaticResource StudioBarButtonStyle}" FontSize="11.5" Click="Preset_Click" Tag="{x:Bind}" HorizontalAlignment="Stretch" />
                                 </DataTemplate>
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>
-                    </StackPanel>
-                </ui:SettingGroup>
-
-                <!-- 换掉主题后，自己做过的场景还在，从这里找回 -->
-                <ui:SettingGroup Title="历史场景" Margin="0,11,0,0" Visibility="{x:Bind local:AppearanceInspector.ShowIf(ViewModel.SelectedElement, ViewModel.HasOtherScenes, 'Scene'), Mode=OneWay}">
-                    <Grid ColumnSpacing="6">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <ui:SettingRow Title="场景效果">
-                            <ComboBox ItemsSource="{x:Bind ViewModel.SceneChoices, Mode=OneWay}"
-                                      SelectedIndex="{x:Bind ViewModel.SceneIndex, Mode=TwoWay}" />
-                        </ui:SettingRow>
-                        <Button Grid.Column="1" VerticalAlignment="Bottom" Height="32" Padding="9,0" AutomationProperties.Name="场景操作" ToolTipService.ToolTip="场景操作"
-                                Visibility="{x:Bind ui:UiConverters.ToVisibility(ViewModel.SceneHasMenu), Mode=OneWay}">
-                            <FontIcon Glyph="&#xE712;" FontSize="13" />
-                            <Button.Flyout>
-                                <MenuFlyout Opening="SceneMenu_Opening" />
-                            </Button.Flyout>
-                        </Button>
-                    </Grid>
-                </ui:SettingGroup>
-
-                <!-- “全部重置” -->
-                <Border x:Name="ResetHost" Margin="0,11,0,0" />
+                    </ui:StudioCard>
+                    <TextBlock Text="{x:Bind ViewModel.PresetHint, Mode=OneWay}" FontSize="10.5" TextWrapping="Wrap" Margin="4,0"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
             </StackPanel>
         </ContentControl>
         <local:AppearanceDecorForm x:Name="DecorForm"

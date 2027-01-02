@@ -6,7 +6,17 @@ namespace SuzuSettings.ViewModels;
 /// <summary>Buttons 是一行说明加几个按钮，Stroke 是描边的边角编辑，StrokePresets 是它的快捷样式，Text 是输入框，Ramp 是渐变条带，Mark 是只能加上或移除的效果。</summary>
 public enum ElementFieldKind { Slider, Color, Font, Choice, Toggle, Text, Buttons, Stroke, StrokePresets, Ramp, Mark }
 
-public sealed record ElementButton(string Name, Action Run, Func<bool>? Enabled = null);
+/// <summary>CenterAxis 为 0、1 的只画一个水平、垂直居中的图标，排在下拉框右边。</summary>
+public sealed record ElementButton(string Name, Action Run, Func<bool>? Enabled = null, int CenterAxis = -1)
+{
+    /// <summary>点开是一个菜单，不直接执行 Run。</summary>
+    public IReadOnlyList<ElementButton>? Menu { get; init; }
+}
+
+public enum AxisTone { X, Y, Z }
+
+/// <summary>多轴数值行里的一格：Row 是整行的标题，Label 是格子左边的轴名。</summary>
+public sealed record FieldAxis(string Row, string Label, AxisTone Tone);
 
 /// <summary>
 /// 属性栏里的一项。没有单独设时用别处的值（跟随），改了才独立，可以重置。
@@ -20,6 +30,15 @@ public sealed class ElementField
     /// <summary>标题随现状变的，例如切角和圆角共用的一项。</summary>
     public Func<string>? TitleNow { get; init; }
     public string Label => TitleNow?.Invoke() ?? Title;
+
+    /// <summary>相邻的几项 Row 相同时合成一行，每项占一格。</summary>
+    public FieldAxis? Axis { get; set; }
+
+    /// <summary>选项少，排成一条分段按钮，不用下拉框。</summary>
+    public bool Segmented { get; set; }
+
+    /// <summary>分边、分角的滑块标题写全，图标上只写方位。</summary>
+    public string SideTitle { get; init; } = "";
 
     /// <summary>标题下面的一行说明。</summary>
     public Func<string>? Note { get; init; }
@@ -82,7 +101,7 @@ public sealed class ElementField
     /// <summary>为 false 时不显示：现在改了也看不出来。</summary>
     public Func<bool>? Available { get; set; }
 
-    /// <summary>分边字段的方位（0 上，1 右，2 下，3 左；-1 为普通字段），界面合为一条图标选择条加单滑块。</summary>
+    /// <summary>分边字段的方位（0 上，1 右，2 下，3 左；4 左上，5 右上，6 右下，7 左下；-1 为普通字段），界面合为一条图标选择条加单滑块。</summary>
     public int Side { get; init; } = -1;
 
     public bool Changed => IsSet?.Invoke() == true;
@@ -92,7 +111,7 @@ public sealed class ElementField
 /// <summary>每个元素的属性。基础的一直显示，不常用的收在“高级”里，能单独加上和移除的是效果，在“＋”里。</summary>
 public sealed partial class AppearanceViewModel
 {
-    private const string FourSides = "四边内边距独立设置", ItemSides = "左右内边距独立设置", FourCorners = "四角独立设置", Size = "尺寸";
+    private const string FourSides = "单独内边距", ItemSides = "单独左右内边距", FourCorners = "单独圆角", Size = "尺寸";
     private readonly Dictionary<(CanvasElement, int, BorderKind, ScenePartKind, bool, bool), IReadOnlyList<ElementField>> _elementFields = new();
 
     /// <summary>选中元素的属性，没有的为空。</summary>
@@ -109,10 +128,15 @@ public sealed partial class AppearanceViewModel
     /// <summary>先基础，再高级，后面是各种效果；效果里也是高级的在后。</summary>
     private static IReadOnlyList<ElementField> Arrange(List<ElementField> all)
     {
-        foreach (ElementField f in all) if (f.Advanced && f.Effect.Length == 0) f.Section = "";
         List<string> effects = all.Select(f => f.Effect).Distinct().ToList();
         return all.OrderBy(f => f.Last ? 3 : f.Effect.Length > 0 ? 2 : f.Advanced ? 1 : 0).ThenBy(f => f.Effect.Length > 0 ? effects.IndexOf(f.Effect) : 0)
             .ThenBy(f => f.Advanced).ToList();
+    }
+
+    private static ElementField OnAxis(string row, string label, AxisTone tone, ElementField f)
+    {
+        f.Axis = new(row, label, tone);
+        return f;
     }
 
     private static ElementField Fine(ElementField f, string group = "")
@@ -167,6 +191,10 @@ public sealed partial class AppearanceViewModel
             case CanvasElement.Overall:
                 return new ElementField?[]
                 {
+                    When(Pick("配色", () => ThemeIndex.ToString(), v => ThemeIndex = int.Parse(v), ("跟随系统", "0"), ("浅色", "1"), ("深色", "2"), ("自定义", "3")), () => SceneInactive),
+                    MainFont(),
+                    Pick("排列方向", () => LayoutIndex.ToString(), v => LayoutIndex = int.Parse(v), ("横排", "0"), ("竖排", "1")),
+                    Always("每页候选数", MinPageSize, MaxPageSize, 1, "", () => EffectivePageSize, v => PageSizeInput = v),
                     Always("候选字号", 12, 24, 0.5, "pt", () => FontSize, v => FontSize = v),
                     Always("圆角半径", 0, 40, 1, "px", () => CornerRadius, v => CornerRadius = v),
                     LayoutTemplate(),
@@ -177,9 +205,9 @@ public sealed partial class AppearanceViewModel
                     Always("行高", 18, 44, 1, "px", () => ItemHeight, v => ItemHeight = v),
                     Always("候选间距", 0, 16, 1, "px", () => ItemSpacing, v => ItemSpacing = v),
                     Number("换行间距", "line_spacing", 0, 24, 1, "px", () => 6),
-                    Always("条目水平内边距", 0, 28, 1, "px", () => ItemPaddingX, v => ItemPaddingX = v),
-                    Number("左", "item_padding_left", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, advanced: true, side: 3),
-                    Number("右", "item_padding_right", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, advanced: true, side: 1),
+                    Always("候选左右内边距", 0, 28, 1, "px", () => ItemPaddingX, v => ItemPaddingX = v),
+                    Number("左", "item_padding_left", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, advanced: true, side: 3, sideTitle: "左内边距"),
+                    Number("右", "item_padding_right", 0, 60, 1, "px", () => ItemPaddingX / 2, ItemSides, advanced: true, side: 1, sideTitle: "右内边距"),
                 }.Concat(TransitionFields());
             case CanvasElement.Background:
                 return BackgroundFields();
@@ -230,16 +258,17 @@ public sealed partial class AppearanceViewModel
                     When(plain, () => SceneInactive),
                     When(clear!, () => SceneInactive),
                     Always("圆角半径", 0, 40, 1, "px", () => CornerRadius, v => CornerRadius = v),
-                    Corner("左上", "corner_top_left", () => CornerRadius),
-                    Corner("右上", "corner_top_right", () => CornerRadius),
-                    Corner("右下", "corner_bottom_right", () => CornerRadius),
-                    Corner("左下", "corner_bottom_left", () => CornerRadius),
-                    Always("水平内边距", 0, 24, 1, "px", () => PanelPaddingX, v => PanelPaddingX = v),
-                    Always("垂直内边距", 0, 20, 1, "px", () => PanelPaddingY, v => PanelPaddingY = v),
-                    Number("上", "panel_padding_top", 0, 60, 1, "px", () => PanelPaddingY, FourSides, advanced: true, side: 0),
-                    Number("右", "panel_padding_right", 0, 60, 1, "px", () => PanelPaddingX, FourSides, advanced: true, side: 1),
-                    Number("下", "panel_padding_bottom", 0, 60, 1, "px", () => PanelPaddingY, FourSides, advanced: true, side: 2),
-                    Number("左", "panel_padding_left", 0, 60, 1, "px", () => PanelPaddingX, FourSides, advanced: true, side: 3),
+                    Corner("左上", 4, "corner_top_left", () => CornerRadius),
+                    Corner("右上", 5, "corner_top_right", () => CornerRadius),
+                    Corner("右下", 6, "corner_bottom_right", () => CornerRadius),
+                    Corner("左下", 7, "corner_bottom_left", () => CornerRadius),
+                    OneCorner("corner_"),
+                    OnAxis("内边距", "横", AxisTone.X, Always("水平内边距", 0, 24, 1, "px", () => PanelPaddingX, v => PanelPaddingX = v)),
+                    OnAxis("内边距", "纵", AxisTone.Y, Always("垂直内边距", 0, 20, 1, "px", () => PanelPaddingY, v => PanelPaddingY = v)),
+                    Number("上", "panel_padding_top", 0, 60, 1, "px", () => PanelPaddingY, FourSides, advanced: true, side: 0, sideTitle: "上内边距"),
+                    Number("右", "panel_padding_right", 0, 60, 1, "px", () => PanelPaddingX, FourSides, advanced: true, side: 1, sideTitle: "右内边距"),
+                    Number("下", "panel_padding_bottom", 0, 60, 1, "px", () => PanelPaddingY, FourSides, advanced: true, side: 2, sideTitle: "下内边距"),
+                    Number("左", "panel_padding_left", 0, 60, 1, "px", () => PanelPaddingX, FourSides, advanced: true, side: 3, sideTitle: "左内边距"),
                     Number("最小宽度", "panel_min_width", 40, 800, 10, "px", () => 140, Size, advanced: true),
                     Number("最大宽度", "panel_max_width", 200, 1600, 10, "px", () => 960, Size, advanced: true),
                 }.Concat(PlainPanelEffects()).Concat(BoxFields());
@@ -252,10 +281,11 @@ public sealed partial class AppearanceViewModel
                     When(clear!, () => !HasMaterial && HasHighlightBoard),
                     When(Number("高度", "highlight_height", 8, 60, 1, "px", RowHeight), () => HasHighlightBoard),
                     Number("圆角半径", "highlight_corner_radius", 0, 40, 1, "px", () => CornerRadius, note: () => EveryCandidateHasCard ? "所有候选卡片使用相同的圆角。" : ""),
-                    Corner("左上", "highlight_corner_top_left", HighlightCorner),
-                    Corner("右上", "highlight_corner_top_right", HighlightCorner),
-                    Corner("右下", "highlight_corner_bottom_right", HighlightCorner),
-                    Corner("左下", "highlight_corner_bottom_left", HighlightCorner),
+                    Corner("左上", 4, "highlight_corner_top_left", HighlightCorner),
+                    Corner("右上", 5, "highlight_corner_top_right", HighlightCorner),
+                    Corner("右下", 6, "highlight_corner_bottom_right", HighlightCorner),
+                    Corner("左下", 7, "highlight_corner_bottom_left", HighlightCorner),
+                    OneCorner("highlight_corner_"),
                 }.Concat(PlainHighlightEffects().Concat(BoxFields()).Select(f => When(f, () => HasHighlightBoard)));
             default:
                 return Array.Empty<ElementField>();
@@ -264,7 +294,15 @@ public sealed partial class AppearanceViewModel
 
     private double HighlightCorner() => IsSet("highlight_corner_radius") ? N("highlight_corner_radius") : CornerRadius;
 
-    private ElementField Corner(string title, string key, Func<double> follow) => Number(title, key, 0, 40, 1, "px", follow, FourCorners, advanced: true);
+    /// <summary>四角都回到共用的圆角。</summary>
+    private ElementField OneCorner(string prefix)
+    {
+        string[] keys = CornerNames.Select(n => prefix + n).ToArray();
+        return Fine(When(Act("", new ElementButton("恢复统一圆角", () => SetAll(keys.Select(k => new KeyValuePair<string, object>(k, AppearanceExtras.DefaultOf(k)))))), () => keys.Any(IsSet)));
+    }
+
+    private ElementField Corner(string title, int side, string key, Func<double> follow) =>
+        Number(title, key, 0, 40, 1, "px", follow, FourCorners, advanced: true, side: side, sideTitle: title + "角圆角");
 
     /// <summary>没单独设底板高度时一行有多高：行高、场景要求的最小行高和文字里最大的一个。</summary>
     private double RowHeight() => Math.Max(Math.Max(ItemHeight, SceneActive ? _scene?.LayoutNumber("item_height") ?? 0 : 0),
@@ -284,9 +322,9 @@ public sealed partial class AppearanceViewModel
     };
 
     /// <summary>外观文件里的一个数；follow 是没设时实际用的值，null 表示默认值本身就有意义（偏移）。</summary>
-    private ElementField Number(string title, string key, double min, double max, double step, string unit, Func<double>? follow, string group = "", bool advanced = false, int side = -1, Func<string>? note = null, Func<double>? maximumNow = null) => new()
+    private ElementField Number(string title, string key, double min, double max, double step, string unit, Func<double>? follow, string group = "", bool advanced = false, int side = -1, Func<string>? note = null, Func<double>? maximumNow = null, string sideTitle = "") => new()
     {
-        Title = title, Group = group, MaximumNow = maximumNow, Minimum = min, Maximum = max, Step = step, Unit = unit, Follows = follow != null, Advanced = advanced, Side = side, Note = note,
+        Title = title, Group = group, MaximumNow = maximumNow, Minimum = min, Maximum = max, Step = step, Unit = unit, Follows = follow != null, Advanced = advanced, Side = side, SideTitle = sideTitle, Note = note,
         Get = () => follow == null || IsSet(key) ? N(key) : follow(),
         Set = v => SetNumber(key, (double)v),
         IsSet = () => IsSet(key), Reset = () => ResetKey(key),
@@ -355,7 +393,7 @@ public sealed partial class AppearanceViewModel
     /// <summary>场景指定了版式时以场景的为准。</summary>
     private ElementField LayoutTemplate() => new()
     {
-        Title = "版式", Kind = ElementFieldKind.Choice,
+        Title = "布局", Kind = ElementFieldKind.Choice,
         Choices = new[] { ("常规", "classic"), ("胶囊", "pill"), ("独立卡片", CardGrid), ("极简", "minimal_inline") },
         Available = () => SceneInactive || _scene is { Template: "" },
         Get = () => T("render_template"), Set = v => SetX("render_template", (string)v),
@@ -411,8 +449,8 @@ public sealed partial class AppearanceViewModel
     private IEnumerable<ElementField> Offsets(CanvasElement element)
     {
         var (x, y, range) = OffsetKeys[element];
-        yield return Number("X 轴偏移", x, -20, 20, 0.5, "px", null, advanced: true);
-        yield return Number("Y 轴偏移", y, -range, range, 0.5, "px", null, advanced: true);
+        yield return OnAxis("位置偏移", "X", AxisTone.X, Number("X 轴偏移", x, -20, 20, 0.5, "px", null, advanced: true));
+        yield return OnAxis("位置偏移", "Y", AxisTone.Y, Number("Y 轴偏移", y, -range, range, 0.5, "px", null, advanced: true));
     }
 
     public static bool CanOffset(CanvasElement element) => OffsetKeys.ContainsKey(element);
